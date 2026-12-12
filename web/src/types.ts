@@ -1420,7 +1420,59 @@ export interface PlatformEntry {
   name: string;
   routeId: string;
   credentialVersion: string;
+  status:
+    | "effective"
+    | "pending-deployment"
+    | "configured-unverified"
+    | "revoked"
+    | (string & {});
+}
+
+export interface RoutePathSummary {
+  hops: {
+    kind?: "managed" | "connector";
+    endpointId?: string;
+    connectorId?: string;
+    programEndpointId?: string;
+    name?: string;
+    metadataState: "snapshot" | "unavailable";
+  }[];
+}
+
+export interface PublishedRouteHop {
+  kind: "managed" | "connector";
+  endpointId?: string;
+  connectorId?: string;
+}
+
+export interface PublishedRoute {
+  revisionToken?: string;
+  id: string;
+  name: string;
+  deploymentId: string;
+  endpointIds: string[];
+  hops?: PublishedRouteHop[];
+  publicHost: string;
+  publicPort: number;
   status: string;
+  diagnostics: string[];
+  fingerprint?: string;
+  pendingChanges?: boolean;
+  savedPath?: RoutePathSummary;
+  effective?: {
+    publicHost: string;
+    publicPort: number;
+    endpointIds: string[];
+    hops?: PublishedRouteHop[];
+    fingerprint: string;
+    path?: RoutePathSummary;
+  } | null;
+  path?: {
+    id: string;
+    entry: string;
+    exit: string;
+    links: string[];
+  };
 }
 
 export type TemplateRoutingReviewSide =

@@ -197,3 +197,26 @@ func TestSubscriptionDeviceLimitSerializesConcurrentRegistration(t *testing.T) {
 		t.Fatalf("concurrent registration persisted too many devices: %d %s", code, raw)
 	}
 }
+
+func TestOutputDeviceEmptyListSerializesAsEmptyArray(t *testing.T) {
+	s, srv := makeServer(t)
+	owner := inviteClient(t, s, srv, "empty-devices-owner")
+	profile := templateTestProfile("empty-devices-profile", render.Target{AdapterID: "mihomo", Version: render.MihomoVersion})
+	profile.Mode = render.NodesOnly
+	if code, _, raw := req(t, owner.c, "POST", srv.URL+"/api/me/profiles", owner.csrf, profile); code != http.StatusOK {
+		t.Fatalf("save profile: %d %s", code, raw)
+	}
+	if code, _, raw := req(t, owner.c, "POST", srv.URL+"/api/me/outputs", owner.csrf, map[string]any{
+		"id": "empty-devices-feed", "name": "Empty devices", "profileId": profile.ID,
+	}); code != http.StatusCreated {
+		t.Fatalf("publish feed: %d %s", code, raw)
+	}
+	code, _, raw := req(t, owner.c, "GET", srv.URL+"/api/me/outputs/empty-devices-feed/devices", "", nil)
+	if code != http.StatusOK || !strings.Contains(raw, `"devices":[]`) {
+		t.Fatalf("empty devices did not serialize as []: HTTP %d %s", code, raw)
+	}
+	code, _, raw = req(t, owner.c, "DELETE", srv.URL+"/api/me/outputs/empty-devices-feed/devices", owner.csrf, nil)
+	if code != http.StatusOK || !strings.Contains(raw, `"devices":[]`) {
+		t.Fatalf("clear empty devices did not serialize as []: HTTP %d %s", code, raw)
+	}
+}

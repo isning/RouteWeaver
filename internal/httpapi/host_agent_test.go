@@ -230,3 +230,47 @@ func TestHostAgentMovingCoreTransfersOnlyItsAuthority(t *testing.T) {
 		t.Fatal("new server could not manage core", code)
 	}
 }
+
+func TestHostAgentAssignmentsDoNotConflictWithUnrelatedCoreEdits(t *testing.T) {
+	_, srv := makeServer(t)
+	admin := operatorClient()
+	for _, id := range []string{"cas-host-a", "cas-host-b"} {
+		if code, _, _ := req(t, admin, "POST", srv.URL+"/api/hosts", "", domain.Host{ID: id, Name: id, Address: "192.0.2.8"}); code != 200 {
+			t.Fatal(code)
+		}
+	}
+	code, out, _ := req(t, admin, "POST", srv.URL+"/api/agent/hosts/enrollments", "", map[string]any{"nodeId": "cas-host-a", "expiresAt": time.Now().Add(time.Hour)})
+	if code != 201 {
+		t.Fatal(code)
+	}
+	token := out["token"].(string)
+	epoch := out["scope"].(map[string]any)["enrollmentEpoch"].(string)
+	coreB := domain.CoreInstance{ID: "cas-core-b", Name: "Core B", HostID: "cas-host-b", AdapterID: render.ServerAdapterManagedXray, Version: render.ManagedXrayVersion}
+	if code, _, _ := req(t, admin, "POST", srv.URL+"/api/core-instances", "", coreB); code != 200 {
+		t.Fatal(code)
+	}
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+				updated := coreB
+				updated.Name = "Core B " + time.Duration(i).String()
+				_, _, _ = req(t, admin, "PUT", srv.URL+"/api/core-instances/"+coreB.ID, "", updated)
+			}
+		}
+	}()
+	for range 10 {
+		if code, _ := hostWire(t, srv.URL, "agent/hosts/cas-host-a/assignments", token, "cas-host-a", epoch); code != 200 {
+			close(stop)
+			<-done
+			t.Fatalf("assignments heartbeat conflicted with unrelated core edits: HTTP %d", code)
+		}
+	}
+	close(stop)
+	<-done
+}

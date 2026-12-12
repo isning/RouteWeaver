@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"reflect"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -151,6 +152,10 @@ func (h *server) savePrincipalDelegation(w http.ResponseWriter, r *http.Request)
 	now := time.Now().UTC()
 	proof := preparedFleet{}
 	cap := old
+	if strings.HasPrefix(id, "instdeploy_") {
+		fail(w, 422, "forwarding-path instance deployments do not use legacy principal delegation")
+		return
+	}
 	if in.Enabled {
 		if !in.AllowRuntimeRestart || in.MaxPrincipalsPerUser < 1 || in.MaxPrincipalsPerUser > 64 || in.MaxPendingIntents < 1 || in.MaxPendingIntents > 4 || len(in.AllowedRouteIDs) < 1 || len(in.AllowedRouteIDs) > 16 || !in.ExpiresAt.After(now) || in.ExpiresAt.After(now.Add(30*24*time.Hour)) {
 			fail(w, 400, "explicit restart permission, bounded limits, routes, and an expiry within 30 days are required")
@@ -171,6 +176,10 @@ func (h *server) savePrincipalDelegation(w http.ResponseWriter, r *http.Request)
 			var route domain.PublishedRoute
 			if err := h.fleetRead(&proof, "published-routes", routeID, &route, false); err != nil {
 				storeError(w, err)
+				return
+			}
+			if strings.HasPrefix(route.DeploymentID, "path_") {
+				fail(w, 422, "forwarding-path routes do not use legacy principal delegation")
 				return
 			}
 			supported := false

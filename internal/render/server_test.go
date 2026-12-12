@@ -681,7 +681,7 @@ func TestXrayServerNormalizesGeoIPNegation(t *testing.T) {
 			for _, entry := range rules {
 				rule := entry.(map[string]any)
 				if rule["outboundTag"] == "rw-direct" && rule["ip"] != nil {
-					found = rule["ip"].([]any)[0] == "!geoip:cn"
+					found = rule["ip"].([]any)[0] == "geoip:!cn"
 				}
 			}
 			if !found {

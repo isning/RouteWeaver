@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"encoding/json"
+	"strings"
+	"errors"
 	"fmt"
 	"github.com/go-chi/chi/v5"
 	"net/http"
@@ -138,8 +140,16 @@ func (h *server) registerEntryAdmin(r chi.Router) {
 			storeError(w, err)
 			return
 		}
-		var pathProbe domain.ForwardingPath
-		hasForwardingPath := grant.PublishedRouteID != "" && h.s.Get("forwarding-paths", grant.PublishedRouteID, &pathProbe) == nil
+		hasForwardingPath := false
+		if grant.PublishedRouteID != "" {
+			var pathProbe domain.ForwardingPath
+			if err := h.s.Get("forwarding-paths", grant.PublishedRouteID, &pathProbe); err == nil {
+				hasForwardingPath = true
+			} else if !errors.Is(err, store.ErrNotFound) {
+				storeError(w, err)
+				return
+			}
+		}
 		if grant.StaticPrincipal || hasForwardingPath {
 			if _, err := h.revokeEntries([]entryRevocation{{kind: kind, raw: raw, grant: grant}}, current(r).Account.ID, nil); err != nil {
 				storeError(w, err)
@@ -376,6 +386,51 @@ func (h *server) batchRevocationScope(anchorID, selectedID string, validated map
 			return nil, nil, err
 		}
 	}
+	if strings.HasPrefix(anchor.DeploymentID, "path_") || strings.HasPrefix(selected.DeploymentID, "path_") {
+		if !strings.HasPrefix(anchor.DeploymentID, "path_") || !strings.HasPrefix(selected.DeploymentID, "path_") {
+			return nil, nil, store.ErrConflict
+		}
+		var anchorPathRaw, selectedPathRaw json.RawMessage
+		if err := h.s.Get("forwarding-paths", anchorID, &anchorPathRaw); err != nil {
+			return nil, nil, err
+		}
+		if err := h.s.Get("forwarding-paths", selectedID, &selectedPathRaw); err != nil {
+			return nil, nil, err
+		}
+		var anchorEP, selectedEP domain.ManagedEndpoint
+		var anchorEPRaw, selectedEPRaw json.RawMessage
+		if err := h.s.Get("managed-endpoints", anchor.Path.Entry, &anchorEPRaw); err != nil {
+			return nil, nil, err
+		}
+		if err := json.Unmarshal(anchorEPRaw, &anchorEP); err != nil {
+			return nil, nil, err
+		}
+		if err := h.s.Get("managed-endpoints", selected.Path.Entry, &selectedEPRaw); err != nil {
+			return nil, nil, err
+		}
+		if err := json.Unmarshal(selectedEPRaw, &selectedEP); err != nil {
+			return nil, nil, err
+		}
+		if anchorEP.InstanceID == "" || anchorEP.InstanceID != selectedEP.InstanceID {
+			return nil, nil, store.ErrConflict
+		}
+		if validated[anchorID] == "" {
+			compares = append(compares,
+				store.RecordCompare{Kind: "published-routes", ID: anchorID, Expected: anchorRaw},
+				store.RecordCompare{Kind: "forwarding-paths", ID: anchorID, Expected: anchorPathRaw},
+				store.RecordCompare{Kind: "managed-endpoints", ID: anchor.Path.Entry, Expected: anchorEPRaw},
+			)
+		}
+		validated[anchorID], validated[selectedID] = anchor.DeploymentID, selected.DeploymentID
+		compares = append(compares,
+			store.RecordCompare{Kind: "published-routes", ID: selectedID, Expected: selectedRaw},
+			store.RecordCompare{Kind: "forwarding-paths", ID: selectedID, Expected: selectedPathRaw},
+		)
+		if selected.Path.Entry != anchor.Path.Entry {
+			compares = append(compares, store.RecordCompare{Kind: "managed-endpoints", ID: selected.Path.Entry, Expected: selectedEPRaw})
+		}
+		return validated, compares, nil
+	}
 	if anchor.DeploymentID != selected.DeploymentID {
 		return nil, nil, store.ErrConflict
 	}
@@ -444,6 +499,8 @@ func (h *server) revokeEntries(targets []entryRevocation, actor string, compares
 					pu = &pathUpdate{ForwardingPath: fp, previous: prev}
 					paths[grant.PublishedRouteID] = pu
 					pathIDs = append(pathIDs, grant.PublishedRouteID)
+				} else if !errors.Is(err, store.ErrNotFound) {
+					return nil, err
 				}
 			}
 			if pu != nil && grant.SubjectID != "" {
@@ -512,11 +569,30 @@ func (h *server) revokeEntries(targets []entryRevocation, actor string, compares
 			writes = append(writes, store.RecordWrite{Kind: "server-deployments", ID: id, Value: update.ServerDeployment})
 		}
 	}
+	seenDepIDs := make(map[string]bool, len(deploymentIDs))
+	for _, id := range deploymentIDs {
+		seenDepIDs[id] = true
+	}
 	for _, id := range pathIDs {
 		pu := paths[id]
 		compares = append(compares, store.RecordCompare{Kind: "forwarding-paths", ID: id, Expected: pu.previous})
 		if pu.changed {
 			writes = append(writes, store.RecordWrite{Kind: "forwarding-paths", ID: id, Value: pu.ForwardingPath})
+			for _, hop := range pu.Hops {
+				if hop.Kind != domain.PublishedHopManaged || hop.EndpointID == "" {
+					continue
+				}
+				var ep domain.ManagedEndpoint
+				if err := h.s.Get("managed-endpoints", hop.EndpointID, &ep); err == nil && ep.InstanceID != "" {
+					instDepID := domain.InstanceDeploymentID(ep.InstanceID)
+					if !seenDepIDs[instDepID] {
+						seenDepIDs[instDepID] = true
+						deploymentIDs = append(deploymentIDs, instDepID)
+					}
+				} else if err != nil && !errors.Is(err, store.ErrNotFound) {
+					return nil, err
+				}
+			}
 		}
 	}
 	if err := h.s.CompareAndPutRecords(compares, writes); err != nil {

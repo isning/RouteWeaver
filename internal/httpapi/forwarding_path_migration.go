@@ -31,26 +31,30 @@ func MigrateLegacyForwardingPaths(s *store.Store) (int, error) {
 	}
 
 	existingPaths := map[string]bool{}
-	if pathRaws, err := s.List("forwarding-paths"); err == nil {
-		for _, raw := range pathRaws {
-			var idOnly struct {
-				ID string `json:"id"`
-			}
-			if json.Unmarshal(raw, &idOnly) == nil && idOnly.ID != "" {
-				existingPaths[idOnly.ID] = true
-			}
+	pathRaws, err := s.List("forwarding-paths")
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return 0, err
+	}
+	for _, raw := range pathRaws {
+		var idOnly struct {
+			ID string `json:"id"`
+		}
+		if json.Unmarshal(raw, &idOnly) == nil && idOnly.ID != "" {
+			existingPaths[idOnly.ID] = true
 		}
 	}
 
 	migratedMarkers := map[string]bool{}
-	if markerRaws, err := s.List(forwardingPathMigrationKind); err == nil {
-		for _, raw := range markerRaws {
-			var idOnly struct {
-				ID string `json:"id"`
-			}
-			if json.Unmarshal(raw, &idOnly) == nil && idOnly.ID != "" {
-				migratedMarkers[idOnly.ID] = true
-			}
+	markerRaws, err := s.List(forwardingPathMigrationKind)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return 0, err
+	}
+	for _, raw := range markerRaws {
+		var idOnly struct {
+			ID string `json:"id"`
+		}
+		if json.Unmarshal(raw, &idOnly) == nil && idOnly.ID != "" {
+			migratedMarkers[idOnly.ID] = true
 		}
 	}
 
@@ -70,22 +74,26 @@ func MigrateLegacyForwardingPaths(s *store.Store) (int, error) {
 	}
 
 	endpoints := map[string]domain.ManagedEndpoint{}
-	if epRaws, err := s.List("managed-endpoints"); err == nil {
-		for _, raw := range epRaws {
-			var ep domain.ManagedEndpoint
-			if json.Unmarshal(raw, &ep) == nil && ep.ID != "" {
-				endpoints[ep.ID] = ep
-			}
+	epRaws, err := s.List("managed-endpoints")
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return 0, err
+	}
+	for _, raw := range epRaws {
+		var ep domain.ManagedEndpoint
+		if json.Unmarshal(raw, &ep) == nil && ep.ID != "" {
+			endpoints[ep.ID] = ep
 		}
 	}
 
 	existingNodes := map[string]bool{}
-	if nodeRaws, err := s.List("nodes"); err == nil {
-		for _, raw := range nodeRaws {
-			var n domain.Node
-			if json.Unmarshal(raw, &n) == nil && n.ID != "" {
-				existingNodes[n.ID] = true
-			}
+	nodeRaws, err := s.List("nodes")
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return 0, err
+	}
+	for _, raw := range nodeRaws {
+		var n domain.Node
+		if json.Unmarshal(raw, &n) == nil && n.ID != "" {
+			existingNodes[n.ID] = true
 		}
 	}
 
@@ -104,11 +112,13 @@ func MigrateLegacyForwardingPaths(s *store.Store) (int, error) {
 	for _, route := range routes {
 		if existingPaths[route.ID] {
 			if !migratedMarkers[route.ID] {
-				_ = s.Put(forwardingPathMigrationKind, route.ID, map[string]any{
+				if err := s.Put(forwardingPathMigrationKind, route.ID, map[string]any{
 					"id":                 route.ID,
 					"migratedAt":         now,
 					"sourceDeploymentId": route.DeploymentID,
-				})
+				}); err != nil {
+					return migratedCount, err
+				}
 				migratedMarkers[route.ID] = true
 			}
 			continue
@@ -265,17 +275,29 @@ func MigrateLegacyForwardingPaths(s *store.Store) (int, error) {
 		}
 
 		var check domain.ForwardingPath
-		if err := s.Get("forwarding-paths", fp.ID, &check); err != nil && !errors.Is(err, store.ErrNotFound) {
+		if err := s.Get("forwarding-paths", fp.ID, &check); err == nil {
+			existingPaths[fp.ID] = true
+			continue
+		} else if !errors.Is(err, store.ErrNotFound) {
 			return migratedCount, err
 		}
-		if err := s.Put("forwarding-paths", fp.ID, fp); err != nil {
+		if err := s.CompareAndPutRecords(
+			[]store.RecordCompare{{Kind: "forwarding-paths", ID: fp.ID, Expected: nil}},
+			[]store.RecordWrite{
+				{Kind: "forwarding-paths", ID: fp.ID, Value: fp},
+				{Kind: forwardingPathMigrationKind, ID: fp.ID, Value: map[string]any{
+					"id":                 fp.ID,
+					"migratedAt":         now,
+					"sourceDeploymentId": dep.ID,
+				}},
+			},
+		); err != nil {
+			if errors.Is(err, store.ErrConflict) {
+				existingPaths[fp.ID] = true
+				continue
+			}
 			return migratedCount, err
 		}
-		_ = s.Put(forwardingPathMigrationKind, fp.ID, map[string]any{
-			"id":                 fp.ID,
-			"migratedAt":         now,
-			"sourceDeploymentId": dep.ID,
-		})
 		existingPaths[fp.ID] = true
 		migratedMarkers[fp.ID] = true
 		migratedCount++
@@ -427,38 +449,48 @@ func MigrateForwardingPathIngresses(s *store.Store) (int, error) {
 		return 0, err
 	}
 	hosts := map[string]domain.Host{}
-	if raws, hErr := s.List("hosts"); hErr == nil {
-		for _, raw := range raws {
-			var ho domain.Host
-			if json.Unmarshal(raw, &ho) == nil && ho.ID != "" {
-				hosts[ho.ID] = ho
-			}
+	hostRaws, hErr := s.List("hosts")
+	if hErr != nil && !errors.Is(hErr, store.ErrNotFound) {
+		return 0, hErr
+	}
+	for _, raw := range hostRaws {
+		var ho domain.Host
+		if json.Unmarshal(raw, &ho) == nil && ho.ID != "" {
+			hosts[ho.ID] = ho
 		}
 	}
 	instances := map[string]domain.CoreInstance{}
-	if raws, iErr := s.List("core-instances"); iErr == nil {
-		for _, raw := range raws {
-			var ci domain.CoreInstance
-			if json.Unmarshal(raw, &ci) == nil && ci.ID != "" {
-				instances[ci.ID] = ci
-			}
+	instRaws, iErr := s.List("core-instances")
+	if iErr != nil && !errors.Is(iErr, store.ErrNotFound) {
+		return 0, iErr
+	}
+	for _, raw := range instRaws {
+		var ci domain.CoreInstance
+		if json.Unmarshal(raw, &ci) == nil && ci.ID != "" {
+			instances[ci.ID] = ci
 		}
 	}
 	endpoints := map[string]domain.ManagedEndpoint{}
-	if raws, eErr := s.List("managed-endpoints"); eErr == nil {
-		for _, raw := range raws {
-			var ep domain.ManagedEndpoint
-			if json.Unmarshal(raw, &ep) == nil && ep.ID != "" {
-				endpoints[ep.ID] = ep
-			}
+	origEndpointRaws := map[string]json.RawMessage{}
+	epRaws, eErr := s.List("managed-endpoints")
+	if eErr != nil && !errors.Is(eErr, store.ErrNotFound) {
+		return 0, eErr
+	}
+	for _, raw := range epRaws {
+		var ep domain.ManagedEndpoint
+		if json.Unmarshal(raw, &ep) == nil && ep.ID != "" {
+			endpoints[ep.ID] = ep
+			origEndpointRaws[ep.ID] = raw
 		}
 	}
 
 	paths := make([]domain.ForwardingPath, 0, len(pathRaws))
+	origPathRaws := map[string]json.RawMessage{}
 	for _, raw := range pathRaws {
 		var fp domain.ForwardingPath
 		if json.Unmarshal(raw, &fp) == nil && fp.ID != "" {
 			paths = append(paths, fp)
+			origPathRaws[fp.ID] = raw
 		}
 	}
 	sort.Slice(paths, func(i, j int) bool { return paths[i].ID < paths[j].ID })
@@ -564,21 +596,33 @@ func MigrateForwardingPathIngresses(s *store.Store) (int, error) {
 		dirtyIDs = append(dirtyIDs, eid)
 	}
 	sort.Strings(dirtyIDs)
+	compares := make([]store.RecordCompare, 0, len(dirtyIDs)+len(updatedPaths)*2)
+	writes := make([]store.RecordWrite, 0, len(dirtyIDs)+len(updatedPaths)*2)
 	for _, eid := range dirtyIDs {
-		if err := s.Put("managed-endpoints", eid, endpoints[eid]); err != nil {
-			return 0, err
-		}
+		compares = append(compares, store.RecordCompare{Kind: "managed-endpoints", ID: eid, Expected: origEndpointRaws[eid]})
+		writes = append(writes, store.RecordWrite{Kind: "managed-endpoints", ID: eid, Value: endpoints[eid]})
 	}
 	for _, fp := range updatedPaths {
-		if err := s.Put("forwarding-paths", fp.ID, fp); err != nil {
-			return 0, err
-		}
+		compares = append(compares, store.RecordCompare{Kind: "forwarding-paths", ID: fp.ID, Expected: origPathRaws[fp.ID]})
+		writes = append(writes, store.RecordWrite{Kind: "forwarding-paths", ID: fp.ID, Value: fp})
 		if fp.Exposure == "" || fp.Exposure == domain.ForwardingPathExposurePublic {
-			var existingPR domain.PublishedRoute
-			if s.Get("published-routes", fp.ID, &existingPR) == nil && existingPR.DeploymentID == domain.PathDeploymentID(fp.ID) {
-				_ = s.Put("published-routes", fp.ID, fp.ToPublishedRoute())
+			var existingPRRaw json.RawMessage
+			if err := s.Get("published-routes", fp.ID, &existingPRRaw); err == nil {
+				var existingPR domain.PublishedRoute
+				if err := json.Unmarshal(existingPRRaw, &existingPR); err != nil {
+					return 0, err
+				}
+				if existingPR.DeploymentID == domain.PathDeploymentID(fp.ID) {
+					compares = append(compares, store.RecordCompare{Kind: "published-routes", ID: fp.ID, Expected: existingPRRaw})
+					writes = append(writes, store.RecordWrite{Kind: "published-routes", ID: fp.ID, Value: fp.ToPublishedRoute()})
+				}
+			} else if !errors.Is(err, store.ErrNotFound) {
+				return 0, err
 			}
 		}
+	}
+	if err := s.CompareAndPutRecords(compares, writes); err != nil {
+		return 0, err
 	}
 	return len(updatedPaths), nil
 }

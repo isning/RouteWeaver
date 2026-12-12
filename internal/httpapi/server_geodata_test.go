@@ -2,6 +2,9 @@ package httpapi
 
 import (
 	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"fmt"
 	"routeweaver/internal/controlprotocol"
 	"routeweaver/internal/domain"
@@ -107,5 +110,40 @@ func TestManagedXrayGeoDataDeploymentAndDesiredValidation(t *testing.T) {
 	}
 	if err := controlprotocol.ValidateDesired(desired, scope); err != nil {
 		t.Fatalf("managed-xray desired validation rejected encoded geodata: %v", err)
+	}
+}
+
+func TestServerGeoDataCatalogCachesStaticGeodata(t *testing.T) {
+	geoIP := protoMessage(protoBytes(1, protoBytes(1, []byte("cn"))))
+	geoSiteEntry := protoBytes(1, []byte("google"))
+	geoSiteEntry = append(geoSiteEntry, protoBytes(2, protoBytes(3, protoBytes(1, []byte("cn"))))...)
+	geoSite := protoMessage(protoBytes(1, geoSiteEntry))
+	geoIPArt, err := controlprotocol.EncodeGeoDataArtifact("geoip.dat", geoIP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	geoSiteArt, err := controlprotocol.EncodeGeoDataArtifact("geosite.dat", geoSite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := NewWithOptions(subscriptionTestStore(t), render.Default(), Options{
+		AdminToken:  subscriptionTestAdmin,
+		XrayGeoData: []domain.Artifact{geoIPArt, geoSiteArt},
+	})
+	for range 2 {
+		r := httptest.NewRequest(http.MethodGet, "/api/admin/server-geodata/catalog", nil)
+		r.Header.Set("Authorization", "Bearer "+subscriptionTestAdmin)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != http.StatusOK {
+			t.Fatalf("catalog status: %d %s", w.Code, w.Body.String())
+		}
+		var cat xrayGeoCatalog
+		if err := json.Unmarshal(w.Body.Bytes(), &cat); err != nil {
+			t.Fatal(err)
+		}
+		if len(cat.GeoIP) != 1 || cat.GeoIP[0] != "cn" || len(cat.GeoSite) != 1 || cat.GeoSite[0] != "google" || len(cat.Attrs["google"]) != 1 || cat.Attrs["google"][0] != "cn" {
+			t.Fatalf("unexpected cached catalog: %+v", cat)
+		}
 	}
 }

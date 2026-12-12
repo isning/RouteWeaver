@@ -129,3 +129,55 @@ func TestEndpointIngressValidationRules(t *testing.T) {
 		t.Fatal("expected DisableDefaultIngress without custom ingresses to be rejected")
 	}
 }
+
+func TestEndpointIngressEdgeTLSProtocolAllowlist(t *testing.T) {
+	disallowed := []string{"shadowsocks", "socks", "snell", "hysteria", "hysteria2", "tuic", "mixed", "ssh"}
+	for _, proto := range disallowed {
+		prog := domain.ServerProgram{
+			Instance: domain.CoreInstance{ID: "core-1", AdapterID: domain.ServerAdapterManagedSingBox, Version: domain.ManagedSingBoxVersion},
+			Listener: domain.ManagedEndpoint{
+				ID:             "ep-" + proto,
+				InstanceID:     "core-1",
+				Authentication: "principals",
+				Connection:     domain.Connection{Protocol: proto, Host: "127.0.0.1", Port: 443},
+				Ingresses: []domain.EndpointIngress{{
+					ID:      "cdn",
+					Host:    "cdn.example.com",
+					Port:    443,
+					TLSMode: domain.IngressTLSModeEdge,
+				}},
+			},
+			TLS: &domain.ServerTLSOptions{CertificatePath: "cert.pem", KeyPath: "key.pem"},
+		}
+		if err := domain.ValidateServerListener(prog); err == nil {
+			t.Errorf("expected edge TLS to be rejected for protocol %q", proto)
+		}
+	}
+	allowed := []string{"vless", "vmess", "trojan", "http", "anytls"}
+	for _, proto := range allowed {
+		conn := domain.Connection{Protocol: proto, Host: "127.0.0.1", Port: 443}
+		auth := "principals"
+		if proto == "trojan" || proto == "anytls" || proto == "naive" {
+			conn.TLS = &domain.TLSOptions{Enabled: true, ServerName: "example.com"}
+		}
+		adapterID := domain.ServerAdapterManagedSingBox
+		prog := domain.ServerProgram{
+			Instance: domain.CoreInstance{ID: "core-1", AdapterID: adapterID, Version: domain.ManagedSingBoxVersion},
+			Listener: domain.ManagedEndpoint{
+				ID:             "ep-" + proto,
+				InstanceID:     "core-1",
+				Authentication: auth,
+				Connection:     conn,
+				Ingresses: []domain.EndpointIngress{{
+					ID:      "cdn",
+					Host:    "cdn.example.com",
+					Port:    443,
+					TLSMode: domain.IngressTLSModeEdge,
+				}},
+			},
+		}
+		if err := domain.ValidateServerListener(prog); err != nil {
+			t.Errorf("expected edge TLS to be allowed for protocol %q, got %v", proto, err)
+		}
+	}
+}

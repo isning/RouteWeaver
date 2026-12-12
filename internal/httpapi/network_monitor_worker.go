@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"routeweaver/internal/domain"
@@ -62,13 +63,39 @@ type globalpingMeasurement struct {
 	Target  string             `json:"target"`
 	Results []globalpingResult `json:"results"`
 }
+const (
+	maxNetworkMonitorRetryAfter  = 24 * time.Hour
+	defaultCarrierProbeTimeout   = 25 * time.Second
+	maxConcurrentNetworkMonitors = 3
+)
+
 type globalpingClient struct {
+	mu           sync.Mutex
 	client       *http.Client
 	base         string
 	now          func() time.Time
 	probes       []globalpingProbe
 	cachedAt     time.Time
 	blockedUntil time.Time
+}
+
+func (g *globalpingClient) currentBlockedUntil() time.Time {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.blockedUntil
+}
+
+func (g *globalpingClient) setBlockedUntil(until time.Time) time.Time {
+	maxUntil := g.now().Add(maxNetworkMonitorRetryAfter)
+	if until.After(maxUntil) {
+		until = maxUntil
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if until.After(g.blockedUntil) {
+		g.blockedUntil = until
+	}
+	return g.blockedUntil
 }
 
 var errNetworkNotModified = errors.New("measurement not modified")
@@ -110,12 +137,19 @@ func (g *globalpingClient) request(ctx context.Context, method, path string, bod
 	if res.StatusCode == 429 {
 		delay := time.Hour
 		if seconds, e := strconv.Atoi(res.Header.Get("Retry-After")); e == nil && seconds > 0 {
-			delay = time.Duration(seconds) * time.Second
+			if seconds >= int(maxNetworkMonitorRetryAfter/time.Second) {
+				delay = maxNetworkMonitorRetryAfter
+			} else {
+				delay = time.Duration(seconds) * time.Second
+			}
 		} else if at, e := http.ParseTime(res.Header.Get("Retry-After")); e == nil && at.After(g.now()) {
 			delay = at.Sub(g.now())
 		}
-		g.blockedUntil = g.now().Add(delay)
-		return "", &networkProviderError{code: "rate-limited", until: g.blockedUntil}
+		if delay > maxNetworkMonitorRetryAfter {
+			delay = maxNetworkMonitorRetryAfter
+		}
+		until := g.setBlockedUntil(g.now().Add(delay))
+		return "", &networkProviderError{code: "rate-limited", until: until}
 	}
 	if res.StatusCode == 422 {
 		return "", &networkProviderError{code: "provider-rejected"}
@@ -136,11 +170,16 @@ func (g *globalpingClient) request(ctx context.Context, method, path string, bod
 	return res.Header.Get("ETag"), nil
 }
 func (g *globalpingClient) available(ctx context.Context) ([]globalpingProbe, error) {
-	if g.now().Before(g.blockedUntil) {
-		return nil, &networkProviderError{code: "rate-limited", until: g.blockedUntil}
+	g.mu.Lock()
+	blockedUntil := g.blockedUntil
+	cachedAt := g.cachedAt
+	cachedProbes := g.probes
+	g.mu.Unlock()
+	if g.now().Before(blockedUntil) {
+		return nil, &networkProviderError{code: "rate-limited", until: blockedUntil}
 	}
-	if !g.cachedAt.IsZero() && g.now().Sub(g.cachedAt) < 5*time.Minute {
-		return g.probes, nil
+	if !cachedAt.IsZero() && g.now().Sub(cachedAt) < 5*time.Minute {
+		return cachedProbes, nil
 	}
 	var probes []globalpingProbe
 	if _, err := g.request(ctx, "GET", "/probes", nil, &probes); err != nil {
@@ -149,8 +188,10 @@ func (g *globalpingClient) available(ctx context.Context) ([]globalpingProbe, er
 	if len(probes) > 20000 {
 		return nil, &networkProviderError{code: "invalid-response"}
 	}
+	g.mu.Lock()
 	g.probes = probes
 	g.cachedAt = g.now()
+	g.mu.Unlock()
 	return probes, nil
 }
 func selectNetworkASN(probes []globalpingProbe, asns []int, city string) int {
@@ -188,7 +229,7 @@ func (g *globalpingClient) measureProbe(ctx context.Context, m networkMonitor, p
 		out.Code = "no-probe"
 		return out
 	}
-	if g.now().Before(g.blockedUntil) {
+	if g.now().Before(g.currentBlockedUntil()) {
 		out.Code = "rate-limited"
 		return out
 	}
@@ -351,16 +392,22 @@ func reserveNetworkBudget(s *store.Store, now time.Time, counts ...int) (time.Ti
 	return time.Time{}, err
 }
 func blockNetworkBudget(s *store.Store, until time.Time) error {
-	var b networkBudget
-	if err := s.Get("network-monitor-budget", "globalping", &b); err != nil {
-		return err
+	for attempt := 0; attempt < 3; attempt++ {
+		var b networkBudget
+		if err := s.Get("network-monitor-budget", "globalping", &b); err != nil {
+			return err
+		}
+		previous := b
+		if !until.After(b.BlockedUntil) {
+			return nil
+		}
+		b.BlockedUntil = until
+		err := s.CompareAndPutRecords([]store.RecordCompare{{Kind: "network-monitor-budget", ID: "globalping", Expected: previous}}, []store.RecordWrite{{Kind: "network-monitor-budget", ID: "globalping", Value: b}})
+		if err == nil || !errors.Is(err, store.ErrConflict) {
+			return err
+		}
 	}
-	previous := b
-	if !until.After(b.BlockedUntil) {
-		return nil
-	}
-	b.BlockedUntil = until
-	return s.CompareAndPutRecords([]store.RecordCompare{{Kind: "network-monitor-budget", ID: "globalping", Expected: previous}}, []store.RecordWrite{{Kind: "network-monitor-budget", ID: "globalping", Value: b}})
+	return store.ErrConflict
 }
 func publicMonitorTarget(ctx context.Context, target string) bool {
 	if !validNetworkTarget(target) {
@@ -418,6 +465,13 @@ func runNetworkMonitorBatch(ctx context.Context, s *store.Store, g *globalpingCl
 		}
 		return b != nil && a.Before(*b)
 	})
+	type claimedMonitor struct {
+		host       domain.Host
+		claimed    networkMonitor
+		current    networkMonitor
+		probeCount int
+	}
+	batch := make([]claimedMonitor, 0, maxConcurrentNetworkMonitors)
 	for _, m := range monitors {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -463,8 +517,9 @@ func runNetworkMonitorBatch(ctx context.Context, s *store.Store, g *globalpingCl
 			}
 			continue
 		}
-		if !g.blockedUntil.IsZero() && now.Before(g.blockedUntil) {
-			next := g.blockedUntil
+		blockedUntil := g.currentBlockedUntil()
+		if !blockedUntil.IsZero() && now.Before(blockedUntil) {
+			next := blockedUntil
 			m.NextCheckAt = &next
 			m.Queued = false
 			m.ErrorCode = "rate-limited"
@@ -492,9 +547,10 @@ func runNetworkMonitorBatch(ctx context.Context, s *store.Store, g *globalpingCl
 			}
 			continue
 		}
-		m.StartedAt = &now
+		started := now
+		m.StartedAt = &started
 		m.Queued = false
-		m.LastRequestedAt = &now
+		m.LastRequestedAt = &started
 		m.Revision++
 		if err := saveNetworkMonitor(s, host, previous, m); err != nil {
 			return err
@@ -508,6 +564,16 @@ func runNetworkMonitorBatch(ctx context.Context, s *store.Store, g *globalpingCl
 		if err = json.Unmarshal(snapshot, &claimed); err != nil {
 			return err
 		}
+		batch = append(batch, claimedMonitor{host: host, claimed: claimed, current: m, probeCount: probeCount})
+		if len(batch) >= maxConcurrentNetworkMonitors {
+			break
+		}
+	}
+	if len(batch) == 0 {
+		return nil
+	}
+	runOne := func(item claimedMonitor) error {
+		m, host, claimed, probeCount := item.current, item.host, item.claimed, item.probeCount
 		checkCtx, cancel := context.WithTimeout(ctx, 100*time.Second)
 		results := make([]networkObservation, 0, probeCount)
 		if len(m.Probes) != 0 {
@@ -521,13 +587,16 @@ func runNetworkMonitorBatch(ctx context.Context, s *store.Store, g *globalpingCl
 					continue
 				}
 				probeCtx, stop := context.WithTimeout(checkCtx, 12*time.Second)
-				observation := g.measureProbe(probeCtx, m, probe, m.ProbePins[probe.ID])
+				pin := m.ProbePins[probe.ID]
+				observation := g.measureProbe(probeCtx, m, probe, pin)
 				if probeCtx.Err() == context.DeadlineExceeded && observation.Status == "unknown" {
 					observation.Code = "provider-timeout"
 				}
 				stop()
 				if observation.Status == "up" || observation.Status == "down" {
 					m.ProbePins[probe.ID] = observation.MeasurementID
+				} else if pin != "" && (observation.Code == "pinned-probe-unavailable" || observation.Code == "no-probe") {
+					delete(m.ProbePins, probe.ID)
 				}
 				results = append(results, observation)
 			}
@@ -538,9 +607,15 @@ func runNetworkMonitorBatch(ctx context.Context, s *store.Store, g *globalpingCl
 				if e != nil {
 					results = unknownNetworkResults(providerCode(e))
 				} else {
-					results = nil
+					results = make([]networkObservation, 0, len(networkCarriers))
 					for _, carrier := range networkCarriers {
-						results = append(results, g.measure(checkCtx, m, carrier.ID, selectNetworkASN(probes, carrier.ASNs, m.ProbeCities[carrier.ID])))
+						carrierCtx, carrierStop := context.WithTimeout(checkCtx, defaultCarrierProbeTimeout)
+						observation := g.measure(carrierCtx, m, carrier.ID, selectNetworkASN(probes, carrier.ASNs, m.ProbeCities[carrier.ID]))
+						if carrierCtx.Err() == context.DeadlineExceeded && observation.Status == "unknown" {
+							observation.Code = "provider-timeout"
+						}
+						carrierStop()
+						results = append(results, observation)
 					}
 				}
 			}
@@ -557,8 +632,12 @@ func runNetworkMonitorBatch(ctx context.Context, s *store.Store, g *globalpingCl
 			}
 		}
 		cancel()
-		if g.now().Before(g.blockedUntil) {
-			if err := blockNetworkBudget(s, g.blockedUntil); err != nil {
+		blockedUntil := g.currentBlockedUntil()
+		if g.now().Before(blockedUntil) {
+			if maxUntil := g.now().Add(maxNetworkMonitorRetryAfter); blockedUntil.After(maxUntil) {
+				blockedUntil = maxUntil
+			}
+			if err := blockNetworkBudget(s, blockedUntil); err != nil {
 				return err
 			}
 		}
@@ -572,9 +651,10 @@ func runNetworkMonitorBatch(ctx context.Context, s *store.Store, g *globalpingCl
 		m.ErrorCode = ""
 		next := finished.Add(time.Duration(m.IntervalMinutes) * time.Minute)
 		m.NextCheckAt = &next
-		if finished.Before(g.blockedUntil) {
+		if finished.Before(blockedUntil) {
 			m.ErrorCode = "rate-limited"
-			m.NextCheckAt = &g.blockedUntil
+			nextBlocked := blockedUntil
+			m.NextCheckAt = &nextBlocked
 		}
 		updateNetworkIncidents(&m, host, round)
 		m.Revision++
@@ -584,9 +664,22 @@ func runNetworkMonitorBatch(ctx context.Context, s *store.Store, g *globalpingCl
 		if err := flushNetworkAlerts(s, m); err != nil {
 			return err
 		}
-		return nil // One bounded check per tick; process schedules in due-time order.
+		return nil
 	}
-	return nil
+	if len(batch) == 1 {
+		return runOne(batch[0])
+	}
+	errs := make([]error, len(batch))
+	var wg sync.WaitGroup
+	for i, item := range batch {
+		wg.Add(1)
+		go func(idx int, job claimedMonitor) {
+			defer wg.Done()
+			errs[idx] = runOne(job)
+		}(i, item)
+	}
+	wg.Wait()
+	return errors.Join(errs...)
 }
 func updateNetworkIncidents(m *networkMonitor, host domain.Host, round networkRound) {
 	if m.Failures == nil {

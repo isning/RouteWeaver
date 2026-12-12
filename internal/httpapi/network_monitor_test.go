@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -538,5 +539,151 @@ func TestNetworkMonitorPinsAProbeAcrossRounds(t *testing.T) {
 	next := g.measureProbe(context.Background(), m, probe, first.MeasurementID)
 	if next.Status != "unknown" || next.Code != "pinned-probe-unavailable" || creates.Load() != 2 {
 		t.Fatalf("missing pinned probe was retried at another location: %+v", next)
+	}
+}
+
+func TestNetworkMonitorClearsStalePinOnFailure(t *testing.T) {
+	s := subscriptionTestStore(t)
+	host := domain.Host{ID: "pin-heal-host", Name: "Pin Heal", Address: "8.8.8.8"}
+	if err := s.Put("hosts", host.ID, host); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	monitor := networkMonitor{
+		HostID:          host.ID,
+		Enabled:         true,
+		Queued:          true,
+		IntervalMinutes: 5,
+		Target:          "8.8.8.8",
+		Protocol:        "tcp",
+		Port:            443,
+		Probes:          []networkProbeSelection{{ID: "custom", Name: "Beijing CT", Country: "CN", City: "Beijing", ASN: 4134}},
+		ProbePins:       map[string]string{"custom": "stale-pin-id"},
+	}
+	if err := s.Put(networkMonitorKind, host.ID, monitor); err != nil {
+		t.Fatal(err)
+	}
+	var sawMagic []any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodPost {
+			var reqBody struct{ Locations []map[string]any }
+			_ = json.NewDecoder(r.Body).Decode(&reqBody)
+			sawMagic = append(sawMagic, reqBody.Locations[0]["magic"])
+			if len(sawMagic) == 1 {
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				return
+			}
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "fresh-pin-id"})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id": "fresh-pin-id", "target": "8.8.8.8", "status": "finished",
+			"results": []any{map[string]any{
+				"probe":  globalpingLocation{Country: "CN", City: "Beijing", ASN: 4134},
+				"result": map[string]any{"status": "finished", "stats": map[string]any{"avg": 18, "rcv": 3, "total": 3, "loss": 0}},
+			}},
+		})
+	}))
+	defer srv.Close()
+	g := &globalpingClient{base: srv.URL, client: srv.Client(), now: func() time.Time { return now }}
+	if err := runNetworkMonitorBatch(context.Background(), s, g, now); err != nil {
+		t.Fatal(err)
+	}
+	var afterFirst networkMonitor
+	if err := s.Get(networkMonitorKind, host.ID, &afterFirst); err != nil {
+		t.Fatal(err)
+	}
+	if afterFirst.ProbePins["custom"] != "" {
+		t.Fatalf("stale pin was not cleared after pinned-probe-unavailable: %+v", afterFirst.ProbePins)
+	}
+	now = now.Add(6 * time.Minute)
+	if err := runNetworkMonitorBatch(context.Background(), s, g, now); err != nil {
+		t.Fatal(err)
+	}
+	var afterSecond networkMonitor
+	if err := s.Get(networkMonitorKind, host.ID, &afterSecond); err != nil {
+		t.Fatal(err)
+	}
+	if len(sawMagic) != 2 || sawMagic[0] != "stale-pin-id" || sawMagic[1] != nil || afterSecond.ProbePins["custom"] != "fresh-pin-id" {
+		t.Fatalf("probe did not self-heal on next attempt: magic=%v pins=%+v", sawMagic, afterSecond.ProbePins)
+	}
+}
+
+func TestNetworkMonitorCapsRetryAfterAndRunsBoundedConcurrency(t *testing.T) {
+	now := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	rateLimitSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "999999999")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer rateLimitSrv.Close()
+	g := &globalpingClient{base: rateLimitSrv.URL, client: rateLimitSrv.Client(), now: func() time.Time { return now }}
+	var out any
+	if _, err := g.request(context.Background(), http.MethodGet, "/probes", nil, &out); err == nil {
+		t.Fatal("expected rate-limited error")
+	}
+	if got := g.currentBlockedUntil(); !got.Equal(now.Add(24 * time.Hour)) {
+		t.Fatalf("Retry-After was not capped at 24h: got %v, want %v", got, now.Add(24*time.Hour))
+	}
+
+	s := subscriptionTestStore(t)
+	for i := 1; i <= 4; i++ {
+		id := fmt.Sprintf("batch-host-%d", i)
+		if err := s.Put("hosts", id, domain.Host{ID: id, Name: id, Address: "8.8.8.8"}); err != nil {
+			t.Fatal(err)
+		}
+		checkAt := now.Add(-time.Duration(5-i) * time.Minute)
+		m := networkMonitor{
+			HostID: id, Enabled: true, IntervalMinutes: 5, Target: "8.8.8.8", Protocol: "tcp", Port: 443,
+			NextCheckAt: &checkAt,
+			Probes:      []networkProbeSelection{{ID: "p1", Name: "P1", Country: "CN", City: "Beijing", ASN: 4134}},
+		}
+		if err := s.Put(networkMonitorKind, id, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var inFlight, maxInFlight atomic.Int32
+	startedAll := make(chan struct{})
+	var created atomic.Int32
+	batchSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodPost {
+			cur := inFlight.Add(1)
+			for {
+				prev := maxInFlight.Load()
+				if cur <= prev || maxInFlight.CompareAndSwap(prev, cur) {
+					break
+				}
+			}
+			n := created.Add(1)
+			if n == 3 {
+				close(startedAll)
+			}
+			select {
+			case <-startedAll:
+			case <-time.After(2 * time.Second):
+			}
+			inFlight.Add(-1)
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": fmt.Sprintf("m-%d", n)})
+			return
+		}
+		id := strings.TrimPrefix(r.URL.Path, "/measurements/")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id": id, "target": "8.8.8.8", "status": "finished",
+			"results": []any{map[string]any{
+				"probe":  globalpingLocation{Country: "CN", City: "Beijing", ASN: 4134},
+				"result": map[string]any{"status": "finished", "stats": map[string]any{"avg": 15, "rcv": 3, "total": 3, "loss": 0}},
+			}},
+		})
+	}))
+	defer batchSrv.Close()
+	batchClient := &globalpingClient{base: batchSrv.URL, client: batchSrv.Client(), now: func() time.Time { return now }}
+	if err := runNetworkMonitorBatch(context.Background(), s, batchClient, now); err != nil {
+		t.Fatal(err)
+	}
+	if created.Load() != 3 || maxInFlight.Load() < 2 {
+		t.Fatalf("expected bounded concurrency of 3 hosts in one batch, got created=%d maxInFlight=%d", created.Load(), maxInFlight.Load())
 	}
 }

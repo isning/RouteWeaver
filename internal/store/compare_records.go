@@ -168,16 +168,26 @@ func sameObservationHeartbeatAdvance(actual, want any) bool {
 		if !okW {
 			return false
 		}
-		aTimeStr, _ := aObs["observedAt"].(string)
-		wTimeStr, _ := wObs["observedAt"].(string)
-		if aTimeStr != "" && wTimeStr != "" {
-			aTime, errA := time.Parse(time.RFC3339Nano, aTimeStr)
-			wTime, errW := time.Parse(time.RFC3339Nano, wTimeStr)
-			if errA != nil || errW != nil || aTime.Before(wTime) {
+		aRaw, aHas := aObs["observedAt"]
+		wRaw, wHas := wObs["observedAt"]
+		if aHas != wHas {
+			return false
+		}
+		if aHas {
+			aTimeStr, okAT := aRaw.(string)
+			wTimeStr, okWT := wRaw.(string)
+			if !okAT || !okWT {
 				return false
 			}
-		} else if aTimeStr != wTimeStr {
-			return false
+			if aTimeStr != "" && wTimeStr != "" {
+				aTime, errA := time.Parse(time.RFC3339Nano, aTimeStr)
+				wTime, errW := time.Parse(time.RFC3339Nano, wTimeStr)
+				if errA != nil || errW != nil || aTime.Before(wTime) {
+					return false
+				}
+			} else if aTimeStr != wTimeStr {
+				return false
+			}
 		}
 		aObsCopy := make(map[string]any, len(aObs))
 		for k, v := range aObs {

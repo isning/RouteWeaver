@@ -151,17 +151,14 @@ func (h *server) buildInstanceDeploymentSummary(res *compiledInstanceResult) ins
 }
 
 func (h *server) listInstanceDeployments(w http.ResponseWriter, r *http.Request) {
-	raws, err := h.s.List("core-instances")
+	inv, err := h.preloadCompiledInventory()
 	if err != nil {
 		storeError(w, err)
 		return
 	}
-	instances := make([]domain.CoreInstance, 0, len(raws))
-	for _, raw := range raws {
-		var ci domain.CoreInstance
-		if json.Unmarshal(raw, &ci) == nil && ci.ID != "" {
-			instances = append(instances, ci)
-		}
+	instances := make([]domain.CoreInstance, 0, len(inv.Instances))
+	for _, ci := range inv.Instances {
+		instances = append(instances, ci)
 	}
 	sort.Slice(instances, func(i, j int) bool {
 		if instances[i].HostID != instances[j].HostID {
@@ -171,7 +168,7 @@ func (h *server) listInstanceDeployments(w http.ResponseWriter, r *http.Request)
 	})
 	out := make([]instanceDeploymentSummary, 0, len(instances))
 	for _, ci := range instances {
-		compiled, err := h.compileInstanceDeployment(ci.ID)
+		compiled, err := h.compileInstanceDeploymentWithInventory(ci.ID, inv)
 		if err != nil {
 			storeError(w, err)
 			return
@@ -639,12 +636,12 @@ func (h *server) deployInstanceDeployments(w http.ResponseWriter, r *http.Reques
 				}
 				routeSyncWrites = append(routeSyncWrites, store.RecordWrite{Kind: "published-routes", ID: route.ID, Value: route})
 			}
-			var fp domain.ForwardingPath
-			if h.s.Get("forwarding-paths", route.ID, &fp) == nil && fp.Enabled &&
+			if fp, ok := compiledByID[id].PathSnapshots[route.ID]; ok && fp.Enabled &&
 				(fp.Exposure == "" || fp.Exposure == domain.ForwardingPathExposurePublic) &&
 				(fp.PublicHost != route.PublicHost || fp.PublicPort != route.PublicPort) {
 				fp.PublicHost = route.PublicHost
 				fp.PublicPort = route.PublicPort
+				fp.UpdatedAt = now
 				routeSyncWrites = append(routeSyncWrites, store.RecordWrite{Kind: "forwarding-paths", ID: fp.ID, Value: fp})
 			}
 		}

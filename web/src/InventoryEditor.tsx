@@ -592,6 +592,9 @@ export function InventoryEditor({
     },
     onSuccess: (saved) => {
       client.invalidateQueries({ queryKey: ["infrastructure"] });
+      client.invalidateQueries({ queryKey: ["forwarding-paths"] });
+      client.invalidateQueries({ queryKey: ["instance-deployments"] });
+      client.invalidateQueries({ queryKey: ["instance-deployment-previews"] });
       const name = entity?.kind === "core-instances"
         ? coreName(saved as CoreInstance)
         : saved.name;

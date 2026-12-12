@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -46,10 +47,10 @@ func (h *server) routeServerDeploymentID(proof *preparedFleet, route domain.Publ
 	var ep domain.ManagedEndpoint
 	if proof != nil {
 		if h.fleetRead(proof, "managed-endpoints", route.Path.Entry, &ep, false) == nil && ep.InstanceID != "" {
-			return "instdeploy_" + ep.InstanceID
+			return domain.InstanceDeploymentID(ep.InstanceID)
 		}
 	} else if h.s.Get("managed-endpoints", route.Path.Entry, &ep) == nil && ep.InstanceID != "" {
-		return "instdeploy_" + ep.InstanceID
+		return domain.InstanceDeploymentID(ep.InstanceID)
 	}
 	return route.DeploymentID
 }
@@ -73,13 +74,40 @@ func (h *server) requiresIndependentMetering(owner string, p Profile, inputs *te
 			err = h.s.TenantGet(owner, "platform-entries", entryID, &g)
 		}
 		if err != nil {
-			return true, nil
-		}
-		var fp domain.ForwardingPath
-		if err := h.s.Get("forwarding-paths", g.RouteID, &fp); err != nil {
 			if errors.Is(err, store.ErrNotFound) {
 				return true, nil
 			}
+			return false, err
+		}
+		var fpRaw json.RawMessage
+		var fpErr error
+		if inputs != nil {
+			key := "forwarding-paths\x00" + g.RouteID
+			if c, ok := inputs.records[key]; ok {
+				if c.Expected == nil {
+					fpErr = store.ErrNotFound
+				} else {
+					fpRaw = c.Expected.(json.RawMessage)
+				}
+			} else {
+				fpErr = h.s.Get("forwarding-paths", g.RouteID, &fpRaw)
+				if fpErr == nil {
+					inputs.records[key] = store.RecordCompare{Kind: "forwarding-paths", ID: g.RouteID, Expected: fpRaw}
+				} else if errors.Is(fpErr, store.ErrNotFound) {
+					inputs.records[key] = store.RecordCompare{Kind: "forwarding-paths", ID: g.RouteID, Expected: nil}
+				}
+			}
+		} else {
+			fpErr = h.s.Get("forwarding-paths", g.RouteID, &fpRaw)
+		}
+		if fpErr != nil {
+			if errors.Is(fpErr, store.ErrNotFound) {
+				return true, nil
+			}
+			return false, fpErr
+		}
+		var fp domain.ForwardingPath
+		if err := json.Unmarshal(fpRaw, &fp); err != nil {
 			return false, err
 		}
 	}

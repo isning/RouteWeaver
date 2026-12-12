@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"routeweaver/internal/auth"
+	"routeweaver/internal/resources"
 	"sync"
 	"time"
 
@@ -31,7 +32,27 @@ type subscriptionVerification struct {
 }
 
 func newSubscriptionVerification() *subscriptionVerification {
-	return &subscriptionVerification{client: &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{Proxy: nil}, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}, now: time.Now, challenges: map[string]subscriptionChallenge{}}
+	transport := &http.Transport{
+		Proxy:                  nil,
+		TLSHandshakeTimeout:    10 * time.Second,
+		ResponseHeaderTimeout:  10 * time.Second,
+		MaxResponseHeaderBytes: 32 << 10,
+		DisableKeepAlives:      true,
+	}
+	if !allowNonPublicSubscriptionOriginForTest {
+		transport.DialContext = resources.PublicDialer()
+	}
+	return &subscriptionVerification{
+		client: &http.Client{
+			Timeout:   10 * time.Second,
+			Transport: transport,
+			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
+		now:        time.Now,
+		challenges: map[string]subscriptionChallenge{},
+	}
 }
 func (v *subscriptionVerification) verify(ctx context.Context, origin string) error {
 	canonical, err := CanonicalSubscriptionOrigin(origin)

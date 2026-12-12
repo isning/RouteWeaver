@@ -217,13 +217,12 @@ func (h *server) registerHostAgent(r chi.Router) {
 			fail(w, 400, "invalid agent platform")
 			return
 		}
-		proof := preparedFleet{}
 		var current hostEnrollment
-		if err := h.fleetRead(&proof, "host-enrollments", parent.NodeID, &current, false); err != nil || current != parent {
+		if err := h.s.Get("host-enrollments", parent.NodeID, &current); err != nil || current != parent {
 			fail(w, 401, "host agent enrollment superseded")
 			return
 		}
-		records, err := h.fleetList(&proof, "core-instances")
+		records, err := h.s.List("core-instances")
 		if err != nil {
 			storeError(w, err)
 			return
@@ -239,7 +238,7 @@ func (h *server) registerHostAgent(r chi.Router) {
 				continue
 			}
 			var child Enrollment
-			if h.fleetRead(&proof, "instance-enrollments", instance.ID, &child, false) != nil || child.Revoked || child.HostEnrollmentEpoch != parent.EnrollmentEpoch || child.Scope.NodeID != parent.NodeID || child.Scope.InstanceID != instance.ID || !time.Now().Before(child.ExpiresAt) {
+			if h.s.Get("instance-enrollments", instance.ID, &child) != nil || child.Revoked || child.HostEnrollmentEpoch != parent.EnrollmentEpoch || child.Scope.NodeID != parent.NodeID || child.Scope.InstanceID != instance.ID || !time.Now().Before(child.ExpiresAt) {
 				fail(w, 409, "core enrollment requires host reconciliation")
 				return
 			}
@@ -257,18 +256,21 @@ func (h *server) registerHostAgent(r chi.Router) {
 		sort.Slice(assignments.Instances, func(i, j int) bool {
 			return assignments.Instances[i].Instance.ID < assignments.Instances[j].Instance.ID
 		})
-		if platform == "" {
-			var previous hostAgentReceipt
-			if err = h.fleetRead(&proof, "host-agent-receipts", parent.NodeID, &previous, true); err != nil {
-				storeError(w, err)
-				return
-			}
-			if previous.EnrollmentEpoch == parent.EnrollmentEpoch {
+		compares := []store.RecordCompare{{Kind: "host-enrollments", ID: parent.NodeID, Expected: current}}
+		var previous hostAgentReceipt
+		var expectedReceipt any
+		if err = h.s.Get("host-agent-receipts", parent.NodeID, &previous); err == nil {
+			expectedReceipt = previous
+			if platform == "" && previous.EnrollmentEpoch == parent.EnrollmentEpoch {
 				platform = previous.Platform
 			}
+		} else if !errors.Is(err, store.ErrNotFound) {
+			storeError(w, err)
+			return
 		}
+		compares = append(compares, store.RecordCompare{Kind: "host-agent-receipts", ID: parent.NodeID, Expected: expectedReceipt})
 		receipt := hostAgentReceipt{EnrollmentEpoch: parent.EnrollmentEpoch, LastSeen: time.Now().UTC(), Platform: platform}
-		if err = h.s.CompareSetsAndPutRecords(proof.Compares, proof.Sets, []store.RecordWrite{{Kind: "host-agent-receipts", ID: parent.NodeID, Value: receipt}}); err != nil {
+		if err = h.s.CompareAndPutRecords(compares, []store.RecordWrite{{Kind: "host-agent-receipts", ID: parent.NodeID, Value: receipt}}); err != nil {
 			storeError(w, err)
 			return
 		}

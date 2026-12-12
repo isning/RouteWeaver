@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/go-chi/chi/v5"
 	"routeweaver/internal/controlprotocol"
@@ -20,25 +21,40 @@ type xrayGeoCatalog struct {
 	Attrs   map[string][]string `json:"geositeAttributes"`
 }
 
+func buildXrayGeoCatalog(artifacts []domain.Artifact) (xrayGeoCatalog, int, string) {
+	catalog := xrayGeoCatalog{GeoIP: []string{}, GeoSite: []string{}, Attrs: map[string][]string{}}
+	for _, artifact := range artifacts {
+		data, err := controlprotocol.ArtifactBytes(artifact)
+		if err != nil {
+			return xrayGeoCatalog{}, http.StatusInternalServerError, "cannot read configured Xray geodata"
+		}
+		switch artifact.Path {
+		case "geoip.dat":
+			catalog.GeoIP, err = xrayGeoCodes(data)
+		case "geosite.dat":
+			catalog.GeoSite, catalog.Attrs, err = xrayGeoSiteCodes(data)
+		}
+		if err != nil {
+			return xrayGeoCatalog{}, http.StatusInternalServerError, "configured Xray geodata is invalid"
+		}
+	}
+	return catalog, 0, ""
+}
+
 func (h *server) registerXrayGeoCatalog(r chi.Router) {
+	var (
+		once      sync.Once
+		catalog   xrayGeoCatalog
+		errStatus int
+		errMsg    string
+	)
 	r.Get("/admin/server-geodata/catalog", func(w http.ResponseWriter, r *http.Request) {
-		catalog := xrayGeoCatalog{GeoIP: []string{}, GeoSite: []string{}, Attrs: map[string][]string{}}
-		for _, artifact := range h.opts.XrayGeoData {
-			data, err := controlprotocol.ArtifactBytes(artifact)
-			if err != nil {
-				fail(w, http.StatusInternalServerError, "cannot read configured Xray geodata")
-				return
-			}
-			switch artifact.Path {
-			case "geoip.dat":
-				catalog.GeoIP, err = xrayGeoCodes(data)
-			case "geosite.dat":
-				catalog.GeoSite, catalog.Attrs, err = xrayGeoSiteCodes(data)
-			}
-			if err != nil {
-				fail(w, http.StatusInternalServerError, "configured Xray geodata is invalid")
-				return
-			}
+		once.Do(func() {
+			catalog, errStatus, errMsg = buildXrayGeoCatalog(h.opts.XrayGeoData)
+		})
+		if errStatus != 0 {
+			fail(w, errStatus, errMsg)
+			return
 		}
 		writeJSON(w, http.StatusOK, catalog)
 	})
@@ -75,19 +91,20 @@ func xrayGeoCodes(data []byte) ([]string, error) {
 }
 
 func xrayGeoSiteCodes(data []byte) ([]string, map[string][]string, error) {
-	codes, err := xrayGeoCodes(data)
-	if err != nil {
-		return nil, nil, err
-	}
+	codeSet := map[string]bool{}
 	attributeSet := map[string]map[string]bool{}
 	attributeCount := 0
-	err = walkProto(data, func(field, wire int, value []byte) error {
+	err := walkProto(data, func(field, wire int, value []byte) error {
 		if field != 1 || wire != 2 {
 			return nil
 		}
 		code, err := protoStringField(value, 1)
-		if err != nil {
-			return err
+		if err != nil || !validGeoCode(code) {
+			return fmt.Errorf("invalid geodata code %q", code)
+		}
+		codeSet[code] = true
+		if len(codeSet) > 20000 {
+			return errors.New("geodata catalog exceeds category limit")
 		}
 		seen := map[string]bool{}
 		if err := walkProto(value, func(field, wire int, nested []byte) error {
@@ -123,8 +140,16 @@ func xrayGeoSiteCodes(data []byte) ([]string, map[string][]string, error) {
 		return nil
 	})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("invalid geodata catalog: %w", err)
 	}
+	if len(codeSet) == 0 {
+		return nil, nil, errors.New("empty geodata catalog")
+	}
+	codes := make([]string, 0, len(codeSet))
+	for code := range codeSet {
+		codes = append(codes, code)
+	}
+	sort.Strings(codes)
 	attributes := make(map[string][]string, len(attributeSet))
 	for code, set := range attributeSet {
 		for attribute := range set {

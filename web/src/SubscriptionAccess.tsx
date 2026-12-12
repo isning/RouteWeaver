@@ -80,20 +80,21 @@ function OutputDevicePolicy({ output }: { output: Output }) {
   const [expanded, setExpanded] = useState(false);
   const query = useQuery({
     queryKey: ["output-devices", output.id],
-    queryFn: () => request<{ deviceLimit: number; devices: Array<{
+    queryFn: () => request<{ deviceLimit: number; devices?: Array<{
       id: string; firstSeen: string; lastSeen: string; userAgent?: string;
       os?: string; osVersion?: string; model?: string;
-    }> }>(`/me/outputs/${output.id}/devices`),
+    }> | null }>(`/me/outputs/${output.id}/devices`),
     enabled: output.status === "published" && expanded,
   });
   const [enabled, setEnabled] = useState((output.deviceLimit || 0) > 0);
   const [limit, setLimit] = useState(String(output.deviceLimit || 1));
+  const [dirty, setDirty] = useState(false);
   useEffect(() => {
-    if (query.data) {
+    if (query.data && !dirty) {
       setEnabled(query.data.deviceLimit > 0);
       setLimit(String(query.data.deviceLimit || 1));
     }
-  }, [query.data]);
+  }, [query.data, dirty]);
   const save = useMutation({
     mutationFn: () => request<Output>(`/me/outputs/${output.id}/device-limit`, {
       method: "PUT", body: JSON.stringify({ limit: enabled ? Number(limit) : 0 }),
@@ -103,7 +104,9 @@ function OutputDevicePolicy({ output }: { output: Output }) {
         client.invalidateQueries({ queryKey: ["output-devices", output.id] }),
         client.invalidateQueries({ queryKey: ["outputs"] }),
       ]);
+      setDirty(false);
       setEnabled((updated.deviceLimit || 0) > 0);
+      setLimit(String(updated.deviceLimit || 1));
       toast.success("订阅拉取限制已保存");
     },
   });
@@ -137,7 +140,10 @@ function OutputDevicePolicy({ output }: { output: Output }) {
               id={`device-limit-${output.id}`}
               checked={enabled}
               disabled={save.isPending || query.isPending}
-              onCheckedChange={setEnabled}
+              onCheckedChange={(checked) => {
+                setDirty(true);
+                setEnabled(checked);
+              }}
             />
           </div>
           {enabled && (
@@ -147,7 +153,12 @@ function OutputDevicePolicy({ output }: { output: Output }) {
                 <ChoiceSelect
                   aria-label="最多允许标识数"
                   value={limit}
-                  onValueChange={(value) => value && setLimit(value)}
+                  onValueChange={(value) => {
+                    if (value) {
+                      setDirty(true);
+                      setLimit(value);
+                    }
+                  }}
                   options={[1, 2, 3, 4, 5, 10, 20, 64].map((value) => ({ value: String(value), label: String(value) }))}
                   disabled={save.isPending}
                 />
@@ -158,15 +169,19 @@ function OutputDevicePolicy({ output }: { output: Output }) {
             保存限制
           </ActionButton>
           <ErrorNotice error={query.error || save.error} />
-          {query.data && (
-            <p className="text-sm text-muted-foreground">
-              已记录 {query.data.devices.length} 个客户端标识
-              {query.data.deviceLimit > 0 ? `，当前限额 ${query.data.deviceLimit} 个` : "，当前不限标识数"}
-            </p>
-          )}
-          {query.data && query.data.devices.length > 0 ? (
-            <ul className="divide-y rounded-lg border">
-              {query.data.devices.map((device) => (
+          {(() => {
+            const devices = query.data?.devices ?? [];
+            return (
+              <>
+                {query.data && (
+                  <p className="text-sm text-muted-foreground">
+                    已记录 {devices.length} 个客户端标识
+                    {query.data.deviceLimit > 0 ? `，当前限额 ${query.data.deviceLimit} 个` : "，当前不限标识数"}
+                  </p>
+                )}
+                {query.data && devices.length > 0 ? (
+                  <ul className="divide-y rounded-lg border">
+                    {devices.map((device) => (
                 <li key={device.id} className="flex flex-wrap items-center justify-between gap-3 p-3">
                   <div className="min-w-0 space-y-1">
               <p className="text-sm font-medium">{[device.model, device.os, device.osVersion].filter(Boolean).join("，") || "客户端标识"}</p>
@@ -177,8 +192,11 @@ function OutputDevicePolicy({ output }: { output: Output }) {
                   </ActionButton>
                 </li>
               ))}
-            </ul>
-          ) : query.isSuccess ? null : null}
+                  </ul>
+                ) : query.isSuccess ? null : null}
+              </>
+            );
+          })()}
         </AccordionContent>
       </AccordionItem>
     </Accordion>
@@ -676,7 +694,7 @@ function OutputAccessTask({
                   </div>
                 </div>
               )}
-              {output && <OutputDevicePolicy output={output} />}
+              {output && <OutputDevicePolicy key={output.id} output={output} />}
             </QueryState>
           </div>
         </div>

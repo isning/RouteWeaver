@@ -26,12 +26,12 @@ import (
 )
 
 func TestSubscriptionTemplateValidation(t *testing.T) {
-	for _, v := range []string{"", "http://192.168.1.1:8080/sub/{token}", "https://example.com/download?token={token}&name=test", "https://my.ai.com/feed?sub={token}"} {
+	for _, v := range []string{"", "http://1.1.1.1:8080/sub/{token}", "https://example.com/download?token={token}&name=test", "https://my.ai.com/feed?sub={token}"} {
 		if _, err := canonicalSubscriptionTemplate(v); err != nil {
 			t.Errorf("valid %q: %v", v, err)
 		}
 	}
-	for _, v := range []string{"ftp://example.com/{token}", "https://example.com/sub", "https://example.com/{token}/{token}", "https://{token}.example.com/sub", "https://user:pass@example.com/{token}", "https://example.com/api/{token}", "https://example.com/feed/prefix-{token}", "https://example.com/{unknown}/{token}"} {
+	for _, v := range []string{"ftp://example.com/{token}", "http://192.168.1.1:8080/sub/{token}", "http://127.0.0.1:8080/sub/{token}", "https://example.com/sub", "https://example.com/{token}/{token}", "https://{token}.example.com/sub", "https://user:pass@example.com/{token}", "https://example.com/api/{token}", "https://example.com/feed/prefix-{token}", "https://example.com/{unknown}/{token}"} {
 		if _, err := canonicalSubscriptionTemplate(v); err == nil {
 			t.Errorf("accepted %q", v)
 		}
@@ -146,7 +146,7 @@ func TestSubscriptionTemplateDeliveryAndRevocation(t *testing.T) {
 		t.Fatalf("incorrect dedicated link default: %d", code)
 	}
 	revision := 0
-	for _, template := range []string{"http://192.168.1.1:8080/sub/{token}?name=test", "https://example.com/download?token={token}&name=test", "https://my.ai.com/feed/{token}/bundle?name=test", "https://my.ai.com/feed?sub={token}"} {
+	for _, template := range []string{"http://1.1.1.1:8080/sub/{token}?name=test", "https://example.com/download?token={token}&name=test", "https://my.ai.com/feed/{token}/bundle?name=test", "https://my.ai.com/feed?sub={token}"} {
 		code, state := subscriptionRequest(t, h, "PUT", "/api/admin/subscription-origin", map[string]any{"origin": "", "linkTemplate": template, "applyImmediately": true, "expectedRevision": revision}, true)
 		if code != 200 {
 			t.Fatalf("save %d %#v", code, state)
@@ -788,5 +788,45 @@ func TestSubscriptionPageUsesPlatformTimezone(t *testing.T) {
 	if response.Code != 200 ||
 		!strings.Contains(html.UnescapeString(response.Body.String()), `<time datetime="2030-01-01T18:30:00Z">2030-01-02 03:30 UTC+09:00</time>`) {
 		t.Fatalf("subscription page did not render the timezone-adjusted expiry: %d", response.Code)
+	}
+}
+
+func TestSubscriptionPageResolvesRelativeImportURLsWithoutCanParse(t *testing.T) {
+	if strings.Contains(subscriptionPageScript, "URL.canParse") {
+		t.Fatal("subscription_page.js must not rely on URL.canParse for older mobile WebViews")
+	}
+	if !strings.Contains(subscriptionPageScript, "window.location.origin") || !strings.Contains(subscriptionPageScript, "data-import-client") {
+		t.Fatal("subscription_page.js must resolve relative client import URLs against window.location.origin")
+	}
+	output := Output{ID: "rel-import", Name: "Rel", Mode: render.NodesOnly, ShareLinks: "vless://node.example", SingBoxAlternative: `{"outbounds":[]}`, Target: render.Target{AdapterID: "mihomo"}}
+	w := httptest.NewRecorder()
+	serveSubscriptionPage(w, output, subscriptionPageInfo{Title: "Rel"}, "/feed/tok", false, func(format string) string { return "/feed/tok/" + format })
+	body := w.Body.String()
+	for _, want := range []string{
+		`data-import-client="shadowrocket" data-import-url="/feed/tok"`,
+		`data-import-client="v2rayng" data-import-url="/feed/tok"`,
+		`data-import-client="sing-box" data-import-url="/feed/tok/sing-box"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("missing %s in subscription page", want)
+		}
+	}
+}
+
+func TestSubscriptionTemplateRejectsXHwidHeadersAndCachesRegexes(t *testing.T) {
+	for _, header := range []string{"X-HWID", "X-Hwid-Active", "X-Hwid-Limit", "x-hwid-custom"} {
+		if _, err := validateSubscriptionResponseHeaders(map[string]string{header: "1"}); err == nil {
+			t.Fatalf("reserved header %q was accepted", header)
+		}
+	}
+	tmpl := "https://sub.example.com/custom/{token}"
+	first := compiledSubscriptionTemplates.get(101, tmpl)
+	second := compiledSubscriptionTemplates.get(101, tmpl)
+	if len(first) == 0 || len(first) != len(second) || first[0].pattern != second[0].pattern {
+		t.Fatal("compiled template regexes were not cached for the same revision")
+	}
+	third := compiledSubscriptionTemplates.get(102, tmpl)
+	if third[0].pattern == first[0].pattern {
+		t.Fatal("compiled template cache did not refresh on revision change")
 	}
 }

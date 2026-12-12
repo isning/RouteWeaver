@@ -32,20 +32,18 @@ var xrayNativeAllowedOutboundProtocols = []string{
 
 var xrayNativeSafeSockoptKeys = map[string]bool{
 	"mark":                 true,
-	"tcpFastOpen":          true,
-	"tcpKeepAliveIdle":     true,
-	"tcpKeepAliveInterval": true,
-	"tcpCongestion":        true,
+	"tcpfastopen":          true,
+	"tcpkeepaliveidle":     true,
+	"tcpkeepaliveinterval": true,
 	"tcpcongestion":        true,
-	"tcpWindowClamp":       true,
-	"tcpMaxSeg":            true,
-	"tcpUserTimeout":       true,
+	"tcpwindowclamp":       true,
+	"tcpmaxseg":            true,
+	"tcpusertimeout":       true,
 	"v6only":               true,
-	"V6Only":               true,
 	"interface":            true,
-	"domainStrategy":       true,
-	"happyEyeballs":        true,
-	"dialerProxy":          true,
+	"domainstrategy":       true,
+	"happyeyeballs":        true,
+	"dialerproxy":          true,
 }
 
 func validateServerNativeCore(instance domain.CoreInstance) error {
@@ -184,11 +182,12 @@ func safeXrayField(key string) string {
 
 func validateXrayServerPatchScope(patch map[string]any) error {
 	for key := range patch {
-		switch key {
+		lower := strings.ToLower(key)
+		switch lower {
 		case "inbounds":
 			return serverNativeError("PROTECTED_FIELD", "/inbounds", "managed Xray listeners must be declared as RouteWeaver endpoints so all traffic passes admission")
 		case "api", "stats", "reverse", "fakedns":
-			return serverNativeError("PROTECTED_FIELD", "/"+key, key+" is unsupported on managed Xray")
+			return serverNativeError("PROTECTED_FIELD", "/"+lower, lower+" is unsupported on managed Xray")
 		default:
 			if !has(xrayNativeTopLevelSections, key) {
 				return serverNativeError("PROTECTED_FIELD", "/"+safeXrayField(key), "unknown or protected top-level Xray field")
@@ -198,61 +197,84 @@ func validateXrayServerPatchScope(patch map[string]any) error {
 	return walkXrayServerSafetyTree(patch, "", false)
 }
 
+func rejectXrayNilValues(value any, path string) error {
+	switch v := value.(type) {
+	case nil:
+		return serverNativeError("DELETE_CONFLICT", path, "null deletion is not supported; omit the field instead")
+	case map[string]any:
+		for key, child := range v {
+			if err := rejectXrayNilValues(child, path+"/"+safeXrayField(key)); err != nil {
+				return err
+			}
+		}
+	case []any:
+		for i, item := range v {
+			if err := rejectXrayNilValues(item, fmt.Sprintf("%s/%d", path, i)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func lookupFieldCI(obj map[string]any, target string) (any, bool) {
+	for k, v := range obj {
+		if strings.ToLower(k) == target {
+			return v, true
+		}
+	}
+	return nil, false
+}
+
 func walkXrayServerSafetyTree(value any, path string, inOutboundSettings bool) error {
 	switch v := value.(type) {
+	case nil:
+		return serverNativeError("DELETE_CONFLICT", path, "null deletion is not supported; omit the field instead")
 	case map[string]any:
 		if path == "/dns" {
-			if tag, ok := v["tag"]; ok && tag != nil {
+			if tag, ok := lookupFieldCI(v, "tag"); ok && tag != nil {
 				return serverNativeError("PROTECTED_FIELD", path+"/tag", "dns.tag is reserved for RouteWeaver DNS routing")
 			}
 		}
 		for key, child := range v {
+			lower := strings.ToLower(key)
 			next := path + "/" + safeXrayField(key)
-			nextOutboundSettings := inOutboundSettings || (strings.HasPrefix(path, "/outbounds/") && strings.Count(path, "/") == 2 && key == "settings")
-			switch key {
-			case "proxySettings":
-				if child != nil {
-					return serverNativeError("PROTECTED_FIELD", next, "managed outbound proxySettings is unsupported; use sockopt.dialerProxy")
-				}
+			if child == nil {
+				return serverNativeError("DELETE_CONFLICT", next, "null deletion is not supported; omit the field instead")
+			}
+			nextOutboundSettings := inOutboundSettings || (strings.HasPrefix(path, "/outbounds/") && strings.Count(path, "/") == 2 && lower == "settings")
+			switch lower {
+			case "proxysettings":
+				return serverNativeError("PROTECTED_FIELD", next, "managed outbound proxySettings is unsupported; use sockopt.dialerProxy")
 			case "reverse":
-				if child != nil {
-					return serverNativeError("PROTECTED_FIELD", next, "reverse tunnels are unsupported on managed Xray")
-				}
-			case "echSockopt":
-				if child != nil {
-					return serverNativeError("PROTECTED_FIELD", next, "echSockopt is unsupported on managed Xray")
-				}
-			case "pinnedPeerCertSha256":
-				if child != nil {
-					return serverNativeError("PROTECTED_FIELD", next, "certificate pinning is unsupported on managed Xray")
-				}
-			case "allowInsecure":
+				return serverNativeError("PROTECTED_FIELD", next, "reverse tunnels are unsupported on managed Xray")
+			case "echsockopt":
+				return serverNativeError("PROTECTED_FIELD", next, "echSockopt is unsupported on managed Xray")
+			case "pinnedpeercertsha256":
+				return serverNativeError("PROTECTED_FIELD", next, "certificate pinning is unsupported on managed Xray")
+			case "allowinsecure":
 				if enabled, ok := child.(bool); ok && enabled {
 					return serverNativeError("PROTECTED_FIELD", next, "allowInsecure TLS is unsupported on managed Xray")
 				}
 			case "redirect":
-				if inOutboundSettings && child != nil {
+				if inOutboundSettings {
 					return serverNativeError("PROTECTED_FIELD", next, "freedom redirect is unsupported on managed Xray")
 				}
 			case "sockopt":
-				if child != nil {
-					if err := validateXrayNativeSockopt(child, next); err != nil {
-						return err
-					}
-					continue
+				if err := validateXrayNativeSockopt(child, next); err != nil {
+					return err
 				}
+				continue
 			case "finalmask":
-				if child != nil {
-					if err := validateXrayNativeFinalMask(child, next); err != nil {
-						return err
-					}
-					continue
+				if err := validateXrayNativeFinalMask(child, next); err != nil {
+					return err
 				}
+				continue
 			case "target", "dest", "address", "listen":
 				if s, ok := child.(string); ok && (strings.HasPrefix(s, "/") || strings.HasPrefix(s, "@")) {
 					return serverNativeError("PROTECTED_FIELD", next, "Unix domain socket targets are unsupported on managed Xray")
 				}
-			case "inboundTag":
+			case "inboundtag":
 				if err := validateXrayNativeInboundTagRef(child, next); err != nil {
 					return err
 				}
@@ -264,6 +286,9 @@ func walkXrayServerSafetyTree(value any, path string, inOutboundSettings bool) e
 	case []any:
 		for i, item := range v {
 			next := fmt.Sprintf("%s/%d", path, i)
+			if item == nil {
+				return serverNativeError("DELETE_CONFLICT", next, "null deletion is not supported; omit the field instead")
+			}
 			if path == "/outbounds" {
 				if err := validateXrayNativeOutboundItem(item, next); err != nil {
 					return err
@@ -283,10 +308,15 @@ func validateXrayNativeSockopt(raw any, path string) error {
 		return serverNativeError("SYNTAX", path, "sockopt must be a JSON object")
 	}
 	for key, val := range obj {
-		if !xrayNativeSafeSockoptKeys[key] {
-			return serverNativeError("PROTECTED_FIELD", path+"/"+safeField(key), "unsupported managed Xray sockopt option")
+		next := path + "/" + safeField(key)
+		if err := rejectXrayNilValues(val, next); err != nil {
+			return err
 		}
-		if key == "dialerProxy" {
+		lower := strings.ToLower(key)
+		if !xrayNativeSafeSockoptKeys[lower] {
+			return serverNativeError("PROTECTED_FIELD", next, "unsupported managed Xray sockopt option")
+		}
+		if lower == "dialerproxy" {
 			tag, ok := val.(string)
 			if !ok || strings.TrimSpace(tag) == "" {
 				return serverNativeError("REFERENCE", path+"/dialerProxy", "dialerProxy must name a valid outbound tag")
@@ -301,8 +331,15 @@ func validateXrayNativeFinalMask(raw any, path string) error {
 	if !ok {
 		return serverNativeError("SYNTAX", path, "finalmask must be a JSON object")
 	}
-	for _, family := range []string{"tcp", "udp"} {
-		items, ok := obj[family].([]any)
+	for key, val := range obj {
+		if err := rejectXrayNilValues(val, path+"/"+safeXrayField(key)); err != nil {
+			return err
+		}
+		lower := strings.ToLower(key)
+		if lower != "tcp" && lower != "udp" {
+			continue
+		}
+		items, ok := val.([]any)
 		if !ok {
 			continue
 		}
@@ -311,9 +348,11 @@ func validateXrayNativeFinalMask(raw any, path string) error {
 			if !ok {
 				continue
 			}
-			kind, _ := m["type"].(string)
-			if isDisallowedManagedFinalMask(kind) {
-				return serverNativeError("PROTECTED_FIELD", fmt.Sprintf("%s/%s/%d/type", path, family, i), "unsupported managed Xray finalmask type")
+			if rawKind, exists := lookupFieldCI(m, "type"); exists {
+				kind, _ := rawKind.(string)
+				if isDisallowedManagedFinalMask(kind) {
+					return serverNativeError("PROTECTED_FIELD", fmt.Sprintf("%s/%s/%d/type", path, lower, i), "unsupported managed Xray finalmask type")
+				}
 			}
 		}
 	}
@@ -341,12 +380,28 @@ func validateXrayNativeOutboundItem(raw any, path string) error {
 	if !ok {
 		return serverNativeError("SYNTAX", path, "each outbound must be a JSON object")
 	}
-	tag, ok := obj["tag"].(string)
-	if !ok || !domain.ValidID(tag) {
+	var tagVal, protoVal any
+	var hasTag, hasProto bool
+	for k, v := range obj {
+		switch strings.ToLower(k) {
+		case "tag":
+			if hasTag {
+				return serverNativeError("IDENTITY_CONFLICT", path+"/tag", "duplicate outbound tag field")
+			}
+			tagVal, hasTag = v, true
+		case "protocol":
+			if hasProto {
+				return serverNativeError("PROTECTED_FIELD", path+"/protocol", "duplicate outbound protocol field")
+			}
+			protoVal, hasProto = v, true
+		}
+	}
+	tag, ok := tagVal.(string)
+	if !hasTag || !ok || !domain.ValidID(tag) {
 		return serverNativeError("IDENTITY_CONFLICT", path+"/tag", "every custom outbound requires a valid unique tag")
 	}
-	proto, ok := obj["protocol"].(string)
-	if !ok || !has(xrayNativeAllowedOutboundProtocols, proto) {
+	proto, ok := protoVal.(string)
+	if !hasProto || !ok || !has(xrayNativeAllowedOutboundProtocols, strings.ToLower(proto)) {
 		return serverNativeError("PROTECTED_FIELD", path+"/protocol", "unsupported managed Xray outbound protocol")
 	}
 	return nil
@@ -398,7 +453,8 @@ func composeXrayOutbounds(base, patch map[string]any, raw any) error {
 	seen := map[string]bool{}
 	for i, item := range patchItems {
 		m := item.(map[string]any)
-		tag := m["tag"].(string)
+		rawTag, _ := lookupFieldCI(m, "tag")
+		tag, _ := rawTag.(string)
 		if occupied[tag] || seen[tag] {
 			return serverNativeError("IDENTITY_CONFLICT", fmt.Sprintf("/outbounds/%d/tag", i), "outbound tag conflicts with a managed or duplicate tag")
 		}
@@ -513,7 +569,6 @@ func combineServerXrayRules(generated, userRules []any, ruleMode string) []any {
 		}
 		if isXrayMandatoryUserRule(rule) {
 			mandatory = append(mandatory, item)
-			body = append(body, item)
 			continue
 		}
 		if isXrayDefaultTailRule(rule) {
@@ -523,6 +578,7 @@ func combineServerXrayRules(generated, userRules []any, ruleMode string) []any {
 		body = append(body, item)
 	}
 	out := append([]any{}, head...)
+	out = append(out, mandatory...)
 	switch ruleMode {
 	case "prepend":
 		out = append(out, userRules...)
@@ -532,7 +588,6 @@ func combineServerXrayRules(generated, userRules []any, ruleMode string) []any {
 		out = append(out, userRules...)
 	case "replace":
 		out = append(out, userRules...)
-		out = append(out, mandatory...)
 	}
 	return append(out, tail...)
 }
@@ -589,8 +644,11 @@ func validateXrayMergedReferencesAndCycles(doc map[string]any, checkDeployedRefs
 			if !ok {
 				continue
 			}
-			tag, _ := m["tag"].(string)
-			proto, _ := m["protocol"].(string)
+			rawTag, _ := lookupFieldCI(m, "tag")
+			rawProto, _ := lookupFieldCI(m, "protocol")
+			tag, _ := rawTag.(string)
+			proto, _ := rawProto.(string)
+			proto = strings.ToLower(proto)
 			if tag != "" {
 				outbounds[tag] = proto
 				if via := extractXrayDialerProxy(m); via != "" {
@@ -682,15 +740,18 @@ func validateXrayMergedReferencesAndCycles(doc map[string]any, checkDeployedRefs
 }
 
 func extractXrayDialerProxy(outbound map[string]any) string {
-	stream, _ := outbound["streamSettings"].(map[string]any)
+	rawStream, _ := lookupFieldCI(outbound, "streamsettings")
+	stream, _ := rawStream.(map[string]any)
 	if stream == nil {
 		return ""
 	}
-	sockopt, _ := stream["sockopt"].(map[string]any)
+	rawSockopt, _ := lookupFieldCI(stream, "sockopt")
+	sockopt, _ := rawSockopt.(map[string]any)
 	if sockopt == nil {
 		return ""
 	}
-	via, _ := sockopt["dialerProxy"].(string)
+	rawVia, _ := lookupFieldCI(sockopt, "dialerproxy")
+	via, _ := rawVia.(string)
 	return via
 }
 

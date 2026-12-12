@@ -62,7 +62,7 @@ var reservedSubscriptionHeaders = map[string]struct{}{
 	"transfer-encoding": {}, "upgrade": {}, "vary": {}, "www-authenticate": {},
 	"announce": {}, "profile-title": {}, "profile-update-interval": {}, "profile-web-page-url": {},
 	"subscription-userinfo": {}, "support-url": {},
-	"content-security-policy": {}, "referrer-policy": {}, "server": {}, "x-content-type-options": {}, "x-frame-options": {},
+	"content-security-policy": {}, "referrer-policy": {}, "server": {}, "x-content-type-options": {}, "x-frame-options": {}, "x-hwid": {},
 }
 
 func validateSubscriptionResponseHeaders(input map[string]string) (map[string]string, error) {
@@ -87,7 +87,7 @@ func validateSubscriptionResponseHeaders(input map[string]string) (map[string]st
 			return nil, errors.New("duplicate custom response header name")
 		}
 		seen[lower] = struct{}{}
-		if _, reserved := reservedSubscriptionHeaders[lower]; reserved || strings.HasPrefix(lower, "access-control-") || strings.HasPrefix(lower, "content-") {
+		if _, reserved := reservedSubscriptionHeaders[lower]; reserved || strings.HasPrefix(lower, "access-control-") || strings.HasPrefix(lower, "content-") || strings.HasPrefix(lower, "x-hwid-") {
 			return nil, errors.New("custom response header conflicts with subscription delivery")
 		}
 		if len(value) > 2048 || strings.IndexFunc(value, func(ch rune) bool {

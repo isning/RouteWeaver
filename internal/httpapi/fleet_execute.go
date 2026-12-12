@@ -298,7 +298,7 @@ func (h *server) queueFleetServiceTarget(batchID, targetID, requestID, actor str
 		identity := desired.Identity()
 		target.Attempts = append(target.Attempts, fleet.Attempt{Number: len(target.Attempts) + 1, RequestID: requestID, Identity: &identity, Status: "queued", QueuedAt: now, LeaseExpiresAt: expires})
 		target.Status = "queued"
-		manifest := domain.PublishedManifest{DeploymentID: prepared.Deployment.ID, Fingerprint: serverFingerprint(prepared.Deployment.IR), Identity: domain.DeploymentIdentity{NodeID: identity.NodeID, InstanceID: identity.InstanceID, EnrollmentEpoch: identity.EnrollmentEpoch, AdapterID: identity.AdapterID, CoreVersion: identity.CoreVersion, Generation: identity.Generation, RevisionID: identity.RevisionID, OperationID: identity.OperationID, Digest: identity.Digest}, Program: program, Routes: prepared.Routes, PolicyExpiresAt: expires}
+		manifest := domain.PublishedManifest{DeploymentID: prepared.Deployment.ID, Fingerprint: serverFingerprint(prepared.Deployment.IR), Identity: domain.DeploymentIdentity{NodeID: identity.NodeID, InstanceID: identity.InstanceID, EnrollmentEpoch: identity.EnrollmentEpoch, AdapterID: identity.AdapterID, CoreVersion: identity.CoreVersion, Generation: identity.Generation, RevisionID: identity.RevisionID, OperationID: identity.OperationID, Digest: identity.Digest}, Program: program, Routes: prepared.Routes, PathRevisions: prepared.PathRevisions, PolicyExpiresAt: expires}
 		if len(listeners) > 1 {
 			manifest.Program = listeners[0]
 			manifest.Programs = listeners

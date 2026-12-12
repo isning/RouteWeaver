@@ -1,11 +1,10 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Badge } from "@/components/ui/badge";
 import { ActionButton } from "@/ui-patterns/actions";
-import { ErrorNotice, Section, StatusBadge } from "./components";
-import { Notice } from "@/ui-patterns/notice";
-import { post, request } from "./api";
+import { ErrorNotice, Section } from "./components";
+import { request } from "./api";
 import { dateLabel } from "./model";
-import type { AgentState, CoreInstance, HostRecord } from "./types";
+import type { HostRecord } from "./types";
 
 export interface HostAgentState {
   nodeId: string;
@@ -19,15 +18,6 @@ export interface HostAgentState {
   expiresAt?: string;
   lastSeen?: string;
   platform?: string;
-  services?: Array<{
-    id: string;
-    adapterId: string;
-    version: string;
-    generation: string;
-    phase: "awaiting-agent" | "starting" | "running" | "failed" | "stopped";
-    error?: string;
-    observedAt?: string;
-  }>;
 }
 export const hostAgentPhases: Record<HostAgentState["phase"], string> = {
   unregistered: "未接入",
@@ -36,16 +26,6 @@ export const hostAgentPhases: Record<HostAgentState["phase"], string> = {
   offline: "连接已中断",
   expired: "凭据已到期",
   revoked: "已撤销",
-};
-const servicePhases: Record<
-  NonNullable<HostAgentState["services"]>[number]["phase"],
-  string
-> = {
-  "awaiting-agent": "等待 Agent",
-  starting: "启动中",
-  running: "运行中",
-  failed: "启动失败",
-  stopped: "已停止",
 };
 export interface AgentArtifactsCatalog {
   configuredOrigin?: string;
@@ -248,51 +228,15 @@ export function HostAgentPanel({
                 </span>
               )}
             </div>
-            {(query.data.services ?? []).length === 0 && (
-              query.data.phase === "unregistered" ? (
-                <p className="text-xs leading-relaxed text-muted-foreground">
-                  接入主机 Agent 后，可下发配置并采集资源与网卡流量。
-                </p>
-              ) : query.data.phase === "awaiting-agent" ? (
-                <p className="text-xs leading-relaxed text-muted-foreground">
-                  凭据已签发，正在等待服务器上的 Agent 完成首次连接。
-                </p>
-              ) : null
-            )}
-            {(query.data.services ?? []).length > 0 && (
-              <div
-                className="space-y-2 border-t pt-3"
-                aria-label="服务器服务状态"
-              >
-                {(query.data.services ?? []).map((service) => (
-                  <div
-                    key={service.id}
-                    className="flex min-w-0 flex-wrap items-center gap-2 text-sm"
-                  >
-                    <span className="min-w-0 font-medium">{service.id}</span>
-                    <StatusBadge
-                      tone={
-                        service.phase === "running"
-                          ? "success"
-                          : service.phase === "failed"
-                            ? "danger"
-                            : "neutral"
-                      }
-                    >
-                      {servicePhases[service.phase]}
-                    </StatusBadge>
-                    {service.error && (
-                      <p
-                        className="basis-full break-words text-destructive"
-                        role="status"
-                      >
-                        {service.error}
-                      </p>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
+            {query.data.phase === "unregistered" ? (
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                接入主机 Agent 后，可下发配置并采集资源与网卡流量。
+              </p>
+            ) : query.data.phase === "awaiting-agent" ? (
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                凭据已签发，正在等待服务器上的 Agent 完成首次连接。
+              </p>
+            ) : null}
           </div>
         )
       )}

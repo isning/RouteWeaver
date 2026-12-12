@@ -124,8 +124,11 @@ func applyNativeOverride(p domain.ClientProfileIR, target Target, mode OutputMod
 		}
 		report.Validation = "upstream-json-schema-and-references"
 	}
-	encoded, _ := json.MarshalIndent(final, "", "  ")
-	content := string(encoded) + "\n"
+	encoded, err := marshalIndentedJSONNoHTMLEscape(final)
+	if err != nil {
+		return ClientResult{}, nativeError("MERGE", "/nativeOverride/content", "invalid merged configuration")
+	}
+	content := string(encoded)
 	if err := budget.artifact(content, "final"); err != nil {
 		return ClientResult{}, err
 	}

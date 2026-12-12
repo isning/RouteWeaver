@@ -16,7 +16,7 @@ import { ErrorNotice, Section } from "./components";
 import { loadInfrastructure } from "./infrastructure-data";
 import { newID } from "./model";
 import { useUnsavedChanges } from "./navigation";
-import type { PublishedRoute } from "./PublishedRoutes";
+import type { PublishedRoute } from "./types";
 import { ServerEndpointSelect } from "./ServerEndpointSelect";
 import { TLSMaterial } from "./TLSMaterial";
 import type { Infrastructure, ServerDeployment, ServerTLS } from "./types";

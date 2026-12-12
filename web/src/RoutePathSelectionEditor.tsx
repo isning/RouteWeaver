@@ -9,7 +9,7 @@ import { loadInfrastructure } from "./infrastructure-data";
 import { useUnsavedChanges } from "./navigation";
 import { invalidateOutputInputs } from "./output-comparison";
 import { publicRouteFields, reviewedPublicRoute } from "./PublicRouteEditComparison";
-import type { PublishedRoute } from "./PublishedRoutes";
+import type { PublishedRoute } from "./types";
 import { readOrderedServerPath } from "./server-path-model";
 import { WorkspaceHistoryContext } from "./SubscriptionContext";
 import type { Infrastructure } from "./types";

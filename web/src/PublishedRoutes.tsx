@@ -59,7 +59,16 @@ import {
 import { moveItem, newID } from "./model";
 import { useUnsavedChanges } from "./navigation";
 import { invalidateOutputInputs } from "./output-comparison";
-import type { Infrastructure, PlatformEntry, ServerDeployment, Service } from "./types";
+import type {
+  Infrastructure,
+  PlatformEntry,
+  PublishedRoute,
+  PublishedRouteHop,
+  RoutePathSummary,
+  ServerDeployment,
+  Service,
+} from "./types";
+export type { PublishedRoute };
 import { useDiscardConfirmation } from "./useDiscardConfirmation";
 import { useWorkspaceViewEntry } from "./useWorkspaceViewEntry";
 import { WorkspaceHistoryContext } from "./SubscriptionContext";
@@ -88,50 +97,6 @@ function routeUserChoices(users: { id: string; name: string }[]) {
       searchText: `${label} ${user.id}`,
     };
   });
-}
-interface RoutePathSummary {
-  hops: {
-    kind?: "managed" | "connector";
-    endpointId?: string;
-    connectorId?: string;
-    programEndpointId?: string;
-    name?: string;
-    metadataState: "snapshot" | "unavailable";
-  }[];
-}
-interface PublishedRouteHop {
-  kind: "managed" | "connector";
-  endpointId?: string;
-  connectorId?: string;
-}
-export interface PublishedRoute {
-  revisionToken?: string;
-  id: string;
-  name: string;
-  deploymentId: string;
-  endpointIds: string[];
-  hops?: PublishedRouteHop[];
-  publicHost: string;
-  publicPort: number;
-  status: string;
-  diagnostics: string[];
-  fingerprint?: string;
-  pendingChanges?: boolean;
-  savedPath?: RoutePathSummary;
-  effective?: {
-    publicHost: string;
-    publicPort: number;
-    endpointIds: string[];
-    hops?: PublishedRouteHop[];
-    fingerprint: string;
-    path?: RoutePathSummary;
-  } | null;
-  path?: {
-    id: string;
-    entry: string;
-    exit: string;
-    links: string[];
-  };
 }
 function deriveRouteFromDeployment(
   deployment: ServerDeployment,

@@ -67,6 +67,9 @@ func (m *managedRouter) RouteConnection(ctx context.Context, conn net.Conn, meta
 }
 
 func (m *managedRouter) RouteConnectionEx(ctx context.Context, conn net.Conn, metadata adapter.InboundContext, onClose N.CloseHandlerFunc) {
+	if onClose != nil {
+		onClose = N.OnceClose(onClose)
+	}
 	if passthrough, err := m.runtime.checkDetour(metadata, false); err != nil {
 		N.CloseOnHandshakeFailure(conn, onClose, err)
 		return
@@ -103,6 +106,9 @@ func (m *managedRouter) RoutePacketConnection(ctx context.Context, conn N.Packet
 }
 
 func (m *managedRouter) RoutePacketConnectionEx(ctx context.Context, conn N.PacketConn, metadata adapter.InboundContext, onClose N.CloseHandlerFunc) {
+	if onClose != nil {
+		onClose = N.OnceClose(onClose)
+	}
 	if _, err := m.runtime.checkDetour(metadata, true); err != nil {
 		N.CloseOnHandshakeFailure(conn, onClose, err)
 		return
@@ -367,8 +373,10 @@ func (c *meteredConn) Read(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
-	c.flow.activeIO.Add(1)
-	defer c.flow.activeIO.Done()
+	if !c.flow.beginIO() {
+		return 0, net.ErrClosed
+	}
+	defer c.flow.endIO()
 
 	c.readMu.Lock()
 	defer c.readMu.Unlock()
@@ -430,8 +438,10 @@ func (c *meteredConn) Write(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
-	c.flow.activeIO.Add(1)
-	defer c.flow.activeIO.Done()
+	if !c.flow.beginIO() {
+		return 0, net.ErrClosed
+	}
+	defer c.flow.endIO()
 
 	total := 0
 	for total < len(p) {
@@ -490,8 +500,10 @@ type meteredPacketConn struct {
 var _ N.PacketConn = (*meteredPacketConn)(nil)
 
 func (c *meteredPacketConn) ReadPacket(buffer *buf.Buffer) (M.Socksaddr, error) {
-	c.flow.activeIO.Add(1)
-	defer c.flow.activeIO.Done()
+	if !c.flow.beginIO() {
+		return M.Socksaddr{}, net.ErrClosed
+	}
+	defer c.flow.endIO()
 
 	if err := c.flow.waitAvailable(); err != nil {
 		return M.Socksaddr{}, net.ErrClosed
@@ -522,8 +534,11 @@ func (c *meteredPacketConn) ReadPacket(buffer *buf.Buffer) (M.Socksaddr, error) 
 }
 
 func (c *meteredPacketConn) WritePacket(buffer *buf.Buffer, destination M.Socksaddr) error {
-	c.flow.activeIO.Add(1)
-	defer c.flow.activeIO.Done()
+	if !c.flow.beginIO() {
+		buffer.Release()
+		return net.ErrClosed
+	}
+	defer c.flow.endIO()
 
 	n := buffer.Len()
 	if n > 0 {
@@ -566,11 +581,12 @@ func (c *meteredPacketConn) ReaderMTU() int                     { return N.Calcu
 
 // rateBucket implements a monotonic token bucket for shared duplex entry pacing.
 type rateBucket struct {
-	mu     sync.Mutex
-	bps    float64
-	burst  float64
-	tokens float64
-	last   time.Time
+	mu          sync.Mutex
+	bps         float64
+	burst       float64
+	tokens      float64
+	last        time.Time
+	initialized bool
 }
 
 func newRateBucket(bps int64) *rateBucket {
@@ -586,11 +602,30 @@ func (b *rateBucket) SetRate(bps int64) {
 		b.bps = 0
 		b.burst = 0
 		b.tokens = 0
+		b.initialized = false
 		return
 	}
-	b.bps = float64(bps)
+	rate := float64(bps)
+	if b.initialized && b.bps == rate {
+		return
+	}
+	now := time.Now()
+	if b.initialized && b.bps > 0 {
+		elapsed := now.Sub(b.last).Seconds()
+		if elapsed > 0 {
+			b.tokens += elapsed * b.bps
+			if b.tokens > b.burst {
+				b.tokens = b.burst
+			}
+		}
+	}
+	b.last = now
+	b.bps = rate
 	b.burst = max(b.bps, float64(2*chunkSize))
-	if b.tokens == 0 || b.tokens > b.burst {
+	if !b.initialized {
+		b.tokens = b.burst
+		b.initialized = true
+	} else if b.tokens > b.burst {
 		b.tokens = b.burst
 	}
 }

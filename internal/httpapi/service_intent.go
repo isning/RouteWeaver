@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/go-chi/chi/v5"
 	"math"
@@ -315,10 +316,102 @@ func (h *server) processInstanceDeploymentServiceHeartbeat(
 	if err := h.checkServiceAuthority(&prepared, intent); err != nil {
 		return result, h.blockService(intent, desired, "review_required")
 	}
+	programs := manifest.Programs
+	if len(programs) == 0 && manifest.Program.Instance.ID != "" {
+		programs = []domain.ServerProgram{manifest.Program}
+	}
+	prepared.Deployment = ServerDeployment{
+		ID: manifest.DeploymentID,
+		IR: domain.ServerDeploymentIR{Programs: programs},
+	}
+	// Verify every ForwardingPath served by this manifest is still present and enabled.
+	for _, pathID := range sortedKeys(manifest.PathRevisions) {
+		var fp domain.ForwardingPath
+		if err := h.fleetRead(&prepared, "forwarding-paths", pathID, &fp, false); err != nil || !fp.Enabled {
+			return result, h.blockService(intent, desired, "review_required")
+		}
+	}
+	// Verify every active principal on this instance still has active policy, route
+	// entitlement, and a non-revoked tenant platform-entry grant.
+	overviews := map[string]Overview{}
+	grantsByUser := map[string][]PublicEntryGrant{}
+	seenService := map[string]bool{}
+	for _, prog := range programs {
+		if prog.Instance.ID != desired.InstanceID {
+			continue
+		}
+		for _, principal := range prog.Principals {
+			ov, loaded := overviews[principal.AccountID]
+			if !loaded {
+				var uRaw, aRaw, eRaw json.RawMessage
+				if err := h.fleetRead(&prepared, "users", principal.AccountID, &uRaw, false); err != nil {
+					return result, h.blockService(intent, desired, "review_required")
+				}
+				if err := h.fleetRead(&prepared, "accounts", principal.AccountID, &aRaw, true); err != nil {
+					return result, h.blockService(intent, desired, "review_required")
+				}
+				if err := h.fleetRead(&prepared, "entitlements", principal.AccountID, &eRaw, true); err != nil {
+					return result, h.blockService(intent, desired, "review_required")
+				}
+				var err error
+				ov, err = h.overview(principal.AccountID, now)
+				if err != nil || ov.Status != "active" {
+					return result, h.blockService(intent, desired, "review_required")
+				}
+				if ov.Service != nil && !seenService[ov.Service.ID] {
+					seenService[ov.Service.ID] = true
+					var svcRaw json.RawMessage
+					if err := h.fleetRead(&prepared, "services", ov.Service.ID, &svcRaw, false); err != nil {
+						return result, h.blockService(intent, desired, "review_required")
+					}
+				}
+				entryRaws, err := h.fleetList(&prepared, store.TenantKind(principal.AccountID, "platform-entries"))
+				if err != nil {
+					return result, h.blockService(intent, desired, "review_required")
+				}
+				grants := make([]PublicEntryGrant, 0, len(entryRaws))
+				for _, raw := range entryRaws {
+					var g PublicEntryGrant
+					if err := json.Unmarshal(raw, &g); err != nil {
+						return result, h.blockService(intent, desired, "review_required")
+					}
+					grants = append(grants, g)
+				}
+				overviews[principal.AccountID] = ov
+				grantsByUser[principal.AccountID] = grants
+				prepared.Policies[principal.AccountID] = ov.EffectivePolicy
+			}
+			allowed := false
+			for _, r := range ov.Routes {
+				if r.ID == principal.RouteID {
+					allowed = true
+					break
+				}
+			}
+			if !allowed {
+				return result, h.blockService(intent, desired, "review_required")
+			}
+			grantActive := false
+			for _, g := range grantsByUser[principal.AccountID] {
+				if !g.Revoked && g.UserID == principal.AccountID && g.RouteID == principal.RouteID && g.SubjectID == principal.SubjectID {
+					grantActive = true
+					break
+				}
+			}
+			if !grantActive {
+				return result, h.blockService(intent, desired, "review_required")
+			}
+		}
+	}
 	now = time.Now().UTC()
 	if now.Sub(receipt.ReceivedAt) > 15*time.Second {
 		return result, fmt.Errorf("service observation expired during validation")
 	}
+	deadline := receipt.ReceivedAt.Add(15 * time.Second)
+	if enrollment.ExpiresAt.Before(deadline) {
+		deadline = enrollment.ExpiresAt
+	}
+	fence := servicePolicyFence(prepared, desired.InstanceID, deadline)
 	compares := append([]store.RecordCompare{}, prepared.Compares...)
 	compares = append(compares,
 		store.RecordCompare{Kind: "agent-desired", ID: desired.InstanceID, Expected: desired},
@@ -327,6 +420,13 @@ func (h *server) processInstanceDeploymentServiceHeartbeat(
 		store.RecordCompare{Kind: "agent-service-intents", ID: desired.InstanceID, Expected: intent},
 		store.RecordCompare{Kind: "agent-service-receipts", ID: desired.InstanceID, Expected: receipt},
 	)
+	commitWithFence := func(f store.ServicePolicyFence, writes []store.RecordWrite) error {
+		err := h.s.CompareServicePolicyAndPutRecords(f, compares, prepared.Sets, writes)
+		if errors.Is(err, store.ErrConflict) {
+			return h.blockService(intent, desired, "review_required")
+		}
+		return err
+	}
 	if !live {
 		if intent.AutomaticAttempts >= 3 {
 			return result, h.blockService(intent, desired, "crash_loop_blocked")
@@ -336,14 +436,14 @@ func (h *server) processInstanceDeploymentServiceHeartbeat(
 			next.FailedGeneration = desired.Generation
 			next.NextAttemptAt = now.Add(5 * time.Second * time.Duration(1<<intent.AutomaticAttempts))
 			next.Status = "recovery_backoff"
-			return result, h.s.CompareAndPutRecords(compares, []store.RecordWrite{
+			return result, commitWithFence(fence, []store.RecordWrite{
 				{Kind: "agent-service-intents", ID: desired.InstanceID, Value: next},
 			})
 		}
 		if now.Before(intent.NextAttemptAt) {
 			return result, nil
 		}
-		return result, h.requeueInstanceDeploymentTarget(enrollment, desired, intent, manifest, compares, now)
+		return result, h.requeueInstanceDeploymentTarget(enrollment, desired, intent, manifest, prepared, fence, compares, now)
 	}
 	h.closeSupersededBudgetsForDesired(desired, now)
 	if intent.PendingRefresh != nil {
@@ -352,22 +452,30 @@ func (h *server) processInstanceDeploymentServiceHeartbeat(
 			return result, h.blockService(intent, desired, "review_required")
 		}
 		if fact.PolicyIssuedAt == pending.Lease.IssuedAt {
+			if pending.Lease.ExpiresAt.Before(fence.ValidUntil) {
+				fence.ValidUntil = pending.Lease.ExpiresAt
+			}
 			next := intent
 			next.Lease = pending.Lease
 			next.PendingRefresh = nil
 			next.Status = "running"
 			manifest.PolicyExpiresAt = pending.Lease.ExpiresAt
-			err := h.s.CompareAndPutRecords(compares, []store.RecordWrite{
+			return result, commitWithFence(fence, []store.RecordWrite{
 				{Kind: "agent-service-intents", ID: desired.InstanceID, Value: next},
 				{Kind: "published-manifests", ID: desired.RevisionID, Value: manifest},
 			})
-			return result, err
 		}
 		if !now.Before(intent.Lease.ExpiresAt) {
 			return result, nil
 		}
+		if intent.Lease.ExpiresAt.Before(fence.ValidUntil) {
+			fence.ValidUntil = intent.Lease.ExpiresAt
+		}
+		if err := commitWithFence(fence, nil); err != nil {
+			return result, err
+		}
 		result.PolicyRefresh = &pending
-		return result, h.s.CompareAndPutRecords(compares, nil)
+		return result, nil
 	}
 	if !now.Before(intent.Lease.ExpiresAt) || intent.Sequence == math.MaxUint64 {
 		return result, nil
@@ -383,11 +491,15 @@ func (h *server) processInstanceDeploymentServiceHeartbeat(
 		AccessAllowed: true,
 		QuotaCertain:  true,
 	}
+	lease.ExpiresAt = serviceLeaseExpiry(prepared, desired.InstanceID, lease.ExpiresAt, now)
 	if enrollment.ExpiresAt.Before(lease.ExpiresAt) {
 		lease.ExpiresAt = enrollment.ExpiresAt
 	}
 	if !lease.IssuedAt.After(intent.Lease.IssuedAt) || !lease.ExpiresAt.After(lease.IssuedAt) {
 		return result, nil
+	}
+	if intent.Lease.ExpiresAt.Before(fence.ValidUntil) {
+		fence.ValidUntil = intent.Lease.ExpiresAt
 	}
 	next := intent
 	next.Sequence++
@@ -397,7 +509,7 @@ func (h *server) processInstanceDeploymentServiceHeartbeat(
 		Sequence: next.Sequence,
 		Lease:    lease,
 	}
-	err := h.s.CompareAndPutRecords(compares, []store.RecordWrite{
+	err := commitWithFence(fence, []store.RecordWrite{
 		{Kind: "agent-service-intents", ID: desired.InstanceID, Value: next},
 		{Kind: "audit", ID: fmt.Sprintf("service-refresh-%s-%d", intent.ID, next.Sequence), Value: store.AuditEvent{
 			ID:       fmt.Sprintf("service-refresh-%s-%d", intent.ID, next.Sequence),
@@ -418,6 +530,8 @@ func (h *server) requeueInstanceDeploymentTarget(
 	desired controlprotocol.Desired,
 	intent serviceIntent,
 	manifest domain.PublishedManifest,
+	prepared preparedFleet,
+	fence store.ServicePolicyFence,
 	compares []store.RecordCompare,
 	now time.Time,
 ) error {
@@ -434,11 +548,15 @@ func (h *server) requeueInstanceDeploymentTarget(
 		leaseSecs = 3600
 	}
 	leaseExpires := now.Add(time.Duration(leaseSecs) * time.Second)
+	leaseExpires = serviceLeaseExpiry(prepared, desired.InstanceID, leaseExpires, now)
 	if enrollment.ExpiresAt.Before(leaseExpires) {
 		leaseExpires = enrollment.ExpiresAt
 	}
 	if !leaseExpires.After(now) {
 		return h.blockService(intent, desired, "review_required")
+	}
+	if leaseExpires.Before(fence.ValidUntil) {
+		fence.ValidUntil = leaseExpires
 	}
 	var owner instanceOwner
 	var ownerRaw json.RawMessage
@@ -463,7 +581,7 @@ func (h *server) requeueInstanceDeploymentTarget(
 		store.RecordCompare{Kind: "instance-owners", ID: desired.InstanceID, Expected: ownerRaw},
 		store.RecordCompare{Kind: "published-manifests", ID: nextDesired.RevisionID},
 	)
-	_, err = h.s.CompareSetsAndGenerateRecords("agent-desired", []string{desired.InstanceID}, requeueCompares, nil, func(generations map[string]uint64) ([]store.RecordWrite, error) {
+	_, err = h.s.CompareServicePolicyAndGenerateRecords(fence, "agent-desired", []string{desired.InstanceID}, requeueCompares, prepared.Sets, func(generations map[string]uint64) ([]store.RecordWrite, error) {
 		gen := generations[desired.InstanceID]
 		d := nextDesired
 		d.Generation = gen
@@ -494,6 +612,9 @@ func (h *server) requeueInstanceDeploymentTarget(
 			{Kind: "agent-service-intents", ID: d.InstanceID, Value: nextIntent},
 		}, nil
 	})
+	if errors.Is(err, store.ErrConflict) {
+		return h.blockService(intent, desired, "review_required")
+	}
 	return err
 }
 

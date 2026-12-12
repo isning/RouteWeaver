@@ -1,7 +1,9 @@
 package render_test
 
 import (
+	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"routeweaver/internal/domain"
 	"routeweaver/internal/render"
 	"strings"
@@ -114,5 +116,187 @@ func TestNodesInspectionPreservesProxyTLSAndSOCKSVersion(t *testing.T) {
 				t.Fatalf("new proxies unavailable for inspection: %v", err)
 			}
 		})
+	}
+}
+
+func TestInspectNodesOnlyExtendedProtocols(t *testing.T) {
+	_, echConfigPEM, err := render.GenerateListenerECHPair("public.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	echBlock, _ := pem.Decode([]byte(echConfigPEM))
+	if echBlock == nil {
+		t.Fatal("failed to decode generated ECH PEM")
+	}
+	echConfig := base64.StdEncoding.EncodeToString(echBlock.Bytes)
+	wgPriv := base64.StdEncoding.EncodeToString(make([]byte, 32))
+	wgPub := base64.StdEncoding.EncodeToString(make([]byte, 32))
+
+	sbProfile := domain.ClientProfileIR{
+		SchemaVersion: "1.0",
+		ID:            "inspect-sb-ext",
+		Name:          "Inspect SB Extended",
+		OwnerID:       "owner-1",
+		Revision:      "1",
+		Endpoints: []domain.ClientEndpoint{
+			{
+				ID:      "wg1",
+				OwnerID: "owner-1",
+				Origin:  "imported",
+				Name:    "WG Node",
+				Connection: domain.Connection{Protocol: "wireguard", Host: "198.51.100.1", Port: 51820},
+				WireGuard: &domain.WireGuardOptions{
+					PrivateKey: wgPriv,
+					Addresses:  []string{"10.0.0.2/32"},
+					Peers:      []domain.WireGuardPeer{{PublicKey: wgPub, Endpoint: "198.51.100.1:51820", AllowedIPs: []string{"0.0.0.0/0"}}},
+				},
+			},
+			{
+				ID:      "hy1",
+				OwnerID: "owner-1",
+				Origin:  "imported",
+				Name:    "Hysteria v1",
+				Connection: domain.Connection{
+					Protocol: "hysteria", Host: "hy1.example.com", Port: 443, Password: "hy1-secret-password",
+					TLS:      &domain.TLSOptions{Enabled: true, ServerName: "hy1.example.com"},
+					Hysteria: &domain.HysteriaOptions{Obfs: "hy1-obfs", UpMbps: 50, DownMbps: 100},
+				},
+			},
+			{
+				ID:      "ss1",
+				OwnerID: "owner-1",
+				Origin:  "imported",
+				Name:    "SS Plugin",
+				Connection: domain.Connection{
+					Protocol: "shadowsocks", Host: "ss.example.com", Port: 8388, Method: "aes-128-gcm", Password: "ss-secret-password",
+					ShadowsocksPlugin: &domain.ShadowsocksPluginOptions{Type: "obfs-local", Mode: "http", Host: "cdn.example.com"},
+				},
+			},
+			{
+				ID:      "vless-grpc",
+				OwnerID: "owner-1",
+				Origin:  "imported",
+				Name:    "VLESS gRPC AdvTLS",
+				Connection: domain.Connection{
+					Protocol: "vless", Host: "vless.example.com", Port: 443, UUID: "11111111-1111-4111-8111-111111111111",
+					TLS: &domain.TLSOptions{
+						Enabled: true, ServerName: "vless.example.com",
+						Fragment: true, FragmentFallbackDelay: "500ms", RecordFragment: true,
+					},
+					Transport: &domain.TransportOptions{
+						Type: "grpc", ServiceName: "svc",
+						GRPCKeepalive: &domain.GRPCKeepaliveOptions{IdleSeconds: 15, TimeoutSeconds: 5, PermitWithoutStream: true},
+					},
+				},
+			},
+			{
+				ID:      "vless-http",
+				OwnerID: "owner-1",
+				Origin:  "imported",
+				Name:    "VLESS HTTP",
+				Connection: domain.Connection{
+					Protocol: "vless", Host: "http.example.com", Port: 443, UUID: "22222222-2222-4222-8222-222222222222",
+					TLS: &domain.TLSOptions{Enabled: true, ServerName: "http.example.com"},
+					Transport: &domain.TransportOptions{
+						Type: "http", Path: "/h2", HTTPIdleTimeoutSeconds: 15, HTTPPingTimeoutSeconds: 5,
+					},
+				},
+			},
+			{
+				ID:      "http-adv",
+				OwnerID: "owner-1",
+				Origin:  "imported",
+				Name:    "HTTP AdvTLS",
+				Connection: domain.Connection{
+					Protocol: "http", Host: "proxy.example.com", Port: 443, Username: "u", Password: "p",
+					TLS: &domain.TLSOptions{Enabled: true, ServerName: "proxy.example.com", Fragment: true},
+				},
+			},
+		},
+		DefaultAction: domain.ActionRef{Kind: "direct"},
+	}
+	sbTarget := render.Target{AdapterID: "sing-box", Version: render.ClientSingBoxVersion}
+	sbRes, err := render.DefaultClients().Render(sbProfile, sbTarget, render.NodesOnly)
+	if err != nil {
+		t.Fatalf("sing-box NodesOnly render failed: %v", err)
+	}
+	inspected, err := render.InspectNodesOnly(sbTarget, render.NodesOnly, sbRes.Artifacts, sbRes.NameAllocations)
+	if err != nil {
+		t.Fatalf("InspectNodesOnly failed on extended sing-box nodes: %v", err)
+	}
+	if len(inspected) != len(sbProfile.Endpoints) {
+		t.Fatalf("expected %d inspected nodes, got %d", len(sbProfile.Endpoints), len(inspected))
+	}
+
+	mhProfile := domain.ClientProfileIR{
+		SchemaVersion: "1.0",
+		ID:            "inspect-mh-ext",
+		Name:          "Inspect Mihomo Extended",
+		OwnerID:       "owner-1",
+		Revision:      "1",
+		Endpoints: []domain.ClientEndpoint{
+			{
+				ID:      "hy1",
+				OwnerID: "owner-1",
+				Origin:  "imported",
+				Name:    "Hysteria v1",
+				Connection: domain.Connection{
+					Protocol: "hysteria", Host: "hy1.example.com", Port: 443, Password: "hy1-secret-password",
+					TLS:      &domain.TLSOptions{Enabled: true, ServerName: "hy1.example.com"},
+					Hysteria: &domain.HysteriaOptions{Obfs: "hy1-obfs", UpMbps: 50, DownMbps: 100},
+				},
+			},
+			{
+				ID:      "ss1",
+				OwnerID: "owner-1",
+				Origin:  "imported",
+				Name:    "SS Plugin",
+				Connection: domain.Connection{
+					Protocol: "shadowsocks", Host: "ss.example.com", Port: 8388, Method: "aes-128-gcm", Password: "ss-secret-password",
+					ShadowsocksPlugin: &domain.ShadowsocksPluginOptions{Type: "obfs-local", Mode: "http", Host: "cdn.example.com"},
+				},
+			},
+		},
+		DefaultAction: domain.ActionRef{Kind: "direct"},
+	}
+	mhTarget := render.Target{AdapterID: "mihomo", Version: render.MihomoVersion}
+	mhRes, err := render.DefaultClients().Render(mhProfile, mhTarget, render.NodesOnly)
+	if err != nil {
+		t.Fatalf("mihomo NodesOnly render failed: %v", err)
+	}
+	mhInspected, err := render.InspectNodesOnly(mhTarget, render.NodesOnly, mhRes.Artifacts, mhRes.NameAllocations)
+	if err != nil {
+		t.Fatalf("InspectNodesOnly failed on extended mihomo nodes: %v", err)
+	}
+	if len(mhInspected) != len(mhProfile.Endpoints) {
+		t.Fatalf("expected %d inspected mihomo nodes, got %d", len(mhProfile.Endpoints), len(mhInspected))
+	}
+
+	// Verify ech/ech-opts on hysteria2/anytls/tuic directly in InspectNodesOnly.
+	echPEMLines := strings.Split(strings.TrimSpace(echConfigPEM), "\n")
+	sbECHDoc, _ := json.Marshal(map[string]any{
+		"outbounds": []any{
+			map[string]any{"tag": "hy2", "type": "hysteria2", "server": "hy2.example.com", "server_port": 443, "password": "pw", "tls": map[string]any{"enabled": true, "server_name": "hy2.example.com", "ech": map[string]any{"enabled": true, "config": echPEMLines}}},
+			map[string]any{"tag": "any", "type": "anytls", "server": "any.example.com", "server_port": 443, "password": "pw", "tls": map[string]any{"enabled": true, "server_name": "any.example.com", "ech": map[string]any{"enabled": true, "config": echPEMLines}}},
+			map[string]any{"tag": "tuic", "type": "tuic", "server": "tuic.example.com", "server_port": 443, "uuid": "11111111-1111-4111-8111-111111111111", "password": "pw", "tls": map[string]any{"enabled": true, "server_name": "tuic.example.com", "ech": map[string]any{"enabled": true, "config": echPEMLines}}},
+		},
+	})
+	allocs := map[string]domain.NameAllocation{
+		"hy2":  {OutputName: "hy2"},
+		"any":  {OutputName: "any"},
+		"tuic": {OutputName: "tuic"},
+	}
+	if got, err := render.InspectNodesOnly(sbTarget, render.NodesOnly, []domain.Artifact{{Path: "sing-box-nodes.json", Content: string(sbECHDoc)}}, allocs); err != nil || len(got) != 3 {
+		t.Fatalf("expected sing-box ECH on hysteria2/anytls/tuic to pass inspection, got len=%d err=%v", len(got), err)
+	}
+	mhECHDoc, _ := json.Marshal(map[string]any{
+		"proxies": []any{
+			map[string]any{"name": "hy2", "type": "hysteria2", "server": "hy2.example.com", "port": 443, "password": "pw", "sni": "hy2.example.com", "ech-opts": map[string]any{"enable": true, "config": echConfig}},
+			map[string]any{"name": "any", "type": "anytls", "server": "any.example.com", "port": 443, "password": "pw", "sni": "any.example.com", "ech-opts": map[string]any{"enable": true, "config": echConfig}},
+			map[string]any{"name": "tuic", "type": "tuic", "server": "tuic.example.com", "port": 443, "uuid": "11111111-1111-4111-8111-111111111111", "password": "pw", "sni": "tuic.example.com", "ech-opts": map[string]any{"enable": true, "config": echConfig}},
+		},
+	})
+	if got, err := render.InspectNodesOnly(mhTarget, render.NodesOnly, []domain.Artifact{{Path: "mihomo-nodes.json", Content: string(mhECHDoc)}}, allocs); err != nil || len(got) != 3 {
+		t.Fatalf("expected mihomo ech-opts on hysteria2/anytls/tuic to pass inspection, got len=%d err=%v", len(got), err)
 	}
 }

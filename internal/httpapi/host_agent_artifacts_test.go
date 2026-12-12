@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -266,4 +267,39 @@ func TestHostAgentArtifactsCatalogAuthAndDownloads(t *testing.T) {
 	if status, _, _ := rawHostRequest(t, srv.URL+"/api/agent/hosts/"+hostA.ID+"/install.sh", token, hostA.ID, epoch); status != 401 {
 		t.Fatalf("revoked token still fetched install.sh: %d", status)
 	}
+}
+
+func TestHostAgentInstallScriptRejectsUnsafeTokenFile(t *testing.T) {
+	s, srv := makeServerWithAgentDist(t, t.TempDir(), "https://panel.example.com")
+	admin := operatorClient()
+	host := domain.Host{ID: "install-script-host", Name: "Install Script Host", Address: "192.0.2.99"}
+	if code, _, raw := req(t, admin, "POST", srv.URL+"/api/hosts", "", host); code != 200 {
+		t.Fatalf("create host: %d %s", code, raw)
+	}
+	code, enrolled, raw := req(t, admin, "POST", srv.URL+"/api/agent/hosts/enrollments", "", map[string]any{
+		"nodeId": host.ID, "expiresAt": time.Now().Add(time.Hour),
+	})
+	if code != 201 {
+		t.Fatalf("enroll host: %d %s", code, raw)
+	}
+	scope := enrolled["scope"].(map[string]any)
+	status, _, script := rawHostRequest(t, srv.URL+"/api/agent/hosts/"+host.ID+"/install.sh", enrolled["token"].(string), host.ID, scope["enrollmentEpoch"].(string))
+	if status != 200 {
+		t.Fatalf("fetch install.sh: %d", status)
+	}
+	scriptPath := filepath.Join(t.TempDir(), "install.sh")
+	if err := os.WriteFile(scriptPath, script, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"/tmp/bad'quote", "/tmp/bad\nline", "/tmp/bad\rline"} {
+		cmd := exec.Command("/bin/sh", scriptPath, "--control-plane", "https://panel.example.com", "--token-file", bad)
+		out, err := cmd.CombinedOutput()
+		if err == nil {
+			t.Fatalf("install.sh accepted unsafe --token-file %q: %s", bad, out)
+		}
+		if !strings.Contains(string(out), "invalid --token-file") {
+			t.Fatalf("unexpected error for --token-file %q: %s", bad, out)
+		}
+	}
+	_ = s
 }

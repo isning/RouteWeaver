@@ -11,10 +11,10 @@ import {
 
 const host = { id: "host-fixture", name: "Fixture", address: "192.0.2.1" };
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
-function mount(phase: string, platform?: string, services?: unknown[]) {
+function mount(phase: string, platform?: string) {
   vi.stubGlobal("fetch", vi.fn(async (input) => {
     const path = String(input);
-    if (path.endsWith(`/hosts/${host.id}/state`)) return json({ nodeId: host.id, phase, platform, services });
+    if (path.endsWith(`/hosts/${host.id}/state`)) return json({ nodeId: host.id, phase, platform });
     throw new Error(`Unexpected request ${path}`);
   }));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
@@ -22,14 +22,10 @@ function mount(phase: string, platform?: string, services?: unknown[]) {
 }
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-it("shows host agent status, platform, and reported managed services when online", async () => {
-  mount("online", "linux-amd64", [
-    { id: "core-fixture", adapterId: "routeweaver/managed-xray", version: "26.10.31-rw1", generation: "1", phase: "running" },
-  ]);
+it("shows host agent status and platform when online", async () => {
+  mount("online", "linux-amd64");
   expect(await screen.findByText("已连接")).toBeTruthy();
   expect(screen.getByText("linux-amd64")).toBeTruthy();
-  expect(screen.getByText("core-fixture")).toBeTruthy();
-  expect(screen.getByText("运行中")).toBeTruthy();
   expect(screen.getByRole("button", { name: "重新接入 Agent" })).toHaveProperty("disabled", false);
 });
 

@@ -35,7 +35,7 @@ func (s *Store) ComparePoliciesAndPutRecords(policies []service.EffectivePolicy,
 		if err != nil {
 			return err
 		}
-		if actual.Status != "active" || !reflect.DeepEqual(actual, expected) {
+		if actual.Status != "active" || !effectivePolicyEqual(actual, expected) {
 			return ErrConflict
 		}
 	}
@@ -48,4 +48,40 @@ func (s *Store) ComparePoliciesAndPutRecords(policies []service.EffectivePolicy,
 		}
 	}
 	return tx.Commit()
+}
+
+func timePtrEqual(a, b *time.Time) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Equal(*b)
+}
+
+func effectivePolicyEqual(a, b service.EffectivePolicy) bool {
+	if !a.Entitlement.StartsAt.Equal(b.Entitlement.StartsAt) ||
+		!timePtrEqual(a.Entitlement.ExpiresAt, b.Entitlement.ExpiresAt) ||
+		!cyclePolicyEqual(a.Entitlement.Cycle, b.Entitlement.Cycle) {
+		return false
+	}
+	if (a.Service == nil) != (b.Service == nil) {
+		return false
+	}
+	if a.Service != nil && !cyclePolicyEqual(a.Service.Cycle, b.Service.Cycle) {
+		return false
+	}
+	a.Entitlement.StartsAt = time.Time{}
+	b.Entitlement.StartsAt = time.Time{}
+	a.Entitlement.ExpiresAt = nil
+	b.Entitlement.ExpiresAt = nil
+	a.Entitlement.Cycle = service.CyclePolicy{}
+	b.Entitlement.Cycle = service.CyclePolicy{}
+	if a.Service != nil {
+		sa := *a.Service
+		sb := *b.Service
+		sa.Cycle = service.CyclePolicy{}
+		sb.Cycle = service.CyclePolicy{}
+		a.Service = &sa
+		b.Service = &sb
+	}
+	return reflect.DeepEqual(a, b)
 }

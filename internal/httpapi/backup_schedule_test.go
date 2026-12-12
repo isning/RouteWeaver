@@ -58,3 +58,29 @@ func TestBackupScheduleStatusRedactsWorkerIdentity(t *testing.T) {
 		t.Fatalf("invalid worker state returned %d", code)
 	}
 }
+
+func TestBackupScheduleUpdateWritesAuditRecord(t *testing.T) {
+	s, _ := makeServer(t)
+	dir := t.TempDir()
+	srv := httptest.NewServer(httpapi.NewWithOptions(s, render.Default(), httpapi.Options{
+		AdminToken: "012345678901234567890123456789012345", BackupScheduleDir: dir,
+	}))
+	defer srv.Close()
+	if code, _, raw := req(t, operatorClient(), "PUT", srv.URL+"/api/admin/backups/schedule", "", backup.ScheduleSettings{Paused: false, IntervalMinutes: 60}); code != 200 {
+		t.Fatalf("schedule update failed: %d %s", code, raw)
+	}
+	logs, err := s.List("audit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, raw := range logs {
+		if strings.Contains(string(raw), `"action":"backup-schedule.saved"`) {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("PUT /admin/backups/schedule did not write an audit record")
+	}
+}

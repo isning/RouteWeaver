@@ -373,24 +373,74 @@ func (h *server) registerOutputs(r chi.Router) {
 			return
 		}
 		if v.Attribution != nil {
-			var intent attributedOutputIntent
-			if err := h.s.TenantGet(owner, "output-attribution-intents", id, &intent); err == nil && intent.State != "cancelled" {
-				fail(w, 409, "independent subscription has active runtime credentials; stop and release its independent credentials first")
-				return
-			} else if err != nil && !errors.Is(err, store.ErrNotFound) {
+			outputKind := store.TenantKind(owner, "outputs")
+			intentKind := store.TenantKind(owner, "output-attribution-intents")
+			devicesKind := store.TenantKind(owner, "output-devices")
+			var intentRaw json.RawMessage
+			var expectedIntent any
+			hasIntent := false
+			if err := h.s.Get(intentKind, id, &intentRaw); err == nil {
+				var intent attributedOutputIntent
+				if err := json.Unmarshal(intentRaw, &intent); err != nil {
+					storeError(w, err)
+					return
+				}
+				if intent.State != "cancelled" {
+					fail(w, 409, "independent subscription has active runtime credentials; stop and release its independent credentials first")
+					return
+				}
+				expectedIntent = intentRaw
+				hasIntent = true
+			} else if !errors.Is(err, store.ErrNotFound) {
 				storeError(w, err)
 				return
 			}
-		}
-		optionalDeletes := []store.RecordDelete{
-			{Kind: store.TenantKind(owner, "output-devices"), ID: v.ID},
-		}
-		if v.Attribution != nil {
-			optionalDeletes = append(optionalDeletes, store.RecordDelete{Kind: store.TenantKind(owner, "output-attribution-intents"), ID: v.ID})
-		}
-		if e := h.s.CompareAndRemoveWithToken(store.TenantKind(owner, "outputs"), v.ID, v, "feeds", v.TokenDigest, optionalDeletes); e != nil {
-			outputAccessMutationError(w, e)
-			return
+			var devicesRaw json.RawMessage
+			var expectedDevices any
+			hasDevices := false
+			if err := h.s.Get(devicesKind, v.ID, &devicesRaw); err == nil {
+				expectedDevices = devicesRaw
+				hasDevices = true
+			} else if !errors.Is(err, store.ErrNotFound) {
+				storeError(w, err)
+				return
+			}
+			currentOutput := v
+			if v.TokenDigest != "" {
+				revoked := v
+				revoked.Status = "revoked"
+				revoked.Token = ""
+				revoked.TokenDigest = ""
+				if e := h.s.CompareInputsAndPutWithToken(outputKind, v.ID, v, revoked, "feeds", v.TokenDigest, "", "", []store.RecordCompare{{Kind: intentKind, ID: id, Expected: expectedIntent}}, nil); e != nil {
+					outputAccessMutationError(w, e)
+					return
+				}
+				currentOutput = revoked
+			}
+			removals := []store.RecordDelete{{Kind: outputKind, ID: v.ID}}
+			compares := []store.RecordCompare{
+				{Kind: outputKind, ID: v.ID, Expected: currentOutput},
+				{Kind: intentKind, ID: id, Expected: expectedIntent},
+				{Kind: devicesKind, ID: v.ID, Expected: expectedDevices},
+			}
+			if hasDevices {
+				removals = append(removals, store.RecordDelete{Kind: devicesKind, ID: v.ID})
+			}
+			if hasIntent {
+				removals = append(removals, store.RecordDelete{Kind: intentKind, ID: id})
+			}
+			if e := h.s.CompareSetsAndRemoveRecords(removals, compares, nil); e != nil {
+				outputAccessMutationError(w, e)
+				return
+			}
+		} else {
+			optionalDeletes := []store.RecordDelete{
+				{Kind: store.TenantKind(owner, "output-devices"), ID: v.ID},
+			}
+			if e := h.s.CompareAndRemoveWithToken(store.TenantKind(owner, "outputs"), v.ID, v, "feeds", v.TokenDigest, optionalDeletes); e != nil {
+				outputAccessMutationError(w, e)
+				return
+			}
 		}
 		writeJSON(w, 200, map[string]any{"ok": true, "id": v.ID})
 	})
@@ -733,7 +783,17 @@ func (h *server) deliverFeed(w http.ResponseWriter, r *http.Request, representat
 			filename = v.Artifacts[0].Path
 		}
 	}
+	var userinfoHeader string
+	if overview != nil {
+		upload, download, directionsKnown, usageErr := h.s.UsageDirections(r.Context(), overview.User.ID, overview.Cycle.Start, time.Now().Add(time.Nanosecond))
+		if usageErr != nil {
+			fail(w, http.StatusInternalServerError, "cannot read subscription usage")
+			return
+		}
+		userinfoHeader = subscriptionUserinfo(*overview, upload, download, directionsKnown)
+	}
 	body := []byte(content)
+	useGzip := false
 	if delivery.GzipCompression {
 		addVaryHeader(w.Header(), "Accept-Encoding")
 		gzipAccepted, identityAccepted := acceptedSubscriptionEncodings(r.Header.Values("Accept-Encoding"))
@@ -742,7 +802,6 @@ func (h *server) deliverFeed(w http.ResponseWriter, r *http.Request, representat
 			return
 		}
 		if gzipAccepted {
-			w.Header().Set("Content-Encoding", "gzip")
 			if r.Method != http.MethodHead {
 				var compressed bytes.Buffer
 				writer := gzip.NewWriter(&compressed)
@@ -757,7 +816,11 @@ func (h *server) deliverFeed(w http.ResponseWriter, r *http.Request, representat
 				}
 				body = compressed.Bytes()
 			}
+			useGzip = true
 		}
+	}
+	if useGzip {
+		w.Header().Set("Content-Encoding", "gzip")
 	}
 	for name, value := range delivery.ResponseHeaders {
 		w.Header().Set(name, value)
@@ -777,13 +840,8 @@ func (h *server) deliverFeed(w http.ResponseWriter, r *http.Request, representat
 	if strings.HasPrefix(pageURL, "https://") || strings.HasPrefix(pageURL, "http://") {
 		w.Header().Set("Profile-Web-Page-Url", pageURL)
 	}
-	if overview != nil {
-		upload, download, directionsKnown, usageErr := h.s.UsageDirections(r.Context(), overview.User.ID, overview.Cycle.Start, time.Now().Add(time.Nanosecond))
-		if usageErr != nil {
-			fail(w, http.StatusInternalServerError, "cannot read subscription usage")
-			return
-		}
-		w.Header().Set("Subscription-Userinfo", subscriptionUserinfo(*overview, upload, download, directionsKnown))
+	if userinfoHeader != "" {
+		w.Header().Set("Subscription-Userinfo", userinfoHeader)
 	}
 	w.WriteHeader(200)
 	if r.Method == http.MethodHead {

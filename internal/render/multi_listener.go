@@ -33,6 +33,12 @@ func (r *ServerRegistry) renderInstanceListeners(ir domain.ServerDeploymentIR) (
 	merged := map[string]any{"log": xrayLogConfig(instance)}
 	inbounds := []any{}
 	var outbounds, endpoints, rules []any
+	var xrayBalancers []any
+	var xrayDomainStrategy string
+	xrayObsSelectors := map[string]bool{}
+	var xrayObsURL, xrayObsInterval string
+	var xrayNeedsBurst bool
+	var xrayBurstPingConfig map[string]any
 	sharedWireGuard := map[string]map[string]any{}
 	sharedOpenVPN := map[string]map[string]any{}
 	var resources []domain.Artifact
@@ -143,12 +149,18 @@ func (r *ServerRegistry) renderInstanceListeners(ir domain.ServerDeploymentIR) (
 			Inbounds  []any
 			Outbounds []map[string]any
 			Endpoints []map[string]any
-			Routing   struct{ Rules []map[string]any }
-			Route     struct {
+			Routing   struct {
+				DomainStrategy string           `json:"domainStrategy"`
+				Rules          []map[string]any `json:"rules"`
+				Balancers      []map[string]any `json:"balancers"`
+			} `json:"routing"`
+			Route struct {
 				Rules    []map[string]any
 				Final    string
 				RuleSets []map[string]any `json:"rule_set"`
 			}
+			Observatory                 map[string]any `json:"observatory"`
+			BurstObservatory            map[string]any `json:"burstObservatory"`
 			DNS, Experimental, NTP, Log map[string]any
 		}
 		if err := json.Unmarshal([]byte(artifacts[0].Content), &config); err != nil {
@@ -224,7 +236,7 @@ func (r *ServerRegistry) renderInstanceListeners(ir domain.ServerDeploymentIR) (
 				set["tag"] = prefix + origTag
 				if client, ok := set["http_client"].(map[string]any); ok {
 					if detour, ok := client["detour"].(string); ok {
-						client["detour"] = prefix + detour
+						client["detour"] = scopeTag(detour)
 					}
 				}
 				ruleSets = append(ruleSets, set)
@@ -274,6 +286,16 @@ func (r *ServerRegistry) renderInstanceListeners(ir domain.ServerDeploymentIR) (
 			if via, ok := outbound["detour"].(string); ok {
 				outbound["detour"] = tags[via]
 			}
+			if members, ok := outbound["outbounds"].([]any); ok {
+				for i, member := range members {
+					if m, ok := member.(string); ok {
+						members[i] = scopeTag(m)
+					}
+				}
+			}
+			if def, ok := outbound["default"].(string); ok && def != "" {
+				outbound["default"] = scopeTag(def)
+			}
 			if stream, ok := outbound["streamSettings"].(map[string]any); ok {
 				if socket, ok := stream["sockopt"].(map[string]any); ok {
 					if via, ok := socket["dialerProxy"].(string); ok {
@@ -283,12 +305,83 @@ func (r *ServerRegistry) renderInstanceListeners(ir domain.ServerDeploymentIR) (
 			}
 			outbounds = append(outbounds, outbound)
 		}
-		for _, rule := range config.Routing.Rules {
-			tag, ok := rule["outboundTag"].(string)
-			if !ok || tag == "" {
-				return nil, fmt.Errorf("multi-listener routing rule is missing its outbound tag")
+		balancerTags := map[string]string{}
+		if !singbox {
+			if config.Routing.DomainStrategy != "" && (xrayDomainStrategy == "" || xrayDomainStrategy == "AsIs") {
+				xrayDomainStrategy = config.Routing.DomainStrategy
 			}
-			rule["outboundTag"] = tags[tag]
+			for _, bal := range config.Routing.Balancers {
+				bTag, ok := bal["tag"].(string)
+				if !ok || bTag == "" {
+					return nil, fmt.Errorf("multi-listener balancer is missing its tag")
+				}
+				scopedBal := prefix + bTag
+				balancerTags[bTag] = scopedBal
+				bal["tag"] = scopedBal
+				if rawSel, ok := bal["selector"].([]any); ok {
+					for i, item := range rawSel {
+						if s, ok := item.(string); ok {
+							if scoped, exists := tags[s]; exists {
+								rawSel[i] = scoped
+							} else {
+								rawSel[i] = prefix + s
+							}
+						}
+					}
+				}
+				if fb, ok := bal["fallbackTag"].(string); ok && fb != "" {
+					if scoped, exists := tags[fb]; exists {
+						bal["fallbackTag"] = scoped
+					} else {
+						bal["fallbackTag"] = prefix + fb
+					}
+				}
+				xrayBalancers = append(xrayBalancers, bal)
+			}
+			collectObsSelectors := func(obs map[string]any) {
+				if rawSel, ok := obs["subjectSelector"].([]any); ok {
+					for _, item := range rawSel {
+						if s, ok := item.(string); ok {
+							if scoped, exists := tags[s]; exists {
+								xrayObsSelectors[scoped] = true
+							} else {
+								xrayObsSelectors[prefix+s] = true
+							}
+						}
+					}
+				}
+			}
+			if config.BurstObservatory != nil {
+				collectObsSelectors(config.BurstObservatory)
+				xrayNeedsBurst = true
+				if pc, ok := config.BurstObservatory["pingConfig"].(map[string]any); ok && xrayBurstPingConfig == nil {
+					xrayBurstPingConfig = pc
+				}
+			}
+			if config.Observatory != nil {
+				collectObsSelectors(config.Observatory)
+				if u, ok := config.Observatory["probeUrl"].(string); ok && xrayObsURL == "" {
+					xrayObsURL = u
+				}
+				if iv, ok := config.Observatory["probeInterval"].(string); ok && xrayObsInterval == "" {
+					xrayObsInterval = iv
+				}
+			}
+		}
+		for _, rule := range config.Routing.Rules {
+			if bTag, ok := rule["balancerTag"].(string); ok && bTag != "" {
+				scoped, exists := balancerTags[bTag]
+				if !exists {
+					return nil, fmt.Errorf("multi-listener routing rule references missing balancer %q", bTag)
+				}
+				rule["balancerTag"] = scoped
+			} else {
+				tag, ok := rule["outboundTag"].(string)
+				if !ok || tag == "" {
+					return nil, fmt.Errorf("multi-listener routing rule is missing its outbound tag")
+				}
+				rule["outboundTag"] = tags[tag]
+			}
 			if rule["user"] != nil {
 				principalRules = append(principalRules, rule)
 			} else {
@@ -301,14 +394,46 @@ func (r *ServerRegistry) renderInstanceListeners(ir domain.ServerDeploymentIR) (
 	// listener's default exit. Xray otherwise falls back to the first outbound.
 	if singbox {
 		rules = append(rules, map[string]any{"action": "reject"})
-		route := map[string]any{"rules": rules, "default_domain_resolver": "rw-system-dns"}
+		defaultResolver := "rw-system-dns"
+		if dns, ok := merged["dns"].(map[string]any); ok {
+			if final, ok := dns["final"].(string); ok && final != "" {
+				defaultResolver = final
+			}
+		}
+		route := map[string]any{"rules": rules, "default_domain_resolver": defaultResolver}
 		if len(ruleSets) > 0 {
 			route["rule_set"] = ruleSets
 		}
 		merged["route"] = route
 	} else {
 		outbounds = append([]any{map[string]any{"tag": "rw-unmatched", "protocol": "blackhole"}}, outbounds...)
-		merged["routing"] = map[string]any{"rules": append(principalRules, rules...)}
+		routing := map[string]any{"rules": append(principalRules, rules...)}
+		if xrayDomainStrategy != "" {
+			routing["domainStrategy"] = xrayDomainStrategy
+		}
+		if len(xrayBalancers) > 0 {
+			routing["balancers"] = xrayBalancers
+		}
+		merged["routing"] = routing
+		if len(xrayObsSelectors) > 0 {
+			subjectSelector := make([]string, 0, len(xrayObsSelectors))
+			for s := range xrayObsSelectors {
+				subjectSelector = append(subjectSelector, s)
+			}
+			slices.Sort(subjectSelector)
+			if xrayNeedsBurst {
+				merged["burstObservatory"] = map[string]any{
+					"subjectSelector": subjectSelector,
+					"pingConfig":      xrayBurstPingConfig,
+				}
+			} else {
+				merged["observatory"] = map[string]any{
+					"subjectSelector": subjectSelector,
+					"probeUrl":        xrayObsURL,
+					"probeInterval":   xrayObsInterval,
+				}
+			}
+		}
 	}
 	if len(descriptor.Bindings) == 0 {
 		return nil, fmt.Errorf("MANAGED_PRINCIPALS_REQUIRED: authenticated managed principals required")

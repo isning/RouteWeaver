@@ -441,3 +441,33 @@ func TestVLESSShareLinksPreserveFallbackRuleClientParameters(t *testing.T) {
 		t.Fatalf("fallback rule client parameters did not survive share link import: %v", err)
 	}
 }
+
+func TestNaiveShareLinkFailClosedOnUnprojectedFields(t *testing.T) {
+	linkFor := func(c domain.Connection) string {
+		profile := domain.ClientProfileIR{
+			Endpoints: []domain.ClientEndpoint{{ID: "ep1", Name: "Naive", Connection: c}},
+		}
+		return render.ClientShareLinks(profile, map[string]string{"ep1": "Naive"})
+	}
+	base := domain.Connection{
+		Protocol: "naive",
+		Host:     "naive.example.com",
+		Port:     443,
+		Username: "user",
+		Password: "secret",
+		TLS:      &domain.TLSOptions{Enabled: true, ServerName: "naive.example.com"},
+	}
+	if got := linkFor(base); got == "" {
+		t.Fatalf("expected valid naive share link")
+	}
+	withUoT := base
+	withUoT.UDPOverTCPVersion = 2
+	if got := linkFor(withUoT); got != "" {
+		t.Fatalf("expected naive share link to fail closed with UDPOverTCPVersion, got %q", got)
+	}
+	withAdvTLS := base
+	withAdvTLS.TLS = &domain.TLSOptions{Enabled: true, ServerName: "naive.example.com", Fragment: true}
+	if got := linkFor(withAdvTLS); got != "" {
+		t.Fatalf("expected naive share link to fail closed with TLS Fragment, got %q", got)
+	}
+}

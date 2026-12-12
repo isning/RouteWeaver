@@ -5,6 +5,7 @@ import { previewUsesBundle, PublicationTechnicalPreview } from "./SubscriptionPr
 export { previewUsesBundle, PublicationTechnicalPreview } from "./SubscriptionPreview";
 import { SubscriptionStart } from "./ui-patterns/subscription-start";
 import { IndependentOutputCreate, IndependentOutputTasks } from "./IndependentOutputPublication";
+import { meteringReasonCopyForRole } from "./metering-copy";
 import {
   Table, TableHeader, TableBody, TableRow, TableHead, TableCell,
 } from "@/components/ui/table";
@@ -2333,21 +2334,7 @@ export function PublishOutput({
   const metering = preview?.independentMetering;
   const independent = metering?.required === true || (metering?.required !== false && platformOnly);
   const independentReady = metering?.required === true && metering.available === true;
-  const meteringReason = {
-    not_required: "当前线路无需按订阅单独计量。",
-    not_platform_only: "外部或混合来源不支持按订阅单独计量。",
-    entry_limit: "单份订阅最多支持 16 条平台线路，请减少所选线路。",
-    authorization_required: isAdmin
-      ? "请先在「线路」中允许所选线路创建独立计量订阅。"
-      : "请管理员先允许所选线路创建独立计量订阅。",
-    authorization_unavailable: "线路授权暂不可用，请稍后重新检查。",
-    service_inactive: "当前服务不可用，请先恢复服务后重新检查。",
-    route_not_ready: "所选线路尚未准备好，请待线路配置完成后重新检查。",
-    capacity_reached: isAdmin
-      ? "独立订阅数量已达上限，请停用不再使用的订阅或调整配额。"
-      : "独立订阅数量已达上限，请停用不再使用的订阅或联系管理员。",
-    unavailable: "暂时无法确认独立计量是否可用，请重新检查。",
-  };
+
 
   const displayRead = presentation.profileRead;
   // Read availability suspends actions, not the opening or its reviewed payload.
@@ -2902,7 +2889,7 @@ export function PublishOutput({
             <div className="space-y-2 rounded-lg border p-3">
               <p className="text-sm font-medium">按订阅单独计量</p>
               <p className="text-sm text-muted-foreground">会生成连接凭据并重载相关服务器，现有连接可能短暂中断。</p>
-              {!independentReady && <Notice tone="warning">{metering?.reason ? meteringReason[metering.reason] || meteringReason.unavailable : meteringReason.unavailable}</Notice>}
+              {!independentReady && <Notice tone="warning">{meteringReasonCopyForRole(metering?.reason, isAdmin)}</Notice>}
             </div>
           )}
           <AppField

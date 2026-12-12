@@ -68,6 +68,7 @@ type Runtime struct {
 	diagMu      sync.Mutex
 	diagCancels map[string]context.CancelFunc
 
+	pending     sync.WaitGroup
 	settlements sync.WaitGroup
 }
 
@@ -203,6 +204,7 @@ func (r *Runtime) Close() error {
 	r.mu.Lock()
 	if r.closed {
 		r.mu.Unlock()
+		r.pending.Wait()
 		r.settlements.Wait()
 		return nil
 	}
@@ -220,8 +222,10 @@ func (r *Runtime) Close() error {
 	if r.box != nil {
 		boxErr = r.box.Close()
 	}
-	// Ensure every flow finished its final settlement RPC before returning,
-	// proving quiescent Snapshot/Final journal state.
+	// Wait for any in-flight openFlow calls (including discardGrant) and every
+	// registered flow's final settlement RPC before returning, proving quiescent
+	// Snapshot/Final journal state.
+	r.pending.Wait()
 	r.settlements.Wait()
 	return boxErr
 }
@@ -320,6 +324,15 @@ func (r *Runtime) commitCounter(binding entrypolicy.Binding, n int, upload bool)
 }
 
 func (r *Runtime) openFlow(ctx context.Context, binding entrypolicy.Binding, clientIP string, finishFn, killFn func()) (*flow, error) {
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return nil, errors.New("runtime closed")
+	}
+	r.pending.Add(1)
+	r.mu.Unlock()
+	defer r.pending.Done()
+
 	presenceID, err := newPresenceID()
 	if err != nil {
 		return nil, err
@@ -330,6 +343,7 @@ func (r *Runtime) openFlow(ctx context.Context, binding entrypolicy.Binding, cli
 		CredentialVersion: binding.CredentialVersion,
 		ClientIP:          clientIP,
 		PresenceID:        presenceID,
+		DirectionsKnown:   true,
 	}
 	askCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	lease, err := r.admission.Acquire(askCtx, req)
@@ -381,6 +395,7 @@ func (r *Runtime) openFlow(ctx context.Context, binding entrypolicy.Binding, cli
 	}
 	r.flows[f] = struct{}{}
 	r.activeFlows.Add(1)
+	r.settlements.Add(1)
 	r.mu.Unlock()
 
 	go f.renew()
@@ -447,9 +462,32 @@ type flow struct {
 	finishFn          func()
 	killFn            func()
 
+	inFlight int
+	ioDone   chan struct{}
+
 	renewNow chan struct{}
 	once     sync.Once
-	activeIO sync.WaitGroup
+}
+
+func (f *flow) beginIO() bool {
+	f.mu.Lock()
+	if f.closed {
+		f.mu.Unlock()
+		return false
+	}
+	f.inFlight++
+	f.mu.Unlock()
+	return true
+}
+
+func (f *flow) endIO() {
+	f.mu.Lock()
+	f.inFlight--
+	if f.closed && f.inFlight == 0 && f.ioDone != nil {
+		close(f.ioDone)
+		f.ioDone = nil
+	}
+	f.mu.Unlock()
 }
 
 func (f *flow) setExpiry(ttl time.Duration) bool {
@@ -496,23 +534,32 @@ func (f *flow) terminate(force bool) {
 		}
 		close(f.budgetChanged)
 		f.budgetChanged = make(chan struct{})
+		var waitCh chan struct{}
+		if f.inFlight > 0 {
+			waitCh = make(chan struct{})
+			f.ioDone = waitCh
+		}
 		f.mu.Unlock()
 
 		if action != nil {
 			action()
 		}
-		f.activeIO.Wait()
+		if waitCh != nil {
+			<-waitCh
+		}
 
 		f.runtime.mu.Lock()
-		if _, present := f.runtime.flows[f]; present {
+		_, present := f.runtime.flows[f]
+		if present {
 			delete(f.runtime.flows, f)
 			f.runtime.activeFlows.Add(-1)
 		}
-		f.runtime.settlements.Add(1)
 		f.runtime.mu.Unlock()
 
 		go func() {
-			defer f.runtime.settlements.Done()
+			if present {
+				defer f.runtime.settlements.Done()
+			}
 			f.settleAndRelease(id)
 		}()
 	})

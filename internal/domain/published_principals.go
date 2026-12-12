@@ -138,9 +138,12 @@ type ServerPrincipal struct {
 
 // ValidateServerListener keeps listener and user authentication separate.
 // SS2022 uses the endpoint key as part of its per-user authentication.
+// ManagedSingBoxVersion is the verified managed sing-box core version.
+const ManagedSingBoxVersion = "1.14.4-rw1"
+
 func ValidateServerListener(p ServerProgram) error {
 	if p.Listener.Connection.Protocol == "hysteria" {
-		if p.Instance.AdapterID != ServerAdapterManagedSingBox || p.Instance.Version != "1.14.4-rw1" {
+		if p.Instance.AdapterID != ServerAdapterManagedSingBox || p.Instance.Version != ManagedSingBoxVersion {
 			return fmt.Errorf("Hysteria v1 listener requires a verified managed sing-box core")
 		}
 		if p.Listener.Authentication != "principals" {

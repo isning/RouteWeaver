@@ -542,7 +542,7 @@ func ValidateConnection(c Connection) error {
 	}
 	if c.Protocol == "http" && c.TLS != nil {
 		tls := c.TLS
-		if !tls.Enabled || tls.Reality != nil || tls.Fingerprint != "" || len(tls.ALPN) > 0 || strings.ContainsAny(tls.ServerName, " /\r\n\t") {
+		if !tls.Enabled || tls.Reality != nil || tls.Fingerprint != "" || len(tls.ALPN) > 0 || tls.ECHConfig != "" || strings.ContainsAny(tls.ServerName, " /\r\n\t") {
 			return fmt.Errorf("HTTP proxy TLS accepts an optional server name and uses HTTP/1.1")
 		}
 		if err := validateOutboundTLSAdvanced(c); err != nil {

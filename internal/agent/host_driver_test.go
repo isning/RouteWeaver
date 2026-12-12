@@ -211,3 +211,47 @@ restarted:
 		t.Fatal(err)
 	}
 }
+
+func TestHostDriverRestartsCrashedWorkerWithBackoff(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	tr := &hostFixtureTransport{updates: make(chan hostFixtureUpdate, 8), calls: make(chan int, 16)}
+	attempts := make(chan int, 8)
+	var count int
+	done := make(chan error, 1)
+	go func() {
+		done <- RunHostDriver(ctx, tr, HostDriverOptions{
+			NodeID:          "host",
+			EnrollmentEpoch: "host-epoch",
+			PollInterval:    2 * time.Millisecond,
+			ShutdownTimeout: time.Second,
+			StartInstance: func(ctx context.Context, a controlprotocol.HostAssignment) error {
+				count++
+				attempts <- count
+				if count < 3 {
+					return errors.New("synthetic crash")
+				}
+				<-ctx.Done()
+				return nil
+			},
+		})
+	}()
+	deadline := time.NewTimer(5 * time.Second)
+	defer deadline.Stop()
+	for {
+		select {
+		case n := <-attempts:
+			if n >= 3 {
+				cancel()
+				if err := hostTestReceive(t, done); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+		case <-tr.calls:
+			tr.updates <- hostFixtureUpdate{manifest: hostTestManifest(hostTestAssignment("a"))}
+		case <-deadline.C:
+			t.Fatalf("crashed worker did not recover with backoff (attempts=%d)", count)
+		}
+	}
+}

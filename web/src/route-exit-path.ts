@@ -1,4 +1,4 @@
-import type { PublishedRoute } from "./PublishedRoutes";
+import type { PublishedRoute } from "./types";
 import { reviewedPublicRoute } from "./PublicRouteEditComparison";
 type Hop = NonNullable<PublishedRoute["hops"]>[number];
 export type ExitPathSummary = {

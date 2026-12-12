@@ -331,6 +331,7 @@ func (h *server) saveBackupScheduleSettings(w http.ResponseWriter, r *http.Reque
 		fail(w, 503, "backup schedule settings could not be saved")
 		return
 	}
+	h.s.Audit(current(r).Account.ID, "backup-schedule.saved", "backup-schedule")
 	writeJSON(w, 200, settings)
 }
 

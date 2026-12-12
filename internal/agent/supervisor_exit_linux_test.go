@@ -157,3 +157,26 @@ func supervisorExitFixture(t *testing.T, groupLeader bool, mutate func(*processR
 	}
 	return cmd, supervisor, root, done
 }
+
+func TestStartLockedProcessRunsAndExitsCleanly(t *testing.T) {
+	cmd := exec.Command("/bin/sh", "-c", "sleep 0.05")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
+	exited := make(chan struct{})
+	done, err := startLockedProcess(cmd, func() { close(exited) })
+	if err != nil {
+		t.Fatalf("startLockedProcess failed: %v", err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("child exited with unexpected error: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("locked child process did not exit")
+	}
+	select {
+	case <-exited:
+	default:
+		t.Fatal("onExit callback was not invoked")
+	}
+}

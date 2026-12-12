@@ -186,7 +186,8 @@ func ValidateForwardingPath(p ForwardingPath) error {
 					return fmt.Errorf("hops[%d]: invalid connector connection: %w", i, err)
 				}
 			}
-			if len(hop.Rules) > 0 || len(hop.Principals) > 0 || hop.TLS != nil || hop.DestinationPolicy != nil {
+			if len(hop.Rules) > 0 || len(hop.Principals) > 0 || len(hop.Resources) > 0 || len(hop.Connectors) > 0 || len(hop.Balancers) > 0 ||
+				hop.TLS != nil || hop.DestinationPolicy != nil || hop.XrayFreedom != nil || hop.DefaultAction != (ActionRef{}) {
 				return fmt.Errorf("hops[%d]: connector hop cannot hold managed listener policy", i)
 			}
 		default:

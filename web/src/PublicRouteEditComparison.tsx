@@ -3,7 +3,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { ActionButton } from "@/ui-patterns/actions";
 import { TaskDialog } from "@/ui-patterns/task-overlays";
 import type { Infrastructure } from "./types";
-import type { PublishedRoute } from "./PublishedRoutes";
+import type { PublishedRoute } from "./types";
 
 // Only editable public identity fields enter the review. Resolution metadata,
 // runtime observations and any unrelated response fields are not draft input.

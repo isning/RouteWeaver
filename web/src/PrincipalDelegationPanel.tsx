@@ -9,7 +9,7 @@ import { ActionButton } from "@/ui-patterns/actions";
 import { Notice } from "@/ui-patterns/notice";
 import { APIError, list, request } from "./api";
 import { dateLabel } from "./model";
-import type { PublishedRoute } from "./PublishedRoutes";
+import type { PublishedRoute } from "./types";
 import type { ServerDeployment } from "./types";
 
 interface Delegation {

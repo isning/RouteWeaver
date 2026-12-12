@@ -924,7 +924,7 @@ func TestServerPublicationSharesXrayGeoDataAcrossListeners(t *testing.T) {
 	admin := operatorClient()
 	opened := openServerDraft(t, admin, url)
 	validated := requireServerValidation(t, admin, url, opened["revisionToken"].(string))
-	if artifacts := fmt.Sprint(validated["artifacts"]); !strings.Contains(artifacts, "geosite:google@cn@telemetry") || !strings.Contains(artifacts, "!geoip:private") || !strings.Contains(artifacts, "443,8000-8080") {
+	if artifacts := fmt.Sprint(validated["artifacts"]); !strings.Contains(artifacts, "geosite:google@cn@telemetry") || !strings.Contains(artifacts, "geoip:!private") || !strings.Contains(artifacts, "443,8000-8080") {
 		t.Fatal("review omitted the rendered GeoSite rule")
 	}
 	updated, err := controlprotocol.EncodeGeoDataArtifact("geosite.dat", []byte{7, 8, 9})

@@ -148,8 +148,10 @@ func validateEndpointIngresses(endpoint ManagedEndpoint) error {
 		switch ing.TLSMode {
 		case "", IngressTLSModeInherit:
 		case IngressTLSModeEdge:
-			if c.Protocol == "hysteria" || c.Protocol == "hysteria2" || c.Protocol == "tuic" {
-				return fmt.Errorf("ingresses[%d]: edge TLS termination is not supported for QUIC-native %s listeners", idx, c.Protocol)
+			switch c.Protocol {
+			case "vless", "vmess", "trojan", "http", "anytls", "naive":
+			default:
+				return fmt.Errorf("ingresses[%d]: edge TLS termination is not supported for %s listeners", idx, c.Protocol)
 			}
 			if (c.TLS != nil && c.TLS.Reality != nil) || endpoint.Reality != nil {
 				return fmt.Errorf("ingresses[%d]: edge TLS termination cannot wrap a REALITY listener", idx)

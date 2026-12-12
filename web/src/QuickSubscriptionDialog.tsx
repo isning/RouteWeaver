@@ -15,6 +15,7 @@ import { useOptionalSessionAccess } from "./SessionBoundary";
 import { clientTarget, clientTargets } from "./client-targets";
 import { ErrorNotice, QueryState } from "./components";
 import { IndependentOutputCreate } from "./IndependentOutputPublication";
+import { meteringReasonCopyForRole } from "./metering-copy";
 import { emptyProfile, newID } from "./model";
 import { invalidateOutputInputs } from "./output-comparison";
 import { sourceSelectionIssue, sourceSelectionLabel } from "./SourceSelectionIssues";
@@ -34,29 +35,6 @@ export interface QuickSubscriptionSeed {
 }
 
 type InputKind = "platform" | "source" | "collection";
-
-function meteringReasonCopyForRole(reason: string, isAdmin: boolean): string {
-  if (reason === "authorization_required") {
-    return isAdmin
-      ? "请先在「线路」中允许所选线路创建独立计量订阅。"
-      : "请管理员先允许所选线路创建独立计量订阅。";
-  }
-  if (reason === "capacity_reached") {
-    return isAdmin
-      ? "独立订阅数量已达上限，请停用不再使用的订阅或调整配额。"
-      : "独立订阅数量已达上限，请停用不再使用的订阅或联系管理员。";
-  }
-  return meteringReasonCopy[reason] || meteringReasonCopy.unavailable;
-}
-
-const meteringReasonCopy: Record<string, string> = {
-  not_platform_only: "外部或混合来源不支持按订阅单独计量。",
-  entry_limit: "单份订阅最多支持 16 条平台线路，请减少所选线路。",
-  authorization_unavailable: "线路授权暂不可用，请稍后重新检查。",
-  service_inactive: "当前服务不可用，请先恢复服务后重新检查。",
-  route_not_ready: "所选线路尚未准备好，请待线路配置完成后重新检查。",
-  unavailable: "暂时无法确认独立计量是否可用，请重新检查。",
-};
 
 function isUsableSource(source: Source): boolean {
   return (
@@ -115,14 +93,34 @@ export function QuickSubscriptionDialog({
   const outputIdRef = useRef(newID("output"));
   const initializedSeedKey = useRef<string | null>(null);
   const autoSelected = useRef(false);
+  const orphanProfileIdRef = useRef<string | null>(null);
   const [savedProfile, setSavedProfile] = useState<Profile | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [reviewedCreation, setReviewedCreation] = useState<OutputCreation | null>(null);
   const [independentLocked, setIndependentLocked] = useState(false);
 
+  const cleanupOrphanProfile = (clearState = true) => {
+    const orphanId = orphanProfileIdRef.current;
+    if (!orphanId) return;
+    orphanProfileIdRef.current = null;
+    if (clearState) setSavedProfile(null);
+    void request(`/me/profiles/${encodeURIComponent(orphanId)}`, {
+      method: "DELETE",
+    })
+      .then(() => client.invalidateQueries({ queryKey: ["profiles"] }))
+      .catch(() => undefined);
+  };
+
+  useEffect(() => {
+    return () => {
+      cleanupOrphanProfile(false);
+    };
+  }, []);
+
   // Reset dialog state on open or when seed changes.
   useEffect(() => {
     if (!open) {
+      cleanupOrphanProfile();
       initializedSeedKey.current = null;
       autoSelected.current = false;
       setPreview(null);
@@ -177,7 +175,14 @@ export function QuickSubscriptionDialog({
 
     if (availableEntries.length > 0) {
       setInputKind("platform");
-      setSelectedEntries(availableEntries.map((item) => item.id));
+      const readyEntries = availableEntries.filter(
+        (item) => item.status !== "pending-deployment",
+      );
+      setSelectedEntries(
+        (readyEntries.length > 0 ? readyEntries : availableEntries).map(
+          (item) => item.id,
+        ),
+      );
       autoSelected.current = true;
     } else if (usableSources.length > 0) {
       setInputKind("source");
@@ -296,6 +301,7 @@ export function QuickSubscriptionDialog({
         profilePayload,
         createdFreshProfile,
       );
+      orphanProfileIdRef.current = persisted.id;
       setSavedProfile(persisted);
       const creation: OutputCreation = {
         ...reviewedCreation,
@@ -324,9 +330,12 @@ export function QuickSubscriptionDialog({
           ...creation,
           previewDigest: checked.previewDigest,
         });
+        orphanProfileIdRef.current = null;
+        setSavedProfile(null);
         return { kind: "published", output: created };
       } catch (err) {
         if (createdFreshProfile) {
+          orphanProfileIdRef.current = null;
           setSavedProfile(null);
           await request(`/me/profiles/${encodeURIComponent(persisted.id)}`, {
             method: "DELETE",
@@ -364,7 +373,10 @@ export function QuickSubscriptionDialog({
 
   const entryOptions = (entries.data || []).map((entry) => ({
     value: entry.id,
-    label: entry.name,
+    label:
+      entry.status === "pending-deployment"
+        ? `${entry.name}（待同步生效）`
+        : entry.name,
   }));
   const sourceOptions = (sources.data || []).map((source) => ({
     value: source.id,
@@ -385,15 +397,7 @@ export function QuickSubscriptionDialog({
 
   const handleClose = () => {
     if (busy) return;
-    if (savedProfile) {
-      const orphanId = savedProfile.id;
-      setSavedProfile(null);
-      void request(`/me/profiles/${encodeURIComponent(orphanId)}`, {
-        method: "DELETE",
-      })
-        .then(() => client.invalidateQueries({ queryKey: ["profiles"] }))
-        .catch(() => undefined);
-    }
+    cleanupOrphanProfile();
     onClose();
   };
 
@@ -414,7 +418,13 @@ export function QuickSubscriptionDialog({
             variant="ghost"
             disabled={busy}
             leadingIcon={<SlidersHorizontal aria-hidden="true" />}
-            onClick={() => onOpenFullEditor(buildDraftProfile(), !!savedProfile)}
+            onClick={() => {
+              const draft = buildDraftProfile();
+              const persisted = !!savedProfile;
+              orphanProfileIdRef.current = null;
+              setSavedProfile(null);
+              onOpenFullEditor(draft, persisted);
+            }}
           >
             进入完整分流编辑器
           </ActionButton>
@@ -434,6 +444,7 @@ export function QuickSubscriptionDialog({
                 enabled={!busy && independentReady}
                 onLocked={setIndependentLocked}
                 onAccepted={() => {
+                  orphanProfileIdRef.current = null;
                   setSavedProfile(null);
                   toast.success("创建请求已提交，可在订阅页查看进度");
                   onClose();

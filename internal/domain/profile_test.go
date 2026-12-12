@@ -551,3 +551,15 @@ func TestNaiveECHRequiresDNSName(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateConnectionHTTPTLSRejectsECH(t *testing.T) {
+	c := domain.Connection{
+		Protocol: "http",
+		Host:     "proxy.example.com",
+		Port:     443,
+		TLS:      &domain.TLSOptions{Enabled: true, ServerName: "proxy.example.com", ECHConfig: "AEX+DQBBfwAgACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="},
+	}
+	if err := domain.ValidateConnection(c); err == nil {
+		t.Fatalf("expected HTTP TLS with ECHConfig to be rejected")
+	}
+}

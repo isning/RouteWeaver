@@ -12,6 +12,8 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
+	"strings"
 	"time"
 
 	"routeweaver/internal/backup"
@@ -70,8 +72,14 @@ func runBackupSchedule(ctx context.Context, args []string, stdin io.Reader, stdo
 		return backup.ReadScheduleSettings(*dir)
 	}, func(slot time.Time) error {
 		archive, object := scheduledBackupPaths(*dir, prefix, slot)
-		return runBackupJob(ctx, []string{"--control-plane", *control, "--archive", archive, "--destination", object, "--timeout", timeout.String()},
-			bytes.NewReader(password), getenv)
+		if err := runBackupJob(ctx, []string{"--control-plane", *control, "--archive", archive, "--destination", object, "--timeout", timeout.String()},
+			bytes.NewReader(password), getenv); err != nil {
+			return err
+		}
+		if err := pruneLocalBackupArchives(*dir, defaultLocalBackupRetention); err != nil {
+			fmt.Fprintf(stdout, "Warning: could not prune old local backup archives: %v\n", err)
+		}
+		return nil
 	})
 }
 
@@ -91,8 +99,69 @@ func loadBackupScheduleState(dir, key string) (backupScheduleState, error) {
 	return state, nil
 }
 
+const (
+	defaultLocalBackupRetention = 5
+	baseBackupRetryBackoff      = 2 * time.Minute
+	maxBackupRetryBackoff       = time.Hour
+)
+
+func backupRetryBackoff(failures int) time.Duration {
+	if failures <= 0 {
+		return 0
+	}
+	backoff := baseBackupRetryBackoff
+	for i := 1; i < failures; i++ {
+		if backoff >= maxBackupRetryBackoff/2 {
+			return maxBackupRetryBackoff
+		}
+		backoff *= 2
+	}
+	if backoff > maxBackupRetryBackoff {
+		return maxBackupRetryBackoff
+	}
+	return backoff
+}
+
+func pruneLocalBackupArchives(dir string, keep int) error {
+	if keep <= 0 {
+		return nil
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	var archives []string
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if !strings.HasPrefix(name, "routeweaver-") || !strings.HasSuffix(name, ".age") {
+			continue
+		}
+		stamp := strings.TrimSuffix(strings.TrimPrefix(name, "routeweaver-"), ".age")
+		if _, err := time.Parse("20060102T150405Z", stamp); err != nil {
+			continue
+		}
+		archives = append(archives, name)
+	}
+	if len(archives) <= keep {
+		return nil
+	}
+	sort.Slice(archives, func(i, j int) bool { return archives[i] > archives[j] })
+	var errs []error
+	for _, name := range archives[keep:] {
+		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
 func runBackupScheduleLoop(ctx context.Context, interval time.Duration, now func() time.Time, ticks <-chan time.Time, stdout io.Writer,
 	state backupScheduleState, save func(backupScheduleState) error, settings func() (backup.ScheduleSettings, error), run func(time.Time) error) error {
+	var consecutiveFailures int
+	var retryAfter time.Time
 	for ctx.Err() == nil {
 		config, err := settings()
 		if err != nil {
@@ -111,7 +180,8 @@ func runBackupScheduleLoop(ctx context.Context, interval time.Duration, now func
 				}
 			}
 		}
-		if !config.Paused && !state.Pending.IsZero() {
+		if !config.Paused && !state.Pending.IsZero() && (retryAfter.IsZero() || !now().UTC().Before(retryAfter)) {
+			attemptStarted := now().UTC()
 			err := run(state.Pending)
 			if err == nil || ctx.Err() == nil {
 				outcome := "failed"
@@ -119,6 +189,11 @@ func runBackupScheduleLoop(ctx context.Context, interval time.Duration, now func
 				if err == nil {
 					outcome = "delivered"
 					state.Complete, state.Pending = slot, time.Time{}
+					consecutiveFailures = 0
+					retryAfter = time.Time{}
+				} else {
+					consecutiveFailures++
+					retryAfter = attemptStarted.Add(backupRetryBackoff(consecutiveFailures))
 				}
 				state.LastAttempt = &backup.ScheduleAttempt{FinishedAt: now().UTC(), Outcome: outcome}
 				if saveErr := save(state); saveErr != nil {

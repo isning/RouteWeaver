@@ -1509,17 +1509,8 @@ func TestForwardingPathLifecycleInvariants(t *testing.T) {
 		t.Fatalf("expected initial feed 200 on port 14443, got %d: %s", code, raw)
 	}
 
-	// Invariant 1: Pause userB AND mutate unapplied draft endpoint port to 443.
-	// Continuous heartbeat renewal for core-us must still succeed for applied v1!
-	if err := f.s.PutEntitlement(service.Entitlement{
-		UserID:           userB.id,
-		StartsAt:         time.Now().Add(-time.Hour),
-		Paused:           true,
-		RouteIDsOverride: &routeIDs,
-		Cycle:            service.CyclePolicy{Mode: "none"},
-	}); err != nil {
-		t.Fatal(err)
-	}
+	// Invariant 1a: Mutating an unapplied draft endpoint port to 443 must NOT break
+	// continuous heartbeat renewal for applied v1 while all applied principals remain active.
 	f.addEndpoint(t, domain.ManagedEndpoint{
 		ID:             "ep-us-main",
 		Name:           "US Main Trojan 443",
@@ -1600,7 +1591,7 @@ func TestForwardingPathLifecycleInvariants(t *testing.T) {
 		ObservedAt: time.Now().UTC(),
 	})
 	if hbCode != 200 || hbRes.PolicyRefresh == nil || !hbRes.PolicyRefresh.Lease.ExpiresAt.After(nearExpiry.Add(30*time.Second)) {
-		t.Fatalf("expected PolicyLease renewal despite unapplied draft edit & paused userB, got HTTP %d: %+v", hbCode, hbRes)
+		t.Fatalf("expected PolicyLease renewal despite unapplied draft edit, got HTTP %d: %+v", hbCode, hbRes)
 	}
 	// Agent acknowledges the new lease -> PublishedManifest.PolicyExpiresAt advances!
 	ackCode, _ := sendHB(true, hbRes.PolicyRefresh.Lease.IssuedAt, controlprotocol.Observation{
@@ -1623,6 +1614,40 @@ func TestForwardingPathLifecycleInvariants(t *testing.T) {
 	var afterCrashIntent map[string]any
 	if err := f.s.Get("agent-service-intents", "core-us", &afterCrashIntent); err != nil || afterCrashIntent["status"] != "recovery_backoff" {
 		t.Fatalf("expected recovery_backoff on initial !live heartbeat, got: %+v", afterCrashIntent)
+	}
+
+	// Invariant 1b (P0 security fence): Pausing userB must block heartbeat renewal
+	// and transition agent-service-intents to review_required.
+	if err := f.s.PutEntitlement(service.Entitlement{
+		UserID:           userB.id,
+		StartsAt:         time.Now().Add(-time.Hour),
+		Paused:           true,
+		RouteIDsOverride: &routeIDs,
+		Cycle:            service.CyclePolicy{Mode: "none"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var renewIntent map[string]any
+	if err := f.s.Get("agent-service-intents", "core-us", &renewIntent); err != nil {
+		t.Fatal(err)
+	}
+	issuedAt := time.Now().UTC().Add(-100 * time.Second).Truncate(time.Second)
+	delete(renewIntent, "validationNotBefore")
+	leaseMap := renewIntent["lease"].(map[string]any)
+	leaseMap["issuedAt"] = issuedAt.Format(time.RFC3339Nano)
+	leaseMap["expiresAt"] = time.Now().UTC().Add(20 * time.Second).Truncate(time.Second).Format(time.RFC3339Nano)
+	if err := f.s.Put("agent-service-intents", "core-us", renewIntent); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = sendHB(true, issuedAt, controlprotocol.Observation{
+		Identity:   desiredBeforeHB.Identity(),
+		Known:      true,
+		Quiescent:  true,
+		ObservedAt: time.Now().UTC(),
+	})
+	var afterPauseIntent map[string]any
+	if err := f.s.Get("agent-service-intents", "core-us", &afterPauseIntent); err != nil || afterPauseIntent["status"] != "review_required" {
+		t.Fatalf("expected review_required when applied principal userB is paused, got: %+v", afterPauseIntent)
 	}
 
 	// Unpause userB and deploy the port-443 update.
@@ -1698,5 +1723,270 @@ func TestForwardingPathLifecycleInvariants(t *testing.T) {
 	}
 	if code, _, raw = req(t, userA.c, "DELETE", f.srv.URL+"/api/me/profiles/"+prof.ID, userA.csrf, nil); code != 200 {
 		t.Fatalf("DELETE /api/me/profiles/%s after output deletion failed: %d %s", prof.ID, code, raw)
+	}
+}
+
+func TestForwardingPathSaveNoLegacyRouteDuplicateAndExposureCleanup(t *testing.T) {
+	f := newPathFixture(t)
+	alice := inviteClient(t, f.s, f.srv, "fp-nolegacy-user")
+	f.addEndpoint(t, domain.ManagedEndpoint{
+		ID: "ep-us-vless", Name: "US VLESS", InstanceID: "core-us", Authentication: "principals",
+		Connection: domain.Connection{Protocol: "vless", Host: "127.0.0.1", Port: 15443},
+	})
+	// Seed a historical managed-server legacy route record to ensure save/cleanup removes it.
+	if err := f.s.Put("routes", "pub-clean", domain.Route{ID: "pub-clean", Name: "Old", Engine: "managed-server"}); err != nil {
+		t.Fatal(err)
+	}
+	f.call(t, "POST", "forwarding-paths", map[string]any{
+		"id": "pub-clean", "name": "Clean Path", "enabled": true, "exposure": "public",
+		"publicHost": "127.0.0.1", "publicPort": 15443,
+		"hops": []map[string]any{{"kind": "managed", "endpointId": "ep-us-vless"}},
+	}, 200)
+	var legacy domain.Route
+	if err := f.s.Get("routes", "pub-clean", &legacy); err != store.ErrNotFound {
+		t.Fatalf("expected legacy routes/pub-clean to be absent, got err=%v route=%+v", err, legacy)
+	}
+	var pub domain.PublishedRoute
+	if err := f.s.Get("published-routes", "pub-clean", &pub); err != nil {
+		t.Fatalf("expected published-routes/pub-clean to exist, got err=%v", err)
+	}
+	ids := []string{"pub-clean"}
+	if err := f.s.PutEntitlement(service.Entitlement{
+		UserID: alice.id, StartsAt: time.Now().Add(-time.Hour),
+		RouteIDsOverride: &ids, Cycle: service.CyclePolicy{Mode: "none"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	code, overview, raw := req(t, alice.c, "GET", f.srv.URL+"/api/me/overview", "", nil)
+	if code != 200 {
+		t.Fatalf("GET /api/me/overview failed: %d %s", code, raw)
+	}
+	routes, _ := overview["routes"].([]any)
+	if len(routes) != 1 {
+		t.Fatalf("expected exactly 1 route in /api/me/overview (no legacy duplicate), got %d: %s", len(routes), raw)
+	}
+
+	// Switching exposure to internal must remove stale published-routes/pub-clean.
+	cur := f.call(t, "GET", "forwarding-paths/pub-clean", nil, 200)
+	f.callWithHeader(t, "PUT", "forwarding-paths/pub-clean", cur["revisionToken"].(string), map[string]any{
+		"id": "pub-clean", "name": "Clean Path Internal", "enabled": true, "exposure": "internal",
+		"hops": []map[string]any{{"kind": "managed", "endpointId": "ep-us-vless"}},
+	}, 200)
+	if err := f.s.Get("published-routes", "pub-clean", &pub); err != store.ErrNotFound {
+		t.Fatalf("expected stale published-routes/pub-clean to be removed on internal exposure, got err=%v", err)
+	}
+
+	// Deleting a public path atomically removes forwarding-paths, published-routes, and legacy routes.
+	f.call(t, "POST", "forwarding-paths", map[string]any{
+		"id": "pub-del", "name": "Delete Me", "enabled": true, "exposure": "public",
+		"publicHost": "127.0.0.1", "publicPort": 15443,
+		"hops": []map[string]any{{"kind": "managed", "endpointId": "ep-us-vless"}},
+	}, 200)
+	if err := f.s.Put("routes", "pub-del", domain.Route{ID: "pub-del", Name: "Delete Me", Engine: "managed-server"}); err != nil {
+		t.Fatal(err)
+	}
+	f.call(t, "DELETE", "forwarding-paths/pub-del", nil, 200)
+	var fp domain.ForwardingPath
+	if err := f.s.Get("forwarding-paths", "pub-del", &fp); err != store.ErrNotFound {
+		t.Fatalf("expected forwarding-paths/pub-del removed, got %v", err)
+	}
+	if err := f.s.Get("published-routes", "pub-del", &pub); err != store.ErrNotFound {
+		t.Fatalf("expected published-routes/pub-del removed, got %v", err)
+	}
+	if err := f.s.Get("routes", "pub-del", &legacy); err != store.ErrNotFound {
+		t.Fatalf("expected legacy routes/pub-del removed, got %v", err)
+	}
+}
+
+func TestForwardingPathPreserveHopRulesAndCustomConnectors(t *testing.T) {
+	f := newPathFixture(t)
+	f.addEndpoint(t, domain.ManagedEndpoint{
+		ID: "ep-hop0", Name: "Hop0", InstanceID: "core-us", Authentication: "principals",
+		Connection: domain.Connection{Protocol: "vless", Host: "127.0.0.1", Port: 16443},
+	})
+	f.addEndpoint(t, domain.ManagedEndpoint{
+		ID: "ep-hop1", Name: "Hop1", InstanceID: "core-de", Authentication: "principals",
+		Connection: domain.Connection{Protocol: "vless", Host: "127.0.0.2", Port: 16444},
+	})
+	initial := f.call(t, "POST", "forwarding-paths", map[string]any{
+		"id": "path-preserve", "name": "Original Name", "enabled": true, "exposure": "public",
+		"publicHost": "127.0.0.1", "publicPort": 16443,
+		"hops": []map[string]any{
+			{
+				"kind": "managed", "endpointId": "ep-hop0",
+				"rules": []map[string]any{
+					{"id": "rule-custom", "match": map[string]any{"op": "domain", "value": "example.com"}, "action": map[string]any{"kind": "direct"}},
+				},
+				"connectors": []map[string]any{
+					{"id": "custom-socks", "name": "Custom Socks", "connection": map[string]any{"protocol": "socks", "host": "127.0.0.9", "port": 1080}},
+				},
+			},
+			{"kind": "managed", "endpointId": "ep-hop1"},
+		},
+	}, 200)
+	// Rename the path using preserveExistingSecrets with empty hop rules & connectors.
+	f.callWithHeader(t, "PUT", "forwarding-paths/path-preserve", initial["revisionToken"].(string), map[string]any{
+		"id": "path-preserve", "name": "Renamed Path", "enabled": true, "exposure": "public",
+		"publicHost": "127.0.0.1", "publicPort": 16443,
+		"preserveExistingSecrets": true,
+		"hops": []map[string]any{
+			{"kind": "managed", "endpointId": "ep-hop0"},
+			{"kind": "managed", "endpointId": "ep-hop1"},
+		},
+	}, 200)
+
+	var saved domain.ForwardingPath
+	if err := f.s.Get("forwarding-paths", "path-preserve", &saved); err != nil {
+		t.Fatal(err)
+	}
+	if len(saved.Hops[0].Rules) != 1 || saved.Hops[0].Rules[0].ID != "rule-custom" {
+		t.Fatalf("expected non-final-hop rules preserved, got %+v", saved.Hops[0].Rules)
+	}
+	foundCustom := false
+	for _, c := range saved.Hops[0].Connectors {
+		if c.ID == "custom-socks" {
+			foundCustom = true
+		}
+	}
+	if !foundCustom {
+		t.Fatalf("expected custom connector custom-socks preserved, got %+v", saved.Hops[0].Connectors)
+	}
+}
+
+func TestForwardingPathBatchValidationMixedRejectionAndDelegationGuards(t *testing.T) {
+	f := newPathFixture(t)
+	f.addEndpoint(t, domain.ManagedEndpoint{
+		ID: "ep-us-batch", Name: "US Batch", InstanceID: "core-us", Authentication: "principals",
+		Connection: domain.Connection{Protocol: "vless", Host: "127.0.0.1", Port: 17443},
+	})
+	f.call(t, "POST", "forwarding-paths", map[string]any{
+		"id": "fp-a", "name": "Path A", "enabled": true, "exposure": "public",
+		"publicHost": "127.0.0.1", "publicPort": 17443,
+		"hops": []map[string]any{{"kind": "managed", "endpointId": "ep-us-batch"}},
+	}, 200)
+	f.call(t, "POST", "forwarding-paths", map[string]any{
+		"id": "fp-b", "name": "Path B", "enabled": true, "exposure": "public",
+		"publicHost": "127.0.0.1", "publicPort": 17443,
+		"hops": []map[string]any{{"kind": "managed", "endpointId": "ep-us-batch"}},
+	}, 200)
+	f.allowAliceRoutes(t, "fp-a", "fp-b")
+
+	// 1. Invalid pathID in batch returns 400.
+	f.call(t, "POST", "forwarding-paths/fp-a/principals/batch", map[string]any{
+		"requestId": "req-invalid-1", "routeIds": []string{"../bad"}, "accountIds": []string{"alice"},
+	}, 400)
+
+	// 2. Duplicate pathID in routeIds is deduplicated cleanly (fp-a + fp-a + fp-b with 1 account => 2 entries).
+	batchRes := f.call(t, "POST", "forwarding-paths/fp-a/principals/batch", map[string]any{
+		"requestId": "req-dedup-1", "routeIds": []string{"fp-a", "fp-b"}, "accountIds": []string{"alice"},
+	}, 201)
+	entries, _ := batchRes["entries"].([]any)
+	if len(entries) != 2 {
+		t.Fatalf("expected 2 deduplicated entries, got %d: %+v", len(entries), batchRes)
+	}
+
+	// 3. Mixed forwarding-path + legacy published-route batch is rejected with 422.
+	f.call(t, "POST", "published-routes/fp-a/principals/batch", map[string]any{
+		"requestId": "req-mixed-1", "routeIds": []string{"legacy-nonexistent"}, "accountIds": []string{"alice"},
+	}, 422)
+
+	// 4. Retarget preview on a ForwardingPath route returns 422 with EXIT_USE_FORWARDING_PATH_API.
+	retRes := f.call(t, "POST", "published-routes/fp-a/retarget/preview", map[string]any{
+		"replacementEndpointId": "ep-us-batch",
+	}, 422)
+	if retRes["code"] != "EXIT_USE_FORWARDING_PATH_API" {
+		t.Fatalf("expected EXIT_USE_FORWARDING_PATH_API, got %+v", retRes)
+	}
+
+	// 5. PrincipalDelegation on instdeploy_* deployment is rejected with 422.
+	f.call(t, "PUT", "server-deployments/instdeploy_core-us/principal-delegation", map[string]any{
+		"enabled": false,
+	}, 422)
+
+	// 6. Batch revocation across two ForwardingPaths on the same core succeeds and returns instdeploy_core-us.
+	e0 := entries[0].(map[string]any)
+	e1 := entries[1].(map[string]any)
+	revRes := f.call(t, "POST", "published-routes/fp-a/principals/revoke-batch", map[string]any{
+		"entries": []map[string]any{
+			{"accountId": "alice", "routeId": e0["routeId"], "entryId": e0["entryId"], "credentialVersion": e0["credentialVersion"]},
+			{"accountId": "alice", "routeId": e1["routeId"], "entryId": e1["entryId"], "credentialVersion": e1["credentialVersion"]},
+		},
+	}, 200)
+	depIDs, _ := revRes["deploymentIds"].([]any)
+	if len(depIDs) != 1 || depIDs[0] != "instdeploy_core-us" {
+		t.Fatalf("expected affected deploymentIds [instdeploy_core-us], got %+v", revRes)
+	}
+}
+
+func TestForwardingPathSharedListenerConflictDiagnostics(t *testing.T) {
+	f := newPathFixture(t)
+	f.addEndpoint(t, domain.ManagedEndpoint{
+		ID: "ep-shared-xray", Name: "Shared Listener", InstanceID: "core-us", Authentication: "principals",
+		Connection: domain.Connection{Protocol: "vless", Host: "127.0.0.1", Port: 18443},
+	})
+	f.call(t, "POST", "forwarding-paths", map[string]any{
+		"id": "fp-conf-1", "name": "Conflict 1", "enabled": true, "exposure": "public",
+		"publicHost": "127.0.0.1", "publicPort": 18443,
+		"hops": []map[string]any{{
+			"kind": "managed", "endpointId": "ep-shared-xray",
+			"xrayFreedom": map[string]any{"domainStrategy": "UseIPv4"},
+		}},
+	}, 200)
+	f.call(t, "POST", "forwarding-paths", map[string]any{
+		"id": "fp-conf-2", "name": "Conflict 2", "enabled": true, "exposure": "public",
+		"publicHost": "127.0.0.1", "publicPort": 18443,
+		"hops": []map[string]any{{
+			"kind": "managed", "endpointId": "ep-shared-xray",
+			"xrayFreedom": map[string]any{"domainStrategy": "UseIPv6"},
+		}},
+	}, 200)
+	prev := f.call(t, "GET", "instance-deployments/core-us/preview", nil, 200)
+	if prev["status"] != "error" {
+		t.Fatalf("expected error status on conflicting shared listener XrayFreedom, got %+v", prev)
+	}
+	diags, _ := prev["diagnostics"].([]any)
+	if len(diags) == 0 {
+		t.Fatalf("expected non-empty conflict diagnostic, got %+v", prev)
+	}
+}
+
+func TestMePlatformEntriesSkipsConflictingUnmanagedEntry(t *testing.T) {
+	f := newPathFixture(t)
+	alice := inviteClient(t, f.s, f.srv, "me-conflict-user")
+	f.addEndpoint(t, domain.ManagedEndpoint{
+		ID: "ep-us-conf", Name: "US Conf", InstanceID: "core-us", Authentication: "principals",
+		Connection: domain.Connection{Protocol: "vless", Host: "127.0.0.1", Port: 19443},
+	})
+	f.call(t, "POST", "forwarding-paths", map[string]any{
+		"id": "pub-conf", "name": "Managed Route", "enabled": true, "exposure": "public",
+		"publicHost": "127.0.0.1", "publicPort": 19443,
+		"hops": []map[string]any{{"kind": "managed", "endpointId": "ep-us-conf"}},
+	}, 200)
+	ids := []string{"pub-conf"}
+	if err := f.s.PutEntitlement(service.Entitlement{
+		UserID: alice.id, StartsAt: time.Now().Add(-time.Hour),
+		RouteIDsOverride: &ids, Cycle: service.CyclePolicy{Mode: "none"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Seed a conflicting unmanaged grant (PublishedRouteID == "") for the same RouteID.
+	badGrant := httpapi.PublicEntryGrant{
+		ID: "ent-unmanaged-conflict", UserID: alice.id, Name: "Conflicting Legacy",
+		RouteID: "pub-conf", CredentialVersion: "v1",
+		Connection: domain.Connection{Host: "127.0.0.1", Port: 1080, Protocol: "socks"},
+	}
+	if err := f.s.TenantPut(alice.id, "platform-entries", badGrant.ID, badGrant); err != nil {
+		t.Fatal(err)
+	}
+	code, _, raw := req(t, alice.c, "GET", f.srv.URL+"/api/me/platform-entries", "", nil)
+	if code != 200 {
+		t.Fatalf("GET /api/me/platform-entries failed: %d %s", code, raw)
+	}
+	var list []map[string]any
+	if err := json.Unmarshal([]byte(raw), &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 0 {
+		t.Fatalf("expected conflicting unmanaged entry to be skipped, got %+v", list)
 	}
 }

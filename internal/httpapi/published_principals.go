@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/go-chi/chi/v5"
 	"net/http"
@@ -92,9 +93,22 @@ func (h *server) savePublishedPrincipalBatch(w http.ResponseWriter, r *http.Requ
 
 func (h *server) provisionPublishedPrincipals(w http.ResponseWriter, r *http.Request, routeIDs []string, inputs []publishedPrincipalInput, batch bool) {
 	if len(routeIDs) > 0 {
-		var probe domain.ForwardingPath
-		if h.s.Get("forwarding-paths", routeIDs[0], &probe) == nil {
+		fpCount := 0
+		for _, rid := range routeIDs {
+			var probe domain.ForwardingPath
+			if err := h.s.Get("forwarding-paths", rid, &probe); err == nil {
+				fpCount++
+			} else if !errors.Is(err, store.ErrNotFound) {
+				storeError(w, err)
+				return
+			}
+		}
+		if fpCount == len(routeIDs) {
 			h.provisionForwardingPathPrincipals(w, r, routeIDs, inputs, batch)
+			return
+		}
+		if fpCount > 0 {
+			fail(w, 422, "cannot mix forwarding paths and legacy published routes in one batch")
 			return
 		}
 	}
@@ -110,6 +124,11 @@ func (h *server) provisionPublishedPrincipals(w http.ResponseWriter, r *http.Req
 	var writes []store.RecordWrite
 	results := make([]publishedPrincipalResult, 0, len(inputs)*len(routeIDs))
 	policies := make([]service.EffectivePolicy, 0, len(inputs)*len(routeIDs))
+	rates, err := h.s.Rates()
+	if err != nil {
+		storeError(w, err)
+		return
+	}
 	now := time.Now().UTC()
 	seenListeners := make(map[string]bool, len(routeIDs))
 	coreID := ""
@@ -330,9 +349,6 @@ func (h *server) provisionPublishedPrincipals(w http.ResponseWriter, r *http.Req
 				in.Credential.Username = "sub_" + token
 			}
 			principal := domain.ServerPrincipal{SubjectID: "sub_" + token, AccountID: in.AccountID, RouteID: route.ID, CredentialVersion: in.CredentialVersion, Credential: in.Credential, Action: action, PolicyRevision: deployment.IR.TopologyRevision, CycleID: "cycle_" + auth.Digest(overview.Cycle.Start.UTC().Format(time.RFC3339Nano))[:32]}
-			if principal.CycleID == "" {
-				principal.CycleID = "uncycled"
-			}
 			// Replacement removes only this previously bound principal, not another
 			// account/route sharing the public listener.
 			principals := []domain.ServerPrincipal{}
@@ -373,11 +389,6 @@ func (h *server) provisionPublishedPrincipals(w http.ResponseWriter, r *http.Req
 			compares = append(compares, store.RecordCompare{Kind: "users", ID: overview.User.ID, Expected: overview.User})
 			binding := store.EntryAdmissionBinding{ID: principal.SubjectID, InstanceID: program.Instance.ID, EntryID: endpoint.ID, SubjectID: principal.SubjectID, UserID: in.AccountID, RouteID: route.ID, GrantID: grant.ID, CredentialVersion: in.CredentialVersion}
 			bindingRecord, err := store.EntryAdmissionBindingRecord(binding)
-			if err != nil {
-				storeError(w, err)
-				return
-			}
-			rates, err := h.s.Rates()
 			if err != nil {
 				storeError(w, err)
 				return

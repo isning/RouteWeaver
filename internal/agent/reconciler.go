@@ -284,8 +284,20 @@ func (r *Reconciler) Submit(ctx context.Context, d Desired) (State, error) {
 	if err = verifyStage(r.root, stage, d); err != nil {
 		return r.fail(Blocked, "staged_artifact_changed", err)
 	}
-	if verified, ok := a.(interface{ verifyPreparedActivation(Staged) error }); ok {
-		if err = r.awaitPreparationLocked(ctx, func(context.Context) error { return verified.verifyPreparedActivation(staged) }); err != nil {
+	if verified, ok := a.(interface{ verifyPreparedActivation(context.Context, Staged) error }); ok {
+		if err = r.awaitPreparationLocked(ctx, func(ctx context.Context) error { return verified.verifyPreparedActivation(ctx, staged) }); err != nil {
+			if r.disk.State.RecoveryRequired {
+				return r.fail(Unknown, "activation_input_policy_restriction_unknown", err)
+			}
+			return r.fail(ValidationFailed, "validated_activation_inputs_changed", err)
+		}
+	} else if verified, ok := a.(interface{ verifyPreparedActivation(Staged) error }); ok {
+		if err = r.awaitPreparationLocked(ctx, func(ctx context.Context) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			return verified.verifyPreparedActivation(staged)
+		}); err != nil {
 			if r.disk.State.RecoveryRequired {
 				return r.fail(Unknown, "activation_input_policy_restriction_unknown", err)
 			}
@@ -468,11 +480,13 @@ func (r *Reconciler) effectivePolicy() Desired {
 	return r.refreshedPolicy(*r.disk.Payload)
 }
 
+var preparationCancelGrace = 2 * time.Second
+
 func (r *Reconciler) awaitPreparationLocked(ctx context.Context, work func(context.Context) error) error {
-	ctx, cancel := context.WithCancel(ctx)
+	workCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- work(ctx) }()
+	go func() { done <- work(workCtx) }()
 	ticker := time.NewTicker(25 * time.Millisecond)
 	defer ticker.Stop()
 	restricted := false
@@ -486,6 +500,15 @@ func (r *Reconciler) awaitPreparationLocked(ctx context.Context, work func(conte
 		}
 		return nil
 	}
+	waitDone := func() {
+		cancel()
+		waitTimer := time.NewTimer(preparationCancelGrace)
+		defer waitTimer.Stop()
+		select {
+		case <-done:
+		case <-waitTimer.C:
+		}
+	}
 	for {
 		select {
 		case err := <-done:
@@ -494,9 +517,11 @@ func (r *Reconciler) awaitPreparationLocked(ctx context.Context, work func(conte
 			}
 			return err
 		case <-ctx.Done():
+			waitDone()
 			return ctx.Err()
 		case <-ticker.C:
 			if err := enforce(); err != nil {
+				waitDone()
 				return err
 			}
 		}

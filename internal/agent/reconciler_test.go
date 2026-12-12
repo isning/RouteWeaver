@@ -440,3 +440,37 @@ func TestClosedAgentCannotOverwriteNewWritersFence(t *testing.T) {
 		t.Fatal("new generation fence overwritten")
 	}
 }
+
+func TestAwaitPreparationLockedCancelsAndWaitsForWork(t *testing.T) {
+	root := t.TempDir()
+	r := openTest(t, root, LocalFixture{})
+	defer r.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	started := make(chan struct{})
+	exited := make(chan struct{})
+	errCh := make(chan error, 1)
+	go func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		errCh <- r.awaitPreparationLocked(ctx, func(workCtx context.Context) error {
+			close(started)
+			<-workCtx.Done()
+			time.Sleep(20 * time.Millisecond)
+			close(exited)
+			return workCtx.Err()
+		})
+	}()
+
+	<-started
+	cancel()
+	err := <-errCh
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v", err)
+	}
+	select {
+	case <-exited:
+	default:
+		t.Fatal("awaitPreparationLocked returned before cancelled work exited")
+	}
+}

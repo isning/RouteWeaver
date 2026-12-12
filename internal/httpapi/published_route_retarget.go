@@ -250,6 +250,9 @@ func (h *server) prepareExitChange(ctx context.Context, actor, routeID string, i
 	if e := h.strictExitRead(proof, "published-routes", routeID, &route); e != nil {
 		return out, e
 	}
+	if strings.HasPrefix(route.DeploymentID, "path_") {
+		return out, exitBlocked("EXIT_USE_FORWARDING_PATH_API", "此转发路径由新模型管理，请使用转发路径编辑接口（PUT /api/forwarding-paths/{id}）修改出口设置。")
+	}
 	if e := h.strictExitRead(proof, "server-deployments", route.DeploymentID, &out.deployment); e != nil {
 		return out, e
 	}
@@ -384,19 +387,7 @@ func (h *server) prepareExitChange(ctx context.Context, actor, routeID string, i
 		return out, e
 	}
 	if _, e = render.DefaultServers().Render(changed.IR); e != nil {
-		parts := make([]string, 0, len(changed.IR.Programs))
-		for _, program := range changed.IR.Programs {
-			actions := make([]string, 0, len(program.Principals))
-			for _, principal := range program.Principals {
-				actions = append(actions, principal.Action.Kind+":"+principal.Action.Ref)
-			}
-			connectors := make([]string, 0, len(program.Connectors))
-			for _, connector := range program.Connectors {
-				connectors = append(connectors, connector.ID+" via "+connector.Via)
-			}
-			parts = append(parts, program.Listener.ID+" actions="+strings.Join(actions, ",")+" connectors="+strings.Join(connectors, ","))
-		}
-		return out, exitBlocked("EXIT_CONFIG_INVALID", e.Error()+" ("+strings.Join(parts, "; ")+")")
+		return out, exitBlocked("EXIT_CONFIG_INVALID", "所选出口无法生成有效的服务端配置，请检查端口、协议或安全设置。")
 	}
 	all, e := h.fleetList(proof, "published-routes")
 	if e != nil {

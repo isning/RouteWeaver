@@ -573,6 +573,62 @@ func (f *flow) reserveBytes(maximum int32, upload bool) (int32, error) {
 		return int32(n), nil
 	}
 }
+
+// reserveExactBytes atomically reserves the full datagram payload size. When
+// remaining budget is non-zero but smaller than exact, it requests a renewal
+// without deducting partial bytes from admitted/upload/download counters.
+func (f *flow) reserveExactBytes(exact int32, upload bool) error {
+	if exact <= 0 {
+		return nil
+	}
+	need := uint64(exact)
+	waitedForRenew := false
+	for {
+		f.mu.Lock()
+		if f.closed || f.ctx.Err() != nil {
+			f.mu.Unlock()
+			return context.Canceled
+		}
+		if f.lease.ByteBudget != nil {
+			left := *f.lease.ByteBudget - f.admitted
+			if left < need {
+				if waitedForRenew {
+					f.mu.Unlock()
+					return errors.New("managed byte budget exceeded")
+				}
+				ch := f.budgetChanged
+				f.mu.Unlock()
+				select {
+				case f.renewNow <- struct{}{}:
+				default:
+				}
+				select {
+				case <-f.ctx.Done():
+					return f.ctx.Err()
+				case <-ch:
+				}
+				waitedForRenew = true
+				continue
+			}
+		}
+		f.admitted += need
+		if upload {
+			f.upload += need
+		} else {
+			f.download += need
+		}
+		low := f.lease.ByteBudget != nil && *f.lease.ByteBudget-f.admitted <= 4*chunkSize
+		f.mu.Unlock()
+		if low {
+			select {
+			case f.renewNow <- struct{}{}:
+			default:
+			}
+		}
+		return nil
+	}
+}
+
 func (f *flow) settleAndRelease(id string) {
 	f.mu.Lock()
 	request := f.request

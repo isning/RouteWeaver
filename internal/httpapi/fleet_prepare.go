@@ -38,6 +38,7 @@ type preparedFleet struct {
 	Enrollments             map[string]Enrollment
 	Artifacts               map[string][]domain.Artifact
 	Routes                  []domain.PublishedRoute
+	PathRevisions           map[string]string
 	Compares                []store.RecordCompare
 	Sets                    []store.RecordSetCompare
 	ContinuousAuthorityHash string
@@ -213,6 +214,12 @@ func (h *server) prepareFleetWithOverlay(in fleet.Input, writes []store.RecordWr
 		}
 		if matched {
 			p.Routes = append(p.Routes, route)
+		}
+	}
+	if isInstDeploy && in.Action != "stop" {
+		p.PathRevisions, e = h.computeDeploymentPathRevisions(&p, p.Deployment)
+		if e != nil {
+			return p, e
 		}
 	}
 	// Principal eligibility and resolved forwarding-path inputs form one authority
@@ -651,7 +658,10 @@ func (h *server) restoreCurrentFleetPrincipals(p *preparedFleet, program *domain
 				return err
 			}
 			route, ok := routes[grant.RouteID]
-			if !ok || grant.Revoked || grant.UserID != user.ID || grant.DeploymentID != p.Deployment.ID || !allowedRoutes[route.ID] {
+			isInstDeploy := strings.HasPrefix(p.Deployment.ID, "instdeploy_")
+			grantMatchesDeployment := grant.DeploymentID == p.Deployment.ID ||
+				(isInstDeploy && grant.RouteID == route.ID && grant.PublishedRouteID == route.ID)
+			if !ok || grant.Revoked || grant.UserID != user.ID || !grantMatchesDeployment || !allowedRoutes[route.ID] {
 				continue
 			}
 			containsEndpoint := false

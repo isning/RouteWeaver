@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"strings"
 )
 
 func (s *Store) SwapToken(kind, oldDigest, newDigest, recordID string) error {
@@ -122,9 +123,18 @@ func (s *Store) CompareAndRemoveWithToken(kind, id string, expected any, indexKi
 		}
 	}
 	if oldDigest != "" {
-		if _, e = tx.Exec(`DELETE FROM token_index WHERE kind=? AND digest=?`, indexKind, oldDigest); e != nil {
+		if _, e = tx.Exec(`DELETE FROM token_index WHERE kind=? AND digest=? AND record_id=?`, indexKind, oldDigest, tokenRecordID(kind, id)); e != nil {
 			return e
 		}
 	}
 	return tx.Commit()
+}
+
+func tokenRecordID(kind, id string) string {
+	if rest, ok := strings.CutPrefix(kind, "tenant/"); ok {
+		if owner, _, found := strings.Cut(rest, "/"); found && owner != "" {
+			return owner + "/" + id
+		}
+	}
+	return id
 }

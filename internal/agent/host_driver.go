@@ -49,6 +49,9 @@ type hostWorker struct {
 	finished   bool
 	removed    bool
 	pending    *controlprotocol.HostAssignment
+	failures   int
+	nextRetry  time.Time
+	startedAt  time.Time
 }
 type hostWorkerResult struct {
 	id     string
@@ -84,9 +87,15 @@ func RunHostDriver(parent context.Context, tr HostControlPlaneTransport, o HostD
 	defer cancel()
 	workers := map[string]*hostWorker{}
 	completed := make(chan hostWorkerResult, controlprotocol.MaxHostInstances)
-	start := func(a controlprotocol.HostAssignment) {
+	start := func(a controlprotocol.HostAssignment, failures int) {
 		childCtx, stop := context.WithCancel(ctx)
-		worker := &hostWorker{assignment: a, cancel: stop, done: make(chan struct{})}
+		worker := &hostWorker{
+			assignment: a,
+			cancel:     stop,
+			done:       make(chan struct{}),
+			failures:   failures,
+			startedAt:  time.Now(),
+		}
 		workers[a.Instance.ID] = worker
 		go func() {
 			err := o.StartInstance(childCtx, a)
@@ -132,7 +141,15 @@ func RunHostDriver(parent context.Context, tr HostControlPlaneTransport, o HostD
 			if worker.pending != nil && time.Now().Before(expires) && ctx.Err() == nil {
 				next := *worker.pending
 				delete(workers, result.id)
-				start(next)
+				start(next, 0)
+				continue
+			}
+			if !worker.removed && ctx.Err() == nil {
+				if time.Since(worker.startedAt) >= max(o.PollInterval, 30*time.Second) {
+					worker.failures = 0
+				}
+				worker.failures++
+				worker.nextRetry = time.Now().Add(hostWorkerBackoff(worker.failures, o.PollInterval))
 			}
 		case <-timer.C:
 			if !expires.IsZero() && !time.Now().Before(expires) {
@@ -204,17 +221,21 @@ func RunHostDriver(parent context.Context, tr HostControlPlaneTransport, o HostD
 				if worker.removed || worker.pending != nil || !sameHostWorker(worker.assignment, next) {
 					if worker.finished {
 						delete(workers, id)
-						start(next)
+						start(next, 0)
 					} else {
 						copy := next
 						worker.pending = &copy
 						worker.cancel()
 					}
+				} else if worker.finished && !time.Now().Before(worker.nextRetry) {
+					failures := worker.failures
+					delete(workers, id)
+					start(next, failures)
 				}
 			}
 			for id, a := range desired {
 				if _, exists := workers[id]; !exists {
-					start(a)
+					start(a, 0)
 				}
 			}
 			timer.Reset(hostPollDelay(o.PollInterval, expires))
@@ -237,4 +258,26 @@ func hostPollDelay(interval time.Duration, expires time.Time) time.Duration {
 		}
 	}
 	return interval
+}
+
+func hostWorkerBackoff(failures int, base time.Duration) time.Duration {
+	if base <= 0 {
+		base = time.Second
+	}
+	if failures < 1 {
+		failures = 1
+	}
+	maxBackoff := max(base, 30*time.Second)
+	delay := base
+	for i := 1; i < failures && delay < maxBackoff; i++ {
+		if delay > maxBackoff/2 {
+			delay = maxBackoff
+			break
+		}
+		delay *= 2
+	}
+	if delay > maxBackoff {
+		return maxBackoff
+	}
+	return delay
 }

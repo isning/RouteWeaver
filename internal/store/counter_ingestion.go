@@ -386,7 +386,10 @@ func (s *Store) acceptCounterBatchTx(tx *sql.Tx, batch CounterBatch, original an
 			}
 		}
 		if (batch.StreamEpoch == SingBoxNativeCounterStream || batch.StreamEpoch == XrayNativeCounterStream) && delta > 0 && !unproven {
-			end := sample.ObservedAt.Add(-time.Nanosecond)
+			end := sample.ObservedAt
+			if !previous.ObservedAt.IsZero() && sample.ObservedAt.After(previous.ObservedAt) {
+				end = end.Add(-time.Nanosecond)
+			}
 			for _, at := range []time.Time{previous.ObservedAt, end} {
 				cycleID, _, err := s.nativeCounterCycle(tx, binding.UserID, at, resets)
 				if err != nil {

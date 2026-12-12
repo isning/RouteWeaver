@@ -1187,3 +1187,60 @@ func TestXrayFullConfigCompilesComplementOfPortExclusion(t *testing.T) {
 		t.Fatalf("unexpected compiled routing: %+v", rules)
 	}
 }
+
+func TestXrayClientMixedObservatoryAndReverseGeoIPAndNoHTMLEscape(t *testing.T) {
+	profile := domain.ClientProfileIR{
+		SchemaVersion: "1.0",
+		ID:            "xray-mixed-obs",
+		Name:          "Mixed Observatory",
+		OwnerID:       "owner-1",
+		Revision:      "1",
+		Endpoints: []domain.ClientEndpoint{
+			{ID: "ep1", OwnerID: "owner-1", Origin: "imported", Name: "Node A & B", Connection: domain.Connection{Protocol: "socks", Host: "192.0.2.1", Port: 1080}},
+			{ID: "ep2", OwnerID: "owner-1", Origin: "imported", Name: "Node <C>", Connection: domain.Connection{Protocol: "socks", Host: "192.0.2.2", Port: 1080}},
+			{ID: "ep3", OwnerID: "owner-1", Origin: "imported", Name: "Node D", Connection: domain.Connection{Protocol: "socks", Host: "192.0.2.3", Port: 1080}},
+		},
+		Groups: []domain.PolicyGroup{
+			{
+				ID: "g-ping", Name: "Ping", Kind: "url-test",
+				TestURL: "https://example.com/probe?a=1&b=2", IntervalSeconds: 30,
+				Members: []domain.ActionRef{{Kind: "endpoint", Ref: "ep1"}, {Kind: "endpoint", Ref: "ep2"}},
+			},
+			{
+				ID: "g-load", Name: "Load", Kind: "load-balance", Strategy: "least-load",
+				TestURL: "https://example.com/probe?a=1&b=2", IntervalSeconds: 30,
+				Members: []domain.ActionRef{{Kind: "endpoint", Ref: "ep2"}, {Kind: "endpoint", Ref: "ep3"}},
+			},
+		},
+		Rules: []domain.PolicyRule{
+			{ID: "r-geoip", Match: domain.MatchExpression{Op: "geoip", Value: "!cn"}, Action: domain.ActionRef{Kind: "group", Ref: "g-load"}},
+		},
+		DefaultAction: domain.ActionRef{Kind: "group", Ref: "g-ping"},
+	}
+	res, err := render.DefaultClients().Render(profile, render.Target{AdapterID: "xray", Version: render.ClientXrayVersion}, render.FullConfig)
+	if err != nil {
+		t.Fatalf("render failed: %v", err)
+	}
+	raw := res.Artifacts[0].Content
+	if strings.Contains(raw, `\u0026`) || strings.Contains(raw, `\u003c`) {
+		t.Fatalf("expected unescaped HTML characters in Xray JSON: %s", raw)
+	}
+	if !strings.Contains(raw, `"geoip:!cn"`) || strings.Contains(raw, `"!geoip:cn"`) {
+		t.Fatalf("expected reverse GeoIP syntax geoip:!cn, got: %s", raw)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if _, hasObs := doc["observatory"]; hasObs {
+		t.Fatalf("expected observatory to be omitted when burstObservatory is active")
+	}
+	burst, ok := doc["burstObservatory"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected burstObservatory in rendered config")
+	}
+	sel, _ := burst["subjectSelector"].([]any)
+	if len(sel) != 3 {
+		t.Fatalf("expected merged subjectSelector with all 3 endpoints, got %#v", sel)
+	}
+}

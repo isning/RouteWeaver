@@ -120,3 +120,22 @@ func TestParseXrayProfileRejectsDirectOutboundOptionsItCannotPreserve(t *testing
 		t.Fatal("direct outbound settings were silently omitted")
 	}
 }
+
+func TestParseXrayProfileMatchIPv6AndPrefixIsolation(t *testing.T) {
+	if got, err := parseXrayProfileMatch("ip-cidr", "2001:db8::/32"); err != nil || got.Op != "ip-cidr" || got.Value != "2001:db8::/32" {
+		t.Fatalf("expected IPv6 CIDR to parse, got %#v, %v", got, err)
+	}
+	if got, err := parseXrayProfileMatch("ip-cidr", "geoip:!cn"); err != nil || got.Op != "geoip" || got.Value != "!cn" {
+		t.Fatalf("expected geoip:!cn to parse, got %#v, %v", got, err)
+	}
+	for _, badIP := range []string{"ext:geoip.dat:cn", "full:example.com", "domain:example.com", "geosite:cn", "not-a-cidr"} {
+		if got, err := parseXrayProfileMatch("ip-cidr", badIP); err == nil {
+			t.Errorf("expected ip-cidr matcher %q to be rejected, got %#v", badIP, got)
+		}
+	}
+	for _, badDomain := range []string{"geoip:cn", "ext:geosite.dat:cn", "unknown:example.com"} {
+		if got, err := parseXrayProfileMatch("domain", badDomain); err == nil {
+			t.Errorf("expected domain matcher %q to be rejected, got %#v", badDomain, got)
+		}
+	}
+}

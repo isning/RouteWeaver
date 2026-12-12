@@ -115,9 +115,9 @@ var subscriptionPage = template.Must(template.New("subscription").Parse(`<!docty
 {{range .Alternates}}<a href="{{.URL}}">{{.Label}}</a>{{end}}
 {{if .LinksURL}}<a href="{{.LinksURL}}">下载分享链接</a>
 <a href="{{.EncodedLinksURL}}">下载 Base64 节点列表</a>
-<a href="{{.ShadowrocketURL}}">在 Shadowrocket 中导入</a>
-<a href="{{.V2RayNGURL}}">在 v2rayNG 中导入</a>
-<a{{if not .SingBoxURL}} hidden{{end}} href="{{.SingBoxURL}}">在 sing-box 中导入</a>
+<a data-import-client="shadowrocket" data-import-url="{{.FeedURL}}" href="{{.ShadowrocketURL}}">在 Shadowrocket 中导入</a>
+<a data-import-client="v2rayng" data-import-url="{{.FeedURL}}" href="{{.V2RayNGURL}}">在 v2rayNG 中导入</a>
+<a data-import-client="sing-box" data-import-url="{{.SingBoxProfileURL}}"{{if not .SingBoxURL}} hidden{{end}} href="{{.SingBoxURL}}">在 sing-box 中导入</a>
 <a{{if not .HappURL}} hidden{{end}} href="{{.HappURL}}">下载 Happ 订阅</a>{{end}}
 <a id="subscription-support"{{if .SupportURL}} href="{{.SupportURL}}"{{else}} hidden{{end}} rel="noreferrer">获取支持</a>
 </nav>
@@ -129,7 +129,7 @@ type subscriptionPageDownload struct{ Label, URL, Format string }
 
 type subscriptionPageView struct {
 	subscriptionPageInfo
-	Usage, Quota, Expiry, BundleURL, ConfigURL, ConfigLabel, ConfigFormat, InfoURL, LinksURL, EncodedLinksURL, HappURL, FeedURL string
+	Usage, Quota, Expiry, BundleURL, ConfigURL, ConfigLabel, ConfigFormat, InfoURL, LinksURL, EncodedLinksURL, HappURL, FeedURL, SingBoxProfileURL string
 	ShadowrocketURL, V2RayNGURL                                                                                                 template.URL
 	SingBoxURL                                                                                                                  template.URL
 	Alternates                                                                                                                  []subscriptionPageDownload
@@ -221,6 +221,7 @@ func serveSubscriptionPage(w http.ResponseWriter, output Output, info subscripti
 			singBoxProfileURL = link("sing-box")
 		}
 		if singBoxProfileURL != "" {
+			page.SingBoxProfileURL = singBoxProfileURL
 			page.SingBoxURL = template.URL((&url.URL{
 				Scheme: "sing-box", Host: "import-remote-profile",
 				RawQuery: url.Values{"url": []string{singBoxProfileURL}}.Encode(),

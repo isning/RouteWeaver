@@ -14,7 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"gopkg.in/yaml.v3"
 	"routeweaver/internal/domain"
 )
 
@@ -178,21 +177,10 @@ func strictDecode(data []byte, out any) error {
 func parseNative(data []byte, format string) ([]candidate, []Diagnostic, error) {
 	root := map[string]json.RawMessage{}
 	if format == "mihomo" {
-		var tree map[string]any
-		decoder := yaml.NewDecoder(bytes.NewReader(data))
-		if err := decoder.Decode(&tree); err != nil {
-			return nil, nil, ErrInput
-		}
-		var extra any
-		if err := decoder.Decode(&extra); err != io.EOF {
-			return nil, nil, ErrInput
-		}
-		normalized, err := json.Marshal(tree)
+		var err error
+		root, err = decodeMihomoDocument(data)
 		if err != nil {
-			return nil, nil, ErrInput
-		}
-		if err = json.Unmarshal(normalized, &root); err != nil {
-			return nil, nil, ErrInput
+			return nil, nil, err
 		}
 	} else {
 		if err := validateJSON(data); err != nil {

@@ -680,7 +680,7 @@ function PathPrincipalsDialog({
   const [busy, setBusy] = useState(false);
 
   const stateQuery = useQuery({
-    queryKey: ["state"],
+    queryKey: ["admin-state"],
     queryFn: () => request<State>("/state"),
     enabled: open,
   });
@@ -807,7 +807,7 @@ export function ForwardingPathsPage() {
   const [draft, setDraft] = useState<PathDraft | null>(null);
   const [saveError, setSaveError] = useState<Error | null>(null);
   const [adjustEndpoint, setAdjustEndpoint] = useState<ManagedEndpoint | null>(null);
-  const [principalsTarget, setPrincipalsTarget] = useState<ForwardingPathRecord | null>(null);
+  const [principalsTargetId, setPrincipalsTargetId] = useState<string | null>(null);
   const [applyInstanceIds, setApplyInstanceIds] = useState<string[] | null>(null);
   const [inlineOutboundDialog, setInlineOutboundDialog] = useState<{
     program: ServerProgram;
@@ -832,6 +832,13 @@ export function ForwardingPathsPage() {
   });
 
   const paths = pathsQuery.data || [];
+  const principalsTarget = useMemo(
+    () =>
+      principalsTargetId
+        ? paths.find((p) => p.id === principalsTargetId) ?? null
+        : null,
+    [paths, principalsTargetId],
+  );
   const nodes = nodesQuery.data || [];
   const inventory: Infrastructure = infraQuery.data || {
     hosts: [],
@@ -907,7 +914,10 @@ export function ForwardingPathsPage() {
   const invalidateAll = () => {
     void qc.invalidateQueries({ queryKey: ["forwarding-paths"] });
     void qc.invalidateQueries({ queryKey: ["instance-deployments"] });
+    void qc.invalidateQueries({ queryKey: ["instance-deployment-previews"] });
     void qc.invalidateQueries({ queryKey: ["published-routes"] });
+    void qc.invalidateQueries({ queryKey: ["platform-entries"] });
+    void qc.invalidateQueries({ queryKey: ["overview"] });
     void qc.invalidateQueries({ queryKey: ["infrastructure"] });
   };
 
@@ -1790,7 +1800,7 @@ export function ForwardingPathsPage() {
                       variant="ghost"
                       size="sm"
                       leadingIcon={<Users className="size-3.5" aria-hidden="true" />}
-                      onClick={() => setPrincipalsTarget(r)}
+                      onClick={() => setPrincipalsTargetId(r.id)}
                     >
                       {r.principalCount} 个账号
                     </ActionButton>
@@ -1841,7 +1851,7 @@ export function ForwardingPathsPage() {
       <PathPrincipalsDialog
         pathRecord={principalsTarget}
         open={!!principalsTarget}
-        onClose={() => setPrincipalsTarget(null)}
+        onClose={() => setPrincipalsTargetId(null)}
         onChanged={invalidateAll}
         onApplyNow={(ids) => setApplyInstanceIds(ids)}
       />

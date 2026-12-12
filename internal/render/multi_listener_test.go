@@ -1471,3 +1471,172 @@ func TestDeploymentChecksSharedHostBindingsAcrossCores(t *testing.T) {
 		t.Fatalf("IPv6-only and IPv4 listeners should coexist: %v", err)
 	}
 }
+
+func TestMultiListenerXrayBalancersAndSingBoxOutboundsAndDefaultResolver(t *testing.T) {
+	t.Run("xray-balancers-observatory-and-domain-strategy", func(t *testing.T) {
+		p1 := managedXrayOverrideProgram("socks")
+		p1.Instance.ID = "core-xray-bal"
+		p1.Listener.ID = "entry-a"
+		p1.Listener.InstanceID = p1.Instance.ID
+		p1.Listener.Connection.Port = 19201
+		p1.Connectors = []domain.ServerConnector{
+			{ID: "c1", Connection: domain.Connection{Protocol: "socks", Host: "198.51.100.1", Port: 1080}},
+			{ID: "c2", Connection: domain.Connection{Protocol: "socks", Host: "198.51.100.2", Port: 1080}},
+			{ID: "c-fb", Connection: domain.Connection{Protocol: "socks", Host: "198.51.100.9", Port: 1080}},
+		}
+		p1.Balancers = []domain.ServerBalancer{{
+			ID: "pool", Name: "Pool", Kind: "url-test", ConnectorIDs: []string{"c1", "c2"}, FallbackID: "c-fb",
+			ProbeURL: "https://example.com/probe", IntervalSeconds: 30,
+		}}
+		p1.DefaultAction = domain.ActionRef{Kind: "balancer", Ref: "pool"}
+
+		p2 := managedXrayOverrideProgram("socks")
+		p2.Instance = p1.Instance
+		p2.Listener.ID = "entry-b"
+		p2.Listener.InstanceID = p1.Instance.ID
+		p2.Listener.Connection.Port = 19202
+		p2.Principals[0].SubjectID = "sub_carol_bal"
+		p2.Principals[0].AccountID = "carol"
+		p2.Principals[0].Credential = domain.PrincipalCredential{Username: "sub_carol_bal", Password: "pw-3"}
+		p2.Principals[1].SubjectID = "sub_dave_bal"
+		p2.Principals[1].AccountID = "dave"
+		p2.Principals[1].Credential = domain.PrincipalCredential{Username: "sub_dave_bal", Password: "pw-4"}
+		p2.Connectors = []domain.ServerConnector{
+			{ID: "c3", Connection: domain.Connection{Protocol: "socks", Host: "198.51.100.3", Port: 1080}},
+			{ID: "c4", Connection: domain.Connection{Protocol: "socks", Host: "198.51.100.4", Port: 1080}},
+		}
+		p2.Balancers = []domain.ServerBalancer{{
+			ID: "pool", Name: "Pool", Kind: "url-test", Strategy: "leastLoad", ConnectorIDs: []string{"c3", "c4"},
+			ProbeURL: "https://example.com/probe", IntervalSeconds: 30,
+		}}
+		p2.DefaultAction = domain.ActionRef{Kind: "balancer", Ref: "pool"}
+
+		artifacts, err := render.DefaultServers().Render(domain.ServerDeploymentIR{
+			SchemaVersion:    "1.0",
+			ID:               "xray-multi-bal",
+			TopologyRevision: "r1",
+			Programs:         []domain.ServerProgram{p1, p2},
+		})
+		if err != nil {
+			t.Fatalf("render failed: %v", err)
+		}
+		var doc map[string]any
+		if err := json.Unmarshal([]byte(artifacts[0].Content), &doc); err != nil {
+			t.Fatal(err)
+		}
+		routing := doc["routing"].(map[string]any)
+		if routing["domainStrategy"] != "AsIs" {
+			t.Fatalf("expected domainStrategy AsIs, got %#v", routing["domainStrategy"])
+		}
+		balancers, _ := routing["balancers"].([]any)
+		if len(balancers) != 2 {
+			t.Fatalf("expected 2 scoped balancers, got %#v", balancers)
+		}
+		b0 := balancers[0].(map[string]any)
+		b1 := balancers[1].(map[string]any)
+		if b0["tag"] == b1["tag"] || b0["fallbackTag"] == "c-fb" {
+			t.Fatalf("expected scoped balancer tags and fallbackTag, got %#v and %#v", b0, b1)
+		}
+		if _, hasObs := doc["observatory"]; hasObs {
+			t.Fatalf("expected observatory to be omitted when burstObservatory is active")
+		}
+		burst, ok := doc["burstObservatory"].(map[string]any)
+		if !ok {
+			t.Fatalf("expected burstObservatory in merged config")
+		}
+		if sel, _ := burst["subjectSelector"].([]any); len(sel) != 4 {
+			t.Fatalf("expected 4 scoped subjectSelector entries, got %#v", sel)
+		}
+		rules := routing["rules"].([]any)
+		foundBalancerRule := 0
+		for _, raw := range rules {
+			r := raw.(map[string]any)
+			if bt, ok := r["balancerTag"].(string); ok && bt != "" {
+				foundBalancerRule++
+			}
+		}
+		if foundBalancerRule < 2 {
+			t.Fatalf("expected scoped balancerTag rules, got %d in %#v", foundBalancerRule, rules)
+		}
+	})
+
+	t.Run("singbox-balancer-outbounds-and-default-domain-resolver", func(t *testing.T) {
+		acceptResolvers := true
+		ovpnConn := domain.ServerConnector{
+			ID:         "vpn",
+			Connection: domain.Connection{Protocol: "openvpn", Host: "198.51.100.50", Port: 1194, Username: "u", Password: "p"},
+			OpenVPN: &domain.OpenVPNClientOptions{
+				Mode:    "tls",
+				Network: "udp",
+				Address: []string{"10.8.0.2/24"},
+				TLS:     &domain.OpenVPNClientTLS{ServerName: "vpn.example", PeerFingerprint: []string{strings.Repeat("a", 64)}},
+			},
+			OpenVPNDNS: &domain.OpenVPNDNSOptions{
+				Enabled:                true,
+				UseAsDefault:           true,
+				AcceptDefaultResolvers: &acceptResolvers,
+			},
+		}
+		p1 := managedSingBoxProgram("socks")
+		p1.Instance.ID = "core-sb-multi-bal"
+		p1.Listener.ID = "entry-a"
+		p1.Listener.InstanceID = p1.Instance.ID
+		p1.Listener.Connection.Port = 19301
+		p1.Connectors = []domain.ServerConnector{
+			ovpnConn,
+			{ID: "c1", Connection: domain.Connection{Protocol: "socks", Host: "198.51.100.1", Port: 1080}},
+			{ID: "c2", Connection: domain.Connection{Protocol: "socks", Host: "198.51.100.2", Port: 1080}},
+		}
+		p1.Balancers = []domain.ServerBalancer{{
+			ID: "pool", Name: "Pool", Kind: "url-test", ConnectorIDs: []string{"c1", "c2"},
+			ProbeURL: "https://example.com/probe", IntervalSeconds: 30,
+		}}
+		p1.DefaultAction = domain.ActionRef{Kind: "balancer", Ref: "pool"}
+
+		p2 := managedSingBoxProgram("socks")
+		p2.Instance = p1.Instance
+		p2.Listener.ID = "entry-b"
+		p2.Listener.InstanceID = p1.Instance.ID
+		p2.Listener.Connection.Port = 19302
+		p2.Principals[0].SubjectID = "sub_carol_sb"
+		p2.Principals[0].AccountID = "carol"
+		p2.Principals[0].Credential = domain.PrincipalCredential{Username: "sub_carol_sb", Password: "pw-3"}
+		p2.Principals[1].SubjectID = "sub_dave_sb"
+		p2.Principals[1].AccountID = "dave"
+		p2.Principals[1].Credential = domain.PrincipalCredential{Username: "sub_dave_sb", Password: "pw-4"}
+		p2.Connectors = []domain.ServerConnector{ovpnConn}
+		p2.DefaultAction = domain.ActionRef{Kind: "forward", Ref: "vpn"}
+
+		artifacts, err := render.DefaultServers().Render(domain.ServerDeploymentIR{
+			SchemaVersion:    "1.0",
+			ID:               "sb-multi-bal",
+			TopologyRevision: "r1",
+			Programs:         []domain.ServerProgram{p1, p2},
+		})
+		if err != nil {
+			t.Fatalf("render failed: %v", err)
+		}
+		var doc map[string]any
+		if err := json.Unmarshal([]byte(artifacts[0].Content), &doc); err != nil {
+			t.Fatal(err)
+		}
+		route := doc["route"].(map[string]any)
+		if route["default_domain_resolver"] != "rw-openvpn-dns-vpn" {
+			t.Fatalf("expected default_domain_resolver from dns.final (rw-openvpn-dns-vpn), got %#v", route["default_domain_resolver"])
+		}
+		var foundScopedGroup bool
+		for _, raw := range doc["outbounds"].([]any) {
+			ob := raw.(map[string]any)
+			if ob["type"] == "urltest" {
+				foundScopedGroup = true
+				members := ob["outbounds"].([]any)
+				if len(members) != 2 || members[0] != "rw-1-c1" || members[1] != "rw-1-c2" {
+					t.Fatalf("expected scoped urltest members, got %#v", members)
+				}
+			}
+		}
+		if !foundScopedGroup {
+			t.Fatalf("expected urltest outbound in merged sing-box config")
+		}
+	})
+}

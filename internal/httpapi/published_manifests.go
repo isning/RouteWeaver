@@ -7,14 +7,109 @@ import (
 	"routeweaver/internal/controlprotocol"
 	"routeweaver/internal/domain"
 	"routeweaver/internal/store"
+	"strings"
 	"time"
 )
 
 // Build and validate before queueing; the caller commits the manifest atomically.
+func (h *server) computeDeploymentPathRevisions(proof *preparedFleet, deployment ServerDeployment) (map[string]string, error) {
+	if !strings.HasPrefix(deployment.ID, "instdeploy_") {
+		return nil, nil
+	}
+	deploymentListeners := map[string]bool{}
+	for _, prog := range deployment.IR.Programs {
+		if prog.Listener.ID != "" {
+			deploymentListeners[prog.Listener.ID] = true
+		}
+	}
+	if len(deploymentListeners) == 0 {
+		return nil, nil
+	}
+	pathRaws, err := h.fleetList(proof, "forwarding-paths")
+	if err != nil {
+		return nil, err
+	}
+	epRaws, err := h.fleetList(proof, "managed-endpoints")
+	if err != nil {
+		return nil, err
+	}
+	instRaws, err := h.fleetList(proof, "core-instances")
+	if err != nil {
+		return nil, err
+	}
+	hostRaws, err := h.fleetList(proof, "hosts")
+	if err != nil {
+		return nil, err
+	}
+	endpoints := map[string]domain.ManagedEndpoint{}
+	for _, raw := range epRaws {
+		var ep domain.ManagedEndpoint
+		if err := json.Unmarshal(raw, &ep); err != nil {
+			return nil, err
+		}
+		if ep.ID != "" {
+			endpoints[ep.ID] = ep
+		}
+	}
+	instances := map[string]domain.CoreInstance{}
+	for _, raw := range instRaws {
+		var ci domain.CoreInstance
+		if err := json.Unmarshal(raw, &ci); err != nil {
+			return nil, err
+		}
+		if ci.ID != "" {
+			instances[ci.ID] = ci
+		}
+	}
+	hosts := map[string]domain.Host{}
+	for _, raw := range hostRaws {
+		var ho domain.Host
+		if err := json.Unmarshal(raw, &ho); err != nil {
+			return nil, err
+		}
+		if ho.ID != "" {
+			hosts[ho.ID] = ho
+		}
+	}
+	revs := map[string]string{}
+	for _, raw := range pathRaws {
+		var fp domain.ForwardingPath
+		if err := json.Unmarshal(raw, &fp); err != nil {
+			return nil, err
+		}
+		if !fp.Enabled || fp.ID == "" {
+			continue
+		}
+		touches := false
+		for _, hop := range fp.Hops {
+			if hop.Kind == domain.PublishedHopManaged && deploymentListeners[hop.EndpointID] {
+				touches = true
+				break
+			}
+		}
+		if !touches {
+			continue
+		}
+		fp = resolveForwardingPathAddresses(fp, endpoints, instances, hosts)
+		revs[fp.ID] = domain.ForwardingPathRevision(fp, endpoints)
+	}
+	if len(revs) == 0 {
+		return nil, nil
+	}
+	return revs, nil
+}
+
 func (h *server) preparePublishedManifest(proof *preparedFleet, deployment ServerDeployment, desired controlprotocol.Desired) (domain.PublishedManifest, error) {
 	records, e := h.fleetList(proof, "published-routes")
 	if e != nil {
 		return domain.PublishedManifest{}, e
+	}
+	isInstDeploy := strings.HasPrefix(deployment.ID, "instdeploy_")
+	deploymentListeners := map[string]bool{}
+	for _, p := range deployment.IR.Programs {
+		if p.Listener.ID != "" {
+			deploymentListeners[p.Listener.ID] = true
+		}
 	}
 	routes := []domain.PublishedRoute{}
 	for _, raw := range records {
@@ -22,24 +117,45 @@ func (h *server) preparePublishedManifest(proof *preparedFleet, deployment Serve
 		if e = json.Unmarshal(raw, &route); e != nil {
 			return domain.PublishedManifest{}, e
 		}
-		if route.DeploymentID == deployment.ID {
+		matched := route.DeploymentID == deployment.ID
+		if !matched && isInstDeploy {
+			for _, epID := range route.EndpointIDs {
+				if deploymentListeners[epID] {
+					matched = true
+					break
+				}
+			}
+		}
+		if matched {
 			routes = append(routes, route)
 		}
 	}
 	for _, route := range routes {
 		endpoints := []domain.ManagedEndpoint{}
+		localCount := 0
 		for _, id := range route.EndpointIDs {
 			found := false
 			for _, p := range deployment.IR.Programs {
 				if p.Listener.ID == id {
 					endpoints = append(endpoints, p.Listener)
 					found = true
+					localCount++
 					break
+				}
+			}
+			if !found && isInstDeploy {
+				var remoteEP domain.ManagedEndpoint
+				if err := h.fleetRead(proof, "managed-endpoints", id, &remoteEP, false); err == nil {
+					endpoints = append(endpoints, remoteEP)
+					found = true
 				}
 			}
 			if !found {
 				return domain.PublishedManifest{}, publicationDomainError("A published path endpoint is absent; correct the route and review again.", "published path endpoint is absent from deployment")
 			}
+		}
+		if isInstDeploy && localCount < len(route.EndpointIDs) {
+			continue
 		}
 		action, err := h.publishedPathActionWithProof(deployment.IR, route, endpoints, proof)
 		if err != nil {
@@ -55,6 +171,14 @@ func (h *server) preparePublishedManifest(proof *preparedFleet, deployment Serve
 			}
 		}
 	}
+	var pathRevisions map[string]string
+	if isInstDeploy {
+		var err error
+		pathRevisions, err = h.computeDeploymentPathRevisions(proof, deployment)
+		if err != nil {
+			return domain.PublishedManifest{}, err
+		}
+	}
 	var programs []domain.ServerProgram
 	for _, program := range deployment.IR.Programs {
 		if program.Instance.ID == desired.InstanceID {
@@ -63,7 +187,7 @@ func (h *server) preparePublishedManifest(proof *preparedFleet, deployment Serve
 	}
 	if len(programs) > 0 {
 		identity := domain.DeploymentIdentity{NodeID: desired.NodeID, InstanceID: desired.InstanceID, EnrollmentEpoch: desired.EnrollmentEpoch, AdapterID: desired.AdapterID, CoreVersion: desired.CoreVersion, Generation: desired.Generation, RevisionID: desired.RevisionID, OperationID: desired.OperationID, Digest: desired.Digest}
-		manifest := domain.PublishedManifest{PolicyExpiresAt: desired.Lease.ExpiresAt, DeploymentID: deployment.ID, Fingerprint: serverFingerprint(deployment.IR), Identity: identity, Program: programs[0], Routes: routes}
+		manifest := domain.PublishedManifest{PolicyExpiresAt: desired.Lease.ExpiresAt, DeploymentID: deployment.ID, Fingerprint: serverFingerprint(deployment.IR), Identity: identity, Program: programs[0], Routes: routes, PathRevisions: pathRevisions}
 		if len(programs) > 1 {
 			manifest.Programs = programs
 		}

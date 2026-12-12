@@ -483,7 +483,7 @@ func xrayPolicyMatch(m domain.MatchExpression) (map[string]any, error) {
 		value := strings.TrimPrefix(m.Value, "!")
 		encoded := "geoip:" + value
 		if strings.HasPrefix(m.Value, "!") {
-			encoded = "!" + encoded
+			encoded = "geoip:!" + value
 		}
 		return map[string]any{"ip": []string{encoded}}, nil
 	case "geosite":
@@ -1046,7 +1046,7 @@ func xrayPolicyInverseMatch(m domain.MatchExpression) ([]map[string]any, error) 
 		value := strings.TrimPrefix(m.Value, "!")
 		encoded := "geoip:" + value
 		if !strings.HasPrefix(m.Value, "!") {
-			encoded = "!" + encoded
+			encoded = "geoip:!" + value
 		}
 		return []map[string]any{{"ip": []string{encoded}}}, nil
 	}

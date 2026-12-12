@@ -311,3 +311,83 @@ func TestServerXrayNativeOverrideValidationAndMerge(t *testing.T) {
 		})
 	})
 }
+
+func TestServerXrayNativeCaseInsensitiveAndNullDeletionAndMandatoryOrder(t *testing.T) {
+	baseInstance := func(content string) domain.CoreInstance {
+		return domain.CoreInstance{
+			ID:        "core-ci",
+			HostID:    "host-1",
+			AdapterID: render.ServerAdapterManagedXray,
+			Version:   render.ManagedXrayVersion,
+			NativeOverride: &domain.NativeServerOverride{
+				SchemaVersion: "1",
+				RuleMode:      "prepend",
+				Content:       content,
+			},
+		}
+	}
+	rejectCases := []struct {
+		name     string
+		content  string
+		wantCode string
+	}{
+		{"null-top-level-dns", `{"dns": null}`, "SERVER_NATIVE_DELETE_CONFLICT"},
+		{"null-nested-log", `{"log": {"loglevel": null}}`, "SERVER_NATIVE_DELETE_CONFLICT"},
+		{"null-in-sockopt", `{"outbounds": [{"tag": "o1", "protocol": "socks", "streamSettings": {"sockopt": {"mark": null}}}]}`, "SERVER_NATIVE_DELETE_CONFLICT"},
+		{"ci-allowInsecure", `{"outbounds": [{"tag": "o1", "protocol": "trojan", "streamSettings": {"tlsSettings": {"AllowInsecure": true}}}]}`, "SERVER_NATIVE_PROTECTED_FIELD"},
+		{"ci-proxySettings", `{"outbounds": [{"tag": "o1", "protocol": "freedom", "PROXYSETTINGS": {"tag": "rw-direct"}}]}`, "SERVER_NATIVE_PROTECTED_FIELD"},
+		{"ci-sockopt-tproxy", `{"outbounds": [{"tag": "o1", "protocol": "socks", "streamSettings": {"SockOpt": {"TPROXY": "tproxy"}}}]}`, "SERVER_NATIVE_PROTECTED_FIELD"},
+		{"ci-finalmask-xdns", `{"outbounds": [{"tag": "o1", "protocol": "vless", "streamSettings": {"FinalMask": {"UDP": [{"TYPE": "xdns"}]}}}]}`, "SERVER_NATIVE_PROTECTED_FIELD"},
+		{"ci-dialerProxy-freedom", `{"outbounds": [{"tag": "o1", "protocol": "socks", "StreamSettings": {"SockOpt": {"DIALERPROXY": "rw-direct"}}}]}`, "SERVER_NATIVE_REFERENCE"},
+		{"ci-unsupported-protocol", `{"outbounds": [{"TAG": "o1", "PROTOCOL": "dokodemo-door"}]}`, "SERVER_NATIVE_PROTECTED_FIELD"},
+	}
+	for _, tc := range rejectCases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := render.ValidateCoreSettings(baseInstance(tc.content))
+			if err == nil || !strings.Contains(err.Error(), tc.wantCode) {
+				t.Fatalf("expected %s, got %v", tc.wantCode, err)
+			}
+		})
+	}
+
+	for _, mode := range []string{"prepend", "append", "replace"} {
+		t.Run("mandatory-before-user-"+mode, func(t *testing.T) {
+			p := managedXrayOverrideProgram("vless")
+			p.Instance.NativeOverride = &domain.NativeServerOverride{
+				SchemaVersion: "1",
+				RuleMode:      mode,
+				Content: `{
+					"outbounds": [{"tag": "custom-out", "protocol": "socks", "settings": {"servers": [{"address": "198.51.100.11", "port": 1080}]}}],
+					"routing": {"rules": [{"type": "field", "domain": ["domain:custom.example"], "outboundTag": "custom-out"}]}
+				}`,
+			}
+			artifacts, err := render.DefaultServers().Render(domain.ServerDeploymentIR{
+				SchemaVersion:    "1.0",
+				ID:               "xray-mandatory-order",
+				TopologyRevision: "r1",
+				Programs:         []domain.ServerProgram{p},
+			})
+			if err != nil {
+				t.Fatalf("render failed: %v", err)
+			}
+			var doc map[string]any
+			if err := json.Unmarshal([]byte(artifacts[0].Content), &doc); err != nil {
+				t.Fatal(err)
+			}
+			rules := doc["routing"].(map[string]any)["rules"].([]any)
+			lastMandatory, firstUser := -1, -1
+			for i, raw := range rules {
+				r := raw.(map[string]any)
+				if r["user"] != nil {
+					lastMandatory = i
+				}
+				if r["outboundTag"] == "custom-out" && firstUser == -1 {
+					firstUser = i
+				}
+			}
+			if lastMandatory == -1 || firstUser == -1 || lastMandatory >= firstUser {
+				t.Fatalf("mode %s: expected all mandatory user rules before custom user rules (lastMandatory=%d, firstUser=%d): %#v", mode, lastMandatory, firstUser, rules)
+			}
+		})
+	}
+}

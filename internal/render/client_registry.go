@@ -127,7 +127,7 @@ func (r *ClientRegistry) render(p domain.ClientProfileIR, target Target, mode Ou
 				return ClientResult{}, fmt.Errorf("endpoints[%d]: PROTOCOL_UNSUPPORTED: selected client target", i)
 			}
 			connector := domain.ServerConnector{ID: e.ID, WireGuard: e.WireGuard}
-			if err := validateWireGuardConnector(connector, domain.CoreInstance{AdapterID: ServerAdapterManagedSingBox, Version: ManagedSingBoxVersion}); err != nil {
+			if err := validateWireGuardConnector(connector, singBoxClientConnectorInstance(target.Version)); err != nil {
 				return ClientResult{}, fmt.Errorf("endpoints[%d]: %w", i, err)
 			}
 		} else if e.WireGuard != nil {
@@ -137,7 +137,7 @@ func (r *ClientRegistry) render(p domain.ClientProfileIR, target Target, mode Ou
 				return ClientResult{}, fmt.Errorf("endpoints[%d]: PROTOCOL_UNSUPPORTED: selected client target", i)
 			}
 			connector := domain.ServerConnector{ID: e.ID, Connection: e.Connection, OpenVPN: e.OpenVPN, OpenVPNDNS: e.OpenVPNDNS}
-			if err := validateOpenVPNClientConnector(connector, domain.CoreInstance{AdapterID: ServerAdapterManagedSingBox, Version: ManagedSingBoxVersion}); err != nil {
+			if err := validateOpenVPNClientConnector(connector, singBoxClientConnectorInstance(target.Version)); err != nil {
 				return ClientResult{}, fmt.Errorf("endpoints[%d]: %w", i, err)
 			}
 		} else {
@@ -276,18 +276,36 @@ func matchSupported(m domain.MatchExpression, ops []string) bool {
 	}
 	return true
 }
-func clientResult(path string, config any, p domain.ClientProfileIR, names map[string]string, budget *renderBudget) (ClientResult, error) {
-	if err := budget.tree(config, "generated-base"); err != nil {
-		return ClientResult{}, err
-	}
+func marshalIndentedJSONNoHTMLEscape(v any) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ")
-	if err := enc.Encode(config); err != nil {
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+func marshalCompactJSONNoHTMLEscape(v any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
+}
+
+func clientResult(path string, config any, p domain.ClientProfileIR, names map[string]string, budget *renderBudget) (ClientResult, error) {
+	if err := budget.tree(config, "generated-base"); err != nil {
 		return ClientResult{}, err
 	}
-	content := buf.String()
+	encoded, err := marshalIndentedJSONNoHTMLEscape(config)
+	if err != nil {
+		return ClientResult{}, err
+	}
+	content := string(encoded)
 	if err := budget.artifact(content, "generated-base"); err != nil {
 		return ClientResult{}, err
 	}

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"routeweaver/internal/render"
+	"routeweaver/internal/resources"
 	"routeweaver/internal/store"
 	"strings"
 	"time"
@@ -47,6 +48,8 @@ type subscriptionOriginView struct {
 	TokensUnchanged      bool                        `json:"tokensUnchanged"`
 }
 
+var allowNonPublicSubscriptionOriginForTest bool
+
 func CanonicalSubscriptionOrigin(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -62,6 +65,12 @@ func CanonicalSubscriptionOrigin(raw string) (string, error) {
 	origin, err := CanonicalPublicOrigin("https://" + u.Host)
 	if err != nil {
 		return "", errors.New("invalid subscription address")
+	}
+	if !allowNonPublicSubscriptionOriginForTest {
+		parsedOrigin, parseErr := url.Parse(origin)
+		if parseErr != nil || resources.PublicHostname(parsedOrigin.Hostname()) != nil {
+			return "", errors.New("subscription origin must use a public hostname or IP address")
+		}
 	}
 	if u.Scheme == "http" {
 		origin = "http://" + strings.TrimPrefix(origin, "https://")

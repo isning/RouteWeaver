@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -336,7 +337,16 @@ func (s *ProcessSupervisor) Activate(ctx context.Context, st Staged) error {
 		}
 		cmd.ExtraFiles = processIO.ExtraFiles
 	}
-	if err := cmd.Start(); err != nil {
+	done, startErr := startLockedProcess(cmd, func() {
+		_ = stdoutDiagnostic.Close()
+		_ = stdoutRaw.Close()
+		_ = stderrRaw.Close()
+		_ = stderrDiagnostic.Close()
+		if processIO != nil && processIO.OnExit != nil {
+			processIO.OnExit()
+		}
+	})
+	if startErr != nil {
 		if processIO != nil && processIO.OnExit != nil {
 			processIO.OnExit()
 		}
@@ -349,18 +359,6 @@ func (s *ProcessSupervisor) Activate(ctx context.Context, st Staged) error {
 	if processIO != nil && processIO.AfterStart != nil {
 		processIO.AfterStart()
 	}
-	done := make(chan error, 1)
-	go func() {
-		err := cmd.Wait()
-		_ = stdoutDiagnostic.Close()
-		_ = stdoutRaw.Close()
-		_ = stderrRaw.Close()
-		_ = stderrDiagnostic.Close()
-		if processIO != nil && processIO.OnExit != nil {
-			processIO.OnExit()
-		}
-		done <- err
-	}()
 	// Until the durable identity is complete, terminate only the direct child
 	// handle we just created if setup fails. Never leave an untracked success.
 	cleanup := func() {
@@ -454,4 +452,31 @@ func (s *ProcessSupervisor) recordStartupAbsence(root string, p processRecord) e
 	}
 	p.Absent = true
 	return writeJSON(processFile(root), p)
+}
+
+// startLockedProcess starts and waits for cmd on a dedicated OS-thread-locked
+// goroutine so Linux PR_SET_PDEATHSIG is bound to a thread that lives for the
+// entire lifetime of the child and cannot be spuriously triggered by Go M
+// thread recycling.
+func startLockedProcess(cmd *exec.Cmd, onExit func()) (<-chan error, error) {
+	started := make(chan error, 1)
+	done := make(chan error, 1)
+	go func() {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		if err := cmd.Start(); err != nil {
+			started <- err
+			return
+		}
+		started <- nil
+		err := cmd.Wait()
+		if onExit != nil {
+			onExit()
+		}
+		done <- err
+	}()
+	if err := <-started; err != nil {
+		return nil, err
+	}
+	return done, nil
 }

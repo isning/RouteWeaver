@@ -1,9 +1,49 @@
 (() => {
+  function canParseURL(value) {
+    try {
+      new URL(value);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function encodeBase64UTF8(text) {
+    const bytes = new TextEncoder().encode(text);
+    let binary = "";
+    for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+    return btoa(binary);
+  }
+
+  function resolveClientImportLinks(remark) {
+    document.querySelectorAll("a[data-import-client][data-import-url]").forEach((anchor) => {
+      const rawURL = anchor.dataset.importUrl;
+      if (!rawURL || canParseURL(rawURL)) return;
+      let absoluteURL;
+      try {
+        absoluteURL = new URL(rawURL, window.location.origin).href;
+      } catch {
+        return;
+      }
+      const client = anchor.dataset.importClient;
+      const scheme = client + "://";
+      if (client === "shadowrocket") {
+        anchor.href = scheme + "add/sub://" + encodeBase64UTF8(absoluteURL) + "?remark=" + encodeURIComponent(remark);
+      } else if (client === "v2rayng") {
+        anchor.href = scheme + "install-sub?url=" + encodeURIComponent(absoluteURL) + "&name=" + encodeURIComponent(remark);
+      } else if (client === "sing-box") {
+        anchor.href = scheme + "import-remote-profile?url=" + encodeURIComponent(absoluteURL) + "#" + encodeURIComponent(remark);
+      }
+    });
+  }
+
   const status = document.getElementById("subscription-status");
   const link = document.getElementById("subscription-link");
   const copy = document.getElementById("copy-subscription-link");
+  const initialTitle = document.getElementById("subscription-title")?.textContent || document.title;
+  resolveClientImportLinks(initialTitle);
   if (link && copy) {
-    link.value = new URL(link.value, location.origin).href;
+    link.value = new URL(link.value, window.location.origin).href;
     const format = document.getElementById("subscription-format");
     if (format) {
       format.hidden = false;
@@ -82,7 +122,7 @@
       }
       announcement.textContent = typeof info.announcement === "string" ? info.announcement : "";
       announcement.hidden = !announcement.textContent;
-      const supportURL = typeof info.supportURL === "string" && URL.canParse(info.supportURL)
+      const supportURL = typeof info.supportURL === "string" && canParseURL(info.supportURL)
         ? new URL(info.supportURL)
         : null;
       if (supportURL && (supportURL.protocol === "https:" || supportURL.protocol === "http:") &&

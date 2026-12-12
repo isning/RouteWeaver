@@ -36,7 +36,7 @@ func (SingBoxClient) renderClient(p domain.ClientProfileIR, target Target, mode 
 				return ClientResult{}, fmt.Errorf("endpoints[%s]: WireGuard settings are required", e.ID)
 			}
 			connector := domain.ServerConnector{ID: names[e.ID], WireGuard: e.WireGuard}
-			if err := validateWireGuardConnector(connector, domain.CoreInstance{AdapterID: ServerAdapterManagedSingBox, Version: ManagedSingBoxVersion}); err != nil {
+			if err := validateWireGuardConnector(connector, singBoxClientConnectorInstance(target.Version)); err != nil {
 				return ClientResult{}, fmt.Errorf("endpoints[%s]: %w", e.ID, err)
 			}
 			node := wireGuardSingBox(connector)
@@ -50,7 +50,7 @@ func (SingBoxClient) renderClient(p domain.ClientProfileIR, target Target, mode 
 		var node map[string]any
 		if e.Connection.Protocol == "openvpn" {
 			connector := domain.ServerConnector{ID: names[e.ID], Connection: e.Connection, OpenVPN: e.OpenVPN, OpenVPNDNS: e.OpenVPNDNS}
-			if err := validateOpenVPNClientConnector(connector, domain.CoreInstance{AdapterID: ServerAdapterManagedSingBox, Version: ManagedSingBoxVersion}); err != nil {
+			if err := validateOpenVPNClientConnector(connector, singBoxClientConnectorInstance(target.Version)); err != nil {
 				return ClientResult{}, fmt.Errorf("endpoints[%s]: %w", e.ID, err)
 			}
 			var err error
@@ -106,7 +106,12 @@ func (SingBoxClient) renderClient(p domain.ClientProfileIR, target Target, mode 
 		if len(endpoints) > 0 {
 			nodes["endpoints"] = endpoints
 		}
-		return clientResult("sing-box-nodes.json", nodes, p, names, budget)
+		result, err := clientResult("sing-box-nodes.json", nodes, p, names, budget)
+		if err != nil {
+			return ClientResult{}, err
+		}
+		result.Semantics = semantics.snapshot()
+		return result, nil
 	}
 	outbounds = append(outbounds, map[string]any{"type": "direct", "tag": "rw-direct"})
 	for _, g := range p.Groups {
@@ -931,4 +936,11 @@ func applySingBoxOutboundTLSAdvanced(target map[string]any, tls *domain.TLSOptio
 			target["spoof_method"] = tls.SpoofMethod
 		}
 	}
+}
+
+func singBoxClientConnectorInstance(version string) domain.CoreInstance {
+	if version == SingBoxVersion || version == ClientSingBoxVersion {
+		return domain.CoreInstance{AdapterID: ServerAdapterManagedSingBox, Version: ManagedSingBoxVersion}
+	}
+	return domain.CoreInstance{AdapterID: ServerAdapterManagedSingBox, Version: version}
 }

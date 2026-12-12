@@ -2,7 +2,6 @@ package managedxray
 
 import (
 	"context"
-	"errors"
 	"sync"
 
 	"github.com/xtls/xray-core/common"
@@ -215,16 +214,12 @@ func (r *meterReader) readUDPDatagram() (buf.MultiBuffer, error) {
 			return nil, err
 		}
 		r.flow.ioMu.RLock()
-		n, reserveErr := r.flow.reserveBytes(pktLen, r.upload)
-		if reserveErr != nil || n < pktLen {
+		if reserveErr := r.flow.reserveExactBytes(pktLen, r.upload); reserveErr != nil {
 			r.flow.ioMu.RUnlock()
 			pkt.Release()
 			buf.ReleaseMulti(r.pending)
 			r.pending = nil
-			if reserveErr != nil {
-				return nil, reserveErr
-			}
-			return nil, errors.New("managed byte budget exceeded")
+			return nil, reserveErr
 		}
 		r.flow.count(pktLen, r.upload)
 		r.flow.ioMu.RUnlock()
@@ -325,15 +320,11 @@ func (w *meterWriter) writeUDPDatagrams(mb buf.MultiBuffer) error {
 		}
 		w.flow.ioMu.RLock()
 		if pktLen > 0 {
-			n, reserveErr := w.flow.reserveBytes(pktLen, w.upload)
-			if reserveErr != nil || n < pktLen {
+			if reserveErr := w.flow.reserveExactBytes(pktLen, w.upload); reserveErr != nil {
 				w.flow.ioMu.RUnlock()
 				pkt.Release()
 				buf.ReleaseMulti(mb)
-				if reserveErr != nil {
-					return reserveErr
-				}
-				return errors.New("managed byte budget exceeded")
+				return reserveErr
 			}
 			w.flow.count(pktLen, w.upload)
 		}

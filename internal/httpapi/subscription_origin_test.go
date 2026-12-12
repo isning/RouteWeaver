@@ -409,7 +409,52 @@ func TestSubscriptionOriginCanApplyImmediatelyWithoutOptionalProbe(t *testing.T)
 	}
 }
 
+func allowLocalSubscriptionOriginForTest(t *testing.T) {
+	t.Helper()
+	allowNonPublicSubscriptionOriginForTest = true
+	t.Cleanup(func() { allowNonPublicSubscriptionOriginForTest = false })
+}
+
+func TestSubscriptionOriginBlocksPrivateAndInternalSSRF(t *testing.T) {
+	for _, raw := range []string{
+		"http://127.0.0.1:8080",
+		"https://[::1]:8443",
+		"http://localhost:8080",
+		"https://sub.localhost",
+		"https://printer.local",
+		"https://metadata.internal",
+		"http://10.0.0.1",
+		"http://172.16.0.1",
+		"http://192.168.1.1",
+		"http://169.254.169.254",
+		"http://100.64.0.1",
+	} {
+		if got, err := CanonicalSubscriptionOrigin(raw); err == nil {
+			t.Fatalf("non-public origin %q accepted as %q", raw, got)
+		}
+	}
+	localServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer localServer.Close()
+	verifier := newSubscriptionVerification()
+	transport, ok := verifier.client.Transport.(*http.Transport)
+	if !ok || transport.DialContext == nil {
+		t.Fatal("subscription verifier missing safe DialContext")
+	}
+	for _, addr := range []string{strings.TrimPrefix(localServer.URL, "http://"), "169.254.169.254:80", "10.0.0.1:443", "100.64.0.1:443"} {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		conn, err := transport.DialContext(ctx, "tcp", addr)
+		cancel()
+		if err == nil {
+			_ = conn.Close()
+			t.Fatalf("safe DialContext allowed connection to non-public address %s", addr)
+		}
+	}
+}
+
 func TestOptionalProbeSupportsLocalHTTPWithoutMakingItMandatory(t *testing.T) {
+	allowLocalSubscriptionOriginForTest(t)
 	verifier := newSubscriptionVerification()
 	handler := newWithOptions(subscriptionTestStore(t), render.Default(), Options{AdminToken: subscriptionTestAdmin}, verifier)
 	fixture := httptest.NewServer(handler)
@@ -426,6 +471,7 @@ func TestOptionalProbeSupportsLocalHTTPWithoutMakingItMandatory(t *testing.T) {
 }
 
 func TestSubscriptionTemplateVerificationReachesDedicatedListener(t *testing.T) {
+	allowLocalSubscriptionOriginForTest(t)
 	panel, dedicated := NewWithSubscriptionListener(subscriptionTestStore(t), render.Default(), Options{
 		AdminToken: subscriptionTestAdmin, SubscriptionOnlyDedicated: true,
 	})
@@ -450,6 +496,7 @@ func TestSubscriptionTemplateVerificationReachesDedicatedListener(t *testing.T) 
 }
 
 func TestSubscriptionDefaultOriginCanBeCheckedWithoutTemplate(t *testing.T) {
+	allowLocalSubscriptionOriginForTest(t)
 	s := subscriptionTestStore(t)
 	registry := render.Default()
 	verification := newSubscriptionVerification()

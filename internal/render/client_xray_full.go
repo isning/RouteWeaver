@@ -3,7 +3,6 @@ package render
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"net"
 	"net/netip"
@@ -120,11 +119,10 @@ func compileXrayFullConfig(p domain.ClientProfileIR, names map[string]string) (s
 	if len(balancers) > 0 {
 		routing := config["routing"].(map[string]any)
 		routing["balancers"] = balancers
-		if observatory != nil {
-			config["observatory"] = observatory
-		}
 		if burstObservatory != nil {
 			config["burstObservatory"] = burstObservatory
+		} else if observatory != nil {
+			config["observatory"] = observatory
 		}
 	}
 	if upstream.Address != "" {
@@ -169,7 +167,7 @@ func compileXrayFullConfig(p domain.ClientProfileIR, names map[string]string) (s
 			}
 		}
 	}
-	body, err := json.Marshal(config)
+	body, err := marshalCompactJSONNoHTMLEscape(config)
 	if err != nil || len(body) > maxXrayNodesBytes {
 		return "", fmt.Errorf("XRAY_ARTIFACT_LIMIT: configuration exceeds the export size limit")
 	}
@@ -362,26 +360,23 @@ func compileXrayClientGroups(profile domain.ClientProfileIR, tags map[string]str
 	if len(balancers) == 0 {
 		return balancers, nil, nil, nil
 	}
-	probeTags := make([]string, 0, len(probeSelectors))
-	for tag := range probeSelectors {
-		probeTags = append(probeTags, tag)
-	}
-	sort.Strings(probeTags)
 	var observatory map[string]any
-	if len(probeTags) > 0 {
-		observatory = map[string]any{
-			"subjectSelector": probeTags,
-			"probeUrl":        probeURL,
-			"probeInterval":   fmt.Sprintf("%ds", probeInterval),
-		}
-	}
 	var burstObservatory map[string]any
 	if needsBurstObservatory {
-		// Burst Observatory supplies the latency deviation statistics consumed by
-		// leastLoad. Ordinary Observatory alone only exposes the latest delay.
+		// Xray registers both observatory and burstObservatory under the same
+		// extension.ObservatoryType key, so emitting ordinary observatory alongside
+		// burstObservatory shadows leastLoad statistics. burstObservatory supplies
+		// both Alive/Delay (for leastPing) and HealthPing (for leastLoad).
 		interval := max(probeInterval, 10) // Xray enforces a 10-second minimum.
-		burstTags := make([]string, 0, len(burstProbeSelectors))
+		mergedSelectors := make(map[string]bool, len(probeSelectors)+len(burstProbeSelectors))
+		for tag := range probeSelectors {
+			mergedSelectors[tag] = true
+		}
 		for tag := range burstProbeSelectors {
+			mergedSelectors[tag] = true
+		}
+		burstTags := make([]string, 0, len(mergedSelectors))
+		for tag := range mergedSelectors {
 			burstTags = append(burstTags, tag)
 		}
 		sort.Strings(burstTags)
@@ -394,6 +389,17 @@ func compileXrayClientGroups(profile domain.ClientProfileIR, tags map[string]str
 				"timeout":     "5s",
 				"httpMethod":  "HEAD",
 			},
+		}
+	} else if len(probeSelectors) > 0 {
+		probeTags := make([]string, 0, len(probeSelectors))
+		for tag := range probeSelectors {
+			probeTags = append(probeTags, tag)
+		}
+		sort.Strings(probeTags)
+		observatory = map[string]any{
+			"subjectSelector": probeTags,
+			"probeUrl":        probeURL,
+			"probeInterval":   fmt.Sprintf("%ds", probeInterval),
 		}
 	}
 	return balancers, observatory, burstObservatory, nil
@@ -1070,7 +1076,7 @@ func collectXrayClientFields(match domain.MatchExpression, fields map[string][]s
 		value := strings.TrimPrefix(match.Value, "!")
 		encoded := "geoip:" + value
 		if strings.HasPrefix(match.Value, "!") {
-			encoded = "!" + encoded
+			encoded = "geoip:!" + value
 		}
 		fields["ip"] = append(fields["ip"], encoded)
 		return true

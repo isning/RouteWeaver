@@ -679,3 +679,61 @@ func TestNativeSingBoxBinaryCheckManagedAndStockConfigs(t *testing.T) {
 		})
 	}
 }
+
+func TestServerSingBoxNativeRejectsInsecureTLSAndOrdersMandatoryRulesFirst(t *testing.T) {
+	instance := domain.CoreInstance{
+		ID:        "core-sb-tls",
+		HostID:    "host-1",
+		AdapterID: render.ServerAdapterManagedSingBox,
+		Version:   render.ManagedSingBoxVersion,
+		NativeOverride: &domain.NativeServerOverride{
+			SchemaVersion: "1",
+			RuleMode:      "prepend",
+			Content:       `{"outbounds": [{"type": "trojan", "tag": "bad-tls", "server": "198.51.100.1", "server_port": 443, "password": "pw", "tls": {"enabled": true, "insecure": true}}]}`,
+		},
+	}
+	if err := render.ValidateCoreSettings(instance); err == nil || !strings.Contains(err.Error(), "SERVER_NATIVE_PROTECTED_FIELD") {
+		t.Fatalf("expected SERVER_NATIVE_PROTECTED_FIELD for tls.insecure: true, got %v", err)
+	}
+
+	for _, mode := range []string{"prepend", "append", "replace"} {
+		t.Run("mandatory-before-user-"+mode, func(t *testing.T) {
+			p := managedSingBoxProgram("socks")
+			p.Instance.NativeOverride = &domain.NativeServerOverride{
+				SchemaVersion: "1",
+				RuleMode:      mode,
+				Content: `{
+					"outbounds": [{"type": "socks", "tag": "custom-out", "server": "198.51.100.11", "server_port": 1080}],
+					"route": {"rules": [{"domain": ["custom.example"], "action": "route", "outbound": "custom-out"}]}
+				}`,
+			}
+			artifacts, err := render.DefaultServers().Render(domain.ServerDeploymentIR{
+				SchemaVersion:    "1.0",
+				ID:               "sb-mandatory-order",
+				TopologyRevision: "r1",
+				Programs:         []domain.ServerProgram{p},
+			})
+			if err != nil {
+				t.Fatalf("render failed: %v", err)
+			}
+			var doc map[string]any
+			if err := json.Unmarshal([]byte(artifacts[0].Content), &doc); err != nil {
+				t.Fatal(err)
+			}
+			rules := doc["route"].(map[string]any)["rules"].([]any)
+			lastMandatory, firstUser := -1, -1
+			for i, raw := range rules {
+				r := raw.(map[string]any)
+				if r["auth_user"] != nil {
+					lastMandatory = i
+				}
+				if r["outbound"] == "custom-out" && firstUser == -1 {
+					firstUser = i
+				}
+			}
+			if lastMandatory == -1 || firstUser == -1 || lastMandatory >= firstUser {
+				t.Fatalf("mode %s: expected all mandatory auth_user rules before custom user rules (lastMandatory=%d, firstUser=%d): %#v", mode, lastMandatory, firstUser, rules)
+			}
+		})
+	}
+}

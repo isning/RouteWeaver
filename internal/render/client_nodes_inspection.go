@@ -71,33 +71,58 @@ func InspectNodesOnly(target Target, mode OutputMode, artifacts []domain.Artifac
 	d := json.NewDecoder(strings.NewReader(a.Content))
 	d.UseNumber()
 	token := func(want any) bool { v, e := d.Token(); return e == nil && v == want }
-	if !token(json.Delim('{')) || !token(root) || !token(json.Delim('[')) {
+	if !token(json.Delim('{')) {
 		return fail()
 	}
 	remainingValues := maxInspectedValues
 	nodes := make([]InspectedNode, 0, len(allocations))
 	objects := map[string]map[string]any{}
+	fromEndpoint := map[string]bool{}
 	order := make([]string, 0, len(allocations))
+	seenSections := map[string]bool{}
 	for d.More() {
-		if len(objects) >= 2*len(allocations) {
-			return fail()
-		}
-		value, err := inspectionValue(d, 2, &remainingValues)
+		rawKey, err := d.Token()
 		if err != nil {
 			return fail()
 		}
-		obj, ok := value.(map[string]any)
-		if !ok {
+		section, ok := rawKey.(string)
+		if !ok || seenSections[section] {
 			return fail()
 		}
-		name, ok := obj[nameKey].(string)
-		if !ok || !inspectionName(name) || objects[name] != nil {
+		if section != root && !(target.AdapterID == "sing-box" && section == "endpoints") {
 			return fail()
 		}
-		objects[name] = obj
-		order = append(order, name)
+		seenSections[section] = true
+		if !token(json.Delim('[')) {
+			return fail()
+		}
+		for d.More() {
+			if len(objects) >= 2*len(allocations) {
+				return fail()
+			}
+			value, err := inspectionValue(d, 2, &remainingValues)
+			if err != nil {
+				return fail()
+			}
+			obj, ok := value.(map[string]any)
+			if !ok {
+				return fail()
+			}
+			name, ok := obj[nameKey].(string)
+			if !ok || !inspectionName(name) || objects[name] != nil {
+				return fail()
+			}
+			objects[name] = obj
+			if section == "endpoints" {
+				fromEndpoint[name] = true
+			}
+			order = append(order, name)
+		}
+		if !token(json.Delim(']')) {
+			return fail()
+		}
 	}
-	if !token(json.Delim(']')) || !token(json.Delim('}')) {
+	if !seenSections[root] || !token(json.Delim('}')) {
 		return fail()
 	}
 	if _, err := d.Token(); err != io.EOF {
@@ -113,10 +138,13 @@ func InspectNodesOnly(target Target, mode OutputMode, artifacts []domain.Artifac
 		var outer map[string]any
 		var network any
 		if present(obj, "detour") {
+			if fromEndpoint[name] {
+				return fail()
+			}
 			tag, valid := obj["detour"].(string)
 			outer = objects[tag]
 			if target.AdapterID != "sing-box" || obj["type"] != "shadowsocks" || !valid ||
-				outer == nil || used[tag] || names[tag] != "" || !validShadowTLSInspection(outer) ||
+				outer == nil || fromEndpoint[tag] || used[tag] || names[tag] != "" || !validShadowTLSInspection(outer) ||
 				outer["server"] != obj["server"] || outer["server_port"] != obj["server_port"] {
 				return fail()
 			}
@@ -130,7 +158,13 @@ func InspectNodesOnly(target Target, mode OutputMode, artifacts []domain.Artifac
 			delete(obj, "network")
 			used[tag] = true
 		}
-		secrets, ok := inspectionNodeShape(target.AdapterID, obj)
+		var secrets []string
+		var ok bool
+		if fromEndpoint[name] {
+			secrets, ok = inspectionEndpointShape(obj)
+		} else {
+			secrets, ok = inspectionNodeShape(target.AdapterID, obj)
+		}
 		if !ok {
 			return fail()
 		}
@@ -565,7 +599,7 @@ func inspectionNodeShape(adapter string, m map[string]any) ([]string, bool) {
 			allowed = append(allowed, "tls")
 			if adapter == "sing-box" && present(m, "tls") {
 				tls, ok := object(m, "tls")
-				if !ok || !keysOnly(tls, "enabled", "server_name") || !truth(tls, "enabled", true) || !str(tls, "server_name", false) {
+				if !ok || !keysOnly(tls, "enabled", "server_name", "fragment", "fragment_fallback_delay", "record_fragment", "kernel_tx", "kernel_rx", "spoof", "spoof_method") || !truth(tls, "enabled", true) || !str(tls, "server_name", false) || !validSingBoxTLSAdvanced(tls) {
 					return nil, false
 				}
 			}
@@ -597,18 +631,34 @@ func inspectionNodeShape(adapter string, m map[string]any) ([]string, bool) {
 	}
 	if (adapter == "mihomo" && kind == "ss") || (adapter == "sing-box" && kind == "shadowsocks") {
 		method := "cipher"
+		allowed := []string{name, "type", "server", port, method, "password", "udp", "udp-over-tcp", "udp-over-tcp-version", "plugin", "plugin-opts"}
 		if adapter == "sing-box" {
 			method = "method"
+			allowed = []string{name, "type", "server", port, method, "password", "multiplex", "udp_over_tcp", "plugin", "plugin_opts"}
 		}
-		if !keysOnly(m, name, "type", "server", port, method, "password", "multiplex", "udp_over_tcp", "udp", "udp-over-tcp", "udp-over-tcp-version") || !str(m, method, true) || !str(m, "password", true) {
+		if !keysOnly(m, allowed...) || !str(m, method, true) || !str(m, "password", true) || !str(m, "plugin", false) {
 			return nil, false
+		}
+		if adapter == "sing-box" {
+			if present(m, "plugin_opts") && (!present(m, "plugin") || !str(m, "plugin_opts", true)) {
+				return nil, false
+			}
+		} else if present(m, "plugin-opts") {
+			opts, ok := object(m, "plugin-opts")
+			if !present(m, "plugin") || !ok || !keysOnly(opts, "mode", "host") || !str(opts, "mode", true) || !str(opts, "host", false) {
+				return nil, false
+			}
 		}
 		protect(m, "password")
 		return secrets, true
 	}
 
-	if kind == "hysteria2" || kind == "anytls" || kind == "tuic" {
-		allowed := []string{name, "type", "server", port, "password"}
+	if kind == "hysteria" || kind == "hysteria2" || kind == "anytls" || kind == "tuic" {
+		credKey := "password"
+		if adapter == "sing-box" && kind == "hysteria" {
+			credKey = "auth_str"
+		}
+		allowed := []string{name, "type", "server", port, credKey}
 		if kind == "tuic" {
 			if !str(m, "uuid", true) {
 				return nil, false
@@ -617,13 +667,18 @@ func inspectionNodeShape(adapter string, m map[string]any) ([]string, bool) {
 			protect(m, "uuid")
 		}
 
-		if !str(m, "password", true) {
+		if !str(m, credKey, true) {
 			return nil, false
 		}
 		if adapter == "sing-box" {
 			tls, ok := object(m, "tls")
-			if !ok || !keysOnly(tls, "enabled", "server_name", "alpn") || !truth(tls, "enabled", true) || !str(tls, "server_name", false) || !stringsArray(tls, "alpn") {
+			if !ok || !keysOnly(tls, "enabled", "server_name", "alpn", "ech", "fragment", "fragment_fallback_delay", "record_fragment", "kernel_tx", "kernel_rx", "spoof", "spoof_method") || !truth(tls, "enabled", true) || !str(tls, "server_name", false) || !stringsArray(tls, "alpn") || !validSingBoxTLSAdvanced(tls) {
 				return nil, false
+			}
+			if present(tls, "ech") {
+				if _, valid := singBoxInspectedECH(tls); !valid {
+					return nil, false
+				}
 			}
 			allowed = append(allowed, "tls")
 			if kind == "tuic" {
@@ -631,6 +686,13 @@ func inspectionNodeShape(adapter string, m map[string]any) ([]string, bool) {
 				if !optionalStrings(m, "congestion_control", "udp_relay_mode", "heartbeat", "network") || !truth(m, "udp_over_stream", false) || !truth(m, "zero_rtt_handshake", false) || !truth(m, "disable_path_mtu_discovery", false) || !inspectionBoundedIntegers(m, 1452, "initial_packet_size") {
 					return nil, false
 				}
+			}
+			if kind == "hysteria" {
+				allowed = append(allowed, "obfs", "up_mbps", "down_mbps", "network", "server_ports", "hop_interval")
+				if !str(m, "obfs", false) || !inspectionBoundedIntegers(m, 1000000, "up_mbps", "down_mbps") || !stringsArray(m, "network") || !stringsArray(m, "server_ports") || !str(m, "hop_interval", false) {
+					return nil, false
+				}
+				protect(m, "obfs")
 			}
 			if kind == "hysteria2" {
 				allowed = append(allowed, "obfs", "up_mbps", "down_mbps", "server_ports", "hop_interval", "initial_packet_size", "disable_path_mtu_discovery", "bbr_profile")
@@ -646,7 +708,7 @@ func inspectionNodeShape(adapter string, m map[string]any) ([]string, bool) {
 				}
 			}
 		} else {
-			allowed = append(allowed, "sni", "alpn")
+			allowed = append(allowed, "sni", "alpn", "ech-opts")
 			if kind == "tuic" {
 				allowed = append(allowed, "congestion-controller", "udp-relay-mode")
 				if !optionalStrings(m, "congestion-controller", "udp-relay-mode") {
@@ -655,6 +717,20 @@ func inspectionNodeShape(adapter string, m map[string]any) ([]string, bool) {
 			}
 			if !str(m, "sni", false) || !stringsArray(m, "alpn") {
 				return nil, false
+			}
+			if present(m, "ech-opts") {
+				ech, ok := object(m, "ech-opts")
+				config, _ := ech["config"].(string)
+				if !ok || !keysOnly(ech, "enable", "config") || !truth(ech, "enable", true) || domain.ValidatePublicECHConfig(config) != nil {
+					return nil, false
+				}
+			}
+			if kind == "hysteria" {
+				allowed = append(allowed, "obfs", "up", "down", "network", "ports", "hop-interval")
+				if !optionalStrings(m, "obfs", "network", "ports") || !inspectionBoundedIntegers(m, 1000000, "up", "down") || !inspectionBoundedIntegers(m, 86400, "hop-interval") {
+					return nil, false
+				}
+				protect(m, "obfs")
 			}
 			if kind == "hysteria2" {
 				allowed = append(allowed, "obfs", "obfs-password", "obfs-min-packet-size", "obfs-max-packet-size", "up", "down", "ports", "hop-interval")
@@ -691,7 +767,7 @@ func inspectionNodeShape(adapter string, m map[string]any) ([]string, bool) {
 		if !keysOnly(m, allowed...) {
 			return nil, false
 		}
-		protect(m, "password")
+		protect(m, credKey)
 		return secrets, true
 	}
 
@@ -792,7 +868,7 @@ func inspectionNodeShape(adapter string, m map[string]any) ([]string, bool) {
 		}
 		if present(m, "tls") {
 			t, ok := object(m, "tls")
-			if !ok || !keysOnly(t, "enabled", "server_name", "alpn", "utls", "reality", "ech") || !truth(t, "enabled", true) || !str(t, "server_name", false) || !stringsArray(t, "alpn") {
+			if !ok || !keysOnly(t, "enabled", "server_name", "alpn", "utls", "reality", "ech", "fragment", "fragment_fallback_delay", "record_fragment", "kernel_tx", "kernel_rx", "spoof", "spoof_method") || !truth(t, "enabled", true) || !str(t, "server_name", false) || !stringsArray(t, "alpn") || !validSingBoxTLSAdvanced(t) {
 				return nil, false
 			}
 			if present(t, "ech") {
@@ -827,7 +903,7 @@ func inspectionNodeShape(adapter string, m map[string]any) ([]string, bool) {
 				}
 				protectHeaders(t)
 			case "http":
-				if !keysOnly(t, "type", "path", "host", "headers", "method") || !str(t, "path", false) || !str(t, "method", false) || !stringsArray(t, "host") || !headerShape(t, "headers") {
+				if !keysOnly(t, "type", "path", "host", "headers", "method", "idle_timeout", "ping_timeout") || !optionalStrings(t, "path", "method", "idle_timeout", "ping_timeout") || !stringsArray(t, "host") || !headerShape(t, "headers") {
 					return nil, false
 				}
 				protectHeaders(t)
@@ -841,7 +917,7 @@ func inspectionNodeShape(adapter string, m map[string]any) ([]string, bool) {
 				}
 				protectHeaders(t)
 			case "grpc":
-				if !keysOnly(t, "type", "service_name") || !str(t, "service_name", true) {
+				if !keysOnly(t, "type", "service_name", "idle_timeout", "ping_timeout", "permit_without_stream") || !str(t, "service_name", true) || !optionalStrings(t, "idle_timeout", "ping_timeout") || !truth(t, "permit_without_stream", false) {
 					return nil, false
 				}
 			default:
@@ -885,4 +961,62 @@ func singBoxInspectedECH(tls map[string]any) (string, bool) {
 	}
 	config := base64.StdEncoding.EncodeToString(block.Bytes)
 	return config, domain.ValidatePublicECHConfig(config) == nil
+}
+
+func validSingBoxTLSAdvanced(tls map[string]any) bool {
+	if !truth(tls, "fragment", false) || !str(tls, "fragment_fallback_delay", false) ||
+		!truth(tls, "record_fragment", false) || !truth(tls, "kernel_tx", false) || !truth(tls, "kernel_rx", false) ||
+		!str(tls, "spoof", false) || !str(tls, "spoof_method", false) {
+		return false
+	}
+	if present(tls, "fragment_fallback_delay") && !present(tls, "fragment") {
+		return false
+	}
+	if present(tls, "spoof_method") && !present(tls, "spoof") {
+		return false
+	}
+	return true
+}
+
+func inspectionEndpointShape(m map[string]any) ([]string, bool) {
+	if !str(m, "tag", true) || !str(m, "type", true) {
+		return nil, false
+	}
+	secrets := []string{}
+	protect := func(o map[string]any, keys ...string) {
+		for _, k := range keys {
+			if v, ok := o[k].(string); ok && v != "" {
+				secrets = append(secrets, v)
+			} else if arr, ok := o[k].([]any); ok {
+				for _, item := range arr {
+					if s, ok := item.(string); ok && s != "" {
+						secrets = append(secrets, s)
+					}
+				}
+			}
+		}
+	}
+	switch m["type"] {
+	case "wireguard":
+		protect(m, "private_key")
+		if peers, ok := m["peers"].([]any); ok {
+			for _, rawPeer := range peers {
+				if peer, ok := rawPeer.(map[string]any); ok {
+					protect(peer, "pre_shared_key")
+				}
+			}
+		}
+		return secrets, true
+	case "openvpn-client":
+		protect(m, "password", "static_key")
+		if tls, ok := object(m, "tls"); ok {
+			protect(tls, "key")
+			if cw, ok := object(tls, "control_wrap"); ok {
+				protect(cw, "key")
+			}
+		}
+		return secrets, true
+	default:
+		return nil, false
+	}
 }

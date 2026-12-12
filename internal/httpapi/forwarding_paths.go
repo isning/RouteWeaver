@@ -100,7 +100,10 @@ func (h *server) loadPathInventoryMaps() (map[string]domain.Host, map[string]dom
 	}
 	for _, raw := range hostRaws {
 		var ho domain.Host
-		if json.Unmarshal(raw, &ho) == nil && ho.ID != "" {
+		if err := json.Unmarshal(raw, &ho); err != nil {
+			return nil, nil, nil, err
+		}
+		if ho.ID != "" {
 			hosts[ho.ID] = ho
 		}
 	}
@@ -111,7 +114,10 @@ func (h *server) loadPathInventoryMaps() (map[string]domain.Host, map[string]dom
 	}
 	for _, raw := range instRaws {
 		var ci domain.CoreInstance
-		if json.Unmarshal(raw, &ci) == nil && ci.ID != "" {
+		if err := json.Unmarshal(raw, &ci); err != nil {
+			return nil, nil, nil, err
+		}
+		if ci.ID != "" {
 			instances[ci.ID] = ci
 		}
 	}
@@ -122,7 +128,10 @@ func (h *server) loadPathInventoryMaps() (map[string]domain.Host, map[string]dom
 	}
 	for _, raw := range epRaws {
 		var ep domain.ManagedEndpoint
-		if json.Unmarshal(raw, &ep) == nil && ep.ID != "" {
+		if err := json.Unmarshal(raw, &ep); err != nil {
+			return nil, nil, nil, err
+		}
+		if ep.ID != "" {
 			endpoints[ep.ID] = ep
 		}
 	}
@@ -137,7 +146,10 @@ func (h *server) loadNodeMap() (map[string]domain.Node, error) {
 	}
 	for _, raw := range raws {
 		var n domain.Node
-		if json.Unmarshal(raw, &n) == nil && n.ID != "" {
+		if err := json.Unmarshal(raw, &n); err != nil {
+			return nil, err
+		}
+		if n.ID != "" {
 			nodes[n.ID] = n
 		}
 	}
@@ -504,6 +516,9 @@ func mergePreservedHopSecrets(existing, incoming domain.ForwardingPath) domain.F
 		if hop.XrayFreedom == nil && prior.XrayFreedom != nil {
 			hop.XrayFreedom = prior.XrayFreedom
 		}
+		if i < len(incoming.Hops)-1 && len(hop.Rules) == 0 && len(prior.Rules) > 0 {
+			hop.Rules = prior.Rules
+		}
 		if len(hop.Resources) == 0 && len(prior.Resources) > 0 {
 			hop.Resources = prior.Resources
 		}
@@ -539,7 +554,8 @@ func mergePreservedHopSecrets(existing, incoming domain.ForwardingPath) domain.F
 			if seenIDs[c.ID] {
 				continue
 			}
-			if sameNextManaged || (i == len(incoming.Hops)-1 && transitConnector(c.ID)) {
+			isCustomConnector := !transitConnector(c.ID) && !strings.HasPrefix(c.ID, "hop_")
+			if sameNextManaged || isCustomConnector || (i == len(incoming.Hops)-1 && transitConnector(c.ID)) {
 				hop.Connectors = append(hop.Connectors, c)
 			}
 		}
@@ -752,7 +768,11 @@ func (h *server) saveForwardingPath(w http.ResponseWriter, r *http.Request) {
 		if len(exclusiveClaimed) > 0 {
 			for _, raw := range allRaws {
 				var other domain.ForwardingPath
-				if json.Unmarshal(raw, &other) != nil || other.ID == fp.ID || !other.Enabled {
+				if err := json.Unmarshal(raw, &other); err != nil {
+					storeError(w, err)
+					return
+				}
+				if other.ID == fp.ID || !other.Enabled {
 					continue
 				}
 				for _, id := range other.ManagedEndpointIDs() {
@@ -772,19 +792,61 @@ func (h *server) saveForwardingPath(w http.ResponseWriter, r *http.Request) {
 	fp.UpdatedAt = time.Now().UTC()
 	writes := []store.RecordWrite{{Kind: "forwarding-paths", ID: fp.ID, Value: fp}}
 
-	// Keep PublishedRoute & Route projection synchronized for public paths so
-	// entitlements, rates, subscriptions, and metering work seamlessly.
+	// Inspect any existing published-routes and historical legacy routes projection
+	// before committing so we can atomically clean up stale projections.
+	var stalePubRaw, staleLegacyRaw json.RawMessage
+	var removeStalePub, removeStaleLegacy bool
 	if fp.Exposure == domain.ForwardingPathExposurePublic {
 		pubRoute := fp.ToPublishedRoute()
-		writes = append(writes,
-			store.RecordWrite{Kind: "published-routes", ID: pubRoute.ID, Value: pubRoute},
-			store.RecordWrite{Kind: "routes", ID: pubRoute.ID, Value: domain.Route{ID: pubRoute.ID, Name: pubRoute.Name, Engine: "managed-server"}},
-		)
+		writes = append(writes, store.RecordWrite{Kind: "published-routes", ID: pubRoute.ID, Value: pubRoute})
+	} else {
+		if err := h.s.Get("published-routes", fp.ID, &stalePubRaw); err == nil {
+			var pr domain.PublishedRoute
+			if err := json.Unmarshal(stalePubRaw, &pr); err != nil {
+				storeError(w, err)
+				return
+			}
+			if pr.DeploymentID == domain.PathDeploymentID(fp.ID) {
+				removeStalePub = true
+			}
+		} else if !errors.Is(err, store.ErrNotFound) {
+			storeError(w, err)
+			return
+		}
+	}
+	if err := h.s.Get("routes", fp.ID, &staleLegacyRaw); err == nil {
+		var legacy domain.Route
+		if err := json.Unmarshal(staleLegacyRaw, &legacy); err != nil {
+			storeError(w, err)
+			return
+		}
+		if legacy.Engine == "managed-server" {
+			removeStaleLegacy = true
+		}
+	} else if !errors.Is(err, store.ErrNotFound) {
+		storeError(w, err)
+		return
 	}
 
 	if err := h.s.CompareSetsAndPutRecords(proof.Compares, proof.Sets, writes); err != nil {
 		storeError(w, err)
 		return
+	}
+	if removeStalePub || removeStaleLegacy {
+		var removals []store.RecordDelete
+		cleanupCompares := []store.RecordCompare{{Kind: "forwarding-paths", ID: fp.ID, Expected: fp}}
+		if removeStalePub {
+			removals = append(removals, store.RecordDelete{Kind: "published-routes", ID: fp.ID})
+			cleanupCompares = append(cleanupCompares, store.RecordCompare{Kind: "published-routes", ID: fp.ID, Expected: stalePubRaw})
+		}
+		if removeStaleLegacy {
+			removals = append(removals, store.RecordDelete{Kind: "routes", ID: fp.ID})
+			cleanupCompares = append(cleanupCompares, store.RecordCompare{Kind: "routes", ID: fp.ID, Expected: staleLegacyRaw})
+		}
+		if err := h.s.CompareSetsAndRemoveRecords(removals, cleanupCompares, nil); err != nil && !errors.Is(err, store.ErrNotFound) {
+			storeError(w, err)
+			return
+		}
 	}
 	h.s.Audit(current(r).Account.ID, "forwarding-path.saved", fp.ID)
 	raw, _ := json.Marshal(fp)
@@ -793,48 +855,67 @@ func (h *server) saveForwardingPath(w http.ResponseWriter, r *http.Request) {
 
 func (h *server) deleteForwardingPath(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	var raw json.RawMessage
-	if err := h.s.Get("forwarding-paths", id, &raw); err != nil {
-		storeError(w, err)
-		return
-	}
+	proof := &preparedFleet{}
 	var fp domain.ForwardingPath
-	if err := json.Unmarshal(raw, &fp); err != nil {
+	if err := h.fleetRead(proof, "forwarding-paths", id, &fp, false); err != nil {
 		storeError(w, err)
 		return
 	}
-	// Check whether any active non-revoked user entries still depend on this path.
-	users, err := h.s.List("users")
+	// Check whether any active non-revoked user entries still depend on this path,
+	// fencing the users set and every tenant's platform-entries set and records.
+	users, err := h.fleetList(proof, "users")
 	if err != nil {
 		storeError(w, err)
 		return
 	}
 	for _, userRaw := range users {
 		var u domain.User
-		if json.Unmarshal(userRaw, &u) != nil || u.ID == "" {
+		if err := json.Unmarshal(userRaw, &u); err != nil {
+			storeError(w, err)
+			return
+		}
+		if u.ID == "" {
 			continue
 		}
-		entries, err := h.s.TenantList(u.ID, "platform-entries")
+		entries, err := h.fleetList(proof, store.TenantKind(u.ID, "platform-entries"))
 		if err != nil {
 			storeError(w, err)
 			return
 		}
 		for _, eraw := range entries {
 			var g PublicEntryGrant
-			if json.Unmarshal(eraw, &g) == nil && !g.Revoked && (g.PublishedRouteID == id || g.RouteID == id) {
+			if err := json.Unmarshal(eraw, &g); err != nil {
+				storeError(w, err)
+				return
+			}
+			if !g.Revoked && (g.PublishedRouteID == id || g.RouteID == id) {
 				fail(w, 409, "此转发路径仍有未吊销的用户入口凭证，请先吊销相关用户入口或先停用该路径")
 				return
 			}
 		}
 	}
-	if err := h.s.Remove("forwarding-paths", id); err != nil && !errors.Is(err, store.ErrNotFound) {
+
+	removals := []store.RecordDelete{{Kind: "forwarding-paths", ID: id}}
+	var pr domain.PublishedRoute
+	if err := h.fleetRead(proof, "published-routes", id, &pr, true); err != nil {
 		storeError(w, err)
 		return
 	}
-	// Remove synchronized published-route projection if it belonged to this path.
-	var pr domain.PublishedRoute
-	if h.s.Get("published-routes", id, &pr) == nil && pr.DeploymentID == domain.PathDeploymentID(id) {
-		_ = h.s.Remove("published-routes", id)
+	if pr.ID != "" && pr.DeploymentID == domain.PathDeploymentID(id) {
+		removals = append(removals, store.RecordDelete{Kind: "published-routes", ID: id})
+	}
+	var legacyRoute domain.Route
+	if err := h.fleetRead(proof, "routes", id, &legacyRoute, true); err != nil {
+		storeError(w, err)
+		return
+	}
+	if legacyRoute.ID != "" && legacyRoute.Engine == "managed-server" {
+		removals = append(removals, store.RecordDelete{Kind: "routes", ID: id})
+	}
+
+	if err := h.s.CompareSetsAndRemoveRecords(removals, proof.Compares, proof.Sets); err != nil {
+		storeError(w, err)
+		return
 	}
 	h.s.Audit(current(r).Account.ID, "forwarding-path.deleted", id)
 	writeJSON(w, 200, map[string]any{"ok": true, "id": id})
@@ -857,7 +938,20 @@ func (h *server) saveForwardingPathPrincipalBatch(w http.ResponseWriter, r *http
 		return
 	}
 	primaryID := chi.URLParam(r, "id")
-	pathIDs := append([]string{primaryID}, in.RouteIDs...)
+	rawPathIDs := append([]string{primaryID}, in.RouteIDs...)
+	pathIDs := make([]string, 0, len(rawPathIDs))
+	seenPaths := make(map[string]bool, len(rawPathIDs))
+	for _, pid := range rawPathIDs {
+		if !domain.ValidID(pid) {
+			fail(w, 400, "each path must have a valid ID")
+			return
+		}
+		if seenPaths[pid] {
+			continue
+		}
+		seenPaths[pid] = true
+		pathIDs = append(pathIDs, pid)
+	}
 	if len(in.AccountIDs) == 0 || len(pathIDs)*len(in.AccountIDs) < 2 || len(pathIDs)*len(in.AccountIDs) > 100 {
 		fail(w, 400, "select a total of 2 to 100 account and path assignments")
 		return
@@ -910,7 +1004,11 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 	}
 	for _, pRaw := range existingPathRaws {
 		var other domain.ForwardingPath
-		if json.Unmarshal(pRaw, &other) != nil || other.ID == "" {
+		if err := json.Unmarshal(pRaw, &other); err != nil {
+			storeError(w, err)
+			return
+		}
+		if other.ID == "" {
 			continue
 		}
 		for _, hop := range other.Hops {
@@ -926,6 +1024,17 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 				recordCredOwner(ep.ID, key, other.ID+"\x00"+pr.SubjectID)
 			}
 		}
+	}
+
+	nodes, err := h.loadNodeMap()
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	rates, err := h.s.Rates()
+	if err != nil {
+		storeError(w, err)
+		return
 	}
 
 	var compares []store.RecordCompare
@@ -995,11 +1104,6 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 
 		// Synthesize a temporary IR containing all managed hops of this path so
 		// we can reuse provisionPublishedTransit verbatim!
-		nodes, err := h.loadNodeMap()
-		if err != nil {
-			storeError(w, err)
-			return
-		}
 		synthesized, err := synthesizePathPrograms(fp, instances, endpoints, hosts, nodes)
 		if err != nil {
 			fail(w, 422, err.Error())
@@ -1146,9 +1250,6 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 			}
 			issuedCredSeen[issuedCredentialID] = true
 			cycleID := "cycle_" + auth.Digest(overview.Cycle.Start.UTC().Format(time.RFC3339Nano))[:32]
-			if cycleID == "" {
-				cycleID = "uncycled"
-			}
 			policyRev := "pathpol_" + auth.Digest(fp.ID+"\x00"+in.CredentialVersion)[:24]
 			principal := domain.ServerPrincipal{
 				SubjectID:         subjectID,
@@ -1242,11 +1343,6 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 				CredentialVersion: in.CredentialVersion,
 			}
 			bindingRecord, err := store.EntryAdmissionBindingRecord(binding)
-			if err != nil {
-				storeError(w, err)
-				return
-			}
-			rates, err := h.s.Rates()
 			if err != nil {
 				storeError(w, err)
 				return

@@ -99,11 +99,16 @@ func (h *server) uploadServerCertificate(w http.ResponseWriter, r *http.Request)
 		storeError(w, err)
 		return
 	}
+	h.s.Audit(current(r).Account.ID, "server-tls-certificate.uploaded", summary.ID)
 	writeJSON(w, http.StatusCreated, summary)
 }
 
 // Resolve endpoint-owned security material before saving a deployment snapshot.
 func (h *server) useEndpointSecurity(ir *domain.ServerDeploymentIR, ids map[string]string) (bool, error) {
+	resolvedIDs := make(map[string]string, len(ids))
+	for k, v := range ids {
+		resolvedIDs[k] = v
+	}
 	for i := range ir.Programs {
 		program := &ir.Programs[i]
 		endpoint := program.Listener
@@ -111,7 +116,7 @@ func (h *server) useEndpointSecurity(ir *domain.ServerDeploymentIR, ids map[stri
 			program.TLS = &domain.ServerTLSOptions{Reality: endpoint.Reality}
 		}
 		if endpoint.HasTLSCertificateProvider() {
-			if requested, ok := ids[endpoint.ID]; ok && requested != "" {
+			if requested, ok := resolvedIDs[endpoint.ID]; ok && requested != "" {
 				return false, nil
 			}
 			continue
@@ -119,15 +124,12 @@ func (h *server) useEndpointSecurity(ir *domain.ServerDeploymentIR, ids map[stri
 		if endpoint.CertificateID == "" {
 			continue
 		}
-		if requested, ok := ids[endpoint.ID]; ok && requested != endpoint.CertificateID {
+		if requested, ok := resolvedIDs[endpoint.ID]; ok && requested != endpoint.CertificateID {
 			return false, nil
 		}
-		if ids == nil {
-			ids = make(map[string]string)
-		}
-		ids[endpoint.ID] = endpoint.CertificateID
+		resolvedIDs[endpoint.ID] = endpoint.CertificateID
 	}
-	return ResolveServerCertificates(h.s, ir, ids)
+	return ResolveServerCertificates(h.s, ir, resolvedIDs)
 }
 
 func (h *server) listServerCertificates(w http.ResponseWriter, r *http.Request) {
@@ -180,6 +182,7 @@ func ResolveServerCertificates(repository *store.Store, ir *domain.ServerDeploym
 	if len(ids) == 0 {
 		return true, nil
 	}
+	matched := make(map[string]struct{}, len(ids))
 	var legacy []json.RawMessage
 	for i := range ir.Programs {
 		program := &ir.Programs[i]
@@ -218,9 +221,9 @@ func ResolveServerCertificates(repository *store.Store, ir *domain.ServerDeploym
 			CertificatePath: "tls/certificate.pem", KeyPath: "tls/key.pem",
 			CertificatePEM: material.CertificatePEM, PrivateKeyPEM: material.PrivateKeyPEM,
 		}
-		delete(ids, program.Listener.ID)
+		matched[program.Listener.ID] = struct{}{}
 	}
-	return len(ids) == 0, nil
+	return len(matched) == len(ids), nil
 }
 
 func serverCertificateWrites(ir domain.ServerDeploymentIR) []store.RecordWrite {

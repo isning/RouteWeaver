@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -146,7 +147,13 @@ func (s *Store) CloseSupersededInstanceBudgets(instance string, activatedAt, now
 			continue
 		}
 		var b admissionBudget
-		if err := s.getTx(tx, "admission-budgets", lease.ID, &b); err != nil || b.Closed {
+		if err := s.getTx(tx, "admission-budgets", lease.ID, &b); err != nil {
+			if errors.Is(err, ErrNotFound) {
+				continue
+			}
+			return err
+		}
+		if b.Closed {
 			continue
 		}
 		if !b.IssuedAt.Before(activatedAt) || now.Before(b.ExpiresAt) {
@@ -160,7 +167,10 @@ func (s *Store) CloseSupersededInstanceBudgets(instance string, activatedAt, now
 			Final:           true,
 		}
 		if err := s.settleAdmissionBudgetWithSource(tx, &b, req, now, "generation-superseded"); err != nil {
-			continue
+			if errors.Is(err, ErrAdmissionEvidence) || errors.Is(err, ErrConflict) {
+				continue
+			}
+			return err
 		}
 		if lease.ExpiresAt.After(now) {
 			lease.ExpiresAt = now

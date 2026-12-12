@@ -3,6 +3,7 @@ package importer
 import (
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"reflect"
 	"strings"
 	"time"
@@ -504,24 +505,39 @@ func parseXrayProfileRule(raw json.RawMessage, index int, profileID string, acti
 }
 
 func parseXrayProfileMatch(defaultOp, value string) (domain.MatchExpression, error) {
-	prefix, body, found := strings.Cut(value, ":")
-	if found {
-		switch prefix {
-		case "full":
-			return domain.MatchExpression{Op: "domain", Value: body}, nil
-		case "domain":
-			return domain.MatchExpression{Op: "domain-suffix", Value: body}, nil
-		case "keyword":
-			return domain.MatchExpression{Op: "domain-keyword", Value: body}, nil
-		case "regexp":
-			return domain.MatchExpression{Op: "domain-regex", Value: body}, nil
-		case "geosite":
-			return domain.MatchExpression{Op: "geosite", Value: body}, nil
-		case "geoip":
+	switch defaultOp {
+	case "ip-cidr":
+		if body, ok := strings.CutPrefix(value, "geoip:"); ok {
 			return domain.MatchExpression{Op: "geoip", Value: body}, nil
-		default:
+		}
+		if strings.HasPrefix(value, "ext:") {
 			return domain.MatchExpression{}, ErrInput
 		}
+		if _, err := netip.ParsePrefix(value); err == nil {
+			return domain.MatchExpression{Op: "ip-cidr", Value: value}, nil
+		}
+		return domain.MatchExpression{}, ErrInput
+	case "domain":
+		if prefix, body, found := strings.Cut(value, ":"); found {
+			switch prefix {
+			case "full":
+				return domain.MatchExpression{Op: "domain", Value: body}, nil
+			case "domain":
+				return domain.MatchExpression{Op: "domain-suffix", Value: body}, nil
+			case "keyword":
+				return domain.MatchExpression{Op: "domain-keyword", Value: body}, nil
+			case "regexp":
+				return domain.MatchExpression{Op: "domain-regex", Value: body}, nil
+			case "geosite":
+				return domain.MatchExpression{Op: "geosite", Value: body}, nil
+			case "ext":
+				return domain.MatchExpression{}, ErrInput
+			default:
+				return domain.MatchExpression{}, ErrInput
+			}
+		}
+		return domain.MatchExpression{Op: "domain", Value: value}, nil
+	default:
+		return domain.MatchExpression{}, ErrInput
 	}
-	return domain.MatchExpression{Op: defaultOp, Value: value}, nil
 }

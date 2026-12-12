@@ -330,10 +330,20 @@ func clientShareLinkForClient(connection domain.Connection, label string, shadow
 // the sing-box tuning fields, so fail closed when any are configured.
 func naiveShareLink(connection domain.Connection, label string) string {
 	tls := connection.TLS
-	if tls == nil || !tls.Enabled || tls.Reality != nil || tls.Fingerprint != "" || len(tls.ALPN) != 0 ||
-		tls.ECHConfig != "" || tls.HasSingBoxAdvancedOptions() || tls.ServerName != "" && tls.ServerName != connection.Host ||
-		connection.NaiveConcurrency != 0 || connection.NaiveReceiveWindow != 0 ||
-		connection.NaiveQUICSessionReceiveWindow != 0 || connection.NaiveQUICCongestionControl != "" {
+	if tls == nil || !tls.Enabled || tls.ServerName != "" && tls.ServerName != connection.Host {
+		return ""
+	}
+	projection := domain.Connection{
+		Protocol:     "naive",
+		Host:         connection.Host,
+		Port:         connection.Port,
+		Username:     connection.Username,
+		Password:     connection.Password,
+		NaiveQUIC:    connection.NaiveQUIC,
+		NaiveHeaders: connection.NaiveHeaders,
+		TLS:          &domain.TLSOptions{Enabled: true, ServerName: tls.ServerName},
+	}
+	if !reflect.DeepEqual(connection, projection) {
 		return ""
 	}
 	link := url.URL{Host: net.JoinHostPort(connection.Host, strconv.Itoa(connection.Port)), Fragment: label}

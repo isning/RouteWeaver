@@ -86,12 +86,45 @@ func ValidateAgentDistDir(dir string) error {
 	if !info.IsDir() {
 		return fmt.Errorf("agent distribution path %q is not a directory", clean)
 	}
-	store := newAgentArtifactStore()
-	targets := store.scan(clean)
-	if len(targets) == 0 {
+	if !hasCompleteAgentBundle(clean) {
 		return fmt.Errorf("agent distribution directory %q contains no complete target bundle (%s)", clean, strings.Join(requiredAgentBinaries, ", "))
 	}
 	return nil
+}
+
+func hasValidAgentBinary(path string) bool {
+	linfo, err := os.Lstat(path)
+	if err != nil || !linfo.Mode().IsRegular() || linfo.Size() <= 0 || linfo.Size() > maxAgentArtifactBytes {
+		return false
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	finfo, err := file.Stat()
+	return err == nil && os.SameFile(linfo, finfo) && finfo.Mode().IsRegular() && finfo.Size() > 0 && finfo.Size() <= maxAgentArtifactBytes
+}
+
+func hasValidAgentBundleDir(dir string) bool {
+	for _, name := range requiredAgentBinaries {
+		if !hasValidAgentBinary(filepath.Join(dir, name)) {
+			return false
+		}
+	}
+	return true
+}
+
+func hasCompleteAgentBundle(clean string) bool {
+	for _, target := range supportedAgentTargets {
+		if hasValidAgentBundleDir(filepath.Join(clean, target.os, target.arch)) {
+			return true
+		}
+	}
+	if isAllowedAgentTarget(runtime.GOOS, runtime.GOARCH) && hasValidAgentBundleDir(clean) {
+		return true
+	}
+	return false
 }
 
 func isAllowedAgentTarget(osName, arch string) bool {
@@ -321,6 +354,7 @@ func (h *server) registerHostAgentArtifacts(r chi.Router) {
 		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", selected.Name))
 		w.Header().Set("X-RouteWeaver-SHA256", selected.SHA256)
 		w.Header().Set("Cache-Control", "no-store")
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Minute))
 		http.ServeContent(w, r, selected.Name, time.Time{}, file)
 	})
 }
@@ -371,6 +405,13 @@ while [ "$#" -gt 0 ]; do
       ;;
   esac
 done
+
+case "$TOKEN_FILE" in
+  ""|*"'"*|*[[:cntrl:]]*)
+    echo "invalid --token-file path (must not be empty or contain single quotes or control characters)" >&2
+    exit 2
+    ;;
+esac
 
 [ -n "$CONTROL_PLANE" ] || { echo "missing --control-plane" >&2; exit 2; }
 CONTROL_PLANE="${CONTROL_PLANE%%/}"

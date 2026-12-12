@@ -65,6 +65,92 @@ type compiledInstanceResult struct {
 	Hosts            map[string]domain.Host
 	NextManagedHop   map[string]string
 	LogicalPrograms  []compiledLogicalProgram
+	PathSnapshots    map[string]domain.ForwardingPath
+}
+
+type compiledInventorySnapshot struct {
+	Instances       map[string]domain.CoreInstance
+	Endpoints       map[string]domain.ManagedEndpoint
+	Hosts           map[string]domain.Host
+	Nodes           map[string]domain.Node
+	Paths           []domain.ForwardingPath
+	PathDiagnostics []string
+}
+
+func (h *server) preloadCompiledInventory() (*compiledInventorySnapshot, error) {
+	inv := &compiledInventorySnapshot{
+		Instances: map[string]domain.CoreInstance{},
+		Endpoints: map[string]domain.ManagedEndpoint{},
+		Hosts:     map[string]domain.Host{},
+		Nodes:     map[string]domain.Node{},
+	}
+	instanceRaws, err := h.s.List("core-instances")
+	if err != nil {
+		return nil, err
+	}
+	for _, raw := range instanceRaws {
+		var ci domain.CoreInstance
+		if err := json.Unmarshal(raw, &ci); err != nil {
+			return nil, err
+		}
+		if ci.ID != "" {
+			inv.Instances[ci.ID] = ci
+		}
+	}
+	endpointRaws, err := h.s.List("managed-endpoints")
+	if err != nil {
+		return nil, err
+	}
+	for _, raw := range endpointRaws {
+		var ep domain.ManagedEndpoint
+		if err := json.Unmarshal(raw, &ep); err != nil {
+			return nil, err
+		}
+		if ep.ID != "" {
+			inv.Endpoints[ep.ID] = ep
+		}
+	}
+	hostRaws, err := h.s.List("hosts")
+	if err != nil {
+		return nil, err
+	}
+	for _, raw := range hostRaws {
+		var ho domain.Host
+		if err := json.Unmarshal(raw, &ho); err != nil {
+			return nil, err
+		}
+		if ho.ID != "" {
+			inv.Hosts[ho.ID] = ho
+		}
+	}
+	nodeRaws, err := h.s.List("nodes")
+	if err != nil {
+		return nil, err
+	}
+	for _, raw := range nodeRaws {
+		var n domain.Node
+		if err := json.Unmarshal(raw, &n); err != nil {
+			return nil, err
+		}
+		if n.ID != "" {
+			inv.Nodes[n.ID] = n
+		}
+	}
+	pathRaws, err := h.s.List("forwarding-paths")
+	if err != nil {
+		return nil, err
+	}
+	inv.Paths = make([]domain.ForwardingPath, 0, len(pathRaws))
+	for _, raw := range pathRaws {
+		var fp domain.ForwardingPath
+		if err := json.Unmarshal(raw, &fp); err != nil {
+			inv.PathDiagnostics = append(inv.PathDiagnostics, fmt.Sprintf("invalid forwarding path record: %v", err))
+			continue
+		}
+		inv.Paths = append(inv.Paths, fp)
+	}
+	sort.Slice(inv.Paths, func(i, j int) bool { return inv.Paths[i].ID < inv.Paths[j].ID })
+	return inv, nil
 }
 
 func cloneServerProgramSlice[T any](in []T) []T {
@@ -484,15 +570,9 @@ func mergeSharedListenerPrograms(logical []compiledLogicalProgram) ([]domain.Ser
 
 		base := group[0].Program
 		merged := domain.ServerProgram{
-			Instance:       base.Instance,
-			Listener:       base.Listener,
-			DefaultAction:  domain.ActionRef{Kind: "reject"},
-			DirectOutbound: base.DirectOutbound,
-			XrayFreedom:    base.XrayFreedom,
-		}
-		if base.TLS != nil {
-			copied := *base.TLS
-			merged.TLS = &copied
+			Instance:      base.Instance,
+			Listener:      base.Listener,
+			DefaultAction: domain.ActionRef{Kind: "reject"},
 		}
 
 		var allowCIDRs []string
@@ -510,9 +590,29 @@ func mergeSharedListenerPrograms(logical []compiledLogicalProgram) ([]domain.Ser
 
 		for _, lp := range group {
 			prog := lp.Program
-			if merged.TLS == nil && prog.TLS != nil {
-				copied := *prog.TLS
-				merged.TLS = &copied
+			if prog.TLS != nil {
+				if merged.TLS == nil {
+					copied := *prog.TLS
+					merged.TLS = &copied
+				} else if !reflect.DeepEqual(merged.TLS, prog.TLS) {
+					diagnostics = append(diagnostics, fmt.Sprintf("共享监听「%s」上的 TLS 配置在不同线路间冲突", base.Listener.Name))
+				}
+			}
+			if prog.XrayFreedom != nil {
+				if merged.XrayFreedom == nil {
+					copied := *prog.XrayFreedom
+					merged.XrayFreedom = &copied
+				} else if !reflect.DeepEqual(merged.XrayFreedom, prog.XrayFreedom) {
+					diagnostics = append(diagnostics, fmt.Sprintf("共享监听「%s」上的 Xray Freedom 出站配置在不同线路间冲突", base.Listener.Name))
+				}
+			}
+			if prog.DirectOutbound != nil {
+				if merged.DirectOutbound == nil {
+					copied := *prog.DirectOutbound
+					merged.DirectOutbound = &copied
+				} else if !reflect.DeepEqual(merged.DirectOutbound, prog.DirectOutbound) {
+					diagnostics = append(diagnostics, fmt.Sprintf("共享监听「%s」上的直连出站配置在不同线路间冲突", base.Listener.Name))
+				}
 			}
 			if prog.DestinationPolicy != nil {
 				hasDestPolicy = true
@@ -611,6 +711,10 @@ func mergeSharedListenerPrograms(logical []compiledLogicalProgram) ([]domain.Ser
 // one complete deployment unit, and computes diff/status against desired and
 // observed runtime state.
 func (h *server) compileInstanceDeployment(instanceID string) (*compiledInstanceResult, error) {
+	return h.compileInstanceDeploymentWithInventory(instanceID, nil)
+}
+
+func (h *server) compileInstanceDeploymentWithInventory(instanceID string, inv *compiledInventorySnapshot) (*compiledInstanceResult, error) {
 	proof := &preparedFleet{}
 	res := &compiledInstanceResult{
 		DeploymentID:   domain.InstanceDeploymentID(instanceID),
@@ -622,86 +726,124 @@ func (h *server) compileInstanceDeployment(instanceID string) (*compiledInstance
 		Diff:           []fleet.ConfigChange{},
 		Diagnostics:    []string{},
 		NextManagedHop: map[string]string{},
+		PathSnapshots:  map[string]domain.ForwardingPath{},
 	}
 
-	var instance domain.CoreInstance
-	if err := h.fleetRead(proof, "core-instances", instanceID, &instance, false); err != nil {
-		return nil, err
-	}
-	res.Instance = instance
+	var instances map[string]domain.CoreInstance
+	var endpoints map[string]domain.ManagedEndpoint
+	var hosts map[string]domain.Host
+	var nodes map[string]domain.Node
+	var allPaths []domain.ForwardingPath
 
-	var host domain.Host
-	if err := h.fleetRead(proof, "hosts", instance.HostID, &host, true); err != nil {
-		return nil, err
-	}
-	res.Host = host
-
-	// Load full inventory snapshots needed for cross-hop dial resolution & fencing.
-	instanceRaws, err := h.fleetList(proof, "core-instances")
-	if err != nil {
-		return nil, err
-	}
-	instances := map[string]domain.CoreInstance{}
-	for _, raw := range instanceRaws {
-		var ci domain.CoreInstance
-		if json.Unmarshal(raw, &ci) == nil && ci.ID != "" {
-			instances[ci.ID] = ci
+	if inv != nil {
+		instance, ok := inv.Instances[instanceID]
+		if !ok {
+			return nil, store.ErrNotFound
 		}
-	}
+		res.Instance = instance
+		res.Host = inv.Hosts[instance.HostID]
+		instances = inv.Instances
+		endpoints = inv.Endpoints
+		hosts = inv.Hosts
+		nodes = inv.Nodes
+		allPaths = inv.Paths
+		res.Diagnostics = append(res.Diagnostics, inv.PathDiagnostics...)
+	} else {
+		var instance domain.CoreInstance
+		if err := h.fleetRead(proof, "core-instances", instanceID, &instance, false); err != nil {
+			return nil, err
+		}
+		res.Instance = instance
 
-	endpointRaws, err := h.fleetList(proof, "managed-endpoints")
-	if err != nil {
-		return nil, err
-	}
-	endpoints := map[string]domain.ManagedEndpoint{}
-	for _, raw := range endpointRaws {
-		var ep domain.ManagedEndpoint
-		if json.Unmarshal(raw, &ep) == nil && ep.ID != "" {
-			endpoints[ep.ID] = ep
+		var host domain.Host
+		if err := h.fleetRead(proof, "hosts", instance.HostID, &host, true); err != nil {
+			return nil, err
 		}
-	}
+		res.Host = host
 
-	hostRaws, err := h.fleetList(proof, "hosts")
-	if err != nil {
-		return nil, err
-	}
-	hosts := map[string]domain.Host{}
-	for _, raw := range hostRaws {
-		var ho domain.Host
-		if json.Unmarshal(raw, &ho) == nil && ho.ID != "" {
-			hosts[ho.ID] = ho
+		// Load full inventory snapshots needed for cross-hop dial resolution & fencing.
+		instanceRaws, err := h.fleetList(proof, "core-instances")
+		if err != nil {
+			return nil, err
 		}
-	}
-	nodeRaws, err := h.fleetList(proof, "nodes")
-	if err != nil {
-		return nil, err
-	}
-	nodes := map[string]domain.Node{}
-	for _, raw := range nodeRaws {
-		var n domain.Node
-		if json.Unmarshal(raw, &n) == nil && n.ID != "" {
-			nodes[n.ID] = n
+		instances = map[string]domain.CoreInstance{}
+		for _, raw := range instanceRaws {
+			var ci domain.CoreInstance
+			if err := json.Unmarshal(raw, &ci); err != nil {
+				return nil, err
+			}
+			if ci.ID != "" {
+				instances[ci.ID] = ci
+			}
 		}
+
+		endpointRaws, err := h.fleetList(proof, "managed-endpoints")
+		if err != nil {
+			return nil, err
+		}
+		endpoints = map[string]domain.ManagedEndpoint{}
+		for _, raw := range endpointRaws {
+			var ep domain.ManagedEndpoint
+			if err := json.Unmarshal(raw, &ep); err != nil {
+				return nil, err
+			}
+			if ep.ID != "" {
+				endpoints[ep.ID] = ep
+			}
+		}
+
+		hostRaws, err := h.fleetList(proof, "hosts")
+		if err != nil {
+			return nil, err
+		}
+		hosts = map[string]domain.Host{}
+		for _, raw := range hostRaws {
+			var ho domain.Host
+			if err := json.Unmarshal(raw, &ho); err != nil {
+				return nil, err
+			}
+			if ho.ID != "" {
+				hosts[ho.ID] = ho
+			}
+		}
+		nodeRaws, err := h.fleetList(proof, "nodes")
+		if err != nil {
+			return nil, err
+		}
+		nodes = map[string]domain.Node{}
+		for _, raw := range nodeRaws {
+			var n domain.Node
+			if err := json.Unmarshal(raw, &n); err != nil {
+				return nil, err
+			}
+			if n.ID != "" {
+				nodes[n.ID] = n
+			}
+		}
+
+		pathRaws, err := h.fleetList(proof, "forwarding-paths")
+		if err != nil {
+			return nil, err
+		}
+		allPaths = make([]domain.ForwardingPath, 0, len(pathRaws))
+		for _, raw := range pathRaws {
+			var fp domain.ForwardingPath
+			if err := json.Unmarshal(raw, &fp); err != nil {
+				res.Diagnostics = append(res.Diagnostics, fmt.Sprintf("invalid forwarding path record: %v", err))
+				continue
+			}
+			allPaths = append(allPaths, fp)
+		}
+		sort.Slice(allPaths, func(i, j int) bool { return allPaths[i].ID < allPaths[j].ID })
 	}
 	res.Nodes = nodes
 	res.Endpoints = endpoints
 	res.Hosts = hosts
-
-
-	pathRaws, err := h.fleetList(proof, "forwarding-paths")
-	if err != nil {
-		return nil, err
-	}
-	allPaths := make([]domain.ForwardingPath, 0, len(pathRaws))
-	for _, raw := range pathRaws {
-		var fp domain.ForwardingPath
-		if err := json.Unmarshal(raw, &fp); err != nil {
-			res.Diagnostics = append(res.Diagnostics, fmt.Sprintf("invalid forwarding path record: %v", err))
-			continue
+	for _, fp := range allPaths {
+		if fp.ID != "" {
+			res.PathSnapshots[fp.ID] = fp
 		}
-		allPaths = append(allPaths, fp)
 	}
-	sort.Slice(allPaths, func(i, j int) bool { return allPaths[i].ID < allPaths[j].ID })
 
 	// Read enrollment, desired, and observation state.
 	var enrollment Enrollment
@@ -724,6 +866,8 @@ func (h *server) compileInstanceDeployment(instanceID string) (*compiledInstance
 		if desired.RevisionID != "" {
 			if err := h.s.Get("published-manifests", desired.RevisionID, &dm); err == nil {
 				res.DesiredManifest = &dm
+			} else if !errors.Is(err, store.ErrNotFound) {
+				return nil, err
 			}
 		}
 	}
@@ -739,6 +883,8 @@ func (h *server) compileInstanceDeployment(instanceID string) (*compiledInstance
 			var om domain.PublishedManifest
 			if err := h.s.Get("published-manifests", obs.Observed.RevisionID, &om); err == nil {
 				res.ObservedManifest = &om
+			} else if !errors.Is(err, store.ErrNotFound) {
+				return nil, err
 			}
 		}
 	}
@@ -987,7 +1133,10 @@ func (h *server) compileInstanceDeployment(instanceID string) (*compiledInstance
 	res.Diff = fleetConfigDiff(baselineArtifacts, parts)
 
 	// Determine status: up-to-date vs queued vs pending.
-	nextDigest, _ := controlprotocol.ArtifactDigest(parts)
+	nextDigest, err := controlprotocol.ArtifactDigest(parts)
+	if err != nil {
+		return nil, err
+	}
 	observedMatches := res.Observation != nil &&
 		res.Observation.Phase == controlprotocol.ObservedConformant &&
 		res.Observation.NativeChecked &&

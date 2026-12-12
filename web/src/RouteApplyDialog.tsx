@@ -12,7 +12,7 @@ import { Notice } from "@/ui-patterns/notice";
 import { TaskDialog } from "@/ui-patterns/task-overlays";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Code2, Rocket } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { post, request } from "./api";
 import { CodePreview, ErrorNotice, QueryState, StatusBadge } from "./components";
@@ -88,12 +88,38 @@ export function RouteApplyDialog({
   const hasErrors = actionablePreviews.some(
     (p) => p.status === "error" || !p.fingerprint || !p.enrolled,
   );
+  const fingerprintKey = actionablePreviews
+    .map((p) => `${p.instanceId}:${p.fingerprint || ""}`)
+    .sort()
+    .join("|");
+  const operationIdRef = useRef<{ key: string; id: string } | null>(null);
+
+  useEffect(() => {
+    if (!open) {
+      setDeployError(null);
+      setDeployResult(null);
+      operationIdRef.current = null;
+    }
+  }, [open]);
+
+  useEffect(() => {
+    if (operationIdRef.current && operationIdRef.current.key !== fingerprintKey) {
+      operationIdRef.current = null;
+    }
+  }, [fingerprintKey]);
+
+  const handleClose = () => {
+    setDeployError(null);
+    setDeployResult(null);
+    operationIdRef.current = null;
+    onClose();
+  };
 
   const deployMutation = useMutation({
     mutationFn: async () => {
       const lease = Number.parseInt(leaseSeconds.trim(), 10);
-      if (!Number.isInteger(lease) || lease < 30 || lease > 900) {
-        throw new Error("策略租约时长需在 30 到 900 秒之间。");
+      if (!Number.isInteger(lease) || lease < 30 || lease > 3600) {
+        throw new Error("策略租约时长需在 30 到 3600 秒之间。");
       }
       const expectedFingerprints: Record<string, string> = {};
       for (const p of actionablePreviews) {
@@ -105,6 +131,9 @@ export function RouteApplyDialog({
       if (Object.keys(expectedFingerprints).length === 0) {
         throw new Error("当前没有可应用到核心实例的启用线路。");
       }
+      if (!operationIdRef.current || operationIdRef.current.key !== fingerprintKey) {
+        operationIdRef.current = { key: fingerprintKey, id: newID("deploy") };
+      }
       return post<{
         operationId: string;
         status: string;
@@ -112,7 +141,7 @@ export function RouteApplyDialog({
         detail?: string;
         instances: { instanceId: string; generation: string; revisionId: string }[];
       }>("/instance-deployments/deploy", {
-        operationId: newID("deploy"),
+        operationId: operationIdRef.current.id,
         leaseSeconds: lease,
         accessAllowed: true,
         quotaCertain: true,
@@ -140,11 +169,7 @@ export function RouteApplyDialog({
     <TaskDialog
       open={open}
       onOpenChange={(next) => {
-        if (!next) {
-          setDeployError(null);
-          setDeployResult(null);
-          onClose();
-        }
+        if (!next) handleClose();
       }}
       title={`确认应用配置（${instanceIds.length} 个核心实例）`}
       description="系统会自动汇总受影响核心实例上的所有启用线路并整体渲染为单份配置。确认后立即下发至节点，等待 Agent 上报确认生效。"
@@ -152,7 +177,7 @@ export function RouteApplyDialog({
         <>
           <ActionButton
             variant="outline"
-            onClick={onClose}
+            onClick={handleClose}
             disabled={deployMutation.isPending}
           >
             关闭
@@ -333,13 +358,19 @@ export function RouteApplyDialog({
               </div>
             ))}
 
+            {previews.length > 0 && actionablePreviews.length === 0 && (
+              <Notice tone="info" title="当前核心实例没有可应用的启用线路">
+                所有关联线路均已停用或移除（监听数为 0），无需下发新配置。如需停止核心进程，请前往「执行任务」执行停止操作。
+              </Notice>
+            )}
+
             {actionablePreviews.length > 0 &&
               deployResult?.status !== "publication-accepted" && (
                 <div className="space-y-3 rounded-lg border bg-muted/30 p-4">
                   <div className="grid gap-3 sm:grid-cols-2">
                     <div className="space-y-1.5">
                       <label className="text-sm font-medium" htmlFor="deploy-lease">
-                        策略租约时长（秒，30–900）
+                        策略租约时长（秒，30–3600）
                       </label>
                       <Input
                         id="deploy-lease"

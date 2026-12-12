@@ -234,6 +234,10 @@ func validateManagedSingBoxRuleSafety(rule any, path string) error {
 }
 
 func walkSingBoxSafetyTree(tree any, path string, forbidMPTCP bool, errFn func(code, path, msg string) error) error {
+	return walkSingBoxSafetyNode(tree, path, forbidMPTCP, false, errFn)
+}
+
+func walkSingBoxSafetyNode(tree any, path string, forbidMPTCP, inTLS bool, errFn func(code, path, msg string) error) error {
 	switch v := tree.(type) {
 	case nil:
 		return errFn("DELETE_CONFLICT", path, "null deletion is not supported; omit the field instead")
@@ -245,13 +249,18 @@ func walkSingBoxSafetyTree(tree any, path string, forbidMPTCP bool, errFn func(c
 					return errFn("PROTECTED_FIELD", next, "tcp_multi_path is unsupported")
 				}
 			}
-			if err := walkSingBoxSafetyTree(value, next, forbidMPTCP, errFn); err != nil {
+			if inTLS && key == "insecure" {
+				if enabled, ok := value.(bool); ok && enabled {
+					return errFn("PROTECTED_FIELD", next, "insecure TLS is unsupported")
+				}
+			}
+			if err := walkSingBoxSafetyNode(value, next, forbidMPTCP, key == "tls", errFn); err != nil {
 				return err
 			}
 		}
 	case []any:
 		for i, item := range v {
-			if err := walkSingBoxSafetyTree(item, path+"/"+strconv.Itoa(i), forbidMPTCP, errFn); err != nil {
+			if err := walkSingBoxSafetyNode(item, path+"/"+strconv.Itoa(i), forbidMPTCP, false, errFn); err != nil {
 				return err
 			}
 		}
@@ -437,12 +446,14 @@ func combineServerSingBoxRules(generated, userRules []any, ruleMode string) []an
 		}
 	}
 	for _, item := range work {
-		body = append(body, item)
 		if m, ok := item.(map[string]any); ok && m["auth_user"] != nil {
 			mandatory = append(mandatory, item)
+			continue
 		}
+		body = append(body, item)
 	}
 	out := append([]any{}, head...)
+	out = append(out, mandatory...)
 	switch ruleMode {
 	case "prepend":
 		out = append(out, userRules...)
@@ -452,7 +463,6 @@ func combineServerSingBoxRules(generated, userRules []any, ruleMode string) []an
 		out = append(out, userRules...)
 	case "replace":
 		out = append(out, userRules...)
-		out = append(out, mandatory...)
 	}
 	return append(out, tail...)
 }

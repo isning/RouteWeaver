@@ -57,28 +57,22 @@ func runBackupUpload(ctx context.Context, args []string, stdin io.Reader, getenv
 	}
 	ctx, cancel := context.WithTimeout(ctx, *timeout)
 	defer cancel()
-	spool, err := os.CreateTemp("", "routeweaver-upload-*.age")
-	if err != nil {
-		return errors.New("cannot prepare private upload snapshot")
-	}
-	defer os.Remove(spool.Name())
-	defer spool.Close()
 	digest := sha256.New()
-	n, err := io.Copy(io.MultiWriter(spool, digest), io.LimitReader(file, limits.ArchiveBytes+1))
+	n, err := io.Copy(digest, io.LimitReader(file, limits.ArchiveBytes+1))
 	if err != nil || n > limits.ArchiveBytes {
 		return errors.New("backup archive exceeds the upload limit or could not be read")
 	}
-	if _, err := spool.Seek(0, io.SeekStart); err != nil {
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
-	prepared, err := backup.PreviewStream(ctx, spool, password, limits)
+	prepared, err := backup.PreviewStream(ctx, io.LimitReader(file, n), password, limits)
 	if err != nil {
 		return fmt.Errorf("backup verification failed: %w", err)
 	}
 	if err := prepared.Close(); err != nil {
 		return err
 	}
-	if _, err := spool.Seek(0, io.SeekStart); err != nil {
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -95,7 +89,7 @@ func runBackupUpload(ctx context.Context, args []string, stdin io.Reader, getenv
 		}
 		return req, nil
 	}
-	req, err := makeRequest(http.MethodPut, io.LimitReader(spool, n))
+	req, err := makeRequest(http.MethodPut, io.LimitReader(file, n))
 	if err != nil {
 		return err
 	}

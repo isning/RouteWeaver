@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"reflect"
 	"routeweaver/internal/domain"
 	"routeweaver/internal/service"
 	"time"
@@ -249,7 +248,7 @@ func (s *Store) guardBudgetPolicyUpdateAt(tx *sql.Tx, kind, id string, value any
 		}
 		var current service.Entitlement
 		err := s.getTx(tx, "entitlements", id, &current)
-		if err == nil && !reflect.DeepEqual(current.Cycle, candidate.Cycle) {
+		if err == nil && !cyclePolicyEqual(current.Cycle, candidate.Cycle) {
 			hasHistory, err := s.hasAccountPolicyHistoryTx(tx, id)
 			if err != nil {
 				return err
@@ -319,7 +318,7 @@ func (s *Store) guardBudgetPolicyUpdateAt(tx *sql.Tx, kind, id string, value any
 		if e != nil {
 			return e
 		}
-		if !reflect.DeepEqual(before.cycle, effective.Entitlement.Cycle) || !before.policy.CycleStart.Equal(after.CycleStart) {
+		if !cyclePolicyEqual(before.cycle, effective.Entitlement.Cycle) || !before.policy.CycleStart.Equal(after.CycleStart) {
 			return fmt.Errorf("cycle change overlaps issued byte budgets; stop and settle active presences first")
 		}
 		if effective.EntryRateBPS > 0 && (before.rateBPS == 0 || effective.EntryRateBPS < before.rateBPS) {
@@ -330,4 +329,12 @@ func (s *Store) guardBudgetPolicyUpdateAt(tx *sql.Tx, kind, id string, value any
 		}
 	}
 	return nil
+}
+
+func cyclePolicyEqual(a, b service.CyclePolicy) bool {
+	return a.Mode == b.Mode &&
+		a.Day == b.Day &&
+		a.Days == b.Days &&
+		a.Timezone == b.Timezone &&
+		a.Anchor.Equal(b.Anchor)
 }

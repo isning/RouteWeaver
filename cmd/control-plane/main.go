@@ -321,7 +321,9 @@ func run() error {
 			log.Printf("IP database cache unavailable; IP metadata disabled: %v", err)
 		}
 	}
-	geoData, err := loadXrayGeoData(context.Background(), resources.New(resources.Options{
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	geoData, err := loadXrayGeoData(ctx, resources.New(resources.Options{
 		MaxBytes: controlprotocol.MaxGeoDataFileBytes,
 	}).Fetch, []xrayGeoDataSource{
 		{name: "geoip.dat", path: *xrayGeoIP, url: *xrayGeoIPURL, sha256: *xrayGeoIPDigest},
@@ -397,10 +399,14 @@ func run() error {
 	if *demo {
 		log.Print("Ephemeral local demo: username routeweaver; password local-demo-password. State is removed on exit.")
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	if ipUpdater != nil {
-		go ipUpdater.Run(ctx, func(err error) { log.Printf("IP database update warning: %v", err) })
+		ipUpdaterCtx, cancelIPUpdater := context.WithCancel(ctx)
+		ipUpdaterDone := make(chan struct{})
+		go func() {
+			defer close(ipUpdaterDone)
+			ipUpdater.Run(ipUpdaterCtx, func(err error) { log.Printf("IP database update warning: %v", err) })
+		}()
+		defer func() { cancelIPUpdater(); <-ipUpdaterDone }()
 	}
 	independentCtx, cancelIndependent := context.WithCancel(ctx)
 	independentDone := make(chan struct{})
@@ -486,17 +492,18 @@ func run() error {
 		case <-ctx.Done():
 			shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
+			var shutdownErrs []error
 			for _, endpoint := range bindings {
 				if err := endpoint.server.Shutdown(shutdown); err != nil {
-					return err
+					shutdownErrs = append(shutdownErrs, err)
 				}
 			}
 			for range bindings {
-				if err := <-done; !errors.Is(err, http.ErrServerClosed) {
-					return err
+				if err := <-done; err != nil && !errors.Is(err, http.ErrServerClosed) {
+					shutdownErrs = append(shutdownErrs, err)
 				}
 			}
-			return nil
+			return errors.Join(shutdownErrs...)
 		}
 	}
 }

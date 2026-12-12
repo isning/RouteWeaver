@@ -136,9 +136,6 @@ type subscriptionDeviceView struct {
 }
 
 func subscriptionDeviceViews(records []subscriptionDeviceRecord) []subscriptionDeviceView {
-	if len(records) == 0 {
-		return nil
-	}
 	views := make([]subscriptionDeviceView, 0, len(records))
 	for _, record := range records {
 		views = append(views, subscriptionDeviceView{

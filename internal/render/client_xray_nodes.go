@@ -96,14 +96,14 @@ func XrayNodeConfigs(profile domain.ClientProfileIR, names map[string]string) st
 			"inbounds":  []any{inbound},
 			"outbounds": []any{xrayConnection(connection, "proxy")},
 		}
-		encoded, err := json.Marshal(doc)
+		encoded, err := marshalCompactJSONNoHTMLEscape(doc)
 		if err != nil || size+len(encoded)+1 > maxXrayNodesBytes {
 			return ""
 		}
 		configs = append(configs, encoded)
 		size += len(encoded) + 1
 	}
-	body, err := json.Marshal(configs)
+	body, err := marshalCompactJSONNoHTMLEscape(configs)
 	if err != nil {
 		return ""
 	}

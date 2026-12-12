@@ -141,3 +141,75 @@ func TestBackupScheduleReadsPauseAndIntervalBeforeEachCycle(t *testing.T) {
 		t.Fatalf("scheduler ran %d times: %v", runs, err)
 	}
 }
+
+func TestBackupSchedulePrunesOldLocalArchives(t *testing.T) {
+	dir := t.TempDir()
+	base := time.Date(2026, 11, 19, 1, 0, 0, 0, time.UTC)
+	for i := 0; i < 7; i++ {
+		name := "routeweaver-" + base.Add(time.Duration(i)*time.Hour).Format("20060102T150405Z") + ".age"
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("archive"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	keepOther := filepath.Join(dir, "notes.txt")
+	if err := os.WriteFile(keepOther, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := pruneLocalBackupArchives(dir, 5); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var remaining []string
+	for _, e := range entries {
+		remaining = append(remaining, e.Name())
+	}
+	want := []string{
+		"notes.txt",
+		"routeweaver-20261119T030000Z.age",
+		"routeweaver-20261119T040000Z.age",
+		"routeweaver-20261119T050000Z.age",
+		"routeweaver-20261119T060000Z.age",
+		"routeweaver-20261119T070000Z.age",
+	}
+	if !reflect.DeepEqual(remaining, want) {
+		t.Fatalf("remaining files %v, want %v", remaining, want)
+	}
+}
+
+func TestBackupScheduleExponentialBackoffOnFailure(t *testing.T) {
+	ctx, cancel2 := context.WithCancel(context.Background())
+	defer cancel2()
+	clock := time.Date(2026, 11, 19, 8, 0, 0, 0, time.UTC)
+	var attemptTimes []time.Time
+	ticks := make(chan time.Time, 10)
+	for i := 0; i < 7; i++ {
+		ticks <- clock.Add(time.Duration(i+1) * time.Minute)
+	}
+	step := 0
+	err := runBackupScheduleLoop(ctx, time.Hour, func() time.Time { return clock }, ticks, io.Discard,
+		backupScheduleState{}, func(backupScheduleState) error { return nil }, func() (backup.ScheduleSettings, error) {
+			if step > 0 {
+				clock = clock.Add(time.Minute)
+			}
+			step++
+			if step > 7 {
+				cancel2()
+			}
+			return backup.ScheduleSettings{}, nil
+		}, func(slot time.Time) error {
+			attemptTimes = append(attemptTimes, clock)
+			return errors.New("temporary remote failure")
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Attempts at T+0m (fail #1 -> backoff 2m), T+2m (fail #2 -> backoff 4m), T+6m (fail #3 -> backoff 8m).
+	base := time.Date(2026, 11, 19, 8, 0, 0, 0, time.UTC)
+	want := []time.Time{base, base.Add(2 * time.Minute), base.Add(6 * time.Minute)}
+	if !reflect.DeepEqual(attemptTimes, want) {
+		t.Fatalf("retry attempt times %v, want %v", attemptTimes, want)
+	}
+}

@@ -200,7 +200,12 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 		proxies = append(proxies, proxy)
 	}
 	if mode == NodesOnly {
-		return clientResult("mihomo-nodes.json", map[string]any{"proxies": proxies}, p, names, budget)
+		result, err := clientResult("mihomo-nodes.json", map[string]any{"proxies": proxies}, p, names, budget)
+		if err != nil {
+			return ClientResult{}, err
+		}
+		result.Semantics = semantics.snapshot()
+		return result, nil
 	}
 	groups := []any{}
 	for _, g := range p.Groups {

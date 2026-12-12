@@ -181,3 +181,49 @@ func TestDeploymentChecksRejectCertificateOutsideValidityWindow(t *testing.T) {
 	}
 	assertPublicationTLSRefusalDidNotQueue(t, f, raw)
 }
+
+func TestServerCertificatesAuditUploadAndPreserveCallerIDsMap(t *testing.T) {
+	s, srv := makeServer(t)
+	admin := operatorClient()
+	material, _ := publishedSyntheticTLS(t)
+	code, uploaded, raw := req(t, admin, "POST", srv.URL+"/api/server-tls-certificates", "", map[string]string{
+		"certificatePem": material.CertificatePEM, "privateKeyPem": material.PrivateKeyPEM,
+	})
+	if code != 201 {
+		t.Fatalf("upload certificate: %d %s", code, raw)
+	}
+	certID := uploaded["id"].(string)
+	logs, err := s.List("audit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	audited := false
+	for _, entry := range logs {
+		if strings.Contains(string(entry), `"action":"server-tls-certificate.uploaded"`) && strings.Contains(string(entry), certID) {
+			audited = true
+			break
+		}
+	}
+	if !audited {
+		t.Fatal("POST /server-tls-certificates did not write an audit record")
+	}
+	ir := domain.ServerDeploymentIR{
+		Programs: []domain.ServerProgram{{
+			Listener: domain.ManagedEndpoint{
+				ID: "entry-1",
+				Connection: domain.Connection{
+					Protocol: "trojan", Host: "127.0.0.1", Port: 443,
+					TLS: &domain.TLSOptions{Enabled: true, ServerName: "tls-entry.example"},
+				},
+			},
+		}},
+	}
+	callerIDs := map[string]string{"entry-1": certID}
+	ok, err := httpapi.ResolveServerCertificates(s, &ir, callerIDs)
+	if err != nil || !ok {
+		t.Fatalf("ResolveServerCertificates failed: ok=%v err=%v", ok, err)
+	}
+	if callerIDs["entry-1"] != certID || len(callerIDs) != 1 {
+		t.Fatalf("ResolveServerCertificates mutated caller ids map: %+v", callerIDs)
+	}
+}

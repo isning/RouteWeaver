@@ -124,7 +124,12 @@ func (h *server) registerTenant(r chi.Router) {
 				} else {
 					var published domain.PublishedRoute
 					if err := h.s.Get("published-routes", v.RouteID, &published); err == nil {
-						status = "pending-deployment"
+						// Unmanaged/legacy entry conflicts with a managed published route;
+						// skip rather than disguising it as pending-deployment.
+						continue
+					} else if !errors.Is(err, store.ErrNotFound) {
+						storeError(w, err)
+						return
 					}
 				}
 				out = append(out, map[string]any{
