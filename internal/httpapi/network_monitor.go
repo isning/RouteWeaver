@@ -164,16 +164,25 @@ func networkView(m networkMonitor, host domain.Host) networkMonitorView {
 	m.ProbePins = nil
 	return networkMonitorView{networkMonitor: m, CurrentTarget: monitorTarget(host, m.MonitorIP), RequiresReview: m.Revision > 0 && m.Target != monitorTarget(host, m.MonitorIP), ManualCheckRetryAfterSeconds: manualCheckRetryAfter(m, time.Now().UTC())}
 }
+
+var cgnatPrefix = netip.MustParsePrefix("100.64.0.0/10")
+
+func validPublicMonitorIP(ip netip.Addr) bool {
+	if ip.Zone() != "" {
+		return false
+	}
+	ip = ip.Unmap()
+	return ip.IsGlobalUnicast() && !ip.IsPrivate() && !ip.IsLoopback() && !ip.IsLinkLocalUnicast() && !cgnatPrefix.Contains(ip)
+}
+
 func validNetworkTarget(target string) bool {
 	if target == "" || len(target) > 253 || strings.ContainsAny(target, "/@?#%\\: \t\r\n") {
 		// A bare IPv6 address is also valid; URL and host:port input are not.
 		ip, err := netip.ParseAddr(target)
-		ip = ip.Unmap()
-		return err == nil && ip.IsGlobalUnicast() && !ip.IsPrivate() && !ip.IsLoopback() && !ip.IsLinkLocalUnicast()
+		return err == nil && validPublicMonitorIP(ip)
 	}
 	if ip, err := netip.ParseAddr(target); err == nil {
-		ip = ip.Unmap()
-		return ip.IsGlobalUnicast() && !ip.IsPrivate() && !ip.IsLoopback() && !ip.IsLinkLocalUnicast()
+		return validPublicMonitorIP(ip)
 	}
 	if !strings.Contains(target, ".") || strings.HasSuffix(strings.ToLower(target), ".local") || strings.HasSuffix(strings.ToLower(target), ".localhost") {
 		return false
@@ -230,7 +239,7 @@ func (h *server) registerNetworkMonitors(r chi.Router) {
 		ip := strings.TrimSpace(in.MonitorIP)
 		if ip != "" {
 			addr, err := netip.ParseAddr(ip)
-			if err != nil || addr.Zone() != "" || !validNetworkTarget(ip) || netip.MustParsePrefix("100.64.0.0/10").Contains(addr.Unmap()) {
+			if err != nil || !validPublicMonitorIP(addr) {
 				fail(w, 400, "请输入可由公网探针访问的 IPv4 或 IPv6 地址")
 				return
 			}
@@ -334,7 +343,10 @@ func (h *server) registerNetworkMonitors(r chi.Router) {
 			storeError(w, err)
 			return
 		}
-		h.s.Audit(current(r).Account.ID, "network-monitor.updated", host.ID)
+		if err = h.s.Audit(current(r).Account.ID, "network-monitor.updated", host.ID); err != nil {
+			fail(w, http.StatusServiceUnavailable, "required audit unavailable")
+			return
+		}
 		writeJSON(w, 200, networkView(m, host))
 	})
 	r.Post(path+"/check", func(w http.ResponseWriter, r *http.Request) {
@@ -368,7 +380,10 @@ func (h *server) registerNetworkMonitors(r chi.Router) {
 			storeError(w, err)
 			return
 		}
-		h.s.Audit(current(r).Account.ID, "network-monitor.check-requested", host.ID)
+		if err = h.s.Audit(current(r).Account.ID, "network-monitor.check-requested", host.ID); err != nil {
+			fail(w, http.StatusServiceUnavailable, "required audit unavailable")
+			return
+		}
 		writeJSON(w, 202, networkView(m, host))
 	})
 }

@@ -10,7 +10,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = ["cmd/tool/main.go", "internal/bad name.go", "runtimes/example/runtime.go",
-         "scripts/check-architecture/main.go"]
+         "scripts/check-architecture/main.go", "scripts/other-tool/helper.go"]
 REPAIR = "diff internal/bad name.go.orig internal/bad name.go\n--- before\n+++ after\n@@ -1 +1 @@\n-before\n+after\n"
 
 

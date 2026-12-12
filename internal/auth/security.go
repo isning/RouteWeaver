@@ -54,10 +54,6 @@ func CheckPassword(hash []byte, password string) bool {
 	}
 	return valid && comparisonErr == nil
 }
-func ValidateTOTP(secret, code string, now time.Time) bool {
-	ok, err := totp.ValidateCustom(code, secret, now, totp.ValidateOpts{Period: 30, Skew: 1, Digits: otp.DigitsSix, Algorithm: otp.AlgorithmSHA1})
-	return err == nil && ok
-}
 func GenerateTOTP(account string) (string, string, error) {
 	key, e := totp.Generate(totp.GenerateOpts{Issuer: "RouteWeaver", AccountName: account})
 	if e != nil {

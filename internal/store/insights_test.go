@@ -185,14 +185,8 @@ func TestInsightsOlderHistorySchemaRebuild(t *testing.T) {
 	if e := s.Close(); e != nil {
 		t.Fatal(e)
 	}
-	reopened, e := Open(path, bytes.Repeat([]byte{17}, 32))
-	if e != nil {
-		t.Fatal(e)
-	}
-	defer reopened.Close()
-	v, e := reopened.UsageInsightsContext(context.Background(), "u", now.Add(-time.Hour), now)
-	if e != nil || v.Daily[13].RawBytes != 5 {
-		t.Fatalf("old schema recovery %+v %v", v, e)
+	if _, e := Open(path, bytes.Repeat([]byte{17}, 32)); !errors.Is(e, ErrUnsupportedSchema) {
+		t.Fatalf("expected ErrUnsupportedSchema for two-column usage_history, got %v", e)
 	}
 }
 

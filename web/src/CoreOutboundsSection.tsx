@@ -233,7 +233,7 @@ export function CoreMaterializedOutboundsSection({
   // so viewing a core instance never triggers extra unapproved HTTP requests.
   const stateQuery = useQuery({
     queryKey: ["instance-state", instance.id],
-    queryFn: () => request<AgentState>(`/agent/instances/${instance.id}/state`),
+    queryFn: () => request<AgentState>(`/agent/instances/${encodeURIComponent(instance.id)}/state`),
   });
 
   const [policyDirty, setPolicyDirty] = useState(false);
@@ -313,25 +313,29 @@ export function CoreMaterializedOutboundsSection({
     const cleanStrategy = freedomDomainStrategy.trim();
     const hasFreedom = isXray && (cleanStrategy !== "" || (ppNum >= 1 && ppNum <= 2));
 
-    await saveCoreMutation.mutateAsync({
-      ...instance,
-      destinationPolicy: cidrs.length > 0 ? { allowCidrs: cidrs } : undefined,
-      directOutbound: hasDirectOutbound
-        ? {
-            ...(cleanIface ? { bindInterface: cleanIface } : {}),
-            ...(parsedMark > 0 ? { routingMark: parsedMark } : {}),
-            ...(cleanSource ? { sourceAddress: cleanSource } : {}),
-          }
-        : undefined,
-      xrayFreedom: hasFreedom
-        ? {
-            ...(cleanStrategy ? { domainStrategy: cleanStrategy } : {}),
-            ...(ppNum >= 1 && ppNum <= 2 ? { proxyProtocol: ppNum } : {}),
-          }
-        : undefined,
-    });
-    setPolicyDirty(false);
-    toast.success("本机直连出站策略已保存；在「线路」中确认应用后生效。");
+    try {
+      await saveCoreMutation.mutateAsync({
+        ...instance,
+        destinationPolicy: cidrs.length > 0 ? { allowCidrs: cidrs } : undefined,
+        directOutbound: hasDirectOutbound
+          ? {
+              ...(cleanIface ? { bindInterface: cleanIface } : {}),
+              ...(parsedMark > 0 ? { routingMark: parsedMark } : {}),
+              ...(cleanSource ? { sourceAddress: cleanSource } : {}),
+            }
+          : undefined,
+        xrayFreedom: hasFreedom
+          ? {
+              ...(cleanStrategy ? { domainStrategy: cleanStrategy } : {}),
+              ...(ppNum >= 1 && ppNum <= 2 ? { proxyProtocol: ppNum } : {}),
+            }
+          : undefined,
+      });
+      setPolicyDirty(false);
+      toast.success("本机直连出站策略已保存；在「线路」中确认应用后生效。");
+    } catch {
+      // Handled by saveCoreMutation.onError
+    }
   };
 
   const listeners = stateQuery.data?.materializedListeners || [];

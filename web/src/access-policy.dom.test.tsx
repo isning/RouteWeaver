@@ -1274,7 +1274,7 @@ it("focuses authorization review on changed values while keeping full policy ava
   );
   function Review() {
     const change = usePolicyChange({
-      mode: "legacy-replacement",
+      mode: "guarded-entitlement",
       users: [{ id: "u1", name: "Alice" }],
       services: [],
       routes: [],
@@ -1283,7 +1283,7 @@ it("focuses authorization review on changed values while keeping full policy ava
     return (
       <>
         <button
-          onClick={() => change.propose({ entitlement: before.entitlement })}
+          onClick={() => change.propose({ entitlement: before.entitlement }, { exists: true, revision: "opened-test" })}
         >
           Review change
         </button>
@@ -1487,11 +1487,11 @@ it.each([false, true])("distinguishes colliding affected account labels across i
     })) });
   }));
   function Review() {
-    const change = usePolicyChange({ mode: "legacy-replacement",
+    const change = usePolicyChange({ mode: "guarded-entitlement",
       users: ids.filter(id => !missing || id !== "account-f").map((id, index) => ({ id, name: index === 0 || index === 5 ? (missing ? "account-f" : "同名账号") : index === 1 ? "同名账号（ID：account-a）" : `账号 ${index}` })),
       services: [], routes: [], onApplied: () => {},
     });
-    return <><button onClick={() => change.propose({ entitlement: before.entitlement })}>Review identities</button>{change.dialog}</>;
+    return <><button onClick={() => change.propose({ entitlement: before.entitlement }, { exists: true, revision: "opened-test" })}>Review identities</button>{change.dialog}</>;
   }
   mount(owner, <Review />);
   await owner.click(() => screen.getByRole("button", { name: "Review identities" }));

@@ -1295,6 +1295,7 @@ export function InventoryEditor({
                             variant="outline"
                             disabled={revealingNative}
                             onClick={async () => {
+                              const currentEntity = owner.current;
                               setRevealingNative(true);
                               setNativeRevealError(null);
                               try {
@@ -1305,6 +1306,7 @@ export function InventoryEditor({
                                     (displayEntity.value as CoreInstance).id,
                                   )}/reveal`,
                                 );
+                                if (owner.current !== currentEntity) return;
                                 setNativeRedacted(false);
                                 form.setFieldsValue({
                                   nativeOverrideRuleMode:
@@ -1315,11 +1317,14 @@ export function InventoryEditor({
                                     revealed.nativeOverride?.content ?? "",
                                 });
                               } catch (err) {
+                                if (owner.current !== currentEntity) return;
                                 setNativeRevealError(
                                   err instanceof Error ? err : new Error("读取原生配置失败"),
                                 );
                               } finally {
-                                setRevealingNative(false);
+                                if (owner.current === currentEntity) {
+                                  setRevealingNative(false);
+                                }
                               }
                             }}
                           >

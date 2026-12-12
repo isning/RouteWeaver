@@ -405,7 +405,7 @@ func seedLegacyCounterPending(t *testing.T, s *store.Store, batch store.CounterB
 	if err != nil {
 		t.Fatal(err)
 	}
-	pending := store.PendingCounterBatch{ReceiptID: receipt, Batch: batch, Original: raw, Reason: store.ErrPendingAttribution.Error(), CreatedAt: time.Now().UTC()}
+	pending := store.PendingCounterBatch{ReceiptID: receipt, Batch: batch, Original: raw, Reason: "legacy pending attribution", CreatedAt: time.Now().UTC()}
 	for _, kind := range []string{"meter-pending", "meter-pending-history"} {
 		if err = s.Put(kind, receipt, pending); err != nil {
 			t.Fatal(err)

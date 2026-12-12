@@ -348,10 +348,6 @@ func writeBackupExportDeadline(w http.ResponseWriter) {
 // ResponseController write deadline cannot reliably be renewed. The allowance
 // never changes the operation/upload budget and does not guarantee delivery:
 // noninterruptible work, staging cleanup or a disconnected peer can exceed it.
-func withBackupDeadlines(w http.ResponseWriter, r *http.Request, duration, responseAllowance time.Duration, fn http.HandlerFunc) {
-	withBackupDeadlinePolicy(w, r, duration, responseAllowance, false, fn)
-}
-
 func withBackupDeadlinePolicy(w http.ResponseWriter, r *http.Request, duration, responseAllowance time.Duration, strict bool, fn http.HandlerFunc) {
 	deadline := time.Now().Add(duration)
 	controller := http.NewResponseController(w)

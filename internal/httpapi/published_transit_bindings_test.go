@@ -177,7 +177,7 @@ func TestPublishedThreeHopPrincipalAPIReissuesEveryTransitCredential(t *testing.
 		t.Fatal(err)
 	}
 	cycle := service.CyclePolicy{Mode: "none", Timezone: "UTC+8"}
-	if err := storeDB.PutEntitlement(service.Entitlement{UserID: "account", StartsAt: time.Now().Add(-time.Hour), RouteIDsOverride: &[]string{"three-hop"}, Cycle: cycle}); err != nil {
+	if err := storeDB.Put("entitlements", "account", service.Entitlement{UserID: "account", StartsAt: time.Now().Add(-time.Hour), RouteIDsOverride: &[]string{"three-hop"}, Cycle: cycle}); err != nil {
 		t.Fatal(err)
 	}
 	host := domain.Host{ID: "host", Name: "Local test host", Address: "127.0.0.1"}
@@ -458,7 +458,7 @@ func TestPublishedManagedTransitPrincipalEmitsTransitRelayAdmissionWithoutMeterB
 		t.Fatal(err)
 	}
 	cycle := service.CyclePolicy{Mode: "none", Timezone: "UTC+8"}
-	if err := storeDB.PutEntitlement(service.Entitlement{UserID: "account", StartsAt: time.Now().Add(-time.Hour), RouteIDsOverride: &[]string{"two-hop-mx"}, Cycle: cycle}); err != nil {
+	if err := storeDB.Put("entitlements", "account", service.Entitlement{UserID: "account", StartsAt: time.Now().Add(-time.Hour), RouteIDsOverride: &[]string{"two-hop-mx"}, Cycle: cycle}); err != nil {
 		t.Fatal(err)
 	}
 	host := domain.Host{ID: "host", Name: "Local test host", Address: "127.0.0.1"}

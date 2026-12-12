@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/netip"
 	"routeweaver/internal/domain"
@@ -66,19 +67,26 @@ func (s *Store) SetEntryAdmissionBinding(v EntryAdmissionBinding) error {
 	if e != nil {
 		return e
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, e := s.beginWriteTx()
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
 	var endpoint domain.ManagedEndpoint
-	if e := s.Get("managed-endpoints", v.EntryID, &endpoint); e != nil {
+	if e := s.getTx(tx, "managed-endpoints", v.EntryID, &endpoint); e != nil {
 		return e
 	}
 	if endpoint.InstanceID != v.InstanceID {
 		return fmt.Errorf("entry belongs to another instance")
 	}
 	var instance domain.CoreInstance
-	if e := s.Get("core-instances", v.InstanceID, &instance); e != nil {
+	if e := s.getTx(tx, "core-instances", v.InstanceID, &instance); e != nil {
 		return e
 	}
 	var grant admissionGrant
-	if e := s.TenantGet(v.UserID, "platform-entries", v.GrantID, &grant); e != nil {
+	if e := s.getTx(tx, TenantKind(v.UserID, "platform-entries"), v.GrantID, &grant); e != nil {
 		return e
 	}
 	if grant.Revoked || grant.UserID != v.UserID || grant.RouteID != v.RouteID || grant.CredentialVersion != v.CredentialVersion {
@@ -87,7 +95,10 @@ func (s *Store) SetEntryAdmissionBinding(v EntryAdmissionBinding) error {
 	if domain.IsManagedServerAdapter(instance.AdapterID) && (grant.PublishedRouteID != v.RouteID || grant.SubjectID != v.SubjectID || grant.DeploymentID == "") {
 		return fmt.Errorf("managed entry requires its published principal grant; legacy grants cannot activate it")
 	}
-	return s.PutImmutable(record.Kind, record.ID, record.Value)
+	if e := s.putImmutableTx(tx, record.Kind, record.ID, record.Value); e != nil {
+		return e
+	}
+	return tx.Commit()
 }
 func (s *Store) listTx(tx *sql.Tx, kind string) ([]json.RawMessage, error) {
 	rows, e := tx.Query(`SELECT id,data FROM records WHERE kind=? ORDER BY id`, kind)
@@ -156,8 +167,10 @@ func (s *Store) admissionEligibility(tx *sql.Tx, binding EntryAdmissionBinding, 
 		return
 	}
 	if err = s.outputAttributionEligibleTx(tx, binding, grant); err != nil {
-		reason = "output-attribution-unavailable"
-		err = nil
+		if errors.Is(err, ErrNotFound) || errors.Is(err, ErrConflict) {
+			reason = "output-attribution-unavailable"
+			err = nil
+		}
 		return
 	}
 	var instance domain.CoreInstance
@@ -359,6 +372,9 @@ func (s *Store) AcquireAdmission(scope AdmissionScope, in AdmissionRequest, now 
 		budget.DirectionsKnown = in.DirectionsKnown
 	}
 	if in.Final {
+		if previous.ID == "" {
+			previous = admissionLease{ID: leaseID, Scope: scope, Binding: binding, ClientIP: canonical, PresenceID: in.PresenceID}
+		}
 		previous.ExpiresAt = now
 		if e = s.putTx(tx, "entry-admission-leases", leaseID, previous); e != nil {
 			return decision, e

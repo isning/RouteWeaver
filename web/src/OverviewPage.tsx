@@ -15,7 +15,7 @@ import {
 import { useContext, useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, RefreshCw } from "lucide-react";
-import { APIError, request, list } from "./api";
+import { request, list } from "./api";
 import { policyStatus, policyStatusLabel } from "./access-policy-model";
 import { quotaForecastText } from "./quota-forecast";
 import type { Overview, Output, Profile } from "./types";
@@ -97,13 +97,10 @@ export function OverviewPage() {
   });
   const insights = useQuery({
     queryKey: ["personal-insights"],
-    queryFn: async () => {
-      try { return { ...await request<PersonalInsights>("/me/insights?days=30"), availableWindowDays: 30 }; }
-      catch (error) {
-        if (!(error instanceof APIError) || error.status !== 400 || error.message !== "insights does not accept query parameters") throw error;
-        return { ...await request<PersonalInsights>("/me/insights"), availableWindowDays: 14 };
-      }
-    },
+    queryFn: async () => ({
+      ...(await request<PersonalInsights>("/me/insights?days=30")),
+      availableWindowDays: 30,
+    }),
     staleTime: 30_000,
     refetchInterval: 30_000,
   });

@@ -628,7 +628,7 @@ it("distinguishes editable link configuration from published network routes in n
   expect(
     within(editor).getByRole("textbox", { name: "链路配置名称" }),
   ).toBeTruthy();
-  await userEvent.click(within(editor).getByRole("button", { name: "关闭" }));
+  await userEvent.click(within(editor).getByRole("button", { name: "返回" }));
   await waitFor(() =>
     expect(screen.queryByRole("region", { name: "新建链路配置" })).toBeNull(),
   );

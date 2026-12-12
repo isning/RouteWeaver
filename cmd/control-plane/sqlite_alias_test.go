@@ -22,7 +22,7 @@ func checkIndependentAlias(t *testing.T, aliasPath string) {
 		t.Fatal(e)
 	}
 	defer os.Chdir(old)
-	release, e := acquireProcessLock("state.db")
+	release, e := store.AcquireDatabaseProcessLock("state.db")
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -36,7 +36,7 @@ func checkIndependentAlias(t *testing.T, aliasPath string) {
 	if e = live.EnsureAdmin("synthetic-admin", "synthetic-original-password"); e != nil {
 		t.Fatal(e)
 	}
-	aliasRelease, e := acquireProcessLock(aliasPath)
+	aliasRelease, e := store.AcquireDatabaseProcessLock(aliasPath)
 	if e != nil {
 		t.Log("alias safely rejected", e)
 		return

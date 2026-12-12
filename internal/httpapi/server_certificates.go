@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -95,11 +96,25 @@ func (h *server) uploadServerCertificate(w http.ResponseWriter, r *http.Request)
 		fail(w, http.StatusUnprocessableEntity, "请上传有效且配对的证书和私钥")
 		return
 	}
-	if err := h.s.Put(serverCertificateKind, summary.ID, material); err != nil {
+	var existingRaw json.RawMessage
+	var expected any
+	if err := h.s.Get(serverCertificateKind, summary.ID, &existingRaw); err == nil {
+		expected = existingRaw
+	} else if !errors.Is(err, store.ErrNotFound) {
 		storeError(w, err)
 		return
 	}
-	h.s.Audit(current(r).Account.ID, "server-tls-certificate.uploaded", summary.ID)
+	if err := h.s.CompareAndPutRecords(
+		[]store.RecordCompare{{Kind: serverCertificateKind, ID: summary.ID, Expected: expected}},
+		[]store.RecordWrite{{Kind: serverCertificateKind, ID: summary.ID, Value: material}},
+	); err != nil {
+		storeError(w, err)
+		return
+	}
+	if err := h.s.Audit(current(r).Account.ID, "server-tls-certificate.uploaded", summary.ID); err != nil {
+		fail(w, http.StatusServiceUnavailable, "required audit unavailable")
+		return
+	}
 	writeJSON(w, http.StatusCreated, summary)
 }
 

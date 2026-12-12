@@ -35,7 +35,7 @@ func TestBatchUserServiceAssignment(t *testing.T) {
 		if err := s.PutUser(domain.User{ID: entitlement.UserID, Name: entitlement.UserID, Enabled: true}); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.PutEntitlement(entitlement); err != nil {
+		if err := putTestEntitlement(s, entitlement); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -134,7 +134,7 @@ func TestBatchUserLimitOverrides(t *testing.T) {
 			t.Fatal(err)
 		}
 		prior := 9 + i
-		if err := s.PutEntitlement(service.Entitlement{UserID: id, ServiceID: "limit-plan", StartsAt: start, Cycle: service.CyclePolicy{Mode: "none", Timezone: "UTC+8"}, OnlineIPLimitOverride: &prior}); err != nil {
+		if err := putTestEntitlement(s, service.Entitlement{UserID: id, ServiceID: "limit-plan", StartsAt: start, Cycle: service.CyclePolicy{Mode: "none", Timezone: "UTC+8"}, OnlineIPLimitOverride: &prior}); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -40,9 +40,6 @@ func (s *Store) migrate() error {
 	return e
 }
 func (s *Store) verifyEncryption() error {
-	if err := s.checkLegacyNotificationSize(s.db); err != nil {
-		return err
-	}
 	rows, e := s.db.Query(`SELECT kind,id,data FROM records`)
 	if e != nil {
 		return e
@@ -195,15 +192,7 @@ func (s *Store) Audit(actor, action, target string) error {
 	return s.Put("audit", id, AuditEvent{id, actor, action, target, now})
 }
 
-// PutImmutable accepts an identical retry but rejects reuse of a durable event ID.
-func (s *Store) PutImmutable(kind, id string, value any) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	tx, e := s.beginWriteTx()
-	if e != nil {
-		return e
-	}
-	defer tx.Rollback()
+func (s *Store) putImmutableTx(tx *sql.Tx, kind, id string, value any) error {
 	var old json.RawMessage
 	if e := s.getTx(tx, kind, id, &old); e == nil {
 		now, e := json.Marshal(value)
@@ -217,7 +206,19 @@ func (s *Store) PutImmutable(kind, id string, value any) error {
 	} else if e != ErrNotFound {
 		return e
 	}
-	if e = s.putTx(tx, kind, id, value); e != nil {
+	return s.putTx(tx, kind, id, value)
+}
+
+// PutImmutable accepts an identical retry but rejects reuse of a durable event ID.
+func (s *Store) PutImmutable(kind, id string, value any) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, e := s.beginWriteTx()
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	if e = s.putImmutableTx(tx, kind, id, value); e != nil {
 		return e
 	}
 	return tx.Commit()

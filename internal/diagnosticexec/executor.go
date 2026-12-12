@@ -42,14 +42,18 @@ func (e *Executor) Execute(parent context.Context, j diagnostics.Job) (out diagn
 	start := time.Now().UTC()
 	out = diagnostics.Result{StartedAt: start, CostKnown: true, Status: "not_run", Phase: "authorization", Code: "invalid_job", Action: "Create a new bounded diagnostic for the current enrollment."}
 	defer func() {
-		out.FinishedAt = time.Now().UTC()
-		out.DurationMS = out.FinishedAt.Sub(start).Milliseconds()
+		elapsed := time.Since(start)
+		if elapsed <= 0 {
+			elapsed = time.Nanosecond
+		}
+		out.FinishedAt = start.Add(elapsed)
+		out.DurationMS = elapsed.Milliseconds()
 		if out.Status == "succeeded" && j.Kind != "connectivity" {
 			payload := out.BytesReceived
 			if j.Kind == "upload" {
 				payload = out.BytesSent
 			}
-			rate := float64(payload) / out.FinishedAt.Sub(start).Seconds()
+			rate := float64(payload) / elapsed.Seconds()
 			out.BytesPerSecond = &rate
 		}
 	}()
@@ -160,6 +164,11 @@ func (e *Executor) Execute(parent context.Context, j diagnostics.Job) (out diagn
 		}
 		cancel()
 		_ = payload.Close()
+		p := getPhase()
+		if p != "http" && p != "transfer" && payload.sent.Load() == 0 {
+			out.BytesSent = 0
+			return
+		}
 		if !wroteObserved {
 			select {
 			case writeErr := <-wrote:

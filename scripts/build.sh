@@ -13,8 +13,7 @@ case "$TARGET_OS/$TARGET_ARCH" in
 esac
 CGO_ENABLED=0 scripts/go.sh build -trimpath -buildvcs=false -o bin/routeweaver-control-plane ./cmd/control-plane
 CGO_ENABLED=0 scripts/go.sh build -trimpath -buildvcs=false -o bin/routeweaver-node-agent ./cmd/node-agent
-CGO_ENABLED=0 scripts/go.sh build -trimpath -buildvcs=false -o bin/routeweaver-notification-migrate ./cmd/notification-migrate
 CGO_ENABLED=0 scripts/go.sh -C runtimes/xray build -trimpath -buildvcs=false -o ../../bin/routeweaver-xray ./cmd/routeweaver-xray
 CGO_ENABLED=0 scripts/go.sh -C runtimes/sing-box build -trimpath -buildvcs=false ${SB_LDFLAGS:+-ldflags "$SB_LDFLAGS"} -tags "$SB_TAGS" -o ../../bin/routeweaver-sing-box ./cmd/routeweaver-sing-box
 npm --prefix web run build
-printf '\nBuilt control-plane, node-agent, managed Xray, managed sing-box, offline notification maintenance tool and web/dist. No publication or deployment was performed.\n'
+printf '\nBuilt control-plane, node-agent, managed Xray, managed sing-box and web/dist. No publication or deployment was performed.\n'

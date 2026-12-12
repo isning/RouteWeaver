@@ -259,12 +259,12 @@ func TestIssuedBudgetsFenceQuotaReductionAndCycleChange(t *testing.T) {
 	originalCycle := ent.Cycle
 	override := int64(50)
 	ent.QuotaOverride = &override
-	if e := s.PutEntitlement(ent); e == nil {
+	if e := putEntitlementTest(s, ent); e == nil {
 		t.Fatal("override bypassed outstanding reservation")
 	}
 	ent.QuotaOverride = nil
 	ent.Cycle = service.CyclePolicy{Mode: "fixed-days", Days: 7, Anchor: now, Timezone: "UTC+8"}
-	if e := s.PutEntitlement(ent); e == nil {
+	if e := putEntitlementTest(s, ent); e == nil {
 		t.Fatal("changed cycle beneath issued budget")
 	}
 	plan.QuotaBytes = 200
@@ -284,7 +284,7 @@ func TestIssuedBudgetsFenceQuotaReductionAndCycleChange(t *testing.T) {
 	if e != nil || usage.RawBytes != 25 {
 		t.Fatalf("consumption lost %+v %v", usage, e)
 	}
-	if e := s.PutEntitlement(ent); e == nil {
+	if e := putEntitlementTest(s, ent); e == nil {
 		t.Fatal("cycle change reclassified existing usage")
 	}
 	var unchanged service.Entitlement

@@ -50,8 +50,9 @@ missing intervals. Changing the designated observer or selected interfaces
 clears the incompatible history; changing only provider allowance does not.
 
 Storage uses two independent encrypted records per node: at most 288 five-minute
-points (80 KiB new writes) and 168 hourly points (48 KiB new writes), with a
-global limit of 256 distinct nodes across both tiers. Normal collection writes
+points and 168 hourly points, each bounded at 6 MiB per tier (to accommodate up
+to 128 interfaces per sample), with a global limit of 256 distinct nodes across
+both tiers. Normal collection writes
 only changed tiers: the daily tier once per five minutes and the weekly tier
 once per hour, plus bounded discontinuity updates. Each report reads/decrypts
 bounded records, but does not re-encrypt an unchanged hourly tier. Both updates

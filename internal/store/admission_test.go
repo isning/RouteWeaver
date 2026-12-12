@@ -152,7 +152,7 @@ func TestBatchServicePauseDeniesAdmissionRenewalAcrossListeners(t *testing.T) {
 	if err := s.PutUser(domain.User{ID: "peer", Name: "Peer", Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.PutEntitlement(service.Entitlement{
+	if err := putEntitlementTest(s, service.Entitlement{
 		UserID: "peer", StartsAt: now.Add(-time.Hour), Cycle: service.CyclePolicy{Mode: "none"},
 	}); err != nil {
 		t.Fatal(err)
@@ -380,7 +380,7 @@ func TestIndividualConnectionAndExactRouteOverridesFeedAdmission(t *testing.T) {
 	}
 	limit := 1
 	ent.ConnectionLimitOverride = &limit
-	if e := s.PutEntitlement(ent); e != nil {
+	if e := putEntitlementTest(s, ent); e != nil {
 		t.Fatal(e)
 	}
 	first := admissionRequest("entry1", "192.0.2.1", "first")
@@ -392,7 +392,7 @@ func TestIndividualConnectionAndExactRouteOverridesFeedAdmission(t *testing.T) {
 		t.Fatalf("individual limit bypass %+v %v", v, e)
 	}
 	limit = 0
-	if e := s.PutEntitlement(ent); e != nil {
+	if e := putEntitlementTest(s, ent); e != nil {
 		t.Fatal(e)
 	}
 	if v, e := s.AcquireAdmission(scope, second, now); e != nil || !v.Allowed {
@@ -400,7 +400,7 @@ func TestIndividualConnectionAndExactRouteOverridesFeedAdmission(t *testing.T) {
 	}
 	none := []string{}
 	ent.RouteIDsOverride = &none
-	if e := s.PutEntitlement(ent); e != nil {
+	if e := putEntitlementTest(s, ent); e != nil {
 		t.Fatal(e)
 	}
 	if v, e := s.AcquireAdmission(scope, first, now.Add(time.Second)); e != nil || v.Allowed || v.Reason != "route-not-entitled" {

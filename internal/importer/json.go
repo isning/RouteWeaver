@@ -74,11 +74,52 @@ func validateJSON(data []byte) error {
 // The connection DTOs use named JSON fields without embedded structs. Go's
 // decoder also accepts case-folded spellings, which must not let two different
 // keys overwrite the same typed setting. Map keys remain case-sensitive.
+var jsonUnmarshalerType = reflect.TypeOf((*json.Unmarshaler)(nil)).Elem()
+
 func rejectAliasedJSONFields(data []byte, target reflect.Type) error {
 	for target.Kind() == reflect.Pointer {
 		target = target.Elem()
 	}
-	if target.Kind() != reflect.Struct {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil
+	}
+	switch target.Kind() {
+	case reflect.Slice, reflect.Array:
+		if target.Kind() == reflect.Slice && target.Elem().Kind() == reflect.Uint8 {
+			return nil
+		}
+		if trimmed[0] != '[' && (target.Implements(jsonUnmarshalerType) || reflect.PointerTo(target).Implements(jsonUnmarshalerType)) {
+			return nil
+		}
+		var items []json.RawMessage
+		if json.Unmarshal(trimmed, &items) != nil {
+			return ErrInput
+		}
+		elemType := target.Elem()
+		for _, item := range items {
+			if err := rejectAliasedJSONFields(item, elemType); err != nil {
+				return err
+			}
+		}
+		return nil
+	case reflect.Map:
+		if trimmed[0] != '{' && (target.Implements(jsonUnmarshalerType) || reflect.PointerTo(target).Implements(jsonUnmarshalerType)) {
+			return nil
+		}
+		var entries map[string]json.RawMessage
+		if json.Unmarshal(trimmed, &entries) != nil {
+			return ErrInput
+		}
+		valType := target.Elem()
+		for _, val := range entries {
+			if err := rejectAliasedJSONFields(val, valType); err != nil {
+				return err
+			}
+		}
+		return nil
+	case reflect.Struct:
+	default:
 		return nil
 	}
 	var object map[string]json.RawMessage

@@ -180,7 +180,7 @@ func TestNotificationPendingRebuildEventuallyEvaluatesQuotaWithoutBlockingOutbox
 	if err = s.PutUser(domain.User{ID: "u", Name: "User", Enabled: true, QuotaBytes: 2}); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.PutEntitlement(service.Entitlement{UserID: "u", StartsAt: now.Add(-time.Hour), ExpiresAt: &expiry, Cycle: service.CyclePolicy{Mode: "none", Timezone: "UTC+8"}}); err != nil {
+	if err = s.Put("entitlements", "u", service.Entitlement{UserID: "u", StartsAt: now.Add(-time.Hour), ExpiresAt: &expiry, Cycle: service.CyclePolicy{Mode: "none", Timezone: "UTC+8"}}); err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"a", "b", "c"} {

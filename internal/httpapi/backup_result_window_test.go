@@ -147,7 +147,7 @@ func TestBackupRestoreReservedWindowDeliversAlreadyCompletedResult(t *testing.T)
 		t.Run(tc.name, func(t *testing.T) {
 			checked := make(chan bool, 1)
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				withBackupDeadlines(w, r, 20*time.Millisecond, time.Second, func(w http.ResponseWriter, r *http.Request) {
+				withBackupDeadlinePolicy(w, r, 20*time.Millisecond, time.Second, false, func(w http.ResponseWriter, r *http.Request) {
 					deadline, bounded := r.Context().Deadline()
 					<-r.Context().Done()
 					finalDeadline, stillBounded := r.Context().Deadline()
@@ -181,7 +181,7 @@ func TestBackupRestoreReservedWindowDeliversAlreadyCompletedResult(t *testing.T)
 func TestBackupRestoreCleanupCanExhaustReservedWindow(t *testing.T) {
 	cleaned := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		withBackupDeadlines(w, r, 10*time.Millisecond, 20*time.Millisecond, func(w http.ResponseWriter, r *http.Request) {
+		withBackupDeadlinePolicy(w, r, 10*time.Millisecond, 20*time.Millisecond, false, func(w http.ResponseWriter, r *http.Request) {
 			defer func() { time.Sleep(60 * time.Millisecond); close(cleaned) }()
 			<-r.Context().Done()
 			writeBackupRestoreResult(w, map[string]time.Time{}, "receipt", "restore_synthetic.db", nil)

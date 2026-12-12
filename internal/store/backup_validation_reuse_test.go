@@ -110,12 +110,6 @@ func TestBackupRelationshipLookupReuseRetainsValidationAndFreshness(t *testing.T
 	if got, err := export(context.Background()); err != nil || !bytes.Equal(want, got) {
 		t.Fatalf("retry after cancellation: %v", err)
 	}
-	// A memoized existing configuration must still reject mixed representations.
-	if err := s.Put("notification-private", "state", notifications.DefaultState()); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := export(context.Background()); err == nil || len(got) != 0 {
-		t.Fatalf("mixed notification representations accepted: %v bytes=%d", err, len(got))
-	}
+
 
 }

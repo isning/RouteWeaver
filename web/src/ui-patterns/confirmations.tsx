@@ -14,6 +14,7 @@ import { AlertCircle, Loader2 } from "lucide-react";
 import {
   createContext,
   useCallback,
+  useEffect,
   useContext,
   useRef,
   useState,
@@ -112,10 +113,18 @@ function DecisionDialog({
   const running = useRef(false);
   const completed = useRef(false);
   const succeeded = useRef(false);
+  const contentMounted = useRef(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
-  const latest = useRef({ open, close });
-  latest.current = { open, close };
+  const latest = useRef({ open, close, remove, onClosed: options.onClosed });
+  latest.current = { open, close, remove, onClosed: options.onClosed };
+  useEffect(() => {
+    if (!open && !contentMounted.current && !completed.current) {
+      completed.current = true;
+      latest.current.remove();
+      latest.current.onClosed?.();
+    }
+  }, [open]);
   const focusEvents = useTaskOverlayFocus({
     open,
     initialFocus: () => cancel.current,
@@ -181,7 +190,12 @@ function DecisionDialog({
           if (running.current) event.preventDefault();
         }}
       >
-        <AlertDialogHeader className="min-w-0 place-items-start gap-2 text-left">
+        <AlertDialogHeader
+          ref={(node) => {
+            if (node) contentMounted.current = true;
+          }}
+          className="min-w-0 place-items-start gap-2 text-left"
+        >
           <AlertDialogTitle className="leading-snug [overflow-wrap:anywhere]">{options.title}</AlertDialogTitle>
           <AlertDialogDescription
             className="min-w-0 space-y-2 leading-relaxed text-pretty [overflow-wrap:anywhere] [&_p]:leading-relaxed [&_ul]:list-disc [&_ul]:space-y-1.5 [&_ul]:pl-4"

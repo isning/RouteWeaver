@@ -372,7 +372,7 @@ func (r *Runtime) openFlow(ctx context.Context, binding entrypolicy.Binding, cli
 	}
 	ttl, err := validLease(lease, binding)
 	if err != nil {
-		r.release(lease.LeaseID)
+		r.discardGrant(req, lease.LeaseID)
 		return nil, err
 	}
 

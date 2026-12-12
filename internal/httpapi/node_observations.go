@@ -8,8 +8,42 @@ import (
 	"routeweaver/internal/notifications"
 	"routeweaver/internal/observability"
 	"routeweaver/internal/store"
+	"strings"
 	"time"
 )
+
+func isNodeObservationValidationError(e error) bool {
+	switch e.Error() {
+	case "configuration revision exhausted",
+		"current cycle, nonnegative used bytes and reconciliation reason required",
+		"explicit billed interfaces required for a NIC baseline",
+		"provider statement requires matching cycle, valid observed time, nonnegative used bytes and source reference",
+		"positive allowance with explicit bytes, GB, TB, GiB or TiB unit required",
+		"invalid node observer kind",
+		"host agent observation does not select a core instance",
+		"invalid observer instance",
+		"at most 32 explicitly billed interfaces allowed",
+		"select unique provider-facing billed interfaces, not loopback/container interfaces",
+		"provider name required",
+		"limited allowance requires explicit cycle identity/start/end within 366 days",
+		"provider mode must be limited or unlimited",
+		"unlimited allowance must not contain a numeric limit",
+		"select an explicit notification source",
+		"NIC estimate requires explicit billed interfaces",
+		"select advisory or suspend-managed; automatic route or exit changes are unsupported",
+		"managed suspension requires limited quota and an explicit usage source",
+		"valid node scope, observer epochs and sequence required",
+		"node observation time outside accepted window",
+		"invalid or excessive node resource measurements",
+		"invalid load measurement",
+		"invalid or duplicate NIC measurement",
+		"node observation digest mismatch",
+		"node counter exceeds supported byte range":
+		return true
+	default:
+		return false
+	}
+}
 
 func nodeObservationError(w http.ResponseWriter, e error) {
 	switch {
@@ -19,8 +53,12 @@ func nodeObservationError(w http.ResponseWriter, e error) {
 		fail(w, 403, "only the designated enrolled instance may observe this node")
 	case errors.Is(e, observability.ErrConflict):
 		fail(w, 409, e.Error())
-	default:
+	case errors.Is(e, store.ErrConflict):
+		fail(w, 409, "node observation conflict")
+	case isNodeObservationValidationError(e):
 		fail(w, 400, e.Error())
+	default:
+		fail(w, 500, "node observation operation failed")
 	}
 }
 func (h *server) registerNodeObservationAgent(r chi.Router) {
@@ -37,7 +75,12 @@ func (h *server) registerNodeObservationAgent(r chi.Router) {
 			fail(w, 403, "node observation enrollment scope mismatch")
 			return
 		}
-		receipt, e := h.s.AcceptNodeObservation(report, time.Now().UTC())
+		now := time.Now().UTC()
+		if e := observability.ValidateReport(report, now); e != nil {
+			fail(w, 400, e.Error())
+			return
+		}
+		receipt, e := h.s.AcceptNodeObservation(report, now)
 		if e != nil {
 			nodeObservationError(w, e)
 			return
@@ -86,6 +129,10 @@ func (h *server) registerNodeObservationAdmin(r chi.Router) {
 		if !decode(w, r, &in) {
 			return
 		}
+		if e := observability.ValidateConfig(in); e != nil {
+			fail(w, 400, e.Error())
+			return
+		}
 		id := chi.URLParam(r, "nodeId")
 		state, e := h.s.ConfigureNodeObservations(id, in)
 		if e != nil {
@@ -101,6 +148,10 @@ func (h *server) registerNodeObservationAdmin(r chi.Router) {
 	r.Post(base+"/baseline", func(w http.ResponseWriter, r *http.Request) {
 		var in observability.BaselineInput
 		if !decode(w, r, &in) {
+			return
+		}
+		if strings.TrimSpace(in.CycleID) == "" || in.UsedBytes < 0 || strings.TrimSpace(in.Reason) == "" {
+			fail(w, 400, "current cycle, nonnegative used bytes and reconciliation reason required")
 			return
 		}
 		id := chi.URLParam(r, "nodeId")

@@ -729,6 +729,9 @@ func validateInbound(in rawInboundConfig, bindings map[string]entrypolicy.Bindin
 			return errors.New("managed SOCKS requires password auth, udp=false, and accounts")
 		}
 		for _, acct := range in.Settings.Accounts {
+			if acct.Pass == "" {
+				return errors.New("managed SOCKS account requires password")
+			}
 			if err := bindIdentity(acct.User, acct.User+"\x00"+acct.Pass); err != nil {
 				return err
 			}
@@ -738,6 +741,9 @@ func validateInbound(in rawInboundConfig, bindings map[string]entrypolicy.Bindin
 			return errors.New("managed HTTP requires non-transparent accounts")
 		}
 		for _, acct := range in.Settings.Accounts {
+			if acct.Pass == "" {
+				return errors.New("managed HTTP account requires password")
+			}
 			if err := bindIdentity(acct.User, acct.User+"\x00"+acct.Pass); err != nil {
 				return err
 			}
@@ -954,6 +960,9 @@ func build(native []byte, d entrypolicy.Descriptor) (*core.Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := validateNoDuplicateOrCaseVariantJSONKeys(native); err != nil {
+		return nil, err
+	}
 	var raw rawConfigDocument
 	dec := json.NewDecoder(bytes.NewReader(native))
 	if err := dec.Decode(&raw); err != nil {
@@ -983,4 +992,69 @@ func build(native []byte, d entrypolicy.Descriptor) (*core.Config, error) {
 		return nil, err
 	}
 	return out, nil
+}
+
+func validateNoDuplicateOrCaseVariantJSONKeys(raw []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	tok, err := dec.Token()
+	if err != nil {
+		return fmt.Errorf("invalid native JSON: %w", err)
+	}
+	if err := validateJSONToken(dec, tok); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return errors.New("trailing native JSON data")
+	}
+	return nil
+}
+
+func validateJSONToken(dec *json.Decoder, tok json.Token) error {
+	delim, ok := tok.(json.Delim)
+	if !ok {
+		return nil
+	}
+	switch delim {
+	case '{':
+		seen := make(map[string]struct{})
+		for dec.More() {
+			kTok, err := dec.Token()
+			if err != nil {
+				return fmt.Errorf("invalid native JSON: %w", err)
+			}
+			key, ok := kTok.(string)
+			if !ok {
+				return errors.New("invalid native JSON object key")
+			}
+			lower := strings.ToLower(key)
+			if _, dup := seen[lower]; dup {
+				return fmt.Errorf("duplicate or case-variant JSON key %q", key)
+			}
+			seen[lower] = struct{}{}
+			vTok, err := dec.Token()
+			if err != nil {
+				return fmt.Errorf("invalid native JSON: %w", err)
+			}
+			if err := validateJSONToken(dec, vTok); err != nil {
+				return err
+			}
+		}
+		if _, err := dec.Token(); err != nil {
+			return fmt.Errorf("invalid native JSON: %w", err)
+		}
+	case '[':
+		for dec.More() {
+			vTok, err := dec.Token()
+			if err != nil {
+				return fmt.Errorf("invalid native JSON: %w", err)
+			}
+			if err := validateJSONToken(dec, vTok); err != nil {
+				return err
+			}
+		}
+		if _, err := dec.Token(); err != nil {
+			return fmt.Errorf("invalid native JSON: %w", err)
+		}
+	}
+	return nil
 }

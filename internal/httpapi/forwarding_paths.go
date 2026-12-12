@@ -23,36 +23,36 @@ import (
 )
 
 type forwardingPathHopView struct {
-	Kind                 string                      `json:"kind"`
-	EndpointID           string                      `json:"endpointId,omitempty"`
-	IngressID            string                      `json:"ingressId,omitempty"`
-	IngressName          string                      `json:"ingressName,omitempty"`
-	DialHost             string                      `json:"dialHost,omitempty"`
-	DialPort             int                         `json:"dialPort,omitempty"`
-	ConnectorID          string                      `json:"connectorId,omitempty"`
-	ServerID             string                      `json:"serverId,omitempty"`
-	ServerName           string                      `json:"serverName,omitempty"`
-	ServerAddress        string                      `json:"serverAddress,omitempty"`
-	InstanceID           string                      `json:"instanceId,omitempty"`
-	InstanceName         string                      `json:"instanceName,omitempty"`
-	AdapterID            string                      `json:"adapterId,omitempty"`
-	EndpointName         string                      `json:"endpointName,omitempty"`
-	Protocol             string                      `json:"protocol,omitempty"`
-	ListenHost           string                      `json:"listenHost,omitempty"`
-	Port                 int                         `json:"port,omitempty"`
-	Authentication       string                      `json:"authentication,omitempty"`
-	DefaultAction        domain.ActionRef            `json:"defaultAction,omitempty"`
-	Rules                []domain.PolicyRule         `json:"rules,omitempty"`
-	Resources            []domain.RuleResource       `json:"resources,omitempty"`
-	Connectors           any                         `json:"connectors,omitempty"`
-	Balancers            []domain.ServerBalancer     `json:"balancers,omitempty"`
-	DestinationPolicy    *domain.DestinationPolicy   `json:"destinationPolicy,omitempty"`
-	XrayFreedom          *domain.XrayFreedomOptions  `json:"xrayFreedom,omitempty"`
-	HasTLS               bool                        `json:"hasTls,omitempty"`
-	RuleCount            int                         `json:"ruleCount"`
-	ConnectorCount       int                         `json:"connectorCount"`
-	PrincipalCount       int                         `json:"principalCount"`
-	Principals           []forwardingPathPrincipal   `json:"principals,omitempty"`
+	Kind              string                     `json:"kind"`
+	EndpointID        string                     `json:"endpointId,omitempty"`
+	IngressID         string                     `json:"ingressId,omitempty"`
+	IngressName       string                     `json:"ingressName,omitempty"`
+	DialHost          string                     `json:"dialHost,omitempty"`
+	DialPort          int                        `json:"dialPort,omitempty"`
+	ConnectorID       string                     `json:"connectorId,omitempty"`
+	ServerID          string                     `json:"serverId,omitempty"`
+	ServerName        string                     `json:"serverName,omitempty"`
+	ServerAddress     string                     `json:"serverAddress,omitempty"`
+	InstanceID        string                     `json:"instanceId,omitempty"`
+	InstanceName      string                     `json:"instanceName,omitempty"`
+	AdapterID         string                     `json:"adapterId,omitempty"`
+	EndpointName      string                     `json:"endpointName,omitempty"`
+	Protocol          string                     `json:"protocol,omitempty"`
+	ListenHost        string                     `json:"listenHost,omitempty"`
+	Port              int                        `json:"port,omitempty"`
+	Authentication    string                     `json:"authentication,omitempty"`
+	DefaultAction     domain.ActionRef           `json:"defaultAction,omitempty"`
+	Rules             []domain.PolicyRule        `json:"rules,omitempty"`
+	Resources         []domain.RuleResource      `json:"resources,omitempty"`
+	Connectors        any                        `json:"connectors,omitempty"`
+	Balancers         []domain.ServerBalancer    `json:"balancers,omitempty"`
+	DestinationPolicy *domain.DestinationPolicy  `json:"destinationPolicy,omitempty"`
+	XrayFreedom       *domain.XrayFreedomOptions `json:"xrayFreedom,omitempty"`
+	HasTLS            bool                       `json:"hasTls,omitempty"`
+	RuleCount         int                        `json:"ruleCount"`
+	ConnectorCount    int                        `json:"connectorCount"`
+	PrincipalCount    int                        `json:"principalCount"`
+	Principals        []forwardingPathPrincipal  `json:"principals,omitempty"`
 }
 
 type forwardingPathPrincipal struct {
@@ -93,15 +93,20 @@ func (h *server) registerForwardingPaths(r chi.Router) {
 }
 
 func (h *server) loadPathInventoryMaps() (map[string]domain.Host, map[string]domain.CoreInstance, map[string]domain.ManagedEndpoint, error) {
+	hosts, instances, endpoints, _, err := h.loadPathInventoryMapsWithEndpointRaws()
+	return hosts, instances, endpoints, err
+}
+
+func (h *server) loadPathInventoryMapsWithEndpointRaws() (map[string]domain.Host, map[string]domain.CoreInstance, map[string]domain.ManagedEndpoint, map[string]json.RawMessage, error) {
 	hosts := map[string]domain.Host{}
 	hostRaws, err := h.s.List("hosts")
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	for _, raw := range hostRaws {
 		var ho domain.Host
 		if err := json.Unmarshal(raw, &ho); err != nil {
-			return nil, nil, nil, err
+			return nil, nil, nil, nil, err
 		}
 		if ho.ID != "" {
 			hosts[ho.ID] = ho
@@ -110,32 +115,34 @@ func (h *server) loadPathInventoryMaps() (map[string]domain.Host, map[string]dom
 	instances := map[string]domain.CoreInstance{}
 	instRaws, err := h.s.List("core-instances")
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	for _, raw := range instRaws {
 		var ci domain.CoreInstance
 		if err := json.Unmarshal(raw, &ci); err != nil {
-			return nil, nil, nil, err
+			return nil, nil, nil, nil, err
 		}
 		if ci.ID != "" {
 			instances[ci.ID] = ci
 		}
 	}
 	endpoints := map[string]domain.ManagedEndpoint{}
+	epRawByID := map[string]json.RawMessage{}
 	epRaws, err := h.s.List("managed-endpoints")
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	for _, raw := range epRaws {
 		var ep domain.ManagedEndpoint
 		if err := json.Unmarshal(raw, &ep); err != nil {
-			return nil, nil, nil, err
+			return nil, nil, nil, nil, err
 		}
 		if ep.ID != "" {
 			endpoints[ep.ID] = ep
+			epRawByID[ep.ID] = raw
 		}
 	}
-	return hosts, instances, endpoints, nil
+	return hosts, instances, endpoints, epRawByID, nil
 }
 
 func (h *server) loadNodeMap() (map[string]domain.Node, error) {
@@ -963,7 +970,7 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 			return
 		}
 	}
-	hosts, instances, endpoints, err := h.loadPathInventoryMaps()
+	hosts, instances, endpoints, endpointRaws, err := h.loadPathInventoryMapsWithEndpointRaws()
 	if err != nil {
 		storeError(w, err)
 		return
@@ -1238,7 +1245,7 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 			}
 			issuedCredSeen[issuedCredentialID] = true
 			cycleID := "cycle_" + auth.Digest(overview.Cycle.Start.UTC().Format(time.RFC3339Nano))[:32]
-			policyRev := "pathpol_" + auth.Digest(fp.ID+"\x00"+in.CredentialVersion)[:24]
+			policyRev := "pathpol_" + auth.Digest(fp.ID + "\x00" + in.CredentialVersion)[:24]
 			principal := domain.ServerPrincipal{
 				SubjectID:         subjectID,
 				AccountID:         in.AccountID,
@@ -1481,9 +1488,9 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 		if fencedCompare[k] {
 			continue
 		}
-		var epRaw json.RawMessage
-		if err := h.s.Get("managed-endpoints", epID, &epRaw); err != nil {
-			storeError(w, err)
+		epRaw, ok := endpointRaws[epID]
+		if !ok {
+			storeError(w, store.ErrNotFound)
 			return
 		}
 		fencedCompare[k] = true

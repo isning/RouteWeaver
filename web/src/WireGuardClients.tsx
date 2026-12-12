@@ -4,7 +4,7 @@ import { Input } from "@/components/ui/input";
 import { ActionButton } from "@/ui-patterns/actions";
 import { TaskDialog } from "@/ui-patterns/task-overlays";
 import { ErrorNotice, InlineEmpty } from "./components";
-import { list, request, saveRecord } from "./api";
+import { downloadAuthenticatedFile, list, request, saveRecord } from "./api";
 import { useDiscardConfirmation } from "./useDiscardConfirmation";
 import { useUnsavedChanges } from "./navigation";
 import { WireGuardConnectorFields } from "./WireGuardConnectorFields";
@@ -153,8 +153,15 @@ function WireGuardClientDialog({ onClose }: { onClose: () => void }) {
         <span className="min-w-0 break-all text-sm font-medium">{record.name}</span>
         <div className="flex flex-wrap gap-2">
           <ActionButton variant="outline" disabled={pending} onClick={() => reveal.mutate(record.id)} aria-label={`编辑 ${record.name}`}>编辑</ActionButton>
-          <a className="inline-flex min-h-11 sm:min-h-9 items-center rounded-lg px-3 text-sm font-medium underline-offset-4 hover:underline"
-            href={`/api/${kind}/${encodeURIComponent(record.id)}/download`} download="wireguard.conf" aria-label={`下载 ${record.name}`}>下载配置</a>
+          <ActionButton variant="ghost" disabled={pending} aria-label={`下载 ${record.name}`} onClick={() => {
+            setInputError("");
+            void downloadAuthenticatedFile(
+              `/${kind}/${encodeURIComponent(record.id)}/download`,
+              "wireguard.conf",
+            ).catch((err) => {
+              setInputError(err instanceof Error ? err.message : "下载配置失败");
+            });
+          }}>下载配置</ActionButton>
           <ActionButton variant="ghost" disabled={pending || !record.revisionToken} aria-label={`删除 ${record.name}`} onClick={() => confirm({
             title: `删除「${record.name}」？`,
             description: "平台将移除此配置，已下载的文件仍可使用",

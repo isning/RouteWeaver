@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -142,20 +143,16 @@ func (s *Store) ChangePassword(id, digest, currentPassword, newPassword, code st
 	return a, session, token, nil
 }
 
-// Sessions returns only the owner's unexpired sessions. Legacy sessions receive
-// independently random presentation IDs; token digests are never exposed.
+// Sessions returns only the owner's unexpired sessions; token digests are never exposed.
 func (s *Store) Sessions(owner, currentDigest string, now time.Time) ([]SessionView, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	tx, e := s.beginWriteTx()
+	tx, e := s.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
 	if e != nil {
 		return nil, e
 	}
 	defer tx.Rollback()
 	if e = s.requireSessionTx(tx, owner, currentDigest, now); e != nil {
-		return nil, e
-	}
-	if e = s.pruneSessionsTx(tx, owner, currentDigest, now, 32); e != nil {
 		return nil, e
 	}
 	all, e := s.listTx(tx, "sessions")
@@ -168,28 +165,10 @@ func (s *Store) Sessions(owner, currentDigest string, now time.Time) ([]SessionV
 		if e = json.Unmarshal(raw, &v); e != nil {
 			return nil, e
 		}
-		if v.AccountID != owner {
+		if v.AccountID != owner || !now.Before(v.ExpiresAt) {
 			continue
-		}
-		if !now.Before(v.ExpiresAt) {
-			if _, e = tx.Exec(`DELETE FROM records WHERE kind='sessions' AND id=?`, v.Digest); e != nil {
-				return nil, e
-			}
-			continue
-		}
-		if v.ID == "" {
-			v.ID, e = auth.Token()
-			if e != nil {
-				return nil, e
-			}
-			if e = s.putTx(tx, "sessions", v.Digest, v); e != nil {
-				return nil, e
-			}
 		}
 		out = append(out, SessionView{v.ID, v.ExpiresAt, v.Digest == currentDigest})
-	}
-	if e = tx.Commit(); e != nil {
-		return nil, e
 	}
 	return out, nil
 }

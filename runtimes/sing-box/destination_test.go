@@ -123,3 +123,79 @@ func TestDestinationPolicyRejectsWildcardCIDRAndUnspecifiedMulticast(t *testing.
 		}
 	}
 }
+
+func TestDestinationResolveAndPinFailsClosedOnMixedDNSAnswers(t *testing.T) {
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pc.Close()
+	addr := pc.LocalAddr().(*net.UDPAddr)
+
+	var ipMu sync.Mutex
+	replyIPs := [][]byte{{93, 184, 216, 34}, {10, 0, 0, 5}}
+	go func() {
+		buf := make([]byte, 512)
+		for {
+			n, remote, err := pc.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			if n < 12 {
+				continue
+			}
+			idx := 12
+			for idx < n && buf[idx] != 0 {
+				idx += int(buf[idx]) + 1
+			}
+			idx += 5
+			if idx > n {
+				continue
+			}
+			ipMu.Lock()
+			ips := append([][]byte(nil), replyIPs...)
+			ipMu.Unlock()
+			resp := make([]byte, 0, n+16*len(ips))
+			resp = append(resp, buf[0], buf[1], 0x81, 0x80, 0, 1, 0, byte(len(ips)), 0, 0, 0, 0)
+			resp = append(resp, buf[12:idx]...)
+			for _, ip := range ips {
+				resp = append(resp, 0xc0, 0x0c, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4)
+				resp = append(resp, ip...)
+			}
+			_, _ = pc.WriteTo(resp, remote)
+		}
+	}()
+
+	resolver, network := buildDestinationResolver(entrypolicy.DestinationDNS{
+		Address:       "127.0.0.1",
+		Port:          addr.Port,
+		Transport:     "udp",
+		AddressFamily: "ipv4",
+	})
+	restricted, _ := compileDestinationPolicy(entrypolicy.DestinationPolicy{})
+
+	// Public IP first, private IP second: must fail closed.
+	if _, _, err := resolveAndPin(context.Background(), M.ParseSocksaddr("mixed.example:443"), restricted, resolver, network); err == nil {
+		t.Fatal("expected mixed public+private DNS answer set to fail closed")
+	}
+
+	// Private IP first, public IP second: must also fail closed.
+	ipMu.Lock()
+	replyIPs = [][]byte{{10, 0, 0, 5}, {93, 184, 216, 34}}
+	ipMu.Unlock()
+	if _, _, err := resolveAndPin(context.Background(), M.ParseSocksaddr("mixed2.example:443"), restricted, resolver, network); err == nil {
+		t.Fatal("expected mixed private+public DNS answer set to fail closed")
+	}
+
+	// All public IPs: succeeds and pins the first IP.
+	ipMu.Lock()
+	replyIPs = [][]byte{{93, 184, 216, 34}, {1, 1, 1, 1}}
+	ipMu.Unlock()
+	pinned, domain, err := resolveAndPin(context.Background(), M.ParseSocksaddr("allpublic.example:443"), restricted, resolver, network)
+	if err != nil {
+		t.Fatalf("expected all-public DNS answer set to pass, got %v", err)
+	}
+	if domain != "allpublic.example" || pinned.Addr != netip.MustParseAddr("93.184.216.34") || pinned.Port != 443 {
+		t.Fatalf("expected first pinned IP 93.184.216.34:443, got domain=%q pinned=%v", domain, pinned)
+	}
+}

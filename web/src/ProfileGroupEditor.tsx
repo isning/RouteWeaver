@@ -762,7 +762,7 @@ export function GroupEditor({
                                   (cost, index) => (
                                     <div
                                       className="grid gap-2.5 rounded-lg border p-2.5 md:grid-cols-[minmax(0,1fr)_auto_7rem_auto] md:items-end"
-                                      key={`${index}-${cost.match}`}
+                                      key={index}
                                     >
                                       <label className="grid gap-1.5 text-xs">
                                         线路标签匹配

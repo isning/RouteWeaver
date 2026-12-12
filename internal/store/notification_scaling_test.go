@@ -60,22 +60,6 @@ func TestAcceptedNotificationsRemainBackupRecoverable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("accepted notifications must remain backup recoverable: %v", err)
 	}
-	// A legacy whole-state database of the same legitimate size must migrate
-	// before a backup, without increasing limits or dropping dedupe evidence.
-	legacyPath := filepath.Join(t.TempDir(), "legacy")
-	legacy, err := store.Open(legacyPath, bytes.Repeat([]byte{22}, 32))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = legacy.Put("notification-private", "state", st); err != nil {
-		t.Fatal(err)
-	}
-	legacy.Close()
-	legacy, err = store.Open(legacyPath, bytes.Repeat([]byte{22}, 32))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer legacy.Close()
 	restored, err := store.Open(filepath.Join(t.TempDir(), "restored"), bytes.Repeat([]byte{23}, 32))
 	if err != nil {
 		t.Fatal(err)
@@ -83,7 +67,7 @@ func TestAcceptedNotificationsRemainBackupRecoverable(t *testing.T) {
 	defer restored.Close()
 	limits := store.BackupLimits{MaxBytes: 1 << 30, MaxRows: 2000000, MaxRecordBytes: 32 << 20}
 	if err = restored.ImportBackup(context.Background(), limits, func(emit func(store.BackupFrame) error) error {
-		return legacy.ExportBackup(context.Background(), limits, emit)
+		return s.ExportBackup(context.Background(), limits, emit)
 	}); err != nil {
 		t.Fatal(err)
 	}

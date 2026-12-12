@@ -97,7 +97,7 @@ func fleetFixtureForTargetProtocolWithTLS(t *testing.T, s *store.Store, srv *htt
 		if err := s.Put("services", plan.ID, plan); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.PutEntitlement(service.Entitlement{UserID: accountID, ServiceID: plan.ID, StartsAt: time.Now().Add(-time.Hour), Cycle: plan.Cycle}); err != nil {
+		if err := putTestEntitlement(s, service.Entitlement{UserID: accountID, ServiceID: plan.ID, StartsAt: time.Now().Add(-time.Hour), Cycle: plan.Cycle}); err != nil {
 			t.Fatal(err)
 		}
 		// Principals are provisioned through the published-route authorization API

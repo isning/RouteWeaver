@@ -177,7 +177,7 @@ func TestSMTPVerifiedTLSAcceptanceStableMessageIDAndNoPlaintextFallback(t *testi
 	}
 	settings := DefaultState().Settings
 	settings.Email = EmailSettings{Enabled: true, Host: "smtp.example.com", Port: 465, TLSMode: "tls", Username: "synthetic", From: "sender@example.com", To: []string{"recipient@example.com"}}
-	event := Event{EventID: "stable-email-event", Kind: "test", Title: "Synthetic subject\r\nBcc: attacker@example.com", Body: "Synthetic body", CreatedAt: time.Now().UTC()}
+	event := Event{EventID: "stable-email-event", Kind: "test", Title: "Synthetic subject\r\nBcc: attacker@example.com", Body: "Synthetic\rbody\nline\r\nend", CreatedAt: time.Now().UTC()}
 	for i := 0; i < 2; i++ {
 		if e := adapter.Send(context.Background(), "email", event, settings, Secrets{SMTPPassword: "synthetic-password"}); e != nil {
 			t.Fatal(e)
@@ -186,6 +186,9 @@ func TestSMTPVerifiedTLSAcceptanceStableMessageIDAndNoPlaintextFallback(t *testi
 	first, second := <-messages, <-messages
 	if first != second || !strings.Contains(first, "X-RouteWeaver-Event-ID: stable-email-event\r\n") || strings.Contains(first, "\r\nBcc:") {
 		t.Fatalf("unstable or injected message: %q %q", first, second)
+	}
+	if !strings.Contains(first, "Synthetic\r\nbody\r\nline\r\nend\r\n") || strings.Contains(strings.ReplaceAll(first, "\r\n", ""), "\r") {
+		t.Fatalf("bare CR survived into SMTP DATA: %q", first)
 	}
 	// Same dial target with a wrong original hostname must fail verification.
 	settings.Email.Host = "wrong.example.com"

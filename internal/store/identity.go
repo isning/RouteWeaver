@@ -111,7 +111,6 @@ func (s *Store) createAccount(a Account, invite *Invite) error {
 		accepted := *invite
 		now := time.Now().UTC()
 		accepted.RedeemedAt = &now
-		accepted.ID = accepted.Digest
 		if e = put("invites", accepted.Digest, accepted); e != nil {
 			return e
 		}

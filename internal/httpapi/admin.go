@@ -624,5 +624,3 @@ func (h *server) overviewContext(ctx context.Context, id string, now time.Time) 
 	}
 	return v, nil
 }
-
-var _ = json.Valid

@@ -110,6 +110,7 @@ import {
   post,
   request,
   requestOutputBundle,
+  downloadAuthenticatedFile,
   usesTokenAuthentication,
 } from "./api";
 import type {
@@ -1379,10 +1380,20 @@ export function SubscriptionsPage({
             {openvpnProfileEndpoints.map((endpoint) => (
               <div key={`profile:${endpoint.profileId}:${endpoint.endpointId}`} className="flex min-w-0 items-center justify-between gap-3 py-2.5">
                 <span className="min-w-0 truncate font-medium">{endpoint.name}</span>
-                <ActionButton asChild variant="outline" className="shrink-0">
-                  <a href={`/api/me/profiles/${encodeURIComponent(endpoint.profileId)}/openvpn-endpoints/${encodeURIComponent(endpoint.endpointId)}/download`} download>
-                    <Download aria-hidden="true" />下载 .ovpn
-                  </a>
+                <ActionButton
+                  variant="outline"
+                  className="shrink-0"
+                  onClick={() => {
+                    setActionError(null);
+                    void downloadAuthenticatedFile(
+                      `/me/profiles/${encodeURIComponent(endpoint.profileId)}/openvpn-endpoints/${encodeURIComponent(endpoint.endpointId)}/download`,
+                      `${endpoint.name || endpoint.endpointId}.ovpn`,
+                    ).catch((err) => {
+                      setActionError(err instanceof Error ? err : new Error("下载 .ovpn 配置失败"));
+                    });
+                  }}
+                >
+                  <Download aria-hidden="true" />下载 .ovpn
                 </ActionButton>
               </div>
             ))}

@@ -297,6 +297,18 @@ func (h *server) registerOutputs(r chi.Router) {
 			fail(w, 409, "review is stale; preview the output again")
 			return
 		}
+		var publishProfile Profile
+		if err := inputs.TenantGet(owner, "profiles", expected.ProfileID, &publishProfile); err != nil {
+			storeError(w, err)
+			return
+		}
+		if required, err := h.requiresIndependentMetering(owner, publishProfile, inputs); err != nil {
+			storeError(w, err)
+			return
+		} else if required {
+			fail(w, 422, errIndependentMeteringRequired.Error())
+			return
+		}
 		v := prepared.output
 		v.CreationReviewDigest = "" // A later publication is not the reviewed creation.
 		if e = stampPublishedOutput(&v); e != nil {
@@ -431,14 +443,6 @@ func (h *server) registerOutputs(r chi.Router) {
 		}
 		writeJSON(w, 200, map[string]any{"ok": true, "id": v.ID})
 	})
-}
-func (h *server) publish(owner string, v *Output) error {
-	prepared, e := h.prepareOutput(owner, *v, newTemplateInputs(h.s))
-	if e != nil {
-		return e
-	}
-	*v = prepared.output
-	return stampPublishedOutput(v)
 }
 func stampPublishedOutput(v *Output) error {
 	now := time.Now().UTC()

@@ -99,7 +99,8 @@ func usageHistoryTriggersValidTx(ctx context.Context, tx *sql.Tx) (bool, error) 
 // before publication adds startup work but never puts a complete-history writer
 // lock on a live overview/admission request. Memory is O(one canonical record).
 func (s *Store) initializeUsageHistoryTx(tx *sql.Tx) error {
-	if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS usage_history(account TEXT NOT NULL,id TEXT NOT NULL,PRIMARY KEY(account,id));
+	if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS usage_history(account TEXT NOT NULL,id TEXT NOT NULL,observed_second INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(account,id));
+ CREATE INDEX IF NOT EXISTS usage_history_window ON usage_history(account,observed_second,id);
  CREATE TABLE IF NOT EXISTS usage_history_owners(account TEXT PRIMARY KEY,data BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS usage_history_state(id INTEGER PRIMARY KEY CHECK(id=1),generation INTEGER NOT NULL,data BLOB NOT NULL);`); err != nil {
 		return err
@@ -112,12 +113,8 @@ func (s *Store) initializeUsageHistoryTx(tx *sql.Tx) error {
 			}
 		}
 	}
-	// Rebuild the disposable membership index on every open, including upgrades
-	// from the older two-column schema. Canonical encrypted ledger is untouched.
-	if _, err := tx.Exec(`DROP TABLE usage_history;
- CREATE TABLE usage_history(account TEXT NOT NULL,id TEXT NOT NULL,observed_second INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(account,id));
- CREATE INDEX usage_history_window ON usage_history(account,observed_second,id);
- DELETE FROM usage_history_owners; DELETE FROM usage_history_state; INSERT INTO usage_history_state VALUES(1,0,X'');`); err != nil {
+	// Rebuild the disposable membership index on every open. Canonical encrypted ledger is untouched.
+	if _, err := tx.Exec(`DELETE FROM usage_history; DELETE FROM usage_history_owners; DELETE FROM usage_history_state; INSERT INTO usage_history_state VALUES(1,0,X'');`); err != nil {
 		return err
 	}
 	// Populate before installing derived mutation triggers: the final fence is

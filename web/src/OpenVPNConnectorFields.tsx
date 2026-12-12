@@ -48,7 +48,7 @@ export function OpenVPNConnectorFields({
     setAdvanced(current => ({ ...current, [key]: value }));
   const patchTLS = (key: keyof NonNullable<OpenVPNClientOptions["tls"]>, value: unknown) =>
     setAdvanced(current => ({ ...current, tls: { ...current.tls, [key]: value } }));
-  const patchWrap = (key: "type" | "key" | "keyPath" | "direction", value: unknown) =>
+  const patchWrap = (key: "type" | "key" | "direction", value: unknown) =>
     setAdvanced(current => ({ ...current, tls: { ...current.tls, controlWrap: { ...current.tls?.controlWrap, [key]: value } } }));
   const patchResolver = (key: "server" | "timeout" | "strategy" | "disableCache" | "disableOptimisticCache" | "rewriteTtl" | "clientSubnet", value: unknown) =>
     setAdvanced(current => ({ ...current, domainResolver: { server: current.domainResolver?.server || "rw-system-dns", ...current.domainResolver, [key]: value } }));
@@ -74,7 +74,20 @@ export function OpenVPNConnectorFields({
       cipher: cipher.trim() || undefined, dataCiphers: list(dataCiphers), auth: auth.trim() || undefined,
       keyDirection: mode === "static_key" ? keyDirection : undefined,
       staticKey: mode === "static_key" ? [staticKey.trim()] : undefined,
-      tls: mode === "tls" ? { ...advanced.tls, serverName: tlsName.trim() || undefined, certificate: caCertificate.trim() ? caCertificate.trim().split(/\r?\n/) : undefined, peerFingerprint: list(peerFingerprint), controlWrap: advanced.tls?.controlWrap } : undefined,
+      staticKeyPath: undefined,
+      tls: mode === "tls" ? {
+        ...advanced.tls,
+        serverName: tlsName.trim() || undefined,
+        certificate: caCertificate.trim() ? caCertificate.trim().split(/\r?\n/) : undefined,
+        certificatePath: undefined,
+        clientCertificatePath: undefined,
+        clientKeyPath: undefined,
+        crlPath: undefined,
+        peerFingerprint: list(peerFingerprint),
+        controlWrap: advanced.tls?.controlWrap
+          ? { ...advanced.tls.controlWrap, keyPath: undefined }
+          : undefined,
+      } : undefined,
     }, dnsEnabled ? { enabled: true, useAsDefault: dnsDefault || undefined, acceptDefaultResolvers, acceptSearchDomain } : undefined);
   }}>
     {children}
@@ -180,13 +193,7 @@ export function OpenVPNConnectorFields({
             <label className="grid gap-2 text-sm">服务器名称匹配方式<ChoiceSelect value={advanced.tls?.serverNameType || ""} clearable placeholder="name" options={["subject", "name", "name-prefix"].map(value => ({ value, label: value }))} onValueChange={value => patchTLS("serverNameType", value || undefined)} /></label>
             <label className="grid gap-2 text-sm">证书配置<ChoiceSelect value={advanced.tls?.certificateProfile || ""} clearable placeholder="核心默认" options={["legacy", "preferred", "insecure", "suiteb"].map(value => ({ value, label: value }))} onValueChange={value => patchTLS("certificateProfile", value || undefined)} /></label>
           </div>
-          <label className="grid gap-2 text-sm">客户端证书路径<Input value={advanced.tls?.clientCertificatePath || ""} onChange={event => patchTLS("clientCertificatePath", event.target.value || undefined)} /></label>
-          <label className="grid gap-2 text-sm">CA 证书文件路径<Input value={advanced.tls?.certificatePath || ""} onChange={event => patchTLS("certificatePath", event.target.value || undefined)} /></label>
           <label className="grid gap-2 text-sm">客户端证书 PEM<Textarea value={(advanced.tls?.clientCertificate || []).join("\n")} rows={4} spellCheck={false} onChange={event => patchTLS("clientCertificate", event.target.value ? event.target.value.split(/\r?\n/) : undefined)} /></label>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="grid gap-2 text-sm">客户端私钥路径<Input value={advanced.tls?.clientKeyPath || ""} onChange={event => patchTLS("clientKeyPath", event.target.value || undefined)} /></label>
-            <label className="grid gap-2 text-sm">证书吊销列表路径<Input value={advanced.tls?.crlPath || ""} onChange={event => patchTLS("crlPath", event.target.value || undefined)} /></label>
-          </div>
           <label className="grid gap-2 text-sm">客户端私钥 PEM<Textarea value={(advanced.tls?.clientKey || []).join("\n")} rows={4} spellCheck={false} onChange={event => patchTLS("clientKey", event.target.value ? event.target.value.split(/\r?\n/) : undefined)} /></label>
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="grid gap-2 text-sm">最低 TLS 版本<ChoiceSelect value={advanced.tls?.versionMin || ""} clearable placeholder="核心默认" options={["1.0", "1.1", "1.2", "1.3"].map(value => ({ value, label: value }))} onValueChange={value => patchTLS("versionMin", value || undefined)} /></label>
@@ -205,7 +212,6 @@ export function OpenVPNConnectorFields({
             <label className="grid gap-2 text-sm">TLS Groups<Input value={advanced.tls?.groups || ""} onChange={event => patchTLS("groups", event.target.value || undefined)} /></label>
           </div>
           <label className="grid gap-2 text-sm">控制信道保护<ChoiceSelect value={advanced.tls?.controlWrap?.type || ""} clearable placeholder="不使用" options={["tls_auth", "tls_crypt", "tls_crypt_v2"].map(value => ({ value, label: value }))} onValueChange={value => patchWrap("type", value || undefined)} /></label>
-          <label className="grid gap-2 text-sm">控制信道密钥路径<Input value={advanced.tls?.controlWrap?.keyPath || ""} onChange={event => patchWrap("keyPath", event.target.value || undefined)} /></label>
           <label className="grid gap-2 text-sm">控制信道密钥<Textarea value={(advanced.tls?.controlWrap?.key || []).join("\n")} rows={4} spellCheck={false} onChange={event => patchWrap("key", event.target.value ? event.target.value.split(/\r?\n/) : undefined)} /></label>
           <label className="grid gap-2 text-sm">控制信道密钥方向<ChoiceSelect value={advanced.tls?.controlWrap?.direction || ""} clearable placeholder="核心默认" options={["client", "server"].map(value => ({ value, label: value }))} onValueChange={value => patchWrap("direction", value || undefined)} /></label>
         </AccordionContent>
@@ -251,7 +257,6 @@ export function OpenVPNConnectorFields({
             <label className="grid gap-2 text-sm">重协商字节数<Input type="number" min={0} value={numberField(advanced.renegotiateBytes)} onChange={event => patchOption("renegotiateBytes", parseNumber(event.target.value))} /></label>
             <label className="grid gap-2 text-sm">重协商包数<Input type="number" min={0} value={numberField(advanced.renegotiatePackets)} onChange={event => patchOption("renegotiatePackets", parseNumber(event.target.value))} /></label>
           </div>
-          <label className="grid gap-2 text-sm">静态密钥路径<Input value={advanced.staticKeyPath || ""} onChange={event => patchOption("staticKeyPath", event.target.value || undefined)} /></label>
           <label className="grid gap-2 text-sm">拉取过滤规则<Textarea rows={4} value={(advanced.pullFilters || []).map(filter => `${filter.action}:${filter.text}`).join("\n")} onChange={event => patchOption("pullFilters", event.target.value.split(/\r?\n/).filter(Boolean).map(line => { const splitAt = line.indexOf(":"); return { action: (splitAt < 0 ? "accept" : line.slice(0, splitAt)) as "accept" | "ignore" | "reject", text: splitAt < 0 ? line : line.slice(splitAt + 1) }; }))} /><span className="text-xs font-normal text-muted-foreground">每行一条，格式为 accept:前缀、ignore:前缀 或 reject:前缀</span></label>
           <label className="grid gap-2 text-sm">附加路由（CIDR，每行一条）<Textarea rows={3} value={(advanced.routes || []).join("\n")} onChange={event => patchOption("routes", event.target.value.split(/\r?\n/).filter(Boolean))} /></label>
           <div className="grid gap-3 sm:grid-cols-2">

@@ -255,7 +255,7 @@ func run() error {
 			return fmt.Errorf("offline recovery requires an existing regular database file")
 		}
 	}
-	releaseLock, e := acquireProcessLock(*dbPath)
+	releaseLock, e := store.AcquireDatabaseProcessLock(*dbPath)
 	if e != nil {
 		return e
 	}

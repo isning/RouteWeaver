@@ -378,6 +378,38 @@ export async function requestFile(path: string, value: unknown): Promise<Blob> {
 }
 // Token-only operators cannot authenticate an ordinary browser download link.
 export const usesTokenAuthentication = () => !!adminToken;
+export async function downloadAuthenticatedFile(
+  path: string,
+  fallbackFilename: string,
+): Promise<void> {
+  const response = await send(path, { redirect: "error" });
+  if (!response.ok) await readResponse<never>(response);
+  const blob = await response.blob();
+  const disposition = response.headers.get("content-disposition") || "";
+  const utf8Match = /filename\*\s*=\s*UTF-8''([^;\r\n]+)/i.exec(disposition);
+  const plainMatch = /filename\s*=\s*"?([^";\r\n]+)"?/i.exec(disposition);
+  let filename = fallbackFilename;
+  if (utf8Match?.[1]) {
+    try {
+      filename = decodeURIComponent(utf8Match[1].trim());
+    } catch {
+      filename = utf8Match[1].trim();
+    }
+  } else if (plainMatch?.[1]) {
+    filename = plainMatch[1].trim();
+  }
+  const objectURL = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  try {
+    link.href = objectURL;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+  } finally {
+    link.remove();
+    URL.revokeObjectURL(objectURL);
+  }
+}
 export async function requestOutputBundle(id: string, signal?: AbortSignal) {
   const owner = tokenRevision;
   const transport = sessionTransport;

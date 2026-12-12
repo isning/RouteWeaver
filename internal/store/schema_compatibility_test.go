@@ -3,6 +3,7 @@ package store_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"database/sql"
 	"path/filepath"
 	"sync"
@@ -63,7 +64,7 @@ func TestOpenRejectsUnsupportedSchemaWithoutRecordMutation(t *testing.T) {
 	}
 }
 
-func TestOpenInitializesRecordsOnlyLegacyDatabase(t *testing.T) {
+func TestOpenRejectsRecordsOnlyLegacyDatabase(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "legacy.db")
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
@@ -73,16 +74,8 @@ func TestOpenInitializesRecordsOnlyLegacyDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	db.Close()
-	s, err := store.Open(path, make([]byte, 32))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	if err = s.Put("audit", "legacy-write", map[string]bool{"ok": true}); err != nil {
-		t.Fatal(err)
-	}
-	if err = s.Ready(context.Background()); err != nil {
-		t.Fatal(err)
+	if _, err := store.Open(path, make([]byte, 32)); !errors.Is(err, store.ErrUnsupportedSchema) {
+		t.Fatalf("expected ErrUnsupportedSchema for records-only database, got %v", err)
 	}
 }
 

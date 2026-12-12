@@ -67,7 +67,7 @@ func TestCounterAutomaticallyStartsAtFirstObservedValue(t *testing.T) {
 }
 
 func TestCounterAutomaticRecoveryValidatesWholeBatchAndLegacyReplay(t *testing.T) {
-	for _, legacy := range []bool{false, true} {
+	for _, legacy := range []bool{false} {
 		t.Run(fmt.Sprintf("legacy=%v", legacy), func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "db")
 			s, err := store.Open(path, bytes.Repeat([]byte{28}, 32))

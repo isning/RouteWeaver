@@ -5,9 +5,9 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { UIProviders } from "./ui-patterns/providers";
 import { WireGuardClients } from "./WireGuardClients";
-import { list, request, saveRecord } from "./api";
+import { downloadAuthenticatedFile, list, request, saveRecord } from "./api";
 
-vi.mock("./api", () => ({ list: vi.fn(), request: vi.fn(), saveRecord: vi.fn() }));
+vi.mock("./api", () => ({ downloadAuthenticatedFile: vi.fn().mockResolvedValue(undefined), list: vi.fn(), request: vi.fn(), saveRecord: vi.fn() }));
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 it("opens an owned WireGuard configuration and saves the revealed revision", async () => {
@@ -24,8 +24,9 @@ it("opens an owned WireGuard configuration and saves the revealed revision", asy
   const user = userEvent.setup();
   render(<QueryClientProvider client={new QueryClient()}><UIProviders><WireGuardClients /></UIProviders></QueryClientProvider>);
   await user.click(screen.getByRole("button", { name: "WireGuard 配置" }));
-  const download = await screen.findByRole("link", { name: "下载 Office" });
-  expect(download.getAttribute("href")).toBe("/api/me/wireguard-clients/office/download");
+  const download = await screen.findByRole("button", { name: "下载 Office" });
+  await user.click(download);
+  expect(downloadAuthenticatedFile).toHaveBeenCalledWith("/me/wireguard-clients/office/download", "wireguard.conf");
   await user.click(screen.getByRole("button", { name: "编辑 Office" }));
   const name = await screen.findByRole("textbox", { name: "名称" });
   await user.clear(name);

@@ -220,7 +220,10 @@ func (h *server) registerSubscriptionOriginAdmin(r chi.Router) {
 		if in.ApplyImmediately {
 			action = "subscription-origin.activated"
 		}
-		h.s.Audit(current(r).Account.ID, action, "subscription-origin")
+		if err = h.s.Audit(current(r).Account.ID, action, "subscription-origin"); err != nil {
+			fail(w, http.StatusServiceUnavailable, "required audit unavailable")
+			return
+		}
 		writeJSON(w, 200, h.subscriptionOriginView(v))
 	})
 	r.Post(path+"/verify", h.verifySubscriptionOrigin)
@@ -293,7 +296,10 @@ func (h *server) verifySubscriptionOrigin(w http.ResponseWriter, r *http.Request
 	if err != nil {
 		action = "subscription-origin.verification-failed"
 	}
-	h.s.Audit(current(r).Account.ID, action, "subscription-origin")
+	if auditErr := h.s.Audit(current(r).Account.ID, action, "subscription-origin"); auditErr != nil {
+		fail(w, http.StatusServiceUnavailable, "required audit unavailable")
+		return
+	}
 	if err != nil {
 		fail(w, 422, v.LastFailure)
 		return
@@ -318,7 +324,10 @@ func (h *server) activateSubscriptionOrigin(w http.ResponseWriter, r *http.Reque
 		storeError(w, err)
 		return
 	}
-	h.s.Audit(current(r).Account.ID, "subscription-origin.activated", "subscription-origin")
+	if err := h.s.Audit(current(r).Account.ID, "subscription-origin.activated", "subscription-origin"); err != nil {
+		fail(w, http.StatusServiceUnavailable, "required audit unavailable")
+		return
+	}
 	writeJSON(w, 200, h.subscriptionOriginView(v))
 }
 

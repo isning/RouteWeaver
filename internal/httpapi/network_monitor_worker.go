@@ -63,6 +63,7 @@ type globalpingMeasurement struct {
 	Target  string             `json:"target"`
 	Results []globalpingResult `json:"results"`
 }
+
 const (
 	maxNetworkMonitorRetryAfter  = 24 * time.Hour
 	defaultCarrierProbeTimeout   = 25 * time.Second

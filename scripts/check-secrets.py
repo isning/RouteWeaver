@@ -136,7 +136,7 @@ def scan(root, scope, binary):
             raise ScanError("Invalid exact-line false-positive review entry.")
         exceptions.add((safe_relative(os.fsencode(item["path"])), item["rule"], item["lineSHA256"]))
     with tempfile.TemporaryDirectory(prefix="routeweaver-secret-scan-") as directory:
-        temporary = Path(directory)
+        temporary = Path(directory).resolve()
         config = temporary / "rules.toml"
         config.write_text(hardened_config(upstream.decode()))
         materialized = temporary / "files"

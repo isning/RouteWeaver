@@ -26,63 +26,6 @@ type notificationConfig struct {
 	ChannelCooldowns map[string]time.Time `json:",omitempty"`
 }
 
-// Each accepted fact is a separate encrypted record. Index records contain only
-// encrypted references/copies; terminal history is never removed by dispatch.
-func (s *Store) initializeNotifications() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	tx, err := s.beginWriteTx()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err = s.migrateNotificationsTx(tx); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-func (s *Store) migrateNotificationsTx(tx *sql.Tx) error {
-	if err := s.checkLegacyNotificationSize(tx); err != nil {
-		return err
-	}
-	var old notifications.State
-	var legacy json.RawMessage
-	err := s.getTx(tx, "notification-private", "state", &legacy)
-	if err == ErrNotFound {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	old, err = decodeLegacyNotifications(legacy)
-	if err != nil {
-		return err
-	}
-	var config notificationConfig
-	if err = s.getTx(tx, notificationConfigKind, "settings", &config); err == nil {
-		return fmt.Errorf("mixed legacy and current notification state; migration refused")
-	} else if err != ErrNotFound {
-		return err
-	}
-	old.Normalize()
-	if err = s.writeNotificationChangesTx(tx, notifications.State{}, old); err != nil {
-		return err
-	}
-	// Deleting the old representation is the last step in the same transaction;
-	// failure rolls back every new row and leaves the original fully recoverable.
-	_, err = s.deleteTx(tx, "notification-private", "state")
-	return err
-}
-func decodeLegacyNotifications(raw json.RawMessage) (notifications.State, error) {
-	var state notifications.State
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&state); err != nil {
-		return state, fmt.Errorf("unsupported legacy notification state")
-	}
-	state.Normalize()
-	return state, nil
-}
 func (s *Store) ReadNotifications() (notifications.State, error) {
 	return s.ReadNotificationsScope(notifications.Scope{All: true})
 }
@@ -94,8 +37,6 @@ func (s *Store) ReadNotificationsScope(scope notifications.Scope) (notifications
 		return notifications.State{}, err
 	}
 	defer s.mu.Unlock()
-	// The normal path is a read snapshot, not a writer reservation. Discovering
-	// an imported legacy row is the only reason to close it and migrate.
 	ctx := scope.Context
 	if ctx == nil {
 		ctx = context.Background()
@@ -103,39 +44,6 @@ func (s *Store) ReadNotificationsScope(scope notifications.Scope) (notifications
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return notifications.State{}, err
-	}
-	var legacy int
-	err = tx.QueryRow(`SELECT count(*) FROM records WHERE kind='notification-private' AND id='state'`).Scan(&legacy)
-	if err != nil {
-		tx.Rollback()
-		return notifications.State{}, err
-	}
-	if legacy != 0 {
-		tx.Rollback()
-		migration, e := s.beginNotificationWriteTx(ctx)
-		if e != nil {
-			return notifications.State{}, e
-		}
-		if e = s.migrateNotificationsTx(migration); e != nil {
-			migration.Rollback()
-			return notifications.State{}, e
-		}
-		if e = migration.Commit(); e != nil {
-			return notifications.State{}, e
-		}
-		tx, err = s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-		if err != nil {
-			return notifications.State{}, err
-		}
-		// Another handle may restore a legacy backup after migration commits.
-		// Refuse that replaced snapshot rather than presenting an empty inbox.
-		if err = tx.QueryRow(`SELECT count(*) FROM records WHERE kind='notification-private' AND id='state'`).Scan(&legacy); err != nil || legacy != 0 {
-			tx.Rollback()
-			if err != nil {
-				return notifications.State{}, err
-			}
-			return notifications.State{}, ErrConflict
-		}
 	}
 	defer tx.Rollback()
 	state, err := s.readNotificationsTx(tx, scope)
@@ -154,9 +62,6 @@ func (s *Store) UpdateNotificationsScope(scope notifications.Scope, change func(
 		return err
 	}
 	defer tx.Rollback()
-	if err = s.migrateNotificationsTx(tx); err != nil {
-		return err
-	}
 	state, err := s.readNotificationsTx(tx, scope)
 	if err != nil {
 		return err

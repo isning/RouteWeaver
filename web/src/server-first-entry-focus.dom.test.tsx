@@ -145,7 +145,7 @@ it("keeps the original entry picker when reveal fails instead of focusing an inv
 
 it("does not take focus from a newer discard decision when the first-entry reveal finishes", async (context) => {
   const task = await startSelection(context);
-  await task.owner.click(() => task.editor.getByRole("button", { name: "关闭" }));
+  await task.owner.click(() => task.editor.getByRole("button", { name: "返回" }));
   const decision = screen.getByRole("alertdialog", { name: "放弃尚未保存的转发路径修改？" });
   const keepEditing = within(decision).getByRole("button", { name: "继续编辑" });
   await waitFor(() => expect(document.activeElement).toBe(keepEditing));

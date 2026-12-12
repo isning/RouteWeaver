@@ -198,9 +198,6 @@ func (SingBoxClient) renderClient(p domain.ClientProfileIR, target Target, mode 
 				if tlsOptions.ServerName != "" {
 					tls["server_name"] = tlsOptions.ServerName
 				}
-				if tlsOptions.InsecureSkipVerify {
-					tls["insecure"] = true
-				}
 				if tlsOptions.UTLSFingerprint != "" {
 					tls["utls"] = map[string]any{"enabled": true, "fingerprint": strings.ToLower(tlsOptions.UTLSFingerprint)}
 				}

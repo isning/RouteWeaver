@@ -3,7 +3,11 @@ package diagnosticexec_test
 import (
 	"context"
 	"errors"
+	"io"
+	"math"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"routeweaver/internal/diagnosticexec"
 	"routeweaver/internal/diagnostics"
 	"routeweaver/internal/domain"
@@ -56,5 +60,75 @@ func TestManagedRouteAdapterRejectsPrivateAndCredentialTargetsBeforeConnector(t 
 				t.Fatalf("unsafe target reached native connector %+v calls=%d", result, calls)
 			}
 		})
+	}
+}
+
+func TestUploadPreConnectFailurePreservesClassificationAndKnownCost(t *testing.T) {
+	scope := domain.InstanceScope{NodeID: "node", InstanceID: "core", EnrollmentEpoch: "epoch"}
+	now := time.Now().UTC()
+	job, err := diagnostics.NewJob(diagnostics.Request{
+		ID: "job-up-fail", InstanceID: "core", TargetID: "target", Kind: "upload",
+		MaxBytes: 1024, TimeoutSeconds: 5, PathMode: "managed_route", PublishedRouteID: "route",
+	}, diagnostics.Target{
+		ID: "target", Name: "Synthetic target", NodeID: "node", URL: "https://8.8.8.8/", Methods: []string{"upload"},
+	}, scope, "admin", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity := domain.DeploymentIdentity{NodeID: "node", InstanceID: "core", EnrollmentEpoch: "epoch", AdapterID: "routeweaver/managed-xray", CoreVersion: "26.10.31-rw1", RevisionID: "revision", Generation: 1, Digest: strings.Repeat("a", 64)}
+	job.ManagedPath = &diagnostics.ManagedPath{RouteID: "route", DeploymentID: "deployment", Fingerprint: strings.Repeat("a", 64), EntryEndpointID: "entry", ExitEndpointID: "entry", ConnectorID: "rw-direct", Hops: []diagnostics.PathHop{{EndpointID: "entry", Identity: identity}}}
+	job.Status = "running"
+	job.AttemptID = "attempt"
+	job.ClaimedAt = &now
+
+	executor := diagnosticexec.New(diagnosticexec.Options{
+		RouteDialer: func(context.Context, diagnostics.ManagedPath, string, string) (net.Conn, error) {
+			return nil, errors.New("synthetic dial refused")
+		},
+	})
+	start := time.Now()
+	result := executor.Execute(context.Background(), job)
+	if time.Since(start) >= 800*time.Millisecond {
+		t.Fatalf("pre-connect upload failure should not wait 1s for WroteRequest; took %v", time.Since(start))
+	}
+	if result.Status != "failed" || result.Code != "connection_failed" || !result.CostKnown || result.BytesSent != 0 {
+		t.Fatalf("expected classified failed upload with CostKnown=true and BytesSent=0, got %+v", result)
+	}
+}
+
+func TestThroughputUsesMonotonicPositiveDuration(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	scope := domain.InstanceScope{NodeID: "node", InstanceID: "core", EnrollmentEpoch: "epoch"}
+	now := time.Now().UTC()
+	job, err := diagnostics.NewJob(diagnostics.Request{
+		ID: "job-up-ok", InstanceID: "core", TargetID: "loop", Kind: "upload",
+		MaxBytes: 1024, TimeoutSeconds: 5,
+	}, diagnostics.Target{
+		ID: "loop", Name: "Loopback", NodeID: "node", URL: srv.URL, Methods: []string{"upload"},
+	}, scope, "admin", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job.Status = "running"
+	job.AttemptID = "attempt"
+	job.ClaimedAt = &now
+
+	executor := diagnosticexec.New(diagnosticexec.Options{
+		LoopbackTargets: map[string]string{"loop": srv.URL},
+	})
+	result := executor.Execute(context.Background(), job)
+	if result.Status != "succeeded" {
+		t.Fatalf("expected succeeded upload, got %+v", result)
+	}
+	if !result.FinishedAt.After(result.StartedAt) {
+		t.Fatalf("expected FinishedAt (%v) strictly after StartedAt (%v)", result.FinishedAt, result.StartedAt)
+	}
+	if result.BytesPerSecond == nil || math.IsNaN(*result.BytesPerSecond) || math.IsInf(*result.BytesPerSecond, 0) || *result.BytesPerSecond <= 0 {
+		t.Fatalf("expected finite positive BytesPerSecond, got %v", result.BytesPerSecond)
 	}
 }

@@ -99,14 +99,27 @@ func validateMihomoNativeDNS(config map[string]any, resourceList []domain.RuleRe
 	return nil
 }
 func validateMihomoDNSResource(selector, path string, resources map[string]bool) error {
-	if strings.HasPrefix(selector, "geosite:") {
-		return nativeError("RESOURCE_CONFLICT", path, "implicit geosite files are unsupported; reference an owned rule resource")
-	}
-	if strings.HasPrefix(selector, "rule-set:") {
-		for _, ref := range strings.Split(strings.TrimPrefix(selector, "rule-set:"), ",") {
+	inRuleSet := false
+	for _, raw := range strings.Split(selector, ",") {
+		token := strings.TrimSpace(raw)
+		lower := strings.ToLower(token)
+		if strings.HasPrefix(lower, "geosite:") {
+			return nativeError("RESOURCE_CONFLICT", path, "implicit geosite files are unsupported; reference an owned rule resource")
+		}
+		if strings.HasPrefix(lower, "rule-set:") {
+			inRuleSet = true
+			ref := strings.TrimSpace(token[len("rule-set:"):])
 			if !resources[ref] {
 				return nativeError("REFERENCE", path, "DNS rule set must reference an owned structured resource")
 			}
+			continue
+		}
+		if inRuleSet && !strings.Contains(token, ":") && !strings.Contains(token, ".") {
+			if !resources[token] {
+				return nativeError("REFERENCE", path, "DNS rule set must reference an owned structured resource")
+			}
+		} else {
+			inRuleSet = false
 		}
 	}
 	return nil

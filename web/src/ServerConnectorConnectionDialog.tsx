@@ -29,7 +29,7 @@ export function ServerConnectorConnectionDialog({ program, schemaVersion, connec
   program: ServerProgram;
   schemaVersion: string;
   connectorId: string;
-  onApply: (nextProgram: ServerProgram) => boolean;
+  onApply: (nextProgram: ServerProgram) => boolean | Promise<boolean>;
   onClose: () => void;
   onEditingChange: (editing: boolean) => void;
   isNew?: boolean;
@@ -68,7 +68,9 @@ export function ServerConnectorConnectionDialog({ program, schemaVersion, connec
   const xray = program.instance.adapterId === "routeweaver/managed-xray";
   const singBox = program.instance.adapterId === "routeweaver/managed-sing-box";
   const connectionDraft = useWatch("connection", { form, preserve: true }) as ConnectorConnectionDraft | undefined;
-  const supportsRoutingMark = (xray || singBox) && !original?.via &&
+  const watchedVia = useWatch("via", { form, preserve: true }) as string | undefined;
+  const currentVia = outboundMode ? ((watchedVia ?? initial.via)?.trim() || undefined) : original?.via;
+  const supportsRoutingMark = (xray || singBox) && !currentVia &&
     !original?.wireGuard && !original?.openVpn && !original?.tailscale && !original?.openConnect &&
     !["wireguard", "openvpn", "tailscale", "openconnect", "cloudflared"].includes(connectionDraft?.protocol || "");
   const handshakeTimeout = useWatch("tlsHandshakeTimeoutSeconds", { form, preserve: true });
@@ -81,11 +83,11 @@ export function ServerConnectorConnectionDialog({ program, schemaVersion, connec
     (xray || singBox) && connection?.tls?.enabled && !connection.tls.reality && !connection.tls.fingerprint &&
     (!connection.transport?.type || connection.transport.type === "tcp") &&
     ["vless", "vmess", "trojan", "http"].includes(connection.protocol || "");
-  const supportsUDPFragment = (connection?: ConnectorConnectionDraft) =>
-    singBox && !original?.via && !connection?.udpOverTcpVersion &&
+  const supportsUDPFragment = (connection?: ConnectorConnectionDraft, via = currentVia) =>
+    singBox && !via && !connection?.udpOverTcpVersion &&
     ["shadowsocks", "hysteria2", "tuic"].includes(connection?.protocol || "");
-  const editableTCP = (xray || singBox) && (!original?.via || !!original.tcp);
-  const editableSourceAddress = program.instance.adapterId === "routeweaver/managed-xray" && (!original?.via || !!original.sourceAddress);
+  const editableTCP = (xray || singBox) && (!currentVia || !!original?.tcp);
+  const editableSourceAddress = program.instance.adapterId === "routeweaver/managed-xray" && (!currentVia || !!original?.sourceAddress);
   const currentConnection = connectionDraft ?? initial.connection;
   const hasTrailingConnectorOptions =
     supportsNativeTLSOptions(currentConnection) ||
@@ -111,6 +113,8 @@ export function ServerConnectorConnectionDialog({ program, schemaVersion, connec
     !!original?.bindInterface;
   const [dirty, setDirty] = useState(false);
   const [error, setError] = useState("");
+  const [applying, setApplying] = useState(false);
+  const applyingRef = useRef(false);
   const [importedWireGuard, setImportedWireGuard] = useState<WireGuardOptions>();
   const [importPending, setImportPending] = useState(false);
   const importWireGuard = async (file: File, format: "xray" | "sing-box") => {
@@ -155,8 +159,31 @@ export function ServerConnectorConnectionDialog({ program, schemaVersion, connec
     ? { ...item, connection: { ...item.connection, protocol: "anytls" } } : item), program.instance.adapterId);
   const reason = connectorEditReason(program, schemaVersion, connectorId) ||
     connectorConnectionShapeReason(original?.connection);
+  const applyProgram = async (nextProgram: ServerProgram) => {
+    if (!active.current || applyingRef.current) return;
+    applyingRef.current = true;
+    setApplying(true);
+    setError("");
+    try {
+      const ok = await current.current.onApply(nextProgram);
+      if (!active.current) return;
+      if (!ok) {
+        setError(outboundMode ? "保存出站失败，请检查配置后重试。" : "连接器已改变，未覆盖当前草稿。请关闭后重新打开。");
+        return;
+      }
+      active.current = false;
+      current.current.onClose();
+    } catch (failure) {
+      if (active.current) {
+        setError(failure instanceof Error ? failure.message : (outboundMode ? "保存出站失败，请检查配置后重试。" : "应用连接参数失败。"));
+      }
+    } finally {
+      applyingRef.current = false;
+      if (active.current) setApplying(false);
+    }
+  };
   const close = () => {
-    if (!active.current || confirming) return;
+    if (!active.current || confirming || applyingRef.current) return;
     if (dirty) confirm({ title: "放弃连接参数修改？", description: "尚未采用的连接参数将被丢弃，策略草稿保持不变。", confirmLabel: "放弃修改", cancelLabel: "继续编辑" }, () => {
       active.current = false;
       current.current.onClose();
@@ -190,32 +217,32 @@ export function ServerConnectorConnectionDialog({ program, schemaVersion, connec
     if (namespaceInput && (networkNamespace !== namespaceInput || namespaceInput.length > 256 || /[\x00\r\n]/.test(namespaceInput))) {
       setError("网络命名空间名称或路径无效。"); return;
     }
-    if (networkNamespace && (!singBox || original?.via || ["wireguard", "openvpn", "tailscale", "openconnect", "cloudflared"].includes(connection.protocol || ""))) {
+    if (networkNamespace && (!singBox || effectiveVia || ["wireguard", "openvpn", "tailscale", "openconnect", "cloudflared"].includes(connection.protocol || ""))) {
       setError("网络命名空间仅适用于 sing-box 直接连接器。"); return;
     }
-    if (protectPath && (!singBox || original?.via || !protectPath.startsWith("/") || /[\x00\r\n]/.test(protectPath))) {
+    if (protectPath && (!singBox || effectiveVia || !protectPath.startsWith("/") || /[\x00\r\n]/.test(protectPath))) {
       setError("Protect socket 路径仅适用于 sing-box 直接连接器，且必须是有效绝对路径。"); return;
     }
-    if (resolver && (!singBox || original?.via || resolver.server !== "rw-system-dns")) {
+    if (resolver && (!singBox || effectiveVia || resolver.server !== "rw-system-dns")) {
       setError("域名解析器须选择此核心已配置的系统 DNS，并用于 sing-box 直接连接器。"); return;
     }
-    if ((ipv4BindAddress || ipv6BindAddress) && (!singBox || original?.via)) {
+    if ((ipv4BindAddress || ipv6BindAddress) && (!singBox || effectiveVia)) {
       setError("IPv4/IPv6 绑定地址仅适用于 sing-box 直接连接器。"); return;
     }
-    if (bindAddressNoPort && (!singBox || original?.via || !(sourceAddress || ipv4BindAddress || ipv6BindAddress))) {
+    if (bindAddressNoPort && (!singBox || effectiveVia || !(sourceAddress || ipv4BindAddress || ipv6BindAddress))) {
       setError("延迟分配本地端口仅适用于绑定源 IP 的直接 sing-box 拨号。"); return;
     }
-    if (reuseAddress && (!singBox || original?.via)) {
+    if (reuseAddress && (!singBox || effectiveVia)) {
       setError("复用本地地址仅适用于直接 sing-box 拨号。"); return;
     }
-    if (udpFragment != null && !supportsUDPFragment(connection)) { setError("当前连接器不支持 UDP 分片，请清除分片设置"); return; }
-    if (tcpMultiPath && (!singBox || original?.via)) { setError("Multipath TCP 仅适用于 sing-box 直接连接器。"); return; }
-    if (connectTimeoutSeconds && (!singBox || original?.via)) { setError("连接超时仅适用于 sing-box 直接拨号，请清空超时或移除上游"); return; }
-    if (routingMark && (!singBox && !xray || original?.via)) { setError("路由标记仅适用于 Xray 或 sing-box 的直接拨号，请清空标记或移除上游。"); return; }
-    if (bindInterface && original?.via) { setError("网卡绑定仅适用于直接拨号，请清空网卡名称或移除上游。"); return; }
-    if (sourceAddress && original?.via) { setError("源 IP 地址仅适用于直接拨号，请清空地址或移除上游。"); return; }
+    if (udpFragment != null && !supportsUDPFragment(connection, effectiveVia)) { setError("当前连接器不支持 UDP 分片，请清除分片设置"); return; }
+    if (tcpMultiPath && (!singBox || effectiveVia)) { setError("Multipath TCP 仅适用于 sing-box 直接连接器。"); return; }
+    if (connectTimeoutSeconds && (!singBox || effectiveVia)) { setError("连接超时仅适用于 sing-box 直接拨号，请清空超时或移除上游"); return; }
+    if (routingMark && (!singBox && !xray || effectiveVia)) { setError("路由标记仅适用于 Xray 或 sing-box 的直接拨号，请清空标记或移除上游。"); return; }
+    if (bindInterface && effectiveVia) { setError("网卡绑定仅适用于直接拨号，请清空网卡名称或移除上游。"); return; }
+    if (sourceAddress && effectiveVia) { setError("源 IP 地址仅适用于直接拨号，请清空地址或移除上游。"); return; }
     const tcp = tcpDraft && Object.entries(tcpDraft).some(([key, value]) => key === "fastOpen" ? value !== undefined : Boolean(value)) ? tcpDraft : undefined;
-    if (tcp && (original?.via || connection.transport?.type === "mkcp" || connection.transport?.type === "quic" || connection.naiveQuic || ["hysteria2", "tuic"].includes(connection.protocol))) {
+    if (tcp && (effectiveVia || connection.transport?.type === "mkcp" || connection.transport?.type === "quic" || connection.naiveQuic || ["hysteria2", "tuic"].includes(connection.protocol))) {
       setError("TCP 拨号设置仅适用于直接发起的 TCP 连接，请清空这些设置或调整传输。");
       return;
     }
@@ -233,9 +260,7 @@ export function ServerConnectorConnectionDialog({ program, schemaVersion, connec
     }
     const graphReason = connectorGraphError(nextProgram.connectors, program.instance.adapterId);
     if (graphReason) { setError(graphReason); return; }
-    if (!current.current.onApply(nextProgram)) { setError("连接器已改变，未覆盖当前草稿。请关闭后重新打开。"); return; }
-    active.current = false;
-    current.current.onClose();
+    void applyProgram(nextProgram);
   };
   const submitText = outboundMode ? "保存出站" : (isNew ? "添加到草稿" : "采用连接参数");
   const nameField = outboundMode ? (
@@ -245,10 +270,10 @@ export function ServerConnectorConnectionDialog({ program, schemaVersion, connec
     </div>
   ) : null;
   if (original?.wireGuard) return <TaskDialog open size="lg" scrollMode="auto" bodyProps={{ className: "space-y-5" }} title={outboundMode ? (isNew ? "添加 WireGuard 出站" : "编辑 WireGuard 出站") : (isNew ? "新增 WireGuard" : "编辑 WireGuard")}
-    onOpenChange={open => { if (!open && !importPending) close(); }} pending={confirming || importPending}
+    onOpenChange={open => { if (!open && !importPending && !applying) close(); }} pending={confirming || importPending || applying}
     footer={<div className="flex flex-wrap justify-end gap-2">
-      <ActionButton variant="outline" onClick={close} disabled={confirming || importPending}>取消</ActionButton>
-      <ActionButton type="submit" form={formId} disabled={confirming || importPending || stale()}>{submitText}</ActionButton>
+      <ActionButton variant="outline" onClick={close} disabled={confirming || importPending || applying}>取消</ActionButton>
+      <ActionButton type="submit" form={formId} pending={applying} disabled={confirming || importPending || applying || stale()}>{submitText}</ActionButton>
     </div>}>
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     {nameField}
@@ -270,16 +295,15 @@ export function ServerConnectorConnectionDialog({ program, schemaVersion, connec
         return;
       }
       const next = { ...program, connectors: program.connectors!.map(item => item.id === connectorId ? { ...item, name: outboundMode ? (outboundName.trim() || item.name) : item.name, wireGuard } : item) };
-      if (!current.current.onApply(next)) { setError("连接器已改变，请关闭后重新打开"); return; }
-      current.current.onClose();
+      void applyProgram(next);
     }} />
     </fieldset>
   </TaskDialog>;
   if (original?.tailscale || original?.connection.protocol === "tailscale") return <TaskDialog open size="lg" scrollMode="auto" bodyProps={{ className: "space-y-5" }} title={outboundMode ? (isNew ? "添加 Tailscale 出站" : "编辑 Tailscale 出站") : (isNew ? "新增 Tailscale endpoint" : "编辑 Tailscale endpoint")}
-    onOpenChange={open => { if (!open) close(); }} pending={confirming}
+    onOpenChange={open => { if (!open && !applying) close(); }} pending={confirming || applying}
     footer={<div className="flex flex-wrap justify-end gap-2">
-      <ActionButton variant="outline" onClick={close} disabled={confirming}>取消</ActionButton>
-      <ActionButton type="submit" form={formId} disabled={confirming || stale()}>{outboundMode ? "保存出站" : (isNew ? "添加到草稿" : "采用连接设置")}</ActionButton>
+      <ActionButton variant="outline" onClick={close} disabled={confirming || applying}>取消</ActionButton>
+      <ActionButton type="submit" form={formId} pending={applying} disabled={confirming || applying || stale()}>{outboundMode ? "保存出站" : (isNew ? "添加到草稿" : "采用连接设置")}</ActionButton>
     </div>}>
     {isNew && <p className="text-sm text-muted-foreground">使用当前核心实例独立的 Tailscale 节点身份；认证密钥用于将此服务器加入 Tailnet。</p>}
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
@@ -294,16 +318,14 @@ export function ServerConnectorConnectionDialog({ program, schemaVersion, connec
       } : item) };
       const graphReason = connectorGraphError(next.connectors, program.instance.adapterId);
       if (graphReason) { setError(graphReason); return; }
-      if (!current.current.onApply(next)) { setError("连接器已改变，请关闭后重新打开。"); return; }
-      active.current = false;
-      current.current.onClose();
+      void applyProgram(next);
     }} />
   </TaskDialog>;
   if (original?.openConnect || original?.connection.protocol === "openconnect") return <TaskDialog open size="lg" scrollMode="auto" bodyProps={{ className: "space-y-5" }} title={outboundMode ? (isNew ? "添加 OpenConnect 出站" : "编辑 OpenConnect 出站") : (isNew ? "新增 OpenConnect" : "编辑 OpenConnect")}
-    onOpenChange={open => { if (!open) close(); }} pending={confirming}
+    onOpenChange={open => { if (!open && !applying) close(); }} pending={confirming || applying}
     footer={<div className="flex flex-wrap justify-end gap-2">
-      <ActionButton variant="outline" onClick={close} disabled={confirming}>取消</ActionButton>
-      <ActionButton type="submit" form={formId} disabled={confirming || stale()}>{submitText}</ActionButton>
+      <ActionButton variant="outline" onClick={close} disabled={confirming || applying}>取消</ActionButton>
+      <ActionButton type="submit" form={formId} pending={applying} disabled={confirming || applying || stale()}>{submitText}</ActionButton>
     </div>}>
     {!outboundMode && isNew && <p className="text-sm text-muted-foreground">添加后不会自动更改默认去向；请在规则或默认去向中选择此连接器。</p>}
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
@@ -321,16 +343,14 @@ export function ServerConnectorConnectionDialog({ program, schemaVersion, connec
         } : item) };
         const graphReason = connectorGraphError(next.connectors, program.instance.adapterId);
         if (graphReason) { setError(graphReason); return; }
-        if (!current.current.onApply(next)) { setError("连接器已改变，请关闭后重新打开。"); return; }
-        active.current = false;
-        current.current.onClose();
+        void applyProgram(next);
       }} />
   </TaskDialog>;
   if (original?.openVpn) return <TaskDialog open size="lg" scrollMode="auto" bodyProps={{ className: "space-y-5" }} title={outboundMode ? (isNew ? "添加 OpenVPN 出站" : "编辑 OpenVPN 出站") : (isNew ? "新增 OpenVPN" : "编辑 OpenVPN")}
-    onOpenChange={open => { if (!open) close(); }} pending={confirming}
+    onOpenChange={open => { if (!open && !applying) close(); }} pending={confirming || applying}
     footer={<div className="flex flex-wrap justify-end gap-2">
-      <ActionButton variant="outline" onClick={close} disabled={confirming}>取消</ActionButton>
-      <ActionButton type="submit" form={formId} disabled={confirming || stale()}>{submitText}</ActionButton>
+      <ActionButton variant="outline" onClick={close} disabled={confirming || applying}>取消</ActionButton>
+      <ActionButton type="submit" form={formId} pending={applying} disabled={confirming || applying || stale()}>{submitText}</ActionButton>
     </div>}>
     {!outboundMode && isNew && <p className="text-sm text-muted-foreground">新增后不会自动更改默认去向；请在规则或默认去向中选择此连接器，再保存并检查配置。</p>}
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
@@ -344,9 +364,7 @@ export function ServerConnectorConnectionDialog({ program, schemaVersion, connec
         const next = { ...program, connectors: program.connectors!.map(item => item.id === connectorId ? { ...item, name: outboundMode ? (outboundName.trim() || item.name) : item.name, connection, openVpn, openVpnDns, tcp: undefined, sourceAddress: undefined, bindInterface: undefined, connectTimeoutSeconds: undefined, udpFragment: undefined, tlsSessionResumption: undefined, tlsCaPem: undefined, tlsHandshakeTimeoutSeconds: undefined, tlsMinVersion: undefined, tlsMaxVersion: undefined } : item) };
         const graphReason = connectorGraphError(next.connectors, program.instance.adapterId);
         if (graphReason) { setError(graphReason); return; }
-        if (!current.current.onApply(next)) { setError("连接器已改变，请关闭后重新打开。"); return; }
-        active.current = false;
-        current.current.onClose();
+        void applyProgram(next);
       }} />
   </TaskDialog>;
   const siblingOutbounds = (program.connectors || []).filter((item) => item.id !== connectorId);
@@ -372,10 +390,10 @@ export function ServerConnectorConnectionDialog({ program, schemaVersion, connec
     initial.networkNamespace ||
     (initial.tcp && Object.values(initial.tcp).some((v) => v !== undefined && v !== false && v !== "")),
   );
-  return <TaskDialog open size="lg" scrollMode="auto" bodyProps={{ className: "space-y-5" }} title={outboundMode ? (isNew ? "添加出站" : "编辑出站") : (isNew ? "新增连接器" : "编辑连接参数")} onOpenChange={(open) => { if (!open) close(); }} pending={confirming}
+  return <TaskDialog open size="lg" scrollMode="auto" bodyProps={{ className: "space-y-5" }} title={outboundMode ? (isNew ? "添加出站" : "编辑出站") : (isNew ? "新增连接器" : "编辑连接参数")} onOpenChange={(open) => { if (!open && !applying) close(); }} pending={confirming || applying}
     footer={<div className="flex flex-wrap justify-end gap-2">
-      <ActionButton variant="outline" onClick={close} disabled={confirming}>取消</ActionButton>
-      <ActionButton type="submit" form={formId} disabled={!!reason || confirming || stale()}>{submitText}</ActionButton>
+      <ActionButton variant="outline" onClick={close} disabled={confirming || applying}>取消</ActionButton>
+      <ActionButton type="submit" form={formId} pending={applying} disabled={!!reason || confirming || applying || stale()}>{submitText}</ActionButton>
     </div>}>
     {!outboundMode && (
       <div className="space-y-1 rounded-lg border bg-muted/30 px-4 py-3">
@@ -384,10 +402,10 @@ export function ServerConnectorConnectionDialog({ program, schemaVersion, connec
       </div>
     )}
     {(reason || error || stale()) && <p role="alert" className="text-sm text-destructive">{reason || error || "策略草稿已改变，请关闭后重新打开连接参数。"}</p>}
-    {!reason && original && <AppForm form={form} id={formId} initialValues={initial} disabled={confirming}
+    {!reason && original && <AppForm form={form} id={formId} initialValues={initial} disabled={confirming || applying}
       onValuesChange={() => { setDirty(true); setError(""); }}
       onFinish={() => {
-        if (!active.current || confirming || stale()) return;
+        if (!active.current || confirming || applying || stale()) return;
         const draft = form.getFieldsValue(true).connection;
         const connectionDraft = xray && draft?.transport?.type === "ws"
           ? { ...draft, transport: { ...draft.transport, earlyDataHeaderName: draft.transport.maxEarlyData ? "Sec-WebSocket-Protocol" : undefined } }

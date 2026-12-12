@@ -165,18 +165,30 @@ func (s *Store) importBackupMode(ctx context.Context, l BackupLimits, produce fu
 	}
 	// Limit SQLite cache and database growth as well as archive bytes. WAL can
 	// temporarily approach another database-sized file during the atomic import.
-	var pageSize int64
+	var pageSize, origMaxPageCount, origCacheSize int64
 	if err := s.db.QueryRowContext(ctx, `PRAGMA page_size`).Scan(&pageSize); err != nil {
+		return err
+	}
+	if err := s.db.QueryRowContext(ctx, `PRAGMA max_page_count`).Scan(&origMaxPageCount); err != nil {
+		return err
+	}
+	if err := s.db.QueryRowContext(ctx, `PRAGMA cache_size`).Scan(&origCacheSize); err != nil {
 		return err
 	}
 	if _, err := s.db.ExecContext(ctx, fmt.Sprintf("PRAGMA cache_size=-8192; PRAGMA temp_store=MEMORY; PRAGMA max_page_count=%d", (2*l.MaxBytes+(16<<20))/pageSize)); err != nil {
 		return err
 	}
+	defer func() {
+		_, _ = s.db.Exec(fmt.Sprintf("PRAGMA max_page_count=%d; PRAGMA cache_size=%d", origMaxPageCount, origCacheSize))
+	}()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, `UPDATE counters SET value=value WHERE kind='admission-lock'`); err != nil {
+		return err
+	}
 	var occupied int
 	if err = tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM records WHERE NOT (kind='metadata' AND id='key-check'))+(SELECT count(*) FROM identities)+(SELECT count(*) FROM token_index)+(SELECT count(*) FROM counters)`).Scan(&occupied); err != nil {
 		return err

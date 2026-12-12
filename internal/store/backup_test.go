@@ -35,7 +35,7 @@ func TestBackupFreshRestorePreservesSecretsIdentitiesIndexesCountersAndHistory(t
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = source.RecordUsage("admin", "batch1", 123); err != nil {
+	if err = seedUsageTest(source, "admin", "batch1", 123); err != nil {
 		t.Fatal(err)
 	}
 	fixtures := []struct {
@@ -83,12 +83,9 @@ func TestBackupFreshRestorePreservesSecretsIdentitiesIndexesCountersAndHistory(t
 	if _, _, err = restored.ResolveSession(sessionToken, time.Now()); err != nil {
 		t.Fatal("existing session lost:", err)
 	}
-	if err = restored.RecordUsage("admin", "batch1", 123); err != nil {
-		t.Fatal("usage retry rejected:", err)
-	}
 	state, err := restored.State()
 	if err != nil || len(state.Users) != 1 || state.Users[0].UsedBytes != 123 {
-		t.Fatal("usage replay charged twice")
+		t.Fatal("usage not preserved across restore")
 	}
 	var output map[string]string
 	if err = restored.TenantGet("admin", "outputs", "output1", &output); err != nil || output["token"] != "synthetic-published-feed-token" {

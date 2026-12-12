@@ -140,10 +140,9 @@ func resolveAndPin(ctx context.Context, dest M.Socksaddr, policy compiledDestina
 		return M.Socksaddr{}, "", errors.New("destination domain resolution failed")
 	}
 	for _, candidate := range addrs {
-		ip := candidate.Unmap()
-		if policy.allows(ip) {
-			return M.SocksaddrFrom(ip, dest.Port), host, nil
+		if !policy.allows(candidate.Unmap()) {
+			return M.Socksaddr{}, "", errors.New("resolved destination IPs denied by entry policy")
 		}
 	}
-	return M.Socksaddr{}, "", errors.New("resolved destination IPs denied by entry policy")
+	return M.SocksaddrFrom(addrs[0].Unmap(), dest.Port), host, nil
 }

@@ -3,9 +3,7 @@ package httpapi
 import (
 	"context"
 	"crypto/subtle"
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -277,11 +275,7 @@ func (h *server) oidcComplete(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		TOTP string `json:"totp"`
 	}
-	decoder := json.NewDecoder(r.Body)
-	decoder.DisallowUnknownFields()
-	var extra any
-	if decoder.Decode(&in) != nil || decoder.Decode(&extra) != io.EOF {
-		fail(w, 401, "login expired or invalid; sign in again")
+	if !decode(w, r, &in) {
 		return
 	}
 	a, session, token, err := h.s.CompleteOIDCLogin(*f.account, strings.TrimSpace(in.TOTP), time.Now())

@@ -128,25 +128,23 @@ func (h *server) reconcileAppliedInstanceDeployment(desired controlprotocol.Desi
 							nextName = route.Name
 						}
 						if !reflect.DeepEqual(grant.Connection, conn) || grant.Name != nextName {
-							var exactGrantRaw json.RawMessage
-							if h.s.Get(tenantKind, grant.ID, &exactGrantRaw) == nil {
-								updated := grant
-								updated.Connection = conn
-								updated.Name = nextName
-								compares := []store.RecordCompare{{Kind: tenantKind, ID: grant.ID, Expected: exactGrantRaw}}
-								writes := []store.RecordWrite{{Kind: tenantKind, ID: grant.ID, Value: updated}}
-								verID := grant.ID + ":" + grant.CredentialVersion
-								var exactVerRaw json.RawMessage
-								if h.s.Get(versionKind, verID, &exactVerRaw) == nil {
-									compares = append(compares, store.RecordCompare{Kind: versionKind, ID: verID, Expected: exactVerRaw})
-									writes = append(writes, store.RecordWrite{Kind: versionKind, ID: verID, Value: connectionDigest(conn)})
-								} else if errors.Is(h.s.Get(versionKind, verID, &exactVerRaw), store.ErrNotFound) {
-									compares = append(compares, store.RecordCompare{Kind: versionKind, ID: verID, Expected: nil})
-									writes = append(writes, store.RecordWrite{Kind: versionKind, ID: verID, Value: connectionDigest(conn)})
-								}
-								if h.s.CompareAndPutRecords(compares, writes) == nil {
-									grant = updated
-								}
+							updated := grant
+							updated.Connection = conn
+							updated.Name = nextName
+							compares := []store.RecordCompare{{Kind: tenantKind, ID: grant.ID, Expected: eRaw}}
+							writes := []store.RecordWrite{{Kind: tenantKind, ID: grant.ID, Value: updated}}
+							verID := grant.ID + ":" + grant.CredentialVersion
+							var exactVerRaw json.RawMessage
+							verErr := h.s.Get(versionKind, verID, &exactVerRaw)
+							if verErr == nil {
+								compares = append(compares, store.RecordCompare{Kind: versionKind, ID: verID, Expected: exactVerRaw})
+								writes = append(writes, store.RecordWrite{Kind: versionKind, ID: verID, Value: connectionDigest(conn)})
+							} else if errors.Is(verErr, store.ErrNotFound) {
+								compares = append(compares, store.RecordCompare{Kind: versionKind, ID: verID, Expected: nil})
+								writes = append(writes, store.RecordWrite{Kind: versionKind, ID: verID, Value: connectionDigest(conn)})
+							}
+							if (verErr == nil || errors.Is(verErr, store.ErrNotFound)) && h.s.CompareAndPutRecords(compares, writes) == nil {
+								grant = updated
 							}
 						}
 					}
@@ -222,17 +220,23 @@ func (h *server) reconcileForwardingPathOutputIfEligible(owner string, out *Outp
 		return false
 	}
 	grants := make([]PublicEntryGrant, len(out.PlatformDependencies))
+	grantRaws := make([]json.RawMessage, len(out.PlatformDependencies))
 	fpRoutes := map[string]domain.ForwardingPath{}
 	fpInstanceIDs := map[string]bool{}
 	for i, dep := range out.PlatformDependencies {
+		var gRaw json.RawMessage
+		if h.s.TenantGet(owner, "platform-entries", dep.ID, &gRaw) != nil {
+			return false
+		}
 		var g PublicEntryGrant
-		if h.s.TenantGet(owner, "platform-entries", dep.ID, &g) != nil {
+		if json.Unmarshal(gRaw, &g) != nil {
 			return false
 		}
 		if g.Revoked || g.RouteID != dep.RouteID || g.CredentialVersion != dep.CredentialVersion || g.PublishedRouteID == "" {
 			return false
 		}
 		grants[i] = g
+		grantRaws[i] = gRaw
 		if _, seen := fpRoutes[dep.RouteID]; !seen {
 			var fp domain.ForwardingPath
 			if h.s.Get("forwarding-paths", dep.RouteID, &fp) == nil {
@@ -280,18 +284,21 @@ func (h *server) reconcileForwardingPathOutputIfEligible(owner string, out *Outp
 			if connectionDigest(g.Connection) != connectionDigest(resolved) {
 				tenantKind := store.TenantKind(owner, "platform-entries")
 				versionKind := store.TenantKind(owner, "entry-versions")
-				var exactRaw json.RawMessage
-				if h.s.Get(tenantKind, g.ID, &exactRaw) == nil {
-					updated := g
-					updated.Connection = resolved
-					compares := []store.RecordCompare{{Kind: tenantKind, ID: g.ID, Expected: exactRaw}}
-					writes := []store.RecordWrite{{Kind: tenantKind, ID: g.ID, Value: updated}}
-					verID := g.ID + ":" + g.CredentialVersion
-					var exactVerRaw json.RawMessage
-					if h.s.Get(versionKind, verID, &exactVerRaw) == nil {
-						compares = append(compares, store.RecordCompare{Kind: versionKind, ID: verID, Expected: exactVerRaw})
-						writes = append(writes, store.RecordWrite{Kind: versionKind, ID: verID, Value: connectionDigest(resolved)})
-					}
+				updated := g
+				updated.Connection = resolved
+				compares := []store.RecordCompare{{Kind: tenantKind, ID: g.ID, Expected: grantRaws[i]}}
+				writes := []store.RecordWrite{{Kind: tenantKind, ID: g.ID, Value: updated}}
+				verID := g.ID + ":" + g.CredentialVersion
+				var exactVerRaw json.RawMessage
+				verErr := h.s.Get(versionKind, verID, &exactVerRaw)
+				if verErr == nil {
+					compares = append(compares, store.RecordCompare{Kind: versionKind, ID: verID, Expected: exactVerRaw})
+					writes = append(writes, store.RecordWrite{Kind: versionKind, ID: verID, Value: connectionDigest(resolved)})
+				} else if errors.Is(verErr, store.ErrNotFound) {
+					compares = append(compares, store.RecordCompare{Kind: versionKind, ID: verID, Expected: nil})
+					writes = append(writes, store.RecordWrite{Kind: versionKind, ID: verID, Value: connectionDigest(resolved)})
+				}
+				if verErr == nil || errors.Is(verErr, store.ErrNotFound) {
 					_ = h.s.CompareAndPutRecords(compares, writes)
 				}
 			}

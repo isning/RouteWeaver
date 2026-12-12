@@ -846,7 +846,7 @@ const legacyChange = (variant: Variant) =>
 function Caller({ variant }: { variant: Variant }) {
   const [draft, setDraft] = useState("Unchanged draft");
   const policy = usePolicyChange({
-    mode: variant === "resource" ? "guarded-service" : "legacy-replacement",
+    mode: variant === "resource" ? "guarded-service" : variant === "affected" ? "guarded-group" : "guarded-entitlement",
     users: [],
     services: [saved],
     routes: [],
@@ -867,7 +867,7 @@ function Caller({ variant }: { variant: Variant }) {
                   { service: proposed },
                   { exists: true, revision: "opened-modal" },
                 )
-              : policy.propose(legacyChange(variant))
+              : policy.propose(legacyChange(variant), { exists: true, revision: "opened-modal" })
           }
         >
           Preview

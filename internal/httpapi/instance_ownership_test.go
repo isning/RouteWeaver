@@ -71,7 +71,7 @@ func copyOwned(t *testing.T, f fleetFixture, id string) {
 			t.Fatal(e)
 		}
 		routes := []string{otherRoute}
-		if e := f.s.PutEntitlement(service.Entitlement{UserID: otherUser, StartsAt: time.Now().Add(-time.Hour), RouteIDsOverride: &routes, Cycle: service.CyclePolicy{Mode: "none"}}); e != nil {
+		if e := putTestEntitlement(f.s, service.Entitlement{UserID: otherUser, StartsAt: time.Now().Add(-time.Hour), RouteIDsOverride: &routes, Cycle: service.CyclePolicy{Mode: "none"}}); e != nil {
 			t.Fatal(e)
 		}
 		if len(p.Principals) > 0 {

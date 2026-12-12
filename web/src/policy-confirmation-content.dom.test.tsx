@@ -153,8 +153,9 @@ function Caller({
   users?: NamedRecord[];
   services?: NamedRecord[];
 }) {
+  const mode = change.group ? "guarded-group" : change.entitlement ? "guarded-entitlement" : "guarded-service";
   const policy = usePolicyChange({
-    mode: "legacy-replacement",
+    mode,
     users,
     services,
     routes: [],
@@ -162,7 +163,7 @@ function Caller({
   });
   return (
     <>
-      <Button onClick={() => policy.propose(change)}>预览影响</Button>
+      <Button onClick={() => policy.propose(change, { exists: true, revision: "opened-test" })}>预览影响</Button>
       {policy.dialog}
     </>
   );

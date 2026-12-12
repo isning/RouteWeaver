@@ -292,7 +292,7 @@ export function IndependentOutputTasks({
             ))}
           </ul>
         )}
-        {(tasks.data?.items.length || 0) > visibleCount && (
+        {orderedTasks.length > visibleCount && (
           <ActionButton
             variant="outline"
             onClick={() => setVisibleCount((value) => value + 10)}

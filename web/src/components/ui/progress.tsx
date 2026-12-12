@@ -9,6 +9,9 @@ function Progress({
   value,
   ...props
 }: React.ComponentProps<typeof ProgressPrimitive.Root>) {
+  const max = typeof props.max === "number" && props.max > 0 ? props.max : 100
+  const percentage = Math.min(100, Math.max(0, ((value ?? 0) / max) * 100))
+
   return (
     <ProgressPrimitive.Root
       data-slot="progress"
@@ -22,7 +25,7 @@ function Progress({
       <ProgressPrimitive.Indicator
         data-slot="progress-indicator"
         className="size-full flex-1 bg-primary transition-transform duration-300 ease-out motion-reduce:transition-none"
-        style={{ transform: `translateX(-${100 - (value || 0)}%)` }}
+        style={{ transform: `translateX(-${100 - percentage}%)` }}
       />
     </ProgressPrimitive.Root>
   )

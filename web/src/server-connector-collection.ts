@@ -93,17 +93,40 @@ function unknownCondition(match: ServerProgram["rules"][number]["match"]) {
   return false;
 }
 function unknownReferences(program: ServerProgram) {
-  if (extraKeys(program, ["instance", "listener", "egress", "rules", "resources", "tls", "defaultAction", "connectors", "principals", "destinationPolicy", "xrayFreedom"])) return true;
-  if (extraKeys(program.instance, ["id", "name", "hostId", "adapterId", "version", "nativeOverride"]) ||
-    extraKeys(program.listener, ["revisionToken", "authentication", "id", "instanceId", "name", "connection"]) || unknownConnection(program.listener.connection) ||
+  if (extraKeys(program, ["instance", "listener", "egress", "rules", "resources", "tls", "defaultAction", "connectors", "principals", "destinationPolicy", "xrayFreedom", "directOutbound"])) return true;
+  if (extraKeys(program.instance, [
+    "id", "name", "hostId", "adapterId", "version", "ntp", "cache", "fakeIP",
+    "dnsCacheCapacity", "dnsClientSubnet", "dnsCacheRefresh", "dnsCacheDisabled", "dnsCacheDisableExpire",
+    "dnsUpstream", "dnsRoutes", "dnsHosts", "logLevel", "logTimestamp", "disableAccessLog", "logDNS",
+    "logAddressMask", "nativeOverride", "destinationPolicy", "xrayFreedom", "directOutbound",
+  ]) ||
+    extraKeys(program.listener, [
+      "boundRoute", "boundRoutes", "disableDefaultIngress", "ingresses", "masque", "tun",
+      "transparentProxy", "portForward", "cloudflared", "shadowTls", "multiplex", "listenInterface",
+      "ipv6Only", "tlsEchKeyPem", "tlsHandshakeTimeoutSeconds", "tlsClientAuth", "tlsClientCaPem",
+      "tlsClientPublicKeySha256", "tlsKernelTx", "tlsKernelRx", "tlsCertificateProvider",
+      "tlsCertificateProviderConfig", "tlsCurves", "tlsCipherSuites", "tlsSessionResumption",
+      "tlsRejectUnknownSni", "tlsMinVersion", "tlsMaxVersion", "fallbackHost", "fallbackPort",
+      "fallbackListenerId", "fallbackProxyVersion", "fallbacks", "anytlsPaddingScheme", "hysteria2",
+      "shadowsocks", "hysteria", "tuic", "udp", "acceptProxyProtocol", "sniff", "sniffProtocols",
+      "tcp", "realityServer", "certificateId", "revisionToken", "authentication", "id", "instanceId",
+      "name", "connection",
+    ]) || unknownConnection(program.listener.connection) ||
     extraKeys(program.tls, ["certificatePem", "privateKeyPem", "certificatePath", "keyPath", "reality"]) ||
     extraKeys(program.tls?.reality, ["privateKey", "handshakeServer", "handshakePort", "shortIds", "serverNames", "maxTimeDifferenceMs"]) ||
     extraKeys(program.destinationPolicy, ["allowCidrs"]) ||
-    extraKeys(program.xrayFreedom, ["redirectHost", "redirectPort", "proxyProtocol", "domainStrategy"])) return true;
+    extraKeys(program.xrayFreedom, ["redirectHost", "redirectPort", "proxyProtocol", "domainStrategy"]) ||
+    extraKeys(program.directOutbound, ["bindInterface", "routingMark", "sourceAddress"])) return true;
   if (extraKeys(program.defaultAction, ["kind", "ref"]) || (program.defaultAction && !["direct", "reject", "forward"].includes(program.defaultAction.kind))) return true;
   for (const rule of program.rules || []) if (!rule?.action || extraKeys(rule, ["id", "match", "action"]) || extraKeys(rule.action, ["kind", "ref"]) || !["direct", "reject", "forward"].includes(rule.action.kind) || unknownCondition(rule.match)) return true;
   for (const resource of program.resources || []) if (extraKeys(resource, ["revisionToken", "acceptedVersion", "sizeBytes", "canRefresh", "acceptedAt", "refreshStatus", "lastRefreshError", "inspection", "id", "name", "ownerId", "revision", "digest", "format", "formatVersion", "behavior", "location", "path", "url", "visibility", "updatePolicy", "intervalSeconds"])) return true;
-  for (const connector of program.connectors || []) if (extraKeys(connector, ["id", "connection", "via", "wireGuard", "openVpn", "openVpnDns", "openConnect", "tailscale"]) || unknownConnection(connector.connection)) return true;
+  for (const connector of program.connectors || []) if (extraKeys(connector, [
+    "id", "name", "connection", "via", "wireGuard", "openVpn", "openVpnDns", "openConnect", "tailscale",
+    "tcp", "sourceAddress", "ipv4BindAddress", "ipv6BindAddress", "bindInterface", "connectTimeoutSeconds",
+    "routingMark", "networkNamespace", "protectPath", "domainResolver", "udpFragment", "bindAddressNoPort",
+    "reuseAddress", "tcpMultiPath", "tlsSessionResumption", "tlsCaPem", "tlsHandshakeTimeoutSeconds",
+    "tlsMinVersion", "tlsMaxVersion",
+  ]) || unknownConnection(connector.connection)) return true;
   return false;
 }
 export function removeServerConnector(program: ServerProgram, schemaVersion: string, id: string): Result {

@@ -77,7 +77,7 @@ func TestUserCreationValidationCodesAreExplicitAndLegacyWritesRemainCompatible(t
 	if code != http.StatusOK || body["usedBytes"] != float64(0) {
 		t.Fatalf("legacy create: %d %s", code, raw)
 	}
-	if err := s.RecordUsage(input.ID, "observed", 25); err != nil {
+	if err := recordTestUsage(s, input.ID, "observed", 25); err != nil {
 		t.Fatal(err)
 	}
 	input.Name, input.QuotaBytes, input.UsedBytes = "Updated by POST", 200, 0
@@ -165,7 +165,7 @@ func TestUserGuardedCreationRetryDoesNotReplaceNewerUser(t *testing.T) {
 	if code != http.StatusOK || created["id"] != "guarded" || created["usedBytes"] != float64(0) {
 		t.Fatalf("guarded create: %d %s", code, raw)
 	}
-	if err := s.RecordUsage(input.ID, "observed", 35); err != nil {
+	if err := recordTestUsage(s, input.ID, "observed", 35); err != nil {
 		t.Fatal(err)
 	}
 	newer := domain.User{ID: input.ID, Name: "Newer", Enabled: false, QuotaBytes: 200}

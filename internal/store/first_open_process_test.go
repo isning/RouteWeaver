@@ -126,13 +126,20 @@ func TestFirstOpenAcrossProcesses(t *testing.T) {
 }
 
 func TestFirstOpenWALContentionIsBoundedAndRecoverable(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "legacy.db")
+	path := filepath.Join(t.TempDir(), "state.db")
+	initStore, err := store.Open(path, make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = initStore.Close(); err != nil {
+		t.Fatal(err)
+	}
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err = db.Exec(`CREATE TABLE records(kind TEXT NOT NULL,id TEXT NOT NULL,data BLOB NOT NULL,PRIMARY KEY(kind,id))`); err != nil {
+	if _, err = db.Exec(`PRAGMA journal_mode=DELETE`); err != nil {
 		t.Fatal(err)
 	}
 	tx, err := db.Begin()
@@ -160,9 +167,6 @@ func TestFirstOpenWALContentionIsBoundedAndRecoverable(t *testing.T) {
 	if elapsed := time.Since(start); elapsed < 4500*time.Millisecond || elapsed > 8*time.Second {
 		t.Fatalf("WAL contention did not honor its single wait budget: %v", elapsed)
 	}
-	if err = tx.QueryRow(`SELECT count(*) FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'`).Scan(&count); err != nil || count != 1 {
-		t.Fatalf("failed Open migrated schema: %d %v", count, err)
-	}
 	if err = tx.Rollback(); err != nil {
 		t.Fatal(err)
 	}
@@ -180,13 +184,20 @@ func TestFirstOpenWALContentionIsBoundedAndRecoverable(t *testing.T) {
 }
 
 func TestFirstOpenWaitsForReaderAndRestoresWriterWait(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "legacy.db")
+	path := filepath.Join(t.TempDir(), "state.db")
+	initStore, err := store.Open(path, make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = initStore.Close(); err != nil {
+		t.Fatal(err)
+	}
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err = db.Exec(`CREATE TABLE records(kind TEXT NOT NULL,id TEXT NOT NULL,data BLOB NOT NULL,PRIMARY KEY(kind,id))`); err != nil {
+	if _, err = db.Exec(`PRAGMA journal_mode=DELETE`); err != nil {
 		t.Fatal(err)
 	}
 	tx, err := db.Begin()

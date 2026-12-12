@@ -67,7 +67,7 @@ func newPathFixture(t *testing.T) pathFixture {
 func (f pathFixture) allowAliceRoutes(t *testing.T, routeIDs ...string) {
 	t.Helper()
 	ids := append([]string(nil), routeIDs...)
-	if err := f.s.PutEntitlement(service.Entitlement{
+	if err := putTestEntitlement(f.s, service.Entitlement{
 		UserID:           "alice",
 		StartsAt:         time.Now().Add(-time.Hour),
 		RouteIDsOverride: &ids,
@@ -1213,7 +1213,7 @@ func TestForwardingPathLifecycleInvariants(t *testing.T) {
 		},
 	}, 200)
 	for _, uid := range []string{userA.id, userB.id} {
-		if err := f.s.PutEntitlement(service.Entitlement{
+		if err := putTestEntitlement(f.s, service.Entitlement{
 			UserID:           uid,
 			StartsAt:         time.Now().Add(-time.Hour),
 			RouteIDsOverride: &routeIDs,
@@ -1383,7 +1383,7 @@ func TestForwardingPathLifecycleInvariants(t *testing.T) {
 
 	// Invariant 1b (P0 security fence): Pausing userB must block heartbeat renewal
 	// and transition agent-service-intents to review_required with PolicyRefresh == nil.
-	if err := f.s.PutEntitlement(service.Entitlement{
+	if err := putTestEntitlement(f.s, service.Entitlement{
 		UserID:           userB.id,
 		StartsAt:         time.Now().Add(-time.Hour),
 		Paused:           true,
@@ -1419,7 +1419,7 @@ func TestForwardingPathLifecycleInvariants(t *testing.T) {
 	}
 
 	// Unpause userB and deploy the port-443 update.
-	if err := f.s.PutEntitlement(service.Entitlement{
+	if err := putTestEntitlement(f.s, service.Entitlement{
 		UserID:           userB.id,
 		StartsAt:         time.Now().Add(-time.Hour),
 		Paused:           false,
@@ -1519,7 +1519,7 @@ func TestForwardingPathSaveNoLegacyRouteDuplicateAndExposureCleanup(t *testing.T
 		t.Fatalf("expected published-routes/pub-clean to exist, got err=%v", err)
 	}
 	ids := []string{"pub-clean"}
-	if err := f.s.PutEntitlement(service.Entitlement{
+	if err := putTestEntitlement(f.s, service.Entitlement{
 		UserID: alice.id, StartsAt: time.Now().Add(-time.Hour),
 		RouteIDsOverride: &ids, Cycle: service.CyclePolicy{Mode: "none"},
 	}); err != nil {
@@ -1731,7 +1731,7 @@ func TestMePlatformEntriesSkipsConflictingUnmanagedEntry(t *testing.T) {
 		"hops": []map[string]any{{"kind": "managed", "endpointId": "ep-us-conf"}},
 	}, 200)
 	ids := []string{"pub-conf"}
-	if err := f.s.PutEntitlement(service.Entitlement{
+	if err := putTestEntitlement(f.s, service.Entitlement{
 		UserID: alice.id, StartsAt: time.Now().Add(-time.Hour),
 		RouteIDsOverride: &ids, Cycle: service.CyclePolicy{Mode: "none"},
 	}); err != nil {

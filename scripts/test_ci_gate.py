@@ -50,7 +50,7 @@ class CIGateTests(unittest.TestCase):
         # Keeping the same group retains GitHub's normal pending-run replacement.
         self.assertEqual(concurrency, (
             "  group: routeweaver-${{ github.workflow }}-${{ github.ref }}\n"
-            "  cancel-in-progress: ${{ github.ref != 'refs/heads/ux-task-journeys-20261108' }}\n"
+            "  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}\n"
         ))
 
     def test_workflow_declares_and_aggregates_every_required_gate(self):

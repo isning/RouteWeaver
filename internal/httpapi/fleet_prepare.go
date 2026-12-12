@@ -630,7 +630,10 @@ func (h *server) restoreCurrentFleetPrincipals(p *preparedFleet, program *domain
 	}
 	for _, user := range users {
 		overview, err := h.overview(user.ID, time.Now().UTC())
-		if err != nil || overview.Status != "active" {
+		if err != nil {
+			return err
+		}
+		if overview.Status != "active" {
 			continue
 		}
 		allowedRoutes := map[string]bool{}

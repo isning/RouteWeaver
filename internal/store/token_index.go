@@ -48,17 +48,17 @@ func (s *Store) PutWithToken(kind, id string, value any, indexKind, oldDigest, n
 	if e = s.putTx(tx, kind, id, value); e != nil {
 		return e
 	}
+	effectiveRecordID := recordID
+	if effectiveRecordID == "" {
+		effectiveRecordID = tokenRecordID(kind, id)
+	}
 	if oldDigest != "" {
-		delRecordID := recordID
-		if delRecordID == "" {
-			delRecordID = tokenRecordID(kind, id)
-		}
-		if _, e = tx.Exec(`DELETE FROM token_index WHERE kind=? AND digest=? AND record_id=?`, indexKind, oldDigest, delRecordID); e != nil {
+		if _, e = tx.Exec(`DELETE FROM token_index WHERE kind=? AND digest=? AND record_id=?`, indexKind, oldDigest, effectiveRecordID); e != nil {
 			return e
 		}
 	}
 	if newDigest != "" {
-		if _, e = tx.Exec(`INSERT INTO token_index(kind,digest,record_id) VALUES(?,?,?)`, indexKind, newDigest, recordID); e != nil {
+		if _, e = tx.Exec(`INSERT INTO token_index(kind,digest,record_id) VALUES(?,?,?)`, indexKind, newDigest, effectiveRecordID); e != nil {
 			return e
 		}
 	}
@@ -88,17 +88,17 @@ func (s *Store) CompareInputsAndPutWithToken(kind, id string, expected, value an
 	if e = s.putTx(tx, kind, id, value); e != nil {
 		return e
 	}
+	effectiveRecordID := recordID
+	if effectiveRecordID == "" {
+		effectiveRecordID = tokenRecordID(kind, id)
+	}
 	if oldDigest != "" {
-		delRecordID := recordID
-		if delRecordID == "" {
-			delRecordID = tokenRecordID(kind, id)
-		}
-		if _, e = tx.Exec(`DELETE FROM token_index WHERE kind=? AND digest=? AND record_id=?`, indexKind, oldDigest, delRecordID); e != nil {
+		if _, e = tx.Exec(`DELETE FROM token_index WHERE kind=? AND digest=? AND record_id=?`, indexKind, oldDigest, effectiveRecordID); e != nil {
 			return e
 		}
 	}
 	if newDigest != "" {
-		if _, e = tx.Exec(`INSERT INTO token_index(kind,digest,record_id) VALUES(?,?,?)`, indexKind, newDigest, recordID); e != nil {
+		if _, e = tx.Exec(`INSERT INTO token_index(kind,digest,record_id) VALUES(?,?,?)`, indexKind, newDigest, effectiveRecordID); e != nil {
 			return e
 		}
 	}

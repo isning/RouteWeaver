@@ -95,7 +95,7 @@ func TestPrivateExternalFeedDoesNotConsumePlatformServiceEligibility(t *testing.
 			if err := s.PutUser(domain.User{ID: otherID, Name: "Other user", Enabled: true}); err != nil {
 				t.Fatal(err)
 			}
-			if err := s.PutEntitlement(service.Entitlement{UserID: otherID, StartsAt: now.Add(-time.Hour), Cycle: service.CyclePolicy{Mode: "none"}}); err != nil {
+			if err := putTestEntitlement(s, service.Entitlement{UserID: otherID, StartsAt: now.Add(-time.Hour), Cycle: service.CyclePolicy{Mode: "none"}}); err != nil {
 				t.Fatal(err)
 			}
 			pausePath := srv.URL + "/api/users/batch-service-pause"

@@ -267,7 +267,7 @@ func groupEditFixture(t *testing.T) (*store.Store, service.Group, time.Time) {
 		if err := s.PutUser(domain.User{ID: id, Name: "Same display name", Enabled: true}); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.PutEntitlement(service.Entitlement{UserID: id, Cycle: service.CyclePolicy{Mode: "none", Timezone: "UTC+8"}}); err != nil {
+		if err := putEntitlementTest(s, service.Entitlement{UserID: id, Cycle: service.CyclePolicy{Mode: "none", Timezone: "UTC+8"}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -557,7 +557,7 @@ func TestGroupEditGuardKeepsFirstCalendarAnchorAndPreviewNonPersistence(t *testi
 
 func TestGroupEditGuardPreservesIssuedBudgetBlocker(t *testing.T) {
 	s, _, _, scope, now := admissionFixture(t)
-	if err := s.PutEntitlement(service.Entitlement{UserID: "account", StartsAt: now.Add(-time.Hour), Cycle: service.CyclePolicy{Mode: "none", Timezone: "UTC+8"}}); err != nil {
+	if err := putEntitlementTest(s, service.Entitlement{UserID: "account", StartsAt: now.Add(-time.Hour), Cycle: service.CyclePolicy{Mode: "none", Timezone: "UTC+8"}}); err != nil {
 		t.Fatal(err)
 	}
 	group := service.Group{ID: "guarded-budget", Name: "Members", ServiceID: "plan", MemberIDs: []string{"account"}}

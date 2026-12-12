@@ -618,7 +618,7 @@ describe("infrastructure creation user tasks", () => {
       within(editor).getByLabelText("端点名称"),
       "Unsaved nested endpoint",
     );
-    await user.click(within(editor).getByRole("button", { name: "关闭" }));
+    await user.click(within(editor).getByRole("button", { name: "返回" }));
     let confirm = await screen.findByRole("alertdialog", {
       name: "放弃尚未保存的配置修改？",
     });
@@ -626,7 +626,7 @@ describe("infrastructure creation user tasks", () => {
     expect(
       (within(editor).getByLabelText("端点名称") as HTMLInputElement).value,
     ).toBe("Unsaved nested endpoint");
-    await user.click(within(editor).getByRole("button", { name: "关闭" }));
+    await user.click(within(editor).getByRole("button", { name: "返回" }));
     confirm = await screen.findByRole("alertdialog", {
       name: "放弃尚未保存的配置修改？",
     });

@@ -218,7 +218,12 @@ func (h *server) savePrincipalDelegation(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	proof.Compares = append(proof.Compares, store.RecordCompare{Kind: "principal-delegations", ID: id, Expected: expected})
-	audit := store.AuditEvent{ID: fmt.Sprintf("%d", now.UnixNano()), ActorID: current(r).Account.ID, Action: "principal-delegation.changed", TargetID: id, At: now}
+	auditID, err := auth.Token()
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	audit := store.AuditEvent{ID: auditID, ActorID: current(r).Account.ID, Action: "principal-delegation.changed", TargetID: id, At: now}
 	if err := h.s.CompareAndPutRecords(proof.Compares, []store.RecordWrite{{Kind: "principal-delegations", ID: id, Value: cap}, {Kind: "audit", ID: audit.ID, Value: audit}}); err != nil {
 		storeError(w, err)
 		return

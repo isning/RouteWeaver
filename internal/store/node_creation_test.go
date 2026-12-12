@@ -157,7 +157,7 @@ func TestCreateNodePreservesUsagePolicyAndServerInventory(t *testing.T) {
 	if err := s.PutUser(domain.User{ID: "shared-id", Name: "User", Enabled: true, QuotaBytes: 100}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordUsage("shared-id", "observed", 35); err != nil {
+	if err := seedUsageTest(s, "shared-id", "observed", 35); err != nil {
 		t.Fatal(err)
 	}
 	for _, kind := range []string{"hosts", "core-instances", "managed-endpoints", "server-deployments"} {

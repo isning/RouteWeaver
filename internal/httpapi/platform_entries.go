@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"encoding/json"
-	"strings"
 	"errors"
 	"fmt"
 	"github.com/go-chi/chi/v5"
@@ -10,6 +9,7 @@ import (
 	"routeweaver/internal/auth"
 	"routeweaver/internal/domain"
 	"routeweaver/internal/store"
+	"strings"
 	"time"
 )
 
@@ -170,7 +170,11 @@ func (h *server) registerEntryAdmin(r chi.Router) {
 				return nil, store.ErrConflict
 			}
 			v.Revoked = true
-			audit := store.AuditEvent{ID: fmt.Sprintf("%d", time.Now().UnixNano()), ActorID: current(r).Account.ID, Action: "entry.revoked", TargetID: user + ":" + id, At: time.Now().UTC()}
+			auditID, err := auth.Token()
+			if err != nil {
+				return nil, err
+			}
+			audit := store.AuditEvent{ID: auditID, ActorID: current(r).Account.ID, Action: "entry.revoked", TargetID: user + ":" + id, At: time.Now().UTC()}
 			return []store.RecordWrite{{Kind: store.TenantKind(user, "platform-entries"), ID: id, Value: v}, {Kind: "audit", ID: audit.ID, Value: audit}}, nil
 		})
 		if e != nil {
@@ -276,7 +280,10 @@ func (h *server) registerEntryAdmin(r chi.Router) {
 			storeError(w, e)
 			return
 		}
-		h.s.Audit(current(r).Account.ID, "entry.granted", v.ID)
+		if e := h.s.Audit(current(r).Account.ID, "entry.granted", v.ID); e != nil {
+			fail(w, http.StatusServiceUnavailable, "required audit unavailable")
+			return
+		}
 		writeJSON(w, 201, entrySummary(v))
 	})
 }
@@ -456,15 +463,6 @@ func (h *server) batchRevocationScope(anchorID, selectedID string, validated map
 	validated[anchorID], validated[selectedID] = anchor.DeploymentID, selected.DeploymentID
 	compares = append(compares, store.RecordCompare{Kind: "published-routes", ID: selectedID, Expected: selectedRaw})
 	return validated, compares, nil
-}
-
-// A static credential remains usable on the node until its revised draft is applied.
-func (h *server) revokeStaticPrincipal(kind string, raw json.RawMessage, grant PublicEntryGrant, actor string) error {
-	if grant.Revoked {
-		return nil
-	}
-	_, err := h.revokeEntries([]entryRevocation{{kind: kind, raw: raw, grant: grant}}, actor, nil)
-	return err
 }
 
 func (h *server) revokeEntries(targets []entryRevocation, actor string, compares []store.RecordCompare) ([]string, error) {

@@ -197,7 +197,10 @@ func (h *server) registerPathSelection(r chi.Router) {
 				}
 				prepared.review.Status = "draft-saved"
 				prepared.review.RevisionToken = h.recordRevision("published-routes", id, prepared.route)
-				h.s.Audit(current(r).Account.ID, "published-route.path-selected", id)
+				if err = h.s.Audit(current(r).Account.ID, "published-route.path-selected", id); err != nil {
+					fail(w, http.StatusServiceUnavailable, "required audit unavailable")
+					return
+				}
 			}
 			writeJSON(w, 200, prepared.review)
 		}

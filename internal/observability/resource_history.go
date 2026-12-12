@@ -64,8 +64,7 @@ func appendPoints(points []ResourcePoint, s Snapshot, now time.Time, interval, r
 			return h.Points, false
 		}
 		sameBucket := s.ObservedAt.Truncate(interval).Equal(last.ObservedAt.Truncate(interval))
-		gainsMemory := last.MemoryUsedBytes == nil && s.Metrics.MemoryTotalBytes > 0 && s.Metrics.MemoryAvailableBytes <= s.Metrics.MemoryTotalBytes
-		if sameBucket && !gainsMemory && (s.Continuity == "continuous" || s.Continuity == "interface_gap" || last.BreakBefore) {
+		if sameBucket && (s.Continuity == "continuous" || s.Continuity == "interface_gap" || last.BreakBefore) {
 			return h.Points, false
 		}
 	}

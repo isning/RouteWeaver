@@ -1433,7 +1433,7 @@ export function AdminPage({ page: selectedPage }: { page: Page }) {
           isNew={outboundNodeDialog.isNew}
           onEditingChange={() => {}}
           onClose={() => setOutboundNodeDialog(null)}
-          onApply={(nextProgram) => {
+          onApply={async (nextProgram) => {
             const updated = (nextProgram.connectors || []).find(
               (c) => c.id === outboundNodeDialog.connectorId,
             );
@@ -1442,21 +1442,20 @@ export function AdminPage({ page: selectedPage }: { page: Page }) {
             const url = outboundNodeDialog.isNew
               ? "/nodes"
               : `/nodes/${encodeURIComponent(payload.id)}`;
-            void request<NodeRecord>(url, {
-              method: outboundNodeDialog.isNew ? "POST" : "PUT",
-              body: JSON.stringify(payload),
-            })
-              .then(() => {
-                void client.invalidateQueries({ queryKey: ["admin-state"] });
-                void client.invalidateQueries({ queryKey: ["nodes"] });
-                void client.invalidateQueries({ queryKey: ["instance-deployments"] });
-                toast.success("连接端点已保存；在「线路」中选用并确认应用后生效。");
-                setOutboundNodeDialog(null);
-              })
-              .catch((err) => {
-                setError(err as Error);
+            try {
+              await request<NodeRecord>(url, {
+                method: outboundNodeDialog.isNew ? "POST" : "PUT",
+                body: JSON.stringify(payload),
               });
-            return true;
+              void client.invalidateQueries({ queryKey: ["admin-state"] });
+              void client.invalidateQueries({ queryKey: ["nodes"] });
+              void client.invalidateQueries({ queryKey: ["instance-deployments"] });
+              toast.success("连接端点已保存；在「线路」中选用并确认应用后生效。");
+              return true;
+            } catch (err) {
+              setError(err as Error);
+              return false;
+            }
           }}
         />
       )}
@@ -2789,6 +2788,7 @@ function BatchUserEditor({ users, services, ready, onClose }: { users: UserRecor
           : `已重置 ${result.users} 位用户的用量`);
       }
       void client.invalidateQueries({ queryKey: ["admin-state"] });
+      void client.invalidateQueries({ queryKey: ["effective-policy"] });
     },
   });
   return (

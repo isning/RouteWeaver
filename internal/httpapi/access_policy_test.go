@@ -133,7 +133,7 @@ func TestFutureCycleAnchorOverviewDoesNotExposeEffectiveQuota(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.PutEntitlement(service.Entitlement{
+	if err := putTestEntitlement(s, service.Entitlement{
 		UserID: user.id, StartsAt: anchor.Add(-time.Hour), Cycle: service.CyclePolicy{Mode: "monthly", Day: anchor.In(service.DefaultLocation).Day(), Anchor: anchor, Timezone: "UTC+8"},
 		ServiceID: "future-plan",
 	}); err != nil {
@@ -224,7 +224,7 @@ func TestEntitlementAPIHonorsExplicitCycleAnchorLaterThanStart(t *testing.T) {
 	if err != nil || atAnchor.Status != "active" || atAnchor.QuotaBytes != 500 {
 		t.Fatalf("service and quota did not begin at cycle anchor: %+v %v", atAnchor, err)
 	}
-	if err := s.RecordUsage(user.id, "anchor-history", 1); err != nil {
+	if err := recordTestUsage(s, user.id, "anchor-history", 1); err != nil {
 		t.Fatal(err)
 	}
 	input.Cycle.Anchor = anchor.Add(time.Hour)

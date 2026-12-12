@@ -130,10 +130,10 @@ type subscriptionPageDownload struct{ Label, URL, Format string }
 type subscriptionPageView struct {
 	subscriptionPageInfo
 	Usage, Quota, Expiry, BundleURL, ConfigURL, ConfigLabel, ConfigFormat, InfoURL, LinksURL, EncodedLinksURL, HappURL, FeedURL, SingBoxProfileURL string
-	ShadowrocketURL, V2RayNGURL                                                                                                 template.URL
-	SingBoxURL                                                                                                                  template.URL
-	Alternates                                                                                                                  []subscriptionPageDownload
-	Script                                                                                                                      template.JS
+	ShadowrocketURL, V2RayNGURL                                                                                                                    template.URL
+	SingBoxURL                                                                                                                                     template.URL
+	Alternates                                                                                                                                     []subscriptionPageDownload
+	Script                                                                                                                                         template.JS
 }
 
 type subscriptionPageInfo struct {

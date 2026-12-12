@@ -53,7 +53,7 @@ func TestInstanceDeploymentHeartbeatWriterFenceConflictNeverReturnsPolicyRefresh
 		t.Fatal(err)
 	}
 	routeIDs := []string{routeID}
-	if err := s.PutEntitlement(service.Entitlement{
+	if err := s.Put("entitlements", userID, service.Entitlement{
 		UserID:           userID,
 		StartsAt:         now.Add(-time.Hour),
 		RouteIDsOverride: &routeIDs,

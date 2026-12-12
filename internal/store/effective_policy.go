@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"reflect"
 	"routeweaver/internal/domain"
@@ -318,14 +317,9 @@ func (s *Store) policyChange(change service.PolicyChange, revision string, now t
 			}
 			context, err := s.policyEditContextTx(tx, target)
 			if err != nil {
-				// Legacy deliberate replacement keeps its established behavior for
-				// unsupported old shapes. Guarded editors never discard unknown data.
-				if !errors.Is(err, ErrPolicyEditUnsupportedRecord) {
-					return out, err
-				}
-			} else {
-				opened = &context
+				return out, err
 			}
+			opened = &context
 		}
 		if opened != nil {
 			var after service.PolicyChange

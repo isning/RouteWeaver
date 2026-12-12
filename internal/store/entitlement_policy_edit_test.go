@@ -20,7 +20,7 @@ func entitlementEditFixture(t *testing.T, present bool) (*store.Store, service.E
 	expiry := now.AddDate(1, 0, 0)
 	ent := service.Entitlement{UserID: "subject", ServiceID: plan.ID, StartsAt: now.AddDate(0, -1, 0), ExpiresAt: &expiry, Cycle: plan.Cycle}
 	if present {
-		if err := s.PutEntitlement(ent); err != nil {
+		if err := putEntitlementTest(s, ent); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -41,7 +41,7 @@ func applyEntitlementEdit(t *testing.T, s *store.Store, change service.PolicyCha
 
 func TestEntitlementEditRejectsOpeningDraftAndPreservesCalendarExpiryAndUsage(t *testing.T) {
 	s, _, now := entitlementEditFixture(t, true)
-	if err := s.RecordUsage("subject", "before-edit", 7); err != nil {
+	if err := seedUsageTest(s, "subject", "before-edit", 7); err != nil {
 		t.Fatal(err)
 	}
 	beforeRows := map[string][]json.RawMessage{}
@@ -99,7 +99,7 @@ func TestEntitlementEditRejectsOpeningDraftAndPreservesCalendarExpiryAndUsage(t 
 
 func TestEntitlementCycleCalendarCannotChangeAfterManualResetHistory(t *testing.T) {
 	s, entitlement, now := entitlementEditFixture(t, true)
-	if err := s.RecordUsage("subject", "before-reset", 7); err != nil {
+	if err := seedUsageTest(s, "subject", "before-reset", 7); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.ManualReset("subject", "user requested quota reset", now.Add(time.Minute)); err != nil {
@@ -107,7 +107,7 @@ func TestEntitlementCycleCalendarCannotChangeAfterManualResetHistory(t *testing.
 	}
 	changed := entitlement
 	changed.Cycle.Anchor = changed.Cycle.Anchor.AddDate(0, 0, 1)
-	if err := s.PutEntitlement(changed); err == nil {
+	if err := putEntitlementTest(s, changed); err == nil {
 		t.Fatal("cycle anchor changed after a manual reset")
 	}
 	var saved service.Entitlement
@@ -196,7 +196,7 @@ func TestEntitlementEditContextKeepsTypedValuesSeparateFromEffectiveSeed(t *test
 				ent.OnlineIPLimitOverride, ent.ConnectionLimitOverride = &integerZero, &integerZero
 				ent.RouteIDsOverride = &routes
 			}
-			if err := s.PutEntitlement(ent); err != nil {
+			if err := putEntitlementTest(s, ent); err != nil {
 				t.Fatal(err)
 			}
 			opened, err := s.EntitlementPolicyEditContext("subject", now)
@@ -231,7 +231,7 @@ func TestEntitlementEditBaselinePrecedesStaleReferencesAndEffectiveEnrichment(t 
 		t.Fatal(err)
 	}
 	ent.ServiceID = ""
-	if err := s.PutEntitlement(ent); err != nil {
+	if err := putEntitlementTest(s, ent); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Put("services", "plan", map[string]any{"id": "plan", "name": 42}); err != nil {
@@ -267,7 +267,7 @@ func TestEntitlementEditContentIdentityDoesNotWeakenBroadApplyCAS(t *testing.T) 
 	if err != nil || later.Precondition != opened.Precondition || opened.Effective.Status != "active" || later.Effective.Status != "expired" {
 		t.Fatalf("effective read time changed row baseline or was ignored: %+v %v", later, err)
 	}
-	if err := s.PutEntitlement(ent); err != nil {
+	if err := putEntitlementTest(s, ent); err != nil {
 		t.Fatal(err)
 	}
 	equivalent, err := s.EntitlementPolicyEditContext("subject", now)
@@ -280,7 +280,7 @@ func TestEntitlementEditContentIdentityDoesNotWeakenBroadApplyCAS(t *testing.T) 
 	if _, err := s.PreviewPolicyEdit(*opened.Record, opened.Precondition, now); !errors.Is(err, store.ErrPolicyEditBaselineChanged) {
 		t.Fatalf("deleted row became recreation: %v", err)
 	}
-	if err := s.PutEntitlement(ent); err != nil {
+	if err := putEntitlementTest(s, ent); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.PutUser(domain.User{ID: "other", Name: "Subject", Enabled: true}); err != nil {

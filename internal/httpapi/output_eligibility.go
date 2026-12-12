@@ -39,7 +39,7 @@ func (h *server) outputAccessReadiness(owner string, output Output) (outputAcces
 		}
 		return "", fmt.Errorf("%w: %w", errOutputAccessUnknown, err)
 	}
-	if account.ID != owner || account.Disabled || user.ID != owner || !user.Enabled {
+	if account.ID != owner || account.Disabled || account.Retired || user.ID != owner || !user.Enabled {
 		return "", errOutputAccessUnavailable
 	}
 	if len(output.PlatformDependencies) == 0 {
@@ -128,7 +128,7 @@ func (h *server) outputAccessReadiness(owner string, output Output) (outputAcces
 func (h *server) authorizeOutputDelivery(owner string, output Output) (*Overview, error) {
 	var account store.Account
 	var user domain.User
-	if err := h.s.Get("accounts", owner, &account); err != nil || account.ID != owner || account.Disabled {
+	if err := h.s.Get("accounts", owner, &account); err != nil || account.ID != owner || account.Disabled || account.Retired {
 		return nil, fmt.Errorf("subscription account is unavailable")
 	}
 	if err := h.s.Get("users", owner, &user); err != nil || user.ID != owner || !user.Enabled {

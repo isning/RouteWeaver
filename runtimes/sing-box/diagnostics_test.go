@@ -250,3 +250,101 @@ func TestManagedDiagnosticsRejectsDuplicateAndCancelsOnClose(t *testing.T) {
 		t.Fatalf("expected ErrNotStarted after Close, got %v", err)
 	}
 }
+
+func TestManagedDiagnosticsFailsClosedOnInvalidJobOrMismatch(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	cfg := map[string]any{
+		"inbounds": []any{
+			map[string]any{
+				"type": "socks", "tag": "entry-1", "listen": "127.0.0.1", "listen_port": 0,
+				"users": []any{map[string]any{"username": "sub_alice", "password": "pw"}},
+			},
+		},
+		"outbounds": []any{map[string]any{"type": "direct", "tag": "conn-direct"}},
+		"route": map[string]any{
+			"final": "conn-direct",
+			"rules": []any{map[string]any{"inbound": []string{"entry-1"}, "auth_user": []string{"sub_alice"}, "action": "route", "outbound": "conn-direct"}},
+		},
+	}
+	raw, _ := json.Marshal(cfg)
+	desc := baseDescriptor()
+	desc.DestinationPolicy = entrypolicy.DestinationPolicy{AllowCIDRs: []string{"127.0.0.1/32"}}
+
+	r, err := New(raw, desc, &testAdmission{}, Options{
+		DiagnosticLoopbackTargets: map[string]string{"target-1": srv.URL},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+
+	scope := domain.InstanceScope{NodeID: "node-1", InstanceID: "core-1", EnrollmentEpoch: "epoch-1"}
+	req := diagnostics.Request{
+		PathMode: "managed_route", PublishedRouteID: "route_a", ID: "job-check",
+		TargetID: "target-1", InstanceID: "core-1", Kind: "connectivity", TimeoutSeconds: 5,
+	}
+	target := diagnostics.Target{ID: "target-1", Name: "loopback", NodeID: "node-1", URL: srv.URL, Methods: []string{"connectivity"}}
+	baseJob, err := diagnostics.NewJob(req, target, scope, "admin", time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseJob.Status = "running"
+	baseJob.AttemptID = "att-check"
+	basePath := diagnostics.ManagedPath{
+		RouteID: "route_a", DeploymentID: "dep-1", Fingerprint: hex64("fp"),
+		EntryEndpointID: "entry-1", ExitEndpointID: "entry-1", ConnectorID: "conn-direct",
+		Hops: []diagnostics.PathHop{{
+			EndpointID: "entry-1",
+			Identity: domain.DeploymentIdentity{
+				NodeID: "node-1", InstanceID: "core-1", EnrollmentEpoch: "epoch-1",
+				RevisionID: "rev-1", Generation: 1, Digest: hex64("dep"),
+			},
+		}},
+	}
+	baseJob.ManagedPath = &basePath
+
+	// Mismatched connector ID in RunDiagnostic must fail closed with ErrNotStarted.
+	wrongConn := baseJob
+	wrongConnPath := basePath
+	wrongConnPath.ConnectorID = "other-outbound"
+	wrongConn.ManagedPath = &wrongConnPath
+	if _, err := r.RunDiagnostic(context.Background(), wrongConn); !errors.Is(err, diagnostics.ErrNotStarted) {
+		t.Fatalf("expected ErrNotStarted for mismatched connector, got %v", err)
+	}
+
+	// Non-running status must fail closed with ErrNotStarted.
+	notRunning := baseJob
+	notRunning.Status = "queued"
+	if _, err := r.RunDiagnostic(context.Background(), notRunning); !errors.Is(err, diagnostics.ErrNotStarted) {
+		t.Fatalf("expected ErrNotStarted for non-running job, got %v", err)
+	}
+
+	// Non-managed_route path mode must fail closed with ErrNotStarted.
+	wrongMode := baseJob
+	wrongMode.PathMode = "direct"
+	if _, err := r.RunDiagnostic(context.Background(), wrongMode); !errors.Is(err, diagnostics.ErrNotStarted) {
+		t.Fatalf("expected ErrNotStarted for non-managed_route job, got %v", err)
+	}
+
+	// Invalid job failing j.Validate(j.Scope) must fail closed with ErrNotStarted.
+	invalidJob := baseJob
+	invalidJob.ID = ""
+	if _, err := r.RunDiagnostic(context.Background(), invalidJob); !errors.Is(err, diagnostics.ErrNotStarted) {
+		t.Fatalf("expected ErrNotStarted for invalid job, got %v", err)
+	}
+
+	// dialManagedRoute must reject non-tcp network and mismatched connector ID.
+	if _, err := r.dialManagedRoute(context.Background(), basePath, "udp", "127.0.0.1:80"); !errors.Is(err, diagnostics.ErrNotStarted) {
+		t.Fatalf("expected ErrNotStarted for udp dialManagedRoute, got %v", err)
+	}
+	if _, err := r.dialManagedRoute(context.Background(), wrongConnPath, "tcp", "127.0.0.1:80"); !errors.Is(err, diagnostics.ErrNotStarted) {
+		t.Fatalf("expected ErrNotStarted for connector mismatch in dialManagedRoute, got %v", err)
+	}
+}

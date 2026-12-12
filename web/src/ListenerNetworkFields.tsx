@@ -797,7 +797,7 @@ export function ListenerNetworkFields({ adapter, protocol, version, tcpOnly, lis
                       </FieldSet>
                     </div>
                   ))}
-                  {((supportsXrayFallback && (fallbackPort || defaultUnixFallback) && fields.length < 32) ||
+                  {((supportsXrayFallback && (fallbackPort || defaultUnixFallback || fallbackListenerId) && fields.length < 32) ||
                     (supportsSingBoxTrojanFallback && !!connection?.tls?.enabled && !connection.tls.reality && fields.length < 32)) && (
                     <ActionButton type="button" variant="outline" onClick={() => add({})}>添加回落规则</ActionButton>
                   )}

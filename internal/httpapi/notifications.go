@@ -10,6 +10,7 @@ import (
 	"routeweaver/internal/backup"
 	"routeweaver/internal/notifications"
 	"routeweaver/internal/store"
+	"strings"
 	"time"
 )
 
@@ -18,13 +19,58 @@ func notificationRecipient(r *http.Request) notifications.Recipient {
 	p := current(r)
 	return notifications.Recipient{ID: p.Account.ID, Role: p.Account.Role, Enabled: !p.Account.Disabled}
 }
+func isNotificationValidationError(e error) bool {
+	msg := e.Error()
+	if strings.HasSuffix(msg, " allows at most ten thresholds") || strings.HasSuffix(msg, " contains an invalid or duplicate threshold") {
+		return true
+	}
+	switch msg {
+	case "daily report hour must be between 0 and 23 UTC",
+		"repeatHours must be 1–720",
+		"automatic delivery requires the channel to be enabled",
+		"SMTP host must be a public hostname",
+		"SMTP requires valid port and verified tls or starttls",
+		"invalid SMTP authentication settings",
+		"invalid sender address",
+		"at most ten explicit email recipients are allowed",
+		"invalid or duplicate email recipient",
+		"enabled email requires SMTP host, sender, recipients and authentication secret when a username is set",
+		"webhook requires a public HTTPS URL without query, fragment or credentials",
+		"enabled webhook requires a destination and signing secret of at least 32 bytes",
+		"webhook signing secret is too long",
+		"automatic Discord notifications require an enabled channel",
+		"Discord requires a valid incoming webhook URL",
+		"automatic Telegram notifications require an enabled channel",
+		"Telegram requires a numeric chat ID or @username",
+		"Telegram bot token is invalid",
+		"enabled Telegram requires a chat and bot token",
+		"valid id, title (160 bytes) and body (8000 bytes) required",
+		"announcement requires a validity window of at most 366 days",
+		"audience must be all, admins or selected users",
+		"selected audience requires 1–500 user IDs",
+		"user IDs are only valid for a selected users audience",
+		"invalid or duplicate audience user",
+		"administrator required",
+		"unsupported channel",
+		"channel must be configured and enabled before an explicit test":
+		return true
+	default:
+		return false
+	}
+}
+
 func notificationError(w http.ResponseWriter, e error) {
-	if errors.Is(e, notifications.ErrNotFound) {
+	switch {
+	case errors.Is(e, notifications.ErrNotFound):
 		fail(w, 404, "notification not found")
-	} else if errors.Is(e, notifications.ErrConflict) {
+	case errors.Is(e, notifications.ErrConflict):
 		fail(w, 409, e.Error())
-	} else {
+	case errors.Is(e, store.ErrConflict):
+		fail(w, 409, "notification settings changed; reload before saving")
+	case isNotificationValidationError(e):
 		fail(w, 400, e.Error())
+	default:
+		fail(w, 500, "notification operation failed")
 	}
 }
 

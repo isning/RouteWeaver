@@ -1,4 +1,4 @@
-import { MaterialEmptyState as EmptyState } from "./ui-patterns/material-empty-state";
+import { EmptyState } from "./components";
 import { ResourceToolbar, SearchField, QuickFilters } from "@/ui-patterns/resource-toolbar";
 import { ItemCount } from "@/ui-patterns/item-count";
 import { ScrollableTabsList } from "@/ui-patterns/scrollable-tabs-list";

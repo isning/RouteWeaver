@@ -130,11 +130,6 @@ func TestSessionListBoundsAndHidesLegacyDigests(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	// Exercise backwards-compatible presentation-ID migration.
-	latest.ID = ""
-	if e = s.Put("sessions", latest.Digest, latest); e != nil {
-		t.Fatal(e)
-	}
 	entries, e := s.Sessions(a.ID, latest.Digest, now.Add(time.Minute))
 	if e != nil || len(entries) != 32 {
 		t.Fatalf("unbounded sessions: %d %v", len(entries), e)

@@ -1,4 +1,4 @@
-import { MaterialEmptyState as EmptyState } from "./ui-patterns/material-empty-state";
+import { EmptyState } from "./components";
 import { useActionTarget } from "./useActionTarget";
 import { useConfirm } from "@/ui-patterns/confirmations";
 import { TaskDialog } from "@/ui-patterns/task-overlays";

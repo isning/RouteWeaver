@@ -209,11 +209,9 @@ export function PageSkeleton({ page }: { page: string }) {
     ? "subscriptions"
     : page === "settings"
       ? "settings"
-      : page === "account-security"
-        ? "form"
-        : page === "servers"
-          ? "cards"
-          : "table";
+      : page === "servers"
+        ? "cards"
+        : "table";
   if (page === "account-security") {
     return (
       <div role="status" aria-label="正在打开页面" aria-busy="true" className="mx-auto w-full min-w-0 max-w-[96rem] space-y-6">
@@ -228,7 +226,7 @@ export function PageSkeleton({ page }: { page: string }) {
       <div role="status" aria-label="正在打开页面" aria-busy="true" className={platformSettingsPageClass}>
         <span className="sr-only">正在打开页面</span>
         <StaticPageTitle page={page} />
-        <Tabs defaultValue="basic"><PlatformSettingsTabList disabled /></Tabs>
+        <div aria-hidden="true"><Tabs defaultValue="basic"><PlatformSettingsTabList disabled /></Tabs></div>
         <div aria-hidden="true" className="max-w-4xl"><ContentSkeleton layout="settings" /></div>
       </div>
     );

@@ -140,8 +140,9 @@ function Caller({
   services?: NamedRecord[];
   change?: PolicyChange;
 }) {
+  const mode = change.group ? "guarded-group" : change.entitlement ? "guarded-entitlement" : "guarded-service";
   const policy = usePolicyChange({
-    mode: "legacy-replacement",
+    mode,
     users,
     services,
     routes: [{ id: "r1", name: "东京线路" }],
@@ -149,7 +150,7 @@ function Caller({
   });
   return (
     <>
-      <Button onClick={() => policy.propose(change)}>预览影响</Button>
+      <Button onClick={() => policy.propose(change, { exists: true, revision: "opened-test" })}>预览影响</Button>
       {policy.dialog}
     </>
   );

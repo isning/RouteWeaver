@@ -11,7 +11,7 @@ import (
 func TestGroupPreviewApplySharesAdmissionPolicyAndRejectsStaleRevision(t *testing.T) {
 	s, _, _, scope, now := admissionFixture(t)
 	ent := service.Entitlement{UserID: "account", Cycle: service.CyclePolicy{Mode: "none", Timezone: "UTC+8"}}
-	if e := s.PutEntitlement(ent); e != nil {
+	if e := putEntitlementTest(s, ent); e != nil {
 		t.Fatal(e)
 	}
 	change := service.PolicyChange{Group: &service.Group{ID: "g", Name: "Members", ServiceID: "plan", Priority: 10, MemberIDs: []string{"account"}}}
@@ -70,7 +70,7 @@ func TestPolicyPreviewBindsExactChangeAndInitialCycleAnchor(t *testing.T) {
 func TestGroupChangesCannotDiscardIssuedBudgetOrSilentlyStackServices(t *testing.T) {
 	s, _, _, scope, now := admissionFixture(t)
 	ent := service.Entitlement{UserID: "account", StartsAt: now.Add(-time.Hour), Cycle: service.CyclePolicy{Mode: "monthly", Day: 15, Anchor: now.AddDate(0, -2, 0), Timezone: "UTC+8"}}
-	if e := s.PutEntitlement(ent); e != nil {
+	if e := putEntitlementTest(s, ent); e != nil {
 		t.Fatal(e)
 	}
 	group := service.Group{ID: "g", Name: "Members", ServiceID: "plan", Priority: 1, MemberIDs: []string{"account"}}
@@ -168,7 +168,7 @@ func TestGroupPreviewCASSerializesIndependentStoreWriters(t *testing.T) {
 
 func TestProvisioningPolicyFenceRejectsConcurrentGroupRemoval(t *testing.T) {
 	s, _, _, _, now := admissionFixture(t)
-	if e := s.PutEntitlement(service.Entitlement{UserID: "account", Cycle: service.CyclePolicy{Mode: "none"}}); e != nil {
+	if e := putEntitlementTest(s, service.Entitlement{UserID: "account", Cycle: service.CyclePolicy{Mode: "none"}}); e != nil {
 		t.Fatal(e)
 	}
 	group := service.Group{ID: "g", Name: "G", ServiceID: "plan", MemberIDs: []string{"account"}}
@@ -291,7 +291,7 @@ func TestBatchProvisioningRejectsStalePolicyWithoutPartialWrites(t *testing.T) {
 	if err := s.PutUser(second); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.PutEntitlement(service.Entitlement{
+	if err := putEntitlementTest(s, service.Entitlement{
 		UserID: second.ID, ServiceID: "plan", StartsAt: now.Add(-time.Hour),
 		Cycle: service.CyclePolicy{Mode: "none", Timezone: "UTC+8"},
 	}); err != nil {

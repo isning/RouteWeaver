@@ -3,7 +3,7 @@ import { TabsTrigger } from "@/components/ui/tabs";
 
 export const platformSettingsPageClass = "platform-settings-page mx-auto flex w-full min-w-0 max-w-[96rem] flex-col gap-6";
 
-export const platformSettingsTabs = [
+const platformSettingsTabs = [
   { key: "basic", label: "基本设置" },
   { key: "security", label: "账号安全" },
   { key: "backup", label: "备份与恢复" },

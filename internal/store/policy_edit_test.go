@@ -241,7 +241,7 @@ func TestServiceResourceReviewKeepsEstablishedCalendarAndUsageSeparate(t *testin
 		t.Fatal(err)
 	}
 	accountCycle := service.CyclePolicy{Mode: "monthly", Day: 7, Anchor: now.AddDate(0, -2, 0), Timezone: "UTC+8"}
-	if err := s.PutEntitlement(service.Entitlement{UserID: "account", ServiceID: plan.ID, StartsAt: now.Add(-time.Hour), Cycle: accountCycle}); err != nil {
+	if err := putEntitlementTest(s, service.Entitlement{UserID: "account", ServiceID: plan.ID, StartsAt: now.Add(-time.Hour), Cycle: accountCycle}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.RecordMeter(store.MeterBatch{UserID: "account", RouteID: "route", MeterID: "meter", Epoch: "one", Sequence: 1, RawBytes: 10, ObservedAt: time.Now().Add(-time.Hour)}); err != nil {

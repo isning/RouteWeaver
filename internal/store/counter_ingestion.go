@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"math"
 	"routeweaver/internal/domain"
@@ -55,10 +54,6 @@ type CounterBatch struct {
 	Samples          []CounterSample               `json:"samples"`
 }
 
-// ErrPendingAttribution describes persisted legacy pending records. New valid
-// observations recover automatically; invalid evidence still fails closed.
-var ErrPendingAttribution = errors.New("counter interval has no proven baseline or crosses a policy or cycle boundary; boundary evidence required")
-
 type AccountingHold struct {
 	UserID    string    `json:"userId"`
 	ReceiptID string    `json:"receiptId"`
@@ -87,11 +82,21 @@ func (s *Store) SetMeterBinding(v MeterBinding) error {
 	if e != nil {
 		return e
 	}
-	var u domain.User
-	if e := s.Get("users", v.UserID, &u); e != nil {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, e := s.beginWriteTx()
+	if e != nil {
 		return e
 	}
-	return s.PutImmutable(record.Kind, record.ID, record.Value)
+	defer tx.Rollback()
+	var u domain.User
+	if e := s.getTx(tx, "users", v.UserID, &u); e != nil {
+		return e
+	}
+	if e := s.putImmutableTx(tx, record.Kind, record.ID, record.Value); e != nil {
+		return e
+	}
+	return tx.Commit()
 }
 
 // AcceptCounterBatch converts cumulative counters to deltas exactly once and
@@ -184,14 +189,6 @@ func (s *Store) acceptCounterBatchTx(tx *sql.Tx, batch CounterBatch, original an
 			}
 		}
 		return nil
-	} else if e != ErrNotFound {
-		return e
-	}
-	var pending PendingCounterBatch
-	if e = get("meter-pending", receiptID, &pending); e == nil {
-		if pending.Batch.Digest != batch.Digest {
-			return fmt.Errorf("conflicting pending meter replay")
-		}
 	} else if e != ErrNotFound {
 		return e
 	}
@@ -487,9 +484,6 @@ func (s *Store) acceptCounterBatchTx(tx *sql.Tx, batch CounterBatch, original an
 			return e
 		}
 	}
-	if _, e = s.deleteTx(tx, "meter-pending", receiptID); e != nil {
-		return e
-	}
 	holds, e := tx.Query(`SELECT id,data FROM records WHERE kind='accounting-holds'`)
 	if e != nil {
 		return e
@@ -582,5 +576,5 @@ func (s *Store) nativeCounterCycle(tx *sql.Tx, userID string, at time.Time, rese
 	if cycleStart.IsZero() {
 		return "default", time.Time{}, nil
 	}
-	return cycleStart.Format(time.RFC3339Nano), cycleStart, nil
+	return fmt.Sprintf("cycle_%d", cycleStart.UnixNano()), cycleStart, nil
 }

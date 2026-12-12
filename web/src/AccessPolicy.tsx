@@ -303,7 +303,7 @@ export type PolicyCloseCompanion = {
     discardDescription: string;
 };
 export function usePolicyChange({ mode, retainedDrafts, users, services, routes, onApplied, closeCompanion, }: {
-    mode: "guarded-service" | "guarded-group" | "guarded-entitlement" | "legacy-replacement";
+    mode: "guarded-service" | "guarded-group" | "guarded-entitlement";
     retainedDrafts?: readonly object[];
     closeCompanion?: PolicyCloseCompanion;
     users: NamedRecord[];
@@ -363,9 +363,7 @@ export function usePolicyChange({ mode, retainedDrafts, users, services, routes,
                 ? previewGroupPolicyEdit(change, precondition)
                 : mode === "guarded-entitlement"
                     ? previewEntitlementPolicyEdit(change, precondition)
-                    : mode === "legacy-replacement"
-                        ? post<PolicyPreview>("/access-policy/preview", change)
-                        : Promise.reject(new APIError("未指定授权编辑方式，当前草稿尚未保存。", 428)),
+                    : Promise.reject(new APIError("未指定授权编辑方式，当前草稿尚未保存。", 428)),
         onSuccess: (result, { change, version, target }) => {
             if (!mounted.current || version !== draftRevision.current)
                 return;

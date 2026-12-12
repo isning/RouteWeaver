@@ -107,11 +107,6 @@ func diagnosticConnector(m domain.PublishedManifest, route domain.PublishedRoute
 		sort.Strings(connectors)
 		return connectors[0], nil
 	}
-	// Immutable legacy single-egress publications render exactly egress-1.
-	// Multi-egress/ambiguous legacy graphs are not an accepted published path.
-	if len(m.Program.Egress) == 1 && len(m.Program.Connectors) == 0 && action.Ref == "egress-1" {
-		return action.Ref, nil
-	}
 	count := 0
 	for _, c := range m.Program.Connectors {
 		if c.ID == action.Ref {

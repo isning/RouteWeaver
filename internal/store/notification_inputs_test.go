@@ -34,7 +34,7 @@ func TestNotificationInputsMatchAuthoritativeUsageWindows(t *testing.T) {
 	if err = s.UpdateRecords("unused", "unused", func(_ json.RawMessage) ([]store.RecordWrite, error) { return records, nil }); err != nil {
 		t.Fatal(err)
 	}
-	recipients, users, err := s.NotificationInputs(now)
+	recipients, users, err := notificationInputsTest(s, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func TestNotificationInputsPreservePolicyOverridesResetBoundaryAndDisabledAccoun
 	if err = s.UpdateRecords("unused", "unused", func(json.RawMessage) ([]store.RecordWrite, error) { return writes, nil }); err != nil {
 		t.Fatal(err)
 	}
-	recipients, users, err := s.NotificationInputs(now)
+	recipients, users, err := notificationInputsTest(s, now)
 	if err != nil {
 		t.Fatal(err)
 	}

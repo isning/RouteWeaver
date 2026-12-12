@@ -57,7 +57,7 @@ func InspectFullConfigSecrets(target Target, artifacts []domain.Artifact, alloca
 			return fail()
 		}
 	} else {
-		if !keysOnly(root, "log", "inbounds", "outbounds", "route", "dns", "experimental") {
+		if !keysOnly(root, "log", "inbounds", "outbounds", "endpoints", "route", "dns", "experimental") {
 			return fail()
 		}
 		if _, ok := root["route"].(map[string]any); !ok {
@@ -67,6 +67,13 @@ func InspectFullConfigSecrets(target Target, artifacts []domain.Artifact, alloca
 	nodes, ok := root[nodesKey].([]any)
 	if !ok || len(nodes) > MaxInspectedNodes+1 {
 		return fail()
+	}
+	var endpointItems []any
+	if target.AdapterID == "sing-box" && present(root, "endpoints") {
+		endpointItems, ok = root["endpoints"].([]any)
+		if !ok || len(endpointItems) > MaxInspectedNodes || len(nodes)+len(endpointItems) > MaxInspectedNodes+1 {
+			return fail()
+		}
 	}
 	groups := []any{}
 	if groupsKey != nodesKey {
@@ -78,7 +85,7 @@ func InspectFullConfigSecrets(target Target, artifacts []domain.Artifact, alloca
 	secrets := []string{}
 	seen := map[string]bool{}
 	seenDirect := false
-	inspect := func(value any, group bool) bool {
+	inspect := func(value any, group bool, endpoint bool) bool {
 		obj, ok := value.(map[string]any)
 		if !ok {
 			return false
@@ -91,7 +98,7 @@ func InspectFullConfigSecrets(target Target, artifacts []domain.Artifact, alloca
 		if !ok {
 			return false
 		}
-		if target.AdapterID == "sing-box" && kind == "direct" {
+		if !endpoint && target.AdapterID == "sing-box" && kind == "direct" {
 			if group || name != direct || seenDirect || !keysOnly(obj, "type", "tag") {
 				return false
 			}
@@ -101,11 +108,13 @@ func InspectFullConfigSecrets(target Target, artifacts []domain.Artifact, alloca
 		if names[name] == "" || seen[name] {
 			return false
 		}
-		if target.AdapterID == "sing-box" {
+		if !endpoint && target.AdapterID == "sing-box" {
 			group = kind == "selector" || kind == "urltest"
 		}
 		var protected []string
-		if group {
+		if endpoint {
+			protected, ok = inspectionEndpointShape(obj)
+		} else if group {
 			protected, ok = inspectionGroupSecrets(target.AdapterID, obj, names, direct)
 		} else {
 			protected, ok = inspectionNodeShape(target.AdapterID, obj)
@@ -118,12 +127,17 @@ func InspectFullConfigSecrets(target Target, artifacts []domain.Artifact, alloca
 		return true
 	}
 	for _, node := range nodes {
-		if !inspect(node, false) {
+		if !inspect(node, false, false) {
+			return fail()
+		}
+	}
+	for _, ep := range endpointItems {
+		if !inspect(ep, false, true) {
 			return fail()
 		}
 	}
 	for _, group := range groups {
-		if !inspect(group, true) {
+		if !inspect(group, true, false) {
 			return fail()
 		}
 	}

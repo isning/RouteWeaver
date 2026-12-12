@@ -4,7 +4,7 @@ name: Supplemental UX visual feedback
 on:
   push:
     branches:
-      - 'ux-task-journeys-20261108'
+      - 'main'
 
 permissions:
   contents: read

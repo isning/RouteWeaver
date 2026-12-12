@@ -48,8 +48,8 @@ func validateMigrationVersions(ctx context.Context, q schemaQuerier) error {
 	return nil
 }
 
-// Only the original records-only database and the explicitly supported migrated
-// shapes can be initialized. Missing arbitrary tables is not a repair strategy.
+// Only empty databases and the explicitly supported migrated shapes can be
+// initialized. Missing arbitrary tables is not a repair strategy.
 func validateExistingSchema(ctx context.Context, q schemaQuerier) error {
 	rows, err := q.QueryContext(ctx, `SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'`)
 	if err != nil {
@@ -71,35 +71,6 @@ func validateExistingSchema(ctx context.Context, q schemaQuerier) error {
 	}
 	if len(tables) == 0 {
 		return nil
-	}
-	if len(tables) == 1 && tables[0] == "records" {
-		fields, err := q.QueryContext(ctx, `SELECT name,pk,hidden FROM pragma_table_xinfo('records') ORDER BY cid`)
-		if err != nil {
-			return err
-		}
-		defer fields.Close()
-		want := []string{"kind", "id", "data"}
-		keys := []int{1, 2, 0}
-		i := 0
-		for fields.Next() {
-			var name string
-			var pk, hidden int
-			if err = fields.Scan(&name, &pk, &hidden); err != nil {
-				return err
-			}
-			if i >= len(want) || name != want[i] || pk != keys[i] || hidden != 0 {
-				return errors.New("unsupported legacy records schema")
-			}
-			i++
-		}
-		if err = fields.Err(); err != nil {
-			return err
-		}
-		if i != len(want) {
-			return errors.New("incomplete legacy records schema")
-		}
-		fields.Close()
-		return validateRecordKeyCollation(ctx, q)
 	}
 	if err = validateBackupSchema(ctx, q); err != nil {
 		return err

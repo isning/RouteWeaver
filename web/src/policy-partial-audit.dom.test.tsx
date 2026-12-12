@@ -93,13 +93,14 @@ function Observation({ name }: { name: string }) {
 function Editor({ change = changes[0] }: { change?: PolicyChange }) {
   const [draft, setDraft] = useState("Current draft");
   const [closed, setClosed] = useState(false);
-  const policy = usePolicyChange({ mode: "legacy-replacement", retainedDrafts: retained, users: [{ id: "u1", name: "Alice" }], services: [], routes: [], onApplied: () => setClosed(true) });
+  const mode = change.group ? "guarded-group" : change.entitlement ? "guarded-entitlement" : "guarded-service";
+  const policy = usePolicyChange({ mode, retainedDrafts: retained, users: [{ id: "u1", name: "Alice" }], services: [], routes: [], onApplied: () => setClosed(true) });
   if (closed) return <p>Editor closed</p>;
   return <>
     <label>Draft<input value={draft} onChange={event => { setDraft(event.target.value); policy.clearError(); }} /></label>
     <p>{retained[0].name}</p>
     <ErrorNotice error={policy.error} focusRef={policy.errorFocusRef} />
-    <Button onClick={() => policy.propose(change)}>预览影响</Button>
+    <Button onClick={() => policy.propose(change, { exists: true, revision: "opened-test" })}>预览影响</Button>
     {policy.dialog}
   </>;
 }

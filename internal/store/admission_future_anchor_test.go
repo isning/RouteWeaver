@@ -26,7 +26,7 @@ func TestFutureAnchorAdmissionSafetyHold(t *testing.T) {
 				if scenario == "anchor-equality" {
 					ent.Cycle.Anchor = now
 				}
-				if err := s.PutEntitlement(ent); err != nil {
+				if err := putEntitlementTest(s, ent); err != nil {
 					t.Fatal(err)
 				}
 				got, err := s.AcquireAdmission(scope, admissionRequest("entry1", "192.0.2.1", "first"), now)
@@ -142,7 +142,7 @@ func TestFutureAnchorServicePolicyFenceSharesSafetyHold(t *testing.T) {
 			t.Run(mode+name, func(t *testing.T) {
 				s, _, _, _, now := admissionFixture(t)
 				ent := futureAnchorEntitlement(now, mode, quota)
-				if err := s.PutEntitlement(ent); err != nil {
+				if err := putEntitlementTest(s, ent); err != nil {
 					t.Fatal(err)
 				}
 				policy, err := s.EffectivePolicy("account", now)
@@ -171,7 +171,7 @@ func TestFutureAnchorSafetyHoldReleasesWithoutPolicyRewrite(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			s, _, _, scope, now := admissionFixture(t)
 			ent := futureAnchorEntitlement(now, mode, 100)
-			if err := s.PutEntitlement(ent); err != nil {
+			if err := putEntitlementTest(s, ent); err != nil {
 				t.Fatal(err)
 			}
 			request := admissionRequest("entry1", "192.0.2.1", "waiting")

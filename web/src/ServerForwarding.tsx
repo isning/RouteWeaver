@@ -225,7 +225,7 @@ export function connectorPath(
   const connector = connectors(program).find((item) => item.id === id);
   if (!connector) return `连接器不可用：${id || "未指定"}`;
   const next = new Set(visited).add(id);
-  const target = connector.wireGuard ? `WireGuard 连接器 ${connector.id}` : destination(connector.connection);
+  const target = connector.wireGuard ? `WireGuard 连接器 ${connector.id}` : connector.tailscale ? `Tailscale 连接器 ${connector.id}` : destination(connector.connection);
   return connector.via
     ? `${connectorPath(program, connector.via, next)} → ${target}`
     : target;
@@ -284,6 +284,16 @@ export function matchLabel(match?: MatchExpression, depth = 0): string {
       return `来源 IP 网段 ${value}`;
     case "ip-cidr":
       return `IP 网段 ${value}`;
+    case "ip-version":
+      return `目标 IPv${value}`;
+    case "interface-address":
+      return `网卡地址 ${value}`;
+    case "local-ip-cidr":
+      return `本机 IP 网段 ${value}`;
+    case "vless-route":
+      return `VLESS 路由 ${value}`;
+    case "server-principal":
+      return `用户入口 ${value}`;
     case "geoip":
       return `GeoIP 分类 ${value}`;
     case "geosite":

@@ -986,7 +986,13 @@ func fromSingBoxOpenVPNEndpoint(raw []byte) (candidate, error) {
 	}
 	connection := domain.Connection{Protocol: "openvpn", Host: meta.Server, Port: meta.Port, Username: meta.Username, Password: meta.Password}
 	var alternate []domain.OpenVPNRemote
+	var firstNetwork string
 	if serverData, ok := fields["servers"]; ok {
+		_, hasServer := fields["server"]
+		_, hasPort := fields["server_port"]
+		if hasServer || hasPort {
+			return candidate{}, ErrInput
+		}
 		var servers []struct {
 			Server  string `json:"server"`
 			Port    int    `json:"server_port"`
@@ -997,6 +1003,7 @@ func fromSingBoxOpenVPNEndpoint(raw []byte) (candidate, error) {
 		}
 		first := servers[0]
 		connection.Host, connection.Port = first.Server, first.Port
+		firstNetwork = first.Network
 		alternate = make([]domain.OpenVPNRemote, 0, len(servers)-1)
 		for _, server := range servers[1:] {
 			alternate = append(alternate, domain.OpenVPNRemote{Server: server.Server, ServerPort: server.Port, Network: server.Network})
@@ -1013,7 +1020,13 @@ func fromSingBoxOpenVPNEndpoint(raw []byte) (candidate, error) {
 	if len(optionsJSON) > 2 && strictDecode(optionsJSON, &options) != nil {
 		return candidate{}, ErrInput
 	}
-	if len(alternate) > 0 || len(fields["servers"]) > 0 {
+	if firstNetwork != "" {
+		if options.Network != "" && options.Network != firstNetwork {
+			return candidate{}, ErrInput
+		}
+		options.Network = firstNetwork
+	}
+	if len(alternate) > 0 {
 		options.Servers = alternate
 	}
 	return candidate{Name: meta.Tag, Connection: connection, OpenVPN: &options}, nil
@@ -1033,6 +1046,9 @@ func singBoxCamelCase(value map[string]json.RawMessage) ([]byte, error) {
 			builder.WriteString(part[1:])
 		}
 		name := builder.String()
+		if _, exists := converted[name]; exists {
+			return nil, ErrInput
+		}
 		trimmed := bytes.TrimSpace(item)
 		if len(trimmed) > 0 && trimmed[0] == '{' {
 			var nested map[string]json.RawMessage

@@ -299,24 +299,3 @@ func (s *Store) NotificationRecipients(ctx context.Context) ([]notifications.Rec
 	}
 	return out, rows.Err()
 }
-
-// NotificationInputs is a compatibility aggregate for offline callers/tests.
-// Production uses one NotificationInputPage per worker tick, never this method.
-func (s *Store) NotificationInputs(now time.Time) ([]notifications.Recipient, []notifications.UserSnapshot, error) {
-	recipients := []notifications.Recipient{}
-	users := []notifications.UserSnapshot{}
-	after := ""
-	for {
-		page, err := s.NotificationInputPage(context.Background(), after, NotificationPageSize, now)
-		if err != nil {
-			return nil, nil, err
-		}
-		recipients = append(recipients, page.Recipients...)
-		users = append(users, page.Users...)
-		if page.Next == "" {
-			break
-		}
-		after = page.Next
-	}
-	return recipients, users, nil
-}

@@ -299,6 +299,9 @@ func (s *Store) ImportSnapshot(ctx context.Context, v Snapshot) error {
 		return err
 	}
 	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, `UPDATE counters SET value=value WHERE kind='admission-lock'`); err != nil {
+		return err
+	}
 	var occupied int
 	if err = tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM records WHERE NOT (kind='metadata' AND id='key-check'))+(SELECT count(*) FROM identities)+(SELECT count(*) FROM token_index)+(SELECT count(*) FROM counters)`).Scan(&occupied); err != nil {
 		return err
@@ -365,11 +368,11 @@ func RestoreFresh(ctx context.Context, target string, key []byte, v Snapshot) er
 	if !filepath.IsAbs(target) || len(key) != 32 {
 		return errors.New("absolute restore target and 32-byte master key required")
 	}
-	if _, err := os.Lstat(target); err == nil {
-		return errors.New("restore target already exists")
-	} else if !os.IsNotExist(err) {
+	canonical, err := freshDatabaseTarget(target)
+	if err != nil {
 		return err
 	}
+	target = canonical
 	dir, err := os.MkdirTemp(filepath.Dir(target), ".restore-")
 	if err != nil {
 		return err

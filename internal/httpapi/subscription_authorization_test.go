@@ -26,7 +26,7 @@ func TestPrivateSubscriptionOutputHonorsFutureCycleAnchor(t *testing.T) {
 
 	anchor := time.Now().UTC().Add(2 * time.Hour).Truncate(time.Second)
 	cycle := service.CyclePolicy{Mode: "monthly", Day: anchor.In(service.DefaultLocation).Day(), Anchor: anchor, Timezone: "UTC+8"}
-	if err := s.PutEntitlement(service.Entitlement{UserID: owner.id, StartsAt: anchor.Add(-time.Hour), Cycle: cycle}); err != nil {
+	if err := putTestEntitlement(s, service.Entitlement{UserID: owner.id, StartsAt: anchor.Add(-time.Hour), Cycle: cycle}); err != nil {
 		t.Fatal(err)
 	}
 	if status, _, raw = req(t, http.DefaultClient, http.MethodGet, feedURL, "", nil); status != http.StatusForbidden {
@@ -36,7 +36,7 @@ func TestPrivateSubscriptionOutputHonorsFutureCycleAnchor(t *testing.T) {
 	activeAnchor := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
 	cycle.Anchor = activeAnchor
 	cycle.Day = activeAnchor.In(service.DefaultLocation).Day()
-	if err := s.PutEntitlement(service.Entitlement{UserID: owner.id, StartsAt: activeAnchor, Cycle: cycle}); err != nil {
+	if err := putTestEntitlement(s, service.Entitlement{UserID: owner.id, StartsAt: activeAnchor, Cycle: cycle}); err != nil {
 		t.Fatal(err)
 	}
 	if status, _, raw = req(t, http.DefaultClient, http.MethodGet, feedURL, "", nil); status != http.StatusOK {

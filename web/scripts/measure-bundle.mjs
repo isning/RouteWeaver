@@ -46,7 +46,7 @@ for (const name of [
   "Subscriptions",
   "Sources",
   "Fleet",
-  "PublishedRoutes",
+  "ForwardingPaths",
   "Admin",
   "ServerRoutes",
   "Profiles",

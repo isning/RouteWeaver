@@ -20,12 +20,6 @@ func (s *Store) PutServicePlan(v service.Plan) error {
 	}
 	return s.putBudgetPolicy("services", v.ID, v)
 }
-func (s *Store) PutEntitlement(v service.Entitlement) error {
-	if e := validateEntitlement(v); e != nil {
-		return e
-	}
-	return s.putBudgetPolicy("entitlements", v.UserID, v)
-}
 
 // SetUserExpiryBatch updates only existing authorizations, preserving their cycle and grants.
 func (s *Store) SetUserExpiryBatch(actor string, ids []string, expiry *time.Time) error {

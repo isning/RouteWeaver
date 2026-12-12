@@ -115,7 +115,10 @@ func (h *server) registerPublishedRouteAdmin(r chi.Router) {
 					storeError(w, e)
 					return
 				}
-				h.s.Audit(current(r).Account.ID, "published-route.saved", route.ID)
+				if e = h.s.Audit(current(r).Account.ID, "published-route.saved", route.ID); e != nil {
+					fail(w, http.StatusServiceUnavailable, "required audit unavailable")
+					return
+				}
 			}
 			out := h.publishedRouteSummary(route)
 			out.Preview = &preview
@@ -145,9 +148,6 @@ func (h *server) registerPublishedRouteAdmin(r chi.Router) {
 	h.registerPathSelection(r)
 }
 
-func (h *server) preparePublishedRoute(in publishedRouteInput) (domain.PublishedRoute, []domain.Link, error) {
-	return h.preparePublishedRouteWithProof(in, &preparedFleet{})
-}
 func (h *server) preparePublishedRouteWithProof(in publishedRouteInput, proof *preparedFleet) (domain.PublishedRoute, []domain.Link, error) {
 	if len(in.Hops) > 0 && len(in.EndpointIDs) == 0 {
 		for _, hop := range in.Hops {

@@ -200,7 +200,7 @@ func TestBatchUserExpiryPreservesExistingAuthorization(t *testing.T) {
 	for index, id := range ids {
 		start := now.Add(time.Duration(index-2) * time.Hour)
 		quota := int64(2048 + index)
-		if err := s.PutEntitlement(service.Entitlement{
+		if err := putTestEntitlement(s, service.Entitlement{
 			UserID: id, StartsAt: start, Cycle: service.CyclePolicy{Mode: "fixed-days", Days: 14, Anchor: start},
 			QuotaOverride: &quota,
 		}); err != nil {

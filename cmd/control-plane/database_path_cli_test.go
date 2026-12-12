@@ -41,7 +41,7 @@ func TestDatabasePathCLIChild(t *testing.T) {
 func TestNormalServerAndOfflineRecoveryRejectSQLiteAliases(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "state.db")
-	release, e := acquireProcessLock(path)
+	release, e := store.AcquireDatabaseProcessLock(path)
 	if e != nil {
 		t.Fatal(e)
 	}

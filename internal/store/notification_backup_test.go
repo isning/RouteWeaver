@@ -3,7 +3,6 @@ package store_test
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"path/filepath"
 	"routeweaver/internal/notifications"
 	"routeweaver/internal/store"
@@ -55,28 +54,6 @@ func TestNotificationBackupRejectsIncompleteIndexesWithoutReplacingTarget(t *tes
 			t.Fatalf("failed restore changed target: %v", err)
 		}
 	}
-	mixed := snapshot
-	mixed.Records = append([]store.BackupRecord{}, snapshot.Records...)
-	legacy, _ := json.Marshal(notifications.DefaultState())
-	mixed.Records = append(mixed.Records, store.BackupRecord{Kind: "notification-private", ID: "state", Data: legacy})
-	if err = target.ImportSnapshot(context.Background(), mixed); err == nil {
-		t.Fatal("mixed notification representations accepted")
-	}
-	var marker map[string]string
-	if err = target.Get("test-marker", "keep", &marker); err != nil || marker["value"] != "unchanged" {
-		t.Fatal("mixed-state restore replaced healthy target")
-	}
 
-	legacyOnly, e := target.ExportSnapshot(context.Background())
-	if e != nil {
-		t.Fatal(e)
-	}
-	legacyOnly.Records = append(legacyOnly.Records, store.BackupRecord{Kind: "notification-private", ID: "state", Data: json.RawMessage(`{"unexpectedLegacyField":"synthetic-private-value"}`)})
-	if err = target.ImportSnapshot(context.Background(), legacyOnly); err == nil || strings.Contains(err.Error(), "synthetic-private-value") {
-		t.Fatalf("unsupported legacy backup not safely refused: %v", err)
-	}
-	if err = target.Get("test-marker", "keep", &marker); err != nil || marker["value"] != "unchanged" {
-		t.Fatal("unsupported legacy restore replaced healthy target")
-	}
 
 }

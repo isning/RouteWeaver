@@ -123,7 +123,6 @@ func CreateStream(ctx context.Context, s *store.Store, password string, dst io.W
 // logical record into a private ephemeral store. It returns only after terminal
 // manifest, entire age EOF, relational validation, and transaction commit. Close
 // the result to remove encrypted scratch files and discard its ephemeral key.
-// V1 remains accepted under its original 16 MiB/100k-row limits.
 func PreviewStream(ctx context.Context, src io.Reader, password string, l Limits) (prepared *Prepared, err error) {
 	if err = ValidatePassword(password); err != nil {
 		return nil, err
@@ -152,51 +151,6 @@ func PreviewStream(ctx context.Context, src io.Reader, password string, l Limits
 		return nil, streamError(scanner.Err())
 	}
 	first := scanner.Bytes()
-	// Exported v1 envelopes are one line; also preserve the whitespace-flexible
-	// JSON accepted by the original importer.
-	var version struct {
-		Manifest struct {
-			Version int `json:"version"`
-		} `json:"manifest"`
-	}
-	if json.Unmarshal(first, &version) != nil || version.Manifest.Version == Version {
-		if len(first) > maxPlaintextBytes || encrypted.n > MaxArchiveBytes {
-			return nil, ErrSize
-		}
-		// Authenticate EOF before parsing legacy fields. No data has touched disk.
-		legacy := append([]byte{}, first...)
-		defer func() { clear(legacy) }()
-		for scanner.Scan() {
-			if len(legacy)+len(scanner.Bytes())+1 > maxPlaintextBytes {
-				return nil, ErrSize
-			}
-			legacy = append(legacy, '\n')
-			legacy = append(legacy, scanner.Bytes()...)
-		}
-		if scanner.Err() != nil {
-			return nil, streamError(scanner.Err())
-		}
-		if encrypted.n > MaxArchiveBytes {
-			return nil, ErrSize
-		}
-		p, e := previewLegacyPlain(legacy)
-		if e != nil {
-			return nil, e
-		}
-		if len(p.snapshot.Records)+len(p.snapshot.Identities)+len(p.snapshot.Tokens)+len(p.snapshot.Counters)+len(p.snapshot.Migrations) > l.Rows || len(p.summary.Counts) > maxCategories {
-			return nil, ErrStreamSize
-		}
-		for _, record := range p.snapshot.Records {
-			if len(record.Data) > l.RecordBytes {
-				return nil, ErrStreamSize
-			}
-		}
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		p.summary.Digest = hex.EncodeToString(hash.Sum(nil))
-		return p, nil
-	}
 	var header streamHeader
 	if strictJSON(first, &header) != nil {
 		return nil, ErrInvalid
@@ -255,7 +209,7 @@ func PreviewStream(ctx context.Context, src io.Reader, password string, l Limits
 				return err
 			}
 			if err := emit(*line.BackupFrame); err != nil {
-				return ErrInvalid
+				return err
 			}
 		}
 		return streamError(scanner.Err()) // EOF without a terminal manifest is invalid.

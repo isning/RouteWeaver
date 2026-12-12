@@ -412,11 +412,11 @@ func (h *server) provisionPublishedPrincipals(w http.ResponseWriter, r *http.Req
 			compares = append(compares, store.RecordCompare{Kind: "issued-principal-credentials", ID: issuedCredentialID, Expected: nil})
 			writes = append(writes, store.RecordWrite{Kind: "issued-principal-credentials", ID: issuedCredentialID, Value: principal.SubjectID})
 			for _, transitCredentialRecord := range transitCredentialRecords {
-				transitKey := transitCredentialRecord.Credential.UUID
+				transitKey := strings.ToLower(transitCredentialRecord.Credential.UUID)
 				if transitKey == "" {
 					transitKey = "password:" + transitCredentialRecord.Credential.Password
 				}
-				transitID := transitCredentialRecord.InstanceID + ":" + auth.Digest(strings.ToLower(transitKey))
+				transitID := transitCredentialRecord.InstanceID + ":" + auth.Digest(transitKey)
 				var previousSubject string
 				if err := h.s.Get("issued-principal-credentials", transitID, &previousSubject); err == nil {
 					fail(w, 409, "generated transit credential was already used; issue a new route credential")
@@ -482,6 +482,9 @@ func (h *server) provisionPublishedPrincipals(w http.ResponseWriter, r *http.Req
 		writeJSON(w, 201, publishedPrincipalBatchResponse{Entries: results})
 		return
 	}
-	h.s.Audit(actor, "published-principal.saved", results[0].EntryID)
+	if e = h.s.Audit(actor, "published-principal.saved", results[0].EntryID); e != nil {
+		fail(w, http.StatusServiceUnavailable, "required audit unavailable")
+		return
+	}
 	writeJSON(w, 201, results[0])
 }

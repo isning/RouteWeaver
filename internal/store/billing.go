@@ -170,12 +170,18 @@ func (s *Store) Usage(user string, start, end time.Time) (service.UsageTotals, e
 func (s *Store) UsageDirections(ctx context.Context, user string, start, end time.Time) (upload, download int64, known bool, err error) {
 	known = true
 	err = s.readSnapshot(ctx, func(tx *sql.Tx) error {
-		consume := func(id string, data []byte) error {
+		consume := func(id string, data []byte, strictOwner bool) error {
 			var record MeterRecord
 			if err := s.open("ledger", id, data, &record); err != nil {
 				return err
 			}
-			if record.UserID != user || record.ObservedAt.Before(start) || !end.IsZero() && !record.ObservedAt.Before(end) || record.RawBytes == 0 {
+			if record.UserID != user {
+				if strictOwner {
+					return fmt.Errorf("usage history owner mismatch")
+				}
+				return nil
+			}
+			if record.ObservedAt.Before(start) || !end.IsZero() && !record.ObservedAt.Before(end) || record.RawBytes == 0 {
 				return nil
 			}
 			if !record.DirectionsKnown || record.UploadBytes < 0 || record.DownloadBytes < 0 || record.UploadBytes > math.MaxInt64-upload || record.DownloadBytes > math.MaxInt64-download || record.UploadBytes > math.MaxInt64-record.DownloadBytes || record.UploadBytes+record.DownloadBytes != record.RawBytes {
@@ -186,7 +192,7 @@ func (s *Store) UsageDirections(ctx context.Context, user string, start, end tim
 			download += record.DownloadBytes
 			return nil
 		}
-		consumeRows := func(rows *sql.Rows) (int64, error) {
+		consumeRows := func(rows *sql.Rows, strictOwner bool) (int64, error) {
 			defer rows.Close()
 			var count int64
 			for rows.Next() {
@@ -199,7 +205,7 @@ func (s *Store) UsageDirections(ctx context.Context, user string, start, end tim
 					return count, err
 				}
 				count++
-				if err := consume(id, data); err != nil {
+				if err := consume(id, data, strictOwner); err != nil {
 					return count, err
 				}
 			}
@@ -212,32 +218,28 @@ func (s *Store) UsageDirections(ctx context.Context, user string, start, end tim
 				if !found && indexErr == nil {
 					complete = true
 				}
-				if indexErr != nil {
-					return indexErr
+				if indexErr == nil && complete {
+					rows, qErr := tx.QueryContext(ctx, `SELECT h.id,r.data FROM usage_history AS h LEFT JOIN records AS r ON r.kind='ledger' AND r.id=h.id WHERE h.account=? ORDER BY h.id`, token)
+					if qErr == nil {
+						count, cErr := consumeRows(rows, true)
+						if cErr == nil && count == expected {
+							return nil
+						}
+					}
 				}
-				if complete {
-					rows, err := tx.QueryContext(ctx, `SELECT h.id,r.data FROM usage_history AS h LEFT JOIN records AS r ON r.kind='ledger' AND r.id=h.id WHERE h.account=? ORDER BY h.id`, token)
-					if err != nil {
-						return err
-					}
-					count, err := consumeRows(rows)
-					if err != nil {
-						return err
-					}
-					if count == expected {
-						return nil
-					}
-					// The index was incomplete. Discard its partial result before
-					// rebuilding from the canonical encrypted ledger below.
-					upload, download, known = 0, 0, true
-				}
+				// The index was unusable or incomplete. Discard its partial result
+				// before falling back to the canonical encrypted ledger below.
+				upload, download, known = 0, 0, true
 			}
+		}
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		rows, err := tx.QueryContext(ctx, `SELECT id,data FROM records WHERE kind='ledger' ORDER BY id`)
 		if err != nil {
 			return err
 		}
-		_, err = consumeRows(rows)
+		_, err = consumeRows(rows, false)
 		return err
 	})
 	return

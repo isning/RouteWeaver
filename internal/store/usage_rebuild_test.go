@@ -228,7 +228,7 @@ func TestUsageRebuildNewCycleAndResetInvalidatePartialWindow(t *testing.T) {
 	oct := time.Date(2026, 10, 31, 12, 0, 0, 0, loc)
 	nov := time.Date(2026, 11, 1, 4, 0, 0, 0, loc)
 	cycle := service.CyclePolicy{Mode: "monthly", Day: 1, Anchor: time.Date(2026, 10, 1, 0, 0, 0, 0, loc), Timezone: "UTC+8"}
-	if err := s.PutEntitlement(service.Entitlement{UserID: "u", StartsAt: cycle.Anchor, Cycle: cycle}); err != nil {
+	if err := putEntitlementTest(s, service.Entitlement{UserID: "u", StartsAt: cycle.Anchor, Cycle: cycle}); err != nil {
 		t.Fatal(err)
 	}
 	for i, at := range []time.Time{oct, nov.Add(-3 * time.Hour), nov.Add(-time.Hour), nov.AddDate(0, 1, 0)} {
@@ -665,7 +665,7 @@ func TestUsageRebuildDefaultChunkCommitsBeforeWaitingWriter(t *testing.T) {
 func TestUsageRebuildObservedTimeCorrectionsPreserveExactProviderAndWeight(t *testing.T) {
 	s, now := rebuildFixture(t)
 	cycle := service.CyclePolicy{Mode: "monthly", Day: 1, Anchor: time.Date(2026, 10, 1, 0, 0, 0, 0, service.DefaultLocation), Timezone: "UTC+8"}
-	if err := s.PutEntitlement(service.Entitlement{UserID: "u", StartsAt: cycle.Anchor, Cycle: cycle}); err != nil {
+	if err := putEntitlementTest(s, service.Entitlement{UserID: "u", StartsAt: cycle.Anchor, Cycle: cycle}); err != nil {
 		t.Fatal(err)
 	}
 	w, err := cycle.Window(now)

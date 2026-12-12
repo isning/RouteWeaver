@@ -76,8 +76,9 @@ function mount(owner: Owner, children: ReactNode) {
 function Caller({ services = [], change = { service: plan }, onApplied = () => {} }: {
   services?: NamedRecord[]; change?: PolicyChange; onApplied?: () => void;
 }) {
-  const policy = usePolicyChange({ mode: "legacy-replacement", users: [{ id: "u1", name: "Alice" }], services, routes: [{ id: "r1", name: "东京线路" }], onApplied });
-  return <><Button onClick={() => policy.propose(change)}>预览影响</Button>{policy.dialog}</>;
+  const mode = change.group ? "guarded-group" : change.entitlement ? "guarded-entitlement" : "guarded-service";
+  const policy = usePolicyChange({ mode, users: [{ id: "u1", name: "Alice" }], services, routes: [{ id: "r1", name: "东京线路" }], onApplied });
+  return <><Button onClick={() => policy.propose(change, { exists: true, revision: "opened-test" })}>预览影响</Button>{policy.dialog}</>;
 }
 async function review(owner: Owner) {
   await owner.click(() => screen.getByRole("button", { name: "预览影响" }));

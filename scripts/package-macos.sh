@@ -31,5 +31,14 @@ cp web/package-lock.json "$STAGE/$NAME/source-manifests/web.package-lock.json"
 } > "$STAGE/$NAME/BUILD-INFO.txt"
 mkdir -p bin/packages
 tar -C "$STAGE" -czf "bin/packages/$NAME.tar.gz" "$NAME"
-(cd bin/packages && shasum -a 256 "$NAME.tar.gz" > "$NAME.tar.gz.sha256")
+(
+  cd bin/packages
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$NAME.tar.gz" > "$NAME.tar.gz.sha256"
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$NAME.tar.gz" > "$NAME.tar.gz.sha256"
+  else
+    python3 -c 'import hashlib, pathlib, sys; p = pathlib.Path(sys.argv[1]); print(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}")' "$NAME.tar.gz" > "$NAME.tar.gz.sha256"
+  fi
+)
 printf 'Packaged %s (not runtime-tested on macOS).\n' "bin/packages/$NAME.tar.gz"

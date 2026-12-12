@@ -28,14 +28,14 @@ type compiledLogicalProgram struct {
 }
 
 type compiledPathChange struct {
-	PathID        string   `json:"pathId"`
-	Name          string   `json:"name"`
-	Exposure      string   `json:"exposure"`
-	Change        string   `json:"change" enum:"added,modified,unchanged,removed"`
-	ListenerIDs   []string `json:"listenerIds"`
-	Revision      string   `json:"revision,omitempty"`
-	AppliedRev    string   `json:"appliedRevision,omitempty"`
-	PrincipalCnt  int      `json:"principalCount"`
+	PathID       string   `json:"pathId"`
+	Name         string   `json:"name"`
+	Exposure     string   `json:"exposure"`
+	Change       string   `json:"change" enum:"added,modified,unchanged,removed"`
+	ListenerIDs  []string `json:"listenerIds"`
+	Revision     string   `json:"revision,omitempty"`
+	AppliedRev   string   `json:"appliedRevision,omitempty"`
+	PrincipalCnt int      `json:"principalCount"`
 }
 
 type compiledInstanceResult struct {
@@ -218,18 +218,6 @@ func reprojectTransitPrincipalDial(baseDial, existing domain.Connection) (domain
 	return out, true
 }
 
-// buildDialConnection derives a client-side dial Connection to reach a managed
-// transit endpoint from an upstream hop.
-func buildDialConnection(target domain.ManagedEndpoint, targetHost domain.Host) domain.Connection {
-	conn := target.Connection
-	if conn.Host == "" || conn.Host == "0.0.0.0" || conn.Host == "::" {
-		if targetHost.Address != "" {
-			conn.Host = targetHost.Address
-		}
-	}
-	return conn
-}
-
 // withDeterministicTemplateCredential populates an unprovisioned template
 // credential on a shared transit connector template targeting a principal-auth
 // listener. Because this template credential is never provisioned on the target
@@ -264,6 +252,7 @@ func withDeterministicTemplateCredential(base domain.Connection, endpointID stri
 	}
 	return base
 }
+
 // synthesizePathPrograms compiles one ForwardingPath's hops into ServerPrograms
 // using live CoreInstance, ManagedEndpoint, and Host inventory.
 func synthesizePathPrograms(

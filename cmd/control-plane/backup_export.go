@@ -30,7 +30,7 @@ func runBackupExport(ctx context.Context, args []string, stdin io.Reader, getenv
 		return errors.New("invalid backup-export options; supply --out and an optional timeout of at most 10m")
 	}
 	origin, err := url.Parse(*base)
-	if err != nil || origin.User != nil || origin.Hostname() == "" || origin.RawQuery != "" || origin.Fragment != "" || (origin.Path != "" && origin.Path != "/") {
+	if err != nil || origin.User != nil || origin.Hostname() == "" || origin.RawQuery != "" || origin.ForceQuery || origin.Fragment != "" || (origin.Path != "" && origin.Path != "/") {
 		return errors.New("invalid control plane origin")
 	}
 	if origin.Scheme != "https" {

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing/common/buf"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
 
@@ -281,5 +282,137 @@ func TestRouteConnectionExInvokesOnCloseAtMostOnce(t *testing.T) {
 
 	if got := closeCalls.Load(); got != 1 {
 		t.Fatalf("expected onClose to be invoked once, got %d", got)
+	}
+}
+
+type stubPacketConn struct {
+	payload []byte
+	dest    M.Socksaddr
+}
+
+func (s *stubPacketConn) ReadPacket(buffer *buf.Buffer) (M.Socksaddr, error) {
+	_, err := buffer.Write(s.payload)
+	return s.dest, err
+}
+func (s *stubPacketConn) WritePacket(buffer *buf.Buffer, destination M.Socksaddr) error {
+	buffer.Release()
+	return nil
+}
+func (s *stubPacketConn) Close() error                       { return nil }
+func (s *stubPacketConn) LocalAddr() net.Addr                { return nil }
+func (s *stubPacketConn) SetDeadline(t time.Time) error      { return nil }
+func (s *stubPacketConn) SetReadDeadline(t time.Time) error  { return nil }
+func (s *stubPacketConn) SetWriteDeadline(t time.Time) error { return nil }
+
+func TestMeteredPacketConnReadPacketReconcilesAndResetsOnWaitRateError(t *testing.T) {
+	fctx, fcancel := context.WithCancel(context.Background())
+	rt := &Runtime{
+		ctx:       fctx,
+		cancel:    fcancel,
+		admission: &stubAdmission{},
+		revoked:   make(map[string]bool),
+		flows:     make(map[*flow]struct{}),
+		buckets:   make(map[string]*rateBucket),
+		counters:  make(map[string]*counter),
+	}
+	budget := uint64(100)
+	f := &flow{
+		ctx:           fctx,
+		cancel:        fcancel,
+		runtime:       rt,
+		lease:         entrypolicy.Lease{LeaseID: "lease-pkt", ByteBudget: &budget},
+		bucket:        func() *rateBucket { b := newRateBucket(1); b.tokens = 0; b.last = time.Now(); return b }(),
+		budgetChanged: make(chan struct{}),
+		renewNow:      make(chan struct{}, 1),
+	}
+	policy, err := compileDestinationPolicy(entrypolicy.DestinationPolicy{AllowCIDRs: []string{"127.0.0.1/32"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mpc := &meteredPacketConn{
+		raw:      &stubPacketConn{payload: make([]byte, 50), dest: M.ParseSocksaddr("127.0.0.1:9999")},
+		flow:     f,
+		policy:   policy,
+		resolver: net.DefaultResolver,
+		network:  "ip",
+	}
+	b := buf.NewSize(128)
+	defer b.Release()
+
+	go func() {
+		time.Sleep(25 * time.Millisecond)
+		fcancel()
+	}()
+
+	_, err = mpc.ReadPacket(b)
+	if err == nil {
+		t.Fatal("expected ReadPacket to fail when waitRate is cancelled")
+	}
+	if b.Len() != 0 {
+		t.Fatalf("expected buffer to be reset on waitRate error, got len=%d", b.Len())
+	}
+	f.mu.Lock()
+	committed, admitted := f.committedUpload, f.admitted
+	f.mu.Unlock()
+	if committed != 0 || admitted != 0 {
+		t.Fatalf("expected committedUpload=0 and admitted=0 after waitRate error, got committed=%d admitted=%d", committed, admitted)
+	}
+}
+
+func TestOpenFlowDiscardsGrantOnInvalidLease(t *testing.T) {
+	var finalReq atomic.Pointer[entrypolicy.AdmissionRequest]
+	var releasedID atomic.Pointer[string]
+	adm := &stubAdmission{
+		acquire: func(ctx context.Context, req entrypolicy.AdmissionRequest) (entrypolicy.Lease, error) {
+			if req.Final {
+				cp := req
+				finalReq.Store(&cp)
+				return entrypolicy.Lease{Allowed: true}, nil
+			}
+			// Return an Allowed lease that fails validLease (mismatched RouteID).
+			return entrypolicy.Lease{
+				Allowed:   true,
+				LeaseID:   "lease-bad-route",
+				AccountID: "acct-1",
+				RouteID:   "wrong-route",
+				ExpiresAt: time.Now().Add(time.Minute),
+			}, nil
+		},
+		release: func(ctx context.Context, leaseID string) error {
+			id := leaseID
+			releasedID.Store(&id)
+			return nil
+		},
+	}
+
+	rctx, rcancel := context.WithCancel(context.Background())
+	defer rcancel()
+	rt := &Runtime{
+		ctx:       rctx,
+		cancel:    rcancel,
+		admission: adm,
+		revoked:   make(map[string]bool),
+		flows:     make(map[*flow]struct{}),
+		buckets:   make(map[string]*rateBucket),
+		counters:  make(map[string]*counter),
+	}
+	binding := entrypolicy.Binding{
+		EntryID:    "entry-1",
+		AccountID:  "acct-1",
+		RouteID:    "route-1",
+		SubjectID:  "subj-1",
+		InboundTag: "in-1",
+	}
+
+	if _, err := rt.openFlow(context.Background(), binding, "127.0.0.1", nil, nil); err == nil {
+		t.Fatal("expected openFlow to fail on invalid lease")
+	}
+	gotFinal := finalReq.Load()
+	if gotFinal == nil || !gotFinal.Final || gotFinal.AdmittedBytes != 0 || !gotFinal.DirectionsKnown {
+		t.Fatalf("expected discardGrant Final settlement on invalid lease, got %+v", gotFinal)
+	}
+	gotReleased := releasedID.Load()
+	if gotReleased == nil || *gotReleased != "lease-bad-route" {
+		t.Fatalf("expected lease release for lease-bad-route, got %v", gotReleased)
 	}
 }

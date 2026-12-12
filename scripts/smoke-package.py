@@ -196,11 +196,8 @@ def smoke(archive_path):
             managed = executable.parent / managed_name
             if not managed.is_file() or not os.access(managed, os.X_OK):
                 raise RuntimeError(f"Package is missing executable managed server core {managed_name}")
-        maintenance = executable.parent / "routeweaver-notification-migrate"
-        if not maintenance.is_file() or not os.access(maintenance, os.X_OK):
-            raise RuntimeError("Package is missing the executable offline notification maintenance tool")
         build_info = (executable.parent / "BUILD-INFO.txt").read_text()
-        for name in ("control-plane", "node-agent", "xray", "sing-box", "notification-migrate"):
+        for name in ("control-plane", "node-agent", "xray", "sing-box"):
             if f"bin/routeweaver-{name}:" not in build_info:
                 raise RuntimeError(f"Package build information is missing {name}")
         environment = clean_environment(workspace)

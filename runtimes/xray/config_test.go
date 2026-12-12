@@ -307,7 +307,12 @@ func TestIndependentPinDecoderMatrix(t *testing.T) {
 					}
 					return
 				}
-				if err == nil || !strings.Contains(err.Error(), "certificate pinning") {
+				dupKeyCase := name == "pin then empty object" || name == "empty object then pin" || name == "pin then null" || name == "pin then empty" || name == "stream merge" || name == "null stream" || name == "null TLS"
+				if dupKeyCase {
+					if err == nil || !strings.Contains(err.Error(), "duplicate or case-variant JSON key") {
+						t.Fatalf("livePin=%v, expected duplicate key rejection, got %v", livePin, err)
+					}
+				} else if err == nil || !strings.Contains(err.Error(), "certificate pinning") {
 					t.Fatalf("livePin=%v, expected pin rejection, got %v", livePin, err)
 				}
 				r, err := managed.New([]byte(native), descriptor(), newLeaseService(0))
@@ -326,5 +331,51 @@ func TestIndependentPinDecoderMatrix(t *testing.T) {
 		if managed.Validate(append(config(22001), suffix...), descriptor()) == nil {
 			t.Fatal("trailing JSON accepted")
 		}
+	}
+}
+
+func TestRejectsEmptyAccountPasswordForSocksAndHTTP(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		protocol string
+		settings string
+	}{
+		{"socks", "socks", `{"auth":"password","udp":false,"accounts":[{"user":"alice","pass":""}]}`},
+		{"http", "http", `{"allowTransparent":false,"accounts":[{"user":"alice","pass":""}]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := []byte(`{
+				"inbounds":[{"tag":"entry","listen":"127.0.0.1","port":22001,"protocol":"` + tc.protocol + `","settings":` + tc.settings + `,"streamSettings":{"network":"tcp","security":"none"}}],
+				"outbounds":[{"tag":"direct","protocol":"freedom"}],
+				"routing":{"rules":[{"type":"field","inboundTag":["entry"],"user":["alice"],"outboundTag":"direct"}]}
+			}`)
+			err := managed.Validate(raw, descriptor())
+			if err == nil || !strings.Contains(err.Error(), "requires password") {
+				t.Fatalf("expected empty password rejection for %s, got %v", tc.protocol, err)
+			}
+		})
+	}
+}
+
+func TestRejectsDuplicateAndCaseVariantJSONKeys(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		raw  string
+	}{
+		{
+			name: "top-level case-variant",
+			raw:  strings.Replace(string(config(22001)), `"outbounds":`, `"Outbounds":[],"outbounds":`, 1),
+		},
+		{
+			name: "nested case-variant",
+			raw:  strings.Replace(string(config(22001)), `"protocol":"freedom"`, `"protocol":"freedom","Protocol":"blackhole"`, 1),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := managed.Validate([]byte(tc.raw), descriptor())
+			if err == nil || !strings.Contains(err.Error(), "duplicate or case-variant JSON key") {
+				t.Fatalf("expected duplicate/case-variant key rejection, got %v", err)
+			}
+		})
 	}
 }

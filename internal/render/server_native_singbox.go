@@ -189,6 +189,20 @@ func validateSingBoxServerPatchScope(patch map[string]any, hasBalancers bool) er
 	if _, exists := patch["inbounds"]; exists {
 		return serverNativeError("PROTECTED_FIELD", "/inbounds", "managed sing-box listeners must be declared as RouteWeaver endpoints so all traffic passes admission")
 	}
+	if _, exists := patch["services"]; exists {
+		return serverNativeError("PROTECTED_FIELD", "/services", "managed sing-box services cannot be declared in server native overrides so all traffic passes admission")
+	}
+	if rawEndpoints, exists := patch["endpoints"]; exists {
+		endpoints, ok := rawEndpoints.([]any)
+		if !ok {
+			return serverNativeError("SCHEMA", "/endpoints", "endpoints must be a JSON array")
+		}
+		for i, item := range endpoints {
+			if err := validateManagedSingBoxEndpointSafety(item, fmt.Sprintf("/endpoints/%d", i)); err != nil {
+				return err
+			}
+		}
+	}
 	if experimental, ok := patch["experimental"].(map[string]any); ok {
 		if experimental["v2ray_api"] != nil {
 			return serverNativeError("PROTECTED_FIELD", "/experimental/v2ray_api", "v2ray_api is reserved for RouteWeaver runtime enforcement and user statistics")
@@ -210,6 +224,61 @@ func validateSingBoxServerPatchScope(patch map[string]any, hasBalancers bool) er
 		}
 	}
 	return nil
+}
+
+func validateManagedSingBoxEndpointSafety(item any, path string) error {
+	obj, ok := item.(map[string]any)
+	if !ok {
+		return serverNativeError("SCHEMA", path, "endpoint entry must be an object")
+	}
+	epType, _ := obj["type"].(string)
+	switch epType {
+	case "wireguard", "openvpn-client", "openconnect":
+	default:
+		return serverNativeError("PROTECTED_FIELD", path+"/type", "server native overrides only allow outbound-only endpoints without inbound listening")
+	}
+	if listen, ok := obj["listen"].(string); ok && listen != "" {
+		return serverNativeError("PROTECTED_FIELD", path+"/listen", "server native override endpoints cannot bind inbound listeners")
+	}
+	if port, ok := obj["listen_port"]; ok {
+		if n, ok := jsonNumberInt(port); !ok || n != 0 {
+			return serverNativeError("PROTECTED_FIELD", path+"/listen_port", "server native override endpoints cannot bind inbound listen_port")
+		}
+	}
+	if sys, ok := obj["system"].(bool); ok && sys {
+		return serverNativeError("PROTECTED_FIELD", path+"/system", "server native override endpoints cannot create system interfaces")
+	}
+	if sysIf, ok := obj["system_interface"].(bool); ok && sysIf {
+		return serverNativeError("PROTECTED_FIELD", path+"/system_interface", "server native override endpoints cannot create system interfaces")
+	}
+	if advExit, ok := obj["advertise_exit_node"].(bool); ok && advExit {
+		return serverNativeError("PROTECTED_FIELD", path+"/advertise_exit_node", "server native override endpoints cannot advertise exit nodes")
+	}
+	if routes, ok := obj["advertise_routes"].([]any); ok && len(routes) > 0 {
+		return serverNativeError("PROTECTED_FIELD", path+"/advertise_routes", "server native override endpoints cannot advertise routes")
+	}
+	if relayPort, ok := obj["relay_server_port"]; ok {
+		if n, ok := jsonNumberInt(relayPort); !ok || n != 0 {
+			return serverNativeError("PROTECTED_FIELD", path+"/relay_server_port", "server native override endpoints cannot bind relay_server_port")
+		}
+	}
+	return nil
+}
+
+func jsonNumberInt(v any) (int64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return int64(n), true
+	case json.Number:
+		parsed, err := n.Int64()
+		return parsed, err == nil
+	case int:
+		return int64(n), true
+	case int64:
+		return n, true
+	default:
+		return 0, false
+	}
 }
 
 func validateManagedSingBoxRuleSafety(rule any, path string) error {
@@ -254,6 +323,11 @@ func walkSingBoxSafetyNode(tree any, path string, forbidMPTCP, inTLS bool, errFn
 					return errFn("PROTECTED_FIELD", next, "insecure TLS is unsupported")
 				}
 			}
+			if key == "allow_insecure_crypto" {
+				if enabled, ok := value.(bool); ok && enabled {
+					return errFn("PROTECTED_FIELD", next, "allow_insecure_crypto is unsupported")
+				}
+			}
 			if err := walkSingBoxSafetyNode(value, next, forbidMPTCP, key == "tls", errFn); err != nil {
 				return err
 			}
@@ -277,7 +351,7 @@ func composeSingBoxServerPatch(base, patch map[string]any, ruleMode string) erro
 				extraOccupied[tag] = true
 			}
 		}
-		if err := composeSingBoxTaggedArray(base, patch, key, key, extraOccupied, key == "inbounds", serverNativeError); err != nil {
+		if err := composeSingBoxTaggedArray(base, patch, key, key, extraOccupied, key == "inbounds" || key == "services", serverNativeError); err != nil {
 			return err
 		}
 		if key == "outbounds" || key == "endpoints" {

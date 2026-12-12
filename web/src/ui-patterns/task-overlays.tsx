@@ -844,7 +844,6 @@ export function TaskPage({
             variant="ghost"
             size="sm"
             className="-ml-2 h-8 px-2 text-xs text-muted-foreground hover:text-foreground"
-            aria-label="关闭"
             onClick={() => onOpenChange(false)}
           >
             <ArrowLeft className="size-3.5" aria-hidden="true" />

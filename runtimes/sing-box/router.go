@@ -524,11 +524,13 @@ func (c *meteredPacketConn) ReadPacket(buffer *buf.Buffer) (M.Socksaddr, error) 
 			buffer.Reset()
 			return M.Socksaddr{}, net.ErrClosed
 		}
-		c.flow.commitActual(n, true)
 		if waitErr := c.flow.waitRate(n); waitErr != nil {
+			c.flow.reconcileTransfer(n, 0, true)
+			buffer.Reset()
 			go c.flow.close()
 			return M.Socksaddr{}, waitErr
 		}
+		c.flow.commitActual(n, true)
 	}
 	return pinned, nil
 }

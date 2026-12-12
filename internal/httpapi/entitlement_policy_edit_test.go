@@ -26,7 +26,7 @@ func TestEntitlementEditHTTPRejectsStaleOpeningAndKeepsLegacyConsumerShape(t *te
 		t.Fatal(err)
 	}
 	ent := service.Entitlement{UserID: "subject", Cycle: service.CyclePolicy{Mode: "monthly", Day: 1, Anchor: time.Date(2026, 1, 1, 0, 0, 0, 123456789, time.UTC), Timezone: "UTC+8"}}
-	if err := s.PutEntitlement(ent); err != nil {
+	if err := putTestEntitlement(s, ent); err != nil {
 		t.Fatal(err)
 	}
 	a, b := readEntitlementEditContext(t, admin, srv.URL, "subject"), readEntitlementEditContext(t, admin, srv.URL, "subject")
@@ -73,10 +73,10 @@ func TestEntitlementCycleEditWithUsageHistoryReturnsReviewBlocker(t *testing.T) 
 		t.Fatal(err)
 	}
 	entitlement := service.Entitlement{UserID: "subject", Cycle: service.CyclePolicy{Mode: "monthly", Day: 1, Anchor: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), Timezone: "UTC+8"}}
-	if err := s.PutEntitlement(entitlement); err != nil {
+	if err := putTestEntitlement(s, entitlement); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordUsage("subject", "known-usage", 7); err != nil {
+	if err := recordTestUsage(s, "subject", "known-usage", 7); err != nil {
 		t.Fatal(err)
 	}
 	opened := readEntitlementEditContext(t, admin, srv.URL, "subject")

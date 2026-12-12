@@ -1198,11 +1198,14 @@ export function ProfileEditor({
                   updateTLS(update);
                 };
                 const tlsVersions = http.tls?.ech ? ["1.3"] : ["1.0", "1.1", "1.2", "1.3"];
-                const updateHeader = (previousName: string, nextName: string, values: string[]) => {
-                  const headers = { ...(http.headers || {}) };
-                  if (previousName !== nextName) delete headers[previousName];
-                  headers[nextName] = values;
-                  updateHTTP({ headers });
+                const updateHeader = (entryIndex: number, nextName: string, values: string[]) => {
+                  const nextEntries = Object.entries(http.headers || {}).map(
+                    ([existingName, existingValues], idx) =>
+                      idx === entryIndex
+                        ? ([nextName, values] as const)
+                        : ([existingName, existingValues] as const),
+                  );
+                  updateHTTP({ headers: Object.fromEntries(nextEntries) });
                 };
                 const addHeader = () => {
                   const headers = { ...(http.headers || {}) };
@@ -1266,11 +1269,11 @@ export function ProfileEditor({
                               <div className="grid min-w-0 gap-2 sm:grid-cols-2" key={`${resource.id}-download-header-${index}`}>
                                 <label className="grid min-w-0 gap-2 text-sm font-medium">
                                   请求头名称
-                                  <Input aria-label={`${resource.name || resource.id} 请求头名称 ${index + 1}`} value={name} onChange={(event) => updateHeader(name, event.target.value, values)} />
+                                  <Input aria-label={`${resource.name || resource.id} 请求头名称 ${index + 1}`} value={name} onChange={(event) => updateHeader(index, event.target.value, values)} />
                                 </label>
                                 <label className="grid min-w-0 gap-2 text-sm font-medium">
                                   请求头值
-                                  <Textarea aria-label={`${resource.name || resource.id} 请求头值 ${index + 1}`} rows={2} value={values.join("\n")} onChange={(event) => updateHeader(name, name, event.target.value.split("\n"))} />
+                                  <Textarea aria-label={`${resource.name || resource.id} 请求头值 ${index + 1}`} rows={2} value={values.join("\n")} onChange={(event) => updateHeader(index, name, event.target.value.split("\n"))} />
                                 </label>
                                 <ActionButton type="button" variant="ghost" className="justify-self-start sm:col-span-2" onClick={() => {
                                   const headers = { ...(http.headers || {}) };

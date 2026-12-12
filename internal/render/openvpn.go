@@ -61,16 +61,17 @@ func validateOpenVPNClientConnector(connector domain.ServerConnector, instance d
 	if mode == "" {
 		mode = "tls"
 	}
-	if mode == "tls" && (options.TLS == nil || (len(options.TLS.Certificate) == 0 && options.TLS.CertificatePath == "" && len(options.TLS.PeerFingerprint) == 0)) {
+	if options.StaticKeyPath != "" || options.ProtectPath != "" ||
+		(options.TLS != nil && (options.TLS.CertificatePath != "" || options.TLS.ClientCertificatePath != "" || options.TLS.ClientKeyPath != "" || options.TLS.CRLPath != "" || (options.TLS.ControlWrap != nil && options.TLS.ControlWrap.KeyPath != ""))) {
+		return fmt.Errorf("OpenVPN node-local file paths are unavailable; provide inline material")
+	}
+	if mode == "tls" && (options.TLS == nil || (len(options.TLS.Certificate) == 0 && len(options.TLS.PeerFingerprint) == 0)) {
 		return fmt.Errorf("OpenVPN TLS mode requires a CA certificate or peer fingerprint")
 	}
 	if options.TLS != nil {
 		tlsOptions := options.TLS
-		if (len(tlsOptions.ClientCertificate) == 0) != (len(tlsOptions.ClientKey) == 0) || (tlsOptions.ClientCertificatePath == "") != (tlsOptions.ClientKeyPath == "") {
+		if (len(tlsOptions.ClientCertificate) == 0) != (len(tlsOptions.ClientKey) == 0) {
 			return fmt.Errorf("OpenVPN client certificate and key must be provided together")
-		}
-		if len(tlsOptions.ClientCertificate) > 0 && tlsOptions.ClientCertificatePath != "" || len(tlsOptions.ClientKey) > 0 && tlsOptions.ClientKeyPath != "" {
-			return fmt.Errorf("OpenVPN client certificate must use either inline material or file paths")
 		}
 		if len(tlsOptions.ClientCertificate) > 0 {
 			if _, err := tls.X509KeyPair([]byte(strings.Join(tlsOptions.ClientCertificate, "\n")), []byte(strings.Join(tlsOptions.ClientKey, "\n"))); err != nil {
@@ -78,8 +79,8 @@ func validateOpenVPNClientConnector(connector domain.ServerConnector, instance d
 			}
 		}
 	}
-	if mode == "static_key" && len(options.StaticKey) == 0 && options.StaticKeyPath == "" {
-		return fmt.Errorf("OpenVPN static-key mode requires static key material")
+	if mode == "static_key" && len(options.StaticKey) == 0 {
+		return fmt.Errorf("OpenVPN static-key mode requires inline static key material")
 	}
 	if mode == "static_key" && (connection.Username != "" || connection.Password != "" || options.TLS != nil || len(options.PullFilters) != 0 || options.AuthRetry != "" || options.StaticChallenge != "" || options.StaticChallengeEcho != nil || connector.OpenVPNDNS != nil && (connector.OpenVPNDNS.Enabled || connector.OpenVPNDNS.UseAsDefault || connector.OpenVPNDNS.AcceptDefaultResolvers != nil || connector.OpenVPNDNS.AcceptSearchDomain != nil)) {
 		return fmt.Errorf("OpenVPN static-key mode does not support TLS, DNS push, pull filters, or user credentials")
@@ -162,8 +163,8 @@ func validateOpenVPNClientConnector(connector domain.ServerConnector, instance d
 		if wrap.Type != "tls_auth" && wrap.Type != "tls_crypt" && wrap.Type != "tls_crypt_v2" {
 			return fmt.Errorf("invalid OpenVPN TLS control-wrap type")
 		}
-		if (len(wrap.Key) == 0) == (wrap.KeyPath == "") {
-			return fmt.Errorf("OpenVPN TLS control-wrap requires key content or a key path")
+		if len(wrap.Key) == 0 {
+			return fmt.Errorf("OpenVPN TLS control-wrap requires inline key content")
 		}
 		if wrap.Direction != "" && wrap.Direction != "server" && wrap.Direction != "client" {
 			return fmt.Errorf("invalid OpenVPN TLS control-wrap direction")
@@ -255,9 +256,6 @@ func openVPNClientSingBox(connector domain.ServerConnector) (map[string]any, err
 	if options.BindAddressNoPort != nil {
 		endpoint["bind_address_no_port"] = *options.BindAddressNoPort
 	}
-	if options.ProtectPath != "" {
-		endpoint["protect_path"] = options.ProtectPath
-	}
 	if options.RoutingMark != "" {
 		endpoint["routing_mark"] = options.RoutingMark
 	}
@@ -281,9 +279,6 @@ func openVPNClientSingBox(connector domain.ServerConnector) (map[string]any, err
 	}
 	if options.FallbackDelay != "" {
 		endpoint["fallback_delay"] = options.FallbackDelay
-	}
-	if options.DomainResolver != nil {
-		endpoint["domain_resolver"] = options.DomainResolver
 	}
 	if options.UDPMapping != "" {
 		endpoint["udp_mapping"] = options.UDPMapping

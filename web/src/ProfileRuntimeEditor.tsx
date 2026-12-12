@@ -438,7 +438,7 @@ export function RuntimeEditor({
                   >添加规则</ActionButton>
                 </div>
                 {(runtime.dns.rules || []).map((rule, index) => (
-                  <div key={`${index}-${rule.match}-${rule.domain}`} className="grid min-w-0 gap-3 rounded-md bg-muted/40 p-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)_minmax(0,1.4fr)_minmax(0,1fr)_auto]">
+                  <div key={index} className="grid min-w-0 gap-3 rounded-md bg-muted/40 p-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)_minmax(0,1.4fr)_minmax(0,1fr)_auto]">
                     <label className="grid min-w-0 gap-2 text-sm font-medium">
                       处理方式
                       <ChoiceSelect

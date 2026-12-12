@@ -176,6 +176,7 @@ export function evaluateMatchExpression(
       return q.startsWith(val.split("/")[0].toLowerCase());
     }
     case "ip-is-private":
+    case "destination-ip-private":
     case "source-ip-private":
       return (
         ipv4InCIDR(q, "10.0.0.0/8") ||
@@ -246,7 +247,11 @@ export function summarizeMatch(
     const first = children[0];
     return first ? `非 (${summarizeMatch(first, resources, depth + 1)})` : "未设置取反条件";
   }
-  if (expr.op === "source-ip-private" || expr.op === "ip-is-private") {
+  if (
+    expr.op === "source-ip-private" ||
+    expr.op === "destination-ip-private" ||
+    expr.op === "ip-is-private"
+  ) {
     return "非公网私有 IP";
   }
   return val || "未填写匹配值";
@@ -255,7 +260,13 @@ export function summarizeMatch(
 function isMatchIncomplete(m?: MatchExpression, depth = 0): boolean {
   if (!m || typeof m.op !== "string" || depth > 8) return true;
   if (!(m.op in OP_LABELS)) return false;
-  if (m.op === "source-ip-private" || m.op === "ip-is-private") return false;
+  if (
+    m.op === "source-ip-private" ||
+    m.op === "destination-ip-private" ||
+    m.op === "ip-is-private" ||
+    m.op === "network-icmp"
+  )
+    return false;
   if (m.op === "and" || m.op === "or" || m.op === "not") {
     if (!Array.isArray(m.children) || !m.children.length) return true;
     return m.children.some((child) => isMatchIncomplete(child, depth + 1));

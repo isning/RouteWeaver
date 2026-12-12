@@ -267,7 +267,10 @@ func (h *server) registerSubscriptionDeliveryAdmin(r chi.Router) {
 			storeError(w, err)
 			return
 		}
-		h.s.Audit(current(r).Account.ID, "subscription-delivery.saved", subscriptionDeliveryKey)
+		if err = h.s.Audit(current(r).Account.ID, "subscription-delivery.saved", subscriptionDeliveryKey); err != nil {
+			fail(w, http.StatusServiceUnavailable, "required audit unavailable")
+			return
+		}
 		writeJSON(w, 200, settings)
 	})
 }

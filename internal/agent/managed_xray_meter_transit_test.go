@@ -89,3 +89,54 @@ func TestManagedMeterSkipsTransitRelayCountersWithoutDroppingEntryCounters(t *te
 		t.Fatalf("unexpected sample in mixed batch: %+v", pending[1].Samples[0])
 	}
 }
+
+func TestManagedMeterAllowsEqualTimestampIncreaseAndRejectsBackwardClock(t *testing.T) {
+	spool, err := OpenMeterSpool(filepath.Join(t.TempDir(), "spool"), Scope{NodeID: "node", InstanceID: "core", EnrollmentEpoch: "enroll"}, "meter-clock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer spool.Close()
+
+	ts := time.Now().UTC().Truncate(time.Second)
+	mkSnap := func(at time.Time, up uint64) entrypolicy.Snapshot {
+		return entrypolicy.Snapshot{
+			AdapterID:      ManagedXrayID,
+			RuntimeVersion: ManagedXrayVersion,
+			CounterEpoch:   "epoch-1",
+			ObservedAt:     at,
+			LedgerMode:     "admission-budget",
+			Counters: []entrypolicy.Counter{{
+				CounterEpoch: "epoch-1",
+				Binding: entrypolicy.Binding{
+					SubjectID:         "sub-1",
+					AccountID:         "acct-1",
+					RouteID:           "route-1",
+					EntryID:           "entry-1",
+					InboundTag:        "entry-1",
+					CredentialVersion: "v1",
+					PolicyRevision:    "rev-1",
+					CycleID:           "cycle-1",
+				},
+				MeasurementLayer: entrypolicy.MeasurementLayer,
+				UploadBytes:      up,
+				CumulativeBytes:  up,
+			}},
+		}
+	}
+
+	if err := spool.EnqueueManagedSnapshot(mkSnap(ts, 0)); err != nil {
+		t.Fatalf("baseline failed: %v", err)
+	}
+	// Equal timestamp with strictly higher cumulative bytes must be accepted.
+	if err := spool.EnqueueManagedSnapshot(mkSnap(ts, 256)); err != nil {
+		t.Fatalf("equal-timestamp counter increase rejected: %v", err)
+	}
+	// Backward timestamp with higher cumulative bytes must still be rejected.
+	if err := spool.EnqueueManagedSnapshot(mkSnap(ts.Add(-time.Second), 512)); err == nil {
+		t.Fatal("backward-timestamp counter increase accepted")
+	}
+	pending := spool.Pending()
+	if len(pending) != 2 || pending[1].Samples[0].CumulativeBytes != 256 {
+		t.Fatalf("unexpected pending samples: %+v", pending)
+	}
+}

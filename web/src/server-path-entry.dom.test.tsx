@@ -159,11 +159,11 @@ it("asks before discarding a prefilled draft and consumes its creation link afte
   const user = userEvent.setup();
   mount();
   const editor = await screen.findByRole("region", { name: "新建转发路径" });
-  await user.click(within(editor).getByRole("button", { name: "关闭" }));
+  await user.click(within(editor).getByRole("button", { name: "返回" }));
   const confirmation = await screen.findByRole("alertdialog", { name: "放弃尚未保存的转发路径修改？" });
   await user.click(within(confirmation).getByRole("button", { name: "继续编辑" }));
   expect(within(editor).getByRole("button", { name: "配置第 1 跳 Selected listener" }).getAttribute("aria-expanded")).toBe("false");
-  await user.click(within(editor).getByRole("button", { name: "关闭" }));
+  await user.click(within(editor).getByRole("button", { name: "返回" }));
   await user.click(within(await screen.findByRole("alertdialog", { name: "放弃尚未保存的转发路径修改？" })).getByRole("button", { name: "放弃修改" }));
   await waitFor(() => expect(screen.queryByRole("region", { name: "新建转发路径" })).toBeNull());
   expect(location.hash).toBe("#routes?returnHost=server&returnInstance=core");

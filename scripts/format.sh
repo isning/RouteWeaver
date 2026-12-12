@@ -3,7 +3,7 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$ROOT"
 GOFMT="$(scripts/go.sh env GOROOT)/bin/gofmt"
-mapfile -d '' FILES < <(find cmd internal runtimes scripts/check-architecture -type f -name '*.go' -print0)
+mapfile -d '' FILES < <(find cmd internal runtimes scripts -type f -name '*.go' -print0)
 if [[ "${1:---check}" == --write ]]; then
   "$GOFMT" -w "${FILES[@]}"
 elif [[ "${1:---check}" == --check ]]; then

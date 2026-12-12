@@ -41,6 +41,8 @@ func (r *ServerRegistry) renderInstanceListeners(ir domain.ServerDeploymentIR) (
 	var xrayBurstPingConfig map[string]any
 	sharedWireGuard := map[string]map[string]any{}
 	sharedOpenVPN := map[string]map[string]any{}
+	sharedOpenConnect := map[string]map[string]any{}
+	sharedTailscale := map[string]map[string]any{}
 	var resources []domain.Artifact
 	var ruleSets []map[string]any
 	listeners := map[string]bool{}
@@ -203,6 +205,38 @@ func (r *ServerRegistry) renderInstanceListeners(ir domain.ServerDeploymentIR) (
 					}
 				} else {
 					sharedOpenVPN[tag] = endpoint
+					endpoints = append(endpoints, endpoint)
+				}
+			case "openconnect":
+				tag, ok := endpoint["tag"].(string)
+				if !ok || tag == "" {
+					return nil, fmt.Errorf("multi-listener OpenConnect endpoint is missing its tag")
+				}
+				nativeTag := "rw-openconnect-" + tag
+				sharedTags[tag] = nativeTag
+				endpoint["tag"] = nativeTag
+				if prior, exists := sharedOpenConnect[tag]; exists {
+					if !reflect.DeepEqual(prior, endpoint) {
+						return nil, fmt.Errorf("conflicting OpenConnect connector %q", tag)
+					}
+				} else {
+					sharedOpenConnect[tag] = endpoint
+					endpoints = append(endpoints, endpoint)
+				}
+			case "tailscale":
+				tag, ok := endpoint["tag"].(string)
+				if !ok || tag == "" {
+					return nil, fmt.Errorf("multi-listener Tailscale endpoint is missing its tag")
+				}
+				nativeTag := "rw-tailscale-" + tag
+				sharedTags[tag] = nativeTag
+				endpoint["tag"] = nativeTag
+				if prior, exists := sharedTailscale[tag]; exists {
+					if !reflect.DeepEqual(prior, endpoint) {
+						return nil, fmt.Errorf("conflicting Tailscale connector %q", tag)
+					}
+				} else {
+					sharedTailscale[tag] = endpoint
 					endpoints = append(endpoints, endpoint)
 				}
 			default:
@@ -743,7 +777,7 @@ func listenerNetworks(adapter string, endpoint domain.ManagedEndpoint) listenerN
 		}
 	}
 	switch connection.Protocol {
-	case "hysteria2", "tuic":
+	case "hysteria", "hysteria2", "tuic":
 		return listenerUDP
 	case "shadowsocks":
 		return listenerTCP | listenerUDP

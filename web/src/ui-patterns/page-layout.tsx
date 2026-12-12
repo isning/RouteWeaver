@@ -38,55 +38,6 @@ export function ContextHeader({
   );
 }
 
-export function ContextLayout({
-  children,
-  rail,
-  navigation = false,
-  contentKind = "workspace",
-}: {
-  children: ReactNode;
-  rail: ReactNode;
-  navigation?: boolean;
-  contentKind?: ContentKind;
-}) {
-  const aside = (
-    <aside
-      className={cn(
-        "page-context @container/rail min-w-0",
-        navigation
-          ? "self-start @min-[56rem]/context:col-start-2 @min-[56rem]/context:row-start-1 @min-[56rem]/context:[@media(min-height:40rem)]:sticky @min-[56rem]/context:top-24"
-          : "@min-[62rem]/context:col-start-2 @min-[62rem]/context:row-start-1",
-      )}
-    >
-      {rail}
-    </aside>
-  );
-  return (
-    <div className="@container/context min-w-0">
-      <div
-        className={cn(
-          "context-layout grid min-w-0 items-start gap-6",
-          contextColumns[navigation ? "navigation" : "data"],
-        )}
-      >
-        {navigation && aside}
-        <div
-          className={cn(
-            "page-primary mx-auto w-full min-w-0 space-y-6",
-            contentWidth[contentKind],
-            navigation
-              ? "@min-[56rem]/context:col-start-1 @min-[56rem]/context:row-start-1"
-              : "@min-[62rem]/context:col-start-1 @min-[62rem]/context:row-start-1",
-          )}
-        >
-          {children}
-        </div>
-        {!navigation && aside}
-      </div>
-    </div>
-  );
-}
-
 export function PageSection({
   id,
   label,

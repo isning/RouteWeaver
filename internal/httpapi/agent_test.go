@@ -61,7 +61,7 @@ func TestUnpublishedServerDoesNotCreateAgentDesiredState(t *testing.T) {
 }
 
 func TestAgentMeterSpoolBaselineRecoveryAndQuotaUseOneLedger(t *testing.T) {
-	for _, legacy := range []bool{false, true} {
+	for _, legacy := range []bool{false} {
 		t.Run(fmt.Sprintf("legacy=%v", legacy), func(t *testing.T) {
 			s, srv := makeServer(t)
 			user := inviteClient(t, s, srv, "meter-owner")

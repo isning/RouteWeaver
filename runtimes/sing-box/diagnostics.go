@@ -23,11 +23,11 @@ func (r *Runtime) newDiagnosticExecutor(loopbackTargets map[string]string) *diag
 }
 
 func (r *Runtime) dialManagedRoute(ctx context.Context, path diagnostics.ManagedPath, network, address string) (net.Conn, error) {
-	if r == nil || r.box == nil {
+	if r == nil || r.box == nil || network != "tcp" {
 		return nil, diagnostics.ErrNotStarted
 	}
 	tag, ok := r.routeOutbound(path.EntryEndpointID, path.RouteID)
-	if !ok {
+	if !ok || tag != path.ConnectorID {
 		return nil, diagnostics.ErrNotStarted
 	}
 	dest := M.ParseSocksaddr(address)
@@ -44,7 +44,7 @@ func (r *Runtime) dialManagedRoute(ctx context.Context, path diagnostics.Managed
 }
 
 func (r *Runtime) RunDiagnostic(ctx context.Context, j diagnostics.Job) (diagnostics.Result, error) {
-	if r == nil || j.ManagedPath == nil {
+	if r == nil || j.Validate(j.Scope) != nil || j.PathMode != "managed_route" || j.ManagedPath == nil || j.Status != "running" {
 		return diagnostics.Result{}, diagnostics.ErrNotStarted
 	}
 	r.mu.Lock()
@@ -56,7 +56,8 @@ func (r *Runtime) RunDiagnostic(ctx context.Context, j diagnostics.Job) (diagnos
 	r.mu.Unlock()
 	defer r.pending.Done()
 
-	if _, ok := r.routeOutbound(j.ManagedPath.EntryEndpointID, j.ManagedPath.RouteID); !ok {
+	tag, ok := r.routeOutbound(j.ManagedPath.EntryEndpointID, j.ManagedPath.RouteID)
+	if !ok || tag != j.ManagedPath.ConnectorID {
 		return diagnostics.Result{}, diagnostics.ErrNotStarted
 	}
 	key := j.ID + "\x00" + j.AttemptID

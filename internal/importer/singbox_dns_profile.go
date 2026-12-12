@@ -219,40 +219,118 @@ func singBoxDNSStrings(raw json.RawMessage) ([]string, error) {
 	return nil, ErrInput
 }
 
+type dnsServerSeen struct {
+	server string
+	count  int
+}
+
+func (s *dnsServerSeen) add(server string) {
+	if s.count == 0 {
+		s.server = server
+		s.count = 1
+	} else if s.count == 1 && s.server != server {
+		s.count = 2
+	}
+}
+
+func (s dnsServerSeen) hasOther(server string) bool {
+	return s.count >= 2 || (s.count == 1 && s.server != server)
+}
+
+type dnsMinLenTracker struct {
+	has1    bool
+	len1    int
+	server1 string
+	has2    bool
+	len2    int
+}
+
+func (t *dnsMinLenTracker) add(length int, server string) {
+	if !t.has1 {
+		t.has1, t.len1, t.server1 = true, length, server
+		return
+	}
+	if server == t.server1 {
+		if length < t.len1 {
+			t.len1 = length
+		}
+		return
+	}
+	if length < t.len1 {
+		t.has2, t.len2 = true, t.len1
+		t.len1, t.server1 = length, server
+		return
+	}
+	if !t.has2 || length < t.len2 {
+		t.has2, t.len2 = true, length
+	}
+}
+
+func (t dnsMinLenTracker) hasShorterOther(length int, server string) bool {
+	if !t.has1 {
+		return false
+	}
+	if t.server1 != server {
+		return t.len1 < length
+	}
+	return t.has2 && t.len2 < length
+}
+
 func validateDNSRuleOrder(rules []domain.DNSRule) error {
-	for i := range rules {
-		for j := i + 1; j < len(rules); j++ {
-			if rules[i].Server != rules[j].Server && dnsRulesMayOverlap(rules[i], rules[j]) {
-				ordered := domain.OrderedDNSRules([]domain.DNSRule{rules[i], rules[j]})
-				if ordered[0].Match != rules[i].Match || ordered[0].Domain != rules[i].Domain || ordered[0].Server != rules[i].Server {
-					return fmt.Errorf("%w: overlapping sing-box DNS rules select different resolvers and cannot preserve source order", ErrInput)
+	conflictErr := fmt.Errorf("%w: overlapping sing-box DNS rules select different resolvers and cannot preserve source order", ErrInput)
+	seenSuffixes := map[string]dnsServerSeen{}
+	var seenKeyword, seenRegex dnsServerSeen
+	var minKeywordLen, minRegexLen dnsMinLenTracker
+
+	for _, r := range rules {
+		norm := strings.ToLower(strings.TrimSuffix(r.Domain, "."))
+		switch r.Match {
+		case "domain":
+			if seenKeyword.hasOther(r.Server) || seenRegex.hasOther(r.Server) {
+				return conflictErr
+			}
+			for s := norm; ; {
+				if seen, ok := seenSuffixes[s]; ok && seen.hasOther(r.Server) {
+					return conflictErr
+				}
+				dot := strings.IndexByte(s, '.')
+				if dot < 0 {
+					break
+				}
+				s = s[dot+1:]
+			}
+		case "domain-suffix":
+			if seenKeyword.hasOther(r.Server) || seenRegex.hasOther(r.Server) {
+				return conflictErr
+			}
+			for s := norm; ; {
+				dot := strings.IndexByte(s, '.')
+				if dot < 0 {
+					break
+				}
+				s = s[dot+1:]
+				if seen, ok := seenSuffixes[s]; ok && seen.hasOther(r.Server) {
+					return conflictErr
 				}
 			}
+			entry := seenSuffixes[norm]
+			entry.add(r.Server)
+			seenSuffixes[norm] = entry
+		case "domain-keyword":
+			if seenRegex.hasOther(r.Server) || minKeywordLen.hasShorterOther(len(norm), r.Server) {
+				return conflictErr
+			}
+			seenKeyword.add(r.Server)
+			minKeywordLen.add(len(norm), r.Server)
+		default:
+			if minRegexLen.hasShorterOther(len(norm), r.Server) {
+				return conflictErr
+			}
+			seenRegex.add(r.Server)
+			minRegexLen.add(len(norm), r.Server)
 		}
 	}
 	return nil
-}
-
-func dnsRulesMayOverlap(a, b domain.DNSRule) bool {
-	if a.Match == "domain" && b.Match == "domain" {
-		return strings.EqualFold(a.Domain, b.Domain)
-	}
-	if a.Match == "domain-suffix" && b.Match == "domain-suffix" {
-		return dnsSuffixContains(a.Domain, b.Domain) || dnsSuffixContains(b.Domain, a.Domain)
-	}
-	if a.Match == "domain" && b.Match == "domain-suffix" {
-		return dnsSuffixContains(a.Domain, b.Domain)
-	}
-	if a.Match == "domain-suffix" && b.Match == "domain" {
-		return dnsSuffixContains(b.Domain, a.Domain)
-	}
-	return true
-}
-
-func dnsSuffixContains(domainName, suffix string) bool {
-	domainName = strings.ToLower(strings.TrimSuffix(domainName, "."))
-	suffix = strings.ToLower(strings.TrimSuffix(suffix, "."))
-	return domainName == suffix || strings.HasSuffix(domainName, "."+suffix)
 }
 
 func appendProfileWarning(warnings []Diagnostic, message, section string) []Diagnostic {

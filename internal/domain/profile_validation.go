@@ -943,6 +943,13 @@ func validateMasqueTLSALPN(tls *TLSOptions) error {
 	if tls == nil || !tls.Enabled || tls.Reality != nil || tls.Fingerprint != "" || tls.ECHConfig != "" || tls.HasSingBoxAdvancedOptions() {
 		return fmt.Errorf("MASQUE requires ordinary TLS without REALITY or a client fingerprint")
 	}
+	if tls.ServerName != "" {
+		name := strings.TrimSuffix(strings.ToLower(tls.ServerName), ".")
+		if len(name) > 253 || strings.ContainsAny(tls.ServerName, " \t\r\n\x00:/?#@[]") ||
+			(net.ParseIP(name) == nil && !dnsKeywordPattern.MatchString(name)) {
+			return fmt.Errorf("MASQUE TLS server name must be a DNS hostname or IP address")
+		}
+	}
 	seen := map[string]bool{}
 	for _, alpn := range tls.ALPN {
 		if alpn != "h2" && alpn != "h3" || seen[alpn] {
@@ -1118,6 +1125,9 @@ func validateFinalMaskValue(v any, depth int, nodes *int) error {
 
 func ValidateFilter(f EndpointFilter) error {
 	if f.NamePattern != "" {
+		if len(f.NamePattern) > 256 {
+			return fmt.Errorf("name regular expression exceeds 256 bytes")
+		}
 		if _, err := regexp.Compile(f.NamePattern); err != nil {
 			return fmt.Errorf("invalid name regular expression")
 		}
@@ -1126,6 +1136,9 @@ func ValidateFilter(f EndpointFilter) error {
 }
 func MatchesEndpoint(e ClientEndpoint, f EndpointFilter) bool {
 	if f.NamePattern != "" {
+		if len(f.NamePattern) > 256 {
+			return false
+		}
 		r, err := regexp.Compile(f.NamePattern)
 		if err != nil || !r.MatchString(e.Name) {
 			return false
@@ -1486,6 +1499,9 @@ func ValidateClientEndpointConnection(endpoint ClientEndpoint) error {
 	plain := Connection{Protocol: "openvpn", Host: connection.Host, Port: connection.Port, Username: connection.Username, Password: connection.Password}
 	if !reflect.DeepEqual(connection, plain) || (connection.Username == "") != (connection.Password == "") || endpoint.OpenVPN == nil {
 		return fmt.Errorf("OpenVPN requires endpoint settings and matching credentials")
+	}
+	if strings.ContainsAny(connection.Username, ":\r\n\x00") || strings.ContainsAny(connection.Password, "\r\n\x00") {
+		return fmt.Errorf("OpenVPN credentials contain invalid characters")
 	}
 	if dns := endpoint.OpenVPNDNS; dns != nil {
 		if !dns.Enabled && (dns.UseAsDefault || dns.AcceptDefaultResolvers != nil || dns.AcceptSearchDomain != nil) {
@@ -1875,6 +1891,9 @@ func validateRuleDownloadTLS(rawURL string, options *RuleDownloadTLS, engine str
 	u, err := url.Parse(rawURL)
 	if err != nil || u.Scheme != "https" {
 		return fmt.Errorf("TLS options apply only to HTTPS rule files")
+	}
+	if options.InsecureSkipVerify {
+		return fmt.Errorf("insecure TLS verification skip is not supported")
 	}
 	if options.ServerName != "" {
 		name := strings.TrimSuffix(strings.ToLower(options.ServerName), ".")

@@ -18,9 +18,8 @@ import (
 	"routeweaver/internal/store"
 )
 
-// A source owns at most one candidate. Its private snapshot and exact input
-// manifest are encrypted with the source record and never appear in summaries.
-// Inputs/Sets are legacy review metadata; current application recomputes its CAS.
+// A source owns at most one candidate. Its private snapshot is encrypted with
+// the source record and never appears in summaries.
 // Rejection, another fetch, or an edit replaces that bounded pending state.
 type SourceCandidate struct {
 	ID                string                      `json:"id"`
@@ -30,13 +29,6 @@ type SourceCandidate struct {
 	Diagnostics       []importer.Diagnostic       `json:"diagnostics,omitempty"`
 	IdentityConflicts []importer.IdentityConflict `json:"identityConflicts,omitempty"`
 	Snapshot          *domain.SourceSnapshot      `json:"snapshot,omitempty"`
-	Inputs            []sourceCandidateInput      `json:"inputs,omitempty"`
-	Sets              []store.RecordSetCompare    `json:"sets,omitempty"`
-}
-type sourceCandidateInput struct {
-	Kind     string          `json:"kind"`
-	ID       string          `json:"id"`
-	Expected json.RawMessage `json:"expected"`
 }
 type SourceChange struct {
 	BeforeConnection string   `json:"beforeConnection,omitempty"`
@@ -646,8 +638,6 @@ func sourceView(source Source, reveal bool) Source {
 	}
 	if v.Candidate != nil {
 		v.Candidate.Snapshot = nil
-		v.Candidate.Inputs = nil
-		v.Candidate.Sets = nil
 	}
 	return v
 }

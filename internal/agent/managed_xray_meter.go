@@ -41,7 +41,7 @@ func (s *MeterSpool) EnqueueManagedSnapshot(snapshot entrypolicy.Snapshot) error
 		key := c.CounterEpoch + "\x00" + c.SubjectID + "\x00" + c.RouteID + "\x00" + c.MeasurementLayer
 		previous, exists := sources[key]
 		if exists {
-			if !snapshot.ObservedAt.After(previous.ObservedAt) {
+			if snapshot.ObservedAt.Before(previous.ObservedAt) {
 				if c.CumulativeBytes <= previous.Value {
 					continue
 				}

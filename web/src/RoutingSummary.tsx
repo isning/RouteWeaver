@@ -16,22 +16,50 @@ function matchLabel(
       return `域名 ${expression.value}`;
     case "domain-suffix":
       return `域名后缀 ${expression.value}`;
+    case "domain-keyword":
+      return `域名包含关键字 ${expression.value}`;
+    case "domain-regex":
+      return `域名正则 ${expression.value}`;
     case "ip-cidr":
       return `IP 网段 ${expression.value}`;
     case "ip-version":
       return `目标 IPv${expression.value}`;
     case "source-ip-cidr":
       return `来源 IP 网段 ${expression.value}`;
+    case "source-ip-private":
+      return "来源 IP 非公网";
+    case "destination-ip-private":
+    case "ip-is-private":
+      return "目标 IP 非公网";
+    case "interface-address":
+      return `网卡地址 ${expression.value}`;
+    case "local-ip-cidr":
+      return `本机 IP 网段 ${expression.value}`;
+    case "geoip":
+      return `GeoIP 分类 ${expression.value}`;
+    case "geosite":
+      return `GeoSite 分类 ${expression.value}`;
     case "destination-port":
       return `目标端口 ${expression.value}`;
     case "source-port":
       return `来源端口 ${expression.value}`;
+    case "inbound":
+      return `入口 ${expression.value}`;
     case "application-protocol":
+    case "protocol":
       return `识别到的协议 ${expression.value?.toUpperCase()}`;
+    case "http-header":
+      return expression.name
+        ? `HTTP 请求头 ${expression.name}: ${expression.value}`
+        : `HTTP 请求属性 ${expression.value}`;
     case "network":
       return `传输协议 ${expression.value?.toUpperCase()}`;
     case "network-icmp":
       return "ICMP 网络";
+    case "vless-route":
+      return `VLESS 路由 ${expression.value}`;
+    case "server-principal":
+      return `用户入口 ${expression.value}`;
     case "resource":
       return `规则文件「${resources?.find((item) => item.id === expression.value)?.label || "未提供名称"}」`;
     case "not":
@@ -137,6 +165,7 @@ function matchKey(expression?: MatchExpression): string {
   if (!expression) return "";
   return JSON.stringify([
     expression.op,
+    expression.name || "",
     expression.value || "",
     (expression.children || []).map(matchKey),
   ]);

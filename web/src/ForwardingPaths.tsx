@@ -394,7 +394,7 @@ function EndpointQuickAdjustDialog({
           tls: revealed.connection.tls
             ? {
                 ...revealed.connection.tls,
-                serverName: sni.trim() || revealed.connection.tls.serverName,
+                serverName: sni.trim() || undefined,
               }
             : sni.trim()
               ? { enabled: true, serverName: sni.trim() }
@@ -953,7 +953,7 @@ export function ForwardingPathsPage() {
       consumedLineParam.current = null;
       return;
     }
-    const key = `${line} ${user}`;
+    const key = `${line}\u0000${user}`;
     if (consumedLineParam.current === key) return;
     const target = paths.find((p) => p.id === line);
     if (!target) return;
@@ -1696,29 +1696,28 @@ export function ForwardingPathsPage() {
             isNew
             onEditingChange={() => {}}
             onClose={() => setInlineOutboundDialog(null)}
-            onApply={(nextProgram) => {
+            onApply={async (nextProgram) => {
               const created = (nextProgram.connectors || []).find(
                 (c) => c.id === inlineOutboundDialog.connectorId,
               );
               if (!created) return false;
               const payload = nodeFromConnector(created);
-              void request<NodeRecord>("/nodes", {
-                method: "POST",
-                body: JSON.stringify(payload),
-              })
-                .then((saved) => {
-                  void qc.invalidateQueries({ queryKey: ["nodes"] });
-                  void qc.invalidateQueries({ queryKey: ["admin-state"] });
-                  setDraft((prev) =>
-                    prev ? { ...prev, exitActionValue: `forward:${saved.id}` } : prev,
-                  );
-                  toast.success(`已添加连接端点「${saved.name}」，并设为当前线路出口目标。`);
-                  setInlineOutboundDialog(null);
-                })
-                .catch((err) => {
-                  setSaveError(err as Error);
+              try {
+                const saved = await request<NodeRecord>("/nodes", {
+                  method: "POST",
+                  body: JSON.stringify(payload),
                 });
-              return true;
+                void qc.invalidateQueries({ queryKey: ["nodes"] });
+                void qc.invalidateQueries({ queryKey: ["admin-state"] });
+                setDraft((prev) =>
+                  prev ? { ...prev, exitActionValue: `forward:${saved.id}` } : prev,
+                );
+                toast.success(`已添加连接端点「${saved.name}」，并设为当前线路出口目标。`);
+                return true;
+              } catch (err) {
+                setSaveError(err as Error);
+                return false;
+              }
             }}
           />
         )}

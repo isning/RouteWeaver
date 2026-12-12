@@ -124,8 +124,15 @@ func validLogoSVG(data []byte) bool {
 				if attr.Name.Local == "href" && (!strings.HasPrefix(text, "#") || len(text) < 2) {
 					return false
 				}
-				if strings.Contains(strings.ToLower(text), "url(") && !(strings.HasPrefix(text, "url(#") && strings.HasSuffix(text, ")") && strings.Count(text, "url(") == 1) {
-					return false
+				lower := strings.ToLower(text)
+				if strings.Contains(lower, "url(") {
+					if !strings.HasPrefix(lower, "url(#") || !strings.HasSuffix(lower, ")") || strings.Count(lower, "url(") != 1 {
+						return false
+					}
+					inner := lower[len("url(#") : len(lower)-1]
+					if inner == "" || strings.ContainsAny(inner, " \t\r\n()") {
+						return false
+					}
 				}
 			}
 		case xml.EndElement:

@@ -24,7 +24,7 @@ func TestCreateUserRequiresAbsenceAndPreservesUsageAndPolicy(t *testing.T) {
 	if err != nil || created.ID != input.ID || created.Name != "Original" || created.UsedBytes != 0 {
 		t.Fatalf("create must return committed user with server-owned usage: %+v %v", created, err)
 	}
-	if err := s.RecordUsage(input.ID, "observed", 35); err != nil {
+	if err := seedUsageTest(s, input.ID, "observed", 35); err != nil {
 		t.Fatal(err)
 	}
 	var before domain.User
@@ -131,7 +131,7 @@ func TestCreateUserValidationAndLegacyUpsertRemainIntact(t *testing.T) {
 	if err := s.PutUser(input); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordUsage(input.ID, "observed", 20); err != nil {
+	if err := seedUsageTest(s, input.ID, "observed", 20); err != nil {
 		t.Fatal(err)
 	}
 	input.Name, input.QuotaBytes, input.UsedBytes = "Updated", 200, 0

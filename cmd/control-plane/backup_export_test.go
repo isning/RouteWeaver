@@ -84,3 +84,15 @@ func TestBackupExportRejectsBadArchiveAndRedirect(t *testing.T) {
 		}
 	}
 }
+
+func TestBackupExportRejectsBareTrailingQuery(t *testing.T) {
+	err := runBackupExport(
+		context.Background(),
+		[]string{"--url", "http://127.0.0.1:8080?", "--out", filepath.Join(t.TempDir(), "archive.age")},
+		strings.NewReader("synthetic-backup-passphrase\n"),
+		func(string) string { return "synthetic-admin-token-for-backup-export" },
+	)
+	if err == nil || !strings.Contains(err.Error(), "invalid control plane origin") {
+		t.Fatalf("expected invalid control plane origin error, got %v", err)
+	}
+}

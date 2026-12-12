@@ -1912,7 +1912,7 @@ func renderXrayServer(p domain.ServerProgram) (any, error) {
 	xrayServerAction(defaultRule, p.DefaultAction, names)
 	rules = append(rules, defaultRule)
 	inbounds := []any{inbound}
-	if (domain.PrincipalUsesUsername(c.Protocol) || c.Protocol == "shadowsocks" || c.Protocol == "snell") && p.Listener.Authentication == "principals" && len(p.Principals) == 0 {
+	if (domain.PrincipalUsesUsername(c.Protocol) || c.Protocol == "shadowsocks") && p.Listener.Authentication == "principals" && len(p.Principals) == 0 {
 		inbounds = []any{}
 	}
 	routing := map[string]any{"rules": rules}
@@ -2951,12 +2951,38 @@ func renderSingBoxServer(p domain.ServerProgram) (any, error) {
 		}
 	}
 	outs = append(outs, direct)
-	inactive := (domain.PrincipalUsesUsername(c.Protocol) || c.Protocol == "shadowsocks") && p.Listener.Authentication == "principals" && len(p.Principals) == 0
+	inactive := (domain.PrincipalUsesUsername(c.Protocol) || c.Protocol == "shadowsocks" || c.Protocol == "snell") && p.Listener.Authentication == "principals" && len(p.Principals) == 0
 	rules := []any{}
 	if p.Listener.Sniff && !inactive {
 		rules = append(rules, map[string]any{"inbound": []string{p.Listener.ID}, "action": "sniff", "sniffer": singboxListenerSniffProtocols(p)})
 	}
-	if slices.ContainsFunc(p.Rules, func(rule domain.PolicyRule) bool { return rule.Action.Kind == "reject" }) {
+	for _, r := range p.Rules {
+		if !containsMatchOperator(r.Match, "server-principal") {
+			continue
+		}
+		match, err := resolveServerPrincipalMatch(p, r.Match)
+		if err != nil {
+			return nil, err
+		}
+		rule := singboxMatch(match)
+		if rule["type"] == "logical" && rule["mode"] == "and" {
+			if nested, ok := rule["rules"].([]any); ok {
+				rule["rules"] = append([]any{map[string]any{"inbound": []string{p.Listener.ID}}}, nested...)
+			}
+		} else if rule["type"] == "logical" || rule["invert"] == true {
+			rule = map[string]any{"type": "logical", "mode": "and", "rules": []any{
+				map[string]any{"inbound": []string{p.Listener.ID}},
+				rule,
+			}}
+		} else {
+			rule["inbound"] = []string{p.Listener.ID}
+		}
+		singBoxServerAction(rule, r.Action, names)
+		rules = append(rules, rule)
+	}
+	if slices.ContainsFunc(p.Rules, func(rule domain.PolicyRule) bool {
+		return !containsMatchOperator(rule.Match, "server-principal") && rule.Action.Kind == "reject"
+	}) {
 		for _, principal := range p.Principals {
 			if principal.Action.Kind == "reject" {
 				continue
@@ -2982,30 +3008,6 @@ func renderSingBoxServer(p domain.ServerProgram) (any, error) {
 				rules = append(rules, rule)
 			}
 		}
-	}
-	for _, r := range p.Rules {
-		if !containsMatchOperator(r.Match, "server-principal") {
-			continue
-		}
-		match, err := resolveServerPrincipalMatch(p, r.Match)
-		if err != nil {
-			return nil, err
-		}
-		rule := singboxMatch(match)
-		if rule["type"] == "logical" && rule["mode"] == "and" {
-			if nested, ok := rule["rules"].([]any); ok {
-				rule["rules"] = append([]any{map[string]any{"inbound": []string{p.Listener.ID}}}, nested...)
-			}
-		} else if rule["type"] == "logical" || rule["invert"] == true {
-			rule = map[string]any{"type": "logical", "mode": "and", "rules": []any{
-				map[string]any{"inbound": []string{p.Listener.ID}},
-				rule,
-			}}
-		} else {
-			rule["inbound"] = []string{p.Listener.ID}
-		}
-		singBoxServerAction(rule, r.Action, names)
-		rules = append(rules, rule)
 	}
 	rules = append(rules, principalRules(p, false)...)
 	for _, r := range p.Rules {

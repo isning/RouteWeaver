@@ -19,7 +19,7 @@ class UXVisualWorkflowTests(unittest.TestCase):
     def test_workflow_is_bounded_branch_only_supplemental_feedback(self):
         workflow = (ROOT / '.github/workflows/ux-visual-focus.yml').read_text()
         self.assertEqual(workflow.split('on:\n', 1)[1].split('\npermissions:', 1)[0].strip(),
-                         "push:\n    branches:\n      - 'ux-task-journeys-20261108'")
+                         "push:\n    branches:\n      - 'main'")
         self.assertIn('group: ux-visual-${{ github.ref }}', workflow)
         self.assertIn('cancel-in-progress: false', workflow)
         self.assertEqual(re.findall(r'^  ([a-z_]+):$', workflow.split('jobs:\n', 1)[1], re.M), ['visual'])

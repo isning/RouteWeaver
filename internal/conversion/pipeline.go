@@ -288,6 +288,7 @@ func clone(nodes []domain.ClientEndpoint) []domain.ClientEndpoint {
 			transport.TCPHTTPRequestHeaderValues = cloneHeaderValues(transport.TCPHTTPRequestHeaderValues)
 			transport.TCPHTTPResponseHeaderValues = cloneHeaderValues(transport.TCPHTTPResponseHeaderValues)
 			transport.TCPHTTPResponseHeaders = maps.Clone(transport.TCPHTTPResponseHeaders)
+			transport.FinalMask = cloneFinalMask(transport.FinalMask)
 			out[i].Connection.Transport = &transport
 		}
 		if options := out[i].OpenVPN; options != nil {
@@ -320,6 +321,55 @@ func cloneHeaderValues(headers map[string][]string) map[string][]string {
 		copy[name] = append([]string(nil), values...)
 	}
 	return copy
+}
+
+func cloneFinalMask(fm *domain.FinalMaskOptions) *domain.FinalMaskOptions {
+	if fm == nil {
+		return nil
+	}
+	copied := *fm
+	if fm.TCP != nil {
+		copied.TCP = make([]domain.FinalMaskMask, len(fm.TCP))
+		for i, mask := range fm.TCP {
+			mask.Settings = cloneAnyMap(mask.Settings)
+			copied.TCP[i] = mask
+		}
+	}
+	if fm.UDP != nil {
+		copied.UDP = make([]domain.FinalMaskMask, len(fm.UDP))
+		for i, mask := range fm.UDP {
+			mask.Settings = cloneAnyMap(mask.Settings)
+			copied.UDP[i] = mask
+		}
+	}
+	copied.QUICParams = cloneAnyMap(fm.QUICParams)
+	return &copied
+}
+
+func cloneAnyMap(m map[string]any) map[string]any {
+	if m == nil {
+		return nil
+	}
+	copied := make(map[string]any, len(m))
+	for k, v := range m {
+		copied[k] = cloneAnyValue(v)
+	}
+	return copied
+}
+
+func cloneAnyValue(v any) any {
+	switch val := v.(type) {
+	case map[string]any:
+		return cloneAnyMap(val)
+	case []any:
+		copied := make([]any, len(val))
+		for i, item := range val {
+			copied[i] = cloneAnyValue(item)
+		}
+		return copied
+	default:
+		return v
+	}
 }
 
 func appendUniqueProvenance(in []domain.SourceRef, p domain.SourceRef) []domain.SourceRef {
@@ -372,6 +422,15 @@ func stage(scope, sourceID, stepID string, before, after []domain.ClientEndpoint
 			transport.TCPHTTPRequestHeaderValues = nil
 			transport.TCPHTTPResponseHeaderValues = nil
 			transport.TCPHTTPResponseHeaders = nil
+			if transport.FinalMask != nil {
+				for j := range transport.FinalMask.TCP {
+					transport.FinalMask.TCP[j].Settings = nil
+				}
+				for j := range transport.FinalMask.UDP {
+					transport.FinalMask.UDP[j].Settings = nil
+				}
+				transport.FinalMask.QUICParams = nil
+			}
 		}
 		if s.Endpoints[i].Connection.TLS != nil && s.Endpoints[i].Connection.TLS.Reality != nil {
 			s.Endpoints[i].Connection.TLS.Reality.ShortID = ""

@@ -3,7 +3,6 @@ package backup_test
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"filippo.io/age"
 	"fmt"
 	"io"
@@ -372,32 +371,6 @@ func TestStreamingBackupRejectsUnauthenticatedOrMalformedFramesAndCleansStaging(
 	if entries, _ := os.ReadDir(temp); len(entries) != 0 {
 		t.Fatal("close leaked staging")
 	}
-	legacy, err := backup.Create(ctx, s, "synthetic-long-backup-passphrase")
-	if err != nil {
-		t.Fatal(err)
-	}
-	old, err := backup.PreviewStream(ctx, bytes.NewReader(legacy), "synthetic-long-backup-passphrase", backup.DefaultLimits())
-	if err != nil {
-		t.Fatal("v1 import compatibility lost:", err)
-	}
-	defer old.Close()
-	if old.Summary().Manifest.Version != 1 {
-		t.Fatal("not legacy")
-	}
-	snapshot, err := s.ExportSnapshot(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pretty, err := json.MarshalIndent(map[string]any{"manifest": old.Summary().Manifest, "snapshot": snapshot}, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	formatted, err := backup.PreviewStream(ctx, bytes.NewReader(encryptStreamFixture(t, pretty)), "synthetic-long-backup-passphrase", backup.DefaultLimits())
-	if err != nil {
-		t.Fatal("formatted v1 compatibility lost:", err)
-	}
-	formatted.Close()
-
 }
 func encryptStreamFixture(t *testing.T, plain []byte) []byte {
 	t.Helper()

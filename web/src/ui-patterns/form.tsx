@@ -250,8 +250,8 @@ export function AppField<Values = Record<string, unknown>>({
     : cloneElement(children, {
       id,
       disabled: disabled || children.props.disabled,
-      "aria-invalid": invalid || undefined,
-      "aria-required": isRequired || undefined,
+      "aria-invalid": invalid || children.props["aria-invalid"] || undefined,
+      "aria-required": isRequired || children.props["aria-required"] || undefined,
       "aria-labelledby": children.props["aria-labelledby"] || (label != null ? `${id}-label` : undefined),
       "aria-describedby": [
         children.props["aria-describedby"],

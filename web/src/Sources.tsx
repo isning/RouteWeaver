@@ -1,4 +1,4 @@
-import { MaterialEmptyState as EmptyState } from "./ui-patterns/material-empty-state";
+import { EmptyState } from "./components";
 import { useActionTarget } from "./useActionTarget";
 import { exactDraftInteger } from "./draft-integer";
 import { Metadata, MetadataItem } from "@/ui-patterns/metadata";

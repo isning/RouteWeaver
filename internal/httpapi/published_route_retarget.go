@@ -235,7 +235,10 @@ func (h *server) registerRouteRetarget(r chi.Router) {
 				writeExitError(w, e)
 				return
 			}
-			h.s.Audit(actor, "published-route.exit-draft-saved", routeID)
+			if e = h.s.Audit(actor, "published-route.exit-draft-saved", routeID); e != nil {
+				fail(w, http.StatusServiceUnavailable, "required audit unavailable")
+				return
+			}
 			writeJSON(w, 200, result)
 		}
 	}
@@ -670,11 +673,11 @@ func (h *server) prepareExitTransitBindings(out *preparedExitChange, changed *do
 				return exitBlocked("EXIT_TRANSIT_BINDING_INVALID", "无法更新线路用户的出口绑定，原设置保持不变。")
 			}
 			record.grant.TransitCredentials = []TransitCredentialBinding{*binding}
-			transitKey := issued.Credential.UUID
+			transitKey := strings.ToLower(issued.Credential.UUID)
 			if transitKey == "" {
 				transitKey = "password:" + issued.Credential.Password
 			}
-			issuedID := issued.InstanceID + ":" + auth.Digest(strings.ToLower(transitKey))
+			issuedID := issued.InstanceID + ":" + auth.Digest(transitKey)
 			var previous string
 			if err := h.s.Get("issued-principal-credentials", issuedID, &previous); err == nil {
 				return exitBlocked("EXIT_TRANSIT_CREDENTIAL_REUSED", "新出口凭据已被使用，请重新检查后重试。")

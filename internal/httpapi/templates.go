@@ -308,6 +308,12 @@ func (h *server) selectTemplate(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]any{"binding": bindingView(candidate.binding), "preview": candidate.view})
 }
+
+var (
+	errTemplateUpdateConflict = errors.New("template update conflict")
+	errTemplateUpdateInvalid  = errors.New("template update invalid")
+)
+
 func (h *server) updateCandidate(owner, id string, bindings *reuse.Bindings, requestedVersion int) (templateCandidate, error) {
 	var b templateBinding
 	var oldBinding json.RawMessage
@@ -318,10 +324,10 @@ func (h *server) updateCandidate(owner, id string, bindings *reuse.Bindings, req
 		return templateCandidate{}, e
 	}
 	if b.Mode == reuse.Copy {
-		return templateCandidate{}, fmt.Errorf("independent copies do not receive upstream updates")
+		return templateCandidate{}, fmt.Errorf("%w: independent copies do not receive upstream updates", errTemplateUpdateConflict)
 	}
 	if requestedVersion < 0 {
-		return templateCandidate{}, fmt.Errorf("version must be positive when specified")
+		return templateCandidate{}, fmt.Errorf("%w: version must be positive when specified", errTemplateUpdateInvalid)
 	}
 	version := requestedVersion
 	if version == 0 && b.Mode == reuse.Pinned {
@@ -332,7 +338,7 @@ func (h *server) updateCandidate(owner, id string, bindings *reuse.Bindings, req
 		return templateCandidate{}, e
 	}
 	if b.TargetKind == "collections" && bindings != nil && (len(bindings.Endpoints) != 0 || len(bindings.Resources) != 0) {
-		return templateCandidate{}, fmt.Errorf("processing presets do not accept profile binding slots")
+		return templateCandidate{}, fmt.Errorf("%w: processing presets do not accept profile binding slots", errTemplateUpdateInvalid)
 	}
 	changed := bindings != nil && !reflect.DeepEqual(b.Bindings, *bindings)
 	if bindings != nil {
@@ -355,10 +361,15 @@ func (h *server) previewTemplateUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	c, e := h.updateCandidate(current(r).Account.ID, chi.URLParam(r, "id"), in.Bindings, in.Version)
 	if e != nil {
-		if errors.Is(e, store.ErrNotFound) {
+		switch {
+		case errors.Is(e, store.ErrNotFound):
 			storeError(w, e)
-		} else {
+		case errors.Is(e, store.ErrConflict), errors.Is(e, errTemplateUpdateConflict):
 			fail(w, 409, e.Error())
+		case errors.Is(e, errTemplateUpdateInvalid):
+			fail(w, 400, e.Error())
+		default:
+			fail(w, 500, "cannot preview template update")
 		}
 		return
 	}
@@ -407,7 +418,7 @@ func (h *server) buildTemplateCandidate(owner string, b templateBinding, v Templ
 	switch b.TargetKind {
 	case "collections":
 		if v.Kind != reuse.ProcessingPreset {
-			return c, fmt.Errorf("template kind no longer matches collection")
+			return c, fmt.Errorf("%w: template kind no longer matches collection", errTemplateUpdateConflict)
 		}
 		var old domain.Collection
 		if e := json.Unmarshal(c.old, &old); e != nil {
@@ -440,7 +451,7 @@ func (h *server) buildTemplateCandidate(owner string, b templateBinding, v Templ
 		}
 	case "profiles":
 		if v.Kind != reuse.ClientProfile {
-			return c, fmt.Errorf("template kind no longer matches profile")
+			return c, fmt.Errorf("%w: template kind no longer matches profile", errTemplateUpdateConflict)
 		}
 		var old Profile
 		if e := json.Unmarshal(c.old, &old); e != nil {

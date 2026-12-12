@@ -339,7 +339,7 @@ func (h *server) registerAgentAdmin(r chi.Router) {
 		}
 		if se == nil {
 			out.State = &state
-			if de == nil && state.Desired != nil && state.Desired.Generation == desired.Generation {
+			if de == nil && state.Desired != nil && *state.Desired == desired.Identity() {
 				out.Phase = state.Phase
 			} else {
 				out.Phase = "pending-new-generation"

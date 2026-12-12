@@ -229,11 +229,12 @@ func (h *server) publishServer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.s.Audit(current(r).Account.ID, "deployment.queued", v.ID)
+	if e = h.s.Audit(current(r).Account.ID, "deployment.queued", v.ID); e != nil {
+		fail(w, http.StatusServiceUnavailable, "required audit unavailable")
+		return
+	}
 	writeJSON(w, 200, result)
 }
-
-var _ = json.Valid
 
 func serverFingerprint(ir domain.ServerDeploymentIR) string {
 	b, _ := json.Marshal(ir)

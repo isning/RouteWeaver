@@ -337,16 +337,4 @@ func registerCRUD(api huma.API, s *store.Store, registry *render.Registry) {
 			return out, nil
 		})
 	}
-	// The previous un-attributed quota mutation endpoint cannot safely represent
-	// measured traffic. Preserve a clear migration error rather than dropping
-	// over-quota traffic or inventing a route/rate attribution.
-	huma.Post(api, "/users/{id}/usage", func(ctx context.Context, in *struct {
-		ID   string `path:"id"`
-		Body struct {
-			BatchID string `json:"batchId"`
-			Bytes   int64  `json:"bytes"`
-		}
-	}) (*MessageOutput, error) {
-		return nil, huma.Error422UnprocessableEntity("unattributed usage is unsupported; submit a scoped meter batch to /api/usage")
-	})
 }

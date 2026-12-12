@@ -293,7 +293,7 @@ func (t *SecureTransport) email(ctx context.Context, event Event, settings Email
 	}
 	subject := strings.NewReplacer("\r", " ", "\n", " ").Replace(event.Title)
 	// Stable Message-ID allows receivers to identify an at-least-once retry.
-	message := "From: " + settings.From + "\r\nTo: " + strings.Join(settings.To, ", ") + "\r\nSubject: " + mime.QEncoding.Encode("UTF-8", subject) + "\r\nDate: " + event.CreatedAt.Format(time.RFC1123Z) + "\r\nMessage-ID: <" + key(event.EventID) + "@routeweaver.notification>\r\nX-RouteWeaver-Event-ID: " + event.EventID + "\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n" + strings.ReplaceAll(strings.ReplaceAll(event.Body, "\r\n", "\n"), "\n", "\r\n") + "\r\n"
+	message := "From: " + settings.From + "\r\nTo: " + strings.Join(settings.To, ", ") + "\r\nSubject: " + mime.QEncoding.Encode("UTF-8", subject) + "\r\nDate: " + event.CreatedAt.Format(time.RFC1123Z) + "\r\nMessage-ID: <" + key(event.EventID) + "@routeweaver.notification>\r\nX-RouteWeaver-Event-ID: " + event.EventID + "\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n" + strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(event.Body, "\r\n", "\n"), "\r", "\n"), "\n", "\r\n") + "\r\n"
 	if _, err = io.WriteString(writer, message); err != nil {
 		return fmt.Errorf("SMTP write failed")
 	}

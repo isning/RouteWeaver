@@ -148,7 +148,10 @@ func (h *server) saveInventory(w http.ResponseWriter, r *http.Request, kind stri
 		storeError(w, e)
 		return
 	}
-	h.s.Audit(current(r).Account.ID, "inventory.saved", kind+"/"+id)
+	if e := h.s.Audit(current(r).Account.ID, "inventory.saved", kind+"/"+id); e != nil {
+		fail(w, http.StatusServiceUnavailable, "required audit unavailable")
+		return
+	}
 	if kind == "managed-endpoints" {
 		raw, _ := json.Marshal(value)
 		value = h.revisionView(kind, id, raw, false)

@@ -167,9 +167,6 @@ func xrayCertificateMatchesSNI(cert *x509.Certificate, name string) bool {
 	return false
 }
 
-func (h *server) serverTLSNames(ir domain.ServerDeploymentIR, program domain.ServerProgram, routes []domain.PublishedRoute) (map[string]bool, error) {
-	return h.serverTLSNamesWithProof(ir, program, routes, &preparedFleet{})
-}
 func (h *server) serverTLSNamesWithProof(ir domain.ServerDeploymentIR, program domain.ServerProgram, routes []domain.PublishedRoute, proof *preparedFleet) (map[string]bool, error) {
 	listener := program.Listener.Connection
 	names := map[string]bool{}

@@ -31,7 +31,7 @@ func TestWarmNotificationInputsDoNotReadCanonicalLedger(t *testing.T) {
 		}
 	}
 	observer := installNotificationReadObserver(t, s)
-	_, users, err := s.NotificationInputs(now)
+	_, users, err := notificationInputsTest(s, now)
 	if err != nil || len(users) != 1 || users[0].UsedBytes != 3 {
 		t.Fatalf("cold snapshot: %+v %v", users, err)
 	}
@@ -39,7 +39,7 @@ func TestWarmNotificationInputsDoNotReadCanonicalLedger(t *testing.T) {
 		t.Fatalf("cold observer did not see exactly one metadata+ledger pass: queries=%d rows=%d", queries, rows)
 	}
 	observer.Reset()
-	_, users, err = s.NotificationInputs(now.Add(time.Minute))
+	_, users, err = notificationInputsTest(s, now.Add(time.Minute))
 	if err != nil || users[0].UsedBytes != 3 {
 		t.Fatalf("warm snapshot: %+v %v", users, err)
 	}
@@ -50,7 +50,7 @@ func TestWarmNotificationInputsDoNotReadCanonicalLedger(t *testing.T) {
 		t.Fatal(err)
 	}
 	observer.Reset()
-	_, users, err = s.NotificationInputs(now.Add(2 * time.Minute))
+	_, users, err = notificationInputsTest(s, now.Add(2 * time.Minute))
 	if err != nil || users[0].UsedBytes != 4 {
 		t.Fatalf("incremental cross-handle snapshot: %+v %v", users, err)
 	}
