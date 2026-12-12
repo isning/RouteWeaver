@@ -72,7 +72,7 @@ func decodeRetirementSnapshot(raw []byte, epoch string) (entrypolicy.Snapshot, e
 	if err := json.Unmarshal(raw, &s); err != nil {
 		return s, err
 	}
-	if s.CounterEpoch != epoch || s.AdapterID != ManagedXrayID || s.RuntimeVersion != ManagedXrayVersion || s.LedgerMode != "admission-budget" || s.ObservedAt.IsZero() || len(s.Counters) == 0 || len(s.Counters) > 1000 || s.ActiveFlows != 0 {
+	if s.CounterEpoch != epoch || !IsManagedRuntime(s.AdapterID, s.RuntimeVersion) || s.LedgerMode != "admission-budget" || s.ObservedAt.IsZero() || len(s.Counters) == 0 || len(s.Counters) > 1000 || s.ActiveFlows != 0 {
 		return s, errors.New("invalid closed managed journal")
 	}
 	return s, nil

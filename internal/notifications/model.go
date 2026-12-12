@@ -38,25 +38,45 @@ type WebhookSettings struct {
 	Automatic bool   `json:"automatic"`
 	URL       string `json:"url"`
 }
+type DiscordSettings struct {
+	Enabled   bool `json:"enabled"`
+	Automatic bool `json:"automatic"`
+}
+type TelegramSettings struct {
+	Enabled   bool   `json:"enabled"`
+	Automatic bool   `json:"automatic"`
+	ChatID    string `json:"chatId"`
+}
 type Settings struct {
-	Revision                 uint64          `json:"revision"`
-	InApp                    bool            `json:"inApp"`
-	QuotaPercent             []int           `json:"quotaPercent"`
-	ExpiryHours              []int           `json:"expiryHours"`
-	ProviderRemainingPercent []int           `json:"providerRemainingPercent"`
-	RepeatHours              int             `json:"repeatHours"`
-	Email                    EmailSettings   `json:"email"`
-	Webhook                  WebhookSettings `json:"webhook"`
+	DailyReportUTCHour       *int             `json:"dailyReportUtcHour,omitempty" minimum:"0" maximum:"23"`
+	Revision                 uint64           `json:"revision"`
+	InApp                    bool             `json:"inApp"`
+	QuotaPercent             []int            `json:"quotaPercent"`
+	ExpiryHours              []int            `json:"expiryHours"`
+	ProviderRemainingPercent []int            `json:"providerRemainingPercent"`
+	RepeatHours              int              `json:"repeatHours"`
+	Email                    EmailSettings    `json:"email"`
+	Webhook                  WebhookSettings  `json:"webhook"`
+	Discord                  DiscordSettings  `json:"discord" required:"false"`
+	Telegram                 TelegramSettings `json:"telegram" required:"false"`
 }
 type SettingsView struct {
 	Settings
-	SMTPPasswordSet  bool `json:"smtpPasswordSet"`
-	WebhookSecretSet bool `json:"webhookSecretSet"`
+	SMTPPasswordSet     bool `json:"smtpPasswordSet"`
+	WebhookSecretSet    bool `json:"webhookSecretSet"`
+	DiscordWebhookSet   bool `json:"discordWebhookSet"`
+	TelegramBotTokenSet bool `json:"telegramBotTokenSet"`
 }
 type SettingsInput struct {
 	Settings
-	SMTPPassword  *string `json:"smtpPassword,omitempty"`
-	WebhookSecret *string `json:"webhookSecret,omitempty"`
+	TelegramOverride    *TelegramSettings `json:"telegram,omitempty"`
+	TelegramBotToken    *string           `json:"telegramBotToken,omitempty" writeOnly:"true"`
+	TelegramBotTokenSet bool              `json:"telegramBotTokenSet,omitempty"`
+	SMTPPassword        *string           `json:"smtpPassword,omitempty" writeOnly:"true"`
+	WebhookSecret       *string           `json:"webhookSecret,omitempty" writeOnly:"true"`
+	DiscordOverride     *DiscordSettings  `json:"discord,omitempty"`
+	DiscordWebhookURL   *string           `json:"discordWebhookURL,omitempty" writeOnly:"true"`
+	DiscordWebhookSet   bool              `json:"discordWebhookSet,omitempty"`
 	// These presence flags are accepted from a GET/edit round trip but never
 	// trusted as evidence that a secret exists.
 	SMTPPasswordSet  bool `json:"smtpPasswordSet,omitempty"`
@@ -65,8 +85,10 @@ type SettingsInput struct {
 
 // Secrets never appears in a public API response. Repository data is encrypted.
 type Secrets struct {
-	SMTPPassword  string
-	WebhookSecret string
+	SMTPPassword      string
+	WebhookSecret     string
+	DiscordWebhookURL string
+	TelegramBotToken  string
 }
 type Announcement struct {
 	ID        string    `json:"id"`
@@ -136,25 +158,27 @@ type Delivery struct {
 	Explicit         bool      `json:"explicit"`
 }
 type OutboxItem struct {
-	EventID       string    `json:"eventId"`
-	Channel       string    `json:"channel"`
-	Status        string    `json:"status"`
-	Attempts      int       `json:"attempts"`
-	NextAttemptAt time.Time `json:"nextAttemptAt"`
-	LastError     string    `json:"lastError,omitempty"`
-	CreatedAt     time.Time `json:"createdAt"`
-	Kind          string    `json:"kind"`
-	Title         string    `json:"title"`
+	ChannelCooldownUntil *time.Time `json:"channelCooldownUntil,omitempty"`
+	EventID              string     `json:"eventId"`
+	Channel              string     `json:"channel"`
+	Status               string     `json:"status"`
+	Attempts             int        `json:"attempts"`
+	NextAttemptAt        time.Time  `json:"nextAttemptAt"`
+	LastError            string     `json:"lastError,omitempty"`
+	CreatedAt            time.Time  `json:"createdAt"`
+	Kind                 string     `json:"kind"`
+	Title                string     `json:"title"`
 }
 
 // State is a private repository snapshot. Do not serve it through an API.
 type State struct {
-	Settings      Settings
-	Secrets       Secrets
-	Announcements map[string]Announcement
-	Events        map[string]Event
-	Deliveries    map[string]Delivery
-	Reads         map[string]time.Time
+	ChannelCooldowns map[string]time.Time `json:"channelCooldowns,omitempty"`
+	Settings         Settings
+	Secrets          Secrets
+	Announcements    map[string]Announcement
+	Events           map[string]Event
+	Deliveries       map[string]Delivery
+	Reads            map[string]time.Time
 }
 
 func DefaultState() State {
@@ -207,6 +231,9 @@ func validEmail(s string) bool {
 	return e == nil && a.Address == s && !strings.ContainsAny(s, "\r\n")
 }
 func validateSettings(s Settings, secret Secrets) error {
+	if s.DailyReportUTCHour != nil && (*s.DailyReportUTCHour < 0 || *s.DailyReportUTCHour > 23) {
+		return fmt.Errorf("daily report hour must be between 0 and 23 UTC")
+	}
 	if s.RepeatHours < 1 || s.RepeatHours > 24*30 {
 		return fmt.Errorf("repeatHours must be 1–720")
 	}
@@ -267,6 +294,26 @@ func validateSettings(s Settings, secret Secrets) error {
 	}
 	if len(secret.WebhookSecret) > 4096 {
 		return fmt.Errorf("webhook signing secret is too long")
+	}
+	if s.Discord.Automatic && !s.Discord.Enabled {
+		return fmt.Errorf("automatic Discord notifications require an enabled channel")
+	}
+	if s.Discord.Enabled || secret.DiscordWebhookURL != "" {
+		if !validDiscordWebhookURL(secret.DiscordWebhookURL) {
+			return fmt.Errorf("Discord requires a valid incoming webhook URL")
+		}
+	}
+	if s.Telegram.Automatic && !s.Telegram.Enabled {
+		return fmt.Errorf("automatic Telegram notifications require an enabled channel")
+	}
+	if s.Telegram.ChatID != "" && !telegramChatID.MatchString(s.Telegram.ChatID) {
+		return fmt.Errorf("Telegram requires a numeric chat ID or @username")
+	}
+	if secret.TelegramBotToken != "" && !telegramToken.MatchString(secret.TelegramBotToken) {
+		return fmt.Errorf("Telegram bot token is invalid")
+	}
+	if s.Telegram.Enabled && (s.Telegram.ChatID == "" || secret.TelegramBotToken == "") {
+		return fmt.Errorf("enabled Telegram requires a chat and bot token")
 	}
 	return nil
 }

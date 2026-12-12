@@ -15,23 +15,26 @@ const AdmissionBudgetChunk uint64 = 1 << 20
 // admissionBudget is a reservation, not consumption. Only monotonically
 // reported admitted bytes enter the ledger. Expiry never refunds its remainder.
 type admissionBudget struct {
-	Coverage       *admissionCoverage `json:"coverage,omitempty"`
-	OutputID       string             `json:"outputId,omitempty"`
-	OutputRevision string             `json:"outputRevision,omitempty"`
-	LeaseID        string             `json:"leaseId"`
-	AccountID      string             `json:"accountId"`
-	RouteID        string             `json:"routeId"`
-	GrantedRaw     uint64             `json:"grantedRaw,string"`
-	SettledRaw     uint64             `json:"settledRaw,string"`
-	Finite         bool               `json:"finite"`
-	Closed         bool               `json:"closed"`
-	CycleStart     time.Time          `json:"cycleStart"`
-	PolicyEnd      *time.Time         `json:"policyEnd,omitempty"`
-	Rate           service.Rate       `json:"rate"`
-	IssuedAt       time.Time          `json:"issuedAt"`
-	ExpiresAt      time.Time          `json:"expiresAt"`
-	LastSettlement time.Time          `json:"lastSettlement"`
-	Sequence       uint64             `json:"sequence,string"`
+	Coverage        *admissionCoverage `json:"coverage,omitempty"`
+	OutputID        string             `json:"outputId,omitempty"`
+	OutputRevision  string             `json:"outputRevision,omitempty"`
+	LeaseID         string             `json:"leaseId"`
+	AccountID       string             `json:"accountId"`
+	RouteID         string             `json:"routeId"`
+	GrantedRaw      uint64             `json:"grantedRaw,string"`
+	SettledRaw      uint64             `json:"settledRaw,string"`
+	SettledUpload   uint64             `json:"settledUpload,string,omitempty"`
+	SettledDownload uint64             `json:"settledDownload,string,omitempty"`
+	DirectionsKnown bool               `json:"directionsKnown,omitempty"`
+	Finite          bool               `json:"finite"`
+	Closed          bool               `json:"closed"`
+	CycleStart      time.Time          `json:"cycleStart"`
+	PolicyEnd       *time.Time         `json:"policyEnd,omitempty"`
+	Rate            service.Rate       `json:"rate"`
+	IssuedAt        time.Time          `json:"issuedAt"`
+	ExpiresAt       time.Time          `json:"expiresAt"`
+	LastSettlement  time.Time          `json:"lastSettlement"`
+	Sequence        uint64             `json:"sequence,string"`
 }
 type budgetPolicy struct {
 	Quota      int64
@@ -105,8 +108,18 @@ func (s *Store) settleAdmissionBudget(tx *sql.Tx, budget *admissionBudget, in Ad
 }
 
 func (s *Store) settleAdmissionBudgetWithSource(tx *sql.Tx, budget *admissionBudget, in AdmissionRequest, now time.Time, finalSource string) error {
+	if in.DirectionsKnown && (in.AdmittedBytes < in.UploadBytes || in.AdmittedBytes-in.UploadBytes != in.DownloadBytes) {
+		return ErrAdmissionEvidence
+	}
+	if !in.DirectionsKnown && (in.UploadBytes != 0 || in.DownloadBytes != 0) {
+		return ErrAdmissionEvidence
+	}
 	if in.AdmittedBytes < budget.SettledRaw {
 		return ErrConflict
+	}
+	directionsKnown := budget.DirectionsKnown && in.DirectionsKnown
+	if directionsKnown && (in.UploadBytes < budget.SettledUpload || in.DownloadBytes < budget.SettledDownload) {
+		return ErrAdmissionEvidence
 	}
 	if in.AdmittedBytes > math.MaxInt64 || budget.Finite && in.AdmittedBytes > budget.GrantedRaw {
 		return ErrAdmissionEvidence
@@ -116,6 +129,14 @@ func (s *Store) settleAdmissionBudgetWithSource(tx *sql.Tx, budget *admissionBud
 	}
 	delta := in.AdmittedBytes - budget.SettledRaw
 	if delta > 0 {
+		var uploadDelta, downloadDelta uint64
+		if directionsKnown {
+			uploadDelta = in.UploadBytes - budget.SettledUpload
+			downloadDelta = in.DownloadBytes - budget.SettledDownload
+			if uploadDelta > delta || delta-uploadDelta != downloadDelta {
+				return ErrAdmissionEvidence
+			}
+		}
 		at := now
 		if !at.Before(budget.ExpiresAt) {
 			at = budget.ExpiresAt.Add(-time.Nanosecond)
@@ -125,12 +146,24 @@ func (s *Store) settleAdmissionBudgetWithSource(tx *sql.Tx, budget *admissionBud
 			return e
 		}
 		budget.Sequence++
-		record := MeterRecord{OutputID: budget.OutputID, OutputRevision: budget.OutputRevision, MeterBatch: MeterBatch{UserID: budget.AccountID, RouteID: budget.RouteID, MeterID: "admission-budget", Epoch: budget.LeaseID, Sequence: budget.Sequence, RawBytes: int64(delta), ObservedAt: at}, RateID: budget.Rate.ID, RateMicros: budget.Rate.Micros, WeightedBytes: weighted, RecordedAt: now, IntervalStart: budget.LastSettlement, IntervalEnd: at, BudgetID: budget.LeaseID}
+		meter := MeterBatch{UserID: budget.AccountID, RouteID: budget.RouteID, MeterID: "admission-budget", Epoch: budget.LeaseID, Sequence: budget.Sequence, RawBytes: int64(delta), ObservedAt: at}
+		if directionsKnown && uploadDelta <= math.MaxInt64 && downloadDelta <= math.MaxInt64 {
+			meter.UploadBytes, meter.DownloadBytes, meter.DirectionsKnown = int64(uploadDelta), int64(downloadDelta), true
+		}
+		record := MeterRecord{OutputID: budget.OutputID, OutputRevision: budget.OutputRevision, MeterBatch: meter, RateID: budget.Rate.ID, RateMicros: budget.Rate.Micros, WeightedBytes: weighted, RecordedAt: now, IntervalStart: budget.LastSettlement, IntervalEnd: at, BudgetID: budget.LeaseID}
 		if e = s.putTx(tx, "ledger", fmt.Sprintf("admission:%s:%d", budget.LeaseID, in.AdmittedBytes), record); e != nil {
 			return e
 		}
 		budget.SettledRaw = in.AdmittedBytes
+		if directionsKnown {
+			budget.SettledUpload, budget.SettledDownload = in.UploadBytes, in.DownloadBytes
+		} else {
+			budget.DirectionsKnown = false
+		}
 		budget.LastSettlement = at
+	}
+	if !in.DirectionsKnown {
+		budget.DirectionsKnown = false
 	}
 	budget.recordCoverageReceipt(now, in.Final, finalSource)
 	if in.Final {
@@ -159,7 +192,7 @@ func (s *Store) grantAdmissionBudget(tx *sql.Tx, binding EntryAdmissionBinding, 
 			return nil, "policy-boundary-reconnect", nil
 		}
 	} else {
-		*budget = admissionBudget{Coverage: &admissionCoverage{Version: 1, StartedAt: now}, OutputID: binding.OutputID, OutputRevision: binding.OutputRevision, LeaseID: leaseID, AccountID: binding.UserID, RouteID: binding.RouteID, Finite: policy.Quota > 0, CycleStart: policy.CycleStart, PolicyEnd: policy.End, Rate: policy.Rate, IssuedAt: now, LastSettlement: now}
+		*budget = admissionBudget{Coverage: &admissionCoverage{Version: 1, StartedAt: now}, OutputID: binding.OutputID, OutputRevision: binding.OutputRevision, LeaseID: leaseID, AccountID: binding.UserID, RouteID: binding.RouteID, Finite: policy.Quota > 0, CycleStart: policy.CycleStart, PolicyEnd: policy.End, Rate: policy.Rate, IssuedAt: now, LastSettlement: now, DirectionsKnown: budget.DirectionsKnown}
 	}
 	if policy.End != nil && policy.End.Before(until) {
 		until = *policy.End

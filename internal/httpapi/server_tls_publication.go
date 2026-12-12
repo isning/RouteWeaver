@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"routeweaver/internal/domain"
+	"routeweaver/internal/render"
 )
 
 // Validate exactly the packaged material at publication, not draft-save time.
@@ -18,6 +19,16 @@ func (h *server) verifyServerTLSArtifacts(ir domain.ServerDeploymentIR, artifact
 	return h.verifyServerTLSArtifactsWithProof(ir, artifacts, &preparedFleet{})
 }
 func (h *server) verifyServerTLSArtifactsWithProof(ir domain.ServerDeploymentIR, artifacts []domain.Artifact, proof *preparedFleet) error {
+	hasTLS := false
+	for _, program := range ir.Programs {
+		if tls := program.Listener.Connection.TLS; tls != nil && tls.Enabled && tls.Reality == nil && !program.Listener.HasTLSCertificateProvider() {
+			hasTLS = true
+			break
+		}
+	}
+	if !hasTLS {
+		return nil
+	}
 	files := map[string]string{}
 	for _, artifact := range artifacts {
 		files[artifact.Path] = artifact.Content
@@ -36,17 +47,22 @@ func (h *server) verifyServerTLSArtifactsWithProof(ir domain.ServerDeploymentIR,
 			routes = append(routes, route)
 		}
 	}
+	counts := map[string]int{}
+	for _, program := range ir.Programs {
+		counts[program.Instance.ID]++
+	}
 	now := time.Now().UTC()
 	for _, program := range ir.Programs {
 		connection := program.Listener.Connection
-		if connection.TLS == nil || !connection.TLS.Enabled || connection.TLS.Reality != nil {
+		if connection.TLS == nil || !connection.TLS.Enabled || connection.TLS.Reality != nil || program.Listener.HasTLSCertificateProvider() {
 			continue
 		}
 		if program.TLS == nil || program.TLS.Reality != nil {
 			return publicationDomainError("TLS certificate and private key PEM are required; add server TLS material and review again.", "TLS deployment requires packaged certificate and private key PEM for instance %s", program.Instance.ID)
 		}
-		certPEM, certOK := files[program.Instance.ID+"/"+program.TLS.CertificatePath]
-		keyPEM, keyOK := files[program.Instance.ID+"/"+program.TLS.KeyPath]
+		shared := counts[program.Instance.ID] > 1
+		certPEM, certOK := files[program.Instance.ID+"/"+render.ListenerTLSArtifactPath(program.Listener.ID, program.TLS.CertificatePath, shared)]
+		keyPEM, keyOK := files[program.Instance.ID+"/"+render.ListenerTLSArtifactPath(program.Listener.ID, program.TLS.KeyPath, shared)]
 		if !certOK || !keyOK {
 			return publicationDomainError("TLS certificate and private key PEM are required; add server TLS material and review again.", "TLS deployment requires packaged certificate and private key PEM for instance %s", program.Instance.ID)
 		}
@@ -60,13 +76,27 @@ func (h *server) verifyServerTLSArtifactsWithProof(ir domain.ServerDeploymentIR,
 			if err != nil {
 				return publicationDomainError("TLS certificate chain is invalid; replace server TLS material and review again.", "TLS certificate chain item %d is invalid for instance %s", i, program.Instance.ID)
 			}
+			certs = append(certs, cert)
+		}
+		latestStart, earliestEnd := certs[0].NotBefore, certs[0].NotAfter
+		for _, cert := range certs[1:] {
+			if cert.NotBefore.After(latestStart) {
+				latestStart = cert.NotBefore
+			}
+			if cert.NotAfter.Before(earliestEnd) {
+				earliestEnd = cert.NotAfter
+			}
+		}
+		if len(certs) > 1 && !latestStart.Before(earliestEnd) {
+			return publicationDomainError("TLS certificates in the chain have no overlapping validity period; replace server TLS material and review again.", "TLS certificate chain for instance %s has no overlapping validity period", program.Instance.ID)
+		}
+		for i, cert := range certs {
 			if now.Before(cert.NotBefore) {
 				return publicationDomainError("TLS certificate chain is not yet valid; correct server TLS material and review again.", "TLS certificate chain item %d for instance %s is not yet valid until %s", i, program.Instance.ID, cert.NotBefore.UTC().Format(time.RFC3339))
 			}
-			if now.After(cert.NotAfter) {
+			if !now.Before(cert.NotAfter) {
 				return publicationDomainError("TLS certificate chain has expired; replace server TLS material and review again.", "TLS certificate chain item %d for instance %s expired at %s", i, program.Instance.ID, cert.NotAfter.UTC().Format(time.RFC3339))
 			}
-			certs = append(certs, cert)
 		}
 		for i := 1; i < len(certs); i++ {
 			if err := certs[i-1].CheckSignatureFrom(certs[i]); err != nil {
@@ -88,12 +118,38 @@ func (h *server) verifyServerTLSArtifactsWithProof(ir domain.ServerDeploymentIR,
 			return err
 		}
 		for name := range names {
+			if program.Listener.TLSRejectUnknownSNI {
+				if _, err := netip.ParseAddr(strings.Trim(name, "[]")); err == nil {
+					return publicationDomainError("This listener requires a DNS server name for TLS. Set an SNI covered by the certificate.", "IP address %q cannot be sent as SNI", name)
+				}
+			}
 			if err := certs[0].VerifyHostname(name); err != nil {
 				return publicationDomainError("TLS certificate does not cover an intended server name; correct the certificate or endpoint and review again.", "TLS certificate for instance %s does not cover server name %q: %v", program.Instance.ID, name, err)
+			}
+			if program.Listener.TLSRejectUnknownSNI && !xrayCertificateMatchesSNI(certs[0], name) {
+				return publicationDomainError("Xray will reject this SNI. Use a certificate with a matching lowercase DNS name.", "Xray TLS certificate for instance %s does not match SNI %q", program.Instance.ID, name)
 			}
 		}
 	}
 	return nil
+}
+
+// Xray lowercases the received SNI but compares the certificate names as stored.
+func xrayCertificateMatchesSNI(cert *x509.Certificate, name string) bool {
+	sni := strings.ToLower(strings.TrimSuffix(name, "."))
+	wildcard := "*"
+	if index := strings.IndexByte(sni, '.'); index >= 0 {
+		wildcard += sni[index:]
+	}
+	if cert.Subject.CommonName == sni || cert.Subject.CommonName == wildcard {
+		return true
+	}
+	for _, dnsName := range cert.DNSNames {
+		if dnsName == sni || dnsName == wildcard {
+			return true
+		}
+	}
+	return false
 }
 
 func (h *server) serverTLSNames(ir domain.ServerDeploymentIR, program domain.ServerProgram, routes []domain.PublishedRoute) (map[string]bool, error) {

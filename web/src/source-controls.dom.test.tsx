@@ -220,14 +220,14 @@ it("offers a localized keyboard file picker, preserves cancellation and retries 
   const dialog = within(
     await screen.findByRole("dialog", { name: "添加订阅来源" }),
   );
-  const picker = dialog.getByRole("button", { name: "选择配置文件" });
+  const picker = dialog.getByRole("button", { name: "上传文件" });
   const input = dialog.getByLabelText("读取配置文件") as HTMLInputElement;
   const clicked = vi.fn();
   input.addEventListener("click", clicked);
   picker.focus();
   await userEvent.keyboard("{Enter}");
   expect(clicked).toHaveBeenCalledTimes(1);
-  expect(dialog.getByRole("status").textContent).toBe("尚未选择文件");
+  expect(dialog.getByRole("status").textContent).toBe("支持逐行输入多个节点链接");
   const file = new File(["config"], "我的连接.json", {
     type: "application/json",
   });

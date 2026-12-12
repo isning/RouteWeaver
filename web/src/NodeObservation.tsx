@@ -69,6 +69,7 @@ export function NodeObservation({
     <>
       <Section
         className="embedded-section space-y-4"
+        variant="plain"
         title="资源与供应商额度"
         extra={
           <div className={"flex flex-wrap items-center gap-2"}>
@@ -101,7 +102,7 @@ export function NodeObservation({
               description={
                 data?.config.observerKind === "host-agent"
                   ? "请检查服务器 Agent 是否已连接并启用资源采集"
-                  : "接入服务器 Agent 后，这里会显示资源数据"
+                  : "请先在服务器概览中接入 Agent。"
               }
             />
           ) : (
@@ -192,7 +193,7 @@ export function NodeObservation({
           )}
           {data && !plan && (
             <div className="inline-note rounded-md bg-muted p-3 text-sm text-muted-foreground">
-              尚未登记供应商周期与额度。服务器资源数据仍可独立查看。
+              尚未配置供应商周期与额度。服务器资源数据仍可独立查看。
             </div>
           )}
           {plan && provider && (
@@ -223,8 +224,8 @@ export function NodeObservation({
                     : provider.managedAdmissionReason === "provider-expired"
                       ? "供应商服务已到期：该主机参与的托管线路暂停新连接与续期。"
                       : provider.managedAdmissionReason
-                        ? "缺少当前有效的供应商用量依据：托管线路暂停新连接与续期。请更新当前周期的所选依据。"
-                        : "托管连接暂停策略已配置；当前用量依据未阻止准入，实际连接仍需通过其余授权检查。"}
+                        ? "缺少当前有效的供应商流量数据（数据缺失或已过期）：该主机参与的托管线路已暂停新连接与续期，请更新本周期的账单用量或网卡核对记录。"
+                        : "已启用托管连接暂停策略：当前供应商流量额度正常，未触发暂停限制（客户端连接仍需通过账号本身的权限与配额检查）。"}
                 </Notice>
               )}
               <div className="observation-grid grid min-w-0 gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -352,11 +353,17 @@ export function NodeObservation({
                             : sourceLabel(plan.notificationSource)}
                           。仅满足当前周期、连续覆盖及新鲜度要求时进入提醒评估。
                         </p>
-                        <p>
-                          {plan.exhaustionAction === "suspend-managed"
-                            ? "托管连接暂停策略已配置：额度耗尽、依据缺失或过期时拒绝新连接与续期；现有连接按短租约结束。stock 内核不受控，不自动更换出口。"
-                            : "耗尽处理设为“仅提醒”，保留当前出口与线路配置。"}
-                        </p>
+                        {plan.exhaustionAction === "suspend-managed" ? (
+                          <div className="space-y-1.5">
+                            <p>托管连接暂停策略已配置：</p>
+                            <ul className="list-disc space-y-1 pl-4">
+                              <li>额度耗尽、依据缺失或过期时拒绝新连接与续期，现有连接按短租约结束。</li>
+                              <li>已导出的外部代理凭据不受此策略控制，不自动切换出口。</li>
+                            </ul>
+                          </div>
+                        ) : (
+                          <p>耗尽处理设为“仅提醒”，保留当前出口与线路配置。</p>
+                        )}
                       </>
                     ),
                   },
@@ -403,7 +410,7 @@ function Metric({
   detail?: string;
 }) {
   return (
-    <div className="observation-metric min-w-0 space-y-2 rounded-lg border bg-muted/20 p-4 [&_span]:text-sm [&_span]:text-muted-foreground [&_strong]:block [&_strong]:break-words [&_strong]:text-xl [&_strong]:tabular-nums [&_small]:text-muted-foreground">
+    <div className="observation-metric min-w-0 space-y-2 rounded-lg border bg-card p-4 [&_span]:text-sm [&_span]:text-muted-foreground [&_strong]:block [&_strong]:break-words [&_strong]:text-xl [&_strong]:tabular-nums [&_small]:text-muted-foreground">
       <span>{label}</span>
       <strong>{value}</strong>
       {detail && <small>{detail}</small>}

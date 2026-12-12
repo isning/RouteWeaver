@@ -43,6 +43,7 @@ export function useDiscardConfirmation(identity: string) {
       },
       onCancel: () => {
         confirmed = false;
+        if (current.current === review) setConfirming(false);
       },
       onClosed: () => {
         if (current.current !== review) return;
@@ -53,5 +54,11 @@ export function useDiscardConfirmation(identity: string) {
     });
     current.current = review;
   };
-  return { confirm, confirming };
+  const close = () => {
+    const review = current.current;
+    current.current = null;
+    setConfirming(false);
+    review?.close();
+  };
+  return { confirm, confirming, close };
 }

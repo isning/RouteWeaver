@@ -123,11 +123,15 @@ func TestStreamingBackupLedgerGrowthAndCompleteRecovery(t *testing.T) {
 	}
 	at := time.Date(2026, 10, 19, 12, 0, 0, 0, time.UTC)
 	record := store.MeterRecord{MeterBatch: store.MeterBatch{UserID: "synthetic-user", RouteID: "synthetic-route", MeterID: "synthetic-meter", Epoch: "synthetic-epoch", RawBytes: 1024, ObservedAt: at}, IntervalStart: at.Add(-time.Minute), IntervalEnd: at, WeightedBytes: 1024, RateID: "synthetic-rate", RateMicros: 1000000, RecordedAt: at}
+	writes := make([]store.RecordWrite, rows)
 	for i := 0; i < rows; i++ {
 		record.Sequence = uint64(i + 1)
-		if err = s.Put("ledger", stringID(i), record); err != nil {
-			t.Fatal(err)
-		}
+		writes[i] = store.RecordWrite{Kind: "ledger", ID: stringID(i), Value: record}
+	}
+	// This stress case exercises export and restore at realistic scale, not
+	// 40,000 separate SQLite commit/fsync cycles during fixture setup.
+	if err = s.CompareAndPutRecords(nil, writes); err != nil {
+		t.Fatal(err)
 	}
 	if _, err = s.ExportSnapshot(ctx); err == nil {
 		t.Fatal("realistic ledger fixture must exceed original snapshot cap")

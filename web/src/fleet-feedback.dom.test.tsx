@@ -31,8 +31,8 @@ const inventory = {
       id: "core",
       hostId: "host",
       name: "Office core",
-      adapterId: "routeweaver/xray",
-      version: "26.3.27",
+      adapterId: "routeweaver/managed-xray",
+      version: "26.10.31-rw1",
     },
   ],
   endpoints: [],
@@ -921,68 +921,6 @@ it("keeps unexecuted targets visible in mixed and waiting stages", async () => {
   ).toBe(true);
 });
 
-it("shows stock security migration consequences only for the selected Xray release", async (context) => {
-  const scenario = ownedClickScenario(context),
-    writes: unknown[] = [];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url, init) => {
-      if (String(url).endsWith("/core-releases"))
-        return json([
-          {
-            id: "xray-26.10.31-linux-amd64",
-            adapterId: "routeweaver/xray",
-            version: "26.10.31",
-            platform: "linux-amd64",
-            url: "https://github.com/XTLS/Xray-core/releases/download/v26.10.31/Xray-linux-64.zip",
-            archiveSHA256: "a".repeat(64),
-            executableSHA256: "b".repeat(64),
-          },
-          {
-            id: "sing-box-1.14.4-linux-amd64",
-            adapterId: "routeweaver/sing-box",
-            version: "1.14.4",
-            platform: "linux-amd64",
-            url: "https://github.com/SagerNet/sing-box/releases/download/v1.14.4/sing-box-1.14.4-linux-amd64.tar.gz",
-            archiveSHA256: "c".repeat(64),
-            executableSHA256: "d".repeat(64),
-          },
-        ]);
-      writes.push(init?.body);
-      return json({});
-    }),
-  );
-  await mount(
-    <FleetPlanForm
-      inventory={inventory}
-      history={[]}
-      initialAction="upgrade"
-      initialDeploymentId="path"
-      initialTargetIds={["core"]}
-      onClose={() => {}}
-      onCreated={() => {}}
-    />,
-  );
-  const dialog = within(screen.getByRole("dialog"));
-  expect(dialog.queryByText(/不能直接沿用自定义系统 CA/)).toBeNull();
-  await scenario.click(() =>
-    dialog.findByRole("combobox", { name: "目标核心版本" }),
-  );
-  await scenario.click(() =>
-    screen.findByRole("option", { name: "xray 26.10.31 linux-amd64" }),
-  );
-  await dialog.findByText(/不能直接沿用自定义系统 CA/);
-  expect(dialog.getByText(/旧版本不能直接保存网段例外/)).toBeTruthy();
-  await scenario.click(() =>
-    dialog.findByRole("combobox", { name: "目标核心版本" }),
-  );
-  await scenario.click(() =>
-    screen.findByRole("option", { name: "sing-box 1.14.4 linux-amd64" }),
-  );
-  expect(dialog.queryByText(/不能直接沿用自定义系统 CA/)).toBeNull();
-  expect(writes).toEqual([]);
-});
-
 it("opens a verified created batch only after an explicit progress action", async () => {
   const created = vi.fn();
   let request: Record<string, unknown> = {};
@@ -995,8 +933,8 @@ it("opens a verified created batch only after an explicit progress action", asyn
       createdAt: "2026-11-07T12:00:00Z", status: "planned", affectedUsers: 7,
       supported: true, diagnostics: [], disruption: "May restart",
       targets: [{ instanceId: "core", stage: 0, status: "planned", attempts: [],
-        nodeId: "node", name: "Office core", adapterId: "routeweaver/xray",
-        coreVersion: "26.3.27", affectedRouteIds: [], affectedUsers: 7,
+        nodeId: "node", name: "Office core", adapterId: "routeweaver/managed-xray",
+        coreVersion: "26.10.31-rw1", affectedRouteIds: [], affectedUsers: 7,
         supported: true, diagnostics: [], changes: [], configDiff: [] }],
     }, 201);
   }));
@@ -1245,3 +1183,25 @@ for (const owner of ["removed retry", "newer control"] as const) {
     expect(document.activeElement).not.toBe(document.body);
   });
 }
+
+it("shows affected route names in the rollout review with a fallback for legacy records", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url) => {
+    if (String(url).endsWith("/preview")) return json({
+      ...plan,
+      targets: [{
+        ...plan.targets[0],
+        affectedRouteIds: ["removed-route", "legacy-route"],
+        affectedRouteNames: { "removed-route": "已移除监听的线路" },
+      }],
+    });
+    throw new Error("unexpected request");
+  }));
+  await mount(<FleetPlanForm inventory={inventory} history={[]} initialAction="configure"
+    initialDeploymentId="path" initialTargetIds={["core"]} onClose={() => {}} onCreated={() => {}} />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "预览影响与差异" }));
+  const core = await screen.findByRole("cell", { name: "7" });
+  await user.click(within(core.closest("tr")!).getByRole("button", { name: "展开详情" }));
+  const routes = within(screen.getByRole("list", { name: "受影响线路" }));
+  expect(routes.getAllByRole("listitem").map(item => item.textContent)).toEqual(["已移除监听的线路", "legacy-route"]);
+});

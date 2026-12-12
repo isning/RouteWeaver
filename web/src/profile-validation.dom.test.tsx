@@ -100,7 +100,7 @@ function mount(
         return options.input
           ? options.input()
           : json({ endpoints: [], stages: [] });
-      if (init?.method === "POST" || init?.method === "PUT") {
+      if ((init?.method === "POST" && path !== "/api/me/collections/preview") || init?.method === "PUT") {
         const body = JSON.parse(String(init.body));
         writes.push({ path, body });
         if (path.endsWith("/preview"))
@@ -1149,7 +1149,7 @@ it.each([
 ] as const)(
   "keeps %s inventory distinct from missing in every affected control",
   async (state, label) => {
-    const profile = fixture();
+    const profile = { ...fixture(), sourceIds: ["source"] };
     profile.ir.groups = [
       {
         id: "travel",

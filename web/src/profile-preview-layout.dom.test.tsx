@@ -174,6 +174,29 @@ it.each(["failure", "success"])(
   },
 );
 
+it("previews a draft with the selected Xray version", async () => {
+  const requests: { url: string; body: any }[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url, init) => {
+    if (init?.method === "POST") {
+      requests.push({ url: String(url), body: JSON.parse(init.body) });
+      return Response.json({ valid: true, artifacts: [{ path: "xray.json", content: "{}" }] });
+    }
+    return Response.json([]);
+  }));
+  const profile = emptyProfile();
+  profile.name = "Xray draft";
+  mount(<ProfileEditor initial={profile} isNew onClose={() => {}} />);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("tab", { name: "检查与预览" }));
+  await user.click(screen.getByRole("combobox", { name: "预览客户端" }));
+  await user.click(screen.getByRole("option", { name: "Xray 26.3.27" }));
+  await user.click(screen.getByRole("button", { name: "预览配置" }));
+  await waitFor(() => expect(requests).toHaveLength(1));
+  expect(requests[0].url).toBe("/api/me/profiles/preview");
+  expect(requests[0].body.target).toEqual({ adapterId: "xray", version: "26.3.27" });
+  expect(await screen.findByText("xray.json")).toBeTruthy();
+});
+
 it("shows a current preview failure and retries without saving or publishing", async () => {
   const requests: { url: string; body: any }[] = [];
   vi.stubGlobal(
@@ -579,7 +602,7 @@ it("reorders collection sources without losing source processing steps", async (
   );
   mount(<CollectionsPage />);
   const card = await screen.findByRole("row", { name: /Daily nodes/ });
-  await userEvent.click(within(card).getByRole("button", { name: "编辑集合 Daily nodes" }));
+  await userEvent.click(within(card).getByRole("button", { name: "Daily nodes 编辑集合" }));
   const editor = await screen.findByRole("dialog", { name: "Daily nodes" });
   await userEvent.click(within(editor).getByRole("button", { name: "下移来源 1" }));
   expect(within(editor).getByText("1. Beta")).toBeTruthy();

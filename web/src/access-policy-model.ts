@@ -78,10 +78,16 @@ export const policyStatus: Record<string, string> = {
   paused: "平台服务已暂停",
   disabled: "账号已停用",
   expired: "已到期",
-  "not-started": "未到开通时间",
+  "not-started": "尚未生效",
   ambiguous: "用户组方案冲突",
   "service-missing": "服务方案不存在",
+  exhausted: "额度已用尽",
+  "accounting-pending": "等待统计同步",
 };
+export function policyStatusLabel(value?: string) {
+  if (!value) return "未设置";
+  return policyStatus[value] ?? "状态未知";
+}
 export function policySource(
   source: string | undefined,
   services: NamedRecord[],

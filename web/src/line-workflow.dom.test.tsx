@@ -38,7 +38,7 @@ const instance = {
   hostId: "host",
   name: "Office core",
   adapterId: "routeweaver/managed-xray",
-  version: "26.3.27-rw1",
+  version: "26.10.31-rw1",
 };
 const listener = {
   id: "entry",
@@ -185,7 +185,7 @@ it("explains the check dependency, expires a checked draft on edit, then returns
   await mount(<PublishedRoutesPage />);
   await userEvent.click(await screen.findByRole("button", { name: /^更多操作 / }));
   await userEvent.click(await screen.findByRole("menuitem", { name: "编辑" }));
-  const editor = await screen.findByRole("dialog", {
+  const editor = await screen.findByRole("region", {
     name: "编辑 Office line",
   });
   expect(
@@ -314,7 +314,7 @@ it("discards a late line check after the address changes", async () => {
   await mount(<PublishedRoutesPage />);
   await userEvent.click(await screen.findByRole("button", { name: /^更多操作 / }));
   await userEvent.click(await screen.findByRole("menuitem", { name: "编辑" }));
-  const editor = screen.getByRole("dialog", { name: "编辑 Office line" });
+  const editor = screen.getByRole("region", { name: "编辑 Office line" });
   await userEvent.click(
     within(editor).getByRole("button", { name: "检查公开线路" }),
   );

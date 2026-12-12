@@ -35,7 +35,7 @@ def source_manifest(root):
     # build. Only known generated/dependency locations are excluded.
     paths = []
     for base, directories, filenames in os.walk(root, followlinks=False):
-        directories[:] = sorted(d for d in directories if d not in GENERATED and not (Path(base) == root / "web" and d == "dist"))
+        directories[:] = sorted(d for d in directories if d not in GENERATED and not (Path(base) == root / "web" and d in {"dist", ".vitest"}))
         for name in directories:
             if (Path(base) / name).is_symlink():
                 raise ValueError("Source contains a directory symlink")

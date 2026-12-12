@@ -1,4 +1,5 @@
 import { sourceRowAction } from "./source-row-actions";
+import { touchTargetMinimum } from "./target-size";
 import { test, expect, type Page, type Locator } from "@playwright/test";
 import { openWorkspace, navigateWorkspace } from "./ui-session";
 import { surfaceMotionState } from "./ui-surface-stability";
@@ -123,7 +124,7 @@ for (const [width, height] of [
       .fill("合成来源布局检查");
     const chooser = page.waitForEvent("filechooser");
     await dialog
-      .getByRole("button", { name: "选择配置文件", exact: true })
+      .getByRole("button", { name: "上传文件", exact: true })
       .click();
     await (
       await chooser
@@ -144,7 +145,6 @@ for (const [width, height] of [
         { exact: true },
       ),
     ).toBeVisible();
-    await dialog.getByRole("button", { name: "导入选项", exact: true }).click();
     await expect(
       dialog.getByRole("combobox", { name: "内容格式", exact: true }),
     ).toBeVisible();
@@ -227,7 +227,7 @@ test("short source task and doubled text retain native keyboard access without a
   }
   // Reaching the last body control must genuinely move the selected scroller;
   // a clipped dialog with an inert or covered body cannot satisfy this check.
-  const options = dialog.getByRole("button", { name: "导入选项", exact: true });
+  const options = dialog.getByRole("combobox", { name: "内容格式", exact: true });
   await options.scrollIntoViewIfNeeded();
   await expect(options).toBeInViewport({ ratio: 1 });
   await expect
@@ -266,9 +266,11 @@ test("short source task and doubled text retain native keyboard access without a
   await expect(container).toHaveCSS("overflow-y", "auto");
   await expect(body).toHaveCSS("overflow-y", "visible");
   await name.click();
-  await page.keyboard.press("Tab");
-  await page.keyboard.press("Tab");
   const content = dialog.getByLabel("节点链接或配置内容", { exact: true });
+  for (let step = 0; step < 4; step++) {
+    if (await content.evaluate((element) => element === document.activeElement)) break;
+    await page.keyboard.press("Shift+Tab");
+  }
   await expect(content).toBeFocused();
   await page.keyboard.type("socks5://short.example:1080#Short");
   // The textarea can be taller than the viewport. Its focused first line must
@@ -354,7 +356,7 @@ test("collection zero one and multiple source states retain preparation ordering
     await expect(save).toBeInViewport({ ratio: 1 });
     await expect
       .poll(async () => (await save.boundingBox())?.height || 0)
-      .toBeGreaterThanOrEqual(44);
+      .toBeGreaterThanOrEqual(touchTargetMinimum(page));
     await noOverflow(page);
     await page.screenshot({
       path: info.outputPath(`collection-zero-${width}.png`),

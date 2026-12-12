@@ -16,24 +16,34 @@ import (
 )
 
 func (s *Store) effectivePolicyTx(tx *sql.Tx, userID string, now time.Time) (service.EffectivePolicy, error) {
+	return ResolveEffectivePolicyFromRecords(userID, now, func(kind, id string, out any) error {
+		return s.getTx(tx, kind, id, out)
+	}, func(kind string) ([]json.RawMessage, error) {
+		return s.listTx(tx, kind)
+	})
+}
+
+// ResolveEffectivePolicyFromRecords evaluates policy using the caller's record
+// reader, so reviewed operations can capture the exact inputs for their commit.
+func ResolveEffectivePolicyFromRecords(userID string, now time.Time, get func(string, string, any) error, list func(string) ([]json.RawMessage, error)) (service.EffectivePolicy, error) {
 	var user domain.User
-	if e := s.getTx(tx, "users", userID, &user); e != nil {
+	if e := get("users", userID, &user); e != nil {
 		return service.EffectivePolicy{}, e
 	}
 	input := service.PolicyInput{UserID: userID, Enabled: user.Enabled, QuotaBytes: user.QuotaBytes, Entitlement: service.Entitlement{UserID: userID, Cycle: service.CyclePolicy{Mode: "none", Timezone: "UTC+8"}}}
 	var account struct {
 		Disabled bool `json:"disabled"`
 	}
-	if e := s.getTx(tx, "accounts", userID, &account); e == nil {
+	if e := get("accounts", userID, &account); e == nil {
 		input.Enabled = input.Enabled && !account.Disabled
 	} else if e != ErrNotFound {
 		return service.EffectivePolicy{}, e
 	}
-	if e := s.getTx(tx, "entitlements", userID, &input.Entitlement); e != nil && e != ErrNotFound {
+	if e := get("entitlements", userID, &input.Entitlement); e != nil && e != ErrNotFound {
 		return service.EffectivePolicy{}, e
 	}
 	for _, kind := range []string{"services", "user-groups", "routes"} {
-		records, e := s.listTx(tx, kind)
+		records, e := list(kind)
 		if e != nil {
 			return service.EffectivePolicy{}, e
 		}
@@ -468,6 +478,14 @@ func (s *Store) validatePolicyRoutes(tx *sql.Tx, ids []string) error {
 }
 
 func (s *Store) hasAccountPolicyHistoryTx(tx *sql.Tx, user string) (bool, error) {
+	var account domain.User
+	if err := s.getTx(tx, "users", user, &account); err == nil {
+		if account.UsedBytes > 0 {
+			return true, nil
+		}
+	} else if err != ErrNotFound {
+		return false, err
+	}
 	for _, kind := range []string{"ledger", "admission-budgets", "resets"} {
 		records, e := s.listTx(tx, kind)
 		if e != nil {

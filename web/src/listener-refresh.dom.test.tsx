@@ -76,8 +76,8 @@ function setupRefresh(
     id: `${host.id}-core`,
     hostId: host.id,
     name: `${host.name} core`,
-    adapterId: "routeweaver/xray",
-    version: "26.3.27",
+    adapterId: "routeweaver/managed-xray",
+    version: "26.10.31-rw1",
   }));
   const endpoints = instances.map((instance, i) => ({
     id: `${hosts[i].id}-listener`,
@@ -290,7 +290,7 @@ it("recovers a typed listener mismatch through reviewed local refresh, preservin
   expect(state.saved).toHaveLength(0);
   await user.click(within(review).getByRole("button", { name: "保留草稿" }));
   owner.assertActive();
-  const editor = screen.getByRole("dialog", { name: "编辑 FRA to UK" });
+  const editor = screen.getByRole("region", { name: "编辑 FRA to UK" });
   await user.click(within(editor).getByRole("button", { name: "监听快照与转发详情" }));
   expect(
     within(editor).getByText(/转发至 uk.example.invalid:1080/),
@@ -298,7 +298,7 @@ it("recovers a typed listener mismatch through reviewed local refresh, preservin
   expect(
     within(editor).getByText("UK listener（草稿）"),
   ).toBeTruthy();
-  expect(within(editor).getByText("UK listener（草稿）").closest("[role=combobox]")?.textContent).toContain("socks:1080 xray");
+  expect(within(editor).getByText("UK listener（草稿）").closest("[role=combobox]")?.textContent).toContain("socks:1080 managed-xray");
   await user.click(
     within(editor).getByRole("button", { name: "检查监听更新 UK listener" }),
   );
@@ -316,7 +316,7 @@ it("recovers a typed listener mismatch through reviewed local refresh, preservin
   owner.assertActive();
   expect(refreshedForward).toBeTruthy();
   expect(
-    within(editor).getByText("socks:2080 xray"),
+    within(editor).getByText("socks:2080 managed-xray"),
   ).toBeTruthy();
   await user.click(within(editor).getByRole("button", { name: "保存草稿" }));
   owner.assertActive();
@@ -344,7 +344,7 @@ it("requires a new confirmation when the catalog changes after comparison", asyn
   await user.click(
     await screen.findByRole("button", { name: "编辑转发路径 FRA to UK" }),
   );
-  const editor = screen.getByRole("dialog", { name: "编辑 FRA to UK" });
+  const editor = screen.getByRole("region", { name: "编辑 FRA to UK" });
   await user.click(within(editor).getByRole("button", { name: "监听快照与转发详情" }));
   await user.click(
     within(editor).getByRole("button", { name: "检查监听更新 UK listener" }),
@@ -379,7 +379,7 @@ it("keeps a denied or missing listener unknown rather than replacing the saved s
   await user.click(
     await screen.findByRole("button", { name: "编辑转发路径 FRA to UK" }),
   );
-  const editor = screen.getByRole("dialog", { name: "编辑 FRA to UK" });
+  const editor = screen.getByRole("region", { name: "编辑 FRA to UK" });
   await user.click(within(editor).getByRole("button", { name: "监听快照与转发详情" }));
   await user.click(
     within(editor).getByRole("button", { name: "检查监听更新 UK listener" }),
@@ -423,7 +423,9 @@ it("refreshes an independent listener without silently changing its connector po
   await user.click(
     await screen.findByRole("button", { name: "编辑转发路径 FRA to UK" }),
   );
-  const editor = screen.getByRole("dialog", { name: "编辑 FRA to UK" });
+  const editor = screen.getByRole("region", { name: "编辑 FRA to UK" });
+  // A multi-listener policy shows one listener at a time; choose it from the list first.
+  await user.click(within(editor).getByRole("button", { name: "UK listener" }));
   await user.click(
     within(editor).getByRole("button", { name: "检查监听更新 UK listener" }),
   );
@@ -450,7 +452,7 @@ it("ignores a late comparison after the user keeps the draft", async () => {
   await user.click(
     await screen.findByRole("button", { name: "编辑转发路径 FRA to UK" }),
   );
-  const editor = screen.getByRole("dialog", { name: "编辑 FRA to UK" });
+  const editor = screen.getByRole("region", { name: "编辑 FRA to UK" });
   await user.click(within(editor).getByRole("button", { name: "监听快照与转发详情" }));
   await user.click(
     within(editor).getByRole("button", { name: "检查监听更新 UK listener" }),
@@ -479,7 +481,7 @@ it("cancels a pending confirmation before its delayed response can update the dr
   await user.click(
     await screen.findByRole("button", { name: "编辑转发路径 FRA to UK" }),
   );
-  const editor = screen.getByRole("dialog", { name: "编辑 FRA to UK" });
+  const editor = screen.getByRole("region", { name: "编辑 FRA to UK" });
   await user.click(within(editor).getByRole("button", { name: "监听快照与转发详情" }));
   await user.click(
     within(editor).getByRole("button", { name: "检查监听更新 UK listener" }),
@@ -529,7 +531,7 @@ it("recovers publication-time inventory drift without retaining stale approval o
   );
   await user.click(
     within(review).getByRole("checkbox", {
-      name: "已确认目标实例可执行当前额度策略",
+      name: "确认按已入账用量同步额度停用",
     }),
   );
   await user.click(within(review).getByRole("button", { name: "确认并应用" }));
@@ -584,7 +586,7 @@ it("recovers publication-time inventory drift without retaining stale approval o
       { name: "编辑转发路径" },
     ),
   );
-  const recoveryEditor = await screen.findByRole("dialog", {
+  const recoveryEditor = await screen.findByRole("region", {
     name: "编辑 FRA to UK",
   });
   await user.click(within(recoveryEditor).getByRole("button", { name: "监听快照与转发详情" }));
@@ -602,7 +604,7 @@ it("recovers publication-time inventory drift without retaining stale approval o
   ).toHaveLength(1);
   expect(state.saved).toHaveLength(0);
   await updateListener(user, comparison);
-  const editor = screen.getByRole("dialog", { name: "编辑 FRA to UK" });
+  const editor = screen.getByRole("region", { name: "编辑 FRA to UK" });
   await within(editor).findByText(/转发至 uk.example.invalid:2080/);
   await user.click(within(editor).getByRole("button", { name: "保存草稿" }));
   expect(state.saved).toHaveLength(1);
@@ -638,7 +640,7 @@ it("recovers publication-time inventory drift without retaining stale approval o
   expect(
     (
       within(freshReview).getByRole("checkbox", {
-        name: "已确认目标实例可执行当前额度策略",
+        name: "确认按已入账用量同步额度停用",
       }) as HTMLInputElement
     ).getAttribute("aria-checked"),
     ).toBe("false");

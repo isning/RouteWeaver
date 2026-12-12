@@ -4,7 +4,7 @@ import { test } from "./native-browser";
 import { waitForConfirmedWorkspace } from "./ui-workspace-confirmation";
 import { expect, type Locator, type Page } from "@playwright/test";
 import { settledTask } from "./ui-settled-task";
-const origin = "http://127.0.0.1:4173";
+const origin = process.env.ROUTEWEAVER_TEST_WEB_ORIGIN ?? "http://127.0.0.1:4173";
 const search = (p: Page) =>
   p.getByRole("textbox", { name: "搜索配置或客户端订阅" });
 const heading = (p: Page, name: string) =>
@@ -395,6 +395,9 @@ test("dirty native Back cancel preserves entry; paused routine auth defers confi
       windowId,
       bounds: { windowState: "normal" },
     });
+    await expect.poll(() => page.evaluate(() => (window as any).__trustedFocus)).toBe(true);
+    await expect(page.locator("[data-session-workspace]")).not.toHaveAttribute("inert", "");
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await pending;
     await expect(page.locator("[data-session-workspace]")).toHaveAttribute(
       "inert",

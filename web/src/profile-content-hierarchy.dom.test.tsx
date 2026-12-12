@@ -170,10 +170,10 @@ it("offers one strategy-group action in an empty panel and retains it after addi
   mount();
   await screen.findByText("2 个有效连接");
   await userEvent.click(screen.getByRole("tab", { name: "策略组" }));
-  expect(screen.getByText("需要自动优选、故障切换或多个候选连接时，再添加策略组。")).toBeTruthy();
+  expect(screen.getByText("暂无策略组")).toBeTruthy();
   expect(screen.getAllByRole("button", { name: "添加策略组" })).toHaveLength(1);
   await userEvent.click(screen.getByRole("button", { name: "添加策略组" }));
-  expect(screen.queryByText("需要自动优选、故障切换或多个候选连接时，再添加策略组。")).toBeNull();
+  expect(screen.queryByText("暂无策略组")).toBeNull();
   expect(screen.getByRole("textbox", { name: "策略组名称" })).toBeTruthy();
   expect(screen.getAllByRole("button", { name: "添加策略组" })).toHaveLength(1);
 });
@@ -182,6 +182,7 @@ it("names save-before-inspection, preserves direct intent, and cancels only the 
   const { writes } = mount(fixture(), { isNew: true });
   await screen.findByText("2 个有效连接");
   expect(screen.getByText("已导入的连接尚未用于分流。")).toBeTruthy();
+  await userEvent.click(screen.getByRole("button", { name: "检查配置" }));
   await userEvent.click(screen.getByRole("button", { name: "保存并检查" }));
   const review = await screen.findByRole("dialog", { name: "新增客户端订阅" });
   expect(
@@ -289,6 +290,21 @@ it("new structured DNS selects its actual resolver and retains runtime intent af
   fireEvent.change(screen.getByRole("textbox", { name: "DNS 服务器 1" }), {
     target: { value: "192.0.2.53" },
   });
+  await userEvent.click(screen.getByRole("combobox", { name: "DNS 传输协议 1" }));
+  await userEvent.click(screen.getByRole("option", { name: "HTTPS" }));
+  const port = screen.getByRole("spinbutton", { name: "DNS 端口 1" });
+  expect(port.getAttribute("placeholder")).toBe("443");
+  expect(port).toHaveProperty("value", "");
+  fireEvent.change(screen.getByRole("textbox", { name: "DNS 查询路径 1" }), {
+    target: { value: "/custom/resolver" },
+  });
+  const serverName = screen.getByRole("textbox", { name: "DNS 证书域名 1" });
+  const verifyName = screen.getByRole("textbox", { name: "DNS 证书校验域名 1" });
+  await userEvent.type(serverName, "sni.example");
+  await userEvent.type(verifyName, "cert.example");
+  expect(serverName).toHaveProperty("value", "");
+  expect(verifyName).toHaveProperty("value", "cert.example");
+  expect(document.activeElement).toBe(verifyName);
   await userEvent.click(screen.getByRole("button", { name: "保存草稿" }));
   await screen.findByText("Synthetic stale draft");
   const saved = writes.find((entry) =>
@@ -296,10 +312,15 @@ it("new structured DNS selects its actual resolver and retains runtime intent af
   )!.body;
   expect(saved.ir.runtime.dns.final).toBe(saved.ir.runtime.dns.servers[0].id);
   expect(saved.ir.runtime.dns.servers[0]).toMatchObject({
-    type: "tls",
+    type: "https",
     address: "192.0.2.53",
-    port: 853,
+    path: "/custom/resolver",
+    verifyName: "cert.example",
   });
+  expect(saved.ir.runtime.dns.servers[0].serverName).toBeUndefined();
+  expect(verifyName).toHaveProperty("value", "cert.example");
+  expect(saved.ir.runtime.dns.servers[0].port).toBeUndefined();
+  expect(screen.getByRole("textbox", { name: "DNS 查询路径 1" })).toHaveProperty("value", "/custom/resolver");
   expect(saved.ir.runtime.sniff).toBe(true);
   expect(saved.ir.runtime.tun).toEqual({
     enabled: true,
@@ -403,6 +424,7 @@ it("uses only successful save revisions for later edits and keeps tokens out of 
       json({ ...profile, revisionToken: `accepted-${++saved}` }),
   });
   await screen.findByText("2 个有效连接");
+  await userEvent.click(screen.getByRole("button", { name: "检查配置" }));
   const save = screen.getByRole("button", { name: "保存草稿" });
   await userEvent.click(save);
   await screen.findByText("草稿已保存");
@@ -544,6 +566,7 @@ it("does not let the editor tabs bypass the pending-save interaction guard", asy
 it("associates neutral name guidance with an untouched new draft while preserving save prerequisites", async () => {
   const { writes } = mount(emptyProfile(), { isNew: true });
   const name = await screen.findByRole("textbox", { name: "配置名称" });
+  await userEvent.click(screen.getByRole("button", { name: "检查配置" }));
   const guidance = screen.getByText("填写配置名称后可保存或检查。");
   expect(name.getAttribute("aria-describedby")).toBe(guidance.id);
   expect(name.getAttribute("aria-invalid")).not.toBe("true");

@@ -59,6 +59,7 @@ export function UIProviders({
       storageKey="routeweaver-theme"
       enableSystem
       enableColorScheme
+      scriptProps={{ type: "application/json" }}
     >
       {content}
     </ThemeProvider>

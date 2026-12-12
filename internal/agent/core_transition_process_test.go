@@ -10,8 +10,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"routeweaver/internal/controlprotocol"
 )
 
 // Synthetic native fixture, not an Xray release: separate immutable executables
@@ -81,16 +79,6 @@ func TestCoreTransitionStopsOnlyVerifiedOldExecutableAndObservesNewVersion(t *te
 	candidate := testDesired(t, 2)
 	candidate.AdapterID = first.AdapterID
 	candidate.CoreVersion = "2"
-	candidate.Transition = &controlprotocol.CoreTransition{From: first.Identity()}
-	cross := candidate
-	cross.Transition = &controlprotocol.CoreTransition{From: first.Identity()}
-	cross.Transition.From.InstanceID = "other-instance"
-	if _, err := r.Submit(ctx, cross); err == nil {
-		t.Fatal("cross-instance transition accepted")
-	}
-	if observation, err := old.Observe(ctx, r.Root()); err != nil || observation.Identity != first.Identity() {
-		t.Fatalf("cross-instance request touched owned process: %+v %v", observation, err)
-	}
 	state, err := r.Submit(ctx, candidate)
 	if err != nil || state.Observed == nil || state.Observed.Identity != candidate.Identity() || state.Phase != ObservedConformant {
 		t.Fatalf("distinct executable transition failed: %+v %v", state, err)
@@ -115,7 +103,6 @@ func TestCoreTransitionStopsOnlyVerifiedOldExecutableAndObservesNewVersion(t *te
 	rollback.Lease.Revision = "current-policy"
 	rollback.Lease.IssuedAt = time.Now()
 	rollback.Lease.ExpiresAt = time.Now().Add(time.Hour)
-	rollback.Transition = &controlprotocol.CoreTransition{From: candidate.Identity()}
 	if state, err = r.Submit(ctx, rollback); err != nil || state.Observed == nil || state.Observed.Identity != rollback.Identity() {
 		t.Fatalf("explicit new-generation rollback: %+v %v", state, err)
 	}
@@ -152,7 +139,6 @@ func TestCoreTransitionRejectsChangedCheckedBinaryBeforeStoppingOld(t *testing.T
 	candidate := testDesired(t, 2)
 	candidate.AdapterID = first.AdapterID
 	candidate.CoreVersion = "2"
-	candidate.Transition = &controlprotocol.CoreTransition{From: first.Identity()}
 	state, err := r.Submit(ctx, candidate)
 	if err == nil || state.Phase != ValidationFailed || state.Observed == nil || state.Observed.Identity != first.Identity() {
 		t.Fatalf("changed checked binary stopped old runtime or passed: %+v %v", state, err)

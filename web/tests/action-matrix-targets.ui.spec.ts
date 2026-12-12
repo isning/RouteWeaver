@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { touchTargetMinimum } from "./target-size";
 import type {
   NodeRecord,
   RouteRecord,
@@ -70,15 +71,15 @@ const instances: CoreInstance[] = [
     id: "core-a",
     hostId: "host",
     name: "日常办公核心实例",
-    adapterId: "routeweaver/sing-box",
-    version: "1",
+    adapterId: "routeweaver/managed-sing-box",
+    version: "1.14.4-rw1",
   },
   {
     id: "core-b",
     hostId: "host",
     name: "欧洲与亚太长期协作备用核心实例",
-    adapterId: "routeweaver/sing-box",
-    version: "1",
+    adapterId: "routeweaver/managed-sing-box",
+    version: "1.14.4-rw1",
   },
 ];
 const endpoints: ManagedEndpoint[] = instances.map((instance, i) => ({
@@ -124,6 +125,7 @@ const services: Service[] = [
   { id: "extended", name: "欧洲与亚太团队长期协作服务方案", quotaBytes: 536870912000, routeIds: [], cycle: { mode: "anniversary" }, onlineIpLimit: 8, connectionLimit: 60 },
 ];
 const fixtures: Record<string, unknown> = {
+  "/branding": { name: "RouteWeaver", timezone: "UTC+8", registration: "invite" },
   "/auth/me": {
     user: { id: "admin", name: "审查管理员", role: "admin" },
     csrfToken: "controlled-read-only",
@@ -379,8 +381,8 @@ for (const surface of [
       const boxes = await Promise.all((await buttons.all()).map((button) => button.boundingBox()));
       for (let i = 0; i < boxes.length; i++) {
         expect(boxes[i]).not.toBeNull();
-        expect(boxes[i]!.height).toBeGreaterThanOrEqual(44);
-        expect(boxes[i]!.width).toBeGreaterThanOrEqual(44);
+        expect(boxes[i]!.height).toBeGreaterThanOrEqual(touchTargetMinimum(page));
+        expect(boxes[i]!.width).toBeGreaterThanOrEqual(touchTargetMinimum(page));
         for (let j = i + 1; j < boxes.length; j++) {
           const a = boxes[i]!, b = boxes[j]!;
           const overlapWidth = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
@@ -405,8 +407,8 @@ for (const surface of [
         // Bound each clipped edge to 1/8 px instead of accepting an arbitrary
         // area ratio; a whole pixel of clipping or any blocked hit still fails.
         expect(Math.max(...Object.values(geometry.clipped))).toBeLessThanOrEqual(0.125);
-        expect(geometry.bounds.width).toBeGreaterThanOrEqual(44);
-        expect(geometry.bounds.height).toBeGreaterThanOrEqual(44);
+        expect(geometry.bounds.width).toBeGreaterThanOrEqual(touchTargetMinimum(page));
+        expect(geometry.bounds.height).toBeGreaterThanOrEqual(touchTargetMinimum(page));
         await contained(button, viewport);
         expect(geometry.hits.every((hit) => hit.target)).toBe(true);
       }

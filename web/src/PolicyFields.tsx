@@ -130,20 +130,20 @@ export function LimitFields({ rateInput, countInputs }: {
 } = {}) {
     return (<>
       <div className="form-grid grid gap-5 sm:grid-cols-2">
-        <AppField name="onlineIpLimit" label="账号在线 IP 数上限" description="跨入口合并去重，不按设备计数。" rules={countRules(countInputs?.onlineIpLimit)} trigger="onValueChange" validateTrigger={countInputs?.onlineIpLimit ? "onInputText" : undefined}>
+        <AppField name="onlineIpLimit" label="账号在线 IP 数上限" description="统计该账号在所有入口同时在线的不同公网 IP 数；同一公网 IP 跨入口或多设备共用时只计 1 个。" rules={countRules(countInputs?.onlineIpLimit)} trigger="onValueChange" validateTrigger={countInputs?.onlineIpLimit ? "onInputText" : undefined}>
           <NumericInput min={0} max={Number.MAX_SAFE_INTEGER} onInputText={countInputs?.onlineIpLimit?.onInput} resetKey={countInputs?.onlineIpLimit?.resetKey} initialInputText={countInputs?.onlineIpLimit?.initialInputText}/>
         </AppField>
-        <AppField name="connectionLimit" label="账号并发逻辑流数上限" description="跨入口累加；同一 IP 的多个流分别计数。" rules={countRules(countInputs?.connectionLimit)} trigger="onValueChange" validateTrigger={countInputs?.connectionLimit ? "onInputText" : undefined}>
+        <AppField name="connectionLimit" label="账号并发逻辑流数上限" description="统计所有入口同时建立的代理连接数；单个应用或网页会同时发起多条连接，不等同于在线设备台数。" rules={countRules(countInputs?.connectionLimit)} trigger="onValueChange" validateTrigger={countInputs?.connectionLimit ? "onInputText" : undefined}>
           <NumericInput min={0} max={Number.MAX_SAFE_INTEGER} onInputText={countInputs?.connectionLimit?.onInput} resetKey={countInputs?.connectionLimit?.resetKey} initialInputText={countInputs?.connectionLimit?.initialInputText}/>
         </AppField>
-        <AppField name="entryRateBps" label="每个入口限速（Mbps）" description="按账号 × 逻辑入口计算，上下行与多个流共用。" rules={rateInput ? [{
+        <AppField name="entryRateBps" label="每个入口限速（Mbps）" description="限制该账号在单个线路入口的最高带宽；同一入口的上传、下载与多条并发连接共享此速率。" rules={rateInput ? [{
             validator: () => rateInput.valid() ? Promise.resolve() : Promise.reject(new Error("请输入非负 Mbps 数值，需为 0.000008 Mbps 的整数倍且不超过上限")),
         }] : byteQuantityRules} validateTrigger={rateInput ? "onInput" : undefined}>
           <ByteQuantityInput unit="Mbps" onInput={rateInput?.onInput} inputResetKey={rateInput?.resetKey} initialInputText={rateInput?.initialInputText}/>
         </AppField>
       </div>
       <p className="muted text-sm text-muted-foreground">
-        0 为不限制。这些均不是设备数量限制。
+        填 0 表示不限制；以上三项分别按独立公网 IP、并发连接数和单入口带宽计量，均非设备数量限制。
       </p>
     </>);
 }

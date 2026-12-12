@@ -394,6 +394,44 @@ it("advances an accepted file pin without adopting the resource library's follow
   expect(writes[0].ir.defaultAction).toEqual(profile.ir.defaultAction);
 });
 
+it("lets a routing profile follow the latest accepted rule file version", async () => {
+  const profile = fixture();
+  const previous = {
+    ...acceptedResource,
+    revision: "v1",
+    acceptedVersion: "accepted-v1",
+    digest: `sha256:${"b".repeat(64)}`,
+    updatePolicy: "pinned" as const,
+  };
+  const latest = {
+    ...acceptedResource,
+    revision: "v2",
+    acceptedVersion: "accepted-v2",
+    digest: `sha256:${"c".repeat(64)}`,
+    updatePolicy: "follow" as const,
+  };
+  profile.ir.resources = [previous];
+  profile.ir.rules = [{
+    id: "work",
+    match: { op: "resource", value: previous.id },
+    action: { kind: "reject" },
+  }];
+  const { writes, editor } = mount(profile, { resources: [latest] });
+  const user = userEvent.setup();
+  await choose(
+    user,
+    await editor.findByRole("combobox", { name: "Work rules 版本策略" }),
+    "跟随最新已接纳版本",
+  );
+  expect(writes).toEqual([]);
+  await user.click(editor.getByRole("button", { name: "保存草稿" }));
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0].ir.resources).toEqual([
+    { ...latest, updatePolicy: "follow" },
+  ]);
+  expect(writes[0].ir.rules).toEqual(profile.ir.rules);
+});
+
 it("makes a rule-file task directly discoverable without selecting resource references separately", async () => {
   const { writes, editor } = mount(fixture(), {
     resources: [acceptedResource],

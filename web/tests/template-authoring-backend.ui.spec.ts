@@ -20,7 +20,7 @@ async function choose(page: Page, control: Locator, text: string) {
   const search = page.getByRole("combobox", { name: "搜索选项", exact: true });
   await expect(search).toBeFocused();
   await search.fill(text);
-  const option = page.getByRole("option");
+  const option = page.getByRole("listbox").getByRole("option");
   await expect(option).toHaveCount(1);
   await expect(option).toContainText(text);
   await search.press("Enter");
@@ -72,7 +72,7 @@ for (const width of [1440, 390]) {
       }
       await page.goto("/#templates");
       await page.getByRole("button", { name: "发布模板", exact: true }).click();
-      const editor = page.getByRole("dialog", { name: "发布共享模板", exact: true });
+      const editor = page.getByRole("region", { name: "发布共享模板", exact: true });
       await editor.getByRole("textbox", { name: "模板名称", exact: true }).fill(names.template);
       await choose(page, editor.getByRole("combobox", { name: "模板类型", exact: true }), "客户端配置模板");
       await choose(page, editor.getByRole("combobox", { name: "从自己的已保存配置提取", exact: true }), names.source);
@@ -177,16 +177,16 @@ for (const width of [1440, 390]) {
       // for three existing drafts. The seeded subscriptions remain frozen.
       await owner.goto("/#templates");
       await expect(owner.getByRole("button", { name: "发布模板", exact: true })).toHaveCount(0);
-      const card = owner.getByRole("article").filter({ has: owner.getByRole("heading", { name: names.template, exact: true }) });
-      await expect(card.getByText("v2", { exact: true })).toBeVisible();
+      const templateRow = owner.getByRole("row").filter({ has: owner.getByRole("cell", { name: names.template, exact: true }) });
+      await expect(templateRow.getByRole("cell", { name: "v2", exact: true })).toBeVisible();
       const choices = [
-        { mode: "copy", label: "独立副本", version: 1, consequence: "创建独立副本，后续由你单独维护。" },
+        { mode: "copy", label: "独立副本", version: 1, consequence: "仅复制当前版本内容，后续模板更新不影响此草稿。" },
         { mode: "pinned", label: "固定此版本", version: 1, consequence: "固定使用所选版本，后续由你决定是否更换版本。" },
         { mode: "follow", label: "跟随版本", version: 2, consequence: "有新版本时先查看差异与兼容性，再决定是否更新。" },
       ] as const;
       for (const choice of choices) {
         const before = await f.draft(choice.mode);
-        await card.getByRole("button", { name: "查看并使用", exact: true }).click();
+        await templateRow.getByRole("button", { name: "查看并使用", exact: true }).click();
         const selection = owner.getByRole("dialog", { name: names.template, exact: true });
         const apply = selection.getByRole("button", { name: "应用模板到草稿", exact: true });
         await expect(apply).toBeDisabled();
@@ -205,7 +205,7 @@ for (const width of [1440, 390]) {
         await expect(apply).toBeDisabled();
         await choose(owner, selection.getByRole("combobox", { name: "Endpoint 1", exact: true }), "我的日常连接");
         await expect(selection.getByText("只更新选中的草稿", { exact: true })).toBeVisible();
-        await expect(selection.getByText(/发布订阅仍需单独确认。/)).toBeVisible();
+        await expect(selection.getByText("你已添加的订阅来源与连接凭据会原样保留，线上订阅在单独确认发布前不会改变：", { exact: true })).toBeVisible();
         await expect(apply).toBeEnabled();
         if (choice.mode === "copy") {
           await selection.getByRole("button", { name: "取消", exact: true }).click();

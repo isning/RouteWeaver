@@ -1,8 +1,12 @@
 package render
 
 import (
+	"encoding/base64"
+	"encoding/pem"
 	"fmt"
+	"maps"
 	"routeweaver/internal/domain"
+	"strconv"
 	"strings"
 )
 
@@ -11,27 +15,104 @@ type SingBoxClient struct{}
 func (SingBoxClient) NormalizeName(name string) string { return name }
 
 func (SingBoxClient) ClientCapability() ClientCapability {
-	return ClientCapability{NativeOverride: nativeCapability("upstream-json-schema-and-references"), AdapterID: "sing-box", Versions: []string{SingBoxVersion, StockSingBoxVersion}, Protocols: []string{"socks", "shadowsocks", "vless", "trojan", "vmess", "hysteria2", "anytls", "tuic"}, Groups: []string{"manual", "url-test"}, MatchOps: []string{"domain", "domain-suffix", "ip-cidr", "resource", "and", "or", "not"}, ResourceFormats: []string{"sing-box-source", "srs"}, Runtime: []string{"dns", "sniff", "tun"}, TLSFingerprints: []string{"chrome", "firefox", "safari", "ios", "android", "edge", "360", "qq", "random", "randomized"}, ReservedNames: []string{"rw-direct"}}
+	return ClientCapability{NativeOverride: nativeCapability("upstream-json-schema-and-references"), AdapterID: "sing-box", Versions: []string{SingBoxVersion, ClientSingBoxVersion}, Protocols: []string{"socks", "socks4", "socks4a", "ssh", "snell", "naive", "http", "shadowsocks", "vless", "trojan", "vmess", "hysteria", "hysteria2", "anytls", "tuic", "openvpn", "wireguard"}, Groups: []string{"manual", "url-test"}, MatchOps: []string{"domain", "domain-suffix", "domain-keyword", "domain-regex", "ip-cidr", "source-ip-cidr", "source-ip-private", "destination-ip-private", "interface-address", "inbound", "ip-version", "destination-port", "source-port", "network", "network-icmp", "application-protocol", "resource", "and", "or", "not"}, RuleActions: []string{"hijack-dns"}, ResourceFormats: []string{"sing-box-source", "srs"}, Runtime: []string{"dns", "sniff", "tun"}, TLSFingerprints: []string{"chrome", "firefox", "safari", "ios", "android", "edge", "360", "qq", "random", "randomized"}, ReservedNames: []string{"rw-direct"}}
 }
 func (a SingBoxClient) RenderClient(p domain.ClientProfileIR, target Target, mode OutputMode, names map[string]string) (ClientResult, error) {
 	return a.renderClient(p, target, mode, names, nil)
 }
-func (SingBoxClient) renderClient(p domain.ClientProfileIR, _ Target, mode OutputMode, names map[string]string, budget *renderBudget) (ClientResult, error) {
+func (SingBoxClient) renderClient(p domain.ClientProfileIR, target Target, mode OutputMode, names map[string]string, budget *renderBudget) (ClientResult, error) {
 	semantics := newSemanticCapture(mode)
 	outbounds := []any{}
+	endpoints := []any{}
+	occupied := map[string]bool{"rw-direct": true}
+	for _, name := range names {
+		occupied[name] = true
+	}
+	openVPNDNSServers := []any{}
+	openVPNDefaultDNS := ""
 	for _, e := range p.Endpoints {
+		if e.Connection.Protocol == "wireguard" {
+			if e.WireGuard == nil {
+				return ClientResult{}, fmt.Errorf("endpoints[%s]: WireGuard settings are required", e.ID)
+			}
+			connector := domain.ServerConnector{ID: names[e.ID], WireGuard: e.WireGuard}
+			if err := validateWireGuardConnector(connector, domain.CoreInstance{AdapterID: ServerAdapterManagedSingBox, Version: ManagedSingBoxVersion}); err != nil {
+				return ClientResult{}, fmt.Errorf("endpoints[%s]: %w", e.ID, err)
+			}
+			node := wireGuardSingBox(connector)
+			endpoints = append(endpoints, node)
+			semantics.node("sing-box", e.ID, node)
+			continue
+		}
 		if err := validateClientConnection(e.Connection, (SingBoxClient{}).ClientCapability()); err != nil {
 			return ClientResult{}, err
 		}
-		node := singboxConnection(e.Connection, names[e.ID])
-		semantics.node("sing-box", e.ID, node)
+		var node map[string]any
+		if e.Connection.Protocol == "openvpn" {
+			connector := domain.ServerConnector{ID: names[e.ID], Connection: e.Connection, OpenVPN: e.OpenVPN, OpenVPNDNS: e.OpenVPNDNS}
+			if err := validateOpenVPNClientConnector(connector, domain.CoreInstance{AdapterID: ServerAdapterManagedSingBox, Version: ManagedSingBoxVersion}); err != nil {
+				return ClientResult{}, fmt.Errorf("endpoints[%s]: %w", e.ID, err)
+			}
+			var err error
+			node, err = openVPNClientSingBox(connector)
+			if err != nil {
+				return ClientResult{}, err
+			}
+			if e.OpenVPNDNS != nil && e.OpenVPNDNS.Enabled {
+				dnsTag := "rw-openvpn-dns-" + e.ID
+				server := map[string]any{"type": "openvpn", "tag": dnsTag, "endpoint": names[e.ID]}
+				if e.OpenVPNDNS.AcceptDefaultResolvers != nil {
+					server["accept_default_resolvers"] = *e.OpenVPNDNS.AcceptDefaultResolvers
+				}
+				if e.OpenVPNDNS.AcceptSearchDomain != nil {
+					server["accept_search_domain"] = *e.OpenVPNDNS.AcceptSearchDomain
+				}
+				openVPNDNSServers = append(openVPNDNSServers, server)
+				if e.OpenVPNDNS.UseAsDefault {
+					if openVPNDefaultDNS != "" && openVPNDefaultDNS != dnsTag {
+						return ClientResult{}, fmt.Errorf("multiple OpenVPN endpoints cannot both provide default DNS")
+					}
+					openVPNDefaultDNS = dnsTag
+				}
+			}
+			endpoints = append(endpoints, node)
+			semantics.node("sing-box", e.ID, node)
+			continue
+		} else {
+			node = singboxConnection(e.Connection, names[e.ID])
+		}
+		if shadow := e.Connection.ShadowTLS; shadow != nil {
+			tag := "rw-shadowtls-" + e.ID
+			for occupied[tag] {
+				tag += "~"
+			}
+			occupied[tag] = true
+			outer := singboxConnection(shadow.Connection(e.Connection.Host, e.Connection.Port), tag)
+			node["detour"] = tag
+			if e.Connection.UDPOverTCPVersion == 0 {
+				node["network"] = "tcp"
+			}
+			outbounds = append(outbounds, outer)
+			observed := maps.Clone(node)
+			observed["shadowtls"] = outer
+			semantics.node("sing-box", e.ID, observed)
+		} else {
+			semantics.node("sing-box", e.ID, node)
+		}
 		outbounds = append(outbounds, node)
 	}
 	if mode == NodesOnly {
-		return clientResult("sing-box-nodes.json", map[string]any{"outbounds": outbounds}, p, names, budget)
+		nodes := map[string]any{"outbounds": outbounds}
+		if len(endpoints) > 0 {
+			nodes["endpoints"] = endpoints
+		}
+		return clientResult("sing-box-nodes.json", nodes, p, names, budget)
 	}
 	outbounds = append(outbounds, map[string]any{"type": "direct", "tag": "rw-direct"})
 	for _, g := range p.Groups {
+		if g.XrayLeastLoad != nil {
+			return ClientResult{}, fmt.Errorf("GROUP_STRATEGY_SETTINGS_UNSUPPORTED: sing-box cannot preserve Xray least-load settings")
+		}
 		kind := "selector"
 		if g.Kind == "url-test" {
 			kind = "urltest"
@@ -54,6 +135,22 @@ func (SingBoxClient) renderClient(p domain.ClientProfileIR, _ Target, mode Outpu
 	if p.Runtime.Sniff {
 		rules = append(rules, map[string]any{"action": "sniff"})
 	}
+	if p.Runtime.DNS != nil {
+		for _, dnsRule := range domain.OrderedDNSRules(p.Runtime.DNS.Rules) {
+			field := "domain"
+			value := strings.ToLower(strings.TrimSuffix(dnsRule.Domain, "."))
+			switch dnsRule.Match {
+			case "domain-suffix":
+				field = "domain_suffix"
+				value = "." + value
+			case "domain-keyword":
+				field = "domain_keyword"
+			case "domain-regex":
+				field = "domain_regex"
+			}
+			rules = append(rules, map[string]any{field: []string{value}, "action": "resolve"})
+		}
+	}
 	for _, r := range p.Rules {
 		rule := singboxMatch(r.Match)
 		singboxAction(rule, r.Action, names)
@@ -71,6 +168,186 @@ func (SingBoxClient) renderClient(p domain.ClientProfileIR, _ Target, mode Outpu
 	if err != nil {
 		return ClientResult{}, err
 	}
+	for i, resource := range p.Resources {
+		if resource.Location != "remote" || resource.DownloadVia == nil && resource.DownloadHTTP == nil {
+			continue
+		}
+		set, ok := sets[i].(map[string]any)
+		if !ok {
+			return ClientResult{}, fmt.Errorf("RULE_RESOURCE_INTERNAL: resources[%d] is not a mapping", i)
+		}
+		httpEngine := "go"
+		if resource.DownloadHTTP != nil && resource.DownloadHTTP.Engine != "" {
+			httpEngine = resource.DownloadHTTP.Engine
+		}
+		httpClient := map[string]any{"engine": httpEngine}
+		if resource.DownloadVia != nil && resource.DownloadVia.Kind != "direct" {
+			httpClient["detour"] = actionName(*resource.DownloadVia, names, "rw-direct", "")
+		}
+		if options := resource.DownloadHTTP; options != nil {
+			if tlsOptions := options.TLS; tlsOptions != nil {
+				tls := map[string]any{"enabled": true}
+				if tlsOptions.DisableSNI {
+					tls["disable_sni"] = true
+				}
+				if tlsOptions.ServerName != "" {
+					tls["server_name"] = tlsOptions.ServerName
+				}
+				if tlsOptions.InsecureSkipVerify {
+					tls["insecure"] = true
+				}
+				if tlsOptions.UTLSFingerprint != "" {
+					tls["utls"] = map[string]any{"enabled": true, "fingerprint": strings.ToLower(tlsOptions.UTLSFingerprint)}
+				}
+				if len(tlsOptions.ALPN) > 0 {
+					tls["alpn"] = tlsOptions.ALPN
+				}
+				if tlsOptions.Certificate != "" {
+					tls["certificate"] = tlsOptions.Certificate
+				}
+				if tlsOptions.CertificatePath != "" {
+					tls["certificate_path"] = tlsOptions.CertificatePath
+				}
+				if len(tlsOptions.CertificatePublicKeySHA256) > 0 {
+					tls["certificate_public_key_sha256"] = tlsOptions.CertificatePublicKeySHA256
+				}
+				if tlsOptions.ClientCertificate != "" {
+					tls["client_certificate"] = tlsOptions.ClientCertificate
+					tls["client_key"] = tlsOptions.ClientKey
+				}
+				if tlsOptions.ClientCertificatePath != "" {
+					tls["client_certificate_path"] = tlsOptions.ClientCertificatePath
+					tls["client_key_path"] = tlsOptions.ClientKeyPath
+				}
+				if tlsOptions.MinVersion != "" {
+					tls["min_version"] = tlsOptions.MinVersion
+				}
+				if tlsOptions.MaxVersion != "" {
+					tls["max_version"] = tlsOptions.MaxVersion
+				}
+				if echOptions := tlsOptions.ECH; echOptions != nil {
+					ech := map[string]any{"enabled": true}
+					if echOptions.Config != "" {
+						for key, value := range singBoxPublicECH(echOptions.Config) {
+							ech[key] = value
+						}
+					}
+					if echOptions.ConfigPath != "" {
+						ech["config_path"] = echOptions.ConfigPath
+					}
+					if echOptions.QueryServerName != "" {
+						ech["query_server_name"] = echOptions.QueryServerName
+					}
+					tls["ech"] = ech
+				}
+				httpClient["tls"] = tls
+			}
+			if len(options.Headers) > 0 {
+				headers := make(map[string]any, len(options.Headers))
+				for name, values := range options.Headers {
+					if len(values) == 1 {
+						headers[name] = values[0]
+					} else {
+						headers[name] = values
+					}
+				}
+				httpClient["headers"] = headers
+			}
+			if options.NetworkStrategy != "" && options.NetworkStrategy != "default" || len(options.NetworkType) > 0 || len(options.FallbackNetworkType) > 0 || options.FallbackDelaySeconds > 0 {
+				// sing-box's network selection fields only work in Android/Apple
+				// graphical clients when automatic interface detection is enabled.
+				route["auto_detect_interface"] = true
+			}
+			if options.Version != 0 {
+				httpClient["version"] = options.Version
+			}
+			if options.DisableVersionFallback {
+				httpClient["disable_version_fallback"] = true
+			}
+			if options.BindInterface != "" {
+				httpClient["bind_interface"] = options.BindInterface
+			}
+			if options.NetworkNamespace != "" {
+				httpClient["netns"] = options.NetworkNamespace
+			}
+			if options.ProtectPath != "" {
+				httpClient["protect_path"] = options.ProtectPath
+			}
+			if options.IPv4BindAddress != "" {
+				httpClient["inet4_bind_address"] = options.IPv4BindAddress
+			}
+			if options.IPv6BindAddress != "" {
+				httpClient["inet6_bind_address"] = options.IPv6BindAddress
+			}
+			if options.BindAddressNoPort {
+				httpClient["bind_address_no_port"] = true
+			}
+			if options.RoutingMark != 0 {
+				httpClient["routing_mark"] = options.RoutingMark
+			}
+			if options.ReuseAddress {
+				httpClient["reuse_addr"] = true
+			}
+			if options.TCPFastOpen {
+				httpClient["tcp_fast_open"] = true
+			}
+			if options.TCPMultiPath {
+				httpClient["tcp_multi_path"] = true
+			}
+			if options.DisableTCPKeepAlive {
+				httpClient["disable_tcp_keep_alive"] = true
+			}
+			if options.TCPKeepAliveSeconds > 0 {
+				httpClient["tcp_keep_alive"] = fmt.Sprintf("%ds", options.TCPKeepAliveSeconds)
+			}
+			if options.TCPKeepAliveIntervalSeconds > 0 {
+				httpClient["tcp_keep_alive_interval"] = fmt.Sprintf("%ds", options.TCPKeepAliveIntervalSeconds)
+			}
+			if options.UDPFragment {
+				httpClient["udp_fragment"] = true
+			}
+			if options.ConnectTimeoutSeconds != 0 {
+				httpClient["connect_timeout"] = fmt.Sprintf("%ds", options.ConnectTimeoutSeconds)
+			}
+			if options.NetworkStrategy != "" {
+				httpClient["network_strategy"] = options.NetworkStrategy
+			}
+			if len(options.NetworkType) > 0 {
+				httpClient["network_type"] = options.NetworkType
+			}
+			if len(options.FallbackNetworkType) > 0 {
+				httpClient["fallback_network_type"] = options.FallbackNetworkType
+			}
+			if options.FallbackDelaySeconds > 0 {
+				httpClient["fallback_delay"] = fmt.Sprintf("%ds", options.FallbackDelaySeconds)
+			}
+			if options.DomainResolver != "" {
+				httpClient["domain_resolver"] = options.DomainResolver
+			}
+			if options.IdleTimeoutSeconds > 0 {
+				httpClient["idle_timeout"] = fmt.Sprintf("%ds", options.IdleTimeoutSeconds)
+			}
+			if options.KeepAlivePeriodSeconds > 0 {
+				httpClient["keep_alive_period"] = fmt.Sprintf("%ds", options.KeepAlivePeriodSeconds)
+			}
+			if options.StreamReceiveWindowBytes > 0 {
+				httpClient["stream_receive_window"] = options.StreamReceiveWindowBytes
+			}
+			if options.ConnectionReceiveWindowBytes > 0 {
+				httpClient["connection_receive_window"] = options.ConnectionReceiveWindowBytes
+			}
+			if options.MaxConcurrentStreams > 0 {
+				httpClient["max_concurrent_streams"] = options.MaxConcurrentStreams
+			}
+			if options.InitialPacketSize > 0 {
+				httpClient["initial_packet_size"] = options.InitialPacketSize
+			}
+			if options.DisablePathMTUDiscovery {
+				httpClient["disable_path_mtu_discovery"] = true
+			}
+		}
+		set["http_client"] = httpClient
+	}
 	if len(sets) > 0 {
 		route["rule_set"] = sets
 	}
@@ -84,6 +361,9 @@ func (SingBoxClient) renderClient(p domain.ClientProfileIR, _ Target, mode Outpu
 		route["auto_detect_interface"] = true
 	}
 	config := map[string]any{"log": map[string]any{"level": "warn"}, "inbounds": inbounds, "outbounds": outbounds, "route": route}
+	if len(endpoints) > 0 {
+		config["endpoints"] = endpoints
+	}
 	// Explicit resolver prevents native default changes from changing endpoint
 	// bootstrap behavior. System DNS is a local resolver, not a hidden public DNS.
 	dnsServers := []any{}
@@ -93,14 +373,78 @@ func (SingBoxClient) renderClient(p domain.ClientProfileIR, _ Target, mode Outpu
 	} else {
 		finalDNS = p.Runtime.DNS.Final
 		for _, s := range p.Runtime.DNS.Servers {
+			if s.VerifyName != "" {
+				return ClientResult{}, fmt.Errorf("SINGBOX_DNS_UNSUPPORTED: use the TLS server name or select Mihomo for a verification-only name")
+			}
 			server := map[string]any{"type": s.Type, "tag": s.ID, "server": s.Address}
+			if s.Type == "http3" {
+				server["type"] = "h3"
+			}
 			if s.Port != 0 {
 				server["server_port"] = s.Port
+			}
+			if s.Path != "" {
+				server["path"] = s.Path
+			}
+			if s.ServerName != "" {
+				server["tls"] = map[string]any{"enabled": true, "server_name": s.ServerName}
 			}
 			dnsServers = append(dnsServers, server)
 		}
 	}
-	config["dns"] = map[string]any{"servers": dnsServers, "final": finalDNS}
+	dnsServers = append(dnsServers, openVPNDNSServers...)
+	if openVPNDefaultDNS != "" {
+		finalDNS = openVPNDefaultDNS
+	}
+	staticHostTag := ""
+	staticHosts := map[string]any{}
+	if p.Runtime.DNS != nil {
+		for _, rule := range p.Runtime.DNS.Rules {
+			if len(rule.Addresses) > 0 {
+				staticHosts[strings.ToLower(strings.TrimSuffix(rule.Domain, "."))] = rule.Addresses
+			}
+		}
+	}
+	if len(staticHosts) > 0 {
+		usedTags := map[string]bool{}
+		for _, server := range dnsServers {
+			if value, ok := server.(map[string]any); ok {
+				if tag, ok := value["tag"].(string); ok {
+					usedTags[tag] = true
+				}
+			}
+		}
+		staticHostTag = "rw-static-hosts"
+		for suffix := 2; usedTags[staticHostTag]; suffix++ {
+			staticHostTag = fmt.Sprintf("rw-static-hosts-%d", suffix)
+		}
+		dnsServers = append(dnsServers, map[string]any{"type": "hosts", "tag": staticHostTag, "predefined": staticHosts})
+	}
+	dnsConfig := map[string]any{"servers": dnsServers, "final": finalDNS}
+	if p.Runtime.DNS != nil && len(p.Runtime.DNS.Rules) > 0 {
+		rules := make([]any, 0, len(p.Runtime.DNS.Rules))
+		for _, rule := range domain.OrderedDNSRules(p.Runtime.DNS.Rules) {
+			matchField := map[string]any{"domain": []string{strings.ToLower(strings.TrimSuffix(rule.Domain, "."))}}
+			switch rule.Match {
+			case "domain-suffix":
+				matchField = map[string]any{"domain_suffix": []string{"." + strings.ToLower(strings.TrimSuffix(rule.Domain, "."))}}
+			case "domain-keyword":
+				matchField = map[string]any{"domain_keyword": []string{strings.ToLower(strings.TrimSuffix(rule.Domain, "."))}}
+			case "domain-regex":
+				matchField = map[string]any{"domain_regex": []string{rule.Domain}}
+			}
+			dnsRule := map[string]any{"action": "route", "server": rule.Server}
+			if len(rule.Addresses) > 0 {
+				dnsRule["server"] = staticHostTag
+			}
+			for key, value := range matchField {
+				dnsRule[key] = value
+			}
+			rules = append(rules, dnsRule)
+		}
+		dnsConfig["rules"] = rules
+	}
+	config["dns"] = dnsConfig
 	route["default_domain_resolver"] = finalDNS
 	if remote {
 		config["experimental"] = map[string]any{"cache_file": map[string]any{"enabled": true}}
@@ -109,12 +453,142 @@ func (SingBoxClient) renderClient(p domain.ClientProfileIR, _ Target, mode Outpu
 	result.Semantics = semantics.snapshot()
 	return result, err
 }
+func singBoxUDPOverTCP(version int) map[string]any {
+	return map[string]any{"enabled": true, "version": version}
+}
+
+func normalizedHysteriaPorts(values []string) []string {
+	ports := make([]string, len(values))
+	for i, value := range values {
+		ports[i] = value
+		if !strings.Contains(value, ":") {
+			ports[i] = value + ":" + value
+		}
+	}
+	return ports
+}
+
 func singboxConnection(c domain.Connection, tag string) map[string]any {
+	if c.Protocol == "shadowtls" {
+		tls := map[string]any{"enabled": true}
+		if c.TLS.ServerName != "" {
+			tls["server_name"] = c.TLS.ServerName
+		}
+		out := map[string]any{"type": "shadowtls", "tag": tag, "server": c.Host,
+			"server_port": c.Port, "version": c.ShadowTLSVersion, "tls": tls}
+		if c.Password != "" {
+			out["password"] = c.Password
+		}
+		return out
+	}
+	if c.Protocol == "naive" {
+		tls := map[string]any{"enabled": true}
+		if c.TLS.ServerName != "" {
+			tls["server_name"] = c.TLS.ServerName
+		}
+		if c.TLS.ECHConfig != "" {
+			tls["ech"] = singBoxPublicECH(c.TLS.ECHConfig)
+		}
+		out := map[string]any{"type": "naive", "tag": tag, "server": c.Host, "server_port": c.Port,
+			"username": c.Username, "password": c.Password, "tls": tls}
+		if len(c.NaiveHeaders) != 0 {
+			out["extra_headers"] = c.NaiveHeaders
+		}
+		if c.NaiveConcurrency != 0 {
+			out["insecure_concurrency"] = c.NaiveConcurrency
+		}
+		if c.NaiveReceiveWindow != 0 {
+			out["stream_receive_window"] = c.NaiveReceiveWindow
+		}
+		if c.NaiveQUIC {
+			if c.NaiveQUICSessionReceiveWindow != 0 {
+				out["quic_session_receive_window"] = c.NaiveQUICSessionReceiveWindow
+			}
+			out["quic"] = true
+			if c.NaiveQUICCongestionControl != "" {
+				out["quic_congestion_control"] = c.NaiveQUICCongestionControl
+			}
+		}
+		if c.UDPOverTCPVersion != 0 {
+			out["udp_over_tcp"] = singBoxUDPOverTCP(c.UDPOverTCPVersion)
+		}
+		return out
+	}
+	if c.Protocol == "snell" {
+		out := map[string]any{"type": "snell", "tag": tag, "server": c.Host, "server_port": c.Port,
+			"version": c.Snell.Version, "psk": c.Password}
+		for key, value := range map[string]string{"network": c.Snell.Network, "obfs_mode": c.Snell.ObfsMode,
+			"obfs_host": c.Snell.ObfsHost, "mode": c.Snell.Mode} {
+			if value != "" {
+				out[key] = value
+			}
+		}
+		if c.Snell.UserKey != "" {
+			out["userkey"] = c.Snell.UserKey
+		}
+		if c.Snell.Reuse {
+			out["reuse"] = true
+		}
+		return out
+	}
+	if c.Protocol == "ssh" {
+		out := map[string]any{"type": "ssh", "tag": tag, "server": c.Host, "server_port": c.Port, "user": c.Username,
+			"host_key": c.SSHHostKeys()}
+		if c.SSHPrivateKey != "" {
+			out["private_key"] = c.SSHPrivateKey
+			if c.SSHPrivateKeyPassphrase != "" {
+				out["private_key_passphrase"] = c.SSHPrivateKeyPassphrase
+			}
+		}
+		if c.Password != "" {
+			out["password"] = c.Password
+		}
+		if a := c.SSHAlgorithms; a != nil {
+			for name, values := range map[string][]string{"host_key_algorithms": a.HostKeyAlgorithms,
+				"cipher": a.Ciphers, "mac": a.MACs, "kex_algorithm": a.KeyExchanges} {
+				if len(values) != 0 {
+					out[name] = values
+				}
+			}
+			if a.ClientVersion != "" {
+				out["client_version"] = a.ClientVersion
+			}
+		}
+		return out
+	}
 	o := map[string]any{"type": c.Protocol, "tag": tag, "server": c.Host, "server_port": c.Port}
+	if c.Protocol == "hysteria" {
+		o["auth_str"] = c.Password
+	}
+	if c.Protocol == "hysteria" && c.Hysteria != nil {
+		h := c.Hysteria
+		if h.Obfs != "" {
+			o["obfs"] = h.Obfs
+		}
+		if h.UpMbps > 0 {
+			o["up_mbps"] = h.UpMbps
+		}
+		if h.DownMbps > 0 {
+			o["down_mbps"] = h.DownMbps
+		}
+		if len(h.Network) > 0 {
+			o["network"] = h.Network
+		}
+		if len(h.ServerPorts) > 0 {
+			o["server_ports"] = normalizedHysteriaPorts(h.ServerPorts)
+		}
+		if h.HopIntervalSeconds > 0 {
+			o["hop_interval"] = fmt.Sprintf("%ds", h.HopIntervalSeconds)
+		}
+	}
 	if c.Hysteria2 != nil {
 		h := c.Hysteria2
+		applySingBoxQUICPackets(o, h.InitialPacketSize, h.DisablePathMTUDiscovery)
+		if h.BBRProfile != "" {
+			o["bbr_profile"] = h.BBRProfile
+		}
 		if h.Obfs != nil {
-			o["obfs"] = map[string]any{"type": h.Obfs.Type, "password": h.Obfs.Password}
+			o["obfs"] = singboxHysteriaObfuscation(h.Obfs)
 		}
 		if h.UpMbps > 0 {
 			o["up_mbps"] = h.UpMbps
@@ -123,14 +597,7 @@ func singboxConnection(c domain.Connection, tag string) map[string]any {
 			o["down_mbps"] = h.DownMbps
 		}
 		if len(h.ServerPorts) > 0 {
-			ports := make([]string, len(h.ServerPorts))
-			for i, p := range h.ServerPorts {
-				ports[i] = p
-				if !strings.Contains(p, ":") {
-					ports[i] = p + ":" + p
-				}
-			}
-			o["server_ports"] = ports
+			o["server_ports"] = normalizedHysteriaPorts(h.ServerPorts)
 		}
 		if h.HopIntervalSeconds > 0 {
 			o["hop_interval"] = fmt.Sprintf("%ds", h.HopIntervalSeconds)
@@ -145,16 +612,48 @@ func singboxConnection(c domain.Connection, tag string) map[string]any {
 			if o2.UDPRelayMode != "" {
 				o["udp_relay_mode"] = o2.UDPRelayMode
 			}
+			if o2.Network != "" {
+				o["network"] = o2.Network
+			}
+			if o2.UDPOverStream {
+				o["udp_over_stream"] = true
+			}
+			if o2.ZeroRTTHandshake {
+				o["zero_rtt_handshake"] = true
+			}
+			applySingBoxQUICPackets(o, o2.InitialPacketSize, o2.DisablePathMTUDiscovery)
+			if o2.Heartbeat != "" {
+				o["heartbeat"] = o2.Heartbeat
+			}
 		}
 	}
-	if c.Protocol == "socks" {
-		o["version"] = "5"
+	if c.Protocol == "socks4" || c.Protocol == "socks4a" {
+		o["type"] = "socks"
+		o["version"] = strings.TrimPrefix(c.Protocol, "socks")
+		o["network"] = "tcp"
+		if c.Username != "" {
+			o["username"] = c.Username
+		}
+	} else if c.Protocol == "socks" || c.Protocol == "http" {
+		if c.Protocol == "socks" {
+			o["version"] = "5"
+		}
 		if c.Username != "" {
 			o["username"] = c.Username
 			o["password"] = c.Password
 		}
-	} else if c.Protocol == "vless" || c.Protocol == "trojan" || c.Protocol == "vmess" || (c.Protocol == "hysteria2" || c.Protocol == "anytls" || c.Protocol == "tuic") {
-		if c.Protocol == "trojan" || (c.Protocol == "hysteria2" || c.Protocol == "anytls" || c.Protocol == "tuic") {
+		if c.Protocol == "http" && c.TLS != nil {
+			tls := map[string]any{"enabled": true}
+			if c.TLS.ServerName != "" {
+				tls["server_name"] = c.TLS.ServerName
+			}
+			applySingBoxOutboundTLSAdvanced(tls, c.TLS)
+			o["tls"] = tls
+		}
+	} else if c.Protocol == "vless" || c.Protocol == "trojan" || c.Protocol == "vmess" || (c.Protocol == "hysteria" || c.Protocol == "hysteria2" || c.Protocol == "anytls" || c.Protocol == "tuic") {
+		if c.Protocol == "hysteria" {
+			// Hysteria v1 uses auth_str, unlike Hysteria2's password field.
+		} else if c.Protocol == "trojan" || c.Protocol == "hysteria2" || c.Protocol == "anytls" || c.Protocol == "tuic" {
 			o["password"] = c.Password
 		} else {
 			o["uuid"] = c.UUID
@@ -180,9 +679,13 @@ func singboxConnection(c domain.Connection, tag string) map[string]any {
 			if c.TLS.Fingerprint != "" {
 				tls["utls"] = map[string]any{"enabled": true, "fingerprint": strings.ToLower(c.TLS.Fingerprint)}
 			}
+			if c.TLS.ECHConfig != "" {
+				tls["ech"] = singBoxPublicECH(c.TLS.ECHConfig)
+			}
 			if c.TLS.Reality != nil {
 				tls["reality"] = map[string]any{"enabled": true, "public_key": c.TLS.Reality.PublicKey, "short_id": c.TLS.Reality.ShortID}
 			}
+			applySingBoxOutboundTLSAdvanced(tls, c.TLS)
 			o["tls"] = tls
 		}
 		if c.Transport != nil && c.Transport.Type != "tcp" {
@@ -191,8 +694,35 @@ func singboxConnection(c domain.Connection, tag string) map[string]any {
 			switch tr.Type {
 			case "ws":
 				transport["path"] = tr.Path
+				if tr.MaxEarlyData != 0 {
+					transport["max_early_data"] = tr.MaxEarlyData
+					if tr.EarlyDataHeaderName != "" {
+						transport["early_data_header_name"] = tr.EarlyDataHeaderName
+					}
+				}
 				if headers := transportHeaders(tr, true); len(headers) > 0 {
 					transport["headers"] = headers
+				}
+			case "http":
+				if tr.Path != "" {
+					transport["path"] = tr.Path
+				}
+				if len(tr.HTTPHosts) > 0 {
+					transport["host"] = tr.HTTPHosts
+				} else if tr.Host != "" {
+					transport["host"] = []string{tr.Host}
+				}
+				if tr.HTTPMethod != "" {
+					transport["method"] = tr.HTTPMethod
+				}
+				if tr.HTTPIdleTimeoutSeconds != 0 {
+					transport["idle_timeout"] = fmt.Sprintf("%ds", tr.HTTPIdleTimeoutSeconds)
+				}
+				if tr.HTTPPingTimeoutSeconds != 0 {
+					transport["ping_timeout"] = fmt.Sprintf("%ds", tr.HTTPPingTimeoutSeconds)
+				}
+				if len(tr.Headers) > 0 {
+					transport["headers"] = transportHeaders(tr, false)
 				}
 			case "httpupgrade":
 				transport["path"] = tr.Path
@@ -202,12 +732,47 @@ func singboxConnection(c domain.Connection, tag string) map[string]any {
 				}
 			case "grpc":
 				transport["service_name"] = tr.ServiceName
+				if k := tr.GRPCKeepalive; k != nil {
+					transport["idle_timeout"] = fmt.Sprintf("%ds", k.IdleSeconds)
+					if k.TimeoutSeconds != 0 {
+						transport["ping_timeout"] = fmt.Sprintf("%ds", k.TimeoutSeconds)
+					}
+					if k.PermitWithoutStream {
+						transport["permit_without_stream"] = true
+					}
+				}
 			}
 			o["transport"] = transport
 		}
 	} else {
 		o["method"] = c.Method
 		o["password"] = c.Password
+		if c.Protocol == "shadowsocks" && c.ShadowsocksPlugin != nil {
+			o["plugin"] = c.ShadowsocksPlugin.Type
+			options := "obfs=" + c.ShadowsocksPlugin.Mode
+			if c.ShadowsocksPlugin.Host != "" {
+				options += ";obfs-host=" + c.ShadowsocksPlugin.Host
+			}
+			o["plugin_opts"] = options
+		}
+	}
+	if c.UDPOverTCPVersion != 0 {
+		o["udp_over_tcp"] = singBoxUDPOverTCP(c.UDPOverTCPVersion)
+	}
+	if mux := c.Multiplex; mux != nil {
+		options := map[string]any{"enabled": true, "padding": mux.Padding}
+		if mux.Protocol != "" {
+			options["protocol"] = mux.Protocol
+		}
+		for name, value := range map[string]int{"max_connections": mux.MaxConnections, "min_streams": mux.MinStreams, "max_streams": mux.MaxStreams} {
+			if value != 0 {
+				options[name] = value
+			}
+		}
+		if brutal := mux.Brutal; brutal != nil {
+			options["brutal"] = map[string]any{"enabled": true, "up_mbps": brutal.UpMbps, "down_mbps": brutal.DownMbps}
+		}
+		o["multiplex"] = options
 	}
 	return o
 }
@@ -229,12 +794,87 @@ func singboxMatch(m domain.MatchExpression) map[string]any {
 		return map[string]any{"domain": []string{m.Value}}
 	case "domain-suffix":
 		return map[string]any{"domain_suffix": []string{m.Value}}
+	case "domain-keyword":
+		return map[string]any{"domain_keyword": []string{m.Value}}
+	case "domain-regex":
+		return map[string]any{"domain_regex": []string{m.Value}}
+	case "server-principal":
+		return map[string]any{"auth_user": []string{m.Value}}
+	case "ip-version":
+		version, _ := strconv.Atoi(m.Value)
+		return map[string]any{"ip_version": version}
+	case "application-protocol":
+		return map[string]any{"protocol": []string{m.Value}}
+	case "network":
+		return map[string]any{"network": []string{m.Value}}
+	case "network-icmp":
+		return map[string]any{"network": []string{"icmp"}}
+	case "destination-port", "source-port":
+		key := "port"
+		if m.Op == "source-port" {
+			key = "source_port"
+		}
+		var ports []int
+		var ranges []string
+		for _, part := range strings.Split(m.Value, ",") {
+			if start, end, ok := strings.Cut(part, "-"); ok {
+				ranges = append(ranges, start+":"+end)
+			} else {
+				port, _ := strconv.Atoi(part)
+				ports = append(ports, port)
+			}
+		}
+		fields := map[string]any{}
+		if len(ports) != 0 {
+			fields[key] = ports
+		}
+		if len(ranges) != 0 {
+			fields[key+"_range"] = ranges
+		}
+		return fields
+	case "source-ip-cidr":
+		return map[string]any{"source_ip_cidr": []string{m.Value}}
+	case "source-ip-private":
+		return map[string]any{"source_ip_is_private": true}
+	case "destination-ip-private":
+		return map[string]any{"ip_is_private": true}
+	case "interface-address":
+		name, prefix, _ := strings.Cut(m.Value, "=")
+		return map[string]any{"interface_address": map[string][]string{name: {prefix}}}
+	case "inbound":
+		tag := "rw-mixed"
+		if m.Value == "tun" {
+			tag = "rw-tun"
+		}
+		return map[string]any{"inbound": []string{tag}}
 	default:
 		return map[string]any{"ip_cidr": []string{m.Value}}
 	}
 }
+func applySingBoxQUICPackets(config map[string]any, size int, disableDiscovery bool) {
+	if size != 0 {
+		config["initial_packet_size"] = size
+	}
+	if disableDiscovery {
+		config["disable_path_mtu_discovery"] = true
+	}
+}
+
+func singboxHysteriaObfuscation(options *domain.ObfuscationOptions) map[string]any {
+	obfs := map[string]any{"type": options.Type, "password": options.Password}
+	if options.MinPacketSize > 0 {
+		obfs["min_packet_size"] = options.MinPacketSize
+	}
+	if options.MaxPacketSize > 0 {
+		obfs["max_packet_size"] = options.MaxPacketSize
+	}
+	return obfs
+}
+
 func singboxAction(rule map[string]any, a domain.ActionRef, names map[string]string) {
-	if a.Kind == "reject" {
+	if a.Kind == "hijack-dns" {
+		rule["action"] = "hijack-dns"
+	} else if a.Kind == "reject" {
 		rule["action"] = "reject"
 	} else {
 		rule["action"] = "route"
@@ -258,4 +898,37 @@ func vmessSecurity(c domain.Connection) string {
 		return "auto"
 	}
 	return c.VMessSecurity
+}
+
+func singBoxPublicECH(encoded string) map[string]any {
+	raw, _ := base64.StdEncoding.DecodeString(encoded)
+	config := pem.EncodeToMemory(&pem.Block{Type: "ECH CONFIGS", Bytes: raw})
+	return map[string]any{"enabled": true, "config": strings.Split(strings.TrimSpace(string(config)), "\n")}
+}
+
+func applySingBoxOutboundTLSAdvanced(target map[string]any, tls *domain.TLSOptions) {
+	if tls == nil {
+		return
+	}
+	if tls.Fragment {
+		target["fragment"] = true
+		if tls.FragmentFallbackDelay != "" {
+			target["fragment_fallback_delay"] = tls.FragmentFallbackDelay
+		}
+	}
+	if tls.RecordFragment {
+		target["record_fragment"] = true
+	}
+	if tls.KernelTX {
+		target["kernel_tx"] = true
+	}
+	if tls.KernelRX {
+		target["kernel_rx"] = true
+	}
+	if tls.Spoof != "" {
+		target["spoof"] = tls.Spoof
+		if tls.SpoofMethod != "" {
+			target["spoof_method"] = tls.SpoofMethod
+		}
+	}
 }

@@ -1,49 +1,80 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import { cleanup, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { HostAgentPanel, HostCoreInstallation } from "./HostAgent";
+import {
+  HostAgentPanel,
+  hostAgentOneClickCommand,
+  hostAgentStartCommand,
+  normalizeControlPlaneOrigin,
+} from "./HostAgent";
 
 const host = { id: "host-fixture", name: "Fixture", address: "192.0.2.1" };
-const instance = { id: "core-fixture", hostId: host.id, adapterId: "routeweaver/xray", version: "26.10.31", name: "Core" };
-const release = { id: "xray-26.10.31-linux-amd64", adapterId: instance.adapterId, version: instance.version, platform: "linux-amd64" };
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
-function mount(online = true) {
-  let installed = false;
-  const writes: unknown[] = [];
-  vi.stubGlobal("fetch", vi.fn(async (input, init) => {
+function mount(phase: string, platform?: string, services?: unknown[]) {
+  vi.stubGlobal("fetch", vi.fn(async (input) => {
     const path = String(input);
-    if (init?.method === "POST") {
-      writes.push({ path, value: JSON.parse(init.body) });
-      installed = true;
-      return json({ phase: "queued" }, 202);
-    }
-    if (path.endsWith(`/hosts/${host.id}/state`)) return json({ nodeId: host.id, phase: online ? "online" : "unregistered" });
-    if (path.endsWith("/admin/core-releases")) return json([release]);
-    if (path.endsWith(`/instances/${instance.id}/state`)) return json({ instanceId: instance.id, phase: "unregistered", ...(installed ? { state: { installation: { releaseId: release.id } } } : {}) });
+    if (path.endsWith(`/hosts/${host.id}/state`)) return json({ nodeId: host.id, phase, platform, services });
     throw new Error(`Unexpected request ${path}`);
   }));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  render(<QueryClientProvider client={client}><HostAgentPanel host={host} onConnect={() => {}} /><HostCoreInstallation instance={instance} /></QueryClientProvider>);
-  return writes;
+  render(<QueryClientProvider client={client}><HostAgentPanel host={host} onConnect={() => {}} /></QueryClientProvider>);
 }
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
-it("installs a core through its server agent without creating per-core enrollment or listeners", async () => {
-  const writes = mount();
-  const user = userEvent.setup();
-  const button = await screen.findByRole("button", { name: "通过 Agent 安装" });
-  await waitFor(() => expect(button).toHaveProperty("disabled", false));
-  expect(writes).toEqual([]);
-  await user.click(button);
-  expect(await screen.findByText("核心已安装")).toBeTruthy();
-  expect(screen.queryByText("安装任务已下发，等待服务器返回安装结果")).toBeNull();
-  expect(writes).toEqual([{ path: `/api/admin/hosts/${host.id}/cores/${instance.id}/install`, value: { releaseId: release.id, expectedGeneration: "0" } }]);
+
+it("shows host agent status, platform, and reported managed services when online", async () => {
+  mount("online", "linux-amd64", [
+    { id: "core-fixture", adapterId: "routeweaver/managed-xray", version: "26.10.31-rw1", generation: "1", phase: "running" },
+  ]);
+  expect(await screen.findByText("已连接")).toBeTruthy();
+  expect(screen.getByText("linux-amd64")).toBeTruthy();
+  expect(screen.getByText("core-fixture")).toBeTruthy();
+  expect(screen.getByText("运行中")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "重新接入 Agent" })).toHaveProperty("disabled", false);
 });
-it("keeps installation unavailable until the server agent connects", async () => {
-  const writes = mount(false);
+
+it("keeps connect action enabled when host agent is unregistered", async () => {
+  mount("unregistered");
   expect(await screen.findByText("未接入")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "通过 Agent 安装" })).toHaveProperty("disabled", true);
   expect(screen.getByRole("button", { name: "接入 Agent" })).toHaveProperty("disabled", false);
-  expect(writes).toEqual([]);
+});
+
+it("builds host agent command referencing both managed server core binaries", () => {
+  const command = hostAgentStartCommand({ nodeId: "host-fixture", enrollmentEpoch: "epoch-1" });
+  expect(command).toContain("--managed-xray-binary /usr/local/bin/routeweaver-xray");
+  expect(command).toContain("--managed-sing-box-binary /usr/local/bin/routeweaver-sing-box");
+});
+
+it("validates control-plane origins and builds safe one-click install commands", () => {
+  expect(normalizeControlPlaneOrigin("https://panel.example.com/")).toEqual({
+    ok: true,
+    origin: "https://panel.example.com",
+    loopbackHttp: false,
+  });
+  expect(normalizeControlPlaneOrigin("http://127.0.0.1:8080")).toEqual({
+    ok: true,
+    origin: "http://127.0.0.1:8080",
+    loopbackHttp: true,
+  });
+  expect(normalizeControlPlaneOrigin("http://panel.example.com").ok).toBe(false);
+  expect(normalizeControlPlaneOrigin("https://panel.example.com/extra").ok).toBe(false);
+
+  const httpsCmd = hostAgentOneClickCommand({
+    scope: { nodeId: "host-fixture", enrollmentEpoch: "epoch-1" },
+    token: "tok'quote",
+    controlPlaneOrigin: "https://panel.example.com",
+  });
+  expect(httpsCmd.startsWith("sudo sh -c ")).toBe(true);
+  expect(httpsCmd).toContain("/api/agent/hosts/$2/install.sh");
+  expect(httpsCmd).toContain("'tok'\\''quote'");
+  expect(httpsCmd).not.toContain("--allow-loopback-http");
+
+  const localRootCmd = hostAgentOneClickCommand({
+    scope: { nodeId: "host-fixture", enrollmentEpoch: "epoch-1" },
+    token: "tok-local",
+    controlPlaneOrigin: "http://127.0.0.1:8080",
+    useSudo: false,
+  });
+  expect(localRootCmd.startsWith("sh -c ")).toBe(true);
+  expect(localRootCmd).toContain("--allow-loopback-http");
 });

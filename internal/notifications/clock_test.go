@@ -10,3 +10,7 @@ import (
 func DispatchWithClockForTest(s *Service, ctx context.Context, recipients []Recipient, clock func() time.Time) error {
 	return s.dispatchWithClock(ctx, recipients, clock, "", "")
 }
+
+func RateLimitedForTest(wait time.Duration) error {
+	return rateLimited{wait: wait}
+}

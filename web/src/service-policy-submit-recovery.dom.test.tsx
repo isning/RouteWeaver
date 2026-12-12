@@ -62,7 +62,7 @@ it("returns a new service plan's invalid preview to its name without losing the 
   await act(async () => { await vi.dynamicImportSettled(); });
   owner.assertActive();
   await owner.click(() => screen.getAllByRole("button", { name: "新建方案" })[0]);
-  const dialog = await screen.findByRole("dialog", { name: "新建服务方案" });
+  const dialog = await screen.findByRole("region", { name: "新建服务方案" });
   const ui = within(dialog);
   const name = await ui.findByRole("textbox", { name: "服务方案名称" }) as HTMLInputElement;
   owner.assertActive();
@@ -111,10 +111,10 @@ it("returns a new service plan's invalid preview to its name without losing the 
   await owner.click(() => ui.getByRole("button", { name: "取消" }));
   const discard = await screen.findByRole("alertdialog", { name: "放弃尚未保存的授权修改？" });
   await owner.click(() => within(discard).getByRole("button", { name: "放弃修改" }));
-  await waitFor(() => expect(screen.queryByRole("dialog", { name: "新建服务方案" })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("region", { name: "新建服务方案" })).toBeNull());
   owner.assertActive();
   await owner.click(() => screen.getAllByRole("button", { name: "新建方案" })[0]);
-  const fresh = within(await screen.findByRole("dialog", { name: "新建服务方案" }));
+  const fresh = within(await screen.findByRole("region", { name: "新建服务方案" }));
   const freshName = await fresh.findByRole("textbox", { name: "服务方案名称" });
   owner.assertActive();
   expect((fresh.getByRole("spinbutton", { name: "周期额度（GiB，0 为不限额）" }) as HTMLInputElement).value).toBe("100");

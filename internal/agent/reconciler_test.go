@@ -310,8 +310,8 @@ func (thirdFixture) Descriptor() Descriptor {
 	return Descriptor{ID: "example/third-fixture", Version: "test-v1", CanActivate: true, Evidence: "local_fixture_only"}
 }
 func TestRuntimeRegistryAcceptsThirdAdapterWithoutRendererSwitch(t *testing.T) {
-	xray, _ := NewNativeChecker("routeweaver/xray", "26.3.27", "/fixture/xray", time.Second)
-	sing, _ := NewNativeChecker("routeweaver/sing-box", "1.14.3", "/fixture/sing-box", time.Second)
+	xray, _ := NewManagedXrayChecker("/fixture/xray", time.Second)
+	sing, _ := NewManagedSingBoxChecker("/fixture/sing-box", time.Second)
 	registry := NewRegistry(xray, sing, thirdFixture{})
 	if len(registry.Descriptors()) != 3 {
 		t.Fatal("third adapter missing")

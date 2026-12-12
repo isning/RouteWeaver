@@ -17,11 +17,8 @@ import type { ReactNode } from "react";
 import { ProfileEditor } from "./Profiles";
 import type { Output } from "./types";
 import Workspace from "./App";
-import {
-  SubscriptionsPage,
-  PublishOutput,
-  UpdateOutput,
-} from "./Subscriptions";
+import { UpdateOutput } from "./SubscriptionAccess";
+import { SubscriptionsPage, PublishOutput } from "./Subscriptions";
 import { emptyProfile } from "./model";
 const clients: QueryClient[] = [];
 function mount(node: ReactNode, staleTime = 0) {
@@ -306,6 +303,7 @@ it("keeps a failed save in the editor and never advances to publication", async 
     }),
   );
   mount(<ProfileEditor initial={profile} isNew onClose={() => {}} />);
+  await userEvent.click(within(screen.getByRole("navigation", { name: "创建订阅步骤" })).getByRole("button", { name: "检查配置" }));
   fireEvent.change(screen.getByRole("textbox", { name: "配置名称" }), {
     target: { value: "My unsaved choice" },
   });
@@ -513,6 +511,7 @@ it("adds a source directly to the unsaved selection without saving or publishing
     }),
   );
   mount(<ProfileEditor initial={profile} isNew onClose={() => {}} />);
+  await userEvent.click(within(screen.getByRole("navigation", { name: "创建订阅步骤" })).getByRole("button", { name: "添加代理" }));
   await userEvent.click(
     await screen.findByRole("button", { name: "添加来源" }),
   );
@@ -758,6 +757,7 @@ it("discloses save-before-check and keeps the one saved draft when publication i
     }),
   );
   mount(<ProfileEditor initial={profile} isNew onClose={() => {}} />);
+  await userEvent.click(within(screen.getByRole("navigation", { name: "创建订阅步骤" })).getByRole("button", { name: "检查配置" }));
   expect(screen.getByRole("button", { name: "保存并检查" })).toBeTruthy();
   await userEvent.click(
     screen.getByRole("button", { name: /^(保存并检查|检查发布)$/ }),

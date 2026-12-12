@@ -233,7 +233,9 @@ for (const kind of ["service", "user", "group"] as const) {
       const opener = screen.getByRole("button", { name: "编辑对象" });
       try {
         await actor.click(opener);
-        const loading = await screen.findByRole("dialog");
+        const loading = await (kind === "service"
+          ? screen.findByRole("region", { name: `编辑 ${plan.name}` })
+          : screen.findByRole("dialog"));
         await waitFor(() =>
           expect(loading.contains(document.activeElement)).toBe(true),
         );
@@ -242,7 +244,10 @@ for (const kind of ["service", "user", "group"] as const) {
           release(json(context));
         });
         await screen.findByRole("button", { name: "预览影响" });
-        let editor = screen.getByRole("dialog");
+        let editor =
+          kind === "service"
+            ? screen.getByRole("region", { name: `编辑 ${plan.name}` })
+            : screen.getByRole("dialog");
         if (discard) {
           if (kind === "user")
             await actor.click(
@@ -273,7 +278,10 @@ for (const kind of ["service", "user", "group"] as const) {
           await waitFor(() =>
             expect(screen.queryByRole("alertdialog")).toBeNull(),
           );
-          editor = screen.getByRole("dialog");
+          editor =
+            kind === "service"
+              ? screen.getByRole("region", { name: `编辑 ${plan.name}` })
+              : screen.getByRole("dialog");
           await within(editor).findByRole("button", {
             name:
               kind === "user"
@@ -312,7 +320,13 @@ for (const kind of ["service", "user", "group"] as const) {
             );
           }
         }
-        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+        await waitFor(() =>
+          expect(
+            kind === "service"
+              ? screen.queryByRole("region", { name: `编辑 ${plan.name}` })
+              : screen.queryByRole("dialog"),
+          ).toBeNull(),
+        );
         await waitFor(() =>
           expect(screen.queryByRole("alertdialog")).toBeNull(),
         );
@@ -411,7 +425,13 @@ it.each(["service", "group"] as const)(
     );
     await screen.findByRole("button", { name: "预览影响" });
     await actor.click(screen.getByRole("button", { name: "取消" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() =>
+      expect(
+        kind === "service"
+          ? screen.queryByRole("region", { name: "新建服务方案" })
+          : screen.queryByRole("dialog"),
+      ).toBeNull(),
+    );
     await waitFor(() => expect(document.activeElement).toBe(opener));
     expect(identities).toHaveLength(2);
     expect(identities[0]).not.toBe(identities[1]);

@@ -155,7 +155,7 @@ it("explains expiry reminder time buckets without promising a minimum interval o
   const sent = await mount();
   const repeat = screen.getByLabelText("到期提醒重复周期（小时）");
   expect(describedBy(repeat)).toContain(
-    "按距到期时间划分时段，同一提醒阈值每段最多生成一次；额度提醒沿用原设置。",
+    "按距离到期时间的剩余小时数按周期分段，同一到期阈值在每个时段内最多再次提醒一次；流量额度提醒不受此项影响。",
   );
   expect(screen.queryByLabelText("同类提醒最短间隔（小时）")).toBeNull();
   fireEvent.change(repeat, { target: { value: "12" } });
@@ -170,10 +170,10 @@ it("explains expiry reminder time buckets without promising a minimum interval o
 it("keeps threshold audiences and the in-app reminder scope beside their controls", async () => {
   const sent = await mount();
   expect(describedBy(screen.getByLabelText("已用额度提醒阈值（%）"))).toContain(
-    "账号已用流量达到任一比例时提醒本人；每个计费周期、每个阈值生成一次。",
+    "当用户本周期已用流量达到任一百分比时向本人发送站内提醒；同一计费周期内每个阈值最多提醒一次。",
   );
   expect(describedBy(screen.getByLabelText("到期前提醒（小时）"))).toContain(
-    "账号服务和供应商资源共用这些提前量；剩余时间进入范围后生成提醒。",
+    "同时适用于用户服务到期与服务器供应商资源到期；当剩余有效时间少于所设小时数时触发提醒。",
   );
   expect(describedBy(screen.getByLabelText("供应商剩余配额提醒（%）"))).toContain(
     "供应商剩余额度降至任一比例时提醒管理员。",
@@ -181,7 +181,7 @@ it("keeps threshold audiences and the in-app reminder scope beside their control
   expect(screen.getByText("每类可设置多个阈值；清空即关闭该类提醒。")).toBeTruthy();
   const inApp = screen.getByRole("switch", { name: "站内提醒" });
   expect(describedBy(inApp)).toContain(
-    "控制新生成的账号和供应商站内提醒；公告展示与手动测试照常可用。",
+    "关闭后不再新生成用户与供应商的自动站内提醒；系统公告展示和渠道手动测试不受影响。",
   );
   fireEvent.click(inApp);
   save();

@@ -52,6 +52,7 @@ async function fixture(page: Page, baseURL: string | undefined, scenario: Scenar
   const initialRows = resources ? [resource, { ...resource, id: "synthetic-other-rule", name: otherResourceName }]
     : [source, { ...source, id: "synthetic-other-source", name: otherSourceName, candidate: undefined }];
   const reads: Record<string, unknown> = {
+    "/api/branding": { name: "RouteWeaver", registration: "invite", timezone: "UTC+8" },
     "/api/auth/me": { user: { id: "synthetic-reader", name: "合成订阅用户", role: "user" }, csrfToken: csrf },
     "/api/me/overview": { user: { id: "synthetic-reader", name: "合成订阅用户" }, status: "active", quotaBytes: 0,
       usage: { rawBytes: 0, weightedBytes: 0 }, routes: [] },
@@ -77,7 +78,7 @@ async function fixture(page: Page, baseURL: string | undefined, scenario: Scenar
     if (url.origin !== origin || url.username || url.password || url.hash)
       return reject("external or metadata-bearing request");
     if (!url.pathname.startsWith("/api/")) {
-      const staticPath = ["/", "/favicon.ico", "/@vite/client", "/@react-refresh"].includes(url.pathname) ||
+      const staticPath = ["/", "/favicon.ico", "/theme-init.js", "/icons/app-192.png", "/@vite/client", "/@react-refresh"].includes(url.pathname) ||
         /^\/(?:src|node_modules|assets)\/[^?#]+\.(?:[cm]?[jt]sx?|css|woff2?|ttf|svg)$/.test(url.pathname);
       const staticQuery = [...url.searchParams].every(([key, value]) =>
         (key === "v" && /^[a-zA-Z0-9_-]+$/.test(value)) ||
@@ -277,11 +278,14 @@ for (const width of [390, 1440]) for (const scenario of ["resource", "source-cha
         }
         await capture(page, info, "source-detail-reconciled", sheet, [{ label: "reconciled-result", locator: result }]);
         await page.keyboard.press("Escape"); await expect(sheet).toHaveCount(0);
-        await expect(search).toHaveValue("合成");
         await expect(known).toHaveCount(0); await expect(other).toHaveCount(0);
-        if (scenario === "source-changed")
+        if (scenario === "source-changed") {
+          await expect(search).toHaveValue("合成");
           await expect(page.getByRole("button", { name: `${changedSourceName} 文本导入`, exact: true })).toBeVisible();
-        else await expect(page.getByText("暂无订阅来源", { exact: true })).toBeVisible();
+        } else {
+          await expect(search).toHaveCount(0);
+          await expect(page.getByText("暂无订阅来源", { exact: true })).toBeVisible();
+        }
       }
       expect(http.ledger.syntheticRefreshes).toBe(1);
       expect(http.ledger.retryCommands).toBe(1);

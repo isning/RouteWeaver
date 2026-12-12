@@ -2,10 +2,12 @@ package agent
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 )
 
@@ -36,33 +38,7 @@ func configPath(s Staged) string {
 	return filepath.Join(s.Directory, filepath.FromSlash(s.Desired.EntryFile))
 }
 
-var nativeRegistrations = map[string]nativeRegistration{
-	"routeweaver/xray@26.3.27": {source: "https://github.com/XTLS/Xray-core/blob/v26.3.27/main/run.go", commands: NativeCommandSpec{
-		Environment: xrayStagedEnvironment,
-		VersionArgs: []string{"version"}, MatchVersion: func(out, version string) bool {
-			words := strings.Fields(out)
-			return len(words) >= 2 && words[0] == "Xray" && words[1] == version
-		},
-		ValidateArgs: func(s Staged) []string { return []string{"run", "-test", "-format", "json", "-config", configPath(s)} }, RunArgs: func(s Staged) []string { return []string{"run", "-format", "json", "-config", configPath(s)} },
-	}},
-	"routeweaver/sing-box@1.14.3": {source: "https://github.com/SagerNet/sing-box/blob/v1.14.3/cmd/sing-box/cmd_check.go", commands: NativeCommandSpec{
-		VersionArgs: []string{"version", "-n"}, MatchVersion: func(out, version string) bool { return strings.TrimSpace(out) == version },
-		ValidateArgs: func(s Staged) []string { return []string{"check", "-c", configPath(s)} }, RunArgs: func(s Staged) []string { return []string{"run", "-c", configPath(s)} },
-	}},
-}
-
-// The current stock versions retain these source-reviewed CLI contracts. Old
-// registrations remain available for recovery of immutable historical receipts.
-func init() {
-	xray := nativeRegistrations["routeweaver/xray@26.3.27"]
-	xray.source = "https://github.com/XTLS/Xray-core/blob/v26.10.29/main/run.go"
-	nativeRegistrations["routeweaver/xray@26.10.29"] = xray
-	xray.source = "https://github.com/XTLS/Xray-core/blob/v26.10.31/main/run.go"
-	nativeRegistrations["routeweaver/xray@26.10.31"] = xray
-	singbox := nativeRegistrations["routeweaver/sing-box@1.14.3"]
-	singbox.source = "https://github.com/SagerNet/sing-box/blob/v1.14.4/cmd/sing-box/cmd_check.go"
-	nativeRegistrations["routeweaver/sing-box@1.14.4"] = singbox
-}
+var nativeRegistrations = map[string]nativeRegistration{}
 
 // NativeChecker validates only. A ProcessSupervisor separately opts in to
 // foreground child-process ownership; neither result proves a live route.
@@ -96,6 +72,26 @@ func NewCommandChecker(d Descriptor, binary string, timeout time.Duration, c Nat
 	return &NativeChecker{descriptor: d, binary: binary, timeout: timeout, commands: c}, nil
 }
 func (n *NativeChecker) Descriptor() Descriptor { return n.descriptor }
+
+// WithEnvironment returns a shallow copy of the checker that appends extra
+// key=value pairs to its staged subprocess environment while preserving
+// nativeProcessEnvironment filtering.
+func (n *NativeChecker) WithEnvironment(extra ...string) *NativeChecker {
+	if n == nil || len(extra) == 0 {
+		return n
+	}
+	clone := *n
+	base := n.commands.Environment
+	added := append([]string(nil), extra...)
+	clone.commands.Environment = func(s Staged) []string {
+		var env []string
+		if base != nil {
+			env = append(env, base(s)...)
+		}
+		return append(env, added...)
+	}
+	return &clone
+}
 func (n *NativeChecker) Validate(ctx context.Context, s Staged) error {
 	if err := rejectManagedTerminalCapacity(s.Desired); err != nil {
 		return err
@@ -188,4 +184,32 @@ func (n *NativeChecker) verifyReceipt(st Staged) error {
 }
 func (s *ProcessSupervisor) verifyPreparedActivation(st Staged) error {
 	return s.checker.verifyReceipt(st)
+}
+
+func verifyExecutableDigest(filename, expected string) error {
+	actual, err := executableDigest(filename)
+	if err != nil {
+		return err
+	}
+	if actual != expected {
+		return errors.New("immutable core executable checksum mismatch")
+	}
+	return nil
+}
+
+func executableDigest(filename string) (string, error) {
+	info, err := os.Lstat(filename)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0022 != 0 || info.Size() > 128<<20 {
+		return "", errors.New("immutable core executable is missing, unsafe or changed")
+	}
+	f, err := os.Open(filename)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	hash := sha256.New()
+	if _, err = io.Copy(hash, io.LimitReader(f, 128<<20+1)); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(hash.Sum(nil)), nil
 }

@@ -20,7 +20,7 @@ const names = {
 };
 const listenerPort = 23456;
 const publicPort = 23457;
-const missingPrincipals = "MANAGED_PRINCIPALS_REQUIRED: authenticated VLESS principals required";
+const missingPrincipals = "MANAGED_PRINCIPALS_REQUIRED: authenticated Xray principals required";
 const publicTLSRefusal = "public VLESS entries require TLS; unencrypted entries are restricted to explicit private or loopback IPs";
 
 function responseFor(page: Page, path: string) {
@@ -38,7 +38,7 @@ async function choose(page: Page, control: Locator, query: string, selectedContr
   await expect(search).toBeFocused();
   await search.fill(query);
   // A unique visible choice is required before Enter, not an assumed first row.
-  const option = page.getByRole("option");
+  const option = page.getByRole("listbox").getByRole("option");
   await expect(option).toHaveCount(1);
   await expect(option).toContainText(query);
   await search.press("Enter");
@@ -199,16 +199,16 @@ for (const width of [1440, 390]) {
     });
     await page.goto("/#servers");
     await expect(page.getByRole("heading", { name: "服务器", exact: true })).toBeVisible();
-    await expect(page.getByText("暂无服务器", { exact: true })).toBeVisible();
-    await page.locator(".page-heading").getByRole("button", { name: "添加服务器", exact: true }).click();
-    const hostEditor = page.getByRole("dialog", { name: "添加服务器", exact: true });
-    await hostEditor.getByLabel("服务器名称", { exact: true }).fill(names.host);
-    await hostEditor.getByLabel("服务器连接地址", { exact: true }).fill("127.0.0.1");
-    await expect(hostEditor.getByText("将服务器信息登记到控制平面；服务器连接与配置需另行操作。", { exact: true })).toBeVisible();
+    const hostWizard = page.getByRole("region", { name: "接入首台服务器", exact: true });
+    await expect(hostWizard.getByRole("heading", { name: "添加首台服务器", exact: true })).toBeVisible();
+    await hostWizard.getByLabel("服务器名称", { exact: true }).fill(names.host);
+    await hostWizard.getByLabel("服务器连接地址", { exact: true }).fill("127.0.0.1");
     const hostSaved = responseFor(page, "/hosts");
-    await hostEditor.getByRole("button", { name: "保存", exact: true }).click();
+    await hostWizard.getByRole("button", { name: "保存并继续", exact: true }).click();
     expect((await hostSaved).status()).toBe(200);
-    await expect(hostEditor).not.toBeVisible();
+    await expect(hostWizard.getByRole("heading", { name: "部署主机 Agent", exact: true })).toBeVisible();
+    await hostWizard.getByRole("button", { name: "稍后接入，进入服务器", exact: true }).click();
+    await expect(hostWizard).toHaveCount(0);
     const hosts = await read(page.request, "/hosts");
     expect(hosts).toHaveLength(1);
     const host = hosts[0];
@@ -217,16 +217,16 @@ for (const width of [1440, 390]) {
 
     // Continue from the saved server, rather than finding it in another tab.
     const hostDetail = page.getByRole("region", { name: names.host, exact: true });
-    await expect(hostDetail.getByText("服务器地址已保存。添加核心后即可接入 Agent。", { exact: true })).toBeVisible();
+    await expect(hostDetail.getByText("服务器地址已保存。接入 Agent 后，可远程安装和管理核心。", { exact: true })).toBeVisible();
     const startCore = hostDetail.getByRole("status", { name: "服务器配置提示" }).getByRole("button", { name: "开始配置核心", exact: true });
     await capture(page, info, `setup-host-continuation-${width}`, hostDetail, [startCore]);
     await startCore.click();
-    const coreEditor = page.getByRole("dialog", { name: "添加核心实例", exact: true });
+    const coreEditor = page.getByRole("region", { name: "添加核心实例", exact: true });
     await expect(page.locator(".server-workspace")).toBeAttached();
     await expect(coreEditor.getByLabel("所属服务器", { exact: true })).toHaveText(names.host);
     await coreEditor.getByLabel("实例名称", { exact: true }).fill(names.core);
     await choose(page, coreEditor.getByLabel("核心家族", { exact: true }), "受管 Xray");
-    await expect(coreEditor.getByLabel("核心版本", { exact: true })).toHaveText("26.3.27-rw1");
+    await expect(coreEditor.getByLabel("核心版本", { exact: true })).toHaveText("26.10.31-rw1");
     const coreSaved = responseFor(page, "/core-instances");
     await coreEditor.getByRole("button", { name: "保存", exact: true }).click();
     expect((await coreSaved).status()).toBe(200);
@@ -234,14 +234,14 @@ for (const width of [1440, 390]) {
     const cores = await read(page.request, "/core-instances");
     expect(cores).toHaveLength(1);
     const core = cores[0];
-    expect(core).toMatchObject({ name: names.core, hostId: host.id, adapterId: "routeweaver/managed-xray", version: "26.3.27-rw1" });
+    expect(core).toMatchObject({ name: names.core, hostId: host.id, adapterId: "routeweaver/managed-xray", version: "26.10.31-rw1" });
     const coreSetup = page.getByRole("region", { name: `${names.host}的${names.core}`, exact: true });
-    await expect(coreSetup.getByText("核心配置已登记", { exact: true })).toBeVisible();
-    await coreSetup.getByRole("button", { name: "返回核心列表", exact: true }).click();
+    await expect(coreSetup.getByText("核心配置已保存", { exact: true })).toBeVisible();
+    await coreSetup.getByRole("button", { name: `返回 ${names.host}`, exact: true }).click();
     await expect(hostDetail).toBeVisible();
     await hostDetail.getByRole("button", { name: `为 ${names.core} 添加监听端点`, exact: true }).click();
 
-    const listenerEditor = page.getByRole("dialog", { name: "添加监听端点", exact: true });
+    const listenerEditor = page.getByRole("region", { name: "添加监听端点", exact: true });
     await expect(page.locator(".server-workspace")).toBeAttached();
     await expect(listenerEditor.getByLabel("所属服务器", { exact: true })).toHaveText(names.host);
     await expect(listenerEditor.getByLabel("所属核心", { exact: true })).toHaveText(names.core);
@@ -259,8 +259,14 @@ for (const width of [1440, 390]) {
     await expect(listenerEditor.getByLabel("端点名称", { exact: true })).toHaveValue(names.listener);
     await port.scrollIntoViewIfNeeded();
     await capture(page, info, `setup-listener-explicit-port-${width}`, listenerEditor, [
+      port,
+      listenerEditor.getByText("填写端口", { exact: true }),
+    ]);
+    const saveListener = listenerEditor.getByRole("button", { name: "保存", exact: true });
+    await saveListener.scrollIntoViewIfNeeded();
+    await capture(page, info, `setup-listener-explicit-port-actions-${width}`, listenerEditor, [
       listenerEditor.getByRole("button", { name: "取消", exact: true }),
-      listenerEditor.getByRole("button", { name: "保存", exact: true }),
+      saveListener,
     ]);
 
     await listenerEditor.getByRole("button", { name: "取消", exact: true }).click();
@@ -292,7 +298,7 @@ for (const width of [1440, 390]) {
 
     await navigateAfterClose(page, width, "转发路径");
     await page.locator(".page-heading").getByRole("button", { name: "新建转发路径", exact: true }).click();
-    const pathEditor = page.getByRole("dialog", { name: "新建转发路径", exact: true });
+    const pathEditor = page.getByRole("region", { name: "新建转发路径", exact: true });
     await pathEditor.getByLabel("转发路径名称", { exact: true }).fill(names.path);
     await choose(page, pathEditor.getByRole("combobox", { name: "第 1 跳服务器", exact: true }), names.host);
     const entryListener = pathEditor.getByRole("combobox", { name: "第 1 跳端点", exact: true });
@@ -344,35 +350,19 @@ for (const width of [1440, 390]) {
     const pathDetail = page.getByRole("dialog", { name: names.path, exact: true });
     await expect(pathDetail.getByText("转发路径草稿已保存", { exact: true })).toBeVisible();
     expect(await page.getByText("转发路径草稿已保存", { exact: true }).count()).toBe(1);
-    const entryGap = pathDetail.getByText("草稿缺少可用用户入口", { exact: true });
-    const blockedDraft = pathDetail.getByText("草稿已保存，当前不能应用。", { exact: true });
-    await expect(entryGap).toBeVisible();
-    await expect(blockedDraft).toBeVisible();
-    await expect(pathDetail.getByText(`在线路页选择使用「${names.path}」的公开线路；若还没有，先配置公开线路。`, { exact: true })).toBeVisible();
-    await expect(pathDetail.getByText("在线路详情中选择用户，核对「用户授权」和「独立入口与运行确认」。按需准备入口后，返回重新检查。", { exact: true })).toBeVisible();
-    await expect(pathDetail.getByRole("button", { name: "编辑并修复", exact: true })).toHaveCount(0);
-    await expect(pathDetail.getByRole("button", { name: "确认并应用", exact: true })).toHaveCount(0);
-    const rawDiagnostic = pathDetail.getByText(missingPrincipals, { exact: true });
-    const technicalDetails = pathDetail.getByRole("button", { name: "技术详情", exact: true });
-    await expect(rawDiagnostic).toHaveCount(0);
-    await technicalDetails.click();
+    const blockedDraft = pathDetail.getByRole("alert").filter({ hasText: "草稿需要调整" });
+    const rawDiagnostic = blockedDraft.getByText(missingPrincipals, { exact: true });
     await expect(rawDiagnostic).toBeVisible();
-    await technicalDetails.click();
-    await expect(rawDiagnostic).toHaveCount(0);
-    const continueToLines = pathDetail.getByRole("link", { name: "前往线路", exact: true });
-    await expect(continueToLines).toHaveAttribute("href", "#published-routes");
-    await continueToLines.scrollIntoViewIfNeeded();
-    await expect(continueToLines).toBeInViewport({ ratio: 1 });
-    await expect(entryGap).toBeInViewport({ ratio: 1 });
-    await expect(blockedDraft).toBeInViewport({ ratio: 1 });
+    await expect(pathDetail.getByRole("button", { name: "确认并应用", exact: true })).toHaveCount(0);
+    await blockedDraft.scrollIntoViewIfNeeded();
     await capture(page, info, `setup-path-awaiting-principals-${width}`, pathDetail, [
-      continueToLines, blockedDraft,
-      pathDetail.getByRole("button", { name: "编辑转发路径", exact: true }),
+      blockedDraft, rawDiagnostic,
+      pathDetail.getByRole("button", { name: "编辑并修复", exact: true }),
     ]);
     const target = pathDetail.getByRole("group", { name: `目标实例 ${names.core}`, exact: true });
     const identity = target.getByRole("heading", { name: `${names.host} ${names.core}`, exact: true });
     const targetListener = target.getByText(names.listener, { exact: true });
-    const phase = target.getByText("尚未接入", { exact: true });
+    const phase = target.getByText("尚未下发任务", { exact: true });
     const authorization = target.getByText("未设置持续服务授权", { exact: true });
     const instanceDetails = target.getByRole("button", { name: "实例技术详情", exact: true });
     await expect(identity).toBeVisible();
@@ -390,12 +380,14 @@ for (const width of [1440, 390]) {
       identity, targetListener, phase, authorization, instanceDetails,
       target.getByRole("button", { name: "刷新实例状态", exact: true }),
     ]);
-    await continueToLines.click();
+    await pathDetail.getByRole("button", { name: "关闭", exact: true }).click();
+    await expect(pathDetail).not.toBeVisible();
+    await navigateAfterClose(page, width, "线路");
     await expect(page).toHaveURL(/#published-routes$/);
     await expect(pathDetail).not.toBeVisible();
     await expect(page.getByRole("heading", { name: "线路", exact: true })).toBeVisible();
     await page.locator(".page-heading").getByRole("button", { name: "配置公开线路", exact: true }).click();
-    const lineEditor = page.getByRole("dialog", { name: "配置公开线路", exact: true });
+    const lineEditor = page.getByRole("region", { name: "配置公开线路", exact: true });
     await lineEditor.getByLabel("线路名称", { exact: true }).fill(names.line);
     // The runtime accessibility snapshot names this button-backed combobox
     // exactly. Its wrapping label is not an exact getByLabel match.

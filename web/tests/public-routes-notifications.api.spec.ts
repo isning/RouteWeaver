@@ -25,17 +25,17 @@ test("real public route provisions a private principal but never claims an unreg
     hostId: host.id,
     name: "Managed public ingress",
     adapterId: "routeweaver/managed-xray",
-    version: "26.3.27-rw1",
+    version: "26.10.31-rw1",
   };
   const endpoint = {
     id: `e_${suffix}`,
     instanceId: instance.id,
     name: "Synthetic public entry",
+    authentication: "principals",
     connection: {
       protocol: "vless",
       host: "127.0.0.1",
       port: 12345,
-      uuid: "00000000-0000-4000-8000-000000000099",
     },
   };
   await create("hosts", host);
@@ -273,19 +273,18 @@ test("admin infrastructure summaries hide secrets and explicit edit reveal prese
   const core = {
     id: `secret_i_${suffix}`,
     hostId: host.id,
-    adapterId: "routeweaver/xray",
-    version: "26.3.27",
+    adapterId: "routeweaver/managed-xray",
+    version: "26.10.31-rw1",
   };
   const endpoint = {
     id: `secret_e_${suffix}`,
     instanceId: core.id,
     name: "Synthetic endpoint",
+    authentication: "principals",
     connection: {
       host: "127.0.0.1",
       port: 1080,
       protocol: "socks",
-      username: "fixture",
-      password: secret,
     },
   };
   for (const [kind, data] of [
@@ -340,7 +339,7 @@ test("admin infrastructure summaries hide secrets and explicit edit reveal prese
     await revealedEndpointResponse.text(),
   ).toBeTruthy();
   const revealedEndpoint = await revealedEndpointResponse.json();
-  expect(revealedEndpoint.connection.password).toBe(secret);
+  expect(revealedEndpoint.connection.password).toBeUndefined();
   const revealedResponse = await request.get(
     `/api/server-deployments/${deployment.id}/reveal`,
   );
@@ -381,5 +380,7 @@ test("admin infrastructure summaries hide secrets and explicit edit reveal prese
   expect(roundtrip.name).toBe("Renamed private draft");
   expect(roundtrip.revisionToken).not.toBe(revisionToken);
   expect(roundtrip.ir.programs[0].tls.privateKeyPem).toBe(secret);
-  expect(roundtrip.ir.programs[0].listener.connection.password).toBe(secret);
+  expect(
+    roundtrip.ir.programs[0].listener.connection.password,
+  ).toBeUndefined();
 });

@@ -106,7 +106,7 @@ function SourceTask({ deploymentId, listenerId, principal, onClose, onBeforeMana
         <p>{source.error.message}</p>
         <ActionButton variant="outline" onClick={() => void source.refetch()}>重新核对</ActionButton>
       </Notice>}
-      {blocked && <Notice tone="warning" title="请先完成当前路径操作">当前入口来源仍保留，请稍后重试。</Notice>}
+      {blocked && <Notice tone="warning" title="请先完成当前路径操作">原有入口来源选择已保留，请等待当前保存操作结束后再试。</Notice>}
     </div>
   </TaskSheet>;
 }

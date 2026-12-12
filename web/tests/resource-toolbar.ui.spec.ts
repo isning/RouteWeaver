@@ -1,8 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { touchTargetMinimum } from "./target-size";
 // Read-only application fixtures measure plain-list and filtered task toolbars.
 // They establish responsive layout and keyboard behavior, not backend behavior.
 const fixtures: Record<string, unknown> = {
+  "/branding": { name: "RouteWeaver", timezone: "UTC+8", registration: "invite" },
   "/auth/me": {
     user: { id: "toolbar-review", name: "布局审查", role: "admin" },
     csrfToken: "local-read-only-fixture",
@@ -38,7 +40,7 @@ async function setup(page: Page, inventory: "empty" | "route" | "fleet" = "empty
   const origin = new URL(baseURL).origin;
   const instance = {
     id: "toolbar-core", hostId: "toolbar-host", name: "远程协作核心",
-    adapterId: "routeweaver/xray", version: "26.3.27",
+    adapterId: "routeweaver/managed-xray", version: "26.10.31-rw1",
   };
   const pageFixtures: Record<string, unknown> = {
     ...fixtures,
@@ -113,7 +115,7 @@ for (const width of [390, 900, 1280]) {
         body: await page.screenshot(), contentType: "image/png",
       });
       for (const box of [searchBox, groupBox, tagBox]) {
-        expect(box.height).toBeGreaterThanOrEqual(44);
+        expect(box.height).toBeGreaterThanOrEqual(touchTargetMinimum(page));
         expect(box.x).toBeGreaterThanOrEqual(toolbarBox.x - 1);
         expect(box.x + box.width).toBeLessThanOrEqual(toolbarBox.x + toolbarBox.width + 1);
       }
@@ -159,7 +161,7 @@ for (const width of [320, 390, 900, 1440]) {
       await expect(search).toBeVisible();
       const bounds = (await toolbar.boundingBox())!;
       const searchBox = (await toolbar.locator('[data-slot="input-group"]').boundingBox())!;
-      expect(searchBox.height).toBeGreaterThanOrEqual(44);
+      expect(searchBox.height).toBeGreaterThanOrEqual(touchTargetMinimum(page));
       expect(searchBox.x).toBeGreaterThanOrEqual(bounds.x - 1);
       expect(searchBox.x + searchBox.width).toBeLessThanOrEqual(bounds.x + bounds.width + 1);
       if (width >= 640) {
@@ -196,8 +198,8 @@ for (const width of [320, 390, 900, 1440]) {
       const clear = toolbar.getByRole("button", { name: "清除搜索输入", exact: true });
       await expect(clear).toBeFocused();
       const clearBox = (await clear.boundingBox())!;
-      expect(clearBox.width).toBeGreaterThanOrEqual(44);
-      expect(clearBox.height).toBeGreaterThanOrEqual(44);
+      expect(clearBox.width).toBeGreaterThanOrEqual(touchTargetMinimum(page));
+      expect(clearBox.height).toBeGreaterThanOrEqual(touchTargetMinimum(page));
       await clear.press("Enter");
       await expect(search).toHaveValue("");
       await expect(search).toBeFocused();
@@ -231,7 +233,7 @@ test("an empty route inventory keeps one create action without a search", async 
 });
 
 for (const width of [390, 768, 1440]) {
-  test(`template quick filters keep their count nearby without a reserved empty track at ${width}px`, async ({ page }, info) => {
+  test(`template quick filters fit beside search without reserving space for a count at ${width}px`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 900 });
     await page.emulateMedia({ reducedMotion: "reduce" });
     const unexpected = await setup(page);
@@ -241,36 +243,31 @@ for (const width of [390, 768, 1440]) {
     const filters = toolbar.getByRole("group", { name: "模板类型", exact: true });
     const all = filters.getByRole("button", { name: "全部", exact: true });
     const last = filters.getByRole("button", { name: "客户端配置模板", exact: true });
-    const count = toolbar.getByText("共 1 个模板", { exact: true });
+    const table = page.getByRole("tabpanel", { name: "模板库" }).getByRole("table");
     await expect(search).toBeVisible();
-    await expect(count).toBeVisible();
+    await expect(table).toHaveAccessibleDescription("共 1 个模板");
+    await expect(toolbar.getByText("共 1 个模板", { exact: true })).toHaveCount(0);
     await toolbar.scrollIntoViewIfNeeded();
     const bounds = (await toolbar.boundingBox())!;
     const field = (await toolbar.locator('[data-slot="input-group"]').boundingBox())!;
     const group = (await filters.boundingBox())!;
     const lastBox = (await last.boundingBox())!;
-    const total = (await count.boundingBox())!;
     await info.attach(`template-toolbar-${width}`, { body: await page.screenshot(), contentType: "image/png" });
     await info.attach(`template-toolbar-${width}-geometry`, {
-      body: JSON.stringify({ bounds, field, group, lastBox, total }), contentType: "application/json",
+      body: JSON.stringify({ bounds, field, group, lastBox }), contentType: "application/json",
     });
-    for (const box of [field, group, total]) {
+    for (const box of [field, group, lastBox]) {
       expect(box.x).toBeGreaterThanOrEqual(bounds.x - 1);
       expect(box.x + box.width).toBeLessThanOrEqual(bounds.x + bounds.width + 1);
     }
     for (const button of await filters.getByRole("button").all()) {
-      expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(touchTargetMinimum(page));
     }
     if (width === 1440) {
       expect(Math.abs(field.y - group.y)).toBeLessThanOrEqual(2);
-      expect(Math.abs(total.y + total.height / 2 - group.y - group.height / 2)).toBeLessThanOrEqual(2);
-      // Measure actual visible controls, not the wrapper whose empty basis caused this regression.
-      expect(total.x - (lastBox.x + lastBox.width)).toBeGreaterThanOrEqual(8);
-      expect(total.x - (lastBox.x + lastBox.width)).toBeLessThanOrEqual(24);
     } else if (width === 390) {
       expect(Math.abs(field.width - bounds.width)).toBeLessThanOrEqual(1);
       expect(group.y).toBeGreaterThanOrEqual(field.y + field.height);
-      expect(total.y).toBeGreaterThanOrEqual(group.y + group.height);
     }
     expect(await toolbar.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

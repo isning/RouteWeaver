@@ -26,6 +26,7 @@ async function fixture(page: Page, baseURL: string | undefined, scenario: Scenar
   const service = serviceFor(scenario.mode);
   const corrected = { ...service, cycle: { ...service.cycle, [scenario.field]: scenario.value } };
   const reads: Record<string, unknown> = {
+    "/api/branding": { name: "RouteWeaver", timezone: "UTC+8", registration: "invite" },
     "/api/auth/me": { user: { id: "synthetic-cycle-admin", name: "Synthetic admin", role: "admin" }, csrfToken: "synthetic-cycle-only" },
     "/api/state": { users: [], nodes: [], routes: [], revisions: [], capabilities: [] },
     "/api/services": [service], "/api/published-routes": [], "/api/rates": [],
@@ -40,7 +41,7 @@ async function fixture(page: Page, baseURL: string | undefined, scenario: Scenar
     const reject = (reason: string) => { ledger.rejected.push(reason); return route.abort("blockedbyclient"); };
     if (url.origin !== origin || url.username || url.password || url.hash) return reject("external or metadata-bearing request");
     if (!url.pathname.startsWith("/api/")) {
-      const staticPath = ["/", "/favicon.ico", "/@vite/client", "/@react-refresh"].includes(url.pathname) ||
+      const staticPath = ["/", "/favicon.ico", "/theme-init.js", "/icons/app-192.png", "/@vite/client", "/@react-refresh"].includes(url.pathname) ||
         /^\/(?:src|node_modules|assets)\/[^?#]+\.(?:[cm]?[jt]sx?|css|woff2?|ttf|svg)$/.test(url.pathname);
       const staticQuery = [...url.searchParams].every(([key, value]) =>
         (key === "v" && /^[a-zA-Z0-9_-]+$/.test(value)) ||
@@ -141,7 +142,7 @@ for (const width of [390, 1440]) for (const scenario of scenarios) {
   test(`service cycle ${scenario.mode} exact draft at ${width}px`, async ({ page, baseURL }, info) => {
     await page.setViewportSize({ width, height: width === 390 ? 560 : 900 });
     const service = serviceFor(scenario.mode), ledger = await fixture(page, baseURL, scenario), failures: unknown[] = [];
-    const editor = page.getByRole("dialog", { name: `编辑 ${service.name}`, exact: true });
+    const editor = page.getByRole("region", { name: `编辑 ${service.name}`, exact: true });
     const input = editor.getByRole("spinbutton", { name: scenario.label, exact: true });
     const mode = editor.getByRole("combobox", { name: "默认重置规则", exact: true });
     const preview = editor.getByRole("button", { name: "预览影响", exact: true });

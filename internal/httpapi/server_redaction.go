@@ -25,12 +25,32 @@ func serverSummary(value any) any {
 func omitServerSecrets(tree any) {
 	switch value := tree.(type) {
 	case map[string]any:
+		matchValue := false
+		if op, ok := value["op"].(string); ok {
+			switch op {
+			case "and", "or", "not", "domain", "domain-suffix", "domain-keyword", "domain-regex", "ip-cidr", "source-ip-cidr", "interface-address", "destination-port", "source-port", "ip-version", "network", "application-protocol", "geoip", "geosite", "resource":
+				matchValue = true
+			}
+		}
 		for key, child := range value {
 			normalized := strings.ToLower(strings.NewReplacer("_", "", "-", "").Replace(key))
 			switch normalized {
-			case "username", "password", "passwd", "uuid", "privatekey", "privatekeypem", "certificatepem", "shortid", "shortids", "headers":
+			case "token", "psk", "userkey", "username", "password", "passwd", "uuid", "privatekey", "secretkey", "secret", "cookie", "pin", "value", "clientkey", "clientkeypassword", "mcakey", "mcakeypassword", "presharedkey", "privatekeypem", "sshprivatekey", "sshprivatekeypassphrase", "privatekeypassphrase", "tlsechkeypem", "certificatepem", "shortid", "shortids", "statickey", "authkey", "authstr", "headerprotectionkey", "headers", "tcphttpresponseheaders", "tcphttprequestheadervalues", "tcphttpresponseheadervalues", "extraheaders", "naiveheaders", "apitoken", "origincakey", "accountkey", "mackey", "accesskeysecret", "securitytoken", "zonetoken":
+				if normalized == "value" && matchValue {
+					continue
+				}
 				delete(value, key)
+			case "nativeoverride":
+				if m, ok := child.(map[string]any); ok {
+					delete(m, "content")
+					m["redacted"] = true
+				}
 			default:
+				if normalized == "controlwrap" {
+					if wrap, ok := child.(map[string]any); ok {
+						delete(wrap, "key")
+					}
+				}
 				omitServerSecrets(child)
 			}
 		}

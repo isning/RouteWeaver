@@ -46,34 +46,39 @@ func TestPasswordTLSMihomoAndSingBoxRoundtrip(t *testing.T) {
 
 func TestHysteria2OptionsAcrossClientFormats(t *testing.T) {
 	for _, adapter := range []string{"mihomo", "sing-box"} {
-		t.Run(adapter, func(t *testing.T) {
-			p := clientProfile()
-			p.Endpoints = p.Endpoints[:1]
-			p.Groups = nil
-			p.Rules = nil
-			c := hysteria2Connection()
-			c.Hysteria2 = &domain.Hysteria2Options{Obfs: &domain.ObfuscationOptions{Type: "salamander", Password: "synthetic-obfs"}, UpMbps: 100, DownMbps: 200, ServerPorts: []string{"443", "10000:20000"}, HopIntervalSeconds: 30}
-			p.Endpoints[0].Connection = c
-			version := render.SingBoxVersion
-			if adapter == "mihomo" {
-				version = render.MihomoVersion
-			}
-			r, err := render.DefaultClients().Render(p, render.Target{AdapterID: adapter, Version: version}, render.NodesOnly)
-			if err != nil {
-				t.Fatal(err)
-			}
-			parsed, err := importer.Parse(importer.Request{SourceID: "s", OwnerID: "u", SnapshotID: "ss", Format: adapter, Data: []byte(r.Artifacts[0].Content)})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !reflect.DeepEqual(parsed.Snapshot.Endpoints[0].Connection, c) {
-				t.Fatal("HY2 options changed during roundtrip")
-			}
-			inspected, err := render.InspectNodesOnly(render.Target{AdapterID: adapter, Version: version}, render.NodesOnly, r.Artifacts, r.NameAllocations)
-			if err != nil || len(inspected) != 1 || !slices.Contains(inspected[0].ProtectedStrings(), "synthetic-obfs") {
-				t.Fatal("inspection failed to protect obfuscation password", err)
-			}
-		})
+		for _, obfs := range []domain.ObfuscationOptions{
+			{Type: "salamander", Password: "synthetic-obfs"},
+			{Type: "gecko", Password: "synthetic-obfs", MinPacketSize: 600, MaxPacketSize: 1100},
+		} {
+			t.Run(adapter+"/"+obfs.Type, func(t *testing.T) {
+				p := clientProfile()
+				p.Endpoints = p.Endpoints[:1]
+				p.Groups = nil
+				p.Rules = nil
+				c := hysteria2Connection()
+				c.Hysteria2 = &domain.Hysteria2Options{Obfs: &obfs, UpMbps: 100, DownMbps: 200, ServerPorts: []string{"443", "10000:20000"}, HopIntervalSeconds: 30}
+				p.Endpoints[0].Connection = c
+				version := render.SingBoxVersion
+				if adapter == "mihomo" {
+					version = render.MihomoVersion
+				}
+				r, err := render.DefaultClients().Render(p, render.Target{AdapterID: adapter, Version: version}, render.NodesOnly)
+				if err != nil {
+					t.Fatal(err)
+				}
+				parsed, err := importer.Parse(importer.Request{SourceID: "s", OwnerID: "u", SnapshotID: "ss", Format: adapter, Data: []byte(r.Artifacts[0].Content)})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !reflect.DeepEqual(parsed.Snapshot.Endpoints[0].Connection, c) {
+					t.Fatal("HY2 options changed during roundtrip")
+				}
+				inspected, err := render.InspectNodesOnly(render.Target{AdapterID: adapter, Version: version}, render.NodesOnly, r.Artifacts, r.NameAllocations)
+				if err != nil || len(inspected) != 1 || !slices.Contains(inspected[0].ProtectedStrings(), "synthetic-obfs") {
+					t.Fatal("inspection failed to protect obfuscation password", err)
+				}
+			})
+		}
 	}
 }
 

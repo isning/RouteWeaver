@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"reflect"
 	"routeweaver/internal/domain"
+	"slices"
 	"time"
 )
 
@@ -19,6 +20,20 @@ type appliedManifestObservation struct {
 		Known     bool `json:"known"`
 		Quiescent bool `json:"quiescent"`
 	} `json:"observed"`
+}
+
+func manifestCoversGrantRoute(manifest domain.PublishedManifest, routeID, grantDeploymentID string) bool {
+	if len(manifest.PathRevisions) > 0 {
+		return manifest.PathRevisions[routeID] != ""
+	}
+	return manifest.DeploymentID == grantDeploymentID
+}
+
+func manifestsMatchRouteRelease(a, b domain.PublishedManifest, routeID string) bool {
+	if len(a.PathRevisions) > 0 || len(b.PathRevisions) > 0 {
+		return a.PathRevisions[routeID] != "" && a.PathRevisions[routeID] == b.PathRevisions[routeID]
+	}
+	return a.DeploymentID == b.DeploymentID && a.Fingerprint == b.Fingerprint
 }
 
 func (s *Store) admissionManifestCurrent(tx *sql.Tx, binding EntryAdmissionBinding, grant admissionGrant, now time.Time) (bool, *time.Time, string, error) {
@@ -48,7 +63,7 @@ func (s *Store) admissionManifestCurrent(tx *sql.Tx, binding EntryAdmissionBindi
 		} else if e != nil {
 			return false, nil, "", e
 		}
-		if manifest.Identity != identity || manifest.Program.Instance.ID != identity.InstanceID || manifest.DeploymentID != grant.DeploymentID || !now.Before(manifest.PolicyExpiresAt) {
+		if manifest.Identity != identity || manifest.Program.Instance.ID != identity.InstanceID || !manifestCoversGrantRoute(manifest, grant.RouteID, grant.DeploymentID) || !now.Before(manifest.PolicyExpiresAt) {
 			continue
 		}
 		current, e := s.admissionScopeCurrent(tx, AdmissionScope{NodeID: identity.NodeID, InstanceID: identity.InstanceID, EnrollmentEpoch: identity.EnrollmentEpoch}, now)
@@ -67,22 +82,58 @@ func (s *Store) admissionManifestCurrent(tx *sql.Tx, binding EntryAdmissionBindi
 		if enrollment.ExpiresAt.Before(manifest.PolicyExpiresAt) {
 			manifest.PolicyExpiresAt = enrollment.ExpiresAt
 		}
-		manifests = append(manifests, manifest)
+		manifests = append(manifests, manifest.ListenerManifests()...)
 	}
 	for _, manifest := range manifests {
-		if manifest.Program.Instance.ID != binding.InstanceID || manifest.Program.Listener.ID != binding.EntryID {
-			continue
-		}
-		connection, route, e := domain.ResolvePublishedPrincipal(manifest, binding.SubjectID, binding.UserID, binding.RouteID, binding.CredentialVersion)
-		if e != nil || !reflect.DeepEqual(connection, grant.Connection) {
-			continue
+		var route domain.PublishedRoute
+		var until time.Time
+		if binding.TransitRelay {
+			if manifest.Program.Instance.ID != binding.InstanceID || manifest.Program.Listener.ID != binding.EntryID {
+				continue
+			}
+			hasTransit := false
+			for _, principal := range manifest.Program.Principals {
+				if principal.TransitRelay && principal.SubjectID == binding.SubjectID && principal.AccountID == binding.UserID &&
+					principal.RouteID == binding.RouteID && principal.CredentialVersion == binding.CredentialVersion {
+					hasTransit = true
+					break
+				}
+			}
+			if !hasTransit {
+				continue
+			}
+			foundEntry := false
+			for _, entryManifest := range manifests {
+				if !manifestsMatchRouteRelease(entryManifest, manifest, binding.RouteID) {
+					continue
+				}
+				connection, r, e := domain.ResolvePublishedPrincipal(entryManifest, binding.SubjectID, binding.UserID, binding.RouteID, binding.CredentialVersion)
+				if e == nil && reflect.DeepEqual(connection, grant.Connection) && len(r.EndpointIDs) > 1 && slices.Contains(r.EndpointIDs[1:], binding.EntryID) {
+					route = r
+					until = manifest.PolicyExpiresAt
+					foundEntry = true
+					break
+				}
+			}
+			if !foundEntry {
+				continue
+			}
+		} else {
+			if manifest.Program.Instance.ID != binding.InstanceID || manifest.Program.Listener.ID != binding.EntryID {
+				continue
+			}
+			connection, r, e := domain.ResolvePublishedPrincipal(manifest, binding.SubjectID, binding.UserID, binding.RouteID, binding.CredentialVersion)
+			if e != nil || !reflect.DeepEqual(connection, grant.Connection) {
+				continue
+			}
+			route = r
+			until = manifest.PolicyExpiresAt
 		}
 		covered := true
-		until := manifest.PolicyExpiresAt
 		for _, entry := range route.EndpointIDs {
 			found := false
 			for _, hop := range manifests {
-				if hop.Program.Listener.ID == entry && hop.DeploymentID == manifest.DeploymentID && hop.Fingerprint == manifest.Fingerprint {
+				if hop.Program.Listener.ID == entry && manifestsMatchRouteRelease(hop, manifest, route.ID) {
 					found = true
 					reason, providerUntil, err := s.providerAdmissionTx(tx, hop.Identity.NodeID, now)
 					if err != nil {

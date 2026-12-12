@@ -48,8 +48,8 @@ function mount(overrides: Record<string, unknown[]> = {}) {
         id: "core-1",
         hostId: "host-1",
         name: "Tokyo core",
-        adapterId: "routeweaver/xray",
-        version: "26.3.27",
+        adapterId: "routeweaver/managed-xray",
+        version: "26.10.31-rw1",
       },
     ],
     "/api/managed-endpoints": [
@@ -105,7 +105,7 @@ it.each([
     const contentElement =
       content === "Tokyo core"
         ? within(panel).getByRole("button", {
-            name: "Tokyo core 26.3.27",
+            name: "Tokyo core 26.10.31-rw1",
           })
         : content === "Tokyo entry"
           ? within(panel).getByRole("cell", { name: content })
@@ -114,7 +114,8 @@ it.each([
     expect(within(panel).queryByText(absent)).toBeNull();
     expect(screen.getAllByRole("tabpanel")).toHaveLength(1);
     await user.click(screen.getByRole("button", { name: action }));
-    expect(await screen.findByRole("dialog", { name: action })).toBeTruthy();
+    const role = action === "添加服务器" ? "dialog" : "region";
+    expect(await screen.findByRole(role, { name: action })).toBeTruthy();
   },
 );
 
@@ -132,7 +133,7 @@ it("keeps keyboard tab navigation connected to the active inventory panel", asyn
   expect(
     within(screen.getByRole("tabpanel", { name: /核心实例 1$/ })).getByRole(
       "button",
-      { name: "Tokyo core 26.3.27" },
+      { name: "Tokyo core 26.10.31-rw1" },
     ),
   ).toBeTruthy();
 });
@@ -143,15 +144,15 @@ it("opens a server through an explicit configuration action and shows only the n
   mount();
   const user = userEvent.setup();
   const enter = await screen.findByRole("button", { name: "进入服务器 Tokyo server" });
-  expect(screen.getByText("1 个已登记核心")).toBeTruthy();
+  expect(screen.getByText("1 个已添加核心")).toBeTruthy();
   expect(screen.getByText("1 个已保存监听")).toBeTruthy();
-  expect(screen.getByText("下一步：配置转发路径")).toBeTruthy();
+  expect(screen.getByText("下一步：创建线路")).toBeTruthy();
   await user.click(enter);
   expect(screen.queryByRole("list", { name: "服务器配置步骤" })).toBeNull();
   const tip = screen.getByRole("status", { name: "服务器配置提示" });
-  expect(within(tip).getByText("设置流量去向")).toBeTruthy();
-  expect(within(tip).getByText("监听入口已保存。创建转发路径后，检查并确认应用。")).toBeTruthy();
-  expect(within(tip).getByRole("link", { name: "创建转发路径" })).toBeTruthy();
+  expect(within(tip).getAllByText("创建线路").length).toBeGreaterThanOrEqual(1);
+  expect(within(tip).getByText("端点已保存。前往「线路」组合端点并确认应用。")).toBeTruthy();
+  expect(within(tip).getByRole("link", { name: "创建线路" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "管理监听入口" })).toBeNull();
   expect(screen.queryByRole("button", { name: "查看 Agent 接入" })).toBeNull();
   expect(screen.queryByRole("button", { name: "选择要配置的核心" })).toBeNull();
@@ -166,8 +167,8 @@ it("continues from the overview using the exact saved listener and server contex
   mount();
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "进入服务器 Tokyo server" }));
-  const path = screen.getByRole("link", { name: "创建转发路径" });
-  expect(path.getAttribute("href")).toBe("#routes?entryEndpoint=endpoint-1&returnHost=host-1&returnInstance=core-1");
+  const path = screen.getByRole("link", { name: "创建线路" });
+  expect(path.getAttribute("href")).toBe("#published-routes?entryEndpoint=endpoint-1");
   await user.click(screen.getByRole("button", { name: "管理核心" }));
   expect(screen.queryByRole("dialog")).toBeNull();
   const core = screen.getByRole("region", { name: "Tokyo server的Tokyo core" });
@@ -178,8 +179,8 @@ it("continues from the overview using the exact saved listener and server contex
 it("requires an explicit core choice instead of guessing among multiple cores", async () => {
   history.replaceState(null, "", "#servers");
   mount({ "/api/managed-endpoints": [], "/api/core-instances": [
-    { id: "core-1", hostId: "host-1", name: "Tokyo core", adapterId: "routeweaver/xray", version: "26.3.27" },
-    { id: "core-2", hostId: "host-1", name: "Second core", adapterId: "routeweaver/xray", version: "26.3.27" },
+    { id: "core-1", hostId: "host-1", name: "Tokyo core", adapterId: "routeweaver/managed-xray", version: "26.10.31-rw1" },
+    { id: "core-2", hostId: "host-1", name: "Second core", adapterId: "routeweaver/managed-xray", version: "26.10.31-rw1" },
   ] });
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "进入服务器 Tokyo server" }));
@@ -197,13 +198,13 @@ it("offers scoped listener creation only when the selected core has no listeners
   await user.click(await screen.findByRole("button", { name: "进入服务器 Tokyo server" }));
   expect(screen.queryByRole("button", { name: "管理监听入口" })).toBeNull();
   await user.click(screen.getByRole("button", { name: "设置监听入口" }));
-  const editor = await screen.findByRole("dialog", { name: "添加监听端点" });
+  const editor = await screen.findByRole("region", { name: "添加监听端点" });
   expect(within(editor).getByLabelText("所属服务器").textContent).toBe("Tokyo server");
   expect(within(editor).getByLabelText("所属核心").textContent).toBe("Tokyo core");
   await user.click(within(editor).getByRole("button", { name: "取消" }));
   const tip = screen.getByRole("status", { name: "服务器配置提示" });
   expect(within(tip).getByText("添加监听入口")).toBeTruthy();
-  expect(within(tip).getByText("核心已登记。选择客户端连接的协议与监听地址。")).toBeTruthy();
+  expect(within(tip).getByText("核心已添加。选择客户端连接的协议与监听地址。")).toBeTruthy();
   await waitFor(() => expect(document.activeElement).toBe(within(tip).getByRole("button", { name: "设置监听入口" })));
 });
 
@@ -212,8 +213,8 @@ it("clears a previously visited core when returning to the listener chooser", as
   history.replaceState(null, "", "#servers");
   mount({
     "/api/core-instances": [
-      { id: "core-1", hostId: "host-1", name: "Tokyo core", adapterId: "routeweaver/xray", version: "26.3.27" },
-      { id: "core-2", hostId: "host-1", name: "Second core", adapterId: "routeweaver/xray", version: "26.3.27" },
+      { id: "core-1", hostId: "host-1", name: "Tokyo core", adapterId: "routeweaver/managed-xray", version: "26.10.31-rw1" },
+      { id: "core-2", hostId: "host-1", name: "Second core", adapterId: "routeweaver/managed-xray", version: "26.10.31-rw1" },
     ],
     "/api/managed-endpoints": [
       { id: "endpoint-1", instanceId: "core-1", name: "Tokyo entry", connection: { protocol: "vless", host: "0.0.0.0", port: 443 } },
@@ -225,7 +226,7 @@ it("clears a previously visited core when returning to the listener chooser", as
   await user.click(screen.getAllByRole("button", { name: "管理核心" })[0]);
   expect(screen.getByRole("region", { name: "Tokyo server的Tokyo core" })).toBeTruthy();
   expect(location.hash).toContain("instance=core-1");
-  await user.click(screen.getByRole("tab", { name: "概览" }));
+  await user.click(screen.getByRole("button", { name: "返回 Tokyo server" }));
   await user.click(screen.getByRole("button", { name: "选择监听入口" }));
   expect(location.hash).toBe("#servers?host=host-1&section=cores");
   expect(screen.queryByRole("region", { name: "Tokyo server的Tokyo core" })).toBeNull();

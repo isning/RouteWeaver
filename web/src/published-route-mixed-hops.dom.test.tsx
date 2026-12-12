@@ -31,7 +31,7 @@ const mixed: PublishedRoute = {
   ],
   savedPath: { hops: [managed("entry", "Entry"), connector("relay", "entry"), managed("exit", "Exit"), connector("relay", "exit")] },
 };
-const instance = { id: "core", hostId: "host", name: "Core", adapterId: "routeweaver/managed-xray", version: "26.3.27-rw1" };
+const instance = { id: "core", hostId: "host", name: "Core", adapterId: "routeweaver/managed-xray", version: "26.10.31-rw1" };
 const endpoints = ["entry", "exit", "alternate"].map(id => ({
   id, name: id, instanceId: "core", authentication: "principals",
   connection: { protocol: "vless", host: "0.0.0.0", port: 443 },
@@ -142,7 +142,7 @@ it.each(["saved", "confirmed"] as const)("blocks destructive legacy edit and ret
   expect(rowEdit.getAttribute("aria-disabled")).toBe("true");
   expect(screen.getByText(/当前编辑与更换出口暂不支持完整混合路径/)).toBeTruthy();
   fireEvent.click(rowEdit);
-  expect(screen.queryByRole("dialog", { name: "编辑 Office line" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "编辑 Office line" })).toBeNull();
   await user.keyboard("{Escape}");
   const detail = await openDetail(user);
   const edit = detail.getByRole("button", { name: "编辑线路" });
@@ -151,7 +151,7 @@ it.each(["saved", "confirmed"] as const)("blocks destructive legacy edit and ret
   expect(retarget.hasAttribute("disabled")).toBe(true);
   fireEvent.click(edit);
   fireEvent.click(retarget);
-  expect(screen.queryByRole("dialog", { name: "编辑 Office line" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "编辑 Office line" })).toBeNull();
   expect(calls.every(call => call.method === "GET")).toBe(true);
 });
 
@@ -168,7 +168,7 @@ it.each([false, true])("keeps managed-only editing and retarget available (expli
   await user.click(exit.getByRole("button", { name: "关闭" }));
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "更换「Office line」的出口" })).toBeNull());
   await user.click(detail.getByRole("button", { name: "编辑线路" }));
-  const editor = within(await screen.findByRole("dialog", { name: "编辑 Office line" }));
+  const editor = within(await screen.findByRole("region", { name: "编辑 Office line" }));
   fireEvent.change(editor.getByRole("textbox", { name: "线路名称" }), { target: { value: "Renamed line" } });
   await user.click(editor.getByRole("button", { name: "检查公开线路" }));
   await user.click(await editor.findByRole("button", { name: "保存公开线路" }));
@@ -180,7 +180,7 @@ it.each(["list", "resolve"] as const)("preserves an already-open draft and stops
   const { user, client, calls } = setup(legacy);
   await user.click(await screen.findByRole("button", { name: /^更多操作 / }));
   await user.click(await screen.findByRole("menuitem", { name: "编辑" }));
-  const editor = within(await screen.findByRole("dialog", { name: "编辑 Office line" }));
+  const editor = within(await screen.findByRole("region", { name: "编辑 Office line" }));
   fireEvent.change(editor.getByRole("textbox", { name: "线路名称" }), { target: { value: "My unsaved name" } });
   await user.click(editor.getByRole("button", { name: "检查公开线路" }));
   await editor.findByRole("button", { name: "保存公开线路" });
@@ -209,7 +209,7 @@ it("recovers a mixed conflict using the latest complete topology and a fresh che
   });
   await user.click(await screen.findByRole("button", { name: /^更多操作 / }));
   await user.click(await screen.findByRole("menuitem", { name: "编辑" }));
-  const editor = within(await screen.findByRole("dialog", { name: "编辑 Office line" }));
+  const editor = within(await screen.findByRole("region", { name: "编辑 Office line" }));
   fireEvent.change(editor.getByRole("textbox", { name: "线路名称" }), { target: { value: "My unsaved name" } });
   await user.click(editor.getByRole("button", { name: "检查公开线路" }));
   await user.click(await editor.findByRole("button", { name: "保存公开线路" }));
@@ -233,7 +233,7 @@ it("edits mixed-route metadata without changing or dropping the exact saved topo
   const { user, calls } = setup(mixed);
   await user.click(await screen.findByRole("button", { name: /^更多操作 / }));
   await user.click(await screen.findByRole("menuitem", { name: "编辑" }));
-  const editor = within(await screen.findByRole("dialog", { name: "编辑 Office line" }));
+  const editor = within(await screen.findByRole("region", { name: "编辑 Office line" }));
   fireEvent.change(editor.getByRole("textbox", { name: "线路名称" }), { target: { value: "Renamed mixed" } });
   fireEvent.change(editor.getByRole("textbox", { name: "对外域名或 IP" }), { target: { value: "10.0.0.9" } });
   expect(editor.queryByRole("combobox", { name: "服务器转发路径" })).toBeNull();
@@ -257,14 +257,14 @@ it.each(["missing-revision", "missing-hops", "unknown-hop-field", "managed-proje
   await user.click(await screen.findByRole("button",{name:/^更多操作 /}));
   const edit=await screen.findByRole("menuitem",{name:"编辑"});
   expect(edit.getAttribute("aria-disabled")).toBe("true");fireEvent.click(edit);
-  expect(screen.queryByRole("dialog",{name:"编辑 Office line"})).toBeNull();
+  expect(screen.queryByRole("region",{name:"编辑 Office line"})).toBeNull();
   expect(calls.every(call=>call.method==="GET")).toBe(true);
 });
 it("allows metadata from mixed detail but keeps exit changes disabled", async()=>{
  const {user}=setup(mixed);const detail=await openDetail(user);
  expect(detail.getByRole("button",{name:"更换出口"}).hasAttribute("disabled")).toBe(true);
  await user.click(detail.getByRole("button",{name:"编辑线路"}));
- expect(await screen.findByRole("dialog",{name:"编辑 Office line"})).toBeTruthy();
+ expect(await screen.findByRole("region",{name:"编辑 Office line"})).toBeTruthy();
 });
 
 it("does not upgrade a mixed metadata session when conflict latest becomes managed-only",async()=>{
@@ -273,7 +273,7 @@ it("does not upgrade a mixed metadata session when conflict latest becomes manag
   if(call.path.endsWith("/resolve"))return json({...legacy,revisionToken:"revision-two"});
  });
  await user.click(await screen.findByRole("button",{name:/^更多操作 /}));await user.click(await screen.findByRole("menuitem",{name:"编辑"}));
- const editor=within(await screen.findByRole("dialog",{name:"编辑 Office line"}));
+ const editor=within(await screen.findByRole("region",{name:"编辑 Office line"}));
  fireEvent.change(editor.getByRole("textbox",{name:"线路名称"}),{target:{value:"Keep my name"}});
  await user.click(editor.getByRole("button",{name:"检查公开线路"}));await user.click(await editor.findByRole("button",{name:"保存公开线路"}));
  await user.click(await editor.findByRole("button",{name:"读取最新版本并比较"}));

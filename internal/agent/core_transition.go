@@ -6,7 +6,7 @@ import (
 )
 
 func (r *Reconciler) validateTransitionLocked(d Desired) error {
-	if d.Action == "install" || d.Action == "stop" {
+	if d.Action == "stop" {
 		return nil
 	}
 	if previousPolicy := r.disk.LatestPolicy; previousPolicy != nil {
@@ -15,34 +15,17 @@ func (r *Reconciler) validateTransitionLocked(d Desired) error {
 			return errors.New("restoring access requires a newly issued current policy lease after the accepted denial")
 		}
 	}
-	previous := r.disk.LastValid
-	if previous == nil && r.disk.Payload != nil && r.disk.Payload.Action != "install" {
-		previous = r.disk.Payload
-	}
-	if previous == nil {
-		if d.Transition != nil {
-			return errors.New("core transition has no previously accepted runtime identity")
-		}
-		return nil
-	}
-	changed := previous.AdapterID != d.AdapterID || previous.CoreVersion != d.CoreVersion
-	if changed && d.Transition == nil {
-		return errors.New("adapter migration requires an explicit migration procedure")
-	}
-	if d.Transition != nil && d.Lease.IssuedAt.Before(r.disk.PolicyIssuedHighWater) {
-		return errors.New("core transition requires a fresh current policy lease, not historical permissions")
-	}
-	if d.Transition != nil && (!changed || d.Transition.From != previous.Identity()) {
-		return errors.New("core transition source is stale or differs from the previously active identity")
-	}
 	return nil
 }
 
 // The old adapter retains ownership checks; the new adapter never receives
 // permission to signal a process associated with another executable identity.
-func (r *Reconciler) stopTransitionSourceLocked(ctx context.Context, d Desired) error {
-	source := d.Transition.From
-	old, err := r.registry.Get(source.AdapterID, source.CoreVersion)
+func (r *Reconciler) stopTransitionSourceLocked(ctx context.Context) error {
+	if r.disk.LastValid == nil {
+		return ErrUnknownRuntime
+	}
+	source := r.disk.LastValid.Identity()
+	old, err := r.adapterForDesiredLocked(*r.disk.LastValid)
 	if err != nil {
 		return err
 	}
@@ -70,18 +53,14 @@ func (r *Reconciler) stopTransitionSourceLocked(ctx context.Context, d Desired) 
 // observeRuntimeLocked tries only the explicitly known target and previous
 // identity. It never weakens either adapter's executable/process ownership test.
 func (r *Reconciler) observeRuntimeLocked(ctx context.Context, d Desired) (Adapter, Observation, error) {
-	if (d.Action == "install" || d.Action == "stop") && r.disk.LastValid != nil {
+	if d.Action == "stop" && r.disk.LastValid != nil {
 		d = *r.disk.LastValid
 	}
-	target, err := r.registry.Get(d.AdapterID, d.CoreVersion)
+	target, err := r.adapterForDesiredLocked(d)
 	if err != nil {
-		// A download can fail before the target adapter is registered. The
-		// durable empty stage proves this candidate never reached activation;
-		// do not let its absence prevent restricting the actual old runtime.
-		// After staging, a missing target is uncertain and must stay unknown.
 		if r.disk.Stage == "" && r.disk.LastValid != nil {
 			previous := r.disk.LastValid
-			old, oldErr := r.registry.Get(previous.AdapterID, previous.CoreVersion)
+			old, oldErr := r.adapterForDesiredLocked(*previous)
 			if oldErr != nil {
 				return nil, Observation{}, oldErr
 			}
@@ -98,10 +77,10 @@ func (r *Reconciler) observeRuntimeLocked(ctx context.Context, d Desired) (Adapt
 		return target, observed, nil
 	}
 	previous := r.disk.LastValid
-	if previous == nil || previous.AdapterID == d.AdapterID && previous.CoreVersion == d.CoreVersion {
+	if previous == nil || (previous.AdapterID == d.AdapterID && previous.CoreVersion == d.CoreVersion) {
 		return target, observed, targetErr
 	}
-	old, err := r.registry.Get(previous.AdapterID, previous.CoreVersion)
+	old, err := r.adapterForDesiredLocked(*previous)
 	if err != nil {
 		return nil, Observation{}, err
 	}

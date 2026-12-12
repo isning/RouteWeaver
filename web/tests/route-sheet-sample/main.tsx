@@ -16,8 +16,8 @@ const inventory: Infrastructure = {
   instances: ids.map((id) => ({
     id: `${id}-core`,
     hostId: id,
-    adapterId: "routeweaver/xray",
-    version: "26.10.31",
+    adapterId: "routeweaver/managed-xray",
+    version: "26.10.31-rw1",
   })),
   endpoints: ids.map((id, i) => ({
     id,

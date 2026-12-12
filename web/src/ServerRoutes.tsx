@@ -32,7 +32,7 @@ import { ActionButton } from "@/ui-patterns/actions";
 import { ChoiceSelect, MultiChoice } from "@/ui-patterns/choice-select";
 import { useConfirm } from "@/ui-patterns/confirmations";
 import { Notice } from "@/ui-patterns/notice";
-import { TaskDialog, TaskSheet } from "@/ui-patterns/task-overlays";
+import { TaskDialog, TaskPage, TaskSheet } from "@/ui-patterns/task-overlays";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Background,
@@ -43,15 +43,18 @@ import {
   type Connection as FlowConnection,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
+import "./route-graph.css";
 import {
   Pencil as EditOutlined,
   Eye as EyeOutlined,
   MoreHorizontal,
   Plus as PlusOutlined,
+  Route,
   Save as SaveOutlined,
 } from "lucide-react";
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
-import { APIError, list, request, saveRecord } from "./api";
+import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
+import { WorkspaceHistoryContext } from "./SubscriptionContext";
+import { APIError, list, post, request, saveRecord } from "./api";
 import {
   CodePreview,
   EmptyState,
@@ -59,6 +62,7 @@ import {
   PageHeader,
   QueryState,
   Section,
+  StatusBadge,
 } from "./components";
 import { DataTable, TableRowActions } from "./DataTable";
 import { revealFocusedPolicyModalControl } from "./drawer-control-visibility";
@@ -70,11 +74,13 @@ import {
 } from "./fleet-model";
 import { InstanceObservation } from "./Infrastructure";
 import { coreName, loadInfrastructure } from "./infrastructure-data";
+import { coreWorkspaceHash } from "./server-workspace";
 import {
   canEditLegacyPath,
   compilePath,
   normalizeDeployment,
   pathRewriteUnavailable,
+  refreshDraftCoreSettings,
 } from "./infrastructure-model";
 import { ListenerRefreshReview } from "./ListenerRefreshReview";
 import { dateLabel, newID, redact } from "./model";
@@ -83,13 +89,17 @@ import { publicationRejectionMessage } from "./publication-request";
 import { routeGraphNodes, routeGraphNodeTypes, routeGraphOwner, type RouteGraphNode } from "./route-graph-nodes";
 import { ServerPathSummary, ServerPathWorkspace } from "./ServerPathWorkspace";
 import { ServerMixedPathWorkspace } from "./ServerMixedPathWorkspace";
-import { compileOrderedServerPath, orderedPathChangeReason, readOrderedServerPath, type OrderedServerHop } from "./server-path-model";
+import { DeploymentCopyDialog } from "./DeploymentCopyDialog";
+import { canCreatePublishedRouteFromDeployment, compileOrderedServerPath, orderedPathChangeReason, readOrderedServerPath, type OrderedServerHop } from "./server-path-model";
 import { ServerForwarding, matchLabel } from "./ServerForwarding";
 import { ServerPolicyEditor, canEditRuleList, canEditRuleCondition, ruleConditionError, programEditReason } from "./ServerPolicyEditor";
 import { TLSMaterial } from "./TLSMaterial";
 import type {
+  ClientNode,
+  EndpointFilter,
   Infrastructure,
   ManagedEndpoint,
+  Source,
   ServerDeployment,
   ServerProgram,
   ServerTLS,
@@ -98,15 +108,41 @@ import type {
 import { useDiscardConfirmation } from "./useDiscardConfirmation";
 import type { PublicationOwner } from "./usePublicationRequest";
 import { useWorkspaceViewEntry } from "./useWorkspaceViewEntry";
-// Use the saved program identity, not newer inventory metadata. Stock SOCKS
-// lacks Xray's default resolved-target guard and cannot expose allow exceptions.
+
+function matchesServerSourceFilter(endpoint: ClientNode, filter?: EndpointFilter): boolean {
+  if (!filter) return true;
+  if (filter.protocol && endpoint.connection.protocol !== filter.protocol) return false;
+  if (filter.region && endpoint.region !== filter.region) return false;
+  if (filter.namePattern) {
+    try {
+      if (!new RegExp(filter.namePattern).test(endpoint.name || "")) return false;
+    } catch {
+      return false;
+    }
+  }
+  const tags = filter.tags || [];
+  return tags.every((tag) => (endpoint.tags || []).includes(tag));
+}
+
+// Use the saved program identity, not newer inventory metadata.
 const supportsDestinationExceptions = (program: ServerProgram) =>
   program.instance.adapterId === "routeweaver/managed-xray" ||
-  (program.instance.adapterId === "routeweaver/xray" &&
-    program.instance.version === "26.10.31" &&
-    ["vless", "vmess", "trojan", "shadowsocks"].includes(
-      program.listener.connection.protocol,
-    ));
+  program.instance.adapterId === "routeweaver/managed-sing-box";
+const supportsXrayFreedomOptions = (program: ServerProgram) =>
+  program.instance.adapterId === "routeweaver/managed-xray" &&
+  program.instance.version === "26.10.31-rw1";
+const supportsAdvancedDirectOptions = (program: ServerProgram) =>
+  supportsXrayFreedomOptions(program);
+
+function importedConnectorID(ownerID: string, sourceID: string, snapshotID: string, balancerID: string, endpointID: string) {
+  const input = new TextEncoder().encode(`${ownerID}\u0000${sourceID}\u0000${snapshotID}\u0000${balancerID}\u0000${endpointID}`);
+  let hash = 0xcbf29ce484222325n;
+  for (const byte of input) {
+    hash ^= BigInt(byte);
+    hash = BigInt.asUintN(64, hash * 0x100000001b3n);
+  }
+  return `src-${hash.toString(16).padStart(16, "0")}`;
+}
 
 const newDeployment = (): ServerDeployment => {
   const id = newID("deployment");
@@ -142,10 +178,17 @@ export function ServerRoutesPage({
     queryKey: ["infrastructure"],
     queryFn: loadInfrastructure,
   });
+  const workspace = useContext(WorkspaceHistoryContext);
+  const openPublishedRouteCreator = (deploymentId: string) => {
+    const destination = `#published-routes?createDeployment=${encodeURIComponent(deploymentId)}`;
+    if (workspace?.current) workspace.current.navigate(destination);
+    else location.hash = destination;
+  };
   const inventoryClient = useQueryClient();
   const [editing, setEditing] = useState<ServerDeployment | null>(null);
   const [selected, setSelected] = useState<ServerDeployment | null>(null);
   const [newRecord, setNewRecord] = useState(false);
+  const [copyTarget, setCopyTarget] = useState<ServerDeployment | null>(null);
   const [search, setSearch] = useState("");
   const searchInput = useRef<HTMLInputElement>(null);
   const [draftFilter, setDraftFilter] = useState("all");
@@ -207,6 +250,23 @@ export function ServerRoutesPage({
       if (sequence === editSequence.current) setEditError(error as Error);
     }
   };
+  const confirmCopy = useConfirm();
+  const copyDraft = (source: ServerDeployment) => {
+    const id = newID("deployment");
+    let copied: ServerDeployment | undefined;
+    confirmCopy({
+      title: `复制「${source.name}」？`,
+      description: "副本沿用原配置中的核心和监听。应用副本会更新这些核心上的配置",
+      confirmLabel: "复制为草稿",
+      onConfirm: async () => {
+        copied = await post<ServerDeployment>(`/server-deployments/${encodeURIComponent(source.id)}/copy`, {
+          id, revisionToken: source.revisionToken,
+        });
+        void inventoryClient.invalidateQueries({ queryKey: ["infrastructure"] });
+      },
+      onClosed: () => { if (copied) void edit(copied); },
+    });
+  };
   const [requestedDeployment, setRequestedDeployment] = useState(() =>
     new URLSearchParams(location.hash.split("?")[1] || "").get("deployment"),
   );
@@ -227,6 +287,9 @@ export function ServerRoutesPage({
           "deployment",
         ),
       );
+
+
+
     };
     window.addEventListener("hashchange", changed);
     return () => window.removeEventListener("hashchange", changed);
@@ -363,8 +426,10 @@ export function ServerRoutesPage({
       if (value) setSelected(value);
     });
   };
+  const pageEditorOpen = Boolean(inventory && editing);
   return (
     <>
+      <div hidden={pageEditorOpen} aria-hidden={pageEditorOpen || undefined} className="min-w-0 space-y-6">
       <PageHeader
         title="转发路径"
         action={
@@ -392,12 +457,12 @@ export function ServerRoutesPage({
         />
       )}
       {returnHref && (
-        <p>
-          <a href={returnHref}>返回原线路开通进度</a>
-          <span className="mt-1 block">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-lg border bg-muted/30 px-3.5 py-2.5 text-sm">
+          <a href={returnHref} className="font-medium text-primary underline-offset-4 hover:underline">返回原线路开通进度</a>
+          <span className="text-xs text-muted-foreground">
             当前处理转发路径，线路与所选用户会保留。
           </span>
-        </p>
+        </div>
       )}
       <QueryState
         loading={query.isPending}
@@ -434,6 +499,7 @@ export function ServerRoutesPage({
                 rows={visibleDeployments}
                 page={page} onPageChange={setPage}
                 count={{ total: inventory.deployments.length, unit: "条转发路径", filtered: !!searchTerm || draftFilter !== "all" }}
+                className="[&_td]:align-top"
                 empty={<EmptyState title="没有匹配的转发路径" action={
                   <ActionButton variant="outline" onClick={() => {
                     setSearch(""); setDraftFilter("all"); setPage(1); searchInput.current?.focus();
@@ -470,14 +536,15 @@ export function ServerRoutesPage({
                   },
                   {
                     title: "目标实例",
-                    render: (_, d) => `${d.ir.programs.length} 个`,
+                    render: (_, d) =>
+                      `${new Set(d.ir.programs.map((p) => p.instance.id)).size} 个`,
                   },
                   {
                     title: "配置草稿",
                     render: (_, d) => (
-                      <Badge variant="secondary">
+                      <StatusBadge tone={d.diagnostics?.length ? "warning" : "neutral"}>
                         {d.diagnostics?.length ? "需要调整" : "已保存"}
-                      </Badge>
+                      </StatusBadge>
                     ),
                   },
                   {
@@ -508,8 +575,26 @@ export function ServerRoutesPage({
                             </ActionButton>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end">
+                            <DropdownMenuItem disabled={!d.revisionToken || d.ir.programs.some(program => program.principals?.length)}
+                              onSelect={() => copyDraft(d)}>
+                              {d.ir.programs.some(program => program.principals?.length)
+                                ? "含用户凭据，仅可复制到新核心"
+                                : "复制为草稿"}
+                            </DropdownMenuItem>
+                            <DropdownMenuItem disabled={!d.revisionToken || !d.ir.programs.length || !inventory.hosts.length ||
+                              d.ir.programs.some(program => program.instance.id !== d.ir.programs[0].instance.id ||
+                                program.listener.authentication !== "principals")}
+                              onSelect={() => setCopyTarget(d)}>
+                              复制到新核心
+                            </DropdownMenuItem>
                             <DropdownMenuItem onSelect={() => plan(d.id)}>
                               批量操作
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              disabled={!canCreatePublishedRouteFromDeployment(d)}
+                              onSelect={() => openPublishedRouteCreator(d.id)}
+                            >
+                              配置公开线路
                             </DropdownMenuItem>
                           </DropdownMenuContent>
                         </DropdownMenu>
@@ -519,11 +604,38 @@ export function ServerRoutesPage({
                 ]}
               />
             ) : (
-              <EmptyState title="暂无服务器转发路径" />
+              <EmptyState
+                icon={<Route aria-hidden="true" />}
+                title="暂无服务器转发路径"
+                description={
+                  inventory && !inventory.endpoints.length
+                    ? "需先在「服务器」中配置至少一个监听端点，再创建转发路径。"
+                    : "定义流量从监听入口经直连或中转节点到达出口的服务端转发规则。"
+                }
+                points={[
+                  "保存操作仅更新配置草稿，核对差异后再下发至运行中的核心",
+                  "创建完成后，可在「线路」中将其发布为客户端可用的接入入口",
+                ]}
+                action={
+                  inventory && !inventory.endpoints.length ? (
+                    <ActionButton variant="outline" asChild>
+                      <a href="#servers">前往配置服务器</a>
+                    </ActionButton>
+                  ) : undefined
+                }
+              />
             )}
           </Section>
         )}
       </QueryState>
+      {inventory && copyTarget && <DeploymentCopyDialog source={copyTarget} hosts={inventory.hosts}
+        onClose={() => setCopyTarget(null)}
+        onCopied={draft => {
+          setCopyTarget(null);
+          void inventoryClient.invalidateQueries({ queryKey: ["infrastructure"] });
+          void edit(draft);
+        }} />}
+      </div>
       {inventory && editing && (
         <ServerRouteEditor
           initial={editing}
@@ -608,6 +720,7 @@ export function ServerRoutesPage({
     </>
   );
 }
+
 function programsIn(value: ServerDeployment): ServerProgram[] {
   return Array.isArray(value.ir.programs) ? value.ir.programs : [];
 }
@@ -634,6 +747,7 @@ export function ServerRouteEditor({
   const [draft, setDraft] = useState(initial);
   // Render empty/unsupported root lists without rewriting the saved intent.
   const programs = useMemo(() => Array.isArray(draft.ir.programs) ? draft.ir.programs : [], [draft.ir.programs]);
+  const coreSettingsUpdate = refreshDraftCoreSettings(draft, inventory);
   const [entryTask, setEntryTask] = useState<Pick<PolicyUserEntryTaskProps, "deploymentId" | "listenerId" | "principal">>();
   const entryReturnFocus = useRef<string | undefined>(undefined);
   const [mixedExpandedHops, setMixedExpandedHops] = useState(new Set<string>());
@@ -645,7 +759,7 @@ export function ServerRouteEditor({
     const focus = ruleReturnFocus.current;
     if (!focus) return;
     const row = Array.from(document.querySelectorAll<HTMLElement>("[data-rule-program]")).find((item) => item.dataset.ruleProgram === String(focus.programIndex) && item.dataset.ruleId === focus.ruleID);
-    const target = row?.querySelector<HTMLElement>("button, input") || Array.from(document.querySelectorAll<HTMLButtonElement>("[data-rule-add-program]")).find((item) => item.dataset.ruleAddProgram === String(focus.programIndex));
+    const target = row?.querySelector<HTMLElement>('[role="combobox"], input') || row?.querySelector<HTMLElement>("button") || Array.from(document.querySelectorAll<HTMLButtonElement>("[data-rule-add-program]")).find((item) => item.dataset.ruleAddProgram === String(focus.programIndex));
     if (target) { target.focus(); ruleReturnFocus.current = undefined; }
   }, [draft]);
   const connectorReturnFocus = useRef<{ programIndex: number; connectorId?: string } | undefined>(undefined);
@@ -673,7 +787,7 @@ export function ServerRouteEditor({
     materialGenerations.current[id] = (materialGenerations.current[id] || 0) + 1;
     markMaterialPending(id, false);
   };
-  const { confirm: confirmDiscard, confirming: discardConfirming } =
+  const { confirm: confirmDiscard, confirming: discardConfirming, close: closeDiscard } =
     useDiscardConfirmation(initial.id);
   const [discardClosing, setDiscardClosing] = useState(false);
   const [refreshingListener, setRefreshingListener] = useState(
@@ -718,6 +832,13 @@ export function ServerRouteEditor({
   const jsonDirty = jsonOpen && json !== jsonBaseline;
   const confirm = useConfirm();
   const client = useQueryClient();
+  const sourceOptions = useQuery({
+    queryKey: ["sources"],
+    queryFn: () => list<Source>("/me/sources"),
+    enabled: programs.some((program) => (program.balancers || []).length > 0),
+    refetchInterval: programs.some((program) => (program.balancers || []).some((group) => group.sources?.some((source) => source.followUpdates))) ? 60_000 : false,
+  });
+  const sourceSyncInFlight = useRef(new Set<string>());
   const path = useMemo(
     () => programs.map((p) => p.listener.id),
     [programs],
@@ -730,7 +851,11 @@ export function ServerRouteEditor({
     : selectionPending
       ? "先完成或取消当前端点选择，再切换编辑方式。"
       : undefined;
-  useUnsavedChanges(dirty || selectionPending || materialPending || jsonDirty);
+  useUnsavedChanges(
+    dirty || selectionPending || materialPending || jsonDirty,
+    undefined,
+    closeDiscard,
+  );
   const save = useMutation({
     mutationFn: (_complete: typeof onSaved) => {
       if (connectorEditing.current) throw new Error("请先采用或取消连接参数修改。");
@@ -875,6 +1000,183 @@ export function ServerRouteEditor({
       },
     });
   };
+  const updateXrayFreedom = (index: number, patch: NonNullable<ServerProgram["xrayFreedom"]>) => {
+    const current = programsIn(latestDraft.current)[index]?.xrayFreedom || {};
+    const next = { ...current, ...patch };
+    updateProgram(index, {
+      xrayFreedom: next.redirectHost || (next.redirectPort || 0) > 0 || (next.proxyProtocol || 0) > 0 || next.domainStrategy
+        ? next
+        : undefined,
+    });
+  };
+  const importAcceptedSource = async (programIndex: number, listenerID: string, balancerID: string, sourceID: string, filter?: EndpointFilter, automatic = false): Promise<void> => {
+    const program = programsIn(latestDraft.current)[programIndex];
+    const source = sourceOptions.data?.find((item) => item.id === sourceID);
+    const expectedSnapshot = source?.snapshot?.snapshotId;
+    const group = program?.balancers?.find((item) => item.id === balancerID);
+    if (!program || program.listener.id !== listenerID || !group || !source || !expectedSnapshot) return;
+    const sourceEndpoints = source.snapshot?.endpoints ?? [];
+    const importedSource = source.ownerId
+      ? group.sources?.find((item) => item.ownerId === source.ownerId && item.sourceId === sourceID)
+      : undefined;
+    const selectedFilter = filter ?? importedSource?.filter;
+    const selectedEndpoints = sourceEndpoints.filter((endpoint) => matchesServerSourceFilter(endpoint, selectedFilter));
+    const supportedEndpoints = selectedEndpoints.filter((endpoint) =>
+      !["shadowtls", "wireguard", "tailscale", "openvpn", "openconnect"].includes(endpoint.connection.protocol) &&
+      !endpoint.openVpn && !endpoint.openVpnDns,
+    );
+    const connectorCount = supportedEndpoints.length || (!selectedFilter ? source.nodeCount || 0 : 0);
+    const unsupportedProtocolLabels: Record<string, string> = {
+      shadowtls: "ShadowTLS",
+      wireguard: "WireGuard",
+      tailscale: "Tailscale",
+      openvpn: "OpenVPN",
+      openconnect: "OpenConnect",
+    };
+    const unsupportedCounts = new Map<string, number>();
+    for (const endpoint of selectedEndpoints) {
+      if (!["shadowtls", "wireguard", "tailscale", "openvpn", "openconnect"].includes(endpoint.connection.protocol) && !endpoint.openVpn && !endpoint.openVpnDns) continue;
+      const key = endpoint.openVpn || endpoint.openVpnDns ? "openvpn" : endpoint.connection.protocol;
+      unsupportedCounts.set(key, (unsupportedCounts.get(key) || 0) + 1);
+    }
+    const unsupportedSummary = [...unsupportedCounts].map(([protocol, count]) => `${unsupportedProtocolLabels[protocol] || protocol} ${count} 个`);
+    const updatingSnapshot = !!importedSource && importedSource.snapshotId !== expectedSnapshot;
+    const title = updatingSnapshot ? `将「${source.name}」更新到最新快照？` : `将「${source.name}」加入健康检查组？`;
+    const description = updatingSnapshot ? (
+      <div className="space-y-2">
+        <p>按当前筛选条件从已接收快照重算成员，并替换此组里该来源的节点：</p>
+        <ul className="list-disc space-y-1 pl-4">
+          <li>复制连接参数和凭据到服务器部署草稿；来源 URL 和订阅原文不会复制。</li>
+          <li>保存并发布草稿后才会生效。</li>
+          {unsupportedSummary.length > 0 && (
+            <li>{`以下节点不能加入健康检查组，会跳过：${unsupportedSummary.join("、")}。`}</li>
+          )}
+        </ul>
+      </div>
+    ) : (
+      <div className="space-y-2">
+        <p>{`按当前筛选条件从已接收快照导入 ${connectorCount} 个节点到服务器部署草稿：`}</p>
+        <ul className="list-disc space-y-1 pl-4">
+          <li>复制连接参数和凭据，服务器核心会自行探测这些节点；来源 URL 和订阅原文不会复制。</li>
+          <li>
+            {importedSource?.followUpdates
+              ? "已启用自动跟进：来源接受新快照后会按同一条件重算草稿；检查并发布后才会应用。"
+              : "之后来源更新不会自动同步，需再次导入。"}
+          </li>
+          {unsupportedSummary.length > 0 && (
+            <li>{`以下节点不能加入健康检查组，会跳过：${unsupportedSummary.join("、")}。`}</li>
+          )}
+        </ul>
+      </div>
+    );
+    const applySnapshot = async () => {
+        try {
+          const snapshot = await request<{
+            sourceId: string; snapshotId: string; ownerId: string;
+            endpoints: NonNullable<Source["snapshot"]>["endpoints"];
+          }>(`/me/sources/${encodeURIComponent(sourceID)}/snapshot/reveal`);
+          if (snapshot.sourceId !== sourceID || snapshot.snapshotId !== expectedSnapshot || !snapshot.ownerId || source.ownerId && snapshot.ownerId !== source.ownerId || !Array.isArray(snapshot.endpoints))
+            throw new Error("来源快照已变化或不完整，请重新选择来源后再导入。");
+          if (snapshot.endpoints.some((endpoint) => endpoint.ownerId && endpoint.ownerId !== snapshot.ownerId))
+            throw new Error("来源快照包含其他账号的节点，已停止导入。");
+          const activeFilter = filter ?? group.sources?.find((item) => item.sourceId === sourceID && item.ownerId === snapshot.ownerId)?.filter;
+          if (activeFilter?.namePattern) {
+            try { new RegExp(activeFilter.namePattern); }
+            catch { throw new Error("节点名称筛选不是有效的正则表达式。"); }
+          }
+          const selected = snapshot.endpoints.filter((endpoint) => matchesServerSourceFilter(endpoint, activeFilter));
+          const usable = selected.filter((endpoint) =>
+            !["shadowtls", "wireguard", "tailscale", "openvpn", "openconnect"].includes(endpoint.connection.protocol) &&
+            !endpoint.openVpn && !endpoint.openVpnDns,
+          );
+          if (usable.length === 0) throw new Error("当前筛选条件下没有可加入健康检查组的节点。");
+          const connectors = usable.map((endpoint) => ({
+            id: importedConnectorID(snapshot.ownerId, sourceID, snapshot.snapshotId, balancerID, endpoint.id),
+            name: redact(endpoint.name || endpoint.connection.host),
+            connection: endpoint.connection,
+          }));
+          if (new Set(connectors.map((item) => item.id)).size !== connectors.length)
+            throw new Error("来源节点标识冲突，未导入任何节点。");
+          const current = programsIn(latestDraft.current)[programIndex];
+          const currentGroup = current?.balancers?.find((item) => item.id === balancerID);
+          if (!current || current.listener.id !== listenerID || !currentGroup)
+            throw new Error("部署草稿已变化，请重新打开健康检查组后再导入。");
+          const oldSource = currentGroup.sources?.find((item) => item.sourceId === sourceID && item.ownerId === snapshot.ownerId);
+          if (automatic && (!oldSource?.followUpdates || oldSource.snapshotId === snapshot.snapshotId)) return;
+          const oldIDs = new Set(oldSource?.connectorIds || []);
+          const retainedIDs = currentGroup.connectorIds.filter((id) => !oldIDs.has(id));
+          const mergedIDs = [...new Set([...retainedIDs, ...connectors.map((item) => item.id)])];
+          if (mergedIDs.length < 2) throw new Error("健康检查组至少需要两个节点，请先添加另一个连接器。");
+          const referencedOutsideGroup = new Set<string>();
+          if (currentGroup.fallbackId) referencedOutsideGroup.add(currentGroup.fallbackId);
+          for (const balancer of current.balancers || []) {
+            if (balancer.id === balancerID) continue;
+            balancer.connectorIds.forEach((id) => referencedOutsideGroup.add(id));
+            if (balancer.fallbackId) referencedOutsideGroup.add(balancer.fallbackId);
+            balancer.sources?.forEach((source) => source.connectorIds.forEach((id) => referencedOutsideGroup.add(id)));
+          }
+          for (const action of [current.defaultAction, ...(current.rules || []).map((rule) => rule.action)])
+            if (action?.kind === "forward" && action.ref) referencedOutsideGroup.add(action.ref);
+          for (const principal of current.principals || [])
+            if (principal.action?.kind === "forward" && principal.action.ref)
+              referencedOutsideGroup.add(principal.action.ref);
+          for (const connector of current.connectors || [])
+            if (connector.via) referencedOutsideGroup.add(connector.via);
+          const removableIDs = new Set([...oldIDs].filter((id) => !referencedOutsideGroup.has(id)));
+          const nextConnectors = (current.connectors || []).filter((item) => !removableIDs.has(item.id));
+          const existingIDs = new Set(nextConnectors.map((item) => item.id));
+          if (connectors.some((item) => existingIDs.has(item.id))) throw new Error("导入节点标识与现有连接器冲突，请稍后重试。");
+          nextConnectors.push(...connectors);
+          const sources = (currentGroup.sources || []).filter((item) => item.sourceId !== sourceID || item.ownerId !== snapshot.ownerId);
+          const normalizedFilter = activeFilter && (activeFilter.protocol || activeFilter.region || activeFilter.namePattern || activeFilter.tags?.length) ? activeFilter : undefined;
+          sources.push({ ownerId: snapshot.ownerId, sourceId: sourceID, snapshotId: snapshot.snapshotId, connectorIds: connectors.map((item) => item.id), filter: normalizedFilter, followUpdates: oldSource?.followUpdates === true });
+          updateProgram(programIndex, {
+            connectors: nextConnectors,
+            balancers: current.balancers?.map((item) => item.id === balancerID
+              ? { ...item, connectorIds: mergedIDs, sources }
+              : item),
+          });
+          const skippedSummary = [...new Set(selected.filter((endpoint) => !usable.includes(endpoint)).map((endpoint) => {
+            const key = endpoint.openVpn || endpoint.openVpnDns ? "openvpn" : endpoint.connection.protocol;
+            return unsupportedProtocolLabels[key] || key;
+          }))].join("、");
+          setAnnouncement(`${automatic ? `已自动跟进「${source.name}」，同步` : `已从「${source.name}」导入`} ${connectors.length} 个节点到草稿${skippedSummary ? `；不支持的 ${skippedSummary} 节点已跳过` : ""}。尚未保存或发布。`);
+        } catch (error) {
+          setError(error as Error);
+        }
+    };
+    if (automatic) {
+      await applySnapshot();
+      return;
+    }
+    confirm({
+      title,
+      description,
+      confirmLabel: updatingSnapshot ? "更新节点" : "导入节点",
+      cancelLabel: "取消",
+      onConfirm: applySnapshot,
+    });
+    return;
+  };
+  useEffect(() => {
+    if (!sourceOptions.data || jsonOpen || entryTask || connectorEditing.current || save.isPending || pathLoading || selectionPending || materialPending) return;
+    for (const [programIndex, program] of programs.entries()) {
+      for (const group of program.balancers || []) {
+        for (const ref of group.sources || []) {
+          if (!ref.followUpdates || !ref.ownerId) continue;
+          const latestSource = sourceOptions.data.find((item) => item.id === ref.sourceId && item.ownerId === ref.ownerId);
+          if (!latestSource?.enabled) continue;
+          const latest = latestSource.snapshot?.snapshotId;
+          if (!latest || latest === ref.snapshotId) continue;
+          const key = `${program.listener.id}:${group.id}:${ref.ownerId}:${ref.sourceId}:${latest}`;
+          if (sourceSyncInFlight.current.has(key)) continue;
+          sourceSyncInFlight.current.add(key);
+          void importAcceptedSource(programIndex, program.listener.id, group.id, ref.sourceId, undefined, true)
+            .finally(() => sourceSyncInFlight.current.delete(key));
+        }
+      }
+    }
+  }, [sourceOptions.data, programs, jsonOpen, entryTask, save.isPending, pathLoading, selectionPending, materialPending]);
   const openConnectorConnection = (index: number, connectorId: string, focusLabel: string) => {
     if (connectorTask || connectorEditing.current || entryTask || save.isPending || pathLoading || selectionPending || materialPending || jsonDirty) return;
     const source = programsIn(latestDraft.current)[index];
@@ -898,6 +1200,7 @@ export function ServerRouteEditor({
           handshakeServer:
             existing?.handshakeServer ?? clientTLS?.serverName ?? "",
           handshakePort: existing?.handshakePort ?? 443,
+          maxTimeDifferenceMs: existing?.maxTimeDifferenceMs,
           shortIds: existing?.shortIds?.length
             ? existing.shortIds
             : [clientTLS?.reality?.shortId ?? ""],
@@ -996,7 +1299,7 @@ export function ServerRouteEditor({
   // already-open Sheet on the same commit lets the two modal scopes hide one
   // another. Keep this editor's draft and revision owner, but mount its Sheet
   // only after the user keeps or explicitly adopts the listener snapshot.
-  if (connectorTask) return <ServerConnectorConnectionDialog
+  const connectorDialog = connectorTask ? <ServerConnectorConnectionDialog
     key={`${initial.id}:${connectorTask.source.instance.id}:${connectorTask.source.listener.id}:${connectorTask.connectorId}`}
     program={connectorTask.provisional || programs[connectorTask.index]}
     schemaVersion={draft.ir.schemaVersion}
@@ -1013,12 +1316,28 @@ export function ServerRouteEditor({
         const result = addServerConnector(source, latestDraft.current.ir.schemaVersion, connector);
         if (!result.program) return false;
         updateProgram(connectorTask.index, { connectors: result.program.connectors });
-      } else updateProgram(connectorTask.index, { connectors: next.connectors });
+      } else {
+        const edited = next.connectors?.find(item => item.id === connectorTask.connectorId);
+        if (edited?.wireGuard) {
+          const current = latestDraft.current;
+          update({
+            ...current,
+            ir: {
+              ...current.ir,
+              topologyRevision: newID("topology"),
+              programs: programsIn(current).map(program => program.instance.id !== next.instance.id ? program : {
+                ...program,
+                connectors: program.connectors?.map(item => item.id === edited.id && item.wireGuard ? edited : item),
+              }),
+            },
+          });
+        } else updateProgram(connectorTask.index, { connectors: next.connectors });
+      }
       setAnnouncement("连接参数已采用到草稿，尚未保存。");
       return true;
     }}
-  />;
-  if (entryTask) return <PolicyUserEntryTask
+  /> : null;
+  const entryDialog = entryTask ? <PolicyUserEntryTask
     {...entryTask}
     onClose={() => setEntryTask(undefined)}
     onBeforeManage={() => {
@@ -1030,14 +1349,24 @@ export function ServerRouteEditor({
       void client.invalidateQueries({ queryKey: ["infrastructure"] });
       return true;
     }}
-  />;
+  /> : null;
   if (initialListenerReview && listenerReview) return listenerReview;
+  const nestedTaskOpen = !!(connectorTask || entryTask);
   return (
-    <TaskSheet
+    <>
+    <TaskPage
+      keepMounted={nestedTaskOpen}
+      bodySurface="plain"
       scrollMode="auto"
-      bodyProps={{ className: "space-y-6" }}
+      bodyProps={{ className: "space-y-5" }}
+      contentProps={{ inert: nestedTaskOpen || undefined }}
       title={isNew ? "新建转发路径" : `编辑 ${initial.name}`}
-      open={!discardClosing}
+      open={!discardClosing && !nestedTaskOpen}
+      initialFocus={() =>
+        entryReturnFocus.current
+          ? Array.from(document.querySelectorAll<HTMLButtonElement>("button[aria-label]")).find((button) => button.getAttribute("aria-label") === entryReturnFocus.current) ?? null
+          : null
+      }
       onOpenChange={(next) => {
         if (!next)
           (() => {
@@ -1086,6 +1415,14 @@ export function ServerRouteEditor({
     >
       <div inert={save.isPending} className="space-y-6">
         <ErrorNotice error={error} />
+        {coreSettingsUpdate !== draft && (
+          <Notice tone="info" title="核心运行设置已更新" action={
+            <ActionButton variant="outline" disabled={policyBusy.current} onClick={() => {
+              update({ ...coreSettingsUpdate, ir: { ...coreSettingsUpdate.ir, topologyRevision: newID("topology") } });
+              setAnnouncement("核心设置已更新到草稿");
+            }}>更新到草稿</ActionButton>
+          } />
+        )}
         {draft.ir.programs != null && !Array.isArray(draft.ir.programs) && <Notice tone="warning" title="监听列表格式需要修复">原配置已保留。请使用完整 JSON 将监听列表修复为数组，再使用路径表单。</Notice>}
         {sourceStale && <Notice tone="warning" title="用户入口可能已更新">
           <p>当前草稿仍保留，保存已暂停。请重新读取路径，核对最新入口后再继续修改。</p>
@@ -1133,18 +1470,20 @@ export function ServerRouteEditor({
             正在读取所选端点的完整连接设置…
           </p>
         )}
-        {returnServerHref && <ActionButton variant="link" asChild><a href={returnServerHref}>返回原服务器</a></ActionButton>}
-        <label className="standalone-label grid gap-2 text-sm font-medium">
-          转发路径名称
-          <Input
-            aria-label="转发路径名称"
-            value={draft.name}
-            onChange={(e) => rename(e.target.value)}
-            placeholder="例如：FRA → 英国"
-          />
-        </label>
-        <section aria-label={chainEditable ? "路径编排" : "监听与转发"} className="min-w-0 overflow-hidden rounded-xl border bg-muted/20">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b bg-background px-4 py-3">
+        <div className="space-y-3 rounded-lg border bg-card px-4 py-4 sm:px-5">
+          {returnServerHref && <ActionButton variant="link" className="h-auto px-0" asChild><a href={returnServerHref}>返回原服务器</a></ActionButton>}
+          <label className="standalone-label grid gap-2 text-sm font-medium md:grid-cols-[12rem_minmax(0,28rem)] md:items-center md:gap-6">
+            转发路径名称
+            <Input
+              aria-label="转发路径名称"
+              value={draft.name}
+              onChange={(e) => rename(e.target.value)}
+              placeholder="例如：FRA → 英国"
+            />
+          </label>
+        </div>
+        <section aria-label={chainEditable ? "路径编排" : "监听与转发"} className="min-w-0 overflow-hidden rounded-lg border bg-card">
+        {chainEditable && <div className="flex flex-wrap items-center justify-between gap-3 border-b bg-muted/20 px-5 py-3.5">
           <h2 className="text-sm font-semibold">
             {chainEditable ? "路径编排" : "监听与转发"}
           </h2>
@@ -1176,17 +1515,22 @@ export function ServerRouteEditor({
             {viewChangeReason && <p id={viewChangeNoteId} className="text-sm text-muted-foreground">{viewChangeReason}</p>}
           </Tabs>
         )}
-        </div>
-        <div className="min-w-0 p-3 sm:p-4">
+        </div>}
+        <div className={chainEditable ? "min-w-0 p-3 sm:p-4" : "min-w-0"}>
         <div className="sr-only" aria-live="polite">
           {announcement}
         </div>
-        {!legacyChainEditable && !orderedPath.editable && !policyExplainsRestriction && <p className="text-sm text-muted-foreground">{orderedPath.reason}</p>}
         {!chainEditable ? (
           <ServerPolicyEditor
+            note={!policyExplainsRestriction ? orderedPath.reason : undefined}
             programs={programs}
             schemaVersion={draft.ir.schemaVersion}
             inventory={inventory}
+            sourceOptions={sourceOptions.data || []}
+            sourceOptionsLoading={sourceOptions.isLoading}
+            sourceOptionsError={sourceOptions.error instanceof Error ? sourceOptions.error.message : undefined}
+            onRetrySourceOptions={() => void sourceOptions.refetch()}
+            onImportSource={importAcceptedSource}
             onDefaultActionChange={(index, defaultAction) => {
               updateProgram(index, { defaultAction });
               setAnnouncement("默认去向已更新到草稿，尚未保存。");
@@ -1221,6 +1565,12 @@ export function ServerRouteEditor({
               if (!program || program !== source || program.instance.id !== next.instance.id || program.listener.id !== next.listener.id) return;
               updateProgram(index, { connectors: next.connectors });
               setAnnouncement("连接器已更新到草稿，规则引用不变，尚未保存。");
+            }}
+            onBalancersChange={(index, balancers) => {
+              const program = programsIn(latestDraft.current)[index];
+              if (!program || program.instance.id !== programs[index]?.instance.id || program.listener.id !== programs[index]?.listener.id) return;
+              updateProgram(index, { balancers });
+              setAnnouncement("健康检查组已更新到草稿，尚未保存。");
             }}
             onOpenUserEntry={(index, principalIndex, focusLabel) => {
               if (entryTask || save.isPending || selectionPending || materialPending || jsonDirty) return;
@@ -1272,15 +1622,22 @@ export function ServerRouteEditor({
               setAnnouncement("规则顺序已更新到草稿，先命中的规则决定去向，尚未保存。");
             }}
             onOpenConnectorConnection={openConnectorConnection}
-            onAddConnector={(index, focusLabel) => {
+            onAddConnector={(index, focusLabel, kind) => {
               if (connectorEditing.current || entryTask || save.isPending || selectionPending || materialPending || jsonDirty) return;
               const source = programsIn(latestDraft.current)[index];
               if (!source || source !== programs[index] || connectorAddReason(source, latestDraft.current.ir.schemaVersion)) return;
-              const ids = new Set((source.connectors || []).map((connector) => connector.id));
+              const ids = new Set(programsIn(latestDraft.current).filter((item) => item.instance.id === source.instance.id).flatMap((item) => (item.connectors || []).map((connector) => connector.id)));
               let serial = 1;
               while (ids.has(`connector-${serial}`)) serial++;
               const connectorId = `connector-${serial}`;
-              const provisional: ServerProgram = { ...source, connectors: [...(source.connectors || []), { id: connectorId, connection: { protocol: "socks", host: "", port: 1080 } }] };
+              const provisional: ServerProgram = { ...source, connectors: [...(source.connectors || []), {
+                id: connectorId,
+                connection: { protocol: kind === "wireguard" ? "" : kind === "openvpn" ? "openvpn" : kind === "openconnect" ? "openconnect" : kind === "tailscale" ? "tailscale" : "socks", host: "", port: kind === "wireguard" || kind === "tailscale" ? 0 : kind === "openvpn" ? 1194 : kind === "openconnect" ? 443 : 1080 },
+                wireGuard: kind === "wireguard" ? { privateKey: "", addresses: [], peers: [] } : undefined,
+                openVpn: kind === "openvpn" ? { mode: "tls", network: "udp", topology: "subnet", tls: {} } : undefined,
+                openConnect: kind === "openconnect" ? { server: "", flavor: "anyconnect" } : undefined,
+                tailscale: kind === "tailscale" ? {} : undefined,
+              }] };
               connectorEditing.current = true;
               entryReturnFocus.current = focusLabel;
               setConnectorTask({ index, source, connectorId, provisional });
@@ -1310,7 +1667,7 @@ export function ServerRouteEditor({
         ) : view === "graph" && legacyChainEditable ? (
           <>
             <ServerPathSummary programs={programs} />
-            <div className="graph-canvas h-[480px] min-h-80 overflow-hidden rounded-lg border bg-muted/20">
+            <div className="graph-canvas h-[clamp(18rem,42svh,26rem)] min-h-72 overflow-hidden rounded-lg border bg-muted/20">
               <ReactFlow
                 nodes={graphNodes}
                 edges={graphEdges}
@@ -1318,6 +1675,7 @@ export function ServerRouteEditor({
                 nodeTypes={routeGraphNodeTypes}
                 onNodesChange={onGraphNodesChange}
                 fitView
+                fitViewOptions={{ padding: 0.2, maxZoom: 1 }}
                 deleteKeyCode={null}
                 minZoom={0.25}
                 maxZoom={1.7}
@@ -1358,6 +1716,9 @@ export function ServerRouteEditor({
         )}
         </div>
         </section>
+        <div className="rounded-lg border bg-card">
+        <h2 className="border-b px-5 py-4 text-base font-semibold tracking-tight">高级设置</h2>
+        <div className="px-5">
         <Accordion type="multiple" defaultValue={initialSection ? [initialSection] : []} className="w-full">
           {chainEditable && programs.length > 0 && (
             <AccordionItem value="listener-details">
@@ -1383,14 +1744,16 @@ export function ServerRouteEditor({
                     p.listener.connection.tls?.enabled && (
                       <div
                         key={p.listener.id}
-                        className="settings-section space-y-5 rounded-xl border bg-card p-5"
+                        className="settings-section space-y-4 border-t pt-4 first:border-t-0 first:pt-0"
                       >
                         <h3 className="text-sm font-semibold">
                           {p.listener.name}
                         </h3>
                         {!p.listener.connection.tls?.reality && (
                           <>
-                            {p.listener.certificateId ? (
+                            {(p.listener.tlsCertificateProvider || p.listener.tlsCertificateProviderConfig) ? (
+                              <p className="text-sm text-muted-foreground">使用监听端点配置的动态证书提供方</p>
+                            ) : p.listener.certificateId ? (
                               <p className="text-sm text-muted-foreground">使用监听端点选定的平台证书</p>
                             ) : (
                               <TLSMaterial
@@ -1420,13 +1783,32 @@ export function ServerRouteEditor({
                         )}
                         {p.listener.connection.tls?.reality && !p.listener.realityServer && (
                           <div className="space-y-4">
-                            <div className="grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_7rem_minmax(0,1fr)]">
+                            <div className="grid items-end gap-3 sm:grid-cols-2">
                               <label className="grid gap-2 text-sm">
                                 握手目标
                                 <Input
                                   value={p.tls?.reality?.handshakeServer ?? ""}
                                   placeholder={p.listener.connection.tls.serverName || "example.com"}
                                   onChange={(e) => updateReality(index, { handshakeServer: e.target.value })}
+                                />
+                              </label>
+                              <label className="grid gap-2 text-sm">
+                                快捷示例
+                                <ChoiceSelect
+                                  aria-label="选择 REALITY 握手目标示例"
+                                  placeholder="选用网站示例"
+                                  options={realityTargetHosts.map((host) => ({ value: host, label: `${host}:443` }))}
+                                  onValueChange={(host) => {
+                                    if (!host) return;
+                                    const existing = p.tls?.reality;
+                                    updateReality(index, {
+                                      handshakeServer: host,
+                                      handshakePort: 443,
+                                      serverNames: existing?.handshakeServer === host && existing.serverNames.length
+                                        ? existing.serverNames
+                                        : [host],
+                                    });
+                                  }}
                                 />
                               </label>
                               <label className="grid gap-2 text-sm">
@@ -1439,15 +1821,17 @@ export function ServerRouteEditor({
                                   onChange={(e) => updateReality(index, { handshakePort: Number(e.target.value) })}
                                 />
                               </label>
-                              <ChoiceSelect
-                                aria-label="选择 REALITY 握手目标示例"
-                                placeholder="选用网站示例"
-                                options={realityTargetHosts.map((host) => ({ value: host, label: `${host}:443` }))}
-                                onValueChange={(host) => {
-                                  if (!host) return;
-                                  updateReality(index, { handshakeServer: host, handshakePort: 443, serverNames: [host] });
-                                }}
-                              />
+                              <label className="grid gap-2 text-sm">
+                                允许的最大时差（毫秒）
+                                <Input
+                                  type="number"
+                                  min={0}
+                                  max={9223372036854}
+                                  placeholder="留空表示不检查"
+                                  value={p.tls?.reality?.maxTimeDifferenceMs ?? ""}
+                                  onChange={(e) => updateReality(index, { maxTimeDifferenceMs: Number(e.target.value) || undefined })}
+                                />
+                              </label>
                             </div>
                             <div className="grid items-start gap-4 sm:grid-cols-2">
                               <div className="space-y-2 text-sm">
@@ -1483,8 +1867,7 @@ export function ServerRouteEditor({
             },
             {
               key: "destinations",
-              label:
-                "\u9AD8\u7EA7\uFF1A\u5185\u90E8\u76EE\u6807\u8BBF\u95EE\u4F8B\u5916",
+              label: "目标访问与直接出站",
               children: (
                 <>
                   {programs.some(supportsDestinationExceptions) && (
@@ -1492,40 +1875,86 @@ export function ServerRouteEditor({
                       仅为确实需要提供的内部服务添加明确网段；留空保留默认限制。修改后需重新应用。
                     </p>
                   )}
-                  {programs.some(supportsDestinationExceptions) ? (
+                  {programs.some((p) => supportsDestinationExceptions(p) || supportsAdvancedDirectOptions(p)) ? (
                     programs.map(
                       (p, index) =>
-                        supportsDestinationExceptions(p) && (
-                          <label
-                            key={p.listener.id}
-                            className="standalone-label grid gap-2 text-sm font-medium"
-                          >
-                            {p.listener.name}允许访问的内部网段
-                            <span className="text-muted-foreground text-xs font-normal">
-                              {p.instance.adapterId === "routeweaver/xray"
-                                ? "用于 Xray 直接出站的目标；中转连接保留原设置。"
-                                : "用于受管入口的用户目标；中转连接保留原设置。"}
-                            </span>
-                            <MultiChoice
-                              aria-label={`${p.listener.name}允许访问的内部网段`}
-                              options={[]}
-                              value={p.destinationPolicy?.allowCidrs || []}
-                              placeholder="例如 10.20.0.0/16，默认不允许"
-                              onValueChange={(allowCidrs) =>
-                                updateProgram(index, {
-                                  destinationPolicy: allowCidrs.length
-                                    ? { allowCidrs }
-                                    : undefined,
-                                })
-                              }
-                              creatable
-                            />
-                          </label>
+                        (supportsDestinationExceptions(p) || supportsAdvancedDirectOptions(p)) && (
+                          <div key={p.listener.id} className="space-y-4 rounded-lg border p-4">
+                            {supportsDestinationExceptions(p) && <label className="standalone-label grid gap-2 text-sm font-medium">
+                              {p.listener.name}允许访问的内部网段
+                              <span className="text-muted-foreground text-xs font-normal">
+                                {p.instance.adapterId === "routeweaver/managed-xray"
+                                  ? "用于 Xray 直接出站的目标；中转连接保留原设置。"
+                                  : "用于受管入口的用户目标；中转连接保留原设置。"}
+                              </span>
+                              <MultiChoice
+                                aria-label={`${p.listener.name}允许访问的内部网段`}
+                                options={[]}
+                                value={p.destinationPolicy?.allowCidrs || []}
+                                placeholder="例如 10.20.0.0/16，默认不允许"
+                                onValueChange={(allowCidrs) =>
+                                  updateProgram(index, {
+                                    destinationPolicy: allowCidrs.length
+                                      ? { allowCidrs }
+                                      : undefined,
+                                  })
+                                }
+                                creatable
+                              />
+                            </label>}
+                            {supportsXrayFreedomOptions(p) && (
+                              <div className="space-y-3 border-t pt-3">
+                                <div>
+                                  <h3 className="text-sm font-medium">Xray 直接出站</h3>
+                                  <p className="text-xs text-muted-foreground">仅影响该监听走「直接」的流量；通过连接器转发的流量不变。</p>
+                                </div>
+                                <div className="grid gap-3 sm:grid-cols-2">
+                                  <label className="grid gap-2 text-sm font-medium">
+                                    改写目标地址
+                                    <Input aria-label={`${p.listener.name}直接出站改写目标地址`} value={p.xrayFreedom?.redirectHost || ""} placeholder="留空保留原地址" onChange={event => updateXrayFreedom(index, { redirectHost: event.target.value })} />
+                                  </label>
+                                  <label className="grid gap-2 text-sm font-medium">
+                                    改写目标端口
+                                    <Input aria-label={`${p.listener.name}直接出站改写目标端口`} type="number" min={0} max={65535} value={p.xrayFreedom?.redirectPort || ""} placeholder="留空保留原端口" onChange={event => updateXrayFreedom(index, { redirectPort: Number(event.target.value) || 0 })} />
+                                  </label>
+                                </div>
+                                <ChoiceSelect
+                                  aria-label={`${p.listener.name}PROXY protocol版本`}
+                                  value={String(p.xrayFreedom?.proxyProtocol || 0)}
+                                  placeholder="不发送 PROXY protocol"
+                                  searchable={false}
+                                  options={[{ value: "0", label: "不发送 PROXY protocol" }, { value: "1", label: "PROXY protocol v1" }, { value: "2", label: "PROXY protocol v2" }]}
+                                  onValueChange={value => updateXrayFreedom(index, { proxyProtocol: Number(value) || 0 })}
+                                />
+                                <ChoiceSelect
+                                  aria-label={`${p.listener.name}直接出站域名解析策略`}
+                                  value={p.xrayFreedom?.domainStrategy || "system"}
+                                  placeholder="系统默认"
+                                  searchable={false}
+                                  options={[
+                                    { value: "system", label: "系统默认" },
+{ value: "AsIs", label: "AsIs（按系统解析）" },
+{ value: "UseIP", label: "UseIP（IPv4 或 IPv6）" },
+{ value: "UseIPv4", label: "UseIPv4（仅 IPv4）" },
+{ value: "UseIPv6", label: "UseIPv6（仅 IPv6）" },
+{ value: "UseIPv4v6", label: "UseIPv4v6（优先 IPv4）" },
+{ value: "UseIPv6v4", label: "UseIPv6v4（优先 IPv6）" },
+{ value: "ForceIP", label: "ForceIP（必须解析为 IP）" },
+{ value: "ForceIPv4", label: "ForceIPv4（必须为 IPv4）" },
+{ value: "ForceIPv6", label: "ForceIPv6（必须为 IPv6）" },
+{ value: "ForceIPv4v6", label: "ForceIPv4v6（强制优先 IPv4）" },
+{ value: "ForceIPv6v4", label: "ForceIPv6v4（强制优先 IPv6）" },
+                                  ]}
+                                  onValueChange={value => updateXrayFreedom(index, { domainStrategy: value === "system" ? "" : value })}
+                                />
+                              </div>
+                            )}
+                          </div>
                         ),
                     )
                   ) : (
                     <p className="muted text-sm text-muted-foreground">
-                      当前路径没有支持目标访问例外的入口。
+                      当前路径没有可配置的直接出站目标选项。
                     </p>
                   )}
                 </>
@@ -1537,7 +1966,7 @@ export function ServerRouteEditor({
               children: (
                 <>
                   <p className="muted text-sm text-muted-foreground">
-                    编辑服务端连接器、规则与资源。个人客户端配置单独管理。
+                    直接编辑此转发路径的服务端配置 JSON；客户端个人分流配置请在「我的订阅」中管理。
                   </p>
                   <ActionButton onClick={editIntent} disabled={pathLoading} variant="outline">
                     编辑 JSON
@@ -1554,6 +1983,8 @@ export function ServerRouteEditor({
             </AccordionItem>
           ))}
         </Accordion>
+        </div>
+        </div>
       </div>
       {listenerReview}
       <TaskDialog
@@ -1592,7 +2023,7 @@ export function ServerRouteEditor({
         }
       >
         <p className="muted text-sm text-muted-foreground">
-          先应用到草稿，再保存草稿；取消时可选择放弃本次 JSON 修改。
+          应用后仅更新当前草稿，仍需保存草稿。
         </p>
         <Textarea
           className="json-editor min-h-64 font-mono text-xs"
@@ -1607,27 +2038,37 @@ export function ServerRouteEditor({
         />
         {jsonError && <p ref={jsonErrorMessage} id={jsonErrorId} role="alert" className="text-sm text-destructive">{jsonError}</p>}
       </TaskDialog>
-    </TaskSheet>
+    </TaskPage>
+    {connectorDialog}
+    {entryDialog}
+    </>
   );
 }
 const managedPrincipalsRequired =
-  "MANAGED_PRINCIPALS_REQUIRED: authenticated VLESS principals required";
+  "MANAGED_PRINCIPALS_REQUIRED: authenticated VLESS or Trojan TCP/TLS principals required";
 
 function hasManagedEntrySetupGap(
   diagnostics: string[],
   programs: ServerProgram[],
 ) {
-  // This exact diagnostic can also mean a non-VLESS listener. Limit recovery to
+  // This exact diagnostic can also mean an unsupported listener. Limit recovery to
   // the verified first-use shape; it says nothing about existing account grants
   // or whether this saved snapshot is still current.
   const program = Array.isArray(programs) && programs.length === 1 ? programs[0] : undefined;
   return (
     diagnostics.includes(managedPrincipalsRequired) &&
-    program?.instance.adapterId === "routeweaver/managed-xray" &&
-    program.instance.version === "26.3.27-rw1" &&
-    program.listener.authentication === "principals" &&
-    program.listener.connection.protocol === "vless" &&
-    !program.principals?.length
+    program?.listener.authentication === "principals" &&
+    !program.principals?.length &&
+    ((program.instance.adapterId === "routeweaver/managed-xray" &&
+      program.instance.version === "26.10.31-rw1" &&
+      ["vless", "vmess", "trojan", "shadowsocks", "socks", "http"].includes(
+        program.listener.connection.protocol,
+      )) ||
+      (program.instance.adapterId === "routeweaver/managed-sing-box" &&
+        program.instance.version === "1.14.4-rw1" &&
+        ["vless", "vmess", "trojan", "hysteria", "hysteria2", "anytls", "tuic", "socks", "http", "mixed", "shadowsocks", "snell"].includes(
+          program.listener.connection.protocol,
+        )))
   );
 }
 
@@ -1783,7 +2224,7 @@ function ServerInventoryNotice({
           </ActionButton>
         }
       >
-        {"请先核对核心实例；更新监听时保留实例设置。"}
+        {"核心实例设置已变更，请打开编辑器核对后再应用。"}
       </Notice>
     );
   return <ErrorNotice error={error} />;
@@ -1870,7 +2311,7 @@ function PublicationNotice({
       <div className={"flex flex-wrap items-center gap-2"}>
         {!result && (
           <ActionButton
-            className="min-h-11"
+            className="min-h-11 sm:min-h-9"
             ref={recoveryRef}
             aria-label="查询提交结果"
             aria-busy={owner.busy}
@@ -1883,7 +2324,7 @@ function PublicationNotice({
         )}
         {!result && owner.absent && (
           <ActionButton
-            className="min-h-11"
+            className="min-h-11 sm:min-h-9"
             disabled={!owner.available || owner.busy}
             onClick={() => void owner.resend()}
             variant="default"
@@ -1892,11 +2333,11 @@ function PublicationNotice({
           </ActionButton>
         )}
         {!result && owner.absent && (
-          <span>使用原请求及其标识恢复本次提交。</span>
+          <span>按原提交内容恢复发送，不会重复下发任务。</span>
         )}
         {result?.status === "definitively-rejected" && onReload && (
           <ActionButton
-            className="min-h-11"
+            className="min-h-11 sm:min-h-9"
             disabled={!owner.available || !owner.cleared}
             onClick={onReload}
             variant="default"
@@ -1906,7 +2347,7 @@ function PublicationNotice({
         )}
         {result?.status === "definitively-rejected" && owner.cleared && (
           <ActionButton
-            className="min-h-11"
+            className="min-h-11 sm:min-h-9"
             disabled={!owner.available}
             onClick={() => {
               if (owner.dismissRejected()) onDismiss?.();
@@ -1918,7 +2359,7 @@ function PublicationNotice({
         )}
         {owner.cleanupError && (
           <ActionButton
-            className="min-h-11"
+            className="min-h-11 sm:min-h-9"
             disabled={!owner.available}
             onClick={owner.acknowledgeDisplayed}
             variant="outline"
@@ -1927,7 +2368,7 @@ function PublicationNotice({
           </ActionButton>
         )}
         {!onReload && (
-          <ActionButton className="min-h-11" variant="outline" asChild>
+          <ActionButton className="min-h-11 sm:min-h-9" variant="outline" asChild>
             <a
               href={`#routes?deployment=${encodeURIComponent(owner.envelope.deploymentId)}`}
             >
@@ -2117,7 +2558,7 @@ function ServerRouteDetail({
     mutationFn: async () => {
       if (!check || !isCurrent(check)) throw staleError();
       if (!publicationRequests?.available)
-        throw new Error("请先确认当前管理员身份，再提交修改。");
+        throw new Error("请先确认当前登录会话，再提交修改。");
       const parsedLease = operationalInteger(lease, 30, 3600);
       if (parsedLease === undefined)
         throw new Error("权限有效期须为 30–3600 的整数秒，且不能留空。");
@@ -2193,6 +2634,15 @@ function ServerRouteDetail({
           {returnHref && (
             <ActionButton variant="outline" asChild>
               <a href={returnHref}>返回线路</a>
+            </ActionButton>
+          )}
+          {!returnHref && !onlyEntrySetup && canCreatePublishedRouteFromDeployment(deployment) && (
+            <ActionButton variant="outline" asChild>
+              <a
+                href={`#published-routes?createDeployment=${encodeURIComponent(deployment.id)}`}
+              >
+                配置公开线路
+              </a>
             </ActionButton>
           )}
           <DropdownMenu>
@@ -2336,7 +2786,7 @@ function ServerRouteDetail({
       )}
       <PrincipalDelegationPanel deployment={deployment} />
       <Section title="目标实例">
-        {programs.map((p) => (
+        {Array.from(new Map(programs.map((program) => [program.instance.id, program])).values()).map((p) => (
           <div
             role="group"
             aria-label={`目标实例 ${coreName(p.instance)}`}
@@ -2352,11 +2802,24 @@ function ServerRouteDetail({
                   }
                 </span>{" "}
                 <span className="mt-1 block text-muted-foreground font-normal">
-                  {coreName(p.instance)}
+                  {inventory.hosts.some((h) => h.id === p.instance.hostId) ? (
+                    <a
+                      href={coreWorkspaceHash(
+                        p.instance.hostId,
+                        p.instance.id,
+                        `#routes?deployment=${encodeURIComponent(deployment.id)}`,
+                      )}
+                      className="text-primary underline-offset-4 hover:underline"
+                    >
+                      {coreName(p.instance)}
+                    </a>
+                  ) : (
+                    coreName(p.instance)
+                  )}
                 </span>
               </h3>
               <span className="muted text-sm text-muted-foreground">
-                {p.listener.name}
+                {programs.filter((program) => program.instance.id === p.instance.id).map((program) => program.listener.name).join("、")}
               </span>
             </div>
             <div className="grid min-w-0 gap-3">
@@ -2419,7 +2882,7 @@ function ServerRouteDetail({
                       })
                     }
                   />
-                  已确认目标实例可执行当前额度策略
+                  确认按已入账用量同步额度停用
                 </label>
               </div>
               <div className="flex flex-wrap items-center justify-end gap-2">
@@ -2475,14 +2938,14 @@ function ServerRouteDetail({
         {!publicationRequests?.available && (
           <Notice
             tone="warning"
-            title="当前管理员身份尚未确认，暂不能提交修改。"
+            title="当前登录会话尚未确认，暂不能提交修改。"
           />
         )}
         {draftChanged(publish.error) ? (
           <Notice
             className="server-review-notice my-4"
             tone="warning"
-            title="转发路径已变化"
+            title="待应用配置已变化"
             action={
               <ActionButton
                 pending={reload.isPending}

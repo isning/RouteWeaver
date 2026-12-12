@@ -1,5 +1,5 @@
 import { connectorGraphError } from "./server-connector-editor";
-import { canEditLegacyPath, compilePath, endpointIntent } from "./infrastructure-model";
+import { canEditLegacyPath, compilePath, endpointIntent, supportsMultipleListeners } from "./infrastructure-model";
 import type { ActionRef, Connection, Infrastructure, ServerDeployment, ServerProgram } from "./types";
 
 /** Connector identity is local to a managed program, never a subscription source. */
@@ -16,14 +16,15 @@ export type OrderedServerPath =
   | { editable: false; reason: string };
 type Connector = NonNullable<ServerProgram["connectors"]>[number];
 type Segment = { program: ServerProgram; connectors: Connector[]; external: string[]; bridge?: string };
-const unavailable = "此配置包含独立转发或用户策略，请在转发设置中编辑，避免改写其他去向。";
+const unavailable = "这些监听各自设置了去向或用户入口，不能按代理链整体修改，请逐个监听编辑。";
 const invalidGraph = "连接器引用缺失、重复或形成循环，请先修正转发设置。";
 const scopeChanged = "外部代理只能放在所属服务器之后，不能跨服务器移动。";
 const targets: Record<string, string[]> = {
-  "routeweaver/xray": ["26.3.27", "26.10.29", "26.10.31"],
-  "routeweaver/sing-box": ["1.14.3", "1.14.4"],
-  "routeweaver/managed-xray": ["26.3.27-rw1"],
+  "routeweaver/managed-xray": ["26.10.31-rw1"],
+  "routeweaver/managed-sing-box": ["1.14.4-rw1"],
 };
+const isSingBoxPathAdapter = (adapterId: string) =>
+  adapterId === "routeweaver/managed-sing-box";
 
 export function orderedServerHopKey(hop: OrderedServerHop): string {
   return hop.kind === "managed" ? `managed:${hop.endpointId}` : `connector:${hop.programEndpointId}:${hop.connectorId}`;
@@ -42,16 +43,38 @@ function objects(value: unknown): boolean {
 function connectionReason(program: ServerProgram, connection: Connection): string | undefined {
   if (!targets[program.instance.adapterId]?.includes(program.instance.version))
     return "此核心版本的链式转发尚未支持，请在完整配置中检查。";
-  if (!connection || !["socks", "shadowsocks", "vless", "trojan", "vmess", "anytls", "hysteria2", "tuic"].includes(connection.protocol))
+  if (!connection || !["socks", "socks4", "socks4a", "snell", "ssh", "naive", "shadowtls", "http", "shadowsocks", "vless", "trojan", "vmess", "anytls", "hysteria2", "tuic"].includes(connection.protocol))
     return "此连接器协议不支持当前核心的链式转发。";
-  if (["anytls", "hysteria2", "tuic"].includes(connection.protocol) && program.instance.adapterId !== "routeweaver/sing-box")
+  if (connection.transport?.xhttpMultiplex && (program.instance.adapterId !== "routeweaver/managed-xray" || program.instance.version !== "26.10.31-rw1"))
+    return "XMUX 需要 Xray 26.10.31-rw1 出站";
+  if (connection.transport?.type === "mkcp" && (program.instance.adapterId !== "routeweaver/managed-xray" || program.instance.version !== "26.10.31-rw1"))
+    return "mKCP 需要 Xray 26.10.31-rw1";
+  if (connection.transport?.grpcMultiMode && program.instance.adapterId !== "routeweaver/managed-xray")
+    return "gRPC 多流模式需要 Xray";
+  if (connection.transport?.grpcKeepalive && program.instance.adapterId !== "routeweaver/managed-xray" && !isSingBoxPathAdapter(program.instance.adapterId))
+    return "gRPC 健康检查参数需要 Xray 或 sing-box 出站";
+  if ((connection.tls?.fragment || connection.tls?.fragmentFallbackDelay || connection.tls?.recordFragment || connection.tls?.kernelTx || connection.tls?.kernelRx || connection.tls?.spoof || connection.tls?.spoofMethod) && !isSingBoxPathAdapter(program.instance.adapterId))
+    return "TLS 进阶参数需要 sing-box 出站";
+  if (connection.transport?.type === "http" && !isSingBoxPathAdapter(program.instance.adapterId))
+    return "HTTP 传输需要 sing-box";
+  if (connection.transport?.type === "quic" && !isSingBoxPathAdapter(program.instance.adapterId))
+    return "QUIC 传输需要 sing-box";
+  if (connection.transport?.maxEarlyData && !isSingBoxPathAdapter(program.instance.adapterId))
+    return "当前核心不支持 WebSocket Early Data 出站配置";
+  if (["socks4", "socks4a"].includes(connection.protocol) && !isSingBoxPathAdapter(program.instance.adapterId))
+    return "SOCKS4 / SOCKS4a 出站需要 sing-box";
+  if (connection.protocol === "shadowtls" && !isSingBoxPathAdapter(program.instance.adapterId))
+    return "ShadowTLS 上游需要 sing-box";
+  if (connection.protocol === "naive" && !isSingBoxPathAdapter(program.instance.adapterId))
+    return "Naive 出站需要 sing-box";
+  if (connection.protocol === "snell" && !isSingBoxPathAdapter(program.instance.adapterId))
+    return "Snell 出站需要 sing-box";
+  if (connection.protocol === "ssh" && !isSingBoxPathAdapter(program.instance.adapterId))
+    return "SSH 出站需要 sing-box";
+  if (["anytls", "hysteria2", "tuic"].includes(connection.protocol) && !isSingBoxPathAdapter(program.instance.adapterId))
     return "AnyTLS 和 Hysteria2 连接仅支持 sing-box。";
   if (!connection.host || !Number.isInteger(connection.port) || connection.port < 1 || connection.port > 65535)
     return "连接器地址或端口无效，请先修正转发设置。";
-  if (program.instance.adapterId === "routeweaver/managed-xray" &&
-    (!["socks", "shadowsocks", "vless"].includes(connection.protocol) || connection.flow || connection.packetEncoding ||
-      connection.tls?.reality || (connection.transport && connection.transport.type !== "tcp")))
-    return "托管入口的下一跳只支持 SOCKS、Shadowsocks 或 VLESS TCP，不支持 Vision、REALITY 或数据包封装。";
   // This is a bounded structural editor, not a replacement for native preview.
   // Do not grant a future adapter/version another adapter's known capabilities.
   return undefined;
@@ -104,11 +127,19 @@ function programShape(program: ServerProgram, inventory: Infrastructure): void {
     (action.ref !== undefined && typeof action.ref !== "string"))) fail();
 }
 function checkManagedIngress(program: ServerProgram, index: number): void {
-  if (program.instance.adapterId !== "routeweaver/managed-xray") return;
-  if (index !== 0) fail("托管计量入口只能作为第一跳，请为后续服务器选择普通核心监听。");
+  if (index > 0 && program.listener.authentication === "principals") {
+    fail("独立用户凭据监听只能作为第一跳，请为后续服务器选择端点认证监听。");
+  }
   const c = program.listener.connection;
-  if (program.instance.version !== "26.3.27-rw1" || c.protocol !== "vless" || c.flow || c.packetEncoding ||
-    c.tls?.reality || program.tls?.reality || (c.transport && c.transport.type !== "tcp"))
+  if (program.instance.adapterId === "routeweaver/managed-sing-box") {
+    const safeProtocols = ["vless", "vmess", "trojan", "hysteria", "hysteria2", "anytls", "tuic", "socks", "http", "mixed", "shadowsocks", "snell"];
+    if (program.instance.version !== "1.14.4-rw1" || !safeProtocols.includes(c.protocol) || ["http", "grpc"].includes(c.transport?.type || ""))
+      fail("此托管入口配置不支持链式编排，请在转发设置中检查。");
+    return;
+  }
+  if (program.instance.adapterId !== "routeweaver/managed-xray") return;
+  const xrayProtocols = ["vless", "vmess", "trojan", "socks", "http", "shadowsocks"];
+  if (program.instance.version !== "26.10.31-rw1" || !xrayProtocols.includes(c.protocol))
     fail("此托管入口配置不支持链式编排，请在转发设置中检查。");
 }
 
@@ -123,17 +154,17 @@ function inspect(draft: ServerDeployment, inventory: Infrastructure): { segments
   for (const [index, program] of draft.ir.programs.entries()) {
     programShape(program, inventory);
     checkManagedIngress(program, index);
-    if (ids.has(program.listener.id) || instances.has(program.instance.id)) fail();
+    if (ids.has(program.listener.id) || (instances.has(program.instance.id) && !supportsMultipleListeners(program.instance))) fail();
     ids.add(program.listener.id); instances.add(program.instance.id);
     const legacy = program.egress || [];
     if (legacy.length && program.connectors?.length) fail();
     // Legacy compatibility is deliberately exact. Rich ordered egress is not
     // inferred as editable external intent or silently converted.
     if (legacy.length > 1) fail();
-    const connectors = legacy.length ? [{ id: "egress-1", connection: legacy[0] }] : program.connectors || [];
+    const connectors: Connector[] = legacy.length ? [{ id: "egress-1", connection: legacy[0] }] : program.connectors || [];
     checkGraph(connectors, program.instance.adapterId);
     for (const connector of connectors) {
-      const reason = connectionReason(program, connector.connection);
+      const reason = connector.wireGuard ? undefined : connectionReason(program, connector.connection);
       if (reason) fail(reason);
     }
     let action: ActionRef = program.defaultAction || { kind: "" };
@@ -215,8 +246,8 @@ export function compileOrderedServerPath(draft: ServerDeployment, hops: OrderedS
   if (wanted.length > 32) fail("代理链最多包含 64 跳和 32 个服务器。");
   if (wire(hops) === wire(before.hops)) return draft;
   for (const segment of before.segments) {
-    if (!seen.has(segment.program.listener.id) && (segment.program.connectors?.length || segment.program.resources?.length || segment.program.destinationPolicy ||
-      Object.keys(segment.program).some(key => !["instance", "listener", "egress", "rules", "resources", "tls", "defaultAction", "connectors", "principals", "destinationPolicy"].includes(key))))
+    if (!seen.has(segment.program.listener.id) && (segment.program.connectors?.length || segment.program.resources?.length || segment.program.destinationPolicy || segment.program.xrayFreedom ||
+            Object.keys(segment.program).some(key => !["instance", "listener", "egress", "rules", "resources", "tls", "defaultAction", "connectors", "principals", "destinationPolicy", "xrayFreedom"].includes(key))))
       fail("此服务器仍保存连接器或独立设置，请先在转发设置中处理，再移除服务器。");
   }
   const selected = wanted.map(({ endpointId }) => {
@@ -229,12 +260,17 @@ export function compileOrderedServerPath(draft: ServerDeployment, hops: OrderedS
     if (instances.length !== 1) fail("端点所属的核心实例不存在。");
     return { instance: instances[0], listener: endpointIntent(endpoint), egress: [], rules: [], resources: [] } satisfies ServerProgram;
   });
-  if (new Set(selected.map(program => program.instance.id)).size !== selected.length)
-    fail("当前每个核心实例只支持一个入口，请选择另一个核心实例的端点。");
+  const instances = new Set<string>();
   for (const [index, program] of selected.entries()) {
+    if (instances.has(program.instance.id) && !supportsMultipleListeners(program.instance))
+      fail("此核心仅支持一个监听端点");
+    instances.add(program.instance.id);
     programShape(program, inventory);
     checkManagedIngress(program, index);
     const next = selected[index + 1];
+    const terminal = wanted[index].external.at(-1);
+    if (!next && terminal && program.connectors?.find(connector => connector.id === terminal)?.connection.protocol === "shadowtls")
+      fail("ShadowTLS 仅可作为上游连接器，请在其后添加转发连接器。");
     if (next) {
       const reason = connectionReason(program, dial(next, inventory));
       if (reason) fail(reason);
@@ -265,8 +301,9 @@ export function compileOrderedServerPath(draft: ServerDeployment, hops: OrderedS
     for (const id of external) {
       const connector = connectors.find(item => item.id === id);
       if (!connector) fail(scopeChanged);
-      const reason = connectionReason(program, connector.connection);
+      const reason = connector.wireGuard ? undefined : connectionReason(program, connector.connection);
       if (reason) fail(reason);
+      if (connector.wireGuard && previous) fail("WireGuard 连接器需要直接拨号");
       connectors = connectors.map(item => item.id === id ? withVia(item, previous) : item);
       previous = id;
     }
@@ -304,4 +341,18 @@ function withVia(connector: Connector, via: string): Connector {
   if (via) result.via = via;
   else delete result.via;
   return result;
+}
+/** Managed cores emit MANAGED_PRINCIPALS_REQUIRED until a public route exists; creating that route resolves it. */
+export function canCreatePublishedRouteFromDeployment(
+  deployment?: ServerDeployment,
+) {
+  if (
+    !deployment ||
+    !Array.isArray(deployment.ir?.programs) ||
+    deployment.ir.programs.length === 0
+  )
+    return false;
+  return (deployment.diagnostics ?? []).every((item) =>
+    item.startsWith("MANAGED_PRINCIPALS_REQUIRED:"),
+  );
 }

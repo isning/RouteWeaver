@@ -40,6 +40,24 @@ test("existing managed route selects stored plain TCP endpoint absent from its p
       `Synthetic bootstrap ${item.path}: ${result.status()}`,
     ).toBeTruthy();
   }
+  const userId = "retarget-fixture-user";
+  const setup = async (path: string, data: unknown) => {
+    const response = await page.request.post(`/api/${path}`, { headers, data });
+    expect(response.ok(), `Retarget setup ${path}: ${response.status()} ${response.ok() ? "" : await response.text()}`).toBe(true);
+    return response.json();
+  };
+  await setup("users", { id: userId, name: "Retarget fixture user", enabled: true, quotaBytes: 0, usedBytes: 0 });
+  const service = await setup("services", {
+    id: "retarget-fixture-service", name: "Retarget fixture service", routeIds: ["route"],
+    quotaBytes: 0, cycle: { mode: "none", timezone: "UTC+8", anchor: "2026-01-01T00:00:00Z" },
+  });
+  const entitlement = await page.request.put(`/api/users/${userId}/entitlement`, {
+    headers, data: { serviceId: service.id, cycle: service.cycle },
+  });
+  expect(entitlement.ok()).toBe(true);
+  await setup("published-routes/route/principals", {
+    accountId: userId, credentialVersion: "retarget-fixture-v1",
+  });
   const before = await (
     await page.request.get("/api/server-deployments")
   ).json();

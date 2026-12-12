@@ -83,8 +83,8 @@ it("keeps a conflicted draft until explicit discard-and-read, then saves only a 
   expect(reads).toBe(2);
   await confirmReload(editor);
   await waitFor(() => expect((editor.getByLabelText("来源名称") as HTMLInputElement).value).toBe(current.name));
-  expect((editor.getByLabelText("订阅地址") as HTMLInputElement).value).toBe(current.url);
-  expect(editor.getByRole("combobox", { name: "更新应用方式" }).textContent).toBe("手动应用");
+  expect((editor.getByLabelText("节点链接或配置内容") as HTMLTextAreaElement).value).toBe(current.url);
+  expect(editor.getByRole("switch", { name: "自动应用更新" }).getAttribute("aria-checked")).toBe("false");
   expect(editor.queryByRole("button", { name: "读取最新来源" })).toBeNull();
   expect(hasUnsavedChanges()).toBe(false);
   expect(host.onSaved).not.toHaveBeenCalled();

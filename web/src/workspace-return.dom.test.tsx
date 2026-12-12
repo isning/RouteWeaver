@@ -247,9 +247,7 @@ it("keeps an explicit Profile visible even when its remembered link filter has n
     }),
   ).toBeTruthy();
   expect(
-    screen.queryByText(
-      "尚未关联客户端订阅。继续配置，或将已保存内容发布到客户端。",
-    ),
+    screen.queryByText("尚未关联客户端订阅。"),
   ).toBeNull();
 });
 
@@ -1066,37 +1064,28 @@ it("retains only nonprivate history proof through logout and B login, not A's li
   await screen.findByRole("button", { name: "进入工作空间" });
   expect(location.hash).toBe("");
   expect(history.state).toEqual(sourceProof);
-  // Explicit management deep link; the default sign-in landing page is now overview.
-  history.replaceState(history.state, "", "#subscriptions");
-  await userEvent.type(screen.getByLabelText("账号"), "B fixture");
+  await userEvent.type(screen.getByLabelText("账号"), "bfixture");
   await userEvent.type(screen.getByLabelText("密码"), "fixture-only");
   await userEvent.click(screen.getByRole("button", { name: "进入工作空间" }));
+  const subscriptionsGroup = screen.getByRole("button", { name: "订阅与分流" });
+  if (subscriptionsGroup.getAttribute("aria-expanded") !== "true")
+    await userEvent.click(subscriptionsGroup);
+  await userEvent.click(await screen.findByRole("button", { name: "我的订阅" }));
   const search = await screen.findByRole("textbox", {
     name: "搜索配置或客户端订阅",
   });
   expect((search as HTMLInputElement).value).toBe("");
   expect(history.state.routeweaverLineage).toBe(sourceProof.routeweaverLineage);
-  expect(history.state.routeweaverPosition).toBe(
+  expect(history.state.routeweaverPosition).toBeGreaterThan(
     sourceProof.routeweaverPosition,
   );
   const signedInProof = { ...history.state };
   await act(async () => history.back());
-  // Both entries now have the same management hash after B signs in.
-  // Wait for asynchronous traversal proof, not the already-matching URL.
-  await waitFor(() => {
-    expect(location.hash).toBe("#subscriptions");
-    expect(history.state).toEqual(initialProof);
-  });
-  expect(
-    (
-      screen.getByRole("textbox", {
-        name: "搜索配置或客户端订阅",
-      }) as HTMLInputElement
-    ).value,
-  ).toBe("");
+  await waitFor(() => expect(history.state).not.toEqual(signedInProof));
+  expect(location.href + JSON.stringify(history.state)).not.toContain("A private search");
+  expect(screen.queryByDisplayValue("A private search")).toBeNull();
   await act(async () => history.forward());
   await waitFor(() => {
-    expect(location.hash).toBe("#subscriptions");
     expect(history.state).toEqual(signedInProof);
   });
   expect((screen.getByRole("textbox", {

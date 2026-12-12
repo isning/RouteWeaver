@@ -1,4 +1,22 @@
 import { useBranding, BrandLogo } from "./branding";
+import { useTheme } from "next-themes";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+  CommandSeparator,
+  CommandShortcut,
+} from "@/components/ui/command";
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp";
 import { randomUUID } from "./random-id";
 import { ThemePreference } from "@/ui-patterns/theme-preference";
@@ -31,7 +49,7 @@ import {
 } from "@/components/ui/collapsible";
 import { TaskSheet } from "@/ui-patterns/task-overlays";
 import { Spinner } from "@/components/ui/spinner";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, Search } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { useForm, useWatch, AppField, AppForm } from "@/ui-patterns/form";
 import { Notice } from "@/ui-patterns/notice";
@@ -111,11 +129,11 @@ const ServersPage = lazyPage(() =>
 const ServerRoutesPage = lazyPage(() =>
   import("./ServerRoutes").then((m) => ({ default: m.ServerRoutesPage })),
 );
+const RoutesPage = lazyPage(() =>
+  import("./ForwardingPaths").then((m) => ({ default: m.ForwardingPathsPage })),
+);
 const TemplatesPage = lazyPage(() =>
   import("./Templates").then((m) => ({ default: m.TemplatesPage })),
-);
-const PublishedRoutesPage = lazyPage(() =>
-  import("./PublishedRoutes").then((m) => ({ default: m.PublishedRoutesPage })),
 );
 const InboxPage = lazyPage(() =>
   import("./Notifications").then((m) => ({ default: m.InboxPage })),
@@ -192,11 +210,6 @@ const admin = [
     icon: <CompassOutlined aria-hidden="true" />,
   },
   {
-    id: "routes",
-    label: "转发路径",
-    icon: <ApartmentOutlined aria-hidden="true" />,
-  },
-  {
     id: "servers",
     label: "服务器",
     icon: <CloudServerOutlined aria-hidden="true" />,
@@ -247,7 +260,7 @@ const navigationGroups: {
   },
   {
     label: "网络资源",
-    pages: ["servers", "nodes", "published-routes", "routes"],
+    pages: ["servers", "published-routes", "nodes"],
     discoverable: true,
     adminOnly: true,
   },
@@ -259,10 +272,100 @@ const navigationGroups: {
   },
   { label: "连接诊断", pages: ["legacy-routes"], adminOnly: true },
 ];
+const quickJumpKeywords: Partial<Record<Page, string[]>> = {
+  overview: ["overview", "首页", "概览", "额度", "用量", "在线设备", "ip"],
+  subscriptions: [
+    "subscriptions",
+    "profiles",
+    "outputs",
+    "我的订阅",
+    "获取订阅",
+    "分流配置",
+    "策略组",
+    "规则",
+    "clash",
+    "mihomo",
+    "sing-box",
+    "xray",
+    "wireguard",
+    "openvpn",
+    "tun",
+    "dns",
+    "二维码",
+  ],
+  sources: ["sources", "订阅来源", "导入", "链接", "url", "机场"],
+  collections: ["collections", "节点集合", "筛选", "重命名", "去重", "聚合"],
+  resources: ["resources", "规则资源", "geosite", "geoip", "ruleset", "分流规则集"],
+  templates: ["templates", "模板与预设", "官方模板", "预设"],
+  inbox: ["inbox", "消息", "公告", "通知", "收件箱"],
+  "account-security": [
+    "account-security",
+    "账号安全",
+    "密码",
+    "totp",
+    "两步验证",
+    "mfa",
+    "会话",
+  ],
+  "published-routes": [
+    "published-routes",
+    "routes",
+    "线路",
+    "公开线路",
+    "中转",
+    "直连",
+    "用户入口",
+    "对外端口",
+  ],
+  servers: [
+    "servers",
+    "服务器",
+    "主机",
+    "核心",
+    "监听端点",
+    "vless",
+    "vmess",
+    "trojan",
+    "hysteria",
+    "reality",
+    "tls",
+  ],
+  fleet: ["fleet", "执行任务", "节点状态", "agent", "健康", "发布进度"],
+  users: ["users", "用户", "邀请", "账号", "授权", "续期", "用户组"],
+  services: [
+    "services",
+    "服务方案",
+    "套餐",
+    "倍率",
+    "流量额度",
+    "限速",
+    "设备上限",
+  ],
+  activity: ["activity", "变更记录", "审计", "日志", "历史"],
+  settings: [
+    "settings",
+    "平台设置",
+    "品牌",
+    "订阅域名",
+    "备份",
+    "恢复",
+    "oidc",
+    "单点登录",
+    "ip库",
+    "校准",
+  ],
+  nodes: ["nodes", "连接端点", "旧端点"],
+  "legacy-routes": ["legacy-routes", "链路配置", "连接诊断"],
+  notifications: ["notifications", "公告与通知", "webhook", "smtp", "邮件", "渠道"],
+};
 function initialPage(): Page {
   const name = location.hash.slice(1).split("?")[0];
+  if (name === "forwarding-paths" || name === "deployments") {
+    return "published-routes";
+  }
   return name === "profiles" ||
     name === "outputs" ||
+    name === "routes" ||
     [...personal, ...admin].some((i) => i.id === name)
     ? (name as Page)
     : "overview";
@@ -387,6 +490,8 @@ function Workspace() {
       : "#subscriptions",
   );
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [quickJumpOpen, setQuickJumpOpen] = useState(false);
+  const { theme = "system", setTheme } = useTheme();
   const mobileMenuTrigger = useRef<HTMLButtonElement>(null);
   const mobilePanel = useRef<HTMLDivElement>(null);
   const mobileOpenRef = useRef(false);
@@ -493,7 +598,49 @@ function Workspace() {
   }, []);
   const [authError, setAuthError] = useState<Error | null>(null);
   const isAdmin = session?.user.role === "admin";
-  const adminMode = admin.some((i) => i.id === page);
+  const adminMode = page === "routes" || admin.some((i) => i.id === page);
+  useEffect(() => {
+    if (passwordRequired || snapshot.concealed || snapshot.phase !== "active")
+      setQuickJumpOpen(false);
+  }, [passwordRequired, snapshot.concealed, snapshot.phase]);
+  useEffect(() => {
+    if (passwordRequired || snapshot.concealed || snapshot.phase !== "active")
+      return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        !(event.metaKey || event.ctrlKey) ||
+        event.altKey ||
+        event.shiftKey ||
+        event.key.toLowerCase() !== "k"
+      )
+        return;
+      if (quickJumpOpen) {
+        event.preventDefault();
+        setQuickJumpOpen(false);
+        return;
+      }
+      if (
+        [
+          ...document.querySelectorAll<HTMLElement>(
+            '[role="dialog"], [role="alertdialog"]',
+          ),
+        ].some(
+          (dialog) =>
+            !dialog.closest('[hidden], [inert], [aria-hidden="true"]') &&
+            getComputedStyle(dialog).visibility !== "hidden",
+        )
+      )
+        return;
+      event.preventDefault();
+      setQuickJumpOpen(true);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [passwordRequired, quickJumpOpen, snapshot.concealed, snapshot.phase]);
+  const runQuickJump = (action: () => void) => {
+    setQuickJumpOpen(false);
+    action();
+  };
   const subscriptionPage = (value: Page) =>
     ["subscriptions", "profiles", "outputs"].includes(value);
   const navigate = (next: Page) => {
@@ -516,6 +663,57 @@ function Workspace() {
     )
       return;
     const entry = { token: randomUUID(), sourceId };
+    sourceProfileRequest.current = { entry, scope: receiptScope };
+    workspaceHistory.current?.navigate(
+      `#subscriptions?sourceDraft=${entry.token}`,
+    );
+  };
+  const createProfileFromCollection = (collectionId: string) => {
+    if (
+      lifecycle.getSnapshot().phase !== "active" ||
+      receiptScopeRef.current !== receiptScope ||
+      location.hash.split("?")[0] !== "#collections"
+    )
+      return;
+    const entry = { token: randomUUID(), collectionId };
+    sourceProfileRequest.current = { entry, scope: receiptScope };
+    workspaceHistory.current?.navigate(
+      `#subscriptions?sourceDraft=${entry.token}`,
+    );
+  };
+  const quickSubscribeFromSource = (sourceId: string) => {
+    if (
+      lifecycle.getSnapshot().phase !== "active" ||
+      receiptScopeRef.current !== receiptScope ||
+      location.hash.split("?")[0] !== "#sources"
+    )
+      return;
+    const entry = { token: randomUUID(), sourceId, quick: true };
+    sourceProfileRequest.current = { entry, scope: receiptScope };
+    workspaceHistory.current?.navigate(
+      `#subscriptions?sourceDraft=${entry.token}`,
+    );
+  };
+  const quickSubscribeFromCollection = (collectionId: string) => {
+    if (
+      lifecycle.getSnapshot().phase !== "active" ||
+      receiptScopeRef.current !== receiptScope ||
+      location.hash.split("?")[0] !== "#collections"
+    )
+      return;
+    const entry = { token: randomUUID(), collectionId, quick: true };
+    sourceProfileRequest.current = { entry, scope: receiptScope };
+    workspaceHistory.current?.navigate(
+      `#subscriptions?sourceDraft=${entry.token}`,
+    );
+  };
+  const openQuickSubscription = () => {
+    if (
+      lifecycle.getSnapshot().phase !== "active" ||
+      receiptScopeRef.current !== receiptScope
+    )
+      return;
+    const entry = { token: randomUUID(), quick: true };
     sourceProfileRequest.current = { entry, scope: receiptScope };
     workspaceHistory.current?.navigate(
       `#subscriptions?sourceDraft=${entry.token}`,
@@ -661,7 +859,11 @@ function Workspace() {
     : isAdmin
       ? [...personal, ...admin]
       : personal;
-  const navigationPage = subscriptionPage(page) ? "subscriptions" : page;
+  const navigationPage = subscriptionPage(page)
+    ? "subscriptions"
+    : page === "routes"
+      ? "published-routes"
+      : page;
   const current = menu.find((item) => item.id === navigationPage);
   const groups = navigationGroups.filter(
     (group) => !passwordRequired && (!group.adminOnly || isAdmin),
@@ -678,7 +880,7 @@ function Workspace() {
           isActive={navigationPage === id}
           onClick={() => navigate(id)}
           aria-current={navigationPage === id ? "page" : undefined}
-          className="nav-item h-9 data-[active=true]:font-medium"
+          className="nav-item h-9 data-[active=true]:font-medium data-[active=true]:[&>svg]:text-sidebar-accent-foreground [&>svg]:text-muted-foreground"
         >
           {item.icon}
           <span>{item.label}</span>
@@ -693,7 +895,7 @@ function Workspace() {
       id="workspace-navigation"
       className={narrow ? "h-full w-full bg-sidebar" : "h-full w-64 bg-sidebar"}
     >
-      <SidebarHeader className={narrow ? "h-16 justify-center pl-4 pr-16" : "h-16 justify-center px-4"}>
+      <SidebarHeader className={narrow ? "h-14 justify-center border-b border-sidebar-border pl-4 pr-16" : "h-14 justify-center border-b border-sidebar-border px-4"}>
         <a
           className="flex items-center gap-2 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
           href="#overview"
@@ -703,8 +905,8 @@ function Workspace() {
             navigate("overview");
           }}
         >
-          <div className="flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-            <BrandLogo className="size-5" />
+          <div className="flex size-7 items-center justify-center rounded-md bg-primary text-primary-foreground">
+            <BrandLogo className="size-4" />
           </div>
           <span className="min-w-0 truncate font-semibold tracking-tight">{brand.name}</span>
         </a>
@@ -737,8 +939,8 @@ function Workspace() {
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <SidebarMenuButton size="lg" className="h-14">
-              <Avatar className="size-8 rounded-lg">
-                <AvatarFallback className="rounded-lg">
+              <Avatar className="size-8 rounded-md">
+                <AvatarFallback className="rounded-md bg-primary/10 font-medium text-primary">
                   {session.user.name.slice(0, 1)}
                 </AvatarFallback>
               </Avatar>
@@ -846,9 +1048,9 @@ function Workspace() {
       <div className="main-shell flex min-w-0 flex-1 flex-col">
         <header
           aria-label="工作空间"
-          className="topbar flex h-14 shrink-0 items-center border-b px-4 sm:px-6"
+          className="topbar flex h-14 shrink-0 items-center justify-between gap-3 border-b bg-card px-4 sm:px-6"
         >
-          <div className={"flex flex-wrap items-center gap-2"}>
+          <div className={"flex min-w-0 flex-wrap items-center gap-2"}>
             <ActionButton
               ref={mobileMenuTrigger}
               className={narrow ? "mobile-menu" : "hidden"}
@@ -886,6 +1088,23 @@ function Workspace() {
               </span>
             )}
           </div>
+          {!passwordRequired && (
+            <ActionButton
+              variant="outline"
+              size="sm"
+              aria-label="快速跳转"
+              aria-keyshortcuts="Control+K Meta+K"
+              aria-expanded={quickJumpOpen}
+              leadingIcon={<Search aria-hidden="true" />}
+              onClick={() => setQuickJumpOpen(true)}
+              className="ml-auto shrink-0 text-muted-foreground"
+            >
+              <span className="hidden sm:inline">快速跳转</span>
+              <kbd className="pointer-events-none hidden rounded border bg-muted px-1.5 py-0.5 font-mono text-[11px] font-medium text-muted-foreground sm:inline-block">
+                ⌘K
+              </kbd>
+            </ActionButton>
+          )}
         </header>
         <main
           id="main"
@@ -921,7 +1140,7 @@ function Workspace() {
                       page === "notifications" ? (
                         <NotificationsAdminPage />
                       ) : page === "published-routes" ? (
-                        <PublishedRoutesPage />
+                        <RoutesPage />
                       ) : page === "fleet" ? (
                         <FleetPage
                           pendingDeploymentId={
@@ -938,7 +1157,19 @@ function Workspace() {
                         <AdminPage page={page} />
                       )
                     ) : (
-                      <Notice tone="warning" title="需要管理员权限" />
+                      <Notice
+                        tone="warning"
+                        title="需要管理员权限"
+                        action={
+                          <ActionButton
+                            variant="outline"
+                            size="sm"
+                            onClick={() => navigate("overview")}
+                          >
+                            返回概览
+                          </ActionButton>
+                        }
+                      />
                     )
                   ) : page === "overview" ? (
                     <OverviewPage />
@@ -979,9 +1210,13 @@ function Workspace() {
                       }
                       onAccepted={retainSourceAcceptance}
                       onCreateProfile={createProfileFromSource}
+                      onQuickSubscribe={quickSubscribeFromSource}
                     />
                   ) : page === "collections" ? (
-                    <CollectionsPage />
+                    <CollectionsPage
+                      onCreateProfile={createProfileFromCollection}
+                      onQuickSubscribe={quickSubscribeFromCollection}
+                    />
                   ) : page === "templates" ? (
                     <TemplatesPage admin={isAdmin} />
                   ) : page === "resources" ? (
@@ -996,6 +1231,147 @@ function Workspace() {
           </WorkspaceHistoryContext.Provider>
         </main>
       </div>
+      <Dialog
+        open={quickJumpOpen && !passwordRequired}
+        onOpenChange={setQuickJumpOpen}
+      >
+        <DialogContent
+          showCloseButton={false}
+          className="top-1/3 translate-y-0 overflow-hidden rounded-lg! p-0 sm:max-w-lg"
+        >
+          <DialogHeader className="sr-only">
+            <DialogTitle>快速跳转</DialogTitle>
+            <DialogDescription>
+              搜索工作空间页面、常用任务或界面外观
+            </DialogDescription>
+          </DialogHeader>
+          <Command label="快速跳转">
+          <CommandInput
+            placeholder="搜索页面或功能（如：订阅、倍率、备份、WireGuard）…"
+          />
+          <CommandList>
+            <CommandEmpty>未找到匹配的页面或操作</CommandEmpty>
+            <CommandGroup heading="常用操作">
+              <CommandItem
+                value="task-quick-subscription"
+                keywords={["快速生成订阅", "一键订阅", "二维码", "clash", "mihomo", "sing-box"]}
+                onSelect={() => runQuickJump(openQuickSubscription)}
+              >
+                <ThunderboltOutlined aria-hidden="true" />
+                <span>快速生成订阅</span>
+              </CommandItem>
+              <CommandItem
+                value="task-subscriptions"
+                keywords={["新建分流配置", "获取订阅", "订阅链接", "分流规则"]}
+                onSelect={() => runQuickJump(() => navigate("subscriptions"))}
+              >
+                <CompassOutlined aria-hidden="true" />
+                <span>管理我的订阅与分流</span>
+              </CommandItem>
+              <CommandItem
+                value="task-sources"
+                keywords={["导入订阅来源", "添加来源", "订阅链接", "外部机场"]}
+                onSelect={() => runQuickJump(() => navigate("sources"))}
+              >
+                <LinkOutlined aria-hidden="true" />
+                <span>导入或更新订阅来源</span>
+              </CommandItem>
+              {isAdmin && (
+                <>
+                  <CommandItem
+                    value="task-published-routes"
+                    keywords={["新建线路", "配置线路", "中转线路", "用户入口", "直连"]}
+                    onSelect={() =>
+                      runQuickJump(() => navigate("published-routes"))
+                    }
+                  >
+                    <CompassOutlined aria-hidden="true" />
+                    <span>管理线路</span>
+                  </CommandItem>
+                  <CommandItem
+                    value="task-servers"
+                    keywords={["添加服务器", "核心", "监听端点", "vless", "sing-box"]}
+                    onSelect={() => runQuickJump(() => navigate("servers"))}
+                  >
+                    <CloudServerOutlined aria-hidden="true" />
+                    <span>管理服务器与核心</span>
+                  </CommandItem>
+                </>
+              )}
+            </CommandGroup>
+            <CommandSeparator />
+            <CommandGroup heading="个人空间">
+              {personal.map((item) => (
+                <CommandItem
+                  key={item.id}
+                  value={`page-${item.id}-${item.label}`}
+                  keywords={quickJumpKeywords[item.id as Page]}
+                  onSelect={() => runQuickJump(() => navigate(item.id as Page))}
+                >
+                  {item.icon}
+                  <span>{item.label}</span>
+                  {navigationPage === item.id && (
+                    <CommandShortcut className="tracking-normal">
+                      当前
+                    </CommandShortcut>
+                  )}
+                </CommandItem>
+              ))}
+            </CommandGroup>
+            {isAdmin && (
+              <>
+                <CommandSeparator />
+                <CommandGroup heading="平台管理">
+                  {admin.map((item) => (
+                    <CommandItem
+                      key={item.id}
+                      value={`page-${item.id}-${item.label}`}
+                      keywords={quickJumpKeywords[item.id as Page]}
+                      onSelect={() =>
+                        runQuickJump(() => navigate(item.id as Page))
+                      }
+                    >
+                      {item.icon}
+                      <span>{item.label}</span>
+                      {navigationPage === item.id && (
+                        <CommandShortcut className="tracking-normal">
+                          当前
+                        </CommandShortcut>
+                      )}
+                    </CommandItem>
+                  ))}
+                </CommandGroup>
+              </>
+            )}
+            <CommandSeparator />
+            <CommandGroup heading="界面外观">
+              {(
+                [
+                  { value: "system", label: "外观：跟随系统", keywords: ["system", "auto", "外观"] },
+                  { value: "light", label: "外观：浅色模式", keywords: ["light", "白天", "外观"] },
+                  { value: "dark", label: "外观：深色模式", keywords: ["dark", "夜间", "暗黑", "外观"] },
+                ] as const
+              ).map((option) => (
+                <CommandItem
+                  key={option.value}
+                  value={`theme-${option.value}`}
+                  keywords={[...option.keywords]}
+                  onSelect={() => runQuickJump(() => setTheme(option.value))}
+                >
+                  <SettingOutlined aria-hidden="true" />
+                  <span>{option.label}</span>
+                  {theme === option.value && (
+                    <CommandShortcut className="tracking-normal">
+                      已启用
+                    </CommandShortcut>
+                  )}
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          </CommandList>
+        </Command>
+        </DialogContent>
+      </Dialog>
     </SidebarProvider>
   );
 }
@@ -1230,11 +1606,11 @@ function LoginForm({
   };
   return (
     <div className="login-page @container/login flex min-h-svh w-full min-w-0 items-center justify-center bg-background px-4 py-6 sm:p-8">
-      <div ref={loginFrame} className="w-full min-w-0 max-w-md overflow-hidden rounded-2xl border bg-card shadow-sm motion-safe:transition-[height] motion-safe:duration-200 motion-safe:ease-out @3xl/login:max-w-3xl">
+      <div ref={loginFrame} className="w-full min-w-0 max-w-md overflow-hidden rounded-lg border bg-card shadow-xs motion-safe:transition-[height] motion-safe:duration-200 motion-safe:ease-out @3xl/login:max-w-3xl">
       <div ref={loginLayout} className="grid min-w-0 @3xl/login:grid-cols-[minmax(0,0.75fr)_minmax(0,1fr)]">
         <aside aria-label={brand.name} className="relative flex min-w-0 flex-col justify-between gap-8 overflow-hidden bg-muted/40 p-5 @3xl/login:p-10">
           <div className="flex items-center gap-3">
-            <div className="flex size-10 items-center justify-center rounded-xl bg-primary text-primary-foreground"><BrandLogo className="size-7" /></div>
+            <div className="flex size-9 items-center justify-center rounded-md bg-primary text-primary-foreground"><BrandLogo className="size-5" /></div>
             <span className="min-w-0 truncate text-lg font-semibold tracking-tight">{brand.name}</span>
           </div>
           <svg aria-hidden="true" viewBox="0 0 280 220" fill="none" className="hidden h-40 w-full text-muted-foreground/30 @3xl/login:block">
@@ -1260,11 +1636,6 @@ function LoginForm({
             </div>
           )}
           {mode === "invite" && brand.registration === "closed" && <Notice title="账号注册已关闭" />}
-          {mode === "admin" && (
-            <p className="text-sm leading-relaxed text-muted-foreground">
-              使用平台管理员提供的令牌登录。
-            </p>
-          )}
           {inviteUncertain && (
             <Notice tone="warning" title="账号创建结果尚未确认">
               账号可能已创建。请返回账号登录，使用刚才设置的账号和密码登录；不要仅凭错误提示判断账号未创建。
@@ -1272,11 +1643,14 @@ function LoginForm({
           )}
           <ErrorNotice error={loginDisplayError(error, mode, passwordMFA)} />
           {mode === "login" && oidcStage ? <div className="space-y-4">
-            <Notice title={oidcStage === "mfa" ? "输入二次验证码" : "完成单点登录"}>
-              {oidcStage === "mfa" ? "身份验证已通过，请输入此账号的二次验证码。" : "身份验证已通过，请确认进入工作空间。"}
+            <Notice title={oidcStage === "mfa" ? "单点登录身份已验证" : "完成单点登录"}>
+              {oidcStage === "mfa" ? null : "身份验证已通过，请确认进入工作空间。"}
             </Notice>
-            <AppForm onFinish={(values) => oidcAction("complete", oidcStage === "mfa" ? String(values.totp || "") : undefined)}>
-              {oidcStage === "mfa" && <AppField name="totp" label="二次验证码" rules={[{ required: true, message: "请输入二次验证码" }, { pattern: /^[0-9]{6}$/, message: "请输入 6 位数字验证码" }]}>
+            <AppForm
+              initialValues={{ totp: "" }}
+              onFinish={(values) => oidcAction("complete", oidcStage === "mfa" ? String(values.totp || "") : undefined)}
+            >
+              {oidcStage === "mfa" && <AppField name="totp" label="二次验证码" description="输入验证器中的 6 位数字" rules={[{ required: true, message: "请输入二次验证码" }, { pattern: /^[0-9]{6}$/, message: "请输入 6 位数字验证码" }]}>
                 <LoginOTP autoFocus />
               </AppField>}
               <ActionButton type="submit" pending={busy} className="w-full">{oidcStage === "mfa" ? "验证并登录" : "完成单点登录"}</ActionButton>
@@ -1286,6 +1660,9 @@ function LoginForm({
             form={form}
             onFinish={submit}
             initialValues={{
+              username: "",
+              password: "",
+              totp: "",
               token:
                 mode === "invite"
                   ? new URLSearchParams(location.search).get("invite") || ""
@@ -1336,7 +1713,7 @@ function LoginForm({
                   label="密码"
                   description={
                     mode === "invite"
-                      ? "建议使用至少 12 位的字母、数字或符号组合"
+                      ? "至少 12 位（不超过 72 字节）"
                       : undefined
                   }
                   rules={[
@@ -1354,8 +1731,7 @@ function LoginForm({
                 </AppField>
                 {mode === "login" && passwordMFA && (
                   <div className="space-y-4 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-right-2 motion-safe:duration-200">
-                    <p className="text-sm text-muted-foreground">输入验证器中的 6 位验证码</p>
-                    <AppField name="totp" label="验证码" rules={[{ required: true, message: "请输入验证码" }, { pattern: /^[0-9]{6}$/, message: "请输入 6 位数字验证码" }]}>
+                    <AppField name="totp" label="验证码" description="输入验证器中的 6 位数字" rules={[{ required: true, message: "请输入验证码" }, { pattern: /^[0-9]{6}$/, message: "请输入 6 位数字验证码" }]}>
                       <LoginOTP autoFocus />
                     </AppField>
                     <ActionButton variant="ghost" disabled={busy} onClick={() => { setPasswordMFA(false); form.setFieldValue("totp", ""); setError(null); }}>返回账号登录</ActionButton>

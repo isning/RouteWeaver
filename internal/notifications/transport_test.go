@@ -22,6 +22,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -313,4 +314,105 @@ func TestSMTPSTARTTLSAuthenticatesOnlyAfterVerifiedUpgrade(t *testing.T) {
 		t.Fatal("upgraded SMTP did not accept stable event identity")
 	}
 	<-done
+}
+
+func TestDiscordWebhookHTTPSDelivery(t *testing.T) {
+	cert, roots := certificate(t, "discord.com")
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload struct {
+			Content         string
+			AllowedMentions struct {
+				Parse []string
+			} `json:"allowed_mentions"`
+		}
+		if r.Method != http.MethodPost || r.URL.Path != "/api/webhooks/123/fixture-only" ||
+			r.URL.Query().Get("wait") != "true" || json.NewDecoder(r.Body).Decode(&payload) != nil ||
+			payload.Content != "Fixture\nHello @everyone" || payload.AllowedMentions.Parse == nil ||
+			len(payload.AllowedMentions.Parse) != 0 {
+			t.Error("invalid Discord request")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{cert}}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	transport := NewSecureTransport()
+	transport.client = &http.Client{Transport: &http.Transport{
+		TLSClientConfig: &tls.Config{RootCAs: roots},
+		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, srv.Listener.Addr().String())
+		},
+	}}
+	settings := DefaultState().Settings
+	settings.Discord.Enabled = true
+	event := Event{EventID: "fixture", Title: "Fixture", Body: "Hello @everyone"}
+	if err := transport.Send(context.Background(), "discord", event, settings, Secrets{
+		DiscordWebhookURL: "https://discord.com/api/webhooks/123/fixture-only",
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTelegramHTTPSDeliveryRequiresProviderConfirmation(t *testing.T) {
+	cert, roots := certificate(t, "api.telegram.org")
+	const token = "123:fixture-only"
+	var responseBody atomic.Value
+	responseBody.Store(`{"ok":false,"description":"fixture rejection"}`)
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if r.Method != http.MethodPost || r.URL.Path != "/bot"+token+"/sendMessage" ||
+			json.NewDecoder(r.Body).Decode(&body) != nil ||
+			body["chat_id"] != "-100123" || body["text"] != "Fixture\nProvider reminder" || body["parse_mode"] != nil {
+			t.Error("incorrect Telegram request")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		_, _ = io.WriteString(w, responseBody.Load().(string))
+	}))
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{cert}}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	transport := NewSecureTransport()
+	transport.client = &http.Client{Transport: &http.Transport{
+		TLSClientConfig: &tls.Config{RootCAs: roots},
+		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, srv.Listener.Addr().String())
+		},
+	}}
+	settings := DefaultState().Settings
+	settings.Telegram = TelegramSettings{Enabled: true, ChatID: "-100123"}
+	event := Event{EventID: "fixture", Title: "Fixture", Body: "Provider reminder"}
+	send := func() error {
+		return transport.Send(context.Background(), "telegram", event, settings, Secrets{TelegramBotToken: token})
+	}
+	if err := send(); err == nil || strings.Contains(err.Error(), token) || strings.Contains(err.Error(), "fixture rejection") {
+		t.Fatal("Telegram rejection was accepted or leaked sensitive details")
+	}
+	responseBody.Store(`{"ok":true,"result":{"message_id":1}}`)
+	if err := send(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBotRateLimitResponseFormats(t *testing.T) {
+	for _, fixture := range []struct {
+		name, header, body string
+		want               time.Duration
+	}{
+		{"discord body", "", `{"retry_after":65.125}`, 65125 * time.Millisecond},
+		{"discord header", "90", `{"retry_after":65.125}`, 90 * time.Second},
+		{"telegram body", "", `{"ok":false,"parameters":{"retry_after":120}}`, 2 * time.Minute},
+		{"invalid value", "NaN", `{"retry_after":-1}`, 0},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			response := &http.Response{Header: make(http.Header), Body: io.NopCloser(strings.NewReader(fixture.body))}
+			response.Header.Set("Retry-After", fixture.header)
+			got := notificationRateLimit(response).(rateLimited)
+			if got.wait != fixture.want {
+				t.Errorf("wait = %s, want %s", got.wait, fixture.want)
+			}
+		})
+	}
 }

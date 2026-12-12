@@ -13,10 +13,12 @@ import (
 	"io"
 	"net/http"
 	"net/netip"
+	"reflect"
 	"routeweaver/internal/backup"
 	"routeweaver/internal/domain"
 	"routeweaver/internal/ipmeta"
 	"routeweaver/internal/render"
+	"routeweaver/internal/service"
 	"routeweaver/internal/store"
 	"strings"
 	"sync"
@@ -30,6 +32,7 @@ type StateBody struct {
 	store.State
 	Capabilities        []domain.Capability `json:"capabilities"`
 	DeploymentAvailable bool                `json:"deploymentAvailable"`
+	NodeBoundRoutes     map[string][]string `json:"nodeBoundRoutes,omitempty"`
 }
 type StateOutput struct{ Body StateBody }
 type MessageOutput struct {
@@ -37,23 +40,37 @@ type MessageOutput struct {
 		OK bool `json:"ok"`
 	}
 }
+type SubscriptionListenerStatus struct {
+	Address string `json:"address"`
+	Scheme  string `json:"scheme" enum:"http,https"`
+}
+
 type Options struct {
-	IPMetadata        interface{ Snapshot() *ipmeta.Database }
-	OIDC              *OIDCProvider
-	TrustedProxyCIDRs []string
-	PublicOrigin      string
-	BackupLimits      backup.Limits
-	BackupRestoreDir  string
-	BackupRestoreKey  []byte
-	AdminToken        string
-	UIDir             string
-	SecureCookies     bool
+	XrayGeoData               []domain.Artifact
+	SubscriptionListener      *SubscriptionListenerStatus
+	SubscriptionPublicOrigin  string
+	SubscriptionOnlyDedicated bool
+	IPMetadata                interface{ Snapshot() *ipmeta.Database }
+	RequestIPMetadataRefresh  func()
+	IPMetadataRefreshStatus   func() ipmeta.UpdateStatus
+	OIDC                      *OIDCProvider
+	TrustedProxyCIDRs         []string
+	PublicOrigin              string
+	BackupLimits              backup.Limits
+	BackupScheduleDir         string
+	BackupRestoreDir          string
+	BackupRestoreKey          []byte
+	AgentDistDir              string
+	AdminToken                string
+	UIDir                     string
+	SecureCookies             bool
 }
 type server struct {
 	trustedProxies           []netip.Prefix
 	s                        *store.Store
 	registry                 *render.Registry
 	opts                     Options
+	agentArtifacts           *agentArtifactStore
 	mu                       sync.Mutex
 	attempts                 map[string]attempt
 	subscriptionVerification *subscriptionVerification
@@ -80,9 +97,20 @@ func NewWithOptions(s *store.Store, registry *render.Registry, opts Options) htt
 	return newWithOptions(s, registry, opts, nil)
 }
 
+// NewWithSubscriptionListener shares verification challenges across the panel and
+// a dedicated subscription listener. Existing panel feed URLs are served by default.
+func NewWithSubscriptionListener(s *store.Store, registry *render.Registry, opts Options) (panel, subscriptions http.Handler) {
+	verification := newSubscriptionVerification()
+	return newWithOptions(s, registry, opts, verification), newRouter(s, registry, opts, verification, true)
+}
+
 // The private verifier parameter supports in-process TLS fixtures. Production
 // always creates the public-DNS-pinned, normal-TLS verifier.
 func newWithOptions(s *store.Store, registry *render.Registry, opts Options, verification *subscriptionVerification) http.Handler {
+	return newRouter(s, registry, opts, verification, false)
+}
+
+func newRouter(s *store.Store, registry *render.Registry, opts Options, verification *subscriptionVerification, subscriptionOnly bool) http.Handler {
 	origin, err := CanonicalPublicOrigin(opts.PublicOrigin)
 	if err != nil {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -101,10 +129,23 @@ func newWithOptions(s *store.Store, registry *render.Registry, opts Options, ver
 	if verification == nil {
 		verification = newSubscriptionVerification()
 	}
-	h := &server{trustedProxies: trusted, s: s, registry: registry, opts: opts, attempts: map[string]attempt{}, subscriptionVerification: verification}
+	h := &server{trustedProxies: trusted, s: s, registry: registry, opts: opts, agentArtifacts: newAgentArtifactStore(), attempts: map[string]attempt{}, subscriptionVerification: verification}
 	root := chi.NewRouter()
 	root.Use(h.headers)
-	root.NotFound(h.customSubscriptionFeed)
+	serveFeeds := subscriptionOnly || !opts.SubscriptionOnlyDedicated
+	if serveFeeds {
+		root.Use(func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				// Match custom feeds before Chi rejects HEAD against the UI GET fallback.
+				if r.Method == http.MethodHead && r.URL.Path != "/api" &&
+					!strings.HasPrefix(r.URL.Path, "/api/") && h.tryCustomSubscriptionFeed(w, r, true) {
+					return
+				}
+				next.ServeHTTP(w, r)
+			})
+		})
+		root.NotFound(h.withCustomSubscriptionFeed(http.NotFound))
+	}
 	root.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"status": "ok", "deploymentAvailable": false})
 	})
@@ -115,11 +156,15 @@ func newWithOptions(s *store.Store, registry *render.Registry, opts Options, ver
 		}
 		writeJSON(w, 200, map[string]string{"status": "ready"})
 	})
-	root.Get("/feed/verify/{challenge}", verification.serveChallenge)
-	root.Get("/feed/{token}", h.feed)
-	root.Get("/feed/{token}/bundle", h.feedBundle)
+	if serveFeeds {
+		h.registerPublicFeeds(root)
+	}
+	if subscriptionOnly {
+		return root
+	}
 	root.Route("/api", func(r chi.Router) {
 		r.Get("/branding", h.branding)
+		r.Get("/app.webmanifest", h.appManifest)
 		h.registerAgent(r)
 		r.Get("/auth/oidc", h.oidcMetadata)
 		r.Post("/auth/oidc/start", h.oidcStart)
@@ -147,11 +192,20 @@ func newWithOptions(s *store.Store, registry *render.Registry, opts Options, ver
 				config.OpenAPIPath = "/openapi"
 				config.DocsPath = "/docs"
 				config.SchemasPath = "/schemas"
+				config.Components.Schemas = huma.NewMapRegistry("#/components/schemas/", func(t reflect.Type, hint string) string {
+					if t == reflect.TypeFor[service.Plan]() || t == reflect.TypeFor[*service.Plan]() {
+						return "ServicePlan"
+					}
+					return huma.DefaultSchemaNamer(t, hint)
+				})
 				api := humachi.New(r, config)
 				huma.Get(api, "/state", func(ctx context.Context, in *struct{}) (*StateOutput, error) {
 					st, e := s.State()
 					if e != nil {
 						return nil, huma.Error500InternalServerError("cannot read state")
+					}
+					for i := range st.Nodes {
+						st.Nodes[i] = redactNodeRecord(st.Nodes[i])
 					}
 					for i := range st.Users {
 						overview, err := h.overviewContext(ctx, st.Users[i].ID, time.Now())
@@ -160,19 +214,91 @@ func newWithOptions(s *store.Store, registry *render.Registry, opts Options, ver
 						}
 						st.Users[i].UsedBytes = overview.Usage.WeightedBytes
 					}
-					return &StateOutput{Body: StateBody{State: st, Capabilities: registry.Capabilities()}}, nil
+					nodeBoundRoutes := map[string][]string{}
+					if pathRaws, err := s.List("forwarding-paths"); err == nil {
+						seen := map[string]map[string]bool{}
+						addBinding := func(nodeID, pathName string) {
+							if nodeID == "" || pathName == "" {
+								return
+							}
+							if seen[nodeID] == nil {
+								seen[nodeID] = map[string]bool{}
+							}
+							if !seen[nodeID][pathName] {
+								seen[nodeID][pathName] = true
+								nodeBoundRoutes[nodeID] = append(nodeBoundRoutes[nodeID], pathName)
+							}
+						}
+						for _, raw := range pathRaws {
+							var fp domain.ForwardingPath
+							if json.Unmarshal(raw, &fp) != nil || fp.ID == "" {
+								continue
+							}
+							name := fp.Name
+							if name == "" {
+								name = fp.ID
+							}
+							for _, hop := range fp.Hops {
+								if hop.ConnectorID != "" {
+									addBinding(hop.ConnectorID, name)
+								}
+								if hop.DefaultAction.Kind == "forward" && hop.DefaultAction.Ref != "" {
+									addBinding(hop.DefaultAction.Ref, name)
+								}
+								for _, rule := range hop.Rules {
+									if rule.Action.Kind == "forward" && rule.Action.Ref != "" {
+										addBinding(rule.Action.Ref, name)
+									}
+								}
+							}
+						}
+					}
+					var boundOut map[string][]string
+					if len(nodeBoundRoutes) > 0 {
+						boundOut = nodeBoundRoutes
+					}
+					return &StateOutput{Body: StateBody{State: st, Capabilities: registry.Capabilities(), NodeBoundRoutes: boundOut}}, nil
 				})
 				registerCRUD(api, s, registry)
 				registerRender(api, s, registry)
 				registerSubscriptions(api, s, registry, h)
+				registerAdminOperationSpecs(api)
 			})
 		})
 	})
 	if opts.UIDir != "" {
-		root.Get("/*", serveUI(opts.UIDir))
+		serve := serveUI(opts.UIDir)
+		if serveFeeds {
+			serve = h.withCustomSubscriptionFeed(serve)
+		} else {
+			serve = h.withoutCustomSubscriptionFeed(serve)
+		}
+		root.Get("/*", serve)
 	}
 	return root
 }
+func (h *server) registerPublicFeeds(r chi.Router) {
+	r.Get("/feed/verify/{challenge}", h.subscriptionVerification.serveChallenge)
+	for _, feed := range []struct {
+		path    string
+		handler http.HandlerFunc
+	}{
+		{"/feed/{token}", h.withCustomSubscriptionFeed(h.feed)},
+		{"/feed/{token}/bundle", h.withCustomSubscriptionFeed(h.feedBundle)},
+		{"/feed/{token}/config", h.withCustomSubscriptionFeed(h.feedConfig)},
+		{"/feed/{token}/info", h.withCustomSubscriptionFeed(h.feedInfo)},
+		{"/feed/{token}/links", h.withCustomSubscriptionFeed(h.feedLinks)},
+		{"/feed/{token}/links-base64", h.withCustomSubscriptionFeed(h.feedEncodedLinks)},
+		{"/feed/{token}/xray", h.withCustomSubscriptionFeed(h.feedXray)},
+		{"/feed/{token}/mihomo", h.withCustomSubscriptionFeed(h.feedMihomo)},
+		{"/feed/{token}/sing-box", h.withCustomSubscriptionFeed(h.feedSingBox)},
+		{"/feed/{token}/happ", h.withCustomSubscriptionFeed(h.feedHapp)},
+	} {
+		r.Get(feed.path, feed.handler)
+		r.Head(feed.path, feed.handler)
+	}
+}
+
 func (h *server) headers(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -183,6 +309,11 @@ func (h *server) headers(next http.Handler) http.Handler {
 		bodyLimit := int64(2 << 20)
 		if r.URL.Path == "/api/me/resources/import" {
 			bodyLimit = 12 << 20
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/me/profiles/import/") {
+			// The decoded profile is capped at 16 MiB; JSON escaping can expand
+			// its request representation, so leave bounded envelope headroom.
+			bodyLimit = 34 << 20
 		}
 		if r.URL.Path == "/api/admin/backups/preview" || r.URL.Path == "/api/admin/backups/restore" {
 			bodyLimit = 23 << 20

@@ -11,8 +11,8 @@ for (const width of [1440, 390, 320]) {
     await signIn(page, baseURL, "admin");
     const host = { id: "dashboard-host", name: "Tokyo gateway", address: "tokyo.example.test" };
     const cores = [
-      { id: "entry-core", hostId: host.id, name: "Public entry", adapterId: "routeweaver/xray", version: "26.3.27-rw1" },
-      { id: "relay-core", hostId: host.id, name: "Regional relay", adapterId: "routeweaver/sing-box", version: "1.14.4" },
+      { id: "entry-core", hostId: host.id, name: "Public entry", adapterId: "routeweaver/managed-xray", version: "26.10.31-rw1" },
+      { id: "relay-core", hostId: host.id, name: "Regional relay", adapterId: "routeweaver/managed-sing-box", version: "1.14.4-rw1" },
     ];
     const endpoint = { id: "entry", instanceId: cores[0].id, name: "TLS entry", connection: { protocol: "vless", host: "0.0.0.0", port: 443 } };
     const inventory: Record<string, unknown> = {
@@ -53,7 +53,7 @@ for (const width of [1440, 390, 320]) {
     await page.screenshot({ path: screenshot, fullPage: true });
     await info.attach(`server-dashboard-overview-${width}`, { path: screenshot, contentType: "image/png" });
     const failedCore = workspace.locator(".subscription-row").filter({ has: page.getByRole("heading", { name: "Regional relay", exact: true }) });
-    await failedCore.getByRole("button", { name: "查看接入与配置", exact: true }).click();
+    await failedCore.getByRole("button", { name: "管理核心", exact: true }).click();
     await expect(page).toHaveURL(/instance=relay-core/);
     await expect(page.getByRole("region", { name: "Tokyo gateway的Regional relay", exact: true })).toBeVisible();
     expect(writes).toEqual([]);

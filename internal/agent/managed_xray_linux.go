@@ -25,7 +25,10 @@ func privateSocketPath(path string) error {
 	if !filepath.IsAbs(path) || len(path) > 100 {
 		return errors.New("bounded absolute private socket path required")
 	}
-	dir := filepath.Dir(path)
+	return privateSocketDirectory(filepath.Dir(path))
+}
+
+func privateSocketDirectory(dir string) error {
 	st, e := os.Lstat(dir)
 	if e != nil {
 		return e

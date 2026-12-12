@@ -13,6 +13,7 @@ for (const width of [390, 1440]) {
       publicHost: "entry.invalid", publicPort: 443, status: "draft", diagnostics: [], pendingChanges: true,
       savedPath: { hops: [] } };
     const fixtures: Record<string, unknown> = {
+      "/api/branding": { name: "RouteWeaver", timezone: "UTC+8", registration: "invite" },
       "/api/auth/me": { user: { id: "reviewer", name: "审查管理员", role: "admin" }, csrfToken: "synthetic-only" },
       "/api/published-routes": [route], "/api/published-routes/review-line/resolve": route,
       "/api/hosts": [], "/api/core-instances": [], "/api/managed-endpoints": [], "/api/links": [],

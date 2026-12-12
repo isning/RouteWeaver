@@ -30,23 +30,24 @@ without increasing the ceiling or extending its lease. The canonical ledger is
 preserved. At the anchor, this guard releases and existing calendar rules apply.
 Unlimited quota and legacy zero-anchor no-reset behavior are unchanged.
 
-## Accounting decisions deliberately left open
+## Accounting decisions clarified on 2026-11-22
 
-No calendar/ledger migration or retroactive debit/refund was performed. Before a
-broader repair or rollout, decide:
+The product rule is now explicit: when an entitlement's `StartsAt` is earlier
+than its cycle anchor, the user receives no service before the anchor and no
+quota is consumed in that interval. Service and the new cycle quota begin at the
+anchor. There is no introductory consumption to reset or carry forward. The
+cycle anchor remains the accounting-window boundary; earlier historical ledger
+records are not rewritten, refunded, or moved. Any settlement from a budget
+issued by an older implementation remains auditable historical usage rather
+than a new pre-anchor grant.
 
-1. Is pre-anchor service prohibited, governed by an introductory quota window, or
-   charged against the first regular cycle?
-2. At the anchor, does introductory consumption reset or carry forward?
-3. Should existing pre-anchor consumption remain historical-only or receive an
-   explicit auditable adjustment? Original measurements must not be rewritten.
-4. May policy edits exclude already-settled usage by moving the anchor, or must
-   such changes go through a separately reviewed reset/migration operation?
+One separate policy-edit question remains open: whether changing an established
+anchor may exclude already-settled usage, or must use a separately reviewed,
+auditable reset operation. No calendar/ledger migration or retroactive debit or
+refund was performed. Original measurements remain unchanged.
 
-The current code's existing post-anchor usage selection is not redefined by this
-containment. Moving a calendar after the fact and old affected accounts still
-require review. No live accounts, nodes, enrollment or production data were
-inspected or modified for this change.
+No live accounts, nodes, enrollment or production data were inspected or
+modified for this decision.
 
 ## Verification
 
@@ -59,6 +60,11 @@ Public storage/admission seams in `admission_future_anchor_test.go` cover:
   preserved historical pre-anchor usage;
 - shared service-policy-fence rejection without partial writes;
 - hold-to-anchor resumption without changing the saved policy or inventing usage.
+
+The clarified policy is covered at the public service, admission, policy-fence
+and publication boundaries: before the anchor service access is denied and no
+new byte budget is issued; at the anchor service becomes active and the cycle
+quota is available. Existing settled history remains intact.
 
 The initial future-anchor admission and service-fence tests failed before the
 safeguard and passed afterward. Focused quota/admission/fence regressions and the

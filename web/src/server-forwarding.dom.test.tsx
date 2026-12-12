@@ -48,8 +48,8 @@ function setup(
     id: "fra-core",
     hostId: "fra",
     name: "FRA core",
-    adapterId: "routeweaver/xray",
-    version: "26.3.27",
+    adapterId: "routeweaver/managed-xray",
+    version: "26.10.31-rw1",
   };
   const listener = {
     id: "fra-listener",
@@ -192,7 +192,7 @@ it("shows an explicit reject default as reject in the list, detail, review and e
   await user.click(
     within(detail).getByRole("button", { name: "编辑转发路径" }),
   );
-  const editor = await screen.findByRole("dialog", {
+  const editor = await screen.findByRole("region", {
     name: "编辑 Reject draft",
   });
   expect(within(editor).getByText("拒绝连接", {})).toBeTruthy();
@@ -231,7 +231,7 @@ it("shows conditional forwarding without inventing an execution chain or offerin
   await user.click(
     within(detail).getByRole("button", { name: "编辑转发路径" }),
   );
-  const editor = await screen.findByRole("dialog", {
+  const editor = await screen.findByRole("region", {
     name: "编辑 Reject draft",
   });
   expect(within(editor).getByRole("combobox", { name: /规则 1 条件类型/ }).textContent).toContain("域名后缀");
@@ -259,7 +259,7 @@ it("shows conditional forwarding without inventing an execution chain or offerin
   expect(requests.some((path) => path.endsWith("/publish"))).toBe(false);
 });
 
-it("explains same-core unavailable endpoint choices at the actual next-hop decision", async () => {
+it("allows a different listener on the same core while disabling the repeated endpoint", async () => {
   const user = userEvent.setup();
   setup(false, (deployment) => {
     delete deployment.ir.programs[0].defaultAction;
@@ -269,7 +269,7 @@ it("explains same-core unavailable endpoint choices at the actual next-hop decis
       name: "编辑转发路径 Reject draft",
     }),
   );
-  const editor = await screen.findByRole("dialog", {
+  const editor = await screen.findByRole("region", {
     name: "编辑 Reject draft",
   });
   await user.click(within(editor).getByRole("button", { name: "第 1 跳更多操作" }));
@@ -294,13 +294,13 @@ it("explains same-core unavailable endpoint choices at the actual next-hop decis
   );
   expect(
     within(editor).getByText(
-      "此端点不能插入当前位置；同一核心不能重复使用，外部代理也不能转移到另一核心。",
+      "此端点与当前位置的转发设置不兼容",
       {},
     ),
   ).toBeTruthy();
   expect(
     document.querySelectorAll("[cmdk-item][aria-disabled=true]").length,
-  ).toBeGreaterThanOrEqual(2);
+  ).toBe(1);
   expect(
     (
       within(editor).getByRole("button", {
@@ -424,7 +424,7 @@ it("retains a newer server choice when an earlier endpoint reveal resolves", asy
     return originalFetch(input, init);
   }));
   await user.click(await screen.findByRole("button", { name: "编辑转发路径 Reject draft" }));
-  const editor = await screen.findByRole("dialog", { name: "编辑 Reject draft" });
+  const editor = await screen.findByRole("region", { name: "编辑 Reject draft" });
   await user.click(within(editor).getByRole("button", { name: "配置第 1 跳 FRA listener" }));
   await user.click(within(editor).getByRole("combobox", { name: "第 1 跳端点" }));
   await user.click(screen.getByRole("option", { name: /FRA alternate/ }));

@@ -8,6 +8,7 @@ import "fmt"
 type PublishedRouteHop struct {
 	Kind        string `json:"kind"`
 	EndpointID  string `json:"endpointId,omitempty"`
+	IngressID   string `json:"ingressId,omitempty"`
 	ConnectorID string `json:"connectorId,omitempty"`
 }
 

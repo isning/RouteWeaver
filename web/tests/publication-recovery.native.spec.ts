@@ -70,7 +70,7 @@ for (const width of [1440, 390]) {
         expect(savedResponse.status()).toBe(200);
         const saved = await savedResponse.json();
         const savedDiagnostic =
-          "MANAGED_PRINCIPALS_REQUIRED: authenticated VLESS principals required";
+          "MANAGED_PRINCIPALS_REQUIRED: authenticated Xray principals required";
         expect(saved.diagnostics).toEqual([savedDiagnostic]);
         await page.goto(`/#routes?deployment=${draft.id}`);
         const detail = page.getByRole("dialog", {
@@ -112,7 +112,7 @@ for (const width of [1440, 390]) {
           .check();
         await review
           .getByRole("checkbox", {
-            name: "已确认目标实例可执行当前额度策略",
+            name: "确认按已入账用量同步额度停用",
             exact: true,
           })
           .check();
@@ -138,13 +138,12 @@ for (const width of [1440, 390]) {
       });
       const openStatus = async () => {
         await page.goto("/#servers");
-        await page.getByRole("tab", { name: /^核心实例 / }).click();
-        await page
-          .getByRole("row")
-          .filter({ hasText: instance.name })
-          .getByRole("button", { name: "查看状态", exact: true })
-          .click();
-        await expect(page.getByRole("tab", { name: "核心与监听", exact: true })).toHaveAttribute("aria-selected", "true");
+        await page.getByRole("button", { name: host.name, exact: true }).click();
+        const server = page.getByRole("region", { name: host.name, exact: true });
+        await server.getByRole("tab", { name: "核心与监听", exact: true }).click();
+        await expect(server.getByRole("tab", { name: "核心与监听", exact: true })).toHaveAttribute("aria-selected", "true");
+        await server.getByRole("button", { name: "管理核心", exact: true }).click();
+        await expect(status.getByRole("tab", { name: "监听与运行", exact: true })).toHaveAttribute("aria-selected", "true");
         await expect(status).toBeVisible();
       };
       const refresh = async () => {

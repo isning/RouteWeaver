@@ -10,7 +10,7 @@ import (
 
 func TestCoreDiagnosticsAreScopedIdempotentBoundedAndExpire(t *testing.T) {
 	s, _, _, now := diagnosticStoreFixture(t)
-	r := diagnostics.CoreReport{Scope: domain.InstanceScope{NodeID: "node", InstanceID: "one", EnrollmentEpoch: "epoch"}, Sequence: 1, Events: []diagnostics.CoreEvent{{AdapterID: "routeweaver/xray", Version: "26.3.27", Code: "listener_address_in_use", ObservedAt: now}}}
+	r := diagnostics.CoreReport{Scope: domain.InstanceScope{NodeID: "node", InstanceID: "one", EnrollmentEpoch: "epoch"}, Sequence: 1, Events: []diagnostics.CoreEvent{{AdapterID: "routeweaver/managed-xray", Version: "26.10.31-rw1", Code: "listener_address_in_use", ObservedAt: now}}}
 	r.Digest = diagnostics.CoreReportDigest(r)
 	if _, e := s.AcceptCoreDiagnostics(r, now); e != nil {
 		t.Fatal(e)

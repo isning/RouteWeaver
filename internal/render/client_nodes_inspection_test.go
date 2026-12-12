@@ -21,9 +21,21 @@ func TestNodesInspectionBoundsAggregateValuesBeforeOptionalComparison(t *testing
 func TestNodesInspectionMatchesActualPortableEmission(t *testing.T) {
 	for _, target := range []render.Target{{AdapterID: "mihomo", Version: render.MihomoVersion}, {AdapterID: "sing-box", Version: render.SingBoxVersion}} {
 		t.Run(target.AdapterID, func(t *testing.T) {
-			for _, transport := range []string{"tcp", "ws", "httpupgrade", "grpc"} {
+			transports := []string{"tcp", "ws", "httpupgrade", "grpc"}
+			if target.AdapterID == "sing-box" {
+				transports = append(transports, "quic", "http")
+			}
+			for _, transport := range transports {
 				p := clientProfile()
 				p.Endpoints = append(p.Endpoints, domain.ClientEndpoint{ID: "vless", Name: "Vless", OwnerID: p.OwnerID, Origin: "imported", Connection: domain.Connection{Protocol: "vless", Host: "vless.example", Port: 443, UUID: "00000000-0000-4000-8000-000000000001", TLS: &domain.TLSOptions{Enabled: true, Fingerprint: "chrome", ALPN: []string{"h2"}}, Transport: &domain.TransportOptions{Type: transport}}})
+				if transport == "quic" {
+					p.Endpoints[2].Connection.TLS.Fingerprint = ""
+					p.Endpoints[2].Connection.TLS.ALPN = []string{"h3"}
+				}
+				if transport == "ws" {
+					p.Endpoints[2].Connection.Transport.MaxEarlyData = 2048
+					p.Endpoints[2].Connection.Transport.EarlyDataHeaderName = "Sec-WebSocket-Protocol"
+				}
 				rendered, err := render.DefaultClients().Render(p, target, render.NodesOnly)
 				if err != nil {
 					t.Fatal(err)
@@ -41,7 +53,9 @@ func TestNodesInspectionMatchesActualPortableEmission(t *testing.T) {
 						t.Fatal("private inspector accidentally serializable")
 					}
 				}
-				p.Endpoints[2].Connection.TLS.Fingerprint = "Chrome"
+				if transport != "quic" {
+					p.Endpoints[2].Connection.TLS.Fingerprint = "Chrome"
+				}
 				next, err := render.DefaultClients().Render(p, target, render.NodesOnly)
 				if err != nil {
 					t.Fatal(err)
@@ -80,5 +94,25 @@ func TestNodesInspectionRejectsUnverifiedFrozenAssociation(t *testing.T) {
 	nodes, err := render.InspectNodesOnly(target, render.NodesOnly, []domain.Artifact{{Path: "mihomo-nodes.json", Content: `{"proxies":[]}`}}, nil)
 	if err != nil || len(nodes) != 0 {
 		t.Fatal("complete empty became unavailable")
+	}
+}
+
+func TestNodesInspectionPreservesProxyTLSAndSOCKSVersion(t *testing.T) {
+	for _, target := range []render.Target{{AdapterID: "mihomo", Version: render.MihomoVersion}, {AdapterID: "sing-box", Version: render.SingBoxVersion}} {
+		t.Run(target.AdapterID, func(t *testing.T) {
+			profile := clientProfile()
+			profile.Endpoints = append(profile.Endpoints, domain.ClientEndpoint{ID: "https", Name: "HTTPS", OwnerID: profile.OwnerID, Origin: "imported", Connection: domain.Connection{Protocol: "http", Host: "proxy.example", Port: 443, Username: "fixture", Password: "fixture-only", TLS: &domain.TLSOptions{Enabled: true, ServerName: "tls.example"}}})
+			if target.AdapterID == "sing-box" {
+				profile.Endpoints = append(profile.Endpoints, domain.ClientEndpoint{ID: "socks4a", Name: "SOCKS4a", OwnerID: profile.OwnerID, Origin: "imported", Connection: domain.Connection{Protocol: "socks4a", Host: "proxy.example", Port: 1080, Username: "fixture"}})
+			}
+			result, err := render.DefaultClients().Render(profile, target, render.NodesOnly)
+			if err != nil {
+				t.Fatal(err)
+			}
+			nodes, err := render.InspectNodesOnly(target, render.NodesOnly, result.Artifacts, result.NameAllocations)
+			if err != nil || len(nodes) != len(profile.Endpoints) {
+				t.Fatalf("new proxies unavailable for inspection: %v", err)
+			}
+		})
 	}
 }

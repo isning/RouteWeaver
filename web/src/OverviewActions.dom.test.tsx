@@ -145,7 +145,7 @@ it("does not infer platform quota tasks from incomplete publication inventory", 
   expect(screen.queryByText("平台服务即将到期")).toBeNull();
 });
 
-it("matches the warm attention panel and gives real task kinds distinct decorative icons", async () => {
+it("matches the warning attention panel and gives real task kinds distinct decorative icons", async () => {
   const go = mount(
     {
       "/me/sources": [
@@ -179,12 +179,12 @@ it("matches the warm attention panel and gives real task kinds distinct decorati
   );
   await screen.findByText("平台流量剩余不足 10%");
   const panel = screen.getByRole("region", { name: /需要你处理/ });
-  expect(panel.className).toContain("bg-amber-50/60");
-  expect(panel.className).toContain("border-amber-200");
-  expect(panel.className).toContain("dark:bg-amber-950/20");
-  expect(panel.className).toContain("dark:border-amber-900/60");
+  // A white console card with a semantic warning frame and header band.
+  expect(panel.className).toContain("bg-card");
+  expect(panel.className).toContain("border-warning/35");
+  expect(panel.querySelector("h2")!.parentElement!.className).toContain("bg-warning/[0.06]");
   const list = panel.querySelector("ul")!;
-  expect(list.className).toContain("divide-amber-200/70");
+  expect(list.className).toContain("divide-y");
   fireEvent.click(screen.getByRole("button", { name: /展开其余/ }));
   for (const [title, icon] of [
     ["来源 更新失败", "lucide-file-input"],
@@ -197,8 +197,7 @@ it("matches the warm attention panel and gives real task kinds distinct decorati
     const svg = screen.getByText(title).closest("li")!.querySelector("svg")!;
     expect(svg.classList.contains(icon)).toBe(true);
     expect(svg.getAttribute("aria-hidden")).toBe("true");
-    expect(svg.classList.contains("text-amber-600")).toBe(true);
-    expect(svg.classList.contains("dark:text-amber-400")).toBe(true);
+    expect(svg.classList.contains("text-warning")).toBe(true);
   }
   fireEvent.click(
     screen.getByText("有改动待发布").closest("li")!.querySelector("button")!,

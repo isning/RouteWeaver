@@ -1,9 +1,6 @@
 package render_test
 
 import (
-	"os"
-	"os/exec"
-	"path/filepath"
 	"routeweaver/internal/domain"
 	"routeweaver/internal/importer"
 	"routeweaver/internal/render"
@@ -56,13 +53,14 @@ func TestTrojanClientImportRenderRoundtrip(t *testing.T) {
 		}
 	}
 }
-func TestTrojanGenericServerAndManagedBoundary(t *testing.T) {
-	for _, target := range []render.Target{{AdapterID: render.ServerAdapterXray, Version: render.XrayVersion}, {AdapterID: render.ServerAdapterSingBox, Version: render.SingBoxVersion}} {
+func TestTrojanServerAndManagedBoundary(t *testing.T) {
+	for _, target := range []render.Target{{AdapterID: render.ServerAdapterManagedXray, Version: render.ManagedXrayVersion}, {AdapterID: render.ServerAdapterManagedSingBox, Version: render.ManagedSingBoxVersion}} {
 		ir := serverIR(target.AdapterID, target.Version)
 		p := &ir.Programs[0]
 		p.Listener.Connection = trojanConnection("ws")
 		p.Listener.Connection.Host = "127.0.0.1"
 		p.Listener.Connection.Transport.Headers = nil
+		setTestListenerPrincipal(p, domain.PrincipalCredential{Password: "trojan-fixture"})
 		p.TLS = &domain.ServerTLSOptions{CertificatePath: "tls/cert.pem", KeyPath: "tls/key.pem"}
 		p.Egress = []domain.Connection{trojanConnection("grpc")}
 		artifacts, err := render.DefaultServers().Render(ir)
@@ -72,8 +70,7 @@ func TestTrojanGenericServerAndManagedBoundary(t *testing.T) {
 		if !strings.Contains(artifacts[0].Content, `"trojan"`) || !strings.Contains(artifacts[0].Content, `"password": "trojan-fixture"`) {
 			t.Fatal("Trojan auth dropped")
 		}
-		p.Instance.AdapterID = render.ServerAdapterManagedXray
-		p.Instance.Version = render.ManagedXrayVersion
+		p.Listener.Authentication = ""
 		if _, err = render.DefaultServers().Render(ir); err == nil {
 			t.Fatal("managed accounting bypass accepted")
 		}
@@ -85,9 +82,8 @@ func TestNativeTrojanConfigurationMatrix(t *testing.T) {
 		for _, target := range nativeProtocolTargets() {
 			kind := target.kind
 			t.Run(kind+"/"+target.Version+"/"+transport, func(t *testing.T) {
-				binary := target.binary(t)
 				var artifacts []domain.Artifact
-				if strings.HasSuffix(kind, "-server") {
+				if target.isManaged() {
 					ir := serverIR(target.AdapterID, target.Version)
 					p := &ir.Programs[0]
 					p.Listener.Connection = trojanConnection(transport)
@@ -96,11 +92,17 @@ func TestNativeTrojanConfigurationMatrix(t *testing.T) {
 					cert, key := serverCertificate(t)
 					p.TLS = &domain.ServerTLSOptions{CertificatePath: "tls/cert.pem", KeyPath: "tls/key.pem", CertificatePEM: cert, PrivateKeyPEM: key}
 					p.Egress = []domain.Connection{trojanConnection(transport)}
-					if kind == "xray-server" && transport == "grpc" {
+					if target.AdapterID == render.ServerAdapterManagedXray && transport == "grpc" {
 						p.Egress[0].Transport.Authority = "grpc.example"
 					}
 					var err error
-					artifacts, err = render.DefaultServers().Render(ir)
+					artifacts, err = renderNativeServer(ir)
+					if target.AdapterID == render.ServerAdapterManagedSingBox && transport == "grpc" {
+						if err == nil || !strings.Contains(err.Error(), "MANAGED_TRANSPORT_UNVERIFIED") {
+							t.Fatalf("expected MANAGED_TRANSPORT_UNVERIFIED for sing-box gRPC ingress, got %v", err)
+						}
+						return
+					}
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -113,33 +115,7 @@ func TestNativeTrojanConfigurationMatrix(t *testing.T) {
 					}
 					artifacts = result.Artifacts
 				}
-				dir := t.TempDir()
-				for _, a := range artifacts {
-					path := filepath.Join(dir, a.Path)
-					if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-						t.Fatal(err)
-					}
-					if err := os.WriteFile(path, []byte(a.Content), 0600); err != nil {
-						t.Fatal(err)
-					}
-				}
-				file := filepath.Join(dir, artifacts[0].Path)
-				cwd := filepath.Dir(file)
-				args := []string{"-t", "-d", cwd, "-f", file}
-				if strings.HasPrefix(kind, "sing-box") {
-					args = []string{"check", "-c", file}
-				}
-				if kind == "xray-server" {
-					args = []string{"run", "-test", "-format", "json", "-config", file}
-				}
-				cmd := exec.Command(binary, args...)
-				cmd.Dir = cwd
-				if kind == "xray-server" {
-					cmd.Env = append(os.Environ(), "XRAY_LOCATION_CERT="+cwd, "XRAY_LOCATION_ASSET="+cwd)
-				}
-				if output, err := cmd.CombinedOutput(); err != nil {
-					t.Fatalf("native check: %v\n%s", err, output)
-				}
+				target.checkArtifacts(t, artifacts)
 			})
 		}
 	}

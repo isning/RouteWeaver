@@ -22,7 +22,12 @@ func pathSelectionFixture(t *testing.T) (*store.Store, *httptest.Server, httpapi
 	// selects it without rewriting those programs, principals or credentials.
 	d.IR.Programs[0].Connectors[0].ID = "y"
 	d.IR.Programs[0].Connectors[1].Via = "y"
-	d.IR.Programs[0].Principals[0].RouteID = "mixed-route"
+	for i := range d.IR.Programs[0].Connectors {
+		if strings.HasPrefix(d.IR.Programs[0].Connectors[i].ID, "transit_") {
+			d.IR.Programs[0].Connectors[i].Via = "y"
+		}
+	}
+	d.IR.Programs[0].Principals = nil
 	if err := s.Put("server-deployments", d.ID, d); err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +215,11 @@ func TestPublishedPathSelectionRefusesUnsupported(t *testing.T) {
 			case "ingress":
 				in["hops"] = mixedHops("uk")
 			case "principal":
-				d.IR.Programs[0].Principals[0].Action = domain.ActionRef{Kind: "direct"}
+				d.IR.Programs[0].Principals = []domain.ServerPrincipal{{
+					SubjectID: "path-subject", AccountID: "path-account", RouteID: "mixed-route", CredentialVersion: "path-v1",
+					Credential: domain.PrincipalCredential{UUID: "00000000-0000-4000-8000-000000000001"},
+					Action:     domain.ActionRef{Kind: "direct"},
+				}}
 				if err := s.Put("server-deployments", d.ID, d); err != nil {
 					t.Fatal(err)
 				}

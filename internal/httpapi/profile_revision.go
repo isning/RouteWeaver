@@ -14,9 +14,13 @@ import (
 func (h *server) tenantRecordView(owner, kind string, raw json.RawMessage, reveal bool) json.RawMessage {
 	view := raw
 	if !reveal {
-		view = redactTenantRecord(kind, raw)
+		if kind == wireGuardClientKind {
+			view, _ = json.Marshal(serverSummary(raw))
+		} else {
+			view = redactTenantRecord(kind, raw)
+		}
 	}
-	if kind != "profiles" && kind != "resources" && kind != "collections" {
+	if kind != "profiles" && kind != "resources" && kind != "collections" && kind != wireGuardClientKind {
 		return view
 	}
 	var value map[string]any

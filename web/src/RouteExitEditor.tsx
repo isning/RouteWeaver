@@ -191,7 +191,7 @@ export function RouteExitEditor({
   const existingProgram = baseline.deployment.ir.programs.find(
     (program) => program.listener.id === endpointId,
   );
-  const needsTLS = !!selected?.connection.tls?.enabled && !selected.certificateId && !selected.realityServer && !existingProgram;
+  const needsTLS = !!selected?.connection.tls?.enabled && !selected.certificateId && !selected.realityServer && !selected.tlsCertificateProvider && !selected.tlsCertificateProviderConfig && !existingProgram;
   const entry = baseline.deployment.ir.programs.find(
     (program) => program.listener.id === baseline.route.endpointIds[0],
   );
@@ -432,7 +432,7 @@ export function RouteExitEditor({
   };
   return (
     <TaskSheet
-      className="[&_button]:min-h-11 [&_button]:min-w-11"
+      className="[&_button]:min-h-11 sm:[&_button]:min-h-9 [&_button]:min-w-11 sm:[&_button]:min-w-9"
       title={`更换「${route.name}」的出口`}
       open={open}
       onOpenChange={(next) => {

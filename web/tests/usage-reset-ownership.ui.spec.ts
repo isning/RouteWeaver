@@ -43,6 +43,7 @@ async function fixture(page: Page, baseURL: string | undefined, writeMode: Write
     throw new Error("Synthetic usage-reset ownership requires loopback");
   const origin = new URL(baseURL).origin;
   const reads: Record<string, unknown> = {
+    "/api/branding": { name: "RouteWeaver", timezone: "UTC+8", registration: "invite" },
     "/api/auth/me": { user: { id: "synthetic-reset-admin", name: "合成管理员", role: "admin" }, csrfToken: csrf },
     "/api/state": { users: [account], nodes: [], routes: [], revisions: [], capabilities: [] },
     // Back/Forward journeys visit Services, which mounts RateSettings.
@@ -77,7 +78,7 @@ async function fixture(page: Page, baseURL: string | undefined, writeMode: Write
     if (url.origin !== origin || url.username || url.password || url.hash)
       return reject("external or metadata-bearing request");
     if (!url.pathname.startsWith("/api/")) {
-      const staticPath = ["/", "/favicon.ico", "/@vite/client", "/@react-refresh"].includes(url.pathname) ||
+      const staticPath = ["/", "/favicon.ico", "/theme-init.js", "/icons/app-192.png", "/@vite/client", "/@react-refresh"].includes(url.pathname) ||
         /^\/(?:src|node_modules|assets)\/[^?#]+\.(?:[cm]?[jt]sx?|css|woff2?|ttf|svg)$/.test(url.pathname);
       const staticQuery = [...url.searchParams].every(([key, value]) =>
         (key === "v" && /^[a-zA-Z0-9_-]+$/.test(value)) ||
@@ -305,7 +306,7 @@ for (const width of [390, 1440]) {
         await page.keyboard.press("Enter");
         await expect(c.review).toBeVisible();
         ledger.resetReviews++;
-        await expect(c.review.getByText("本周期已用额度会清零，历史与自动重置日期保留。", { exact: true })).toBeVisible();
+        await expect(c.review.getByText("本周期已用流量将清零并重新累计，历史用量记录与自动重置周期保持不变。", { exact: true })).toBeVisible();
         expect(await capture(page, info, "reset-review", c.review, c.resetCancel))
           .toMatchObject({ focused: true, focusVisible: true, inViewport: true, hit: true });
         await page.keyboard.press("Enter");

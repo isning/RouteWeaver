@@ -11,7 +11,7 @@ import userEvent from "@testing-library/user-event";
 import { UIProviders } from "./ui-patterns/providers";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RuleFileImport } from "./RuleFileImport";
-import { AccessSubscription } from "./Subscriptions";
+import { AccessSubscription } from "./SubscriptionAccess";
 import type { ReactNode } from "react";
 const json = (v: unknown, status = 200) =>
   new Response(JSON.stringify(v), {

@@ -62,7 +62,18 @@ func startDetourStockProxy(t *testing.T) int {
 	t.Helper()
 	port := freePort(t)
 	var native conf.Config
-	if err := json.Unmarshal(config(port), &native); err != nil {
+	var raw map[string]any
+	if err := json.Unmarshal(config(port), &raw); err != nil {
+		t.Fatal(err)
+	}
+	raw["outbounds"].([]any)[0].(map[string]any)["settings"] = map[string]any{
+		"finalRules": []any{map[string]any{"action": "allow", "ip": []string{"127.0.0.1/32"}}},
+	}
+	encoded, err := json.Marshal(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(encoded, &native); err != nil {
 		t.Fatal(err)
 	}
 	built, err := native.Build()
@@ -321,19 +332,19 @@ func TestNativeTwoDetoursPreserveSingleAdmissionAccountingAndCutoff(t *testing.T
 }
 
 func TestNativeTwoDetoursDoNotBypassDestinationOrAdmissionDenial(t *testing.T) {
-	for _, denied := range []string{"private IP", "private DNS", "packet destination", "admission"} {
+	for _, denied := range []string{"private IP", "private DNS", "private UDP", "admission"} {
 		t.Run(denied, func(t *testing.T) {
 			a := newDetourAdmission()
 			a.base.denied = denied == "admission"
 			resolver := &answerResolver{answers: []netip.Addr{netip.MustParseAddr("127.0.0.1")}}
-			r, port, connector, target, _, _ := startManagedDetour(t, a, denied == "admission" || denied == "packet destination", resolver)
+			r, port, connector, target, _, _ := startManagedDetour(t, a, denied == "admission", resolver)
 			c, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", port))
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer c.Close()
 			command := byte(1)
-			if denied == "packet destination" {
+			if denied == "private UDP" {
 				command = 2
 			}
 			h := append([]byte{0}, uuidBytes...)

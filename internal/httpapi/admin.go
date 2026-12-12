@@ -8,6 +8,7 @@ import (
 	"routeweaver/internal/domain"
 	"routeweaver/internal/service"
 	"routeweaver/internal/store"
+	"strings"
 	"time"
 )
 
@@ -18,17 +19,61 @@ type Settings struct {
 	Registration string `json:"registration"`
 }
 
+type batchUserQuotaRequest struct {
+	UserIDs    []string `json:"userIds" minItems:"2" maxItems:"100" uniqueItems:"true"`
+	QuotaBytes *int64   `json:"quotaBytes" minimum:"0" doc:"Base quota in bytes. Zero removes the base quota limit."`
+}
+
+type batchUserEnabledRequest struct {
+	UserIDs []string `json:"userIds" minItems:"2" maxItems:"100" uniqueItems:"true"`
+	Enabled *bool    `json:"enabled"`
+}
+
+type batchUserResetRequest struct {
+	UserIDs     []string `json:"userIds" minItems:"2" maxItems:"100" uniqueItems:"true"`
+	OperationID string   `json:"operationId" pattern:"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"`
+	Reason      string   `json:"reason" minLength:"1" maxLength:"1024" doc:"Nonblank reset reason, limited to 1024 UTF-8 bytes after trimming."`
+}
+
+type batchUserExpiryRequest struct {
+	UserIDs   []string `json:"userIds" minItems:"2" maxItems:"100" uniqueItems:"true"`
+	ExpiresAt *string  `json:"expiresAt" doc:"RFC3339 timestamp, or an empty string to clear the expiration."`
+}
+
+type batchUserServicePauseRequest struct {
+	UserIDs []string `json:"userIds" minItems:"2" maxItems:"100" uniqueItems:"true"`
+	Paused  *bool    `json:"paused"`
+}
+
+type batchUserServiceRequest struct {
+	UserIDs   []string `json:"userIds" minItems:"2" maxItems:"100" uniqueItems:"true"`
+	ServiceID string   `json:"serviceId" pattern:"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"`
+}
+
+type batchUserLimitOverrideRequest struct {
+	UserIDs []string `json:"userIds" minItems:"2" maxItems:"100" uniqueItems:"true"`
+	Field   string   `json:"field" enum:"onlineIpLimit,connectionLimit,entryRateBps"`
+	Value   *int64   `json:"value,omitempty" minimum:"0" doc:"For entryRateBps, bytes per second. Zero removes the limit. Omit to inherit each user's plan/group value."`
+}
+
+type batchUserUpdateResponse struct {
+	Users int `json:"users" doc:"Number of users selected in the request, including unchanged users."`
+}
+
 func (h *server) registerAdmin(r chi.Router) {
 	h.registerPrincipalDelegationAdmin(r)
 	h.registerSubscriptionOriginAdmin(r)
+	h.registerSubscriptionDeliveryAdmin(r)
 	h.registerAccessPolicyAdmin(r)
 	h.registerFleetAdmin(r)
+	h.registerIPMetadataAdmin(r)
 	h.registerNodeObservationAdmin(r)
 	h.registerCoreDiagnosticAdmin(r)
 	h.registerRawCoreLogAdmin(r)
 	h.registerEntryAdmin(r)
 	h.registerAgentAdmin(r)
 	h.registerServerAdmin(r)
+	h.registerXrayGeoCatalog(r)
 	h.registerPublishedRouteAdmin(r)
 	r.Get("/users/{id}/entitlement", func(w http.ResponseWriter, r *http.Request) {
 		id := chi.URLParam(r, "id")
@@ -65,6 +110,41 @@ func (h *server) registerAdmin(r chi.Router) {
 		}
 		h.s.Audit(current(r).Account.ID, "invite.created", v.ID)
 		writeJSON(w, 201, map[string]any{"id": v.ID, "token": token, "name": v.Name, "role": v.Role, "expiresAt": v.ExpiresAt})
+	})
+	r.Post("/invites/batch", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Names          []string `json:"names"`
+			Role           string   `json:"role"`
+			ExpiresInHours int      `json:"expiresInHours"`
+		}
+		if !decode(w, r, &in) {
+			return
+		}
+		if in.Role == "" {
+			in.Role = "user"
+		}
+		if in.ExpiresInHours == 0 {
+			in.ExpiresInHours = 24
+		}
+		if len(in.Names) < 1 || len(in.Names) > store.MaxInviteBatch || in.ExpiresInHours < 1 || in.ExpiresInHours > 168 ||
+			(in.Role != "user" && in.Role != "admin") {
+			fail(w, 400, "invalid invitation count, role or expiry")
+			return
+		}
+		for i, name := range in.Names {
+			in.Names[i] = strings.TrimSpace(name)
+			if in.Names[i] == "" {
+				fail(w, 400, "each invitation must have a name")
+				return
+			}
+		}
+		expires := time.Now().Add(time.Duration(in.ExpiresInHours) * time.Hour)
+		receipts, err := h.s.CreateInviteBatch(current(r).Account.ID, in.Names, in.Role, expires)
+		if err != nil {
+			storeError(w, err)
+			return
+		}
+		writeJSON(w, 201, map[string]any{"invitations": receipts})
 	})
 	r.Get("/services", func(w http.ResponseWriter, r *http.Request) { h.listGlobal(w, "services") })
 	savePlan := func(w http.ResponseWriter, r *http.Request) {
@@ -190,6 +270,106 @@ func (h *server) registerAdmin(r chi.Router) {
 		}
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	})
+	r.Post("/users/batch-quota", func(w http.ResponseWriter, r *http.Request) {
+		var input batchUserQuotaRequest
+		if !decode(w, r, &input) {
+			return
+		}
+		if input.QuotaBytes == nil {
+			fail(w, http.StatusBadRequest, "base quota is required")
+			return
+		}
+		if err := h.s.SetUserQuotaBatch(current(r).Account.ID, input.UserIDs, *input.QuotaBytes); err != nil {
+			storeError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, batchUserUpdateResponse{Users: len(input.UserIDs)})
+	})
+	r.Post("/users/batch-enabled", func(w http.ResponseWriter, r *http.Request) {
+		var input batchUserEnabledRequest
+		if !decode(w, r, &input) {
+			return
+		}
+		if input.Enabled == nil {
+			fail(w, http.StatusBadRequest, "enabled status is required")
+			return
+		}
+		if err := h.s.SetUserEnabledBatch(current(r).Account.ID, input.UserIDs, *input.Enabled); err != nil {
+			storeError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, batchUserUpdateResponse{Users: len(input.UserIDs)})
+	})
+	r.Post("/users/batch-expiry", func(w http.ResponseWriter, r *http.Request) {
+		var input batchUserExpiryRequest
+		if !decode(w, r, &input) {
+			return
+		}
+		if input.ExpiresAt == nil {
+			fail(w, http.StatusBadRequest, "expiry is required")
+			return
+		}
+		var expiry *time.Time
+		if *input.ExpiresAt != "" {
+			instant, err := time.Parse(time.RFC3339, *input.ExpiresAt)
+			if err != nil {
+				fail(w, http.StatusBadRequest, "invalid expiry")
+				return
+			}
+			utc := instant.UTC()
+			expiry = &utc
+		}
+		if err := h.s.SetUserExpiryBatch(current(r).Account.ID, input.UserIDs, expiry); err != nil {
+			storeError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, batchUserUpdateResponse{Users: len(input.UserIDs)})
+	})
+	r.Post("/users/batch-service-pause", func(w http.ResponseWriter, r *http.Request) {
+		var input batchUserServicePauseRequest
+		if !decode(w, r, &input) {
+			return
+		}
+		if input.Paused == nil {
+			fail(w, http.StatusBadRequest, "paused status is required")
+			return
+		}
+		if err := h.s.SetUserServicePausedBatch(current(r).Account.ID, input.UserIDs, *input.Paused); err != nil {
+			storeError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, batchUserUpdateResponse{Users: len(input.UserIDs)})
+	})
+	r.Post("/users/batch-service", func(w http.ResponseWriter, r *http.Request) {
+		var input batchUserServiceRequest
+		if !decode(w, r, &input) {
+			return
+		}
+		if input.ServiceID == "" {
+			fail(w, http.StatusBadRequest, "service plan is required")
+			return
+		}
+		if err := h.s.SetUserServiceBatch(current(r).Account.ID, input.UserIDs, input.ServiceID); err != nil {
+			storeError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, batchUserUpdateResponse{Users: len(input.UserIDs)})
+	})
+	r.Post("/users/batch-limit-override", func(w http.ResponseWriter, r *http.Request) {
+		var input batchUserLimitOverrideRequest
+		if !decode(w, r, &input) {
+			return
+		}
+		if input.Field != "onlineIpLimit" && input.Field != "connectionLimit" && input.Field != "entryRateBps" {
+			fail(w, http.StatusBadRequest, "unsupported user limit field")
+			return
+		}
+		if err := h.s.SetUserLimitOverrideBatch(current(r).Account.ID, input.UserIDs, input.Field, input.Value); err != nil {
+			storeError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, batchUserUpdateResponse{Users: len(input.UserIDs)})
+	})
 	r.Put("/users/{id}/entitlement", func(w http.ResponseWriter, r *http.Request) {
 		id := chi.URLParam(r, "id")
 		var v service.Entitlement
@@ -228,11 +408,20 @@ func (h *server) registerAdmin(r chi.Router) {
 				v.StartsAt = time.Now().UTC()
 			}
 		}
-		policyChanged := previousErr != nil || v.Cycle.Mode != previous.Cycle.Mode || v.Cycle.Day != previous.Cycle.Day || v.Cycle.Days != previous.Cycle.Days || !v.StartsAt.Equal(previous.StartsAt)
-		if policyChanged {
+		cycleDefinitionChanged := previousErr != nil || v.Cycle.Mode != previous.Cycle.Mode || v.Cycle.Day != previous.Cycle.Day || v.Cycle.Days != previous.Cycle.Days
+		startChanged := previousErr == nil && !v.StartsAt.Equal(previous.StartsAt)
+		explicitAnchorChange := !v.Cycle.Anchor.IsZero() && (previousErr != nil || !v.Cycle.Anchor.Equal(previous.Cycle.Anchor))
+		switch {
+		case v.Cycle.Anchor.IsZero():
+			if previousErr == nil && !cycleDefinitionChanged && !startChanged {
+				v.Cycle.Anchor = previous.Cycle.Anchor
+			} else {
+				v.Cycle.Anchor = v.StartsAt
+			}
+		case cycleDefinitionChanged && !explicitAnchorChange:
 			v.Cycle.Anchor = v.StartsAt
-		} else {
-			v.Cycle.Anchor = previous.Cycle.Anchor
+		case startChanged && !explicitAnchorChange:
+			v.Cycle.Anchor = v.StartsAt
 		}
 		if v.Cycle.Mode == "" {
 			v.Cycle.Mode = "none"
@@ -251,6 +440,17 @@ func (h *server) registerAdmin(r chi.Router) {
 		}
 		h.s.Audit(current(r).Account.ID, "entitlement.saved", id)
 		writeJSON(w, 200, v)
+	})
+	r.Post("/users/batch-reset", func(w http.ResponseWriter, r *http.Request) {
+		var input batchUserResetRequest
+		if !decode(w, r, &input) {
+			return
+		}
+		if err := h.s.ManualResetBatch(current(r).Account.ID, input.OperationID, input.UserIDs, input.Reason, time.Now().UTC()); err != nil {
+			storeError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, batchUserUpdateResponse{Users: len(input.UserIDs)})
 	})
 	r.Post("/users/{id}/reset", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
@@ -273,6 +473,19 @@ func (h *server) listGlobal(w http.ResponseWriter, kind string) {
 	v, e := h.s.List(kind)
 	if e != nil {
 		fail(w, 500, "cannot list records")
+		return
+	}
+	if kind == "core-instances" {
+		out := make([]any, 0, len(v))
+		for _, raw := range v {
+			var inst domain.CoreInstance
+			if json.Unmarshal(raw, &inst) != nil {
+				fail(w, 500, "cannot read core instances")
+				return
+			}
+			out = append(out, redactCoreInstanceView(inst))
+		}
+		writeJSON(w, 200, out)
 		return
 	}
 	writeJSON(w, 200, v)

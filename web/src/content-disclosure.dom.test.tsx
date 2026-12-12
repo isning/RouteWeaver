@@ -40,7 +40,7 @@ it("keeps a necessary empty-state prerequisite visible", () => {
   expect(screen.getByText("需先建立服务器转发路径。")).toBeTruthy();
 });
 
-it("discloses registration-only scope at server creation, without saving on open", async () => {
+it("renders the inline server onboarding wizard without saving on open", async () => {
   const fetchMock = vi.fn(
     async () =>
       new Response("[]", {
@@ -67,14 +67,11 @@ it("discloses registration-only scope at server creation, without saving on open
       </UIProviders>
     </QueryClientProvider>,
   );
-  const user = userEvent.setup();
-  const panel = await screen.findByRole("tabpanel", { name: "服务器 0" });
-  await user.click(within(panel).getByRole("button", { name: "添加服务器" }));
-  const dialog = await screen.findByRole("dialog", { name: "添加服务器" });
-  expect(
-    within(dialog).getByText("将服务器信息登记到控制平面；服务器连接与配置需另行操作。"),
-  ).toBeTruthy();
-  expect(within(dialog).getByRole("button", { name: /保\s*存/ })).toBeTruthy();
+  const wizard = within(
+    await screen.findByRole("region", { name: "接入首台服务器" }),
+  );
+  expect(wizard.getByRole("heading", { name: "添加首台服务器" })).toBeTruthy();
+  expect(wizard.getByRole("button", { name: "保存并继续" })).toBeTruthy();
   expect(
     fetchMock.mock.calls.every(
       (call) =>

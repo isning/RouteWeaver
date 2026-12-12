@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { configureManualTextReview } from "./source-publication-backend";
 import { openWorkspace } from "./ui-session";
 
 test("first import is immediately usable and manual updates explain one warning summary before explicit application", async ({
@@ -45,16 +46,7 @@ test("first import is immediately usable and manual updates explain one warning 
     });
     await editor.getByLabel("来源名称").fill(name);
     await editor.getByLabel("节点链接或配置内容").fill(content(1080));
-    await editor
-      .getByRole("combobox", { name: "更新应用方式", exact: true })
-      .click();
-    await page.getByRole("option", { name: "手动应用", exact: true }).click();
-    await expect(
-      editor.getByText(
-        "首次导入立即可用。后续更新按此方式应用到来源，不会自动发布订阅。",
-        { exact: true },
-      ),
-    ).toBeVisible();
+    await expect(editor.getByRole("switch", { name: "自动应用更新" })).toHaveCount(0);
     const created = page.waitForResponse(
       (response) =>
         response.url().endsWith("/api/me/sources") &&
@@ -64,7 +56,7 @@ test("first import is immediately usable and manual updates explain one warning 
     const createdResponse = await created;
     expect(createdResponse.status()).toBe(200);
     source = await createdResponse.json();
-    expect(source.applyMode).toBe("manual");
+    expect(source.applyMode).toBe("auto");
     expect(source.candidate).toBeUndefined();
     expect(source.snapshot.endpoints).toHaveLength(1);
     expect(
@@ -92,6 +84,8 @@ test("first import is immediately usable and manual updates explain one warning 
         ),
       ).toBe(true);
     }
+    source = await configureManualTextReview(page.request, headers, source, content(1080));
+    await page.reload();
     const firstSnapshot = source.snapshot;
     for (const port of [1081, 1082]) {
       const updated = await page.request.put(`/api/me/sources/${source.id}`, {

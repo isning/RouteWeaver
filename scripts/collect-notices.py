@@ -44,6 +44,34 @@ def collect(source, destination, identity):
     return entry
 
 
+def collect_go_toolchain(goroot, version, destination, explicit_license=None):
+    """Retain the Go toolchain license when distributed locally, or record its absence explicitly."""
+    destination.mkdir(parents=True, exist_ok=True)
+    entry = {"ecosystem": "go-toolchain", "name": "go", "version": version, "directory": "go-toolchain", "texts": []}
+    candidate = None
+    if explicit_license:
+        candidate = Path(explicit_license)
+        if candidate.is_symlink() or not candidate.is_file():
+            raise ValueError(f"Explicit Go toolchain license is missing or unsafe: {explicit_license}")
+    else:
+        for path in (
+            goroot / "LICENSE",
+            goroot.parent / "LICENSE",
+            goroot.parent / "doc/go/LICENSE",
+            goroot.parent / "licenses/go/LICENSE",
+        ):
+            if not path.is_symlink() and path.is_file():
+                candidate = path
+                break
+    if candidate is not None:
+        shutil.copyfile(candidate, destination / "LICENSE")
+        entry["texts"].append({"path": "LICENSE", "sha256": hashlib.sha256(candidate.read_bytes()).hexdigest()})
+        entry["status"] = "texts-retained"
+    else:
+        entry["status"] = "MISSING-LICENSE-TEXT"
+    return entry
+
+
 def go_dependencies(build_info):
     result = set()
     for line in build_info.splitlines():
@@ -106,9 +134,8 @@ def main():
         entries.append(entry)
     # The Go standard library is linked too; retain the compiler distribution license.
     goroot = Path(go("env", "GOROOT"))
-    toolchain = output / "go-toolchain"
-    toolchain.mkdir()
-    shutil.copyfile(goroot / "LICENSE", toolchain / "LICENSE")
+    goversion = go("env", "GOVERSION") or "unknown"
+    entries.append(collect_go_toolchain(goroot, goversion, output / "go-toolchain", os.environ.get("ROUTEWEAVER_GO_LICENSE")))
     for source, identity in production_packages(root / "web"):
         relative = Path("npm") / identity["installation"]
         entry = collect(source, output / relative, identity)

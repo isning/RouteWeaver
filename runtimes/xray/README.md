@@ -1,51 +1,58 @@
 # Managed Xray runtime
 
-`routeweaver/managed-xray@26.3.27-rw1` is a separate executable embedding the
-unchanged official `github.com/xtls/xray-core v1.260327.0` module. It is **not** a
+`routeweaver/managed-xray@26.10.31-rw1` is a separate executable embedding the
+unchanged official `github.com/xtls/xray-core v1.260327.1-0.20261031132019-a4a3dff5b20c` (`v26.10.31`) module. It is **not** a
 feature claimed for a stock Xray binary. The control-plane module never imports
 Xray; this nested module imports only the root's pure policy/private-IPC contracts.
 
 ## Supported entry profile
 
-- Authenticated VLESS over raw TCP, optionally TLS; TCP payload, including native
-  VLESS mux streams. TLS tests use a temporary CA trusted only by the test client.
-- Every inbound tag and authenticated `email` must have exactly one sidecar
-  binding. `email` is an opaque SubjectID, not an account name received from the
-  client. The private binding fixes account, route, logical entry and immutable
-  credential version. CP independently resolves and verifies that mapping.
-- Vision (including outbound Vision), REALITY, other entry protocols/transports,
-  UDP, fallbacks, reverse APIs,
-  dynamic inbound APIs, ingress PROXY protocol/socket/finalmask wrappers and enabled sniffing are
-  rejected. Vision is not claimed safe from code inspection or a splice flag.
-- `tlsSettings.pinnedPeerCertSha256` is rejected on both ingress and egress,
-  including an explicitly empty/null value. Certificate pinning is not a managed
-  capability; the unchanged native base retains GO-2026-6651. Ordinary verified
-  TLS remains supported. Hand-authored managed configurations using pinning must
-  be migrated to ordinary verified TLS before activation; this does not alter
-  ownership or stop/recovery handling for existing processes and journals.
+- Authenticated multi-principal inbounds over `vless` (including `xtls-rprx-vision`
+  and REALITY), `vmess`, `trojan`, `shadowsocks` (TCP-only legacy AEAD and
+  `2022-blake3-aes-128-gcm`/`2022-blake3-aes-256-gcm` multi-user), `socks`
+  (`auth: "password"`, `udp: false`), and `http` (`allowTransparent: false`)
+  with TLS, REALITY, `raw`/`tcp`, `ws`, `httpupgrade`, `xhttp`/`splithttp`,
+  `grpc`, `mkcp`/`kcp`, safe `sockopt`, `routeOnly` sniffing (no `fakedns`),
+  and allowed `finalmask` (excluding `xdns`, `xicmp`, `realm`).
+- Every inbound tag and authenticated `email` (or `accounts[].user`) must have
+  exactly one sidecar binding (`SubjectID` is opaque, never trusted as a raw
+  account name). Unix-socket listeners, `acceptProxyProtocol`, `trustedXForwardedFor`,
+  `tcpMptcp`, `tproxy`, `fallbacks`, `reverse`, `api`, `fakedns`, `freedom.redirect`,
+  and `masque`/`dokodemo-door`/`tunnel`/`wireguard`/`hysteria`/`tun` inbounds are
+  rejected fail-closed.
+- Raw VLESS/VMess/Trojan UDP and standard non-GlobalID mux UDP are supported with
+  per-datagram `ResolveDestination` pinning and metering; XUDP (`GlobalID != 0`)
+  is rejected fail-closed because upstream `mux.XUDPManager` is process-global
+  and unauthenticated across users (full QUIC/UDP/Vision client compatibility is
+  also provided by `routeweaver/managed-sing-box`).
+- `tlsSettings.pinnedPeerCertSha256`, `allowInsecure`, and `echSockopt` are
+  rejected on both ingress and egress; GO-2026-6651 remains present in upstream
+  pinning code so ordinary verified TLS and REALITY are used instead.
 - Ultimate user destinations default to public unicast only. Administrator-owned
   `destinationPolicy.allowCidrs` grants specific canonical networks for an
-  intentional exception. This is independent of the declared transit connector.
-  Domain destinations are resolved once, the whole answer set is checked and the
-  selected IP is pinned before native dispatch. Sniffing cannot replace the pin.
+  intentional exception (mirrored into `freedom.finalRules` in memory so upstream
+  26.10.31 private-IP defaults match the policy descriptor). Domain destinations
+  are resolved once, the whole answer set is checked and pinned before native
+  dispatch, and per-datagram UDP targets are resolved and pinned on each packet.
 
 The wrapper is registered through the upstream public dispatcher feature seam.
 It constructs and delegates to the official dispatcher, rather than copying it.
-Both `Dispatch` and `DispatchLink` are enforced. Authenticated mux streams retain
-independent admission and interruption even when their carrier remains open.
+Both `Dispatch` and `DispatchLink` are enforced with `CanSpliceCopy = 3`.
+Authenticated mux streams retain independent admission and interruption even
+when their carrier remains open.
 
 ## Scoped outbound chains
 
-Administrator-declared proxy outbounds may use exactly one socket option,
-`dialerProxy`, naming another supported SOCKS, Shadowsocks or VLESS outbound.
+Administrator-declared outbounds (`freedom`, `blackhole`, `socks`, `http`,
+`shadowsocks`, `vless` vnext/flat, `vmess`, `trojan`, `wireguard`, `masque`,
+`dns`) support safe socket options and acyclic `dialerProxy` proxy detour chains.
 Tags must be unique and valid. Missing references, self references, cycles,
-non-proxy targets, extra/duplicate socket fields and alternate `proxySettings`
-are rejected. Declaration order does not select traffic order. Ingress socket
-options and all existing transport, security, Vision and destination restrictions
-remain unchanged.
+non-proxy targets, duplicate/unsafe socket fields, `freedom` `redirect`, `reverse`,
+and alternate `proxySettings` are rejected. Declaration order does not select
+traffic order.
 
 Multi-detour support requires a managed executable rebuilt from the supporting
-source commit. The unchanged development version `26.3.27-rw1` alone does not
+source commit. The version string `26.10.31-rw1` alone does not
 identify this capability: older executables reject these configurations and must
 be rebuilt and revalidated. Native validation receipts bind the executable's
 SHA256 and activation checks that identity again. Use an immutable executable

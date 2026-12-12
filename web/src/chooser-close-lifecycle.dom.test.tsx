@@ -14,7 +14,7 @@ import { useState } from "react";
 import { UIProviders } from "./ui-patterns/providers";
 import { TaskDialog, type TaskOverlayProps } from "./ui-patterns/task-overlays";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { ProfilePublicationDialog } from "./Subscriptions";
+import { ProfilePublicationDialog } from "./SubscriptionPublicationChooser";
 import { emptyProfile } from "./model";
 import type { Profile } from "./types";
 

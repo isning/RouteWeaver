@@ -14,6 +14,9 @@ type OriginState = {
  defaultOrigin:string;
  currentLinkExample:string;
  tokensUnchanged:boolean;
+ probeAvailable?:boolean;
+ verificationStatus?:string;
+ subscriptionListener?:{address:string;scheme:"http"|"https"};
 };
 function checked(value:unknown):OriginState {
  const state=value as OriginState;
@@ -46,6 +49,7 @@ function OriginForm({state,readError,refresh}:{state:OriginState;readError:Error
  const [error,setError]=useState<Error|null>(null);
  const [feedback,setFeedback]=useState("");
  const [uncertain,setUncertain]=useState(false);
+ const [reading,setReading]=useState(false);
  const sending=useRef(false);
  const dirty=template!==(state.linkTemplate ?? "");
  useEffect(()=>{
@@ -72,7 +76,7 @@ function OriginForm({state,readError,refresh}:{state:OriginState;readError:Error
   setFeedback("订阅链接模板已保存");setError(null);setUncertain(false);
  },onError:cause=>setError(displayError(cause))});
  const verify=useMutation({mutationFn:async()=>checked(await post(path+"/verify",{expectedRevision:state.revision})),onSuccess:async next=>{await accept(next);setError(null);setFeedback("连通性检查通过")},onError:cause=>{setError(displayError(cause));void refresh()}});
- const busy=save.isPending || verify.isPending;
+ const busy=save.isPending || verify.isPending || reading;
  useUnsavedChanges(dirty || save.isPending || uncertain);
  const run=async(action:()=>Promise<unknown>)=>{
   if(sending.current)return;sending.current=true;setError(null);setFeedback("");
@@ -80,19 +84,33 @@ function OriginForm({state,readError,refresh}:{state:OriginState;readError:Error
  };
  return <div className="space-y-5 px-5 pb-5 sm:px-6">
   <label className="grid gap-2 text-sm font-medium">订阅链接模板
-   <Input aria-label="订阅链接模板" value={template} disabled={busy} placeholder="https://example.com/sub/{token}" onChange={event=>{setTemplate(event.target.value);setFeedback("");setError(null)}} />
+   <Input aria-label="订阅链接模板" value={template} disabled={save.isPending || verify.isPending} placeholder="https://example.com/sub/{token}" onChange={event=>{setTemplate(event.target.value);setFeedback("");setError(null)}} />
    <span className="text-xs font-normal text-muted-foreground">使用 {"{token}"} 代表订阅凭据，留空使用默认订阅地址</span>
   </label>
   <ErrorNotice error={readError || error} />
   {feedback && <p role="status" className="text-sm text-muted-foreground">{feedback}</p>}
+  {!feedback && !dirty && !readError && !error && state.verificationStatus === "verified" &&
+   <p className="text-sm text-muted-foreground">上次连通性检查通过</p>}
+  {!feedback && !dirty && !readError && !error && state.verificationStatus === "failed" &&
+   <p className="text-sm text-muted-foreground">上次检查未能访问订阅地址</p>}
   {uncertain && <p role="status" className="text-sm text-muted-foreground">保存结果未确认，请重新读取设置后核对</p>}
   <div className="flex flex-wrap items-center gap-2">
    <ActionButton pending={save.isPending} disabled={busy || !!readError || uncertain || !dirty} onClick={()=>void run(()=>save.mutateAsync())}>保存模板</ActionButton>
-   <ActionButton variant="outline" pending={verify.isPending} disabled={busy || !!readError || uncertain || dirty || !(state.linkTemplate || state.effectiveOrigin)} onClick={()=>void run(()=>verify.mutateAsync())}>检查连通性</ActionButton>
-   {(readError || uncertain || error) && <ActionButton variant="outline" disabled={busy} onClick={()=>void run(async()=>{
-    const next=checked(await request(path));await accept(next);setUncertain(false);setError(null);setFeedback("已读取当前设置，请核对模板");
-   }).catch(cause=>setError(displayError(cause)))}>重新读取设置</ActionButton>}
+   <ActionButton variant="outline" pending={verify.isPending} disabled={busy || !!readError || uncertain || dirty || !(state.probeAvailable ?? Boolean(state.linkTemplate || state.effectiveOrigin))} onClick={()=>void run(()=>verify.mutateAsync())}>检查连通性</ActionButton>
+   {(readError || uncertain || error || reading) && <ActionButton variant="outline" pending={reading} disabled={busy} onClick={()=>void run(async()=>{
+    setReading(true);
+    try {
+     const next=checked(await request(path));await accept(next);setUncertain(false);setError(null);setFeedback("已读取当前设置，请核对模板");
+    } finally {
+     setReading(false);
+    }
+   })}>重新读取设置</ActionButton>}
   </div>
-  <dl className="-mx-5 rounded-b-xl bg-muted/20 sm:-mx-6"><SettingsRow label="当前链接示例"><span className="break-all font-mono text-xs">{state.currentLinkExample}</span></SettingsRow></dl>
+  <dl className="-mx-5 rounded-b-lg bg-muted/20 sm:-mx-6">
+   <SettingsRow label="当前链接示例"><span className="break-all font-mono text-xs">{state.currentLinkExample}</span></SettingsRow>
+   {state.subscriptionListener && <SettingsRow label="独立订阅监听">
+    <span className="break-all font-mono text-xs">{state.subscriptionListener.scheme}://{state.subscriptionListener.address}</span>
+   </SettingsRow>}
+  </dl>
  </div>;
 }

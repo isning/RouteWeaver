@@ -20,9 +20,10 @@ const notificationHistoryKind = "notification-history"
 const notificationInboxPrefix = "notification-inbox/"
 
 type notificationConfig struct {
-	Version  int
-	Settings notifications.Settings
-	Secrets  notifications.Secrets
+	Version          int
+	Settings         notifications.Settings
+	Secrets          notifications.Secrets
+	ChannelCooldowns map[string]time.Time `json:",omitempty"`
 }
 
 // Each accepted fact is a separate encrypted record. Index records contain only
@@ -186,6 +187,7 @@ func (s *Store) readNotificationsTx(tx *sql.Tx, scope notifications.Scope) (noti
 		}
 		state.Settings = config.Settings
 		state.Secrets = config.Secrets
+		state.ChannelCooldowns = config.ChannelCooldowns
 	} else if err != ErrNotFound {
 		return state, err
 	}
@@ -257,7 +259,7 @@ func (s *Store) readNotificationsTx(tx *sql.Tx, scope notifications.Scope) (noti
 			if scope.OnlyChannel != "" && scope.OnlyChannel != d.Channel || scope.PendingEventID != "" && scope.PendingEventID != d.EventID {
 				continue
 			}
-			if scope.PendingAt.Before(d.NextAttemptAt) || d.Status == "sending" && scope.PendingAt.Before(d.LeaseUntil) {
+			if scope.PendingAt.Before(state.ChannelCooldowns[d.Channel]) || scope.PendingAt.Before(d.NextAttemptAt) || d.Status == "sending" && scope.PendingAt.Before(d.LeaseUntil) {
 				continue
 			}
 			due = append(due, d)
@@ -369,7 +371,7 @@ func (s *Store) loadNotificationEventTx(tx *sql.Tx, state *notifications.State, 
 			}
 		}
 	}
-	for _, channel := range []string{"in-app", "email", "webhook"} {
+	for _, channel := range []string{"in-app", "email", "webhook", "discord", "telegram"} {
 		key := id + "/" + channel
 		var d notifications.Delivery
 		if err := s.getTx(tx, notificationDeliveryKind, key, &d); err == nil {
@@ -488,8 +490,8 @@ func (s *Store) readNotificationInboxTx(ctx context.Context, tx *sql.Tx, state *
 	return nil
 }
 func (s *Store) writeNotificationChangesTx(tx *sql.Tx, before, after notifications.State) error {
-	oldConfig := notificationConfig{1, before.Settings, before.Secrets}
-	newConfig := notificationConfig{1, after.Settings, after.Secrets}
+	oldConfig := notificationConfig{Version: 1, Settings: before.Settings, Secrets: before.Secrets, ChannelCooldowns: before.ChannelCooldowns}
+	newConfig := notificationConfig{Version: 1, Settings: after.Settings, Secrets: after.Secrets, ChannelCooldowns: after.ChannelCooldowns}
 	a, _ := json.Marshal(oldConfig)
 	b, _ := json.Marshal(newConfig)
 	var saved notificationConfig
@@ -589,4 +591,47 @@ func notificationScopeContext(scope notifications.Scope) context.Context {
 		return scope.Context
 	}
 	return context.Background()
+}
+
+// NotificationInventoryCounts reports inventory size without opening private records.
+func (s *Store) NotificationInventoryCounts(ctx context.Context) (notifications.InventoryCounts, error) {
+	var inventory notifications.InventoryCounts
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return inventory, err
+	}
+	defer tx.Rollback()
+	if err := tx.QueryRowContext(ctx, `SELECT
+		(SELECT count(*) FROM records WHERE kind = 'hosts'),
+		(SELECT count(*) FROM records WHERE kind = 'core-instances'),
+		(SELECT count(*) FROM records WHERE kind = 'managed-endpoints'),
+		(SELECT count(*) FROM records WHERE kind = 'server-deployments'),
+		(SELECT count(*) FROM records WHERE kind = 'published-routes')`).Scan(
+		&inventory.Hosts, &inventory.Cores, &inventory.Listeners, &inventory.Deployments, &inventory.PublishedRoutes,
+	); err != nil {
+		return inventory, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id,data FROM records WHERE kind = 'users'`)
+	if err != nil {
+		return inventory, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var data []byte
+		if err := rows.Scan(&id, &data); err != nil {
+			return inventory, err
+		}
+		var user struct {
+			Enabled bool `json:"enabled"`
+		}
+		if err := s.open("users", id, data, &user); err != nil {
+			return inventory, err
+		}
+		inventory.Users++
+		if !user.Enabled {
+			inventory.DisabledUsers++
+		}
+	}
+	return inventory, rows.Err()
 }

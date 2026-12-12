@@ -32,6 +32,7 @@ type Node struct {
 	PacketEncoding string            `json:"packetEncoding,omitempty"`
 	TLS            *TLSOptions       `json:"tls,omitempty"`
 	Transport      *TransportOptions `json:"transport,omitempty"`
+	Outbound       *ServerConnector  `json:"outbound,omitempty"`
 }
 type User struct {
 	ID         string `json:"id"`
@@ -49,8 +50,9 @@ type Route struct {
 	NameTemplate string   `json:"nameTemplate,omitempty"`
 }
 type Artifact struct {
-	Path    string `json:"path"`
-	Content string `json:"content"`
+	Path     string `json:"path"`
+	Content  string `json:"content"`
+	Encoding string `json:"encoding,omitempty"`
 }
 type Revision struct {
 	NativeChecked bool       `json:"nativeChecked"`
@@ -76,6 +78,19 @@ func ValidateNode(n Node) error {
 	if !ValidID(n.ID) || strings.TrimSpace(n.Name) == "" {
 		return fmt.Errorf("node id and name required")
 	}
+	if n.Outbound != nil {
+		sc := n.ToServerConnector()
+		if sc.Via == n.ID {
+			return fmt.Errorf("outbound via cannot reference itself")
+		}
+		if sc.WireGuard != nil {
+			return ValidateWireGuard(*sc.WireGuard)
+		}
+		if sc.OpenVPN == nil && sc.OpenConnect == nil && sc.Tailscale == nil {
+			return ValidateConnection(sc.Connection)
+		}
+		return nil
+	}
 	if n.Port < 1 || n.Port > 65535 {
 		return fmt.Errorf("port must be 1–65535")
 	}
@@ -88,18 +103,28 @@ func ValidateNode(n Node) error {
 	if n.Protocol != "tuic" && n.TUIC != nil {
 		return fmt.Errorf("TUIC options require TUIC protocol")
 	}
+	if n.Protocol == "http" && n.TLS != nil {
+		return ValidateConnection(n.ConnectionValue())
+	}
 	if n.Protocol != "tuic" && n.Protocol != "vless" && n.Protocol != "trojan" && n.Protocol != "vmess" && n.Protocol != "hysteria2" && n.Protocol != "anytls" && (n.VMessSecurity != "" || n.UUID != "" || n.Flow != "" || n.PacketEncoding != "" || n.TLS != nil || n.Transport != nil) {
 		return fmt.Errorf("protocol does not accept VLESS security or transport fields")
 	}
 	switch n.Protocol {
 	case "vless", "trojan", "vmess", "hysteria2", "anytls", "tuic":
 		return ValidateConnection(n.ConnectionValue())
-	case "socks":
+	case "socks4", "socks4a":
+		if n.Password != "" || n.Method != "" || strings.ContainsRune(n.Username, 0) {
+			return fmt.Errorf("SOCKS4 accepts only a user ID")
+		}
+	case "socks", "http", "mixed":
 		if n.Method != "" {
-			return fmt.Errorf("SOCKS does not accept a cipher method")
+			return fmt.Errorf("%s does not accept a cipher method", n.Protocol)
 		}
 		if (n.Username == "") != (n.Password == "") {
-			return fmt.Errorf("SOCKS username and password must be supplied together")
+			return fmt.Errorf("%s username and password must be supplied together", n.Protocol)
+		}
+		if n.Protocol != "socks" && strings.ContainsAny(n.Username, ":\r\n\x00") {
+			return fmt.Errorf("HTTP proxy username contains an invalid character")
 		}
 	case "shadowsocks":
 		if n.Username != "" {
@@ -188,4 +213,22 @@ func SubscriptionName(r Route, nodes []Node) (string, error) {
 // a host/core-instance identity in the new domain model.
 func (n Node) ConnectionValue() Connection {
 	return Connection{Host: n.Host, Port: n.Port, Protocol: n.Protocol, Username: n.Username, Password: n.Password, Method: n.Method, UUID: n.UUID, Flow: n.Flow, PacketEncoding: n.PacketEncoding, VMessSecurity: n.VMessSecurity, TLS: n.TLS, Transport: n.Transport, Hysteria2: n.Hysteria2, TUIC: n.TUIC}
+}
+
+// ToServerConnector adapts a global external endpoint Node into a ServerConnector
+// that any managed core can materialize as an outbound when referenced by a route.
+func (n Node) ToServerConnector() ServerConnector {
+	if n.Outbound != nil {
+		sc := *n.Outbound
+		sc.ID = n.ID
+		if strings.TrimSpace(n.Name) != "" {
+			sc.Name = n.Name
+		}
+		return sc
+	}
+	return ServerConnector{
+		ID:         n.ID,
+		Name:       n.Name,
+		Connection: n.ConnectionValue(),
+	}
 }

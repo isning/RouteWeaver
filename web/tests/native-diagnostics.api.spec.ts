@@ -144,8 +144,8 @@ test("bounded diagnostic intent queues and cancels without claiming an unexecute
       {
         id: instanceId,
         hostId: nodeId,
-        adapterId: "routeweaver/xray",
-        version: "26.3.27",
+        adapterId: "routeweaver/managed-xray",
+        version: "26.10.31-rw1",
       },
     ],
     [

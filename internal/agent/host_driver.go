@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"runtime"
 	"strings"
 	"time"
 
@@ -18,7 +19,7 @@ type HostControlPlaneTransport interface {
 
 func (t *HTTPTransport) ReceiveHostAssignments(ctx context.Context) (controlprotocol.HostAssignments, error) {
 	var manifest controlprotocol.HostAssignments
-	raw, status, err := t.request(ctx, "GET", "/api/agent/hosts/"+url.PathEscape(t.scope.NodeID)+"/assignments", nil)
+	raw, status, err := t.request(ctx, "GET", "/api/agent/hosts/"+url.PathEscape(t.scope.NodeID)+"/assignments?platform="+runtime.GOOS+"-"+runtime.GOARCH, nil)
 	if err != nil {
 		return manifest, err
 	}

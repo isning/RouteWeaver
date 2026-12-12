@@ -6,7 +6,10 @@ Xray notices unchanged and adds `licenses/root-and-web/`:
 
 - `go-build-info.txt` records linked dependency versions from the actual root
   control-plane and node-agent binaries. Their cached module sources provide the
-  upstream texts. The Go toolchain's top-level license is retained separately.
+  upstream texts. The `go-toolchain` entry in `inventory.json` retains the
+  compiler distribution license from `$GOROOT/LICENSE` (or explicit
+  `ROUTEWEAVER_GO_LICENSE`) when present, and records `MISSING-LICENSE-TEXT`
+  without synthesizing text when a host distribution omits it.
 - `npm/` retains texts from installed production entries in the pinned npm v3
   lockfile. This includes transitive dependencies and is a conservative superset
   of bundled code, not an exact tree-shaking map. Development-only entries are

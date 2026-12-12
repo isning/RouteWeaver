@@ -690,7 +690,7 @@ it.for([false, true])(
         screen.getByRole("row", { name: "客户端订阅 MacBook" }),
       ).getByRole("button", { name: "查看修改" }),
     );
-    const dialog = screen.getByRole("dialog", {
+    const dialog = await screen.findByRole("dialog", {
       name: "检查订阅更新「MacBook」",
     });
     const confirm = within(dialog).getByRole("button", {

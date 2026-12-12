@@ -61,16 +61,10 @@ func managedFenceFixture(t *testing.T) (*Reconciler, *diagnosticFenceAdapter, di
 	return r, a, j, b
 }
 func TestManagedDiagnosticFenceRequiresExactEffectiveProcessArtifactsAndPolicy(t *testing.T) {
-	for _, mode := range []string{"current", "inactive-install", "recovery", "observed-different", "unknown", "nonquiescent", "artifact-drift", "expired", "pipe-different", "last-valid-different"} {
+	for _, mode := range []string{"current", "recovery", "observed-different", "unknown", "nonquiescent", "artifact-drift", "expired", "pipe-different", "last-valid-different"} {
 		t.Run(mode, func(t *testing.T) {
 			r, a, j, b := managedFenceFixture(t)
 			switch mode {
-			case "inactive-install":
-				candidate := *r.disk.Payload
-				candidate.AdapterID = "routeweaver/sing-box"
-				candidate.Action = "install"
-				candidate.Generation++
-				r.disk.Payload = &candidate
 			case "recovery":
 				r.disk.State.RecoveryRequired = true
 			case "observed-different":
@@ -93,7 +87,7 @@ func TestManagedDiagnosticFenceRequiresExactEffectiveProcessArtifactsAndPolicy(t
 				r.disk.LastValid = &d
 			}
 			client, e := r.diagnosticControl(context.Background(), j)
-			if mode == "current" || mode == "inactive-install" {
+			if mode == "current" {
 				if e != nil || client == nil {
 					t.Fatalf("valid effective runtime rejected: %v", e)
 				}

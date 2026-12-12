@@ -200,3 +200,14 @@ it("keeps a cached refresh visibly waiting offline and resumes one read on recon
   expect(refresh).toHaveBeenCalledTimes(1);
   expect(unexpected).toEqual([]);
 });
+
+it("shows the provider cooldown for a queued Discord notification", async () => {
+  const until = "2099-11-07T10:05:00Z";
+  await openHistory([record({
+    title: "Discord 供应商提醒", channel: "discord", status: "queued", attempts: 0,
+    nextAttemptAt: until, channelCooldownUntil: until, lastError: undefined,
+  })]);
+  const row = item("Discord 供应商提醒");
+  expect(row.getByText("渠道限流，等待恢复发送。")).toBeTruthy();
+  expect(row.getByText("2099/11/07 18:05（北京时间）").getAttribute("datetime")).toBe(until);
+});

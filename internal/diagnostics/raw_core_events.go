@@ -83,7 +83,7 @@ func (r RawCoreReport) Validate(now time.Time) error {
 		return ErrInvalid
 	}
 	for _, e := range r.Events {
-		if (e.AdapterID != "routeweaver/xray" && e.AdapterID != "routeweaver/sing-box" && e.AdapterID != "routeweaver/managed-xray") || len(e.Version) > 128 || (e.Stream != "stdout" && e.Stream != "stderr") || len(e.Text) > 4096 || !utf8.ValidString(e.Text) || e.ObservedAt.Before(time.Unix(0, 0)) || e.ObservedAt.After(now.Add(5*time.Minute)) {
+		if (e.AdapterID != domain.ServerAdapterManagedXray && e.AdapterID != domain.ServerAdapterManagedSingBox) || len(e.Version) > 128 || (e.Stream != "stdout" && e.Stream != "stderr") || len(e.Text) > 4096 || !utf8.ValidString(e.Text) || e.ObservedAt.Before(time.Unix(0, 0)) || e.ObservedAt.After(now.Add(5*time.Minute)) {
 			return ErrInvalid
 		}
 	}

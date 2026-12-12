@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { touchTargetMinimum } from "./target-size";
 import { createServer, type ViteDevServer } from "vite";
 import { fileURLToPath } from "node:url";
 import { settledTask } from "./ui-settled-task";
@@ -59,8 +60,8 @@ for (const theme of ["light", "dark"] as const) for (const width of [1440, 390, 
     for (const control of await workspace.getByRole("button").all()) {
       if (!(await control.isVisible())) continue;
       const box = await control.boundingBox();
-      expect(box!.width).toBeGreaterThanOrEqual(44);
-      expect(box!.height).toBeGreaterThanOrEqual(44);
+      expect(box!.width).toBeGreaterThanOrEqual(touchTargetMinimum(page));
+      expect(box!.height).toBeGreaterThanOrEqual(touchTargetMinimum(page));
     }
     const collapsed = info.outputPath(`route-sheet-${theme}-${width}.png`);
     await page.screenshot({ path: collapsed });

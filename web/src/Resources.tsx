@@ -16,7 +16,7 @@ import { ResourceToolbar, SearchField, QuickFilters } from "@/ui-patterns/resour
 import { ActionButton } from "@/ui-patterns/actions";
 import { useForm, useWatch, AppField, AppForm } from "@/ui-patterns/form";
 import { toast } from "sonner";
-import { Plus, Search, RefreshCw, Pencil } from "lucide-react";
+import { FileText, Plus, Search, RefreshCw, Pencil, Trash2 } from "lucide-react";
 import { invalidateOutputInputs } from "./output-comparison";
 import { DataTable, TableRowActions, RowActionMenu } from "./DataTable";
 import { ruleResourceReference } from "./rule-file-model";
@@ -239,6 +239,7 @@ export function ResourcesPage() {
   };
   const location = useWatch("location", form);
   const format = useWatch("format", form);
+  const variants = (useWatch("variants", form) as RuleResource["variants"]) || [];
   const mutation = useMutation({
     onMutate: () => invalidateOutputInputs(client),
     onSettled: (_saved, _error, { task }) => {
@@ -426,7 +427,17 @@ export function ResourcesPage() {
               options={[{ value: "all", label: "全部", count: query.data.length }, { value: "failed", label: "刷新失败", count: failedResources.length }]} />}
           />}
           {!query.data?.length ? (
-            inventoryReady ? <EmptyState title="暂无规则资源" /> : null
+            inventoryReady ? (
+              <EmptyState
+                icon={<FileText aria-hidden="true" />}
+                title="暂无规则资源"
+                description="维护可在多条分流规则中复用的域名、IP 网段与复合规则集。"
+                points={[
+                  "导入规则文件：校验并保存为私有副本，随订阅配置包导出供客户端离线读取",
+                  "添加公开引用：保存公开 HTTPS 规则集链接，由客户端按周期自行更新",
+                ]}
+              />
+            ) : null
           ) : !visibleResources.length ? (
             inventoryReady ? (
               <EmptyState
@@ -455,7 +466,26 @@ export function ResourcesPage() {
                     </button>
                   ),
                 },
-                { title: "格式", accessor: "format" },
+                {
+                  title: "格式",
+                  accessor: "format",
+                  render: (_, r) => (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge variant="outline" className="font-mono text-[11px] uppercase">
+                        {r.format}
+                      </Badge>
+                      {(r.variants || []).map((v) => (
+                        <Badge
+                          key={v.format}
+                          variant="secondary"
+                          className="font-mono text-[11px] uppercase"
+                        >
+                          {v.format}
+                        </Badge>
+                      ))}
+                    </div>
+                  ),
+                },
                 {
                   title: "更新",
                   render: (_, r) =>
@@ -643,6 +673,16 @@ export function ResourcesPage() {
             const needsVersion = v.format.startsWith("sing-box") || v.format === "srs";
             // Never turn invalid numeric intent into an omitted/defaulted payload.
             if ((v.location === "remote" && intervalSeconds === undefined) || (needsVersion && formatVersion === undefined)) return;
+            const cleanVariants = ((v.variants || []) as NonNullable<RuleResource["variants"]>)
+              .map((item) => ({
+                format: item.format,
+                url: (item.url || "").trim(),
+                ...(item.format === "srs" || item.format === "sing-box-source"
+                  ? { formatVersion: item.formatVersion || 3 }
+                  : {}),
+                ...(item.behavior ? { behavior: item.behavior } : {}),
+              }))
+              .filter((item) => item.format && item.url);
             const value = ruleResourceReference({
               ...current,
               ...v,
@@ -652,6 +692,7 @@ export function ResourcesPage() {
               intervalSeconds:
                 v.location === "remote" ? intervalSeconds : undefined,
               formatVersion: needsVersion ? formatVersion : undefined,
+              variants: cleanVariants.length ? cleanVariants : undefined,
             });
             submitting.current = task;
             const submit = submitButton.current;
@@ -858,6 +899,99 @@ export function ResourcesPage() {
           >
             <Input placeholder="从可信文件计算；不填占位值" />
           </AppField>
+          {location === "remote" && (
+            <div className="space-y-2.5 rounded-lg border bg-muted/20 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-sm font-medium">多格式变体（可选）</span>
+                <ActionButton
+                  size="sm"
+                  variant="outline"
+                  className="h-8 min-h-8 whitespace-nowrap"
+                  leadingIcon={<Plus aria-hidden="true" className="size-3.5" />}
+                  onClick={() => {
+                    const defaultFmt = format === "mrs" || format === "mihomo-yaml" || format === "mihomo-text" ? "srs" : "mrs";
+                    const next = [
+                      ...variants,
+                      {
+                        format: defaultFmt,
+                        url: "",
+                        ...(defaultFmt === "srs" ? { formatVersion: 3 } : { behavior: "domain" }),
+                      },
+                    ];
+                    form.setFieldsValue({ variants: next });
+                  }}
+                >
+                  添加格式变体
+                </ActionButton>
+              </div>
+              {variants.length === 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  为同一规则集补充其他客户端格式镜像（如同时提供 Mihomo .mrs 与 sing-box .srs），渲染时自动按目标客户端匹配。
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {variants.map((variant, idx) => (
+                    <div
+                      key={idx}
+                      className="grid gap-2 rounded-md border bg-background p-2.5 sm:grid-cols-[150px_minmax(0,1fr)_auto] sm:items-center"
+                    >
+                      <ChoiceSelect
+                        aria-label={`变体 ${idx + 1} 格式`}
+                        value={variant.format}
+                        options={[
+                          { value: "srs", label: "sing-box (.srs)" },
+                          { value: "sing-box-source", label: "sing-box 源码" },
+                          { value: "mrs", label: "Mihomo (.mrs)" },
+                          { value: "mihomo-yaml", label: "Mihomo YAML" },
+                          { value: "mihomo-text", label: "Mihomo 文本" },
+                        ]}
+                        onValueChange={(nextFmt) => {
+                          if (!nextFmt) return;
+                          const next = variants.map((item, i) =>
+                            i === idx
+                              ? {
+                                  ...item,
+                                  format: nextFmt,
+                                  formatVersion:
+                                    nextFmt === "srs" || nextFmt === "sing-box-source"
+                                      ? item.formatVersion || 3
+                                      : undefined,
+                                }
+                              : item,
+                          );
+                          form.setFieldsValue({ variants: next });
+                        }}
+                      />
+                      <Input
+                        aria-label={`变体 ${idx + 1} URL`}
+                        className="font-mono text-xs"
+                        placeholder="https://raw.githubusercontent.com/.../rule.srs"
+                        value={variant.url}
+                        onChange={(e) => {
+                          const next = variants.map((item, i) =>
+                            i === idx ? { ...item, url: e.target.value } : item,
+                          );
+                          form.setFieldsValue({ variants: next });
+                        }}
+                      />
+                      <ActionButton
+                        aria-label={`移除变体 ${idx + 1}`}
+                        variant="ghost"
+                        size="sm"
+                        className="h-9 w-9 min-h-9 min-w-9 p-0"
+                        leadingIcon={<Trash2 aria-hidden="true" />}
+                        onClick={() => {
+                          form.setFieldsValue({
+                            variants: variants.filter((_, i) => i !== idx),
+                          });
+                        }}
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
           <Accordion ref={disclosure} type="multiple">
             {[
               {

@@ -6,6 +6,7 @@ import {
   type TestInfo,
 } from "@playwright/test";
 import { openWorkspace } from "./ui-session";
+import { touchTargetMinimum } from "./target-size";
 import { surfaceMotionState } from "./ui-surface-stability";
 import type { Source } from "../src/types";
 
@@ -602,7 +603,7 @@ test("source acquisition preserves ordered source and merged steps until explici
   expect(await read(page, "outputs")).toEqual(before.outputs);
   await page
     .getByRole("button", {
-      name: `${name} ${saved.sources.length} 个来源 ${saved.steps.length} 个聚合步骤 编辑集合`,
+      name: `${name} 编辑集合`,
       exact: true,
     })
     .click();
@@ -633,8 +634,8 @@ test("source acquisition preserves ordered source and merged steps until explici
       ]) {
         const bounds = await control.boundingBox();
         expect(bounds).not.toBeNull();
-        expect(bounds!.width).toBeGreaterThanOrEqual(44);
-        expect(bounds!.height).toBeGreaterThanOrEqual(44);
+        expect(bounds!.width).toBeGreaterThanOrEqual(touchTargetMinimum(page));
+        expect(bounds!.height).toBeGreaterThanOrEqual(touchTargetMinimum(page));
       }
     }
     await shot(page, info, `collection-reopened-counts-${width}.png`);

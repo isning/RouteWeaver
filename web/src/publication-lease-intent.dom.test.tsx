@@ -59,7 +59,7 @@ function setup(withSession = false, lookupGate?: Promise<unknown>) {
   const instance = {
     id: "core",
     hostId: "host",
-    adapterId: "routeweaver/xray",
+    adapterId: "routeweaver/managed-xray",
     version: "26.9.28",
   };
   const listener = {
@@ -241,7 +241,7 @@ async function openLeaseReview() {
 async function approve(review: ReturnType<typeof within>) {
   const user = userEvent.setup();
   await user.click(review.getByRole("checkbox", { name: "确认允许此转发路径提供访问" }));
-  await user.click(review.getByRole("checkbox", { name: "已确认目标实例可执行当前额度策略" }));
+  await user.click(review.getByRole("checkbox", { name: "确认按已入账用量同步额度停用" }));
 }
 it.each(["", "0", "29", "3601", "30.5", "30.000000000000000001", "3599.999999999999999999", "1e", "-", "0x12c"])("retains invalid direct-publication lease %s without creating a request", async raw => {
   const { review, lease, user, requests } = await openLeaseReview();

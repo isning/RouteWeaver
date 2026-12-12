@@ -79,6 +79,39 @@ class NoticeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "differs from lock"):
                 list(collector.production_packages(web))
 
+    def test_go_toolchain_license_retention_and_missing_fallback(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            goroot = root / "goroot"
+            goroot.mkdir()
+            license_bytes = b"Go BSD License Fixture\n"
+            (goroot / "LICENSE").write_bytes(license_bytes)
+            present = collector.collect_go_toolchain(goroot, "go1.27.4", root / "out-present")
+            self.assertEqual(present["status"], "texts-retained")
+            self.assertEqual([item["path"] for item in present["texts"]], ["LICENSE"])
+            self.assertEqual((root / "out-present/LICENSE").read_bytes(), license_bytes)
+
+            nix_goroot = root / "nix-goroot"
+            nix_goroot.mkdir()
+            absent = collector.collect_go_toolchain(nix_goroot, "go1.27.4", root / "out-absent")
+            self.assertEqual(absent["status"], "MISSING-LICENSE-TEXT")
+            self.assertEqual(absent["texts"], [])
+            self.assertFalse((root / "out-absent/LICENSE").exists())
+
+            explicit_file = root / "explicit-LICENSE"
+            explicit_bytes = b"Explicit Go License Fixture\n"
+            explicit_file.write_bytes(explicit_bytes)
+            explicit = collector.collect_go_toolchain(nix_goroot, "go1.27.4", root / "out-explicit", str(explicit_file))
+            self.assertEqual(explicit["status"], "texts-retained")
+            self.assertEqual((root / "out-explicit/LICENSE").read_bytes(), explicit_bytes)
+
+            symlink_file = root / "symlink-LICENSE"
+            symlink_file.symlink_to(explicit_file)
+            with self.assertRaisesRegex(ValueError, "Explicit Go toolchain license"):
+                collector.collect_go_toolchain(nix_goroot, "go1.27.4", root / "out-symlink", str(symlink_file))
+            with self.assertRaisesRegex(ValueError, "Explicit Go toolchain license"):
+                collector.collect_go_toolchain(nix_goroot, "go1.27.4", root / "out-missing", str(root / "nonexistent"))
+
 
 if __name__ == "__main__":
     unittest.main()

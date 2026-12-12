@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Notice } from "@/ui-patterns/notice";
 import { ChoiceSelect } from "@/ui-patterns/choice-select";
 import { ActionButton } from "@/ui-patterns/actions";
 import { list, request } from "./api";
@@ -8,7 +9,16 @@ import { dateLabel } from "./model";
 import { TLSMaterial } from "./TLSMaterial";
 import type { ServerTLS } from "./types";
 
-type Certificate = { id: string; name: string; expiresAt: string; dnsNames?: string[] };
+type Certificate = { id: string; name: string; expiresAt: string; validFrom?: string; dnsNames?: string[] };
+
+function certificateStatus(certificate: Certificate, now: number) {
+  const expiresAt = Date.parse(certificate.expiresAt);
+  const validFrom = certificate.validFrom ? Date.parse(certificate.validFrom) : undefined;
+  if (validFrom != null && validFrom >= expiresAt) return "证书链没有共同有效期";
+  if (expiresAt <= now) return "证书已过期";
+  if (validFrom != null && validFrom > now) return "证书尚未生效";
+  return undefined;
+}
 
 export function PlatformCertificatePicker({
   value,
@@ -50,22 +60,32 @@ export function PlatformCertificatePicker({
       void client.invalidateQueries({ queryKey });
     },
   });
-  const serverNames = catalog.data?.find((certificate) => certificate.id === value)?.dnsNames
-    ?.filter((name) => !name.includes("*")) || [];
+  const selected = catalog.data?.find((certificate) => certificate.id === value);
+  const now = Date.now();
+  const selectedStatus = selected && certificateStatus(selected, now);
+  const serverNames = selected?.dnsNames?.filter((name) => !name.includes("*")) || [];
   return (
     <div className="space-y-3">
-      <ChoiceSelect
-        {...aria}
-        value={value}
-        onValueChange={onValueChange}
-        disabled={disabled || upload.isPending || (!catalog.data?.length && !value)}
-        placeholder={catalog.isPending ? "正在读取证书" : catalog.isError ? "无法读取证书" : catalog.data?.length ? "选择平台证书" : "暂无平台证书"}
-        options={(catalog.data || []).map(({ id, name, expiresAt }) => ({
-          value: id,
-          label: name,
-          description: `到期时间 ${dateLabel(expiresAt)}`,
-        }))}
-      />
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="min-w-52 flex-1">
+          <ChoiceSelect
+            {...aria}
+            value={value}
+            onValueChange={onValueChange}
+            disabled={disabled || upload.isPending || (!catalog.data?.length && !value)}
+            placeholder={catalog.isPending ? "正在读取证书" : catalog.isError ? "无法读取证书" : catalog.data?.length ? "选择平台证书" : "暂无平台证书"}
+            options={(catalog.data || []).map((certificate) => ({
+              value: certificate.id,
+              label: certificate.name,
+              description: certificateStatus(certificate, now) || `到期时间 ${dateLabel(certificate.expiresAt)}`,
+            }))}
+          />
+        </div>
+        {!uploading && (
+          <ActionButton variant="outline" disabled={disabled} onClick={() => setUploading(true)}>上传证书</ActionButton>
+        )}
+      </div>
+      {selectedStatus && <Notice tone="warning" title={selectedStatus} />}
       {onUseServerName && serverNames.length > 0 && (
         <ChoiceSelect
           aria-label="从证书选择 SNI"
@@ -76,7 +96,7 @@ export function PlatformCertificatePicker({
         />
       )}
       {catalog.isError && <ActionButton variant="ghost" onClick={() => void catalog.refetch()}>重新读取证书</ActionButton>}
-      {uploading ? (
+      {uploading && (
         <>
           <TLSMaterial showReuseHint={false} value={material} onChange={setMaterial} onPendingChange={setReading} />
           <ErrorNotice error={upload.error} />
@@ -99,8 +119,6 @@ export function PlatformCertificatePicker({
             >上传并选用</ActionButton>
           </div>
         </>
-      ) : (
-        <ActionButton variant="outline" disabled={disabled} onClick={() => setUploading(true)}>上传证书</ActionButton>
       )}
     </div>
   );

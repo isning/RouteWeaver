@@ -91,16 +91,66 @@ func TestPrivateExternalFeedDoesNotConsumePlatformServiceEligibility(t *testing.
 			}
 			account.Disabled = false
 			s.Put("accounts", u.id, account)
-			if err := s.PutUser(domain.User{ID: u.id, Name: "Disabled", Enabled: false}); err != nil {
+			otherID := "external-feed-batch-peer"
+			if err := s.PutUser(domain.User{ID: otherID, Name: "Other user", Enabled: true}); err != nil {
 				t.Fatal(err)
 			}
-			response, err = http.Get(feed)
-			if err != nil {
+			if err := s.PutEntitlement(service.Entitlement{UserID: otherID, StartsAt: now.Add(-time.Hour), Cycle: service.CyclePolicy{Mode: "none"}}); err != nil {
 				t.Fatal(err)
 			}
-			response.Body.Close()
-			if response.StatusCode != 403 {
-				t.Fatal("disabled user retained private feed access")
+			pausePath := srv.URL + "/api/users/batch-service-pause"
+			pause := map[string]any{"userIds": []string{u.id, otherID}, "paused": true}
+			if code, _, _ := req(t, u.c, "POST", pausePath, u.csrf, pause); code != http.StatusForbidden {
+				t.Fatalf("tenant pause returned %d", code)
+			}
+			admin := operatorClient()
+			if code, _, _ := req(t, admin, "POST", pausePath, "", map[string]any{
+				"userIds": []string{u.id, "missing-entitlement"}, "paused": true,
+			}); code != http.StatusNotFound {
+				t.Fatalf("missing authorization returned %d", code)
+			}
+			if current, err := s.EffectivePolicy(u.id, now); err != nil || current.Entitlement.Paused {
+				t.Fatalf("failed batch changed first user's authorization: %v", err)
+			}
+			for _, paused := range []bool{true, false} {
+				pause["paused"] = paused
+				if code, _, raw := req(t, admin, "POST", pausePath, "", pause); code != http.StatusOK {
+					t.Fatalf("batch pause failed: %d %s", code, raw)
+				}
+				policy, err := s.EffectivePolicy(u.id, now)
+				if err != nil || policy.Entitlement.Paused != paused || policy.Entitlement.ExpiresAt == nil ||
+					!policy.Entitlement.ExpiresAt.Equal(expiry) || (policy.Status == "paused") != paused {
+					t.Fatalf("unexpected platform policy with pause=%t: %+v %v", paused, policy, err)
+				}
+				response, err := http.Get(feed)
+				if err != nil {
+					t.Fatal(err)
+				}
+				response.Body.Close()
+				if response.StatusCode != http.StatusOK {
+					t.Fatalf("batch platform pause changed private feed access: %d", response.StatusCode)
+				}
+			}
+			for _, enabled := range []bool{false, true} {
+				code, _, raw := req(t, operatorClient(), "POST", srv.URL+"/api/users/batch-enabled", "", map[string]any{
+					"userIds": []string{otherID, u.id},
+					"enabled": enabled,
+				})
+				if code != http.StatusOK {
+					t.Fatalf("batch update failed: %d %s", code, raw)
+				}
+				response, err := http.Get(feed)
+				if err != nil {
+					t.Fatal(err)
+				}
+				response.Body.Close()
+				want := http.StatusForbidden
+				if enabled {
+					want = http.StatusOK
+				}
+				if response.StatusCode != want {
+					t.Fatalf("private feed after batch enabled=%t: got %d, want %d", enabled, response.StatusCode, want)
+				}
 			}
 		})
 	}

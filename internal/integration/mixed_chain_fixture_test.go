@@ -121,18 +121,22 @@ func mixedEchoTarget(t *testing.T) *mixedWireServer {
 
 type mixedSOCKSPeer struct {
 	*mixedWireServer
-	username, password, next string
-	rejectAuth               atomic.Bool
+	username, password, next, expected string
+	rejectAuth                         atomic.Bool
 }
 
 func mixedSOCKSProxy(t *testing.T, next string, ordinal int) *mixedSOCKSPeer {
+	return mixedSOCKSProxyForTarget(t, next, next, ordinal)
+}
+
+func mixedSOCKSProxyForTarget(t *testing.T, next, expected string, ordinal int) *mixedSOCKSPeer {
 	t.Helper()
 	host, port, err := net.SplitHostPort(next)
 	ip := net.ParseIP(host)
 	if err != nil || ip == nil || !ip.IsLoopback() || port == "0" {
 		t.Fatal("external fixture successor must be a literal loopback address")
 	}
-	p := &mixedSOCKSPeer{mixedWireServer: mixedListen(t), username: fmt.Sprintf("synthetic-%d", ordinal), password: fmt.Sprintf("loopback-only-%d", ordinal), next: next}
+	p := &mixedSOCKSPeer{mixedWireServer: mixedListen(t), username: fmt.Sprintf("synthetic-%d", ordinal), password: fmt.Sprintf("loopback-only-%d", ordinal), next: next, expected: expected}
 	p.start(p.serve)
 	return p
 }
@@ -195,6 +199,11 @@ func (p *mixedSOCKSPeer) serve(conn net.Conn) {
 		address = make([]byte, 4)
 	case 4:
 		address = make([]byte, 16)
+	case 3:
+		if _, err := io.ReadFull(conn, length); err != nil || length[0] == 0 {
+			return
+		}
+		address = make([]byte, int(length[0]))
 	default:
 		// Deliberately do not resolve names, even if an implementation regresses.
 		p.mu.Lock()
@@ -210,14 +219,18 @@ func (p *mixedSOCKSPeer) serve(conn net.Conn) {
 	if _, err := io.ReadFull(conn, port); err != nil {
 		return
 	}
-	destination := net.JoinHostPort(net.IP(address).String(), strconv.Itoa(int(binary.BigEndian.Uint16(port))))
+	host := net.IP(address).String()
+	if header[3] == 3 {
+		host = string(address)
+	}
+	destination := net.JoinHostPort(host, strconv.Itoa(int(binary.BigEndian.Uint16(port))))
 	p.mu.Lock()
 	p.stats.Target = destination
-	if destination != p.next {
+	if destination != p.expected {
 		p.stats.RejectedTarget++
 	}
 	p.mu.Unlock()
-	if destination != p.next {
+	if destination != p.expected {
 		conn.Write([]byte{5, 2, 0, 1, 127, 0, 0, 1, 0, 0})
 		return
 	}

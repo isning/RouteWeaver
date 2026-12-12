@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"routeweaver/internal/auth"
 	"routeweaver/internal/domain"
 	"routeweaver/internal/httpapi"
 	"routeweaver/internal/store"
@@ -35,7 +36,31 @@ func TestMixedRetargetPreservesPrefixAndOtherRoute(t *testing.T) {
 	principal.SubjectID = "other-subject"
 	principal.AccountID = "other-user"
 	principal.Credential.UUID = "44444444-4444-4444-8444-444444444444"
+	transitID := "transit_" + auth.Digest(principal.SubjectID + "\x00uk")[:32]
+	principal.Action = domain.ActionRef{Kind: "forward", Ref: transitID}
 	d.IR.Programs[0].Principals = append(d.IR.Programs[0].Principals, principal)
+	var transitTemplate *domain.ServerConnector
+	for i := range d.IR.Programs[0].Connectors {
+		if strings.HasPrefix(d.IR.Programs[0].Connectors[i].ID, "transit_") {
+			copy := d.IR.Programs[0].Connectors[i]
+			transitTemplate = &copy
+		}
+	}
+	if transitTemplate == nil {
+		t.Fatal("mixed route transit template missing")
+	}
+	transitTemplate.ID = transitID
+	transitTemplate.Connection.UUID = "55555555-5555-4555-8555-555555555555"
+	d.IR.Programs[0].Connectors = append(d.IR.Programs[0].Connectors, *transitTemplate)
+	otherTransit := *transitTemplate
+	targetPrincipal := d.IR.Programs[1].Principals[0]
+	targetPrincipal.SubjectID = principal.SubjectID
+	targetPrincipal.AccountID = principal.AccountID
+	targetPrincipal.RouteID = principal.RouteID
+	targetPrincipal.CredentialVersion = principal.CredentialVersion
+	targetPrincipal.Credential.UUID = transitTemplate.Connection.UUID
+	targetPrincipal.Action = domain.ActionRef{Kind: "direct"}
+	d.IR.Programs[1].Principals = append(d.IR.Programs[1].Principals, targetPrincipal)
 	if err := s.Put("server-deployments", d.ID, d); err != nil {
 		t.Fatal(err)
 	}
@@ -58,8 +83,14 @@ func TestMixedRetargetPreservesPrefixAndOtherRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	entry := got.IR.Programs[0]
-	if !reflect.DeepEqual(entry.Connectors[:len(d.IR.Programs[0].Connectors)], d.IR.Programs[0].Connectors) || entry.DefaultAction != d.IR.Programs[0].DefaultAction || !reflect.DeepEqual(entry.Principals[1], principal) {
-		t.Fatal("shared prefix, fallback or other principal changed")
+	var preservedTransit *domain.ServerConnector
+	for i := range entry.Connectors {
+		if entry.Connectors[i].ID == transitID {
+			preservedTransit = &entry.Connectors[i]
+		}
+	}
+	if entry.DefaultAction != d.IR.Programs[0].DefaultAction || !reflect.DeepEqual(entry.Principals[1], principal) || preservedTransit == nil || !reflect.DeepEqual(*preservedTransit, otherTransit) {
+		t.Fatal("shared fallback or unrelated route principal binding changed")
 	}
 	if len(entry.Connectors) != len(d.IR.Programs[0].Connectors)+1 || entry.Connectors[len(entry.Connectors)-1].Via != "x" {
 		t.Fatal("new terminal did not retain external prefix")

@@ -15,11 +15,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { FleetPlanForm } from "./Fleet";
 import { RuleFileImport } from "./RuleFileImport";
 import { ProfileEditor } from "./Profiles";
-import {
-  SubscriptionsPage,
-  PublishOutput,
-  UpdateOutput,
-} from "./Subscriptions";
+import { UpdateOutput } from "./SubscriptionAccess";
+import { SubscriptionsPage, PublishOutput } from "./Subscriptions";
 import { emptyProfile } from "./model";
 import type { Infrastructure, Output } from "./types";
 import { ownedClickScenario } from "./test-support/owned-click-scenario";
@@ -89,8 +86,8 @@ const inventory = {
       id: "core",
       hostId: "host",
       name: "Office core",
-      adapterId: "routeweaver/xray",
-      version: "26.3.27",
+      adapterId: "routeweaver/managed-xray",
+      version: "26.10.31-rw1",
     },
   ],
   endpoints: [],

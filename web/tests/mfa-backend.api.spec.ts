@@ -102,7 +102,11 @@ test("real administrator MFA enrollment, single-use login and scoped recovery", 
       login.post("/api/auth/login", {
         data: { username: account.username, password: initialPassword, totp },
       });
-    for (const code of [undefined, incorrectTOTP(secret), enrollment.code]) {
+    const missingCode = await attempt(undefined);
+    expect(missingCode.status()).toBe(202);
+    expect(await missingCode.json()).toMatchObject({ mfaRequired: true });
+    expect((await login.get("/api/auth/me")).status()).toBe(401);
+    for (const code of [incorrectTOTP(secret), enrollment.code]) {
       expect((await attempt(code)).status()).toBe(401);
       expect((await login.get("/api/auth/me")).status()).toBe(401);
     }

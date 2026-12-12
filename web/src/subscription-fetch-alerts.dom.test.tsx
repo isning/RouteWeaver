@@ -47,7 +47,7 @@ it("keeps collection controls in account privacy settings and confirms clearing 
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   fireEvent.click(within(settings).getByRole("button", {name:"恢复新 IP 提醒"}));
   dialog = await screen.findByRole("alertdialog");
-  expect(within(dialog).getByText(/保留近 30 天内最近 100 次记录/)).toBeTruthy();
+  expect(within(dialog).getByText(/保留近 30 天内最多 100 条记录/)).toBeTruthy();
   fireEvent.click(within(dialog).getByRole("button",{name:"恢复提醒"}));
   await within(settings).findByText("已开启");
   expect(fetcher.mock.calls.filter(([,init]) => init?.method === "PUT").map(([,init]) => JSON.parse(String(init?.body)))).toEqual([{enabled:false},{enabled:true}]);

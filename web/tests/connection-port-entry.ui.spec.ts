@@ -12,6 +12,7 @@ test("user entry rejects rounded and incomplete ports and resets only after disc
     connection: { protocol: "socks", host: "endpoint.test", port: 1080 },
   };
   const fixtures: Record<string, unknown> = {
+    "/branding": { name: "RouteWeaver", registration: "invite", timezone: "UTC+8" },
     "/auth/me": { user: { id: "admin", name: "Admin", role: "admin" }, csrfToken: "fixture" },
     "/state": {
       nodes: [], users: [member], revisions: [], capabilities: [],

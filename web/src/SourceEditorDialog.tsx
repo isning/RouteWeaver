@@ -26,6 +26,43 @@ import {
   sourceStatusUnknown,
 } from "./source-failure";
 
+function sshKeyFileReferences(input: string): string[] {
+  try {
+    const config = JSON.parse(input.replace(/^\uFEFF/, ""));
+    const outbounds = config?.outbounds;
+    if (!Array.isArray(outbounds)) return [];
+    return outbounds.flatMap((node) =>
+      node?.type === "ssh" && typeof node.private_key_path === "string" &&
+      node.private_key_path && !Object.hasOwn(node, "private_key")
+        ? [node.private_key_path]
+        : [],
+    );
+  } catch {
+    return [];
+  }
+}
+
+function replaceSSHKeyFileReferences(input: string, path: string, key: string, expected: number) {
+  // Preserve the original document so the importer can still detect duplicate
+  // or aliased fields and validate unrelated connection settings.
+  const matches = Array.from(input.matchAll(/"private_key_path"\s*:\s*("(?:[^"\\]|\\.)*")/g))
+    .filter((match) => JSON.parse(match[1]) === path);
+  if (matches.length !== expected) throw new Error("无法唯一定位 SSH 私钥路径");
+  const replacement = '"private_key": ' + JSON.stringify(key);
+  const encoder = new TextEncoder();
+  const removedBytes = matches.reduce((total, match) => total + encoder.encode(match[0]).length, 0);
+  if (encoder.encode(input).length - removedBytes + encoder.encode(replacement).length * matches.length > 1024 * 1024) {
+    throw new Error("补选私钥后配置文件不能超过 1 MB");
+  }
+  const parts: string[] = [];
+  let start = 0;
+  for (const match of matches) {
+    parts.push(input.slice(start, match.index), replacement);
+    start = match.index + match[0].length;
+  }
+  return parts.join("") + input.slice(start);
+}
+
 async function readSourceEditor(id: string) {
   const path = `/me/sources/${encodeURIComponent(id)}`;
   const [full, summary] = await Promise.all([
@@ -114,6 +151,7 @@ function SourceEditorSession({
     setFileError(null);
   };
   const fileInput = useRef<HTMLInputElement>(null);
+  const sshKeyInput = useRef<HTMLInputElement>(null);
   const [selectedFileName, setSelectedFileName] = useState("");
   const saving = useRef(false);
   const reloading = useRef(false);
@@ -151,6 +189,10 @@ function SourceEditorSession({
     watchedKind ??
     form.getFieldValue("kind") ??
     (initialSource ? initialSource.kind : "text");
+  const watchedInput = useWatch("input", form);
+  const sourceInput = watchedInput ?? form.getFieldValue("input");
+  const sshKeyReferences = kind === "text" && typeof sourceInput === "string" &&
+    sourceInput.includes("private_key_path") ? sshKeyFileReferences(sourceInput) : [];
   const applyMode = useWatch("applyMode", form) ?? form.getFieldValue("applyMode") ?? "auto";
   const watchedFormat = useWatch("format", form);
   // Reveal populates the form before passive watchers subscribe. Read its latest
@@ -170,6 +212,7 @@ function SourceEditorSession({
       "base64",
       "mihomo",
       "sing-box",
+      "xray-nodes",
       ...Object.keys(formatAliases),
     ].includes(format);
   useLayoutEffect(() => {
@@ -224,10 +267,11 @@ function SourceEditorSession({
           "url",
           "applyMode",
           "refreshIntervalSeconds",
+          "userAgent",
         ] as const
       ).map((key) =>
         (key === "content" && values?.kind !== "text") ||
-        (key === "url" && values?.kind !== "url")
+        ((key === "url" || key === "userAgent") && values?.kind !== "url")
           ? ""
           : (values?.[key] ?? ""),
       ),
@@ -297,6 +341,7 @@ function SourceEditorSession({
           refreshIntervalSeconds: values.refreshIntervalSeconds ?? editing?.refreshIntervalSeconds ?? 3600,
           content: values.kind === "text" ? values.content : undefined,
           url: values.kind === "url" ? values.url : undefined,
+          userAgent: values.kind === "url" ? (values.userAgent ?? "") : undefined,
         },
         !editing && !retainedDraft,
       ),
@@ -729,6 +774,53 @@ function SourceEditorSession({
               >
                 上传文件
               </ActionButton>
+              {sshKeyReferences.length > 0 && (
+                <>
+                  <ActionButton variant="ghost" disabled={pending || !open || fileState === "reading"}
+                    onClick={() => sshKeyInput.current?.click()}>
+                    补选 SSH 私钥文件
+                  </ActionButton>
+                  <Input ref={sshKeyInput} type="file" hidden aria-label="读取来源 SSH 私钥"
+                    disabled={pending || !open || fileState === "reading"}
+                    onChange={async (event) => {
+                      const file = event.target.files?.[0];
+                      event.target.value = "";
+                      if (!file || !active.current || closing.current || saving.current || reloading.current) return;
+                      const input = form.getFieldValue("input");
+                      if (typeof input !== "string") return;
+                      const allReferences = sshKeyFileReferences(input);
+                      const paths = [...new Set(allReferences)];
+                      const references = paths.length === 1 ? paths :
+                        paths.filter(path => path.split(/[\\/]/).pop() === file.name);
+                      const revision = ++fileRead.current;
+                      fileBlocked.current = true;
+                      setFileState("reading");
+                      setSelectedFileName(file.name);
+                      setFileError(null);
+                      try {
+                        if (references.length !== 1) throw new Error("无法唯一匹配 SSH 私钥，请使用配置中引用的文件名");
+                        if (file.size > 128 * 1024) throw new Error("SSH 私钥文件不能超过 128 KB");
+                        const key = await file.text().catch(() => { throw new Error("无法读取 SSH 私钥文件"); });
+                        if (!active.current || revision !== fileRead.current) return;
+                        if (!key.trim()) throw new Error("SSH 私钥文件为空");
+                        const path = references[0];
+                        const count = allReferences.filter(reference => reference === path).length;
+                        const content = replaceSSHKeyFileReferences(input, path, key, count);
+                        fileBlocked.current = false;
+                        setFileState("ready");
+                        form.setFieldValue("content", content);
+                        form.setFieldValue("input", content);
+                        updateEditorDirty();
+                      } catch (error) {
+                        if (active.current && revision === fileRead.current) {
+                          setFileState("failed");
+                          setFileError(error instanceof Error ? error : new Error("无法读取 SSH 私钥文件"));
+                        }
+                      }
+                    }}
+                  />
+                </>
+              )}
               <span
                 className="source-file-status min-w-0 flex-1 text-xs text-muted-foreground wrap-anywhere"
                 role="status"
@@ -741,6 +833,9 @@ function SourceEditorSession({
                       ? `已读取文件：${selectedFileName}`
                       : "支持逐行输入多个节点链接"}
               </span>
+              <span className="basis-full px-1 text-xs text-muted-foreground">
+                文件先在本地读取，提交后才上传。仅提取受支持的连接内容。
+              </span>
               {unresolvedFile && (
                 <ActionButton variant="outline" disabled={pending} onClick={clearFileSelection}>
                   取消文件选择
@@ -751,7 +846,7 @@ function SourceEditorSession({
                 hidden
                 aria-label="读取配置文件"
                 type="file"
-                accept=".txt,.yaml,.yml,.json,.conf"
+                accept=".txt,.yaml,.yml,.json,.conf,.ovpn"
                 disabled={pending || !open}
                 onChange={async (event) => {
                   const file = event.target.files?.[0];
@@ -799,9 +894,9 @@ function SourceEditorSession({
             label="来源名称"
             rules={[{ required: true, message: "给来源取一个名称" }]}
           >
-            <Input ref={sourceNameInput} placeholder="例如：我的机场" maxLength={80} />
+            <Input ref={sourceNameInput} placeholder="例如：主要订阅来源" maxLength={80} />
           </AppField>
-          <section aria-label="来源设置" className="space-y-5 rounded-xl bg-muted/30 p-4">
+          <section aria-label="来源设置" className="space-y-5 rounded-lg bg-muted/30 p-4">
           <h3 className="text-xs font-medium text-muted-foreground">来源设置</h3>
           <AppField
             className="grid grid-cols-[minmax(0,1fr)_auto] items-center [&>*]:w-auto"
@@ -814,6 +909,9 @@ function SourceEditorSession({
           </AppField>
           {kind === "url" && (
           <div className="space-y-4 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-top-1 motion-safe:duration-200">
+          <AppField name="userAgent" label="User-Agent" description="订阅服务要求指定客户端时填写">
+            <Input placeholder="RouteWeaver/1" maxLength={512} />
+          </AppField>
           <AppField name="refreshIntervalSeconds" label="自动拉取频率" trigger="onValueChange" getValueProps={(value) => ({ value: value ?? 3600 })}>
             <ChoiceSelect options={[
               { value: 900, label: "每 15 分钟" },
@@ -828,6 +926,7 @@ function SourceEditorSession({
             className="grid grid-cols-[minmax(0,1fr)_auto] items-center [&>*]:w-auto"
             name="applyMode"
             label="自动应用更新"
+            description={applyMode === "manual" ? "拉取更新后由你手动确认更新。" : "自动拉取并应用订阅更新。"}
             trigger="onCheckedChange"
             valuePropName="checked"
             getValueProps={(value) => ({ checked: (value ?? "auto") === "auto" })}
@@ -835,9 +934,6 @@ function SourceEditorSession({
           >
             <Switch />
           </AppField>
-          <p className="text-sm text-muted-foreground">
-            {applyMode === "manual" ? "自动拉取，手动确认更新" : "自动拉取并应用订阅更新"}
-          </p>
           </div>
           )}
           </section>
@@ -859,6 +955,7 @@ function SourceEditorSession({
                           { value: "base64", label: "Base64 订阅" },
                           { value: "mihomo", label: "Mihomo YAML / JSON" },
                           { value: "sing-box", label: "sing-box JSON" },
+                          { value: "xray-nodes", label: "Xray 节点 JSON" },
                         ]}
                       />
                     </AppField>

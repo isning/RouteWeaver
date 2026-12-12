@@ -11,7 +11,7 @@ test("saved parse failures give one Chinese recovery state before and after an a
   const name = `Saved parse ${Date.now().toString(36)}`;
   let id: string | undefined;
   const parseFailure =
-    "source parse failed; check the supported input format and resolve ambiguous changed entries";
+    "source parse failed; check the supported input format and connection settings";
   const action = "订阅内容未能导入。请检查格式和连接设置后重试。";
   await page.setViewportSize({ width: 390, height: 844 });
   try {

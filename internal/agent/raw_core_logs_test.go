@@ -51,7 +51,7 @@ func (r *rawReceiver) ReportRawCoreLogs(_ context.Context, b diagnostics.RawCore
 }
 func TestRawCoreLogsDefaultOffAndSensitiveMemoryReplay(t *testing.T) {
 	var off *RawCoreLogs
-	off.NewWriter("routeweaver/xray", "26.3.27", "stderr").Write([]byte("secret\n"))
+	off.NewWriter(ManagedXrayID, ManagedXrayVersion, "stderr").Write([]byte("secret\n"))
 	w, e := OpenRawCoreLogs(Scope{NodeID: "node", InstanceID: "core", EnrollmentEpoch: "epoch"})
 	if e != nil {
 		t.Fatal(e)
@@ -59,7 +59,7 @@ func TestRawCoreLogsDefaultOffAndSensitiveMemoryReplay(t *testing.T) {
 	defer w.Close()
 	recv := &rawReceiver{}
 	primeRawCollector(t, w, recv)
-	out := w.NewWriter("routeweaver/xray", "26.3.27", "stderr")
+	out := w.NewWriter(ManagedXrayID, ManagedXrayVersion, "stderr")
 	raw := "secret://credential@example.com <script>alert(1)</script>\x1b[31m"
 	out.Write([]byte(raw + "\n"))
 	recv.fail = true
@@ -90,7 +90,7 @@ func TestRawCoreLogsDropsOverlongInvalidAndFlood(t *testing.T) {
 	w.now = func() time.Time { return now }
 	recv := &rawReceiver{}
 	primeRawCollector(t, w, recv)
-	out := w.NewWriter("routeweaver/xray", "26.3.27", "stdout")
+	out := w.NewWriter(ManagedXrayID, ManagedXrayVersion, "stdout")
 	out.Write([]byte(strings.Repeat("x", 4097) + "\n"))
 	out.Write([]byte{255, '\n'})
 	out.Write([]byte("good\n"))
@@ -111,7 +111,7 @@ func TestRawCoreLogsDropsOverlongInvalidAndFlood(t *testing.T) {
 func TestRawCorePolicyStopsAndPurgesPendingAndPartialLines(t *testing.T) {
 	w, _ := OpenRawCoreLogs(Scope{NodeID: "node", InstanceID: "core", EnrollmentEpoch: "epoch"})
 	defer w.Close()
-	out := w.NewWriter("routeweaver/xray", "v", "stdout")
+	out := w.NewWriter(ManagedXrayID, ManagedXrayVersion, "stdout")
 	defer out.Close()
 	out.Write([]byte("before-consent\n"))
 	recv := &rawReceiver{}
@@ -157,7 +157,7 @@ func TestRawCorePolicyFailureIsClosedAndRevisionRejectDropsPending(t *testing.T)
 			defer w.Close()
 			recv := &rawReceiver{}
 			primeRawCollector(t, w, recv)
-			out := w.NewWriter("routeweaver/xray", "v", "stderr")
+			out := w.NewWriter(ManagedXrayID, ManagedXrayVersion, "stderr")
 			defer out.Close()
 			out.Write([]byte("secret\npartial"))
 			settings, _ := recv.RawCoreLogSettings(context.Background())
@@ -189,7 +189,7 @@ func TestRawCorePolicyConcurrentPauseAndWriter(t *testing.T) {
 	defer w.Close()
 	recv := &rawReceiver{}
 	primeRawCollector(t, w, recv)
-	out := w.NewWriter("routeweaver/xray", "v", "stdout")
+	out := w.NewWriter(ManagedXrayID, ManagedXrayVersion, "stdout")
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -253,7 +253,7 @@ func TestRawCoreHTTPInvalidReceiptPurgesCollection(t *testing.T) {
 			if e = w.Flush(context.Background(), tr); e != nil {
 				t.Fatal(e)
 			}
-			out := w.NewWriter("routeweaver/xray", "v", "stderr")
+			out := w.NewWriter(ManagedXrayID, ManagedXrayVersion, "stderr")
 			defer out.Close()
 			out.Write([]byte("secret\npartial"))
 			bad.Store(true)

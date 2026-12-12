@@ -55,11 +55,11 @@ func TestHostAgentEnrollsBeforeCoresAndOwnsNewInstances(t *testing.T) {
 	token, epoch := enroll()
 	code, body := hostWire(t, srv.URL, "agent/hosts/"+host.ID+"/assignments", token, host.ID, epoch)
 	var assignments controlprotocol.HostAssignments
-	if code != 200 || json.Unmarshal(body, &assignments) != nil || len(assignments.Instances) != 0 {
+	if code != 200 || json.Unmarshal(body, &assignments) != nil || assignments.Instances == nil || len(assignments.Instances) != 0 {
 		t.Fatal("empty host cannot connect", code)
 	}
 	for _, id := range []string{"core-a", "core-b"} {
-		core := domain.CoreInstance{ID: id, Name: id, HostID: host.ID, AdapterID: render.ServerAdapterXray, Version: render.StockXrayVersion}
+		core := domain.CoreInstance{ID: id, Name: id, HostID: host.ID, AdapterID: render.ServerAdapterManagedXray, Version: render.ManagedXrayVersion}
 		if code, _, _ := req(t, admin, "POST", srv.URL+"/api/core-instances", "", core); code != 200 {
 			t.Fatal("create inherited core", code)
 		}
@@ -137,66 +137,6 @@ func TestHostAgentRequiresAdministratorAndExactHostScope(t *testing.T) {
 	}
 }
 
-func TestHostAgentQueuesInstallWithoutListenerConfiguration(t *testing.T) {
-	_, srv := makeServer(t)
-	admin := operatorClient()
-	host := domain.Host{ID: "install-host", Name: "Install host", Address: "192.0.2.4"}
-	core := domain.CoreInstance{ID: "install-core", HostID: host.ID, AdapterID: render.ServerAdapterXray, Version: render.StockXrayVersion}
-	for _, item := range []struct {
-		kind  string
-		value any
-	}{{"hosts", host}, {"core-instances", core}} {
-		if code, _, _ := req(t, admin, "POST", srv.URL+"/api/"+item.kind, "", item.value); code != 200 {
-			t.Fatal(code)
-		}
-	}
-	code, out, _ := req(t, admin, "POST", srv.URL+"/api/agent/hosts/enrollments", "", map[string]any{"nodeId": host.ID, "expiresAt": time.Now().Add(time.Hour)})
-	if code != 201 {
-		t.Fatal(code)
-	}
-	token := out["token"].(string)
-	epoch := out["scope"].(map[string]any)["enrollmentEpoch"].(string)
-	path := srv.URL + "/api/admin/hosts/" + host.ID + "/cores/" + core.ID + "/install"
-	if code, _, _ := req(t, admin, "POST", path, "", map[string]any{"releaseId": "xray-26.10.31-linux-amd64", "expectedGeneration": "0"}); code != 202 {
-		t.Fatal("queue install without listener", code)
-	}
-	code, raw := hostWire(t, srv.URL, "agent/hosts/"+host.ID+"/assignments", token, host.ID, epoch)
-	var manifest controlprotocol.HostAssignments
-	if code != 200 || json.Unmarshal(raw, &manifest) != nil || len(manifest.Instances) != 1 {
-		t.Fatal("assignment unavailable", code)
-	}
-	child := manifest.Instances[0]
-	code, raw = hostWire(t, srv.URL, "agent/instances/"+core.ID+"/desired", child.Token, host.ID, child.Scope.EnrollmentEpoch)
-	var desired controlprotocol.Desired
-	if code != 200 || json.Unmarshal(raw, &desired) != nil || desired.Action != "install" || desired.Lease.AccessAllowed || controlprotocol.ValidateDesired(desired, child.Scope) != nil {
-		t.Fatal("invalid installation payload", code)
-	}
-	transport, err := agent.NewHTTPTransport(agent.HTTPTransportOptions{
-		BaseURL: srv.URL, Token: child.Token, Scope: child.Scope, AllowLoopbackHTTP: true, RequestTimeout: time.Second, MaxAttempts: 1, Backoff: time.Millisecond,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer transport.Close()
-	identity := desired.Identity()
-	observation := controlprotocol.State{Desired: &identity, HighestAccepted: desired.Generation, Phase: controlprotocol.Blocked, Code: "core_installation_failed", ErrorDetail: "read core archive: unexpected EOF"}
-	if err := transport.ReportObservation(context.Background(), child.Scope, observation); err != nil {
-		t.Fatal(err)
-	}
-	_, _, observed := req(t, admin, "GET", srv.URL+"/api/agent/instances/"+core.ID+"/state", "", nil)
-	var view struct{ State controlprotocol.State }
-	if err := json.Unmarshal([]byte(observed), &view); err != nil || view.State.ErrorDetail != observation.ErrorDetail {
-		t.Fatal("installation error did not survive its observation round trip", err)
-	}
-
-	if code, _, _ := req(t, admin, "POST", path, "", map[string]any{"releaseId": "xray-26.10.31-linux-amd64", "expectedGeneration": "0"}); code != 409 {
-		t.Fatal("stale installation was replayed", code)
-	}
-	if code, _, _ := req(t, admin, "POST", path, "", map[string]any{"releaseId": "https://untrusted.example/core", "expectedGeneration": "1"}); code != 400 {
-		t.Fatal("unreviewed release accepted", code)
-	}
-}
-
 func TestHostAgentReportsPhysicalResourcesWithNoCore(t *testing.T) {
 	_, srv := makeServer(t)
 	admin := operatorClient()
@@ -257,7 +197,7 @@ func TestHostAgentMovingCoreTransfersOnlyItsAuthority(t *testing.T) {
 		}
 		roots[id] = authority{out["token"].(string), out["scope"].(map[string]any)["enrollmentEpoch"].(string)}
 	}
-	core := domain.CoreInstance{ID: "moving-core", Name: "Moving", HostID: "move-host-a", AdapterID: render.ServerAdapterXray, Version: render.StockXrayVersion}
+	core := domain.CoreInstance{ID: "moving-core", Name: "Moving", HostID: "move-host-a", AdapterID: render.ServerAdapterManagedXray, Version: render.ManagedXrayVersion}
 	if code, _, _ := req(t, admin, "POST", srv.URL+"/api/core-instances", "", core); code != 200 {
 		t.Fatal(code)
 	}

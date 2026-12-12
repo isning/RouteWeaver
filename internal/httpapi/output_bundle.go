@@ -23,7 +23,7 @@ func (h *server) outputBundle(w http.ResponseWriter, r *http.Request) {
 		storeError(w, err)
 		return
 	}
-	h.deliverOutputBundle(w, r, owner, output)
+	h.deliverOutputBundle(w, r, owner, output, false)
 }
 func (h *server) feedBundle(w http.ResponseWriter, r *http.Request) {
 	token := chi.URLParam(r, "token")
@@ -43,9 +43,9 @@ func (h *server) feedBundle(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, "subscription unavailable")
 		return
 	}
-	h.deliverOutputBundle(w, r, parts[0], output)
+	h.deliverOutputBundle(w, r, parts[0], output, true)
 }
-func (h *server) deliverOutputBundle(w http.ResponseWriter, r *http.Request, owner string, output Output) {
+func (h *server) deliverOutputBundle(w http.ResponseWriter, r *http.Request, owner string, output Output, publicFeed bool) {
 	if output.Status != "published" || len(output.Artifacts) != 1 {
 		fail(w, 404, "subscription unavailable")
 		return
@@ -60,14 +60,21 @@ func (h *server) deliverOutputBundle(w http.ResponseWriter, r *http.Request, own
 			return
 		}
 	}
-	data, err := buildOutputBundle(output)
+	head := r.Method == http.MethodHead
+	data, err := buildOutputBundle(output, head)
 	if err != nil {
 		fail(w, 422, err.Error())
+		return
+	}
+	if publicFeed && !h.registerSubscriptionDevice(w, r, owner, &output, output.TokenDigest) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", `attachment; filename="routeweaver-bundle.zip"`)
 	w.WriteHeader(200)
+	if head {
+		return
+	}
 	if n, err := w.Write(data); err == nil && n == len(data) {
 		h.recordSubscriptionFetch(r, owner, output.ID, "bundle")
 	}
@@ -86,12 +93,12 @@ type bundleManifestFile struct {
 
 // No user-supplied archive is extracted, and no server filesystem path is read.
 // The archive contains exactly one compiled config, accepted files and a manifest.
-func buildOutputBundle(output Output) ([]byte, error) {
+func buildOutputBundle(output Output, validateOnly bool) ([]byte, error) {
 	if len(output.Artifacts) != 1 || len(output.ResourceFiles) > resources.MaxBundleFiles {
 		return nil, fmt.Errorf("invalid bundle artifact count")
 	}
 	artifact := output.Artifacts[0]
-	allowed := map[string]bool{"mihomo.json": true, "sing-box.json": true, "mihomo-nodes.json": true, "sing-box-nodes.json": true}
+	allowed := map[string]bool{"mihomo.json": true, "sing-box.json": true, "mihomo-nodes.json": true, "sing-box-nodes.json": true, "xray-nodes.json": true, "xray.json": true}
 	if !allowed[artifact.Path] || len(artifact.Content) > 4<<20 {
 		return nil, fmt.Errorf("invalid bundle configuration")
 	}
@@ -123,6 +130,9 @@ func buildOutputBundle(output Output) ([]byte, error) {
 		blobs[res.Path] = file.Body
 		paths = append(paths, res.Path)
 		manifest.Files = append(manifest.Files, bundleManifestFile{Path: res.Path, ResourceID: res.ID, AcceptedVersion: res.AcceptedVersion, SHA256: strings.TrimPrefix(res.Digest, "sha256:"), Bytes: len(file.Body), Format: res.Format, FormatVersion: res.FormatVersion, Inspection: file.Inspection})
+	}
+	if validateOnly {
+		return nil, nil
 	}
 	metadata, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {

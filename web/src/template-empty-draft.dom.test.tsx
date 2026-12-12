@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -11,6 +11,10 @@ const json = (value: unknown) => new Response(JSON.stringify(value), {
   headers: { "Content-Type": "application/json" },
 });
 let client: QueryClient;
+beforeAll(async () => {
+  // Test the draft editor after the route module has loaded.
+  await import("./Templates");
+});
 beforeEach(() => {
   history.replaceState(null, "", "#templates");
   vi.spyOn(window, "scrollTo").mockImplementation(() => {});
@@ -53,7 +57,7 @@ function mount() {
 }
 async function extract() {
   await userEvent.click(await screen.findByRole("button", { name: "发布模板" }));
-  const dialog = await screen.findByRole("dialog", { name: "发布共享模板" });
+  const dialog = await screen.findByRole("region", { name: "发布共享模板" });
   fireEvent.change(within(dialog).getByRole("textbox", { name: "模板名称" }), { target: { value: "Reusable settings" } });
   expect(within(dialog).queryByRole("textbox", { name: "共享结构" })).toBeNull();
   await userEvent.click(within(dialog).getByRole("combobox", { name: "从自己的已保存配置提取" }));

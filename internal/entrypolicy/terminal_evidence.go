@@ -11,7 +11,20 @@ import (
 
 const TerminalCustodyVersion = 1
 const TerminalManagedAdapter = "routeweaver/managed-xray"
-const TerminalManagedRuntime = "26.3.27-rw1"
+const TerminalManagedRuntime = "26.10.31-rw1"
+const TerminalManagedSingBoxAdapter = "routeweaver/managed-sing-box"
+const TerminalManagedSingBoxRuntime = "1.14.4-rw1"
+
+// IsManagedAdapter reports whether adapterID is a managed runtime adapter.
+func IsManagedAdapter(adapterID string) bool {
+	return adapterID == TerminalManagedAdapter || adapterID == TerminalManagedSingBoxAdapter
+}
+
+// IsManagedRuntime reports whether adapterID and runtimeVersion form a known managed runtime pair.
+func IsManagedRuntime(adapterID, runtimeVersion string) bool {
+	return (adapterID == TerminalManagedAdapter && runtimeVersion == TerminalManagedRuntime) ||
+		(adapterID == TerminalManagedSingBoxAdapter && runtimeVersion == TerminalManagedSingBoxRuntime)
+}
 
 // TerminalEvidence transfers custody of measured closed-runtime facts, never
 // authority to settle a per-flow admission budget. Digest covers canonical JSON
@@ -45,12 +58,13 @@ func (e TerminalEvidence) Validate() error {
 			return bad
 		}
 	}
-	if e.Final.ObservedAt.Before(e.Baseline.ObservedAt) || len(e.Baseline.Counters) != len(e.Final.Counters) {
+	if e.Final.ObservedAt.Before(e.Baseline.ObservedAt) || len(e.Baseline.Counters) != len(e.Final.Counters) ||
+		e.Baseline.AdapterID != e.Final.AdapterID || e.Baseline.RuntimeVersion != e.Final.RuntimeVersion {
 		return bad
 	}
 	bases := map[string]Counter{}
 	for index, s := range []Snapshot{e.Baseline, e.Final} {
-		if s.AdapterID != TerminalManagedAdapter || s.RuntimeVersion != TerminalManagedRuntime || s.LedgerMode != "admission-budget" || s.CounterEpoch != e.RuntimeEpoch || s.ActiveFlows != 0 || s.ObservedAt.IsZero() || len(s.Counters) == 0 || len(s.Counters) > 1000 {
+		if !IsManagedRuntime(s.AdapterID, s.RuntimeVersion) || s.LedgerMode != "admission-budget" || s.CounterEpoch != e.RuntimeEpoch || s.ActiveFlows != 0 || s.ObservedAt.IsZero() || len(s.Counters) == 0 || len(s.Counters) > 1000 {
 			return bad
 		}
 		seen := map[string]bool{}

@@ -19,8 +19,8 @@ const instance = {
   id: "core",
   name: "Core",
   hostId: "host",
-  adapterId: "routeweaver/xray",
-  version: "26.3.27",
+  adapterId: "routeweaver/managed-xray",
+  version: "26.10.31-rw1",
 };
 const inventory = {
   hosts: [{ id: "host", name: "Host", address: "10.0.0.1" }],

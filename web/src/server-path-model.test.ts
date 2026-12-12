@@ -8,7 +8,7 @@ const managed = (endpointId: string): OrderedServerHop => ({ kind: "managed", en
 const external = (programEndpointId: string, connectorId: string): OrderedServerHop => ({ kind: "connector", programEndpointId, connectorId });
 function fixture() {
   const programs: ServerProgram[] = ["a", "b", "c"].map((id, i) => ({
-    instance: { id: `core-${id}`, hostId: `host-${id}`, adapterId: "routeweaver/xray", version: "26.10.31" },
+    instance: { id: `core-${id}`, hostId: `host-${id}`, adapterId: "routeweaver/managed-xray", version: "26.10.31-rw1" },
     listener: { id, name: id.toUpperCase(), instanceId: `core-${id}`, connection: connection(`192.0.2.${i + 1}`) },
     egress: [], rules: [], resources: [], defaultAction: { kind: "direct" },
   }));
@@ -31,6 +31,22 @@ function fixture() {
 }
 
 describe("ordered administrator path adapter", () => {
+  it("keeps separate listener hops on the same managed core", () => {
+    const { draft, inventory } = fixture();
+    const [entry, exit] = draft.ir.programs;
+    exit.instance = entry.instance;
+    exit.listener.instanceId = entry.instance.id;
+    exit.listener.connection.port++;
+    entry.connectors!.find((connector) => connector.id === "to-b")!.connection = { ...exit.listener.connection };
+    const path = readOrderedServerPath(draft, inventory);
+    expect(path.editable).toBe(true);
+    if (!path.editable) throw new Error(path.reason);
+    const result = compileOrderedServerPath(draft, path.hops, inventory);
+    expect(result.ir.programs.map((program) => [program.instance.id, program.listener.id])).toEqual([
+      [entry.instance.id, entry.listener.id],
+      [entry.instance.id, exit.listener.id],
+    ]);
+  });
   it("reads physical Via order, hides managed bridges, and retains program-scoped external identities", () => {
     const { draft, inventory } = fixture();
     expect(readOrderedServerPath(draft, inventory)).toEqual({ editable: true,
@@ -68,7 +84,7 @@ describe("ordered administrator path adapter", () => {
     const { draft, inventory } = fixture();
     const ingress = draft.ir.programs[0];
     ingress.instance.adapterId = "routeweaver/managed-xray";
-    ingress.instance.version = "26.3.27-rw1";
+    ingress.instance.version = "26.10.31-rw1";
     ingress.listener.authentication = "principals";
     ingress.listener.connection = { protocol: "vless", host: "0.0.0.0", port: 443 };
     const result = compileOrderedServerPath(draft, [managed("a"), external("a", "spare"), managed("b"), external("b", "x")], inventory);
@@ -187,35 +203,35 @@ describe("ordered administrator path adapter", () => {
     expect(() => compileOrderedServerPath(draft, [managed("a"), managed("b")], inventory)).toThrow();
     expect(draft).toEqual(before);
   });
-  it.each(["flow", "reality", "transport", "packetEncoding", "trojan"])("refuses managed ingress external %s capability before rewriting", feature => {
+  it.each(["hysteria2", "tuic", "anytls", "shadowtls", "naive", "snell", "ssh"] as const)("refuses sing-box-only %s connector on managed Xray before rewriting", protocol => {
     const { draft, inventory } = fixture();
     const a = draft.ir.programs[0];
-    a.instance.adapterId = "routeweaver/managed-xray"; a.instance.version = "26.3.27-rw1";
+    a.instance.adapterId = "routeweaver/managed-xray";
+    a.instance.version = "26.10.31-rw1";
     a.listener.connection = { protocol: "vless", host: "0.0.0.0", port: 443 };
-    const c = a.connectors![0].connection;
-    if (feature === "flow") c.flow = "xtls-rprx-vision";
-    if (feature === "reality") c.tls = { enabled: true, reality: { publicKey: "x", shortId: "ab" } };
-    if (feature === "transport") c.transport = { type: "ws" };
-    if (feature === "packetEncoding") c.packetEncoding = "xudp";
-    if (feature === "trojan") c.protocol = "trojan";
+    a.connectors![0].connection.protocol = protocol;
     expect(readOrderedServerPath(draft, inventory).editable).toBe(false);
   });
-  it("refuses managed transit both in an existing draft and when choosing a new downstream endpoint", () => {
+  it.each(["http", "grpc"] as const)("refuses managed sing-box %s ingress transport before rewriting", transport => {
+    const { draft, inventory } = fixture();
+    const a = draft.ir.programs[0];
+    a.instance.adapterId = "routeweaver/managed-sing-box";
+    a.instance.version = "1.14.4-rw1";
+    a.listener.connection = { protocol: "vless", host: "0.0.0.0", port: 443, transport: { type: transport } };
+    expect(readOrderedServerPath(draft, inventory).editable).toBe(false);
+  });
+  it("refuses per-user principals authentication after hop 1 in both existing and new drafts", () => {
     const { draft, inventory } = fixture();
     const b = draft.ir.programs[1];
-    b.instance.adapterId = "routeweaver/managed-xray"; b.instance.version = "26.3.27-rw1";
+    b.listener.authentication = "principals";
     b.listener.connection = { protocol: "vless", host: "0.0.0.0", port: 443 };
     expect(readOrderedServerPath(draft, inventory).editable).toBe(false);
     draft.ir.programs = [draft.ir.programs[0]];
     draft.ir.programs[0].defaultAction = { kind: "direct" };
-    expect(orderedPathChangeReason(draft, [managed("a"), managed("b")], inventory)).toContain("只能作为第一跳");
-  });
-  it("does not bypass managed transit validation when compiling an empty legacy draft", () => {
-    const { draft, inventory } = fixture();
-    draft.ir.programs = [];
-    inventory.instances[1].adapterId = "routeweaver/managed-xray";
-    inventory.instances[1].version = "26.3.27-rw1";
+    inventory.endpoints[1].authentication = "principals";
     inventory.endpoints[1].connection = { protocol: "vless", host: "0.0.0.0", port: 443 };
+    expect(orderedPathChangeReason(draft, [managed("a"), managed("b")], inventory)).toContain("只能作为第一跳");
+    draft.ir.programs = [];
     expect(orderedPathChangeReason(draft, [managed("a"), managed("b")], inventory)).toContain("只能作为第一跳");
   });
   it("does not let the legacy compatibility path discard unknown program data", () => {
@@ -247,7 +263,7 @@ describe("ordered administrator path adapter", () => {
   });
   it("keeps sing-box physical order identical to Xray without assuming another runtime version", () => {
     const { draft, inventory } = fixture();
-    for (const instance of inventory.instances) { instance.adapterId = "routeweaver/sing-box"; instance.version = "1.14.4"; }
+    for (const instance of inventory.instances) { instance.adapterId = "routeweaver/managed-sing-box"; instance.version = "1.14.4-rw1"; }
     const result = compileOrderedServerPath(draft, [managed("a"), external("a", "y"), external("a", "x"), managed("b"), external("b", "x")], inventory);
     expect(result.ir.programs[0].connectors!.find(c => c.id === "y")?.via).toBeUndefined();
     expect(result.ir.programs[0].connectors!.find(c => c.id === "x")?.via).toBe("y");
@@ -275,7 +291,7 @@ describe("ordered administrator path adapter", () => {
 it.each(["direct", "socks", "vless", "trojan", "two-trojan"])("edits the supported AnyTLS %s path without changing credentials", (mode) => {
   const { draft, inventory } = fixture();
   const program = draft.ir.programs[0];
-  program.instance.adapterId = "routeweaver/sing-box"; program.instance.version = "1.14.4";
+  program.instance.adapterId = "routeweaver/managed-sing-box"; program.instance.version = "1.14.4-rw1";
   draft.ir.programs = [program];
   const relay: Connection = mode === "socks" ? { protocol: "socks", host: "relay.example", port: 1080 } : mode === "vless"
     ? { protocol: "vless", host: "relay.example", port: 443, uuid: "00000000-0000-4000-8000-000000000001", tls: { enabled: true } }
@@ -312,7 +328,7 @@ it.each(["direct", "socks", "vless", "trojan", "two-trojan"])("edits the support
 it("validates both original and rewritten named paths, including direct-only Hysteria2", () => {
   const { draft, inventory } = fixture();
   const program = draft.ir.programs[0];
-  program.instance.adapterId = "routeweaver/sing-box"; program.instance.version = "1.14.4";
+  program.instance.adapterId = "routeweaver/managed-sing-box"; program.instance.version = "1.14.4-rw1";
   draft.ir.programs = [program];
   program.connectors = [
     { id: "exit", connection: { protocol: "hysteria2", host: "hy2.example", port: 443, password: "synthetic", tls: { enabled: true } } },

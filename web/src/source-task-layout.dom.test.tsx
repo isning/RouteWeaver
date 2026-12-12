@@ -143,12 +143,8 @@ it("groups server processing and source privacy with the actual submit action an
     (dialog.getByLabelText("节点链接或配置内容") as HTMLTextAreaElement).value,
   ).toBe("socks5://proxy.example:1080#London");
   expect(
-    dialog
-      .getByRole("radio", {
-        name: "节点 URI / 配置文本",
-      })
-      .getAttribute("aria-checked") === "true",
-  ).toBe(true);
+    dialog.queryByRole("radio", { name: "节点 URI / 配置文本" }),
+  ).toBeNull();
 });
 
 it("reveals merge order only for multiple sources and preserves both processing layers through preview and save", async () => {

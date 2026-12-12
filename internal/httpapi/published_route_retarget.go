@@ -7,9 +7,12 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"routeweaver/internal/auth"
 	"routeweaver/internal/controlprotocol"
 	"routeweaver/internal/domain"
 	"routeweaver/internal/fleet"
@@ -19,7 +22,7 @@ import (
 
 type exitChangeInput struct {
 	ReplacementEndpointID      string                   `json:"replacementEndpointId"`
-	TLS                        *domain.ServerTLSOptions `json:"tls,omitempty"`
+	TLS                        *domain.ServerTLSOptions `json:"tls,omitempty" writeOnly:"true"`
 	ExpectedRouteRevision      string                   `json:"expectedRouteRevision"`
 	ExpectedDeploymentRevision string                   `json:"expectedDeploymentRevision"`
 	ReviewToken                string                   `json:"reviewToken,omitempty"`
@@ -75,11 +78,13 @@ type exitChangeReceipt struct {
 	Result       exitChangeResult `json:"result"`
 }
 type preparedExitChange struct {
-	mixedFence *store.MixedRetargetFence
-	proof      preparedFleet
-	deployment ServerDeployment
-	changed    domain.ExitRetarget
-	review     exitChangeReview
+	mixedFence       *store.MixedRetargetFence
+	proof            preparedFleet
+	deployment       ServerDeployment
+	changed          domain.ExitRetarget
+	review           exitChangeReview
+	grantWrites      []store.RecordWrite
+	credentialWrites []store.RecordWrite
 }
 type exitChangeError struct {
 	status int
@@ -214,6 +219,8 @@ func (h *server) registerRouteRetarget(r chi.Router) {
 			receipt := exitChangeReceipt{Actor: actor, RouteID: routeID, RequestToken: requestToken, Result: result}
 			prepared.proof.Compares = append(prepared.proof.Compares, store.RecordCompare{Kind: "route-exit-receipts", ID: receiptID})
 			writes := []store.RecordWrite{{Kind: "server-deployments", ID: prepared.deployment.ID, Value: prepared.deployment}, {Kind: "published-routes", ID: routeID, Value: prepared.changed.Route}, {Kind: "links", ID: prepared.changed.Link.ID, Value: prepared.changed.Link}, {Kind: "route-exit-receipts", ID: receiptID, Value: receipt}}
+			writes = append(writes, prepared.grantWrites...)
+			writes = append(writes, prepared.credentialWrites...)
 			if prepared.mixedFence != nil {
 				e = h.s.CompareMixedRetargetAndPutRecords(r.Context(), prepared.mixedFence, prepared.proof.Compares, prepared.proof.Sets, writes)
 			} else {
@@ -292,7 +299,7 @@ func (h *server) prepareExitChange(ctx context.Context, actor, routeID string, i
 			for _, principal := range p.Principals {
 				if principal.RouteID == routeID {
 					principalCount++
-					if principal.Action != action {
+					if !PublishedPathPrincipalActionMatches(out.deployment.IR, route, action, principal) {
 						return out, exitBlocked("EXIT_PRINCIPAL_MISMATCH", "线路的用户入口与已保存路径不一致，请先核对用户入口。")
 					}
 				}
@@ -314,8 +321,11 @@ func (h *server) prepareExitChange(ctx context.Context, actor, routeID string, i
 	if e = h.strictExitRead(proof, "hosts", instance.HostID, &host); e != nil {
 		return out, e
 	}
-	if endpoint.Authentication == "principals" || instance.AdapterID == render.ServerAdapterManagedXray {
-		return out, exitBlocked("EXIT_TRANSIT_PRINCIPAL_REQUIRED", "所选端点需要独立的中转用户绑定，不能直接作为出口。请选择已有连接凭据的端点。")
+	if !render.IsManagedServerAdapter(instance.AdapterID) {
+		return out, exitBlocked("EXIT_TRANSIT_PRINCIPAL_UNSUPPORTED", "所选出口核心不受支持，请选择受管 Xray 或受管 sing-box 监听。")
+	}
+	if endpoint.Authentication != "principals" {
+		return out, exitBlocked("EXIT_TRANSIT_PRINCIPAL_REQUIRED", "所选受管出口需要启用独立用户凭据。")
 	}
 	if endpoint.Connection.Protocol != "vless" || (endpoint.Connection.Transport != nil && endpoint.Connection.Transport.Type != "tcp") {
 		return out, exitBlocked("EXIT_TARGET_UNSUPPORTED", "此出口变更目前支持具备连接凭据的 VLESS TCP 端点。请选择兼容端点。")
@@ -342,14 +352,21 @@ func (h *server) prepareExitChange(ctx context.Context, actor, routeID string, i
 		}
 		target = candidate.Programs[0]
 	}
-	if target.Listener.Connection.TLS != nil && target.Listener.Connection.TLS.Enabled && target.TLS == nil {
+	if target.Listener.Connection.TLS != nil && target.Listener.Connection.TLS.Enabled && !target.Listener.HasTLSCertificateProvider() && target.TLS == nil {
 		return out, exitBlocked("EXIT_TLS_REQUIRED", "所选出口需要服务端证书与密钥设置，请补充该端点的现有 TLS 材料后重新检查。")
 	}
 	dial := endpoint.Connection
 	if dial.Host == "0.0.0.0" || dial.Host == "::" {
 		dial.Host = host.Address
 	}
-	if e = domain.ValidateConnection(dial); e != nil {
+	validationDial := dial
+	if endpoint.Authentication == "principals" && validationDial.Protocol == "vless" {
+		// The listener intentionally stores no fixed UUID. Validate the protocol
+		// shape with a throwaway syntactically valid value; each account receives
+		// its actual credential in the transit binding below.
+		validationDial.UUID = "00000000-0000-4000-8000-000000000001"
+	}
+	if e = domain.ValidateConnection(validationDial); e != nil {
 		return out, exitBlocked("EXIT_CONNECTION_INVALID", "所选端点的连接参数不完整，请先在服务器中修正该端点。")
 	}
 	tokenInput := in
@@ -363,8 +380,23 @@ func (h *server) prepareExitChange(ctx context.Context, actor, routeID string, i
 	if e != nil {
 		return out, exitBlocked("EXIT_INTENT_UNSUPPORTED", "此变更无法保留当前路径的独立转发设置。请选择未占用核心上的直连出口，或先核对转发设置。")
 	}
+	if e = h.prepareExitTransitBindings(&out, &changed, routeID, oldEndpoints[1].ID); e != nil {
+		return out, e
+	}
 	if _, e = render.DefaultServers().Render(changed.IR); e != nil {
-		return out, exitBlocked("EXIT_CONFIG_INVALID", "所选出口与当前核心或 TLS 设置不兼容，请核对所选端点的协议和服务端安全参数。")
+		parts := make([]string, 0, len(changed.IR.Programs))
+		for _, program := range changed.IR.Programs {
+			actions := make([]string, 0, len(program.Principals))
+			for _, principal := range program.Principals {
+				actions = append(actions, principal.Action.Kind+":"+principal.Action.Ref)
+			}
+			connectors := make([]string, 0, len(program.Connectors))
+			for _, connector := range program.Connectors {
+				connectors = append(connectors, connector.ID+" via "+connector.Via)
+			}
+			parts = append(parts, program.Listener.ID+" actions="+strings.Join(actions, ",")+" connectors="+strings.Join(connectors, ","))
+		}
+		return out, exitBlocked("EXIT_CONFIG_INVALID", e.Error()+" ("+strings.Join(parts, "; ")+")")
 	}
 	all, e := h.fleetList(proof, "published-routes")
 	if e != nil {
@@ -416,7 +448,7 @@ func (h *server) prepareExitChange(ctx context.Context, actor, routeID string, i
 		for _, p := range changed.IR.Programs {
 			if p.Listener.ID == other.Path.Entry {
 				for _, principal := range p.Principals {
-					if principal.RouteID == other.ID && principal.Action != expected {
+					if principal.RouteID == other.ID && !PublishedPathPrincipalActionMatches(changed.IR, other, expected, principal) {
 						return out, exitBlocked("EXIT_RELATED_PRINCIPAL_INVALID", "变更不能保留相关线路的用户入口，请先核对。")
 					}
 				}
@@ -485,6 +517,10 @@ func (h *server) prepareExitChange(ctx context.Context, actor, routeID string, i
 		}
 		mixedFingerprint = out.mixedFence.Fingerprint()
 	}
+	reviewCandidate, e := exitReviewCandidate(changed)
+	if e != nil {
+		return out, e
+	}
 	reviewInput := struct {
 		MixedFingerprint string
 		Actor            string
@@ -493,7 +529,7 @@ func (h *server) prepareExitChange(ctx context.Context, actor, routeID string, i
 		Compares         []store.RecordCompare
 		Sets             []store.RecordSetCompare
 		Candidate        domain.ExitRetarget
-	}{mixedFingerprint, actor, routeID, tokenInput, semanticExitReviewCompares(proof.Compares), proof.Sets, changed}
+	}{mixedFingerprint, actor, routeID, tokenInput, semanticExitReviewCompares(proof.Compares), proof.Sets, reviewCandidate}
 	reviewToken, e := h.s.ReviewToken("exit-review/v1", reviewInput)
 	if e != nil {
 		return out, e
@@ -506,19 +542,231 @@ func (h *server) prepareExitChange(ctx context.Context, actor, routeID string, i
 	}
 	readiness := exitApplicationReadiness{State: "requires-apply-check"}
 	for _, program := range changed.IR.Programs {
-		if program.Listener.Connection.TLS != nil && program.Listener.Connection.TLS.Enabled && program.Listener.Connection.TLS.Reality == nil && (program.TLS == nil || program.TLS.CertificatePEM == "" || program.TLS.PrivateKeyPEM == "") {
+		if program.Listener.Connection.TLS != nil && program.Listener.Connection.TLS.Enabled && program.Listener.Connection.TLS.Reality == nil && !program.Listener.HasTLSCertificateProvider() && (program.TLS == nil || program.TLS.CertificatePEM == "" || program.TLS.PrivateKeyPEM == "") {
 			readiness.State = "blocked"
 			readiness.Code = "tls-material-required"
 			readiness.EndpointIDs = append(readiness.EndpointIDs, program.Listener.ID)
 		}
 	}
-	out.review = exitChangeReview{SecurityChanges: exitSecurityChanges(oldEndpoints[1].Connection, endpoint.Connection), ApplicationReadiness: readiness, RouteID: routeID, RouteName: route.Name, ReviewToken: reviewToken, Before: view(oldEndpoints[1], beforeAddress, beforeTLS), After: view(endpoint, dial.Host, target.TLS), AffectedUsers: changed.AffectedUsers, AddedProgram: changed.AddedProgram, IsolatedConnector: true, LegacyNormalized: changed.LegacyNormalized, PublicEntryPreserved: true, CredentialsPreserved: true, OldProgramRetained: true}
+	oldProgramRetained := false
+	for _, program := range changed.IR.Programs {
+		if program.Listener.ID == oldEndpoints[1].ID {
+			oldProgramRetained = true
+			break
+		}
+	}
+	out.review = exitChangeReview{SecurityChanges: exitSecurityChanges(oldEndpoints[1].Connection, endpoint.Connection), ApplicationReadiness: readiness, RouteID: routeID, RouteName: route.Name, ReviewToken: reviewToken, Before: view(oldEndpoints[1], beforeAddress, beforeTLS), After: view(endpoint, dial.Host, target.TLS), AffectedUsers: changed.AffectedUsers, AddedProgram: changed.AddedProgram, IsolatedConnector: true, LegacyNormalized: changed.LegacyNormalized, PublicEntryPreserved: true, CredentialsPreserved: true, OldProgramRetained: oldProgramRetained}
 	if out.mixedFence != nil {
 		beforePath := summarizePublishedRoute(route, out.deployment.IR.Programs)
 		afterPath := summarizePublishedRoute(changed.Route, changed.IR.Programs)
 		out.review.BeforePath, out.review.AfterPath = &beforePath, &afterPath
 	}
 	return out, nil
+}
+
+// prepareExitTransitBindings keeps published user credentials scoped to the
+// account when the replacement listener requires authentication. These tenant
+// grant writes and issued-credential fences commit with the deployment draft.
+func (h *server) prepareExitTransitBindings(out *preparedExitChange, changed *domain.ExitRetarget, routeID, oldExitID string) error {
+	proof := &out.proof
+	entryIndex := -1
+	targetIndex := -1
+	for i := range changed.IR.Programs {
+		switch changed.IR.Programs[i].Listener.ID {
+		case changed.Route.Path.Entry:
+			entryIndex = i
+		case changed.Route.Path.Exit:
+			targetIndex = i
+		}
+	}
+	if entryIndex < 0 || targetIndex < 0 {
+		return exitBlocked("EXIT_TRANSIT_BINDING_INVALID", "无法定位线路入口和出口，原设置保持不变。")
+	}
+	entry := &changed.IR.Programs[entryIndex]
+	target := changed.IR.Programs[targetIndex].Listener
+	type grantRecord struct {
+		grant PublicEntryGrant
+	}
+	grants := map[string]grantRecord{}
+	loaded := map[string]bool{}
+	identities := map[string]domain.ServerPrincipal{}
+	for _, principal := range entry.Principals {
+		if principal.RouteID == routeID {
+			identities[principal.SubjectID] = principal
+		}
+	}
+	for i := range entry.Principals {
+		principal := entry.Principals[i]
+		if principal.RouteID != routeID {
+			continue
+		}
+		if principal.SubjectID == "" || principal.AccountID == "" || principal.CredentialVersion == "" {
+			return exitBlocked("EXIT_TRANSIT_BINDING_INVALID", "线路用户授权信息不完整，原设置保持不变。")
+		}
+		if !loaded[principal.AccountID] {
+			loaded[principal.AccountID] = true
+			kind := store.TenantKind(principal.AccountID, "platform-entries")
+			records, err := h.s.TenantList(principal.AccountID, "platform-entries")
+			if err != nil {
+				return err
+			}
+			ids := make([]string, 0, len(records))
+			for _, raw := range records {
+				var recordIdentity struct {
+					ID string `json:"id"`
+				}
+				if json.Unmarshal(raw, &recordIdentity) != nil || !domain.ValidID(recordIdentity.ID) {
+					return exitBlocked("EXIT_TRANSIT_GRANT_INVALID", "线路授权记录无法核对，原设置保持不变。")
+				}
+				ids = append(ids, recordIdentity.ID)
+				proof.Compares = append(proof.Compares, store.RecordCompare{Kind: kind, ID: recordIdentity.ID, Expected: raw})
+				var grant PublicEntryGrant
+				if strictSupported(raw, &grant) != nil {
+					return exitBlocked("EXIT_TRANSIT_GRANT_INVALID", "线路授权包含不支持的设置，原设置保持不变。")
+				}
+				identity, assigned := identities[grant.SubjectID]
+				if assigned && identity.AccountID == principal.AccountID && grant.UserID == principal.AccountID && grant.RouteID == routeID && grant.PublishedRouteID == routeID && grant.DeploymentID == changed.Route.DeploymentID && grant.CredentialVersion == identity.CredentialVersion {
+					if _, duplicate := grants[grant.SubjectID]; duplicate {
+						return exitBlocked("EXIT_TRANSIT_GRANT_AMBIGUOUS", "线路存在重复用户授权，原设置保持不变。")
+					}
+					grants[grant.SubjectID] = grantRecord{grant: grant}
+				}
+			}
+			sort.Strings(ids)
+			proof.Sets = append(proof.Sets, store.RecordSetCompare{Kind: kind, IDs: ids})
+		}
+		record, ok := grants[principal.SubjectID]
+		if !ok || record.grant.Revoked {
+			return exitBlocked("EXIT_TRANSIT_GRANT_MISSING", "线路用户授权已不存在或已撤销，原设置保持不变。")
+		}
+		removeTransitBindings(&changed.IR, principal.SubjectID, record.grant.TransitCredentials)
+		if target.Authentication == "principals" {
+			pair := changed.Route
+			pair.EndpointIDs = []string{changed.Route.Path.Entry, changed.Route.Path.Exit}
+			endpoints := []domain.ManagedEndpoint{entry.Listener, target}
+			baseAction := principal.Action
+			action, binding, issued, err := provisionTransitBinding(&changed.IR, pair, endpoints, principal, baseAction)
+			if err != nil || binding == nil || issued == nil {
+				return exitBlocked("EXIT_TRANSIT_BINDING_UNSUPPORTED", "无法为所选出口建立独立的用户中转凭据；原设置保持不变。")
+			}
+			entry = nil
+			for j := range changed.IR.Programs {
+				if changed.IR.Programs[j].Listener.ID == pair.Path.Entry {
+					entry = &changed.IR.Programs[j]
+					break
+				}
+			}
+			if entry == nil {
+				return exitBlocked("EXIT_TRANSIT_BINDING_INVALID", "无法定位线路入口，原设置保持不变。")
+			}
+			updated := false
+			for j := range entry.Principals {
+				if entry.Principals[j].SubjectID == principal.SubjectID && entry.Principals[j].RouteID == routeID && entry.Principals[j].CredentialVersion == principal.CredentialVersion {
+					entry.Principals[j].Action = action
+					updated = true
+				}
+			}
+			if !updated {
+				return exitBlocked("EXIT_TRANSIT_BINDING_INVALID", "无法更新线路用户的出口绑定，原设置保持不变。")
+			}
+			record.grant.TransitCredentials = []TransitCredentialBinding{*binding}
+			transitKey := issued.Credential.UUID
+			if transitKey == "" {
+				transitKey = "password:" + issued.Credential.Password
+			}
+			issuedID := issued.InstanceID + ":" + auth.Digest(strings.ToLower(transitKey))
+			var previous string
+			if err := h.s.Get("issued-principal-credentials", issuedID, &previous); err == nil {
+				return exitBlocked("EXIT_TRANSIT_CREDENTIAL_REUSED", "新出口凭据已被使用，请重新检查后重试。")
+			} else if err != store.ErrNotFound {
+				return err
+			}
+			proof.Compares = append(proof.Compares, store.RecordCompare{Kind: "issued-principal-credentials", ID: issuedID})
+			out.credentialWrites = append(out.credentialWrites, store.RecordWrite{Kind: "issued-principal-credentials", ID: issuedID, Value: principal.SubjectID})
+			if issued.Managed {
+				transitBinding := store.EntryAdmissionBinding{
+					ID:                principal.SubjectID,
+					InstanceID:        issued.InstanceID,
+					EntryID:           issued.EndpointID,
+					SubjectID:         principal.SubjectID,
+					UserID:            principal.AccountID,
+					RouteID:           routeID,
+					GrantID:           record.grant.ID,
+					CredentialVersion: principal.CredentialVersion,
+					OutputID:          record.grant.OutputID,
+					OutputRevision:    record.grant.OutputRevision,
+					TransitRelay:      true,
+				}
+				transitBindingRecord, err := store.EntryAdmissionBindingRecord(transitBinding)
+				if err != nil {
+					return err
+				}
+				var existingBinding json.RawMessage
+				var expectedBinding any
+				if err := h.s.Get(transitBindingRecord.Kind, transitBindingRecord.ID, &existingBinding); err == nil {
+					expectedBinding = existingBinding
+				} else if !errors.Is(err, store.ErrNotFound) {
+					return err
+				}
+				proof.Compares = append(proof.Compares, store.RecordCompare{Kind: transitBindingRecord.Kind, ID: transitBindingRecord.ID, Expected: expectedBinding})
+				out.credentialWrites = append(out.credentialWrites, transitBindingRecord)
+			}
+		} else {
+			record.grant.TransitCredentials = nil
+		}
+		record.grant.RouteAction = principal.Action
+		if target.Authentication == "principals" {
+			for _, candidate := range entry.Principals {
+				if candidate.SubjectID == principal.SubjectID && candidate.RouteID == routeID {
+					record.grant.RouteAction = candidate.Action
+					break
+				}
+			}
+		}
+		kind := store.TenantKind(principal.AccountID, "platform-entries")
+		out.grantWrites = append(out.grantWrites, store.RecordWrite{Kind: kind, ID: record.grant.ID, Value: record.grant})
+		grants[principal.SubjectID] = record
+	}
+	if oldExitID != "" && oldExitID != changed.Route.Path.Entry && oldExitID != changed.Route.Path.Exit {
+		pruned := changed.IR.Programs[:0]
+		for _, program := range changed.IR.Programs {
+			if program.Listener.ID == oldExitID && render.IsManagedServerAdapter(program.Instance.AdapterID) && len(program.Principals) == 0 {
+				continue
+			}
+			pruned = append(pruned, program)
+		}
+		changed.IR.Programs = pruned
+	}
+	return nil
+}
+
+func exitReviewCandidate(changed domain.ExitRetarget) (domain.ExitRetarget, error) {
+	raw, err := json.Marshal(changed)
+	if err != nil {
+		return changed, err
+	}
+	var candidate domain.ExitRetarget
+	if err = json.Unmarshal(raw, &candidate); err != nil {
+		return changed, err
+	}
+	for i := range candidate.IR.Programs {
+		program := &candidate.IR.Programs[i]
+		if program.Listener.ID == candidate.Route.Path.Entry {
+			for j := range program.Connectors {
+				program.Connectors[j].Connection.UUID = ""
+				program.Connectors[j].Connection.Password = ""
+				program.Connectors[j].Connection.Username = ""
+			}
+		}
+		if program.Listener.ID == candidate.Route.Path.Exit {
+			for j := range program.Principals {
+				if program.Principals[j].RouteID == candidate.Route.ID {
+					program.Principals[j].Credential = domain.PrincipalCredential{}
+				}
+			}
+		}
+	}
+	return candidate, nil
 }
 
 // Capture every activation baseline and pending Fleet membership. Direct apply
@@ -596,17 +844,26 @@ func (h *server) exitActivationFence(proof *preparedFleet, ir domain.ServerDeplo
 // The review binds semantic activation evidence, not a harmless observation
 // timestamp. Commit still captures and CAS-checks the complete current records.
 func semanticExitReviewCompares(compares []store.RecordCompare) []store.RecordCompare {
-	out := append([]store.RecordCompare(nil), compares...)
-	for i, compare := range out {
+	out := make([]store.RecordCompare, 0, len(compares))
+	for _, compare := range compares {
+		// Generated transit credentials are intentionally fresh on commit and
+		// scrubbed from the candidate token; their absence is still fenced by the
+		// transaction's nil comparison.
+		if compare.Kind == "issued-principal-credentials" {
+			continue
+		}
 		if compare.Expected == nil || (compare.Kind != "agent-observations" && compare.Kind != "agent-operation-observations") {
+			out = append(out, compare)
 			continue
 		}
 		raw, err := json.Marshal(compare.Expected)
 		if err != nil {
+			out = append(out, compare)
 			continue
 		}
 		var state controlprotocol.State
 		if json.Unmarshal(raw, &state) != nil {
+			out = append(out, compare)
 			continue
 		}
 		// Sequence is transport freshness, not changed activation evidence.
@@ -615,7 +872,8 @@ func semanticExitReviewCompares(compares []store.RecordCompare) []store.RecordCo
 			state.Observed.ObservedAt = time.Time{}
 			state.Observed.Evidence = ""
 		}
-		out[i].Expected = state
+		compare.Expected = state
+		out = append(out, compare)
 	}
 	return out
 }

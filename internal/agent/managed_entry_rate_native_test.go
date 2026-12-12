@@ -97,7 +97,7 @@ func TestManagedNativeEntryRateSharesDuplexAcrossConnectionsAndIsolatesEntries(t
 	})
 	ports := []int{freeLoopbackPort(t), freeLoopbackPort(t)}
 	inbounds := make([]string, 2)
-	policy := entrypolicy.Descriptor{SchemaVersion: 1, AdapterID: ManagedXrayID, RuntimeVersion: ManagedXrayVersion, CoreVersion: "26.3.27", DestinationPolicy: entrypolicy.DestinationPolicy{AllowCIDRs: []string{"127.0.0.1/32"}}}
+	policy := entrypolicy.Descriptor{SchemaVersion: 1, AdapterID: ManagedXrayID, RuntimeVersion: ManagedXrayVersion, CoreVersion: "26.10.31", DestinationPolicy: entrypolicy.DestinationPolicy{AllowCIDRs: []string{"127.0.0.1/32"}}}
 	for i, entry := range []string{"entry-a", "entry-b"} {
 		inbounds[i] = fmt.Sprintf(`{"tag":%q,"listen":"127.0.0.1","port":%d,"protocol":"vless","settings":{"decryption":"none","clients":[{"id":"00112233-4455-6677-8899-aabbccddeeff","email":"subject"}]},"streamSettings":{"network":"tcp","security":"none"}}`, entry, ports[i])
 		policy.Bindings = append(policy.Bindings, entrypolicy.Binding{SubjectID: "subject", AccountID: "account", RouteID: "route", EntryID: entry, InboundTag: entry, CredentialVersion: "credential", PolicyRevision: "policy", CycleID: "cycle"})

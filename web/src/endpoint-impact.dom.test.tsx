@@ -113,8 +113,8 @@ function setup({
           {
             id: "core",
             hostId: "host",
-            adapterId: "routeweaver/xray",
-            version: "26.10.31",
+            adapterId: "routeweaver/managed-xray",
+            version: "26.10.31-rw1",
           },
         ]);
       if (path === "/api/managed-endpoints") return json([endpoint]);
@@ -145,7 +145,7 @@ async function edit() {
   const user = userEvent.setup();
   await user.click(await screen.findByRole("tab", { name: "监听端点 1" }));
   await user.click(screen.getByRole("button", { name: /编辑/ }));
-  const dialog = await screen.findByRole("dialog", { name: "编辑监听端点" });
+  const dialog = await screen.findByRole("region", { name: "编辑监听端点" });
   const name = within(dialog).getByLabelText("端点名称");
   await user.clear(name);
   await user.type(name, "Reviewed name");
@@ -222,7 +222,7 @@ it("requires a fresh review after dependency conflict and writes only the review
   expect(writes[0].value).toEqual(reviews[0]);
   expect(writes[1].value).toEqual(reviews[1]);
   await waitFor(() =>
-    expect(screen.queryByRole("dialog", { name: "编辑监听端点" })).toBeNull(),
+    expect(screen.queryByRole("region", { name: "编辑监听端点" })).toBeNull(),
   );
 });
 

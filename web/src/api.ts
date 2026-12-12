@@ -34,6 +34,7 @@ export class APIError extends Error {
     message: string,
     public status: number,
     public details?: unknown,
+    public retryAfterSeconds?: number,
   ) {
     super(message);
     this.name = "APIError";
@@ -91,6 +92,8 @@ async function readResponse<T>(response: Response): Promise<T> {
   }
   if (!response.ok) {
     const error = data as { message?: string; error?: string; detail?: string };
+    const retryAfter = response.headers.get("Retry-After");
+    const seconds = retryAfter && /^\d+$/.test(retryAfter) ? Number(retryAfter) : undefined;
     throw new APIError(
       error?.detail ||
         error?.message ||
@@ -98,6 +101,7 @@ async function readResponse<T>(response: Response): Promise<T> {
         `请求失败 (${response.status})`,
       response.status,
       data,
+      seconds !== undefined && Number.isSafeInteger(seconds) ? seconds : undefined,
     );
   }
   return data as T;
@@ -254,10 +258,7 @@ export class InvitationCreationError extends Error {
     super(message);
   }
 }
-/** No invitation read-back or idempotent retry exists: a lost receipt is unknown. */
-export async function createInvitation(
-  draft: InvitationDraft,
-): Promise<InvitationReceipt> {
+async function sendInvitationDraft(path: string, draft: object): Promise<{ value: unknown; status: number }> {
   try {
     sessionTransport?.beforeRequest().beforeSend();
   } catch (error) {
@@ -268,7 +269,7 @@ export async function createInvitation(
   }
   let response: Response;
   try {
-    response = await send("/invites", {
+    response = await send(path, {
       method: "POST",
       body: JSON.stringify(draft),
     });
@@ -288,10 +289,33 @@ export async function createInvitation(
       );
     throw new InvitationCreationError("邀请创建结果尚未确认", "unknown");
   }
+  return { value, status: response.status };
+}
+
+/** No invitation read-back or idempotent retry exists: a lost receipt is unknown. */
+export async function createInvitation(draft: InvitationDraft): Promise<InvitationReceipt> {
+  const { value, status } = await sendInvitationDraft("/invites", draft);
+  return confirmInvitation(value, status, draft);
+}
+
+export async function createInvitationBatch(draft: Omit<InvitationDraft, "name"> & { names: string[] }): Promise<InvitationReceipt[]> {
+  const { value, status } = await sendInvitationDraft("/invites/batch", draft);
+  const rows = (value as { invitations?: unknown } | null)?.invitations;
+  if (!Array.isArray(rows) || rows.length !== draft.names.length)
+    throw new InvitationCreationError("邀请创建结果尚未确认", "unknown");
+  const receipts = rows.map((row, index) => confirmInvitation(row, status, { name: draft.names[index], role: draft.role }));
+  if (new Set(receipts.map(row => row.token)).size !== receipts.length ||
+      new Set(receipts.map(row => row.id)).size !== receipts.length ||
+      new Set(receipts.map(row => Date.parse(row.expiresAt))).size > 1)
+    throw new InvitationCreationError("邀请创建结果尚未确认", "unknown");
+  return receipts;
+}
+
+function confirmInvitation(value: unknown, status: number, draft: InvitationDraft): InvitationReceipt {
   // Treat identifiers as opaque; the UI URL-encodes the confirmed token.
   const receipt = value as Partial<InvitationReceipt> | null;
   if (
-    response.status !== 201 ||
+    status !== 201 ||
     !receipt ||
     typeof receipt !== "object" ||
     typeof receipt.id !== "string" ||
@@ -437,6 +461,7 @@ export function saveRecord<T>(kind: string, value: object, isNew = false) {
     kind === "server-deployments" ||
     kind === "published-routes" ||
     kind === "me/profiles" ||
+    kind === "me/wireguard-clients" ||
     kind === "me/collections";
   return request<T>(
     `/${kind}${!isNew && id ? `/${encodeURIComponent(id)}` : ""}`,

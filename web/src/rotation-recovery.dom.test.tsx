@@ -11,7 +11,7 @@ import {
 } from "@testing-library/react";
 import { UIProviders } from "./ui-patterns/providers";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { AccessSubscription } from "./Subscriptions";
+import { AccessSubscription } from "./SubscriptionAccess";
 import { UserEntries } from "./UserEntries";
 import type { Output } from "./types";
 import { setCSRF, setToken } from "./api";
@@ -46,7 +46,7 @@ const instance = {
   hostId: "host",
   name: "入口实例",
   adapterId: "routeweaver/managed-xray",
-  version: "26.3.27-rw1",
+  version: "26.10.31-rw1",
 };
 const listener = {
   id: "entry",

@@ -13,7 +13,7 @@ import (
 // any transition stop or Activate. The immutable desired artifacts are the same
 // inputs later checked by verifyStage and the managed native configuration check.
 func rejectManagedTerminalCapacity(d Desired) error {
-	if d.AdapterID != ManagedXrayID {
+	if !IsManagedAdapter(d.AdapterID) {
 		return nil
 	}
 	for _, artifact := range d.Artifacts {
@@ -33,7 +33,7 @@ func rejectManagedTerminalCapacity(d Desired) error {
 		if err := decoder.Decode(&extra); err != io.EOF {
 			return errors.New("trailing managed policy artifact")
 		}
-		if descriptor.SchemaVersion != entrypolicy.SchemaVersion || descriptor.AdapterID != ManagedXrayID || descriptor.RuntimeVersion != ManagedXrayVersion {
+		if descriptor.SchemaVersion != entrypolicy.SchemaVersion || !IsManagedRuntime(descriptor.AdapterID, descriptor.RuntimeVersion) {
 			return errors.New("managed policy version mismatch")
 		}
 		return entrypolicy.ValidateTerminalCapacity(descriptor.Bindings)

@@ -63,7 +63,10 @@ func validateSingBoxNative(final map[string]any) error {
 	return validateSingBoxNativeVersion(final, SingBoxVersion)
 }
 func validateSingBoxNativeVersion(final map[string]any, version string) error {
-	if version != SingBoxVersion && version != StockSingBoxVersion {
+	if version == ManagedSingBoxVersion {
+		version = ManagedSingBoxCoreVersion
+	}
+	if version != SingBoxVersion && version != ClientSingBoxVersion {
 		return nativeError("UNSUPPORTED", "/target/version", "unsupported schema version")
 	}
 	return validateNativeSchema("sing-box-"+version+".json", final)

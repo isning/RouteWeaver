@@ -54,11 +54,13 @@ it("does not defer initial New clicks until a failed inventory read later recove
   expect(add).toHaveProperty("disabled", true);
   await user.click(add);
   expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByRole("region", { name: "新建服务方案" })).toBeNull();
   expect(task.requests.some(request => request.includes("/edit-context/"))).toBe(false);
   task.recover();
   await user.click(screen.getByRole("button", { name: "重试" }));
   await screen.findByText("暂无服务方案");
   expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByRole("region", { name: "新建服务方案" })).toBeNull();
   expect(task.requests.some(request => request.includes("/edit-context/"))).toBe(false);
   expect(add).toHaveProperty("disabled", false);
   await user.click(add);
@@ -83,6 +85,7 @@ it.each([false, true])("requires a new explicit click after initial held invento
   await screen.findByText("暂无服务方案");
   expect(add).toHaveProperty("disabled", false);
   expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByRole("region", { name: "新建服务方案" })).toBeNull();
   expect(task.requests.some(request => request.includes("/edit-context/"))).toBe(false);
   await user.click(add);
   await screen.findByRole("textbox", { name: "服务方案名称" });

@@ -42,7 +42,7 @@ if os.environ.get('FAIL_STAGE') in sys.argv[1:]: sys.exit(23)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(calls, [
                 ['--prefix', 'web', 'run', 'typecheck'],
-                ['--prefix', 'web', 'run', 'test', '--', '--maxWorkers=1', f'--shard={shard}'],
+                ['--prefix', 'web', 'run', 'test', '--', '--maxWorkers=6', f'--shard={shard}'],
                 ['--prefix', 'web', 'run', 'build'],
             ])
             self.assertIn(f'PASS: web shard {shard} only', result.stdout)
@@ -51,7 +51,7 @@ if os.environ.get('FAIL_STAGE') in sys.argv[1:]: sys.exit(23)
     def test_default_is_complete_unsharded_gate(self):
         result, calls = self.run_gate()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(calls[1], ['--prefix', 'web', 'run', 'test', '--', '--maxWorkers=1'])
+        self.assertEqual(calls[1], ['--prefix', 'web', 'run', 'test', '--', '--maxWorkers=6'])
         self.assertEqual(calls[-1][-1], 'build')
         self.assertIn('PASS: web verification', result.stdout)
 

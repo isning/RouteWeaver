@@ -17,7 +17,7 @@ RouteWeaver implements bounded adapters, not the complete configuration surface 
 | sing-box client | 1.14.3; SOCKS5, three AEAD Shadowsocks methods, VLESS, Trojan, VMess AEAD, Hysteria2, AnyTLS | Manual/URL-test groups; DNS, sniff, TUN; bounded native extensions; not arbitrary native connections |
 | sing-box ordinary server | 1.14.4 and historical 1.14.3; same seven protocols | One listener per ServerProgram; principal-based multi-user provisioning limited to VLESS; no managed-sing-box equivalent |
 | Xray ordinary server | 26.10.31, 26.10.29, historical 26.3.27; SOCKS5, Shadowsocks, VLESS, Trojan, VMess | Modeled TCP, WS, HTTPUpgrade, gRPC; bounded REALITY handling; no XHTTP form/render/import path |
-| Managed Xray | 26.3.27-rw1; authenticated VLESS TCP with optional ordinary TLS | TCP payload/native mux; no Vision, REALITY, UDP or other entry protocols/transports; not stock-Xray capabilities |
+| Managed Xray | 26.3.27-rw1; authenticated VLESS or Trojan TCP with optional ordinary TLS | Runtime-native Trojan admission/accounting/revocation now verified; agent end-to-end remains positively verified for VLESS. No Vision, REALITY, UDP or other entry transports; not stock-Xray capabilities |
 | Mihomo client | 1.19.32; SOCKS5, Shadowsocks, VLESS, Trojan, VMess | No RouteWeaver Hysteria2/AnyTLS output; manual/URL-test/fallback/load-balance groups; no portable TUN capability (bounded native extensions differ) |
 | Import | URI/base64, Mihomo proxies, sing-box outbounds | Connection extraction only; not lossless full-config import; unknown behavior fields reject the candidate |
 

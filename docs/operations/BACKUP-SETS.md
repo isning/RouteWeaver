@@ -133,3 +133,134 @@ old-data retirement or production service restart needs its own authorized plan.
 Tests use small synthetic budgets to cross part boundaries and exercise failure
 paths. They are not a 32GiB/64-million-row soak, real-host disk exhaustion,
 production deployment or real-node recovery acceptance.
+
+## Online export for automation
+
+Run the following against a live control plane to create a verified, encrypted
+single-file archive. The control plane uses its configured backup limits. The
+client verifies the complete archive before publishing the output file.
+
+```sh
+routeweaver-control-plane backup-export \
+  --url http://127.0.0.1:8080 \
+  --out /var/backups/routeweaver/routeweaver-2026-11-19.age \
+  < /run/credentials/routeweaver-backup/password
+```
+
+Set `ROUTEWEAVER_ADMIN_TOKEN` in the job environment using the control plane's
+existing operator token. Supply the backup password through private standard
+input. Remote origins require HTTPS. An existing output path is rejected, so
+scheduled jobs should use a distinct name for each archive. Use `--timeout` to
+bound the export and verification together, up to ten minutes. Restore a
+single-file archive through the control plane's backup restore workflow.
+
+### Remote delivery
+
+To deliver a completed single-file archive to an HTTPS storage endpoint that
+supports conditional PUT and GET, run:
+
+```sh
+routeweaver-control-plane backup-upload \
+  --archive /var/backups/routeweaver/routeweaver-2026-11-19.age \
+  --url https://backup.example.com/routeweaver/routeweaver-2026-11-19.age \
+  < /run/credentials/routeweaver-backup/password
+```
+
+Set `ROUTEWEAVER_BACKUP_DESTINATION_TOKEN` in the job environment if the
+endpoint uses bearer authentication. The command revalidates the encrypted
+archive locally, requests create-only storage using `If-None-Match: *`, then
+reads back the stored bytes to verify their SHA-256 digest. A retry succeeds if
+the same archive already exists at that URL. Keep the local archive so delivery
+can be retried independently of export.
+
+To retrieve that archive for a restore rehearsal:
+
+```sh
+routeweaver-control-plane backup-download \
+  --url https://backup.example.com/routeweaver/routeweaver-2026-11-19.age \
+  --out /var/backups/routeweaver/rehearsal.age \
+  < /run/credentials/routeweaver-backup/password
+```
+
+The download uses the storage token and validates the full encrypted archive
+before creating the output. Open the retrieved file in the existing restore
+preview to review the database before confirming a restore.
+
+For an offline restore rehearsal, set `ROUTEWEAVER_MASTER_KEY` to the fresh
+target database's key, then restore to an unused path:
+
+```sh
+routeweaver-control-plane backup-restore \
+  --archive /var/backups/routeweaver/rehearsal.age \
+  --db /var/backups/routeweaver/rehearsal.db \
+  < /run/credentials/routeweaver-backup/password
+```
+
+The command validates the archive and restores it to the specified database
+without starting a control plane or activating the restored data.
+
+### Telegram delivery
+
+A scheduled job can invoke `backup-send-telegram` after `backup-export`.
+Set `ROUTEWEAVER_TELEGRAM_BOT_TOKEN` to an existing bot token and use the
+numeric ID of the intended private chat or channel.
+
+```sh
+routeweaver-control-plane backup-send-telegram \
+  --archive /var/backups/routeweaver/routeweaver-2026-11-19.age \
+  --chat-id '<numeric-chat-id>' \
+  < /run/credentials/routeweaver-backup/password
+```
+
+The command validates the archive locally and accepts files up to 50 MB,
+the hosted [Telegram Bot API document limit](https://core.telegram.org/bots/api#senddocument).
+The backup password stays local. If the delivery result is unknown, check the
+chat before retrying to avoid sending another copy.
+
+### Resumable export and delivery
+
+Use `backup-job` when one scheduled invocation should export a backup and
+deliver it to remote storage:
+
+```sh
+routeweaver-control-plane backup-job \
+  --control-plane http://127.0.0.1:8080 \
+  --archive /var/backups/routeweaver/routeweaver-2026-11-19.age \
+  --destination https://backup.example.com/routeweaver/routeweaver-2026-11-19.age \
+  < /run/credentials/routeweaver-backup/password
+```
+
+Use a distinct archive path and object URL for each scheduled run. For retry,
+reuse both paths and the same password. If the archive already exists, the job
+resumes at verification and delivery instead of exporting again. The two stages
+share one timeout and use the same separate control-plane and storage tokens
+described above.
+
+Use `backup-schedule` to run a recurring export and remote delivery worker:
+
+```sh
+routeweaver-control-plane backup-schedule \
+  --control-plane http://127.0.0.1:8080 \
+  --archive-dir /var/backups/routeweaver \
+  --destination https://backup.example.com/routeweaver/ \
+  --interval 24h \
+  < /run/credentials/routeweaver-backup/password
+```
+
+The worker names both files and remote objects by the UTC interval. It checks
+once per minute and retries a pending interval using the original archive
+before starting the next one. The worker persists pending and completed intervals in the archive directory.
+After a restart it retries the pending interval before considering the current
+one. Use one archive directory per control-plane and destination pair. A
+directory lock prevents two workers from sharing it.
+
+To display that worker's persisted progress in the panel, start the control
+plane with `--backup-schedule-dir` pointing to the worker's archive directory.
+The backup page shows the most recent completed interval and any interval
+pending delivery. This view reads saved progress and does not indicate whether
+the worker process is currently running.
+
+The backup page can pause the worker and override its interval in minutes.
+Leave the interval blank to use the worker's `--interval` value. The worker
+reads these settings before its next check. Pausing preserves pending
+intervals and lets an export or delivery already in progress finish.

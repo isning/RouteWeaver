@@ -14,7 +14,7 @@ const original: PublishedRoute = {
   endpointIds: ["entry", "exit"], publicHost: "office.example", publicPort: 443,
   status: "draft", diagnostics: [],
 };
-const instance = { id: "core", hostId: "host", name: "Core", adapterId: "routeweaver/managed-xray", version: "26.3.27-rw1" };
+const instance = { id: "core", hostId: "host", name: "Core", adapterId: "routeweaver/managed-xray", version: "26.10.31-rw1" };
 const endpoints = ["entry", "exit", "other-entry", "other-exit"].map(id => ({
   id, name: id, instanceId: "core", authentication: "principals",
   connection: { protocol: "vless", host: "0.0.0.0", port: 443 },
@@ -100,13 +100,13 @@ it("preserves an open editor and its draft when an inventory focus refresh fails
   await waitFor(() => expect(screen.getByRole("button", { name: /^更多操作 / }).hasAttribute("disabled")).toBe(false));
   await user.click(await screen.findByRole("button", { name: /^更多操作 / }));
   await user.click(await screen.findByRole("menuitem", { name: "编辑" }));
-  const editor = await screen.findByRole("dialog", { name: "编辑 Office line" });
+  const editor = await screen.findByRole("region", { name: "编辑 Office line" });
   const input = within(editor).getByRole("textbox", { name: "线路名称" }) as HTMLInputElement;
   fireEvent.change(input, { target: { value: "My unfinished line" } });
   fail(true);
   await focusPage();
   await screen.findByText(warning);
-  expect(screen.getByRole("dialog", { name: "编辑 Office line" })).toBe(editor);
+  expect(screen.getByRole("region", { name: "编辑 Office line" })).toBe(editor);
   expect(input.value).toBe("My unfinished line");
   expect(calls.every(call => call.method === "GET")).toBe(true);
 });

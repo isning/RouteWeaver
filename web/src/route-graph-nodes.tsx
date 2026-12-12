@@ -19,7 +19,7 @@ function ServerGraphNode({ id, data }: NodeProps<RouteGraphNode>) {
   const updateHandles = useUpdateNodeInternals();
   useLayoutEffect(() => updateHandles(id), [id, data.ports, updateHandles]);
   return (
-    <div className="w-64 rounded-xl border bg-card text-card-foreground shadow-sm">
+    <div className="w-64 rounded-lg border bg-card text-card-foreground shadow-sm">
       <div className="flex items-center gap-2 px-3 py-2.5">
         <Server aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
         <strong className="min-w-0 wrap-anywhere text-sm">{data.name}</strong>

@@ -38,7 +38,9 @@ test("existing proxy task imports a source and explicitly publishes a named clie
       await info.attach(name, { path, contentType: "image/png" });
     }
   };
-  const start = page.getByRole("button", { name: "用已有代理生成订阅", exact: true });
+  const setup = page.getByRole("region", { name: "创建首个订阅", exact: true });
+  await expect(setup.getByRole("radio", { name: /^导入已有代理/ })).toBeChecked();
+  const start = setup.getByRole("button", { name: "继续", exact: true });
   await expect(start).toBeVisible();
   await capture("choose-task", start);
   await start.click();
@@ -57,13 +59,15 @@ test("existing proxy task imports a source and explicitly publishes a named clie
   await expect(page.getByRole("heading", { name: "新建分流配置", level: 1 })).toBeVisible();
   await page.getByRole("textbox", { name: "配置名称", exact: true }).fill("工作代理分流");
   await expect(page.getByRole("combobox", { name: "使用的订阅来源", exact: true }).locator("xpath=ancestor::label")).toContainText("我的伦敦代理");
+  await expect(page.getByText("1 个有效连接", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "下一步：设置分流", exact: true }).click();
   const traffic = page.getByRole("combobox", { name: "默认流量行为", exact: true });
   await expect(traffic).toHaveText("直连");
-  await expect(page.getByText("1 个有效连接", { exact: true })).toBeVisible();
   await traffic.click();
   await page.getByRole("option", { name: "London Work", exact: true }).click();
   await expect(traffic).toContainText("London Work");
   await capture("selected-proxy", page.locator(".profile-traffic-task"));
+  await page.getByRole("button", { name: "下一步：检查配置", exact: true }).click();
   await page.getByRole("button", { name: "保存并检查", exact: true }).click();
   const client = page.getByRole("dialog", { name: "新增客户端订阅", exact: true });
   await client.getByLabel("订阅名称", { exact: true }).fill("工作电脑 sing-box");

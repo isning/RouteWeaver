@@ -503,3 +503,57 @@ it.each(["stale success", "overlapping new submit", "newer focus"])(
     ]);
   },
 );
+
+it.each([
+  ["mixed", "Mixed（HTTP / SOCKS）"],
+  ["http", "HTTP CONNECT"],
+  ["socks", "SOCKS5"],
+])("creates a managed sing-box %s listener with independent user credentials", async (protocol, option) => {
+  const saveEndpoint = vi.fn(async (_url: string, init?: RequestInit) => {
+    const draft = JSON.parse(String(init?.body));
+    return new Response(JSON.stringify({ ...draft, revisionToken: "mixed-r1" }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  });
+  vi.stubGlobal("fetch", saveEndpoint);
+  const saved = vi.fn();
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <ConfirmationProvider>
+        <InventoryEditor
+          entity={{ kind: "managed-endpoints", id: "mixed", value: null, hostId: "server", instanceId: "core" }}
+          inventory={{
+            hosts: [{ id: "server", name: "Server", address: "127.0.0.1" }],
+            instances: [{ id: "core", name: "Managed sing-box", hostId: "server", adapterId: "routeweaver/managed-sing-box", version: "1.14.4-rw1" }],
+            endpoints: [], links: [], deployments: [],
+          }}
+          onClose={vi.fn()}
+          onHostCreated={vi.fn()}
+          onCoreCreated={vi.fn()}
+          onEndpointSaved={saved}
+        />
+      </ConfirmationProvider>
+    </QueryClientProvider>,
+  );
+  const dialog = within(await screen.findByRole("dialog"));
+  const user = userEvent.setup();
+  await user.type(dialog.getByLabelText("端点名称"), "Shared listener");
+  await user.click(dialog.getByRole("combobox", { name: "协议" }));
+  await user.click(await screen.findByRole("option", { name: option }));
+  await user.type(dialog.getByLabelText("端口"), "1080");
+  expect(dialog.queryByLabelText("用户名")).toBeNull();
+  expect(dialog.queryByLabelText("密码")).toBeNull();
+  await user.click(dialog.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(saved).toHaveBeenCalledOnce());
+  const request = saveEndpoint.mock.calls.find(([path]) => path === "/api/managed-endpoints");
+  expect(request?.[1]?.method).toBe("POST");
+  expect(JSON.parse(String(request?.[1]?.body))).toMatchObject({
+    instanceId: "core",
+    authentication: "principals",
+    connection: { protocol, port: 1080 },
+  });
+  const { connection } = JSON.parse(String(request?.[1]?.body));
+  expect(connection).not.toHaveProperty("username");
+  expect(connection).not.toHaveProperty("password");
+});

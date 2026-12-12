@@ -68,12 +68,16 @@ function inventoryAPI() {
 }
 
 async function saveHost(user: ReturnType<typeof userEvent.setup>) {
-  const heading = await screen.findByRole("heading", { name: "服务器" });
-  await user.click(within(heading.closest<HTMLElement>(".page-heading")!).getByRole("button", { name: "添加服务器" }));
-  const editor = within(await screen.findByRole("dialog", { name: "添加服务器" }));
-  await user.type(editor.getByLabelText("服务器名称", { exact: true }), "测试服务器");
-  await user.type(editor.getByLabelText("服务器连接地址", { exact: true }), "127.0.0.1");
-  await user.click(editor.getByRole("button", { name: "保存" }));
+  await screen.findByRole("heading", { name: "服务器" });
+  const wizard = within(
+    await screen.findByRole("region", { name: "接入首台服务器" }),
+  );
+  await user.type(wizard.getByLabelText("服务器名称", { exact: true }), "测试服务器");
+  await user.type(wizard.getByLabelText("服务器连接地址", { exact: true }), "127.0.0.1");
+  await user.click(wizard.getByRole("button", { name: "保存并继续" }));
+  await user.click(
+    await wizard.findByRole("button", { name: "稍后接入，进入服务器" }),
+  );
   return within(await screen.findByRole("region", { name: "测试服务器" }));
 }
 
@@ -92,7 +96,7 @@ it("retires only the previous setup save acknowledgment when the next editor ope
     toast("仍有待核对结果", { duration: Infinity, action: { label: "查看结果", onClick: inspect } });
   });
   await user.click(detail.getByRole("button", { name: "开始配置核心" }));
-  const core = within(await screen.findByRole("dialog", { name: "添加核心实例" }));
+  const core = within(await screen.findByRole("region", { name: "添加核心实例" }));
   await waitFor(() => expect(screen.queryByText("服务器「测试服务器」已保存", { exact: true })).toBeNull());
   expect(screen.getByText("节点连接失败，请检查连接", { exact: true })).toBeTruthy();
   expect(screen.getByText("撤销停用", { exact: true })).toBeTruthy();
@@ -104,7 +108,7 @@ it("retires only the previous setup save acknowledgment when the next editor ope
   const resumed = within(await screen.findByRole("region", { name: "测试服务器的测试核心" }));
   expect(screen.queryByRole("dialog")).toBeNull();
   await user.click(resumed.getByRole("button", { name: "添加监听端点" }));
-  const listener = within(await screen.findByRole("dialog", { name: "添加监听端点" }));
+  const listener = within(await screen.findByRole("region", { name: "添加监听端点" }));
   await waitFor(() => expect(screen.queryByText("核心实例「测试核心」已保存", { exact: true })).toBeNull());
   await user.type(listener.getByLabelText("端点名称", { exact: true }), "未完成的监听端点");
   await user.clear(listener.getByLabelText("端口", { exact: true }));
@@ -153,12 +157,13 @@ it("does not let a late infrastructure save acknowledge over the next page", asy
   }));
   const view = mountPage(<ServersPage />);
   const user = userEvent.setup();
-  const heading = await screen.findByRole("heading", { name: "服务器" });
-  await user.click(within(heading.closest<HTMLElement>(".page-heading")!).getByRole("button", { name: "添加服务器" }));
-  const editor = within(await screen.findByRole("dialog", { name: "添加服务器" }));
-  await user.type(editor.getByLabelText("服务器名称", { exact: true }), "迟到的服务器");
-  await user.type(editor.getByLabelText("服务器连接地址", { exact: true }), "127.0.0.1");
-  await user.click(editor.getByRole("button", { name: "保存" }));
+  await screen.findByRole("heading", { name: "服务器" });
+  const wizard = within(
+    await screen.findByRole("region", { name: "接入首台服务器" }),
+  );
+  await user.type(wizard.getByLabelText("服务器名称", { exact: true }), "迟到的服务器");
+  await user.type(wizard.getByLabelText("服务器连接地址", { exact: true }), "127.0.0.1");
+  await user.click(wizard.getByRole("button", { name: "保存并继续" }));
   await waitFor(() => expect(submitted).toMatchObject({ name: "迟到的服务器" }));
   view.leave();
   await act(async () => deliver!(json(submitted)));
@@ -170,7 +175,7 @@ it("does not let a late infrastructure save acknowledge over the next page", asy
 
 function routeAPI() {
   const host: HostRecord = { id: "host", name: "测试服务器", address: "127.0.0.1" };
-  const instance: CoreInstance = { id: "core", hostId: host.id, name: "测试核心", adapterId: "routeweaver/managed-xray", version: "26.3.27-rw1" };
+  const instance: CoreInstance = { id: "core", hostId: host.id, name: "测试核心", adapterId: "routeweaver/managed-xray", version: "26.10.31-rw1" };
   const listener: ManagedEndpoint = { id: "listener", instanceId: instance.id, name: "测试入口", authentication: "principals", connection: { protocol: "vless", host: "0.0.0.0", port: 23456 } };
   const deployment: ServerDeployment = {
     id: "path", name: "测试转发路径", status: "draft", diagnostics: [],
@@ -211,7 +216,7 @@ it.each(["server", "public"] as const)("keeps the %s save result in its detail, 
   const detail = within(await screen.findByRole("dialog", { name: title }));
   await user.click(detail.getByRole("button", { name: editLabel }));
   for (let saveNumber = 0; saveNumber < 2; saveNumber++) {
-    const editor = within(await screen.findByRole("dialog", { name: `编辑 ${title}` }));
+    const editor = within(await screen.findByRole("region", { name: `编辑 ${title}` }));
     if (kind === "public") {
       await user.click(editor.getByRole("button", { name: "检查公开线路" }));
       await editor.findByText("路径检查完成", { exact: true });
@@ -232,7 +237,7 @@ it.each(["server", "public"] as const)("keeps the %s save result in its detail, 
     expect(screen.getAllByText(acknowledgment, { exact: true })).toHaveLength(1);
     if (saveNumber === 0) {
       await user.click(saved.getByRole("button", { name: editLabel }));
-      await screen.findByRole("dialog", { name: `编辑 ${title}` });
+      await screen.findByRole("region", { name: `编辑 ${title}` });
       await waitFor(() => expect(screen.queryByText(acknowledgment, { exact: true })).toBeNull());
     }
   }

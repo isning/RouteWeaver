@@ -9,6 +9,7 @@ bin/
 coverage/
 playwright-report/
 test-results/
+/web/.vitest/
 .local/
 *.age
 *.token

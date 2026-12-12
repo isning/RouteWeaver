@@ -2,9 +2,6 @@ package render_test
 
 import (
 	"encoding/json"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -29,9 +26,8 @@ func mixedConnectorProgram(adapter, version string) domain.ServerProgram {
 
 func TestServerMixedConnectorChainPreservesDialOrderAndPrincipalIsolation(t *testing.T) {
 	for _, target := range []struct{ adapter, version string }{
-		{render.ServerAdapterXray, render.StockXrayVersion},
-		{render.ServerAdapterSingBox, render.StockSingBoxVersion},
 		{render.ServerAdapterManagedXray, render.ManagedXrayVersion},
+		{render.ServerAdapterManagedSingBox, render.ManagedSingBoxVersion},
 	} {
 		for _, reordered := range []bool{false, true} {
 			name := target.adapter + "/ordered"
@@ -47,11 +43,7 @@ func TestServerMixedConnectorChainPreservesDialOrderAndPrincipalIsolation(t *tes
 				if err != nil {
 					t.Fatal(err)
 				}
-				wantArtifacts := 1
-				if target.adapter == render.ServerAdapterManagedXray {
-					wantArtifacts = 2
-				}
-				if len(artifacts) != wantArtifacts || artifacts[0].Path != "ingress/config.json" {
+				if len(artifacts) != 2 || artifacts[0].Path != "ingress/config.json" {
 					t.Fatalf("external connectors became deployment targets: %v", artifacts)
 				}
 				var config map[string]any
@@ -76,7 +68,7 @@ func TestServerMixedConnectorChainPreservesDialOrderAndPrincipalIsolation(t *tes
 						t.Fatalf("connector %s omitted", expected.id)
 					}
 					via, protocol, host := "", "", ""
-					if target.adapter == render.ServerAdapterSingBox {
+					if target.adapter == render.ServerAdapterManagedSingBox {
 						via, _ = out["detour"].(string)
 						protocol, _ = out["type"].(string)
 						host, _ = out["server"].(string)
@@ -98,7 +90,7 @@ func TestServerMixedConnectorChainPreservesDialOrderAndPrincipalIsolation(t *tes
 						t.Fatalf("connector %s changed: via=%q protocol=%q host=%q", expected.id, via, protocol, host)
 					}
 				}
-				if target.adapter == render.ServerAdapterSingBox {
+				if target.adapter == render.ServerAdapterManagedSingBox {
 					rules := config["route"].(map[string]any)["rules"].([]any)
 					first, second, last := rules[0].(map[string]any), rules[1].(map[string]any), rules[len(rules)-1].(map[string]any)
 					if first["outbound"] != "third" || !reflect.DeepEqual(first["auth_user"], []any{"sub_alice_opaque"}) || second["action"] != "reject" || !reflect.DeepEqual(second["auth_user"], []any{"sub_bob_opaque"}) || last["action"] != "reject" {
@@ -118,9 +110,8 @@ func TestServerMixedConnectorChainPreservesDialOrderAndPrincipalIsolation(t *tes
 
 func TestServerMixedConnectorChainRejectsAmbiguousOrUnsupportedIntent(t *testing.T) {
 	for _, target := range []struct{ adapter, version string }{
-		{render.ServerAdapterXray, render.StockXrayVersion},
-		{render.ServerAdapterSingBox, render.StockSingBoxVersion},
 		{render.ServerAdapterManagedXray, render.ManagedXrayVersion},
+		{render.ServerAdapterManagedSingBox, render.ManagedSingBoxVersion},
 	} {
 		for _, tc := range []struct {
 			name, diagnostic string
@@ -147,52 +138,51 @@ func TestServerMixedConnectorChainRejectsAmbiguousOrUnsupportedIntent(t *testing
 
 // Native parsing verifies the named mixed chain shape, not a remote handshake.
 func TestNativeMixedConnectorChain(t *testing.T) {
-	for _, target := range nativeStockServerTargets() {
+	for _, target := range nativeManagedServerTargets() {
 		t.Run(target.AdapterID+"/"+target.Version, func(t *testing.T) {
-			binary := target.binary(t)
 			p := mixedConnectorProgram(target.AdapterID, target.Version)
-			// This is a local parser fixture, not an encrypted public deployment.
-			// Current stock Xray correctly rejects public plaintext VLESS.
 			for i := range p.Connectors {
 				p.Connectors[i].Connection.Host = "127.0.0.1"
 			}
 			p.Connectors[0], p.Connectors[2] = p.Connectors[2], p.Connectors[0]
-			artifacts, err := render.DefaultServers().Render(domain.ServerDeploymentIR{SchemaVersion: "1.0", ID: "mixed-chain", TopologyRevision: "r1", Programs: []domain.ServerProgram{p}})
+			artifacts, err := renderNativeServer(domain.ServerDeploymentIR{SchemaVersion: "1.0", ID: "mixed-chain", TopologyRevision: "r1", Programs: []domain.ServerProgram{p}})
 			if err != nil {
 				t.Fatal(err)
 			}
-			dir := t.TempDir()
-			file := filepath.Join(dir, "config.json")
-			if err = os.WriteFile(file, []byte(artifacts[0].Content), 0600); err != nil {
-				t.Fatal(err)
-			}
-			args := []string{"run", "-test", "-format", "json", "-config", file}
-			if target.AdapterID == render.ServerAdapterSingBox {
-				args = []string{"check", "-c", file}
-			}
-			cmd := exec.Command(binary, args...)
-			cmd.Dir = dir
-			if output, err := cmd.CombinedOutput(); err != nil {
-				t.Fatalf("native mixed connector check failed: %v\n%s", err, output)
-			}
-			if target.AdapterID == render.ServerAdapterXray && target.Version == render.StockXrayVersion {
-				for i := range p.Connectors {
-					if p.Connectors[i].ID == "third" {
-						p.Connectors[i].Connection.Host = "192.0.2.30"
-					}
+			target.checkArtifacts(t, artifacts)
+		})
+	}
+}
+
+func TestNativeShadowTLSConnectorVersions(t *testing.T) {
+	for _, target := range nativeManagedServerTargets() {
+		if target.AdapterID != render.ServerAdapterManagedSingBox {
+			continue
+		}
+		t.Run(target.Version, func(t *testing.T) {
+			for version := 1; version <= 3; version++ {
+				ir := serverIR(target.AdapterID, target.Version)
+				p := &ir.Programs[0]
+				p.Egress = nil
+				tunnel := domain.Connection{Host: "127.0.0.1", Port: 10443, Protocol: "shadowtls",
+					ShadowTLSVersion: version, TLS: &domain.TLSOptions{Enabled: true, ServerName: "fixture.example"}}
+				if version != 1 {
+					tunnel.Password = "synthetic-shadowtls"
 				}
-				unsafe, err := render.DefaultServers().Render(domain.ServerDeploymentIR{SchemaVersion: "1.0", ID: "mixed-chain", TopologyRevision: "r1", Programs: []domain.ServerProgram{p}})
+				p.Connectors = []domain.ServerConnector{
+					{ID: "shadow", Connection: tunnel},
+					{ID: "proxy", Via: "shadow", Connection: domain.Connection{Protocol: "shadowsocks", Host: "127.0.0.1",
+						Port: 1080, Method: "aes-128-gcm", Password: "synthetic-only", UDPOverTCPVersion: 2}},
+				}
+				p.DefaultAction = domain.ActionRef{Kind: "forward", Ref: "proxy"}
+				artifacts, err := renderNativeServer(ir)
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err = os.WriteFile(file, []byte(unsafe[0].Content), 0600); err != nil {
-					t.Fatal(err)
-				}
-				cmd = exec.Command(binary, args...)
-				cmd.Dir = dir
-				output, err := cmd.CombinedOutput()
-				if err == nil || !strings.Contains(string(output), "vless without TLS or other encryption is prohibited") {
-					t.Fatalf("public plaintext VLESS security boundary changed: %v\n%s", err, output)
+				target.checkArtifacts(t, artifacts)
+				p.DefaultAction.Ref = "shadow"
+				if _, err := renderNativeServer(ir); err == nil {
+					t.Fatal("ShadowTLS accepted as a final forwarding action")
 				}
 			}
 		})

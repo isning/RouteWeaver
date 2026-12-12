@@ -12,7 +12,7 @@ test.use({ serviceWorkers: "block", trace: "off", screenshot: "off", video: "off
 type Mode = "invalid" | "rejection";
 const csrf = "synthetic-target-registration-only";
 const host = { id: "synthetic-target-host", name: "合成诊断服务器", address: "synthetic-host.example.test" };
-const instance = { id: "synthetic-target-core", hostId: host.id, name: "合成核心", adapterId: "routeweaver/xray", version: "26.10.31" };
+const instance = { id: "synthetic-target-core", hostId: host.id, name: "合成核心", adapterId: "routeweaver/managed-xray", version: "26.10.31-rw1" };
 const targetName = "合成授权测试目标";
 const targetURL = "https://probe.example.test/synthetic-target";
 const invalidURL = "http://probe.example.test/synthetic-target";
@@ -46,9 +46,11 @@ async function fixture(page: Page, baseURL: string | undefined, mode: Mode) {
     throw new Error("Synthetic diagnostic target registration requires an exact loopback base");
   const origin = base.origin;
   const reads: Record<string, unknown> = {
+    "/api/branding": { name: "RouteWeaver", timezone: "UTC+8", registration: "invite" },
     "/api/auth/me": { user: { id: "synthetic-target-admin", name: "合成管理员", role: "admin" }, csrfToken: csrf },
     "/api/hosts": [host], "/api/core-instances": [instance],
     "/api/managed-endpoints": [], "/api/links": [], "/api/server-deployments": [],
+    [`/api/agent/hosts/${host.id}/state`]: { nodeId: host.id, phase: "unregistered" },
     [`/api/agent/instances/${instance.id}/state`]: { instanceId: instance.id, phase: "unregistered" },
     [`/api/admin/nodes/${host.id}/observability`]: { config: {} },
     [registrationPath]: [], "/api/admin/diagnostic-jobs": [], "/api/me/notifications": [],
@@ -72,7 +74,7 @@ async function fixture(page: Page, baseURL: string | undefined, mode: Mode) {
     if (url.origin !== origin || url.username || url.password || url.hash)
       return reject("external or metadata-bearing request");
     if (!url.pathname.startsWith("/api/")) {
-      const staticPath = ["/", "/favicon.ico", "/@vite/client", "/@react-refresh"].includes(url.pathname) ||
+      const staticPath = ["/", "/favicon.ico", "/theme-init.js", "/icons/app-192.png", "/@vite/client", "/@react-refresh"].includes(url.pathname) ||
         /^\/(?:src|node_modules|assets)\/[^?#]+\.(?:[cm]?[jt]sx?|css|woff2?|ttf|svg)$/.test(url.pathname);
       const staticQuery = [...url.searchParams].every(([key, value]) =>
         (key === "v" && /^[a-zA-Z0-9_-]+$/.test(value)) ||
@@ -174,9 +176,9 @@ async function openRegistration(page: Page) {
   const workspace = page.getByRole("region", { name: host.name, exact: true });
   await workspace.getByRole("tab", { name: "诊断", exact: true }).click();
   await workspace.getByRole("tab", { name: "连接诊断", exact: true }).click();
-  const opener = workspace.getByRole("button", { name: "登记测试目标", exact: true });
+  const opener = workspace.getByRole("button", { name: "添加测试目标", exact: true });
   await opener.click();
-  const editor = page.getByRole("dialog", { name: "登记授权测试目标", exact: true });
+  const editor = page.getByRole("dialog", { name: "添加授权测试目标", exact: true });
   await settledTask(editor);
   return { opener, editor };
 }

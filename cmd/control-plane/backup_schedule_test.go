@@ -1,0 +1,143 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/url"
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+	"time"
+
+	"routeweaver/internal/backup"
+)
+
+func TestBackupScheduleRetriesOldIntervalBeforeRunningNext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	first := time.Date(2026, 11, 19, 8, 0, 0, 0, time.UTC)
+	clock := first.Add(time.Minute)
+	ticks := make(chan time.Time, 4)
+	var attempts []time.Time
+	var results []string
+	err := runBackupScheduleLoop(ctx, time.Hour, func() time.Time { return clock }, ticks, io.Discard,
+		backupScheduleState{}, func(state backupScheduleState) error {
+			if state.LastAttempt != nil {
+				results = append(results, state.LastAttempt.Outcome)
+			}
+			return nil
+		}, defaultScheduleSettings, func(slot time.Time) error {
+			attempts = append(attempts, slot)
+			switch len(attempts) {
+			case 1:
+				clock = clock.Add(time.Hour)
+				ticks <- clock
+				return errors.New("storage unavailable")
+			case 2:
+				ticks <- clock
+			default:
+				cancel()
+			}
+			return nil
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []time.Time{first, first, first.Add(time.Hour)}
+	if !reflect.DeepEqual(attempts, want) {
+		t.Fatalf("attempted intervals %v, want %v", attempts, want)
+	}
+	if !reflect.DeepEqual(results, []string{"failed", "delivered", "delivered", "delivered"}) {
+		t.Fatalf("unexpected persisted outcomes: %v", results)
+	}
+}
+
+func TestScheduledBackupPathsAreStableAcrossRestarts(t *testing.T) {
+	prefix, err := url.Parse("https://backup.example.test/archives/current/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	slot := time.Date(2026, 11, 19, 8, 0, 0, 0, time.UTC)
+	local, remote := scheduledBackupPaths("backups", prefix, slot)
+	if local != filepath.Join("backups", "routeweaver-20261119T080000Z.age") ||
+		remote != "https://backup.example.test/archives/current/routeweaver-20261119T080000Z.age" {
+		t.Fatalf("unexpected scheduled paths %s %s", local, remote)
+	}
+}
+
+func TestBackupScheduleRestartsWithPendingInterval(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, backup.ScheduleStateFile)
+	first := time.Date(2026, 11, 19, 8, 0, 0, 0, time.UTC)
+	save := func(state backupScheduleState) error { return backup.WriteScheduleState(dir, state) }
+	ctx, stop := context.WithCancel(context.Background())
+	err := runBackupScheduleLoop(ctx, time.Hour, func() time.Time { return first }, nil, io.Discard,
+		backupScheduleState{Key: "fixture"}, save, defaultScheduleSettings, func(slot time.Time) error {
+			stop()
+			return context.Canceled
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := loadBackupScheduleState(dir, "fixture")
+	if err != nil || !state.Pending.Equal(first) {
+		t.Fatalf("interrupted interval was not saved: %+v, %v", state, err)
+	}
+	ctx, stop = context.WithCancel(context.Background())
+	err = runBackupScheduleLoop(ctx, time.Hour, func() time.Time { return first.Add(2 * time.Hour) }, nil, io.Discard,
+		state, save, defaultScheduleSettings, func(slot time.Time) error {
+			if !slot.Equal(first) {
+				t.Errorf("restart selected %v, want %v", slot, first)
+			}
+			stop()
+			return nil
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err = loadBackupScheduleState(dir, "fixture")
+	if err != nil || !state.Pending.IsZero() || !state.Complete.Equal(first) {
+		t.Fatalf("completion was not saved: %+v, %v", state, err)
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.Mode().Perm() != 0600 {
+		t.Fatalf("state is not private: %v", err)
+	}
+	if _, err := loadBackupScheduleState(dir, "another-schedule"); err == nil {
+		t.Fatal("state was accepted for a different destination")
+	}
+}
+
+func defaultScheduleSettings() (backup.ScheduleSettings, error) {
+	return backup.ScheduleSettings{}, nil
+}
+
+func TestBackupScheduleReadsPauseAndIntervalBeforeEachCycle(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	now := time.Date(2026, 11, 19, 8, 44, 0, 0, time.UTC)
+	ticks := make(chan time.Time, 1)
+	reads := 0
+	runs := 0
+	err := runBackupScheduleLoop(ctx, time.Hour, func() time.Time { return now }, ticks, io.Discard,
+		backupScheduleState{}, func(backupScheduleState) error { return nil }, func() (backup.ScheduleSettings, error) {
+			reads++
+			if reads == 1 {
+				ticks <- now
+				return backup.ScheduleSettings{Paused: true}, nil
+			}
+			return backup.ScheduleSettings{IntervalMinutes: 15}, nil
+		}, func(slot time.Time) error {
+			runs++
+			if !slot.Equal(now.Truncate(15*time.Minute)) || reads != 2 {
+				t.Errorf("unexpected scheduling after resume: slot %v, reads %d", slot, reads)
+			}
+			cancel()
+			return nil
+		})
+	if err != nil || runs != 1 {
+		t.Fatalf("scheduler ran %d times: %v", runs, err)
+	}
+}

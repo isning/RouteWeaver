@@ -68,13 +68,20 @@ function DelegationSettings({ deployment }: { deployment: ServerDeployment }) {
   const value = query.data;
   const expired = value?.enabled && Date.parse(value.expiresAt || "") <= Date.now();
   return <div className="space-y-4 pt-2">
-    <p className="text-sm text-muted-foreground">允许已获配下列平台线路的用户创建独立订阅，无需管理员逐次审批。不会更改已有订阅凭据。</p>
-    <Notice tone="warning">新增独立订阅可能重载本路径的入口及中转实例，中断现有连接。仅适用于已确认应用的受管独立入口；权限、线路和配置变化后会重新校验。</Notice>
+    <p className="max-w-prose text-sm leading-relaxed text-muted-foreground">
+      允许已获配下列线路的用户自助创建独立订阅，无需逐次手动分配入口。不会更改已有订阅凭据。
+    </p>
+    <Notice tone="warning" title="重载与准入提示">
+      <ul>
+        <li>新增独立订阅可能重载本路径的入口及中转实例，中断现有连接。</li>
+        <li>仅适用于已确认应用的受管独立入口；权限、线路和配置变化后会重新校验。</li>
+      </ul>
+    </Notice>
     {!value && <p role="status">{query.isError ? "无法读取授权状态。" : "正在读取授权状态…"}</p>}
     {query.isError && value && <Notice tone="warning">授权状态刷新失败，以下为上次读取的记录。</Notice>}
     {!draft && <>
       {value && <div className="space-y-2 text-sm"><Badge variant="outline">{value.enabled ? expired ? "已过期" : "已启用" : "未启用"}</Badge>
-        {value.enabled && <><p>有效期至 {dateLabel(value.expiresAt!)}</p><p>每位用户最多 {value.maxPrincipalsPerUser} 个身份（包含旧身份），每位用户同时待处理上限 {value.maxPendingIntents}。</p><p className="break-words">线路：{value.allowedRouteIds?.map(route => choices.find(choice => choice.id === route)?.name || route).join("、")}</p><p className="break-words text-muted-foreground">涉及实例：{value.instanceIds?.join("、")}</p></>}
+        {value.enabled && <><p>有效期至 {dateLabel(value.expiresAt!)}</p><p>每位用户最多 {value.maxPrincipalsPerUser} 个独立入口（含历史入口），同时待处理上限 {value.maxPendingIntents}。</p><p className="break-words">线路：{value.allowedRouteIds?.map(route => choices.find(choice => choice.id === route)?.name || route).join("、")}</p><p className="break-words text-muted-foreground">涉及实例：{value.instanceIds?.join("、")}</p></>}
       </div>}
       <div className="flex flex-wrap gap-2"><ActionButton variant="outline" disabled={!value || query.isError || query.isFetching} onClick={begin}>编辑授权</ActionButton><ActionButton variant="ghost" pending={query.isFetching} onClick={() => query.refetch()}>重新读取</ActionButton></div>
     </>}
@@ -84,9 +91,9 @@ function DelegationSettings({ deployment }: { deployment: ServerDeployment }) {
         <fieldset className="space-y-2 rounded-lg border p-3"><legend className="px-1 text-sm font-medium">允许的线路（最多 16 条）</legend>{routes.isError && <p role="alert">线路读取失败，暂不能启用。</p>}{!choices.length && <p className="text-sm text-muted-foreground">此路径暂无可选择的线路。</p>}{choices.map(route => <Label key={route.id} className="flex items-start gap-2"><Checkbox checked={draft.routes.includes(route.id)} onCheckedChange={checked => setDraft({...draft,routes:checked ? [...draft.routes,route.id] : draft.routes.filter(id=>id!==route.id),acknowledge:false})} /><span className="break-words">{route.name}</span></Label>)}</fieldset>
         <div className="grid gap-4 sm:grid-cols-2"><div className="space-y-2"><Label htmlFor={`${id}-limit`}>每位用户的身份上限（含旧身份）</Label><Input id={`${id}-limit`} inputMode="numeric" value={draft.principals} onChange={e=>setDraft({...draft,principals:e.target.value,acknowledge:false})} /></div><div className="space-y-2"><Label htmlFor={`${id}-pending`}>每位用户同时待处理上限</Label><Input id={`${id}-pending`} inputMode="numeric" value={draft.pending} onChange={e=>setDraft({...draft,pending:e.target.value,acknowledge:false})} /></div></div>
         <div className="space-y-2"><Label htmlFor={`${id}-expiry`}>有效期至（本地时间，最多 30 天）</Label><Input id={`${id}-expiry`} type="datetime-local" value={draft.expiry} onChange={e=>setDraft({...draft,expiry:e.target.value,acknowledge:false})} /></div>
-        <Label className="flex items-start gap-2"><Checkbox checked={draft.acknowledge} onCheckedChange={checked=>setDraft({...draft,acknowledge:checked===true})} /><span>我授权在上述范围和有效期内自动新增独立身份，并允许相关实例重载及可能的连接中断。</span></Label>
+        <Label className="flex items-start gap-2"><Checkbox checked={draft.acknowledge} onCheckedChange={checked=>setDraft({...draft,acknowledge:checked===true})} /><span>我授权在上述范围和有效期内自动为用户分配独立入口，并允许相关实例重载及可能的连接中断。</span></Label>
       </>}
-      {!draft.enabled && <p className="text-sm text-muted-foreground">关闭后不再接受新的自助授权；不会删除现有独立身份。</p>}
+      {!draft.enabled && <p className="text-sm text-muted-foreground">关闭后不再接受新的自助独立订阅申请；不会删除已分配的独立入口。</p>}
       {error && <Notice tone="warning" role="alert">{error}</Notice>}
       <div className="flex flex-wrap gap-2"><ActionButton pending={save.isPending} disabled={save.isError || (draft.enabled && !draft.acknowledge)} onClick={submit}>{draft.enabled ? "保存授权" : "关闭授权"}</ActionButton><ActionButton variant="outline" disabled={save.isPending} onClick={()=>{setDraft(null);setError("");query.refetch();}}>取消并重新读取</ActionButton></div>
     </fieldset>}

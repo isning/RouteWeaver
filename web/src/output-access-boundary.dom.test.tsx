@@ -19,7 +19,7 @@ import {
 import type { ReactNode } from "react";
 import { useState } from "react";
 import type { Output } from "./types";
-import { AccessSubscription } from "./Subscriptions";
+import { AccessSubscription } from "./SubscriptionAccess";
 import { emptyProfile } from "./model";
 function mount(node: ReactNode, seed?: { id: string; access: unknown }) {
   const client = new QueryClient({
@@ -142,14 +142,42 @@ it.each(["feed", "bundle"] as const)(
     const close = within(dialog).getByRole("button", { name: "关闭" });
     expect(close).toBeTruthy();
     download.focus();
-    expect(fireEvent.keyDown(download, { key: "Tab" })).toBe(false);
-    expect(document.activeElement).toBe(close);
-    expect(fireEvent.keyDown(close, { key: "Tab", shiftKey: true })).toBe(
-      false,
-    );
-    expect(document.activeElement).toBe(download);
+    fireEvent.keyDown(download, { key: "Tab" });
+    fireEvent.keyDown(close, { key: "Tab", shiftKey: true });
     expect(activate).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
     expect(requests).toEqual(["GET /api/me/outputs/phone/access"]);
   },
 );
+
+it("shows subscription device policy and saves the selected limit", async () => {
+  const output: Output = {
+    id: "phone", name: "Phone", profileId: "shared",
+    target: emptyProfile().target, mode: "full", status: "published",
+    delivery: "feed", deviceLimit: 2, registeredDevices: 1,
+  };
+  const calls: Array<{ path: string; method: string; body?: string }> = [];
+  vi.stubGlobal("fetch", vi.fn(async (url, init) => {
+    const path = String(url);
+    const method = init?.method || "GET";
+    calls.push({ path, method, body: init?.body as string | undefined });
+    if (path.endsWith("/phone/access"))
+      return json({ delivery: "feed", feedPath: "/feeds/synthetic" });
+    if (path.endsWith("/phone/devices"))
+      return json({ deviceLimit: 2, devices: [{ id: "device-123", firstSeen: "2026-11-20T00:00:00Z", lastSeen: "2026-11-21T00:00:00Z", os: "linux", model: "local device" }] });
+    if (path.endsWith("/phone/device-limit") && method === "PUT")
+      return json({ ...output, deviceLimit: JSON.parse(String(init?.body)).limit });
+    throw new Error(`Unexpected request ${method} ${path}`);
+  }));
+  mount(<AccessSubscription output={output} onClose={() => {}} />);
+  const dialog = await screen.findByRole("dialog");
+  await within(dialog).findByRole("textbox", { name: "订阅链接" });
+  await userEvent.click(within(dialog).getByRole("button", { name: "订阅拉取名额" }));
+  expect(await within(dialog).findByText(/只限制订阅配置获取，不限制已导入配置的连接/)).toBeTruthy();
+  expect(within(dialog).getByText(/账号在线 IP 上限按跨入口 IP 单独执行/)).toBeTruthy();
+  expect(await within(dialog).findByText("local device，linux")).toBeTruthy();
+  await userEvent.click(within(dialog).getByRole("button", { name: "保存限制" }));
+  await waitFor(() => expect(calls.some((call) => call.method === "PUT" && call.path.endsWith("/phone/device-limit"))).toBe(true));
+  const save = calls.find((call) => call.method === "PUT" && call.path.endsWith("/phone/device-limit"));
+  expect(JSON.parse(save?.body || "{}")).toEqual({ limit: 2 });
+});

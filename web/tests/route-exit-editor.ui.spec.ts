@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { touchTargetMinimum } from "./target-size";
 import { writeFile } from "node:fs/promises";
 import { openWorkspace } from "./ui-session";
 import { surfaceMotionState } from "./ui-surface-stability";
@@ -39,8 +40,8 @@ async function installFixture(page: Page, loseFirstCommit = false) {
   const instances = hosts.map((host) => ({
     id: `${host.id}-core`,
     hostId: host.id,
-    adapterId: "routeweaver/xray",
-    version: "26.3.27",
+    adapterId: "routeweaver/managed-xray",
+    version: "26.10.31-rw1",
   }));
   const endpoints = instances.map((instance, index) => ({
     id: `${hosts[index].id}-endpoint`,
@@ -260,15 +261,15 @@ test.describe("390px touch", () => {
     ).toBeFocused();
     // The server trigger has the same short name. Select the endpoint option,
     // never an arbitrary matching label while its popover is opening.
-    await choices.getByRole("option", { name: "英国二号 vless:443 xray", exact: true }).tap();
-    await expect(endpoint).toHaveText("英国二号 vless:443 xray");
+    await choices.getByRole("option", { name: "英国二号 vless:443 managed-xray", exact: true }).tap();
+    await expect(endpoint).toHaveText("英国二号 vless:443 managed-xray");
     await expect(endpoint).toHaveAttribute("aria-expanded", "false");
     await expect(choices).toHaveCount(0);
     // With no newer interaction, normal selection still returns to its trigger.
     await expect(endpoint).toBeFocused();
     const check = editor.getByRole("button", { name: "检查变更", exact: true });
     await expect(check).toBeEnabled();
-    expect((await check.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect((await check.boundingBox())!.height).toBeGreaterThanOrEqual(touchTargetMinimum(page));
     await check.tap();
     await expect(
       page.getByRole("heading", { name: "核对草稿变更" }),
@@ -284,7 +285,7 @@ test.describe("390px touch", () => {
       name: "保存出口草稿",
       exact: true,
     });
-    expect((await save.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect((await save.boundingBox())!.height).toBeGreaterThanOrEqual(touchTargetMinimum(page));
     await save.tap();
     await expect(
       page.getByRole("button", { name: "核对保存结果" }),

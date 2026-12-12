@@ -201,6 +201,7 @@ test("automatic members are an explicit additive choice over current source, col
     await choose("使用的平台入口", platformName);
     await expect(page.getByText("自有连接：2 个", { exact: true })).toBeVisible();
     await expect(page.getByText("平台入口：1 个", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "下一步：设置分流", exact: true }).click();
     await page.getByRole("tab", { name: "策略组", exact: true }).click();
     await page.getByRole("button", { name: "添加策略组", exact: true }).click();
     await page

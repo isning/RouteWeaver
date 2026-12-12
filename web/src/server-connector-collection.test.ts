@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { addServerConnector, connectorCollectionEditReason, removeServerConnector, serverConnectorReferences } from "./server-connector-collection";
 import type { ServerProgram } from "./types";
 function fixture(): ServerProgram {
-  return { instance: { id: "core", hostId: "host", adapterId: "routeweaver/xray", version: "26.10.31" }, listener: { id: "entry", name: "Entry", instanceId: "core", connection: { host: "0.0.0.0", port: 1080, protocol: "socks" } }, egress: [], rules: [], resources: [], defaultAction: { kind: "direct" } };
+  return { instance: { id: "core", hostId: "host", adapterId: "routeweaver/managed-xray", version: "26.10.31-rw1" }, listener: { id: "entry", name: "Entry", instanceId: "core", authentication: "principals", connection: { host: "0.0.0.0", port: 443, protocol: "vless" } }, egress: [], rules: [], resources: [], defaultAction: { kind: "direct" } };
 }
 const connector = (id = "exit") => ({ id, connection: { protocol: "socks", host: "exit.example", port: 1080, username: "synthetic-user", password: "synthetic-password" } });
 it("adds a named connector without selecting it or changing unrelated policy", () => {
@@ -14,6 +14,21 @@ it("adds a named connector without selecting it or changing unrelated policy", (
   expect(result.program?.defaultAction).toBe(source.defaultAction);
   expect(result.program?.rules).toBe(source.rules);
   expect(source.connectors).toBeUndefined();
+});
+it("adds and removes a managed sing-box OpenVPN endpoint without changing the default route", () => {
+  const source = fixture();
+  source.instance.adapterId = "routeweaver/managed-sing-box";
+  source.instance.version = "1.14.4-rw1";
+  const item = {
+    id: "vpn",
+    connection: { protocol: "openvpn", host: "vpn.example", port: 1194, username: "demo", password: "synthetic-only" },
+    openVpn: { mode: "tls" as const, network: "udp" as const, tls: { peerFingerprint: ["a".repeat(64)] } },
+  };
+  const added = addServerConnector(source, "1.0", item);
+  expect(added.error).toBeUndefined();
+  expect(added.program?.defaultAction).toBe(source.defaultAction);
+  expect(added.program?.connectors).toEqual([item]);
+  expect(removeServerConnector(added.program!, "1.0", "vpn").program?.connectors).toEqual([]);
 });
 it("requires an explicit existing default and never invents a default or a secret", () => {
   const source = fixture(); delete source.defaultAction;
@@ -49,12 +64,18 @@ it("blocks destructive removal when extension fields could contain unknown refer
   const nested = fixture(); nested.connectors = [{ ...connector(), connection: { ...connector().connection, futureDialer: "exit" } } as ReturnType<typeof connector>];
   expect(removeServerConnector(nested, "1.0", "exit").error).toBeTruthy();
 });
-it("keeps managed, principal, unsupported and legacy programs protected", () => {
-  const source = fixture(); source.instance.adapterId = "routeweaver/managed-xray";
+it("keeps unsupported, unknown and legacy egress programs protected while allowing managed programs", () => {
+  const source = fixture();
+  expect(connectorCollectionEditReason(source, "1.0")).toBeUndefined();
+  source.instance.adapterId = "routeweaver/managed-sing-box";
+  source.instance.version = "1.14.4-rw1";
+  expect(connectorCollectionEditReason(source, "1.0")).toBeUndefined();
+  source.instance.adapterId = "routeweaver/xray";
+  source.instance.version = "26.10.31";
   expect(connectorCollectionEditReason(source, "1.0")).toBeTruthy();
-  source.instance.adapterId = "routeweaver/xray"; source.listener.authentication = "principals";
-  expect(connectorCollectionEditReason(source, "1.0")).toBeTruthy();
-  delete source.listener.authentication; source.egress = [connector().connection];
+  source.instance.adapterId = "routeweaver/managed-xray";
+  source.instance.version = "26.10.31-rw1";
+  source.egress = [connector().connection];
   expect(connectorCollectionEditReason(source, "1.0")).toBeTruthy();
 });
 it("fails closed on unknown nested action and condition extensions", () => {

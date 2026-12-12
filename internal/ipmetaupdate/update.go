@@ -31,13 +31,15 @@ type Updater struct {
 	client  *http.Client
 	now     func() time.Time
 	release string
+	refresh chan struct{}
+	status  atomic.Pointer[ipmeta.UpdateStatus]
 }
 
 func NewUpdater(dir string) (*Updater, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, fmt.Errorf("create IP database cache: %w", err)
 	}
-	u := &Updater{dir: dir, now: time.Now,
+	u := &Updater{dir: dir, now: time.Now, refresh: make(chan struct{}, 1),
 		client: &http.Client{Timeout: 90 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return fmt.Errorf("database redirects are not allowed") }}}
 	// Cache corruption is recoverable: start unavailable and retry official data.
 	manifest, err := os.Open(filepath.Join(dir, "current"))
@@ -65,11 +67,39 @@ func isDBIP(db *ipmeta.Database) bool {
 // Snapshot pins the currently verified immutable pair for one API response.
 func (u *Updater) Snapshot() *ipmeta.Database { return u.db.Load() }
 
+// RequestRefresh schedules a check without blocking its caller. Requests
+// received before the worker takes the signal share the same check.
+func (u *Updater) RequestRefresh() {
+	select {
+	case u.refresh <- struct{}{}:
+	default:
+	}
+}
+
+func (u *Updater) Status() ipmeta.UpdateStatus {
+	status := ipmeta.UpdateStatus{Phase: "idle"}
+	if current := u.status.Load(); current != nil {
+		status = *current
+	}
+	if len(u.refresh) != 0 && status.Phase != "checking" {
+		status.Phase = "queued"
+	}
+	return status
+}
+
 // Run checks on startup and daily. Published monthly releases are downloaded at
 // most once, except when the local cache fails validation. No request IPs enter it.
 func (u *Updater) Run(ctx context.Context, report func(error)) {
 	for {
-		if err := u.Refresh(ctx); err != nil && ctx.Err() == nil && report != nil {
+		u.status.Store(&ipmeta.UpdateStatus{Phase: "checking"})
+		err := u.Refresh(ctx)
+		finished := u.now().UTC()
+		phase := "completed"
+		if err != nil {
+			phase = "failed"
+		}
+		u.status.Store(&ipmeta.UpdateStatus{Phase: phase, CheckedAt: &finished})
+		if err != nil && ctx.Err() == nil && report != nil {
 			report(err)
 		}
 		timer := time.NewTimer(24 * time.Hour)
@@ -78,6 +108,8 @@ func (u *Updater) Run(ctx context.Context, report func(error)) {
 			timer.Stop()
 			return
 		case <-timer.C:
+		case <-u.refresh:
+			timer.Stop()
 		}
 	}
 }

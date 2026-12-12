@@ -47,9 +47,9 @@ func newRotationRecoveryFixtureAtHosts(t *testing.T, entryPort, transitPort int,
 	f := &rotationRecoveryFixture{t: t, s: s, srv: srv, admin: operatorClient(), owner: inviteClient(t, s, srv, "rotation-owner"), other: inviteClient(t, s, srv, "rotation-other")}
 	host := domain.Host{ID: "rotation-host", Name: "Synthetic rotation host", Address: "127.0.0.1"}
 	entryCore := domain.CoreInstance{ID: "rotation-core", HostID: host.ID, AdapterID: render.ServerAdapterManagedXray, Version: render.ManagedXrayVersion}
-	transitCore := domain.CoreInstance{ID: "rotation-transit", HostID: host.ID, AdapterID: render.ServerAdapterXray, Version: render.XrayVersion}
-	entry := domain.ManagedEndpoint{ID: "rotation-entry", InstanceID: entryCore.ID, Name: "Synthetic public entry", Connection: domain.Connection{Protocol: "vless", Host: "127.0.0.1", Port: entryPort, UUID: "11111111-1111-4111-8111-111111111111"}}
-	transit := domain.ManagedEndpoint{ID: "rotation-exit", InstanceID: transitCore.ID, Name: "Synthetic transit", Connection: domain.Connection{Protocol: "socks", Host: "127.0.0.1", Port: transitPort, Username: "rotation-transit-user", Password: "rotation-transit-secret"}}
+	transitCore := domain.CoreInstance{ID: "rotation-transit", HostID: host.ID, AdapterID: render.ServerAdapterManagedXray, Version: render.ManagedXrayVersion}
+	entry := domain.ManagedEndpoint{ID: "rotation-entry", InstanceID: entryCore.ID, Name: "Synthetic public entry", Authentication: "principals", Connection: domain.Connection{Protocol: "vless", Host: "127.0.0.1", Port: entryPort}}
+	transit := domain.ManagedEndpoint{ID: "rotation-exit", InstanceID: transitCore.ID, Name: "Synthetic transit", Authentication: "principals", Connection: domain.Connection{Protocol: "socks", Host: "127.0.0.1", Port: transitPort}}
 	f.postAdmin("hosts", host)
 	if splitHosts {
 		transitCore.HostID = "rotation-transit-host"
@@ -121,9 +121,9 @@ func (f *rotationRecoveryFixture) addImportedEndpoint(profileID string) {
 
 func (f *rotationRecoveryFixture) postAdmin(path string, body any) map[string]any {
 	f.t.Helper()
-	code, out, _ := req(f.t, f.admin, "POST", f.srv.URL+"/api/"+path, "", body)
+	code, out, raw := req(f.t, f.admin, "POST", f.srv.URL+"/api/"+path, "", body)
 	if code != 200 && code != 201 {
-		f.t.Fatalf("synthetic admin %s status=%d", path, code)
+		f.t.Fatalf("synthetic admin %s status=%d: %s", path, code, raw)
 	}
 	return out
 }

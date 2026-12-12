@@ -1,5 +1,16 @@
 # Backend CI partition
 
+## Current runner settings (2026-11-27)
+
+The shared verifier no longer imposes a default `GOMEMLIMIT` or `-p=1` on Go
+test commands. Go now chooses package parallelism from the CPU availability it
+detects; constrained runs may set `ROUTEWEAVER_GO_TEST_PARALLELISM` to a positive
+integer. An explicitly provided `GOMEMLIMIT` is still honored. The historical
+commands and timing measurements below describe the original partition, not the
+current defaults. The complete `internal/httpapi` race suite reached its final
+test at the former 20-minute package deadline, so its gate now allows 30 minutes;
+tests remain unfiltered and package-complete.
+
 The single 45-minute backend job in run 41337032895 completed root race tests,
 root build and managed-module vet, but timed out during managed race compilation.
 This change separates complete package suites; it does not relax application

@@ -19,7 +19,7 @@ func capacityDesired(t *testing.T, generation uint64, n int) Desired {
 	d := testDesired(t, generation)
 	d.AdapterID = ManagedXrayID
 	d.CoreVersion = ManagedXrayVersion
-	descriptor := entrypolicy.Descriptor{SchemaVersion: entrypolicy.SchemaVersion, AdapterID: ManagedXrayID, RuntimeVersion: ManagedXrayVersion, CoreVersion: "26.3.27", Bindings: make([]entrypolicy.Binding, n)}
+	descriptor := entrypolicy.Descriptor{SchemaVersion: entrypolicy.SchemaVersion, AdapterID: ManagedXrayID, RuntimeVersion: ManagedXrayVersion, CoreVersion: "26.10.31", Bindings: make([]entrypolicy.Binding, n)}
 	for i := range descriptor.Bindings {
 		descriptor.Bindings[i] = entrypolicy.Binding{SubjectID: fmt.Sprintf("sub_%043d", i), AccountID: "u_" + strings.Repeat("a", 43), RouteID: "public-route_" + strings.Repeat("b", 16), EntryID: "entry001", InboundTag: "entry001", CredentialVersion: "credential_" + strings.Repeat("c", 16), PolicyRevision: "topology_" + strings.Repeat("d", 16), CycleID: "cycle_" + strings.Repeat("e", 32)}
 	}

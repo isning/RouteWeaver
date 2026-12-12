@@ -16,11 +16,11 @@ import { useContext, useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, RefreshCw } from "lucide-react";
 import { APIError, request, list } from "./api";
-import { policyStatus } from "./access-policy-model";
+import { policyStatus, policyStatusLabel } from "./access-policy-model";
 import { quotaForecastText } from "./quota-forecast";
 import type { Overview, Output, Profile } from "./types";
 import { bytesLabel, dateLabel } from "./model";
-import { PageHeader, QueryState, Status } from "./components";
+import { InlineEmpty, PageHeader, QueryState } from "./components";
 import { WorkspaceHistoryContext } from "./SubscriptionContext";
 import {
   Card,
@@ -157,11 +157,11 @@ export function OverviewPage() {
   const count = online ? (detail?.admission.onlineIps.length ?? 0) : 0;
   const limit = detail?.limits.onlineIpLimit ?? 0;
   const palette = [
-    "bg-neutral-300 dark:bg-neutral-300",
-    "bg-neutral-500",
-    "bg-neutral-600",
-    "bg-neutral-700",
-    "bg-neutral-800 dark:bg-neutral-400",
+    "bg-primary",
+    "bg-primary/75",
+    "bg-primary/50",
+    "bg-primary/30",
+    "bg-muted-foreground/35",
   ];
   const usageReady =
     usage.isSuccess &&
@@ -198,7 +198,7 @@ export function OverviewPage() {
   const visibleOutputRows = outputRows.slice(0, 6);
   const largestOutputUsage = Math.max(0, ...outputRows.map((output) => output.rawBytes ?? 0));
   return (
-    <div className="max-w-6xl space-y-6" data-testid="personal-overview">
+    <div className="@container/overview w-full space-y-6" data-testid="personal-overview">
       <PageHeader
         title="概览"
         action={
@@ -209,12 +209,12 @@ export function OverviewPage() {
       />
       <OverviewActions go={go} overview={overview.isSuccess && !overview.isFetching && !overview.isPaused ? data : undefined} now={now} />
       <div
-        className="grid gap-6 xl:grid-cols-3"
+        className="grid gap-6 @min-[66rem]/overview:grid-cols-3"
         data-testid="overview-primary-grid"
         id="overview-account-details"
         tabIndex={-1}
       >
-        <Card className="min-w-0 rounded-[14px] shadow-none xl:col-span-2">
+        <Card className="min-w-0 rounded-lg shadow-none @min-[66rem]/overview:col-span-2">
           <QueryState
             loading={overview.isPending}
             paused={overview.isPaused}
@@ -232,128 +232,139 @@ export function OverviewPage() {
                   >
                     本周期剩余额度
                   </CardTitle>
-                  <CardDescription>
-                    {data.entitlement?.serviceName ||
-                      data.service?.name ||
-                      "当前服务"}
-                  </CardDescription>
+                  {(data.entitlement?.serviceName || data.service?.name) && (
+                    <CardDescription>
+                      {data.entitlement?.serviceName || data.service?.name}
+                    </CardDescription>
+                  )}
                   {data.status !== "active" && <CardAction>
                     {Object.hasOwn(policyStatus, data.status) ? (
                       <Badge variant="secondary">
                         {policyStatus[data.status]}
                       </Badge>
-                    ) : <Status value={data.status} />}
+                    ) : <Badge variant="secondary">{policyStatusLabel(data.status)}</Badge>}
                   </CardAction>}
                 </CardHeader>
-                <CardContent>
-                  <div className="mb-6">
-                    <div className="mb-3 flex flex-wrap items-end justify-between gap-4">
-                      <p className="text-5xl leading-none font-semibold tracking-tight tabular-nums">
-                        {data.quotaBytes === 0
-                          ? "不限额"
-                          : bytesLabel(remaining)}
-                      </p>
-                      {used !== undefined && data.quotaBytes > 0 && (
-                        <Badge variant="secondary">
-                          本周期已用{" "}
-                          {Math.min(
-                            100,
-                            Math.round((used / data.quotaBytes) * 100),
+                <CardContent className="flex flex-1 flex-col justify-between gap-6">
+                  <div className={showDaily ? "mb-6" : "flex flex-1 flex-col justify-between gap-6"}>
+                    <div>
+                      <div className="mb-3 flex flex-wrap items-end justify-between gap-4">
+                        <p className="text-5xl leading-none font-semibold tracking-tight tabular-nums">
+                          {data.quotaBytes === 0
+                            ? "不限额"
+                            : bytesLabel(remaining)}
+                        </p>
+                        {used !== undefined && data.quotaBytes > 0 && (() => {
+                          const usedPct = Math.min(100, Math.round((used / data.quotaBytes) * 100));
+                          return (
+                            <Badge
+                              variant="secondary"
+                              className={
+                                usedPct >= 85
+                                  ? "border-warning/30 bg-warning/10 text-warning"
+                                  : undefined
+                              }
+                            >
+                              本周期已用 {usedPct}%
+                            </Badge>
+                          );
+                        })()}
+                      </div>
+                      {data.quotaBytes > 0 && used !== undefined && (
+                        <Progress
+                          className="mb-3 h-2.5"
+                          value={Math.min(100, (used / data.quotaBytes) * 100)}
+                          aria-label="本周期已用额度比例"
+                        />
+                      )}
+                      {forecastText && <p aria-label="额度使用预测" className="text-xs text-muted-foreground">{forecastText}</p>}
+                    </div>
+                    <div>
+                      <dl className={showDaily ? "grid grid-cols-2 gap-4 pt-2 sm:grid-cols-4" : "grid grid-cols-2 gap-4 border-t pt-4 sm:grid-cols-4"}>
+                        <div>
+                          <dt className="text-xs text-muted-foreground">
+                            已用（按倍率）
+                          </dt>
+                          <dd className="mt-1 text-lg font-semibold tracking-tight tabular-nums">
+                            {bytesLabel(used)}
+                          </dd>
+                          <dd className="text-xs text-muted-foreground">
+                            {data.quotaBytes
+                              ? `共 ${bytesLabel(data.quotaBytes)}`
+                              : "总额度不限"}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-xs text-muted-foreground">
+                            实际流量
+                          </dt>
+                          <dd className="mt-1 text-lg font-semibold tracking-tight tabular-nums">
+                            {bytesLabel(data.usage.rawBytes)}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-xs text-muted-foreground">
+                            下次重置
+                          </dt>
+                          <dd className="mt-1 text-lg font-semibold tracking-tight tabular-nums">
+                            {data.cycle?.nextReset
+                              ? resetCountdown(data.cycle.nextReset)
+                              : data.cycle
+                                ? "不自动重置"
+                                : "尚未设置"}
+                          </dd>
+                          {data.cycle?.nextReset && (
+                            <dd className="text-xs text-muted-foreground">
+                              {dateLabel(
+                                data.cycle.nextReset,
+                                data.cycle.timezone,
+                              )}{" "}
+                              <span>
+                                {data.cycle.timezone === "Asia/Shanghai"
+                                  ? "UTC+8"
+                                  : data.cycle.timezone}
+                              </span>
+                            </dd>
                           )}
-                          %
-                        </Badge>
+                        </div>
+                        <div>
+                          <dt className="text-xs text-muted-foreground">
+                            服务到期
+                          </dt>
+                          <dd className="mt-1 text-lg font-semibold tracking-tight tabular-nums">
+                            {dateLabel(
+                              data.entitlement?.expiresAt || data.user.expiresAt,
+                            )}
+                          </dd>
+                        </div>
+                      </dl>
+                      {data.accountingPending && (
+                        <p
+                          role="status"
+                          className="mt-3 text-sm text-muted-foreground"
+                        >
+                          额度正在核对，稍后更新。
+                        </p>
                       )}
                     </div>
-                    {data.quotaBytes > 0 && used !== undefined && (
-                      <Progress
-                        className="mb-3 h-2.5"
-                        value={Math.min(100, (used / data.quotaBytes) * 100)}
-                        aria-label="本周期已用额度比例"
-                      />
-                    )}
-                    {forecastText && <p aria-label="额度使用预测" className="mb-3 text-xs text-muted-foreground">{forecastText}</p>}
-                    <dl className="grid grid-cols-2 gap-4 pt-2 sm:grid-cols-4">
-                      <div>
-                        <dt className="text-xs text-muted-foreground">
-                          已用（按倍率）
-                        </dt>
-                        <dd className="mt-1 text-lg font-semibold tracking-tight tabular-nums">
-                          {bytesLabel(used)}
-                        </dd>
-                        <dd className="text-xs text-muted-foreground">
-                          {data.quotaBytes
-                            ? `共 ${bytesLabel(data.quotaBytes)}`
-                            : "总额度不限"}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt className="text-xs text-muted-foreground">
-                          实际流量
-                        </dt>
-                        <dd className="mt-1 text-lg font-semibold tracking-tight tabular-nums">
-                          {bytesLabel(data.usage.rawBytes)}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt className="text-xs text-muted-foreground">
-                          下次重置
-                        </dt>
-                        <dd className="mt-1 text-lg font-semibold tracking-tight tabular-nums">
-                          {data.cycle?.nextReset
-                            ? resetCountdown(data.cycle.nextReset)
-                            : data.cycle
-                              ? "不自动重置"
-                              : "尚未设置"}
-                        </dd>
-                        {data.cycle?.nextReset && (
-                          <dd className="text-xs text-muted-foreground">
-                            {dateLabel(
-                              data.cycle.nextReset,
-                              data.cycle.timezone,
-                            )}{" "}
-                            <span>
-                              {data.cycle.timezone === "Asia/Shanghai"
-                                ? "UTC+8"
-                                : data.cycle.timezone}
-                            </span>
-                          </dd>
-                        )}
-                      </div>
-                      <div>
-                        <dt className="text-xs text-muted-foreground">
-                          服务到期
-                        </dt>
-                        <dd className="mt-1 text-lg font-semibold tracking-tight tabular-nums">
-                          {dateLabel(
-                            data.entitlement?.expiresAt || data.user.expiresAt,
-                          )}
-                        </dd>
-                      </div>
-                    </dl>
-                    {data.accountingPending && (
-                      <p
-                        role="status"
-                        className="mt-3 text-sm text-muted-foreground"
-                      >
-                        额度正在核对，稍后更新。
-                      </p>
-                    )}
                   </div>
                   {showDaily && <section
                     aria-labelledby="home-daily"
                     className="border-t pt-5"
                   >
-                    <div className="flex flex-wrap items-baseline justify-between gap-3">
-                      <h3 id="home-daily" className="text-sm font-medium">
-                        近 {usageDays} 天每日用量
-                      </h3>
-                      <p className="text-xs tabular-nums text-muted-foreground">
-                        {average !== undefined
-                          ? `有记录日均 ${bytesLabel(average)}`
-                          : "日均用量暂不可用"}
-                      </p>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                        <h3 id="home-daily" className="text-sm font-medium">
+                          近 {usageDays} 天每日用量
+                        </h3>
+                        <p className="text-xs tabular-nums text-muted-foreground">
+                          {average !== undefined
+                            ? `有记录日均 ${bytesLabel(average)}`
+                            : "日均用量暂不可用"}
+                        </p>
+                      </div>
+                      <div className="w-32"><ChoiceSelect aria-label="每日用量时间跨度" value={usageDays} onValueChange={value => setUsageDays(value ?? 14)} options={[{value:7,label:"近 7 天"},{value:14,label:"近 14 天"},{value:30,label:"近 30 天",disabled:detail?.availableWindowDays === 14}]} /></div>
                     </div>
-                    <div className="mt-3 w-32"><ChoiceSelect aria-label="每日用量时间跨度" value={usageDays} onValueChange={value => setUsageDays(value ?? 14)} options={[{value:7,label:"近 7 天"},{value:14,label:"近 14 天"},{value:30,label:"近 30 天",disabled:detail?.availableWindowDays === 14}]} /></div>
                     <QueryState
                       loading={insights.isPending}
                       paused={insights.isPaused}
@@ -373,7 +384,7 @@ export function OverviewPage() {
             )}
           </QueryState>
         </Card>
-        <Card className="min-w-0 rounded-[14px] shadow-none">
+        <Card className="min-w-0 rounded-lg shadow-none">
           <CardHeader>
             <CardTitle
               role="heading"
@@ -386,7 +397,7 @@ export function OverviewPage() {
               按在线 IP 计
               {online && <>，截至 <time dateTime={detail!.admission.asOf} title={`${dateLabel(detail!.admission.asOf)} UTC+8`}>{relativeTime(detail!.admission.asOf)}</time></>}
             </CardDescription>
-            <CardAction className="row-span-1 self-center">
+            <CardAction className="self-center">
               <ActionButton
                 size="icon"
                 variant="ghost"
@@ -398,111 +409,114 @@ export function OverviewPage() {
               </ActionButton>
             </CardAction>
           </CardHeader>
-          <CardContent>
+          <CardContent className="flex flex-1 flex-col justify-between gap-4">
             {online && detail ? (
               <>
-                {onlineSnapshotStale && <p role="status" className="mb-3 text-sm text-muted-foreground">{insights.isPaused ? "网络已断开，以下为上次读取的在线情况。" : "刷新失败，以下为上次读取的在线情况。"}</p>}
-                <div className="mb-5">
-                  <p className="mb-2 flex items-baseline gap-2">
-                    <span className="text-4xl font-semibold tabular-nums">
-                      {count}
-                    </span>
-                    <span className="text-sm text-muted-foreground">
-                      / {limit || "不限"} 个 IP
-                    </span>
-                  </p>
-                  {limit > 0 && limit <= 20 && (
-                    <div aria-hidden="true" className="mb-2 flex gap-1">
-                      {Array.from({ length: limit }, (_, i) => (
-                        <span
-                          key={i}
-                          className={`h-2 flex-1 rounded-full ${i < count ? "bg-primary" : "bg-muted"}`}
-                        />
-                      ))}
-                    </div>
-                  )}
-                  {!onlineSnapshotStale && <p className="text-xs text-muted-foreground">
-                    {limit
-                      ? count >= limit
-                        ? "已达到在线 IP 上限，新的 IP 暂时无法接入。"
-                        : `再有 ${limit - count} 个新 IP 接入后，后来的设备将无法连接。`
-                      : "当前服务不限制在线 IP 数量。"}
-                  </p>}
-                </div>
-                <ul className="mb-5 max-h-52 divide-y overflow-y-auto rounded-[10px] border">
-                  {detail.admission.onlineIps.map((ip) => {
-                    const metadata = detail.ipMetadata?.available === true
-                      ? detail.ipMetadata.items.find((item) => item.ip === ip) : undefined;
-                    const connections = connectionsByIP.get(ip) ?? [];
-                    return (
-                    <li
-                      key={ip}
-                      className="flex min-w-0 items-center gap-3 px-3 py-2.5 text-sm"
-                    >
-                      <span
-                        aria-hidden="true"
-                        className={`size-2 shrink-0 rounded-full ${onlineSnapshotStale ? "bg-muted-foreground" : "bg-emerald-500"}`}
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                          <span className="font-mono wrap-anywhere">{ip}</span>
-                          {metadata?.status === "non-public" && <IPDetails item={metadata} />}
-                        </div>
-                        {connections.map((row, index) => (
-                          <div key={row.outputId ? `output:${row.outputId}` : "shared"} className="mt-1 grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 text-xs text-muted-foreground">
-                            <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                            {index === 0 && detail.ipMetadata?.available === true && metadata?.status !== "non-public" && <IPDetails item={metadata} />}
-                            <span className="min-w-0 wrap-anywhere">
-                              {row.outputId
-                                ? outputNames.get(row.outputId) || "未知订阅"
-                                : "未关联订阅"}
-                            </span>
-                            <span className="shrink-0 tabular-nums">{row.activeStreams} 个连接</span>
+                <div className="space-y-4">
+                  {onlineSnapshotStale && <p role="status" className="text-sm text-muted-foreground">{insights.isPaused ? "网络已断开，以下为上次读取的在线情况。" : "刷新失败，以下为上次读取的在线情况。"}</p>}
+                  <div>
+                    <p className="mb-2 flex items-baseline gap-2">
+                      <span className="text-4xl font-semibold tabular-nums">
+                        {count}
+                      </span>
+                      <span className="text-sm text-muted-foreground">
+                        / {limit || "不限"} 个 IP
+                      </span>
+                    </p>
+                    {limit > 0 && limit <= 20 && (
+                      <div aria-hidden="true" className="mb-2 flex gap-1">
+                        {Array.from({ length: limit }, (_, i) => (
+                          <span
+                            key={i}
+                            className={`h-2 flex-1 rounded-full ${i < count ? "bg-primary" : "bg-muted"}`}
+                          />
+                        ))}
+                      </div>
+                    )}
+                    {!onlineSnapshotStale && <p className="text-xs text-muted-foreground">
+                      {limit
+                        ? count >= limit
+                          ? "已达到在线 IP 上限，新的 IP 暂时无法接入。"
+                          : `再有 ${limit - count} 个新 IP 接入后，后来的设备将无法连接。`
+                        : "当前服务不限制在线 IP 数量。"}
+                    </p>}
+                  </div>
+                  {count > 0 ? (
+                    <ul className="max-h-52 divide-y overflow-y-auto rounded-lg border">
+                      {detail.admission.onlineIps.map((ip) => {
+                        const metadata = detail.ipMetadata?.available === true
+                          ? detail.ipMetadata.items.find((item) => item.ip === ip) : undefined;
+                        const connections = connectionsByIP.get(ip) ?? [];
+                        return (
+                        <li
+                          key={ip}
+                          className="flex min-w-0 items-center gap-3 px-3 py-2.5 text-sm"
+                        >
+                          <span
+                            aria-hidden="true"
+                            className={`size-2 shrink-0 rounded-full ${onlineSnapshotStale ? "bg-muted-foreground" : "bg-success"}`}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                              <span className="font-mono wrap-anywhere">{ip}</span>
+                              {metadata?.status === "non-public" && <IPDetails item={metadata} />}
                             </div>
-                            {row.lastConfirmedAt && (
-                              <time
-                                dateTime={row.lastConfirmedAt}
-                                title={`最近确认：${dateLabel(row.lastConfirmedAt)} UTC+8`}
-                                aria-label={`最近确认：${dateLabel(row.lastConfirmedAt)} UTC+8`}
-                                className="text-right whitespace-nowrap tabular-nums"
-                              >
-                                {connectionTime(row.lastConfirmedAt)}
-                              </time>
+                            {connections.map((row, index) => (
+                              <div key={row.outputId ? `output:${row.outputId}` : "shared"} className="mt-1 grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 text-xs text-muted-foreground">
+                                <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                                {index === 0 && detail.ipMetadata?.available === true && metadata?.status !== "non-public" && <IPDetails item={metadata} />}
+                                <span className="min-w-0 wrap-anywhere">
+                                  {row.outputId
+                                    ? outputNames.get(row.outputId) || "未知订阅"
+                                    : "未关联订阅"}
+                                </span>
+                                <span className="shrink-0 tabular-nums">{row.activeStreams} 个连接</span>
+                                </div>
+                                {row.lastConfirmedAt && (
+                                  <time
+                                    dateTime={row.lastConfirmedAt}
+                                    title={`最近确认：${dateLabel(row.lastConfirmedAt)} UTC+8`}
+                                    aria-label={`最近确认：${dateLabel(row.lastConfirmedAt)} UTC+8`}
+                                    className="text-right whitespace-nowrap tabular-nums"
+                                  >
+                                    {connectionTime(row.lastConfirmedAt)}
+                                  </time>
+                                )}
+                              </div>
+                            ))}
+                            {!connections.length && detail.ipMetadata?.available === true && metadata?.status !== "non-public" && (
+                              <div className="mt-1"><IPDetails item={metadata} /></div>
                             )}
                           </div>
-                        ))}
-                        {!connections.length && detail.ipMetadata?.available === true && metadata?.status !== "non-public" && (
-                          <div className="mt-1"><IPDetails item={metadata} /></div>
-                        )}
-                      </div>
-                    </li>
-                  ); })}
-                </ul>
-                {!count && (
-                  <p className="mb-4 text-sm text-muted-foreground">
-                    暂无活跃 IP
-                  </p>
-                )}
-                <dl className="grid grid-cols-2 gap-4 border-t pt-4">
-                  <div>
-                    <dt className="text-xs text-muted-foreground">并发连接</dt>
-                    <dd className="mt-1 text-lg font-semibold tracking-tight tabular-nums">
-                      {detail.admission.activeStreams} /{" "}
-                      {detail.limits.connectionLimit || "不限"}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-xs text-muted-foreground">速率上限</dt>
-                    <dd className="mt-1 text-lg font-semibold tracking-tight tabular-nums">
-                      {detail.limits.entryRateBps
-                        ? `${(detail.limits.entryRateBps / 1_000_000).toLocaleString()} Mbps`
-                        : "不限"}
-                    </dd>
-                  </div>
-                </dl>
-                {detail.ipMetadata?.sources.some((source) => source.attributionURL === "https://db-ip.com") && (
-                  <p className="mt-3 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground"><a href="https://db-ip.com" target="_blank" rel="noreferrer" className="underline underline-offset-2">IP Geolocation by DB-IP</a><a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer" className="underline underline-offset-2">CC BY 4.0</a></p>
-                )}
+                        </li>
+                      ); })}
+                    </ul>
+                  ) : (
+                    <InlineEmpty className="py-3.5">暂无活跃 IP</InlineEmpty>
+                  )}
+                </div>
+                <div className="space-y-3">
+                  <dl className="grid grid-cols-2 gap-4 border-t pt-4">
+                    <div>
+                      <dt className="text-xs text-muted-foreground">并发连接</dt>
+                      <dd className="mt-1 text-lg font-semibold tracking-tight tabular-nums">
+                        {detail.admission.activeStreams} /{" "}
+                        {detail.limits.connectionLimit || "不限"}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-muted-foreground">速率上限</dt>
+                      <dd className="mt-1 text-lg font-semibold tracking-tight tabular-nums">
+                        {detail.limits.entryRateBps
+                          ? `${(detail.limits.entryRateBps / 1_000_000).toLocaleString()} Mbps`
+                          : "不限"}
+                      </dd>
+                    </div>
+                  </dl>
+                  {detail.ipMetadata?.sources.some((source) => source.attributionURL === "https://db-ip.com") && (
+                    <p className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground"><a href="https://db-ip.com" target="_blank" rel="noreferrer" className="underline underline-offset-2">IP Geolocation by DB-IP</a><a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer" className="underline underline-offset-2">CC BY 4.0</a></p>
+                  )}
+                </div>
               </>
             ) : (
               <>
@@ -526,10 +540,10 @@ export function OverviewPage() {
         </Card>
       </div>
       <div
-        className="grid gap-6 xl:grid-cols-3"
+        className="grid gap-6 @min-[66rem]/overview:grid-cols-3"
         data-testid="overview-secondary-grid"
       >
-        <Card className="min-w-0 rounded-[14px] shadow-none xl:col-span-2">
+        <Card className="min-w-0 rounded-lg shadow-none @min-[66rem]/overview:col-span-2">
           <CardHeader className="grid-cols-[minmax(0,1fr)_auto] grid-rows-[auto_auto]">
             <CardTitle
               role="heading"
@@ -538,11 +552,11 @@ export function OverviewPage() {
             >
               用量最多的订阅
             </CardTitle>
-            <CardDescription className="col-span-2 col-start-1 row-start-2 sm:col-span-1">
-              {usageReady
-                ? "本周期用量与客户端最近一次拉取"
-                : "用量暂不可用，以下不按用量排序。"}
-            </CardDescription>
+            {!usageReady && outputRows.length > 0 && (
+              <CardDescription className="col-span-2 col-start-1 row-start-2 sm:col-span-1">
+                用量暂不可用，以下不按用量排序。
+              </CardDescription>
+            )}
             <CardAction className="row-span-1 self-center sm:row-span-2 sm:self-start">
               <ActionButton
                 variant="link"
@@ -564,109 +578,149 @@ export function OverviewPage() {
               retry={() => outputs.refetch()}
               loadingLayout="table"
             >
-              <Table
-                aria-label="订阅用量与最近拉取"
-                className="min-w-[40rem] table-fixed"
-                data-testid="top-subscriptions-table"
-              >
-                <TableHeader className="border-y bg-muted/30">
-                  <TableRow className="hover:bg-transparent">
-                    <TableHead className="h-auto w-[36%] py-2 pl-4 text-xs text-muted-foreground">
-                      订阅
-                    </TableHead>
-                    <TableHead className="h-auto w-[30%] py-2 text-xs text-muted-foreground">
-                      本周期用量
-                    </TableHead>
-                    <TableHead className="h-auto py-2 text-xs text-muted-foreground">
-                      最近拉取
-                    </TableHead>
-                    <TableHead className="h-auto w-[5.5rem] py-2 pr-4">
-                      <span className="sr-only">操作</span>
-                    </TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {visibleOutputRows.map((output) => {
-                    const last = fetches.data?.items.find(
-                      (item) => item.outputId === output.id,
-                    );
-                    return (
-                      <TableRow key={output.id}>
-                        <TableCell className="py-3 pl-4 whitespace-normal">
-                          <p className="truncate text-sm font-medium" title={output.name}>
-                            {output.name}
-                          </p>
-                          <p className="text-xs text-muted-foreground">
-                            {output.status === "published"
-                              ? output.target.adapterId
-                              : output.status === "draft"
-                                ? "草稿"
-                                : "未发布"}
-                          </p>
-                        </TableCell>
-                        <TableCell className="py-3 whitespace-normal">
-                          {output.rawBytes !== undefined ? (
-                            <div className="flex items-center gap-3" title={`本周期实际流量：${bytesLabel(output.rawBytes)}`}>
-                              <div className="h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-muted" aria-hidden="true">
-                                <div
-                                  className="h-full rounded-full bg-primary"
-                                  style={{ width: `${largestOutputUsage > 0 ? Math.max(0, output.rawBytes) / largestOutputUsage * 100 : 0}%` }}
-                                />
-                              </div>
-                              <span className="w-16 shrink-0 text-right text-xs tabular-nums">{bytesLabel(output.rawBytes)}</span>
-                            </div>
-                          ) : (
-                            <p className="text-xs text-muted-foreground">{!usageReady ? "暂不可用" : "未单独计量"}</p>
-                          )}
-                        </TableCell>
-                        <TableCell className="py-3 whitespace-normal">
-                          {fetches.isPaused ? (
-                            <p className="text-xs text-muted-foreground">等待网络恢复后读取</p>
-                          ) : fetches.isError ? (
-                            <ActionButton
-                              size="sm"
-                              variant="link"
-                              onClick={() => fetches.refetch()}
-                            >
-                              重试拉取记录
-                            </ActionButton>
-                          ) : last ? (
-                            <>
-                              <p className="flex flex-wrap items-center gap-1.5 text-xs" title={dateLabel(last.at)}>
-                                {relativeTime(last.at)}
-                                {fetches.data && hasRecentNewFetchSource(fetches.data, output.id, now) && <Badge variant="outline" className="border-amber-200 bg-amber-50 px-1.5 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200" title="近 24 小时检测到的新拉取 IP">新 IP</Badge>}
-                              </p>
-                              {fetches.data && <SubscriptionFetchDetails history={fetches.data} outputId={output.id} now={now} />}
-                            </>
-                          ) : (
-                            <p className="text-xs text-muted-foreground">
-                              {fetches.isPending ? "正在读取…" : "暂无拉取记录"}
+              {!outputRows.length ? (
+                <InlineEmpty className="mx-6">
+                  <p className="text-sm font-medium text-foreground">
+                    尚无客户端订阅
+                  </p>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    创建订阅后，可按本周期流量查看各订阅的使用情况。
+                  </p>
+                  <div className="mt-4 flex flex-wrap items-center gap-2">
+                    <ActionButton
+                      size="sm"
+                      variant="default"
+                      onClick={() => go("#subscriptions")}
+                    >
+                      创建首个订阅
+                    </ActionButton>
+                    <ActionButton
+                      size="sm"
+                      variant="outline"
+                      onClick={() => go("#sources")}
+                    >
+                      导入订阅来源
+                    </ActionButton>
+                  </div>
+                </InlineEmpty>
+              ) : (
+                <Table
+                  aria-label="订阅用量与最近拉取"
+                  className="min-w-[40rem] table-fixed"
+                  data-testid="top-subscriptions-table"
+                >
+                  <TableHeader className="border-y bg-muted/30">
+                    <TableRow className="hover:bg-transparent">
+                      <TableHead className="h-auto w-[32%] py-2 pl-4 text-xs text-muted-foreground">
+                        订阅
+                      </TableHead>
+                      <TableHead className="h-auto w-[28%] py-2 text-xs text-muted-foreground">
+                        本周期用量
+                      </TableHead>
+                      <TableHead className="h-auto py-2 text-xs text-muted-foreground">
+                        最近拉取
+                      </TableHead>
+                      <TableHead className="h-auto w-[10.5rem] py-2 pr-4 text-right">
+                        <span className="sr-only">操作</span>
+                      </TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {visibleOutputRows.map((output) => {
+                      const last = fetches.data?.items.find(
+                        (item) => item.outputId === output.id,
+                      );
+                      return (
+                        <TableRow key={output.id}>
+                          <TableCell className="py-3 pl-4 whitespace-normal">
+                            <p className="truncate text-sm font-medium" title={output.name}>
+                              {output.name}
                             </p>
-                          )}
-                        </TableCell>
-                        <TableCell className="py-3 pr-4 text-right">
-                          <ActionButton
-                            size="sm"
-                            variant="ghost"
-                            disabled={output.historical}
-                            onClick={() =>
-                              go(
-                                `#subscriptions?output=${encodeURIComponent(output.id)}`,
-                              )
-                            }
-                          >
-                            查看
-                          </ActionButton>
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-              {!outputRows.length && (
-                <p className="px-4 py-6 text-sm text-muted-foreground">
-                  尚无客户端订阅
-                </p>
+                            <p className="text-xs text-muted-foreground">
+                              {output.status === "published" ? (
+                                <span className="font-mono text-[11px]">{output.target.adapterId}</span>
+                              ) : output.status === "draft" ? (
+                                "草稿"
+                              ) : (
+                                "未发布"
+                              )}
+                            </p>
+                          </TableCell>
+                          <TableCell className="py-3 whitespace-normal">
+                            {output.rawBytes !== undefined ? (
+                              <div className="flex items-center gap-3" title={`本周期实际流量：${bytesLabel(output.rawBytes)}`}>
+                                <div className="h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+                                  <div
+                                    className="h-full rounded-full bg-primary"
+                                    style={{ width: `${largestOutputUsage > 0 ? Math.max(0, output.rawBytes) / largestOutputUsage * 100 : 0}%` }}
+                                  />
+                                </div>
+                                <span className="w-16 shrink-0 text-right text-xs tabular-nums">{bytesLabel(output.rawBytes)}</span>
+                              </div>
+                            ) : (
+                              <p className="text-xs text-muted-foreground">{!usageReady ? "暂不可用" : "未单独计量"}</p>
+                            )}
+                          </TableCell>
+                          <TableCell className="py-3 whitespace-normal">
+                            {fetches.isPaused ? (
+                              <p className="text-xs text-muted-foreground">等待网络恢复后读取</p>
+                            ) : fetches.isError ? (
+                              <ActionButton
+                                size="sm"
+                                variant="link"
+                                onClick={() => fetches.refetch()}
+                              >
+                                重试拉取记录
+                              </ActionButton>
+                            ) : last ? (
+                              <>
+                                <p className="flex flex-wrap items-center gap-1.5 text-xs" title={dateLabel(last.at)}>
+                                  {relativeTime(last.at)}
+                                  {fetches.data && hasRecentNewFetchSource(fetches.data, output.id, now) && <Badge variant="outline" className="border-warning/30 bg-warning/10 px-1.5 text-xs text-warning" title="近 24 小时检测到的新拉取 IP">新 IP</Badge>}
+                                </p>
+                                {fetches.data && <SubscriptionFetchDetails history={fetches.data} outputId={output.id} now={now} />}
+                              </>
+                            ) : (
+                              <p className="text-xs text-muted-foreground">
+                                {fetches.isPending ? "正在读取…" : "暂无拉取记录"}
+                              </p>
+                            )}
+                          </TableCell>
+                          <TableCell className="py-3 pr-4 text-right">
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              {output.status === "published" && !output.historical && (
+                                <ActionButton
+                                  size="sm"
+                                  variant="outline"
+                                  aria-label={`获取订阅 ${output.name}`}
+                                  onClick={() =>
+                                    go(
+                                      `#subscriptions?access=${encodeURIComponent(output.id)}`,
+                                    )
+                                  }
+                                >
+                                  获取订阅
+                                </ActionButton>
+                              )}
+                              <ActionButton
+                                size="sm"
+                                variant="ghost"
+                                disabled={output.historical}
+                                onClick={() =>
+                                  go(
+                                    `#subscriptions?output=${encodeURIComponent(output.id)}`,
+                                  )
+                                }
+                              >
+                                查看
+                              </ActionButton>
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
               )}
               {usageReady && usage.data.unattributedRawBytes > 0 && (
                 <p className="px-4 pt-3 text-xs text-muted-foreground">
@@ -687,7 +741,7 @@ export function OverviewPage() {
             </QueryState>
           </CardContent>
         </Card>
-        <Card className="min-w-0 rounded-[14px] shadow-none">
+        <Card className="min-w-0 rounded-lg shadow-none">
           <CardHeader>
             <CardTitle
               role="heading"
@@ -696,7 +750,7 @@ export function OverviewPage() {
             >
               线路用量
             </CardTitle>
-            <CardDescription>本周期实际流量，按倍率扣除额度</CardDescription>
+            <CardDescription>展示本周期各线路的实际传输流量，扣减周期额度时将按线路倍率折算。</CardDescription>
           </CardHeader>
           <CardContent>
             <QueryState
@@ -753,7 +807,7 @@ export function OverviewPage() {
                                 </TableCell>
                                 <TableCell className="w-14 px-0 py-1.5 text-right text-xs text-muted-foreground">
                                   {route?.rateMicros !== undefined
-                                    ? <Badge variant="secondary" className="rounded-[26px] tabular-nums">{route.rateMicros / 1_000_000}×</Badge>
+                                    ? <Badge variant="secondary" className="rounded-md tabular-nums">{route.rateMicros / 1_000_000}×</Badge>
                                     : "—"}
                                 </TableCell>
                                 <TableCell
@@ -767,14 +821,9 @@ export function OverviewPage() {
                           })}
                         </TableBody>
                       </Table>
-                      <p className="mt-4 border-t pt-3 text-xs text-muted-foreground">
-                        高倍率线路扣额度更快；日常使用可优先 1× 线路。
-                      </p>
                     </>
                   ) : (
-                    <p className="text-sm text-muted-foreground">
-                      本周期暂无线路用量记录
-                    </p>
+                    <InlineEmpty>本周期暂无线路用量记录</InlineEmpty>
                   )}
                 </>
               )}

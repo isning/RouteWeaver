@@ -34,6 +34,15 @@ export function auditTextGeometry(root: Element) {
       if (!node.textContent?.trim()) continue;
       const parent = node.parentElement;
       if (!parent || parent.closest('[aria-hidden="true"]')) continue;
+      // Closed disclosures can report layout boxes for text the browser does not paint.
+      let collapsed = false;
+      for (let details = parent.closest("details:not([open])"); details; details = details.parentElement?.closest("details:not([open])") ?? null) {
+        if (!details.querySelector(":scope > summary")?.contains(parent)) {
+          collapsed = true;
+          break;
+        }
+      }
+      if (collapsed) continue;
       if (
         parent.closest("button,label,h1,h2,[data-slot='dialog-title']") !==
         element

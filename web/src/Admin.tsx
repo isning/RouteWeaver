@@ -1,9 +1,12 @@
+import { RotateCw } from "lucide-react";
+import { PolicyDateInput } from "./PolicyDateInput";
+import { randomUUID } from "./random-id";
+import { Textarea } from "@/components/ui/textarea";
 import { useBranding } from "./branding";
 import { ScrollableTabsList } from "@/ui-patterns/scrollable-tabs-list";
 import { SettingsGroup, SettingsRow } from "@/ui-patterns/settings-group";
-import { PlatformSettingsTabList } from "@/ui-patterns/platform-settings-navigation";
+import { platformSettingsPageClass, PlatformSettingsTabList } from "@/ui-patterns/platform-settings-navigation";
 import type { ComponentProps, ReactNode } from "react";
-import { WorkspaceFrame } from "@/ui-patterns/workspace-frame";
 import { PageSection, SectionIndex } from "@/ui-patterns/page-layout";
 import { ResourceToolbar, SearchField, ToolbarFilter } from "@/ui-patterns/resource-toolbar";
 import { Button } from "@/components/ui/button";
@@ -23,7 +26,7 @@ import { useConfirm } from "@/ui-patterns/confirmations";
 import { measuredBytes } from "./observability-model";
 import { NumericInput } from "@/ui-patterns/numeric-input";
 import { exactDraftInteger } from "./draft-integer";
-import { TaskSheet, TaskDialog } from "@/ui-patterns/task-overlays";
+import { TaskDialog, TaskPage, TaskSheet } from "@/ui-patterns/task-overlays";
 import {
   Accordion,
   AccordionItem,
@@ -54,15 +57,30 @@ import {
   Trash2 as DeleteOutlined,
   Pencil as EditOutlined,
   Eye as EyeOutlined,
+  FileCode2,
+  Gauge,
   Plus as PlusOutlined,
+  Route,
   Search as SearchOutlined,
+  ShieldCheck,
   UserPlus as UserAddOutlined,
 } from "lucide-react";
 import { wrapPublicationModalTab as wrapAdminModalTab } from "./publication-modal-focus";
 import { revealFocusedPolicyModalControl as revealFocusedModalAction } from "./drawer-control-visibility";
 import { DataTable, TableRowActions } from "./DataTable";
+import {
+  buildNodeDialogProgram,
+  createTemplateNodeConnector,
+  nodeAddressSummary,
+  nodeFromConnector,
+  nodeProtocolLabel,
+} from "./CoreOutboundsSection";
+import { ServerConnectorConnectionDialog } from "./ServerConnectorConnectionDialog";
+import { SubscriptionDeliverySettings } from "./SubscriptionDeliverySettings";
+import { IPMetadataSettings } from "./IPMetadataSettings";
 import { SubscriptionOriginSettings } from "./SubscriptionOriginSettings";
 import { UserGroups } from "./AccessPolicy";
+import { exactEditedInteger } from "./UserPolicyEditor";
 import { ServicePolicyEditor } from "./ServicePolicyEditor";
 import { UserPolicyEditor } from "./UserPolicyEditor";
 import { RateSettings } from "./Rates";
@@ -76,6 +94,7 @@ import { RouteGraph } from "./route-graph";
 import {
   APIError,
   createInvitation,
+  createInvitationBatch,
   createUser,
   createNode,
   UserCreationError,
@@ -92,6 +111,7 @@ import {
 import type {
   NodeRecord,
   RouteRecord,
+  ServerProgram,
   Service,
   State,
   UserRecord,
@@ -132,12 +152,12 @@ const pageMeta: Record<
   },
   users: {
     title: "用户",
-    description: "管理账号访问、额度与服务授权。",
+    description: "",
     action: "添加用户",
   },
   services: {
     title: "服务方案",
-    description: "集中配置线路、额度与重置规则，再分配给用户或用户组。",
+    description: "",
     action: "新建方案",
   },
   activity: {
@@ -185,6 +205,8 @@ export function AdminPage({ page: selectedPage }: { page: Page }) {
   const [search, setSearch] = useState("");
   const [inventoryPage, setInventoryPage] = useState(1);
   const inventorySearch = useRef<HTMLInputElement>(null);
+  const refreshActionRef = useRef<HTMLButtonElement>(null);
+  const createActionRef = useRef<HTMLButtonElement>(null);
   // Each mounted page visit owns its completed-action destination, including
   // when navigation leaves and returns before an older deletion finishes.
   const removalOwner = useRef<object | null>(null);
@@ -198,7 +220,9 @@ export function AdminPage({ page: selectedPage }: { page: Page }) {
   const completedRemovalDestination = () => {
     const owner = removalOwner.current;
     return () =>
-      owner && removalOwner.current === owner ? inventorySearch.current : null;
+      owner && removalOwner.current === owner
+        ? inventorySearch.current ?? refreshActionRef.current ?? createActionRef.current
+        : null;
   };
   const [route, setRoute] = useState<RouteRecord | null>(null);
   const [routeNew, setRouteNew] = useState(false);
@@ -210,6 +234,8 @@ export function AdminPage({ page: selectedPage }: { page: Page }) {
     value: Service | null;
   } | null>(null);
   const [invite, setInvite] = useState({ key: 0, open: false });
+  const [batchUsersOpen, setBatchUsersOpen] = useState(false);
+  useLayoutEffect(() => { if (page !== "users") setBatchUsersOpen(false); }, [page]);
   const [entryUser, setEntryUser] = useState<UserRecord | null>(null);
   const [entitlementUser, setEntitlementUser] = useState<UserRecord | null>(
     null,
@@ -255,9 +281,65 @@ export function AdminPage({ page: selectedPage }: { page: Page }) {
     return current?.status === "success" && current.fetchStatus === "idle" && !current.isInvalidated
       ? current.data : undefined;
   };
+  const [outboundNodeDialog, setOutboundNodeDialog] = useState<{
+    program: ServerProgram;
+    connectorId: string;
+    isNew: boolean;
+    existing?: NodeRecord;
+  } | null>(null);
+  const openOutboundNodeDialog = async (
+    kind: "proxy" | "wireguard" | "openvpn" | "openconnect" | "tailscale",
+    existing?: NodeRecord,
+  ) => {
+    if (existing) {
+      try {
+        const full = await request<NodeRecord>(`/nodes/${encodeURIComponent(existing.id)}/reveal`);
+        const connector = full.outbound || {
+          id: full.id,
+          name: full.name,
+          connection: {
+            protocol: full.protocol,
+            host: full.host,
+            port: full.port,
+            username: full.username,
+            password: full.password,
+            method: full.method,
+            uuid: full.uuid,
+            flow: full.flow,
+            vmessSecurity: full.vmessSecurity,
+            packetEncoding: full.packetEncoding,
+            tls: full.tls,
+            transport: full.transport,
+            hysteria2: full.hysteria2,
+            tuic: full.tuic,
+          },
+        };
+        setOutboundNodeDialog({
+          program: buildNodeDialogProgram([connector]),
+          connectorId: connector.id,
+          isNew: false,
+          existing: full,
+        });
+      } catch (err) {
+        setError(err as Error);
+      }
+      return;
+    }
+    const fresh = createTemplateNodeConnector(kind);
+    setOutboundNodeDialog({
+      program: buildNodeDialogProgram([fresh]),
+      connectorId: fresh.id,
+      isNew: true,
+    });
+  };
   const editNode = (id: string) => {
     const node = currentLegacyInventory()?.nodes.find(node => node.id === id);
-    if (node) setEntity({ kind: "nodes", value: node });
+    if (!node) return;
+    if (node.outbound) {
+      void openOutboundNodeDialog("proxy", node);
+      return;
+    }
+    setEntity({ kind: "nodes", value: node });
   };
   const confirmLegacyRemoval = (kind: "nodes" | "routes", id: string) => {
     const record = currentLegacyInventory()?.[kind].find(record => record.id === id);
@@ -394,10 +476,10 @@ export function AdminPage({ page: selectedPage }: { page: Page }) {
   useLayoutEffect(() => {
     const owner = restoreInventorySearch.current;
     restoreInventorySearch.current = null;
-    const search = inventorySearch.current;
+    const target = inventorySearch.current ?? refreshActionRef.current ?? createActionRef.current;
     if (owner && owner === removalOwner.current && legacyInventoryPage && legacyInventoryReady &&
-      search?.isConnected && search.ownerDocument.activeElement === search.ownerDocument.body &&
-      !search.closest('[inert], [hidden], [aria-hidden="true"]')) search.focus();
+      target?.isConnected && target.ownerDocument.activeElement === target.ownerDocument.body &&
+      !target.closest('[inert], [hidden], [aria-hidden="true"]')) target.focus();
   });
   const usersInventoryKnown = page === "users" && data !== undefined;
   const servicesInventoryKnown = page === "services" && data !== undefined;
@@ -412,10 +494,10 @@ export function AdminPage({ page: selectedPage }: { page: Page }) {
   useLayoutEffect(() => {
     const restore = restoreUsersSearch.current;
     restoreUsersSearch.current = false;
-    const search = inventorySearch.current;
-    if (restore && page === "users" && usersInventoryReady && search?.isConnected &&
-      search.ownerDocument.activeElement === search.ownerDocument.body &&
-      !search.closest('[inert], [hidden], [aria-hidden="true"]')) search.focus();
+    const target = inventorySearch.current ?? createActionRef.current;
+    if (restore && page === "users" && usersInventoryReady && target?.isConnected &&
+      target.ownerDocument.activeElement === target.ownerDocument.body &&
+      !target.closest('[inert], [hidden], [aria-hidden="true"]')) target.focus();
   });
   // A closing menu may retain an older callback: check current read authority.
   const usersReadAuthority = useRef(false);
@@ -461,39 +543,55 @@ export function AdminPage({ page: selectedPage }: { page: Page }) {
         readNotice={readNotice}
       />
     ) : (
-      <WorkspaceFrame
-        contentKind="settings"
-        contextKind="navigation"
-        header={<PageHeader title={meta.title} />}
-        localNavigation={
-          <Tabs defaultValue="basic">
-            <PlatformSettingsTabList disabled />
-          </Tabs>
-        }
-        context={
-          <span className="text-sm text-muted-foreground">本页设置</span>
-        }
-      >
-        <QueryState
-          loading={settingsQuery.isPending}
-          paused={settingsQuery.isPaused}
-          loadingLayout="settings"
-          error={settingsQuery.error}
-          retry={() => settingsQuery.refetch()}
-        >
-          {null}
-        </QueryState>
-      </WorkspaceFrame>
+      <div className={platformSettingsPageClass}>
+        <PageHeader title={meta.title} />
+        <Tabs defaultValue="basic">
+          <PlatformSettingsTabList disabled />
+        </Tabs>
+        <div className="max-w-4xl">
+          <QueryState
+            loading={settingsQuery.isPending}
+            paused={settingsQuery.isPaused}
+            loadingLayout="settings"
+            error={settingsQuery.error}
+            retry={() => settingsQuery.refetch()}
+          >
+            {null}
+          </QueryState>
+        </div>
+      </div>
     );
   }
+  const pageEditorOpen = Boolean(
+    data && (route || serviceEditor || entity?.kind === "nodes"),
+  );
   return (
     <>
+      <div hidden={pageEditorOpen} aria-hidden={pageEditorOpen || undefined} className="min-w-0 space-y-6">
       <PageHeader
         title={meta.title}
         description={meta.description}
         action={
           meta.action && (
             <div className={"flex flex-wrap items-center gap-2"}>
+              {(page === "services" || legacyInventoryPage) && data !== undefined && (
+                <ActionButton
+                  ref={refreshActionRef}
+                  onClick={() => void query.refetch({ cancelRefetch: false })}
+                  pending={query.isFetching || query.isPaused}
+                  keepFocusableWhilePending
+                  variant="outline"
+                  aria-label={`刷新${meta.title}`}
+                  title={`刷新${meta.title}`}
+                  leadingIcon={<RotateCw aria-hidden="true" />}
+                />
+              )}
+              {page === "users" && (
+                <ActionButton variant="outline" disabled={!usersInventoryReady || users.length < 2}
+                  onClick={() => setBatchUsersOpen(true)}>
+                  批量编辑用户
+                </ActionButton>
+              )}
               {page === "users" && (
                 <ActionButton
                   leadingIcon={<UserAddOutlined aria-hidden="true" />}
@@ -505,7 +603,35 @@ export function AdminPage({ page: selectedPage }: { page: Page }) {
                   邀请用户
                 </ActionButton>
               )}
+              {page === "nodes" && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <ActionButton variant="outline">
+                      添加隧道出站
+                      <ChevronDown className="size-3.5" aria-hidden="true" />
+                    </ActionButton>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem onSelect={() => void openOutboundNodeDialog("wireguard")}>
+                      WireGuard / WARP
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => void openOutboundNodeDialog("openvpn")}>
+                      OpenVPN
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => void openOutboundNodeDialog("openconnect")}>
+                      OpenConnect
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => void openOutboundNodeDialog("tailscale")}>
+                      Tailscale
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => void openOutboundNodeDialog("proxy")}>
+                      高级代理出站（含拨号与多路复用）
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
               <ActionButton
+                ref={createActionRef}
                 leadingIcon={<PlusOutlined aria-hidden="true" />}
                 onClick={add}
                 disabled={(page === "services" || page === "routes") && query.data === undefined}
@@ -531,7 +657,7 @@ export function AdminPage({ page: selectedPage }: { page: Page }) {
       {legacyCachedError && (
         <Notice tone="error" title={`暂时无法刷新${meta.title}`}>
           <p>{legacyCachedError.message}</p>
-          <p>{page === "nodes" ? "显示上次读取的端点，请刷新后再打开端点操作。" : "显示上次读取的链路配置，请刷新后再打开链路操作。"}</p>
+          <p>{page === "nodes" ? "当前显示为上次缓存的端点列表，请刷新后再操作。" : "当前显示为上次缓存的链路配置，请刷新后再操作。"}</p>
         </Notice>
       )}
       {(legacyInventoryKnown || legacyFirstError) && (query.isFetching || query.isPaused) && (
@@ -545,7 +671,7 @@ export function AdminPage({ page: selectedPage }: { page: Page }) {
             pending={query.isFetching || query.isPaused} keepFocusableWhilePending variant="outline">重试用户列表</ActionButton>
         }>
           <p>{query.error.message}</p>
-          <p>显示上次读取的用户，请重试后再打开用户操作。</p>
+          <p>当前显示为上次缓存的用户列表，请重试后再操作。</p>
         </Notice>
       )}
       {usersInventoryKnown && (query.isFetching || query.isPaused) && (
@@ -571,28 +697,37 @@ export function AdminPage({ page: selectedPage }: { page: Page }) {
         error={usersInventoryKnown || servicesInventoryKnown || legacyInventoryPage ? null : query.error}
         retry={() => query.refetch()}
       >
-        {data && (
+        {data && (() => {
+          const servicesReady = query.isSuccess && query.fetchStatus === "idle";
+          const showInventoryToolbar =
+            !!search ||
+            (page === "routes"
+              ? routes.length > 0 || !legacyInventoryReady
+              : page === "nodes"
+                ? nodes.length > 0 || !legacyInventoryReady
+                : page === "users"
+                  ? users.length > 0 || !usersInventoryReady
+                  : page === "services"
+                    ? (data.services || []).length > 0 || !servicesReady
+                    : false);
+          return (
           <>
             {["routes", "nodes", "users", "services"].includes(page) && (
               <Section variant="plain">
-                <ResourceToolbar
-                  label={`查找${meta.title}`}
-                  filters={(page === "services" || legacyInventoryPage) && (
-                    <ActionButton onClick={() => void query.refetch({ cancelRefetch: false })}
-                      pending={query.isFetching || query.isPaused} keepFocusableWhilePending variant="outline">
-                      {`刷新${meta.title}`}
-                    </ActionButton>
-                  )}
-                  search={
-                    <SearchField
-                      ref={inventorySearch}
-                      placeholder={`搜索${meta.title}`}
-                      value={search}
-                      onValueChange={value => { setSearch(value); setInventoryPage(1); }}
-                      aria-label={`搜索${meta.title}`}
-                    />
-                  }
-                />
+                {showInventoryToolbar && (
+                  <ResourceToolbar
+                    label={`查找${meta.title}`}
+                    search={
+                      <SearchField
+                        ref={inventorySearch}
+                        placeholder={`搜索${meta.title}`}
+                        value={search}
+                        onValueChange={value => { setSearch(value); setInventoryPage(1); }}
+                        aria-label={`搜索${meta.title}`}
+                      />
+                    }
+                  />
+                )}
                 {page === "routes" &&
                   (routes.length ? (
                     <DataTable<RouteRecord>
@@ -698,12 +833,17 @@ export function AdminPage({ page: selectedPage }: { page: Page }) {
                     />
                   ) : legacyInventoryReady ? (
                     <EmptyState
+                      icon={<Route aria-hidden="true" />}
                       title="暂无链路配置"
-                      description="选择一个端点直连，或按顺序连接多个端点。"
+                      description="按顺序组合已保存的连接端点，离线生成并校验核心转发配置。"
+                      points={[
+                        "适用于离线导出配置与历史版本留存；如需下发至线上核心，请使用「转发路径」",
+                      ]}
                       action={
                         <ActionButton
+                          leadingIcon={<PlusOutlined aria-hidden="true" />}
                           onClick={() => editRoute()}
-                          variant="default"
+                          variant="outline"
                         >
                           新建链路配置
                         </ActionButton>
@@ -742,20 +882,42 @@ export function AdminPage({ page: selectedPage }: { page: Page }) {
                           ),
                         },
                         {
-                          title: "地址",
-                          render: (_, n) => `${n.host}:${n.port}`,
-                        },
-                        { title: "协议", accessor: "protocol" },
-                        {
-                          title: "被链路配置引用",
-                          render: (_, n) =>
-                            `${routes.filter((r) => r.hops.includes(n.id)).length} 条`,
-                        },
-                        {
-                          title: "状态",
+                          title: "目标地址",
                           render: (_, n) => (
-                            <Status value={n.status || "unregistered"} />
+                            <span className="font-mono text-xs">{nodeAddressSummary(n)}</span>
                           ),
+                        },
+                        {
+                          title: "协议",
+                          render: (_, n) => (
+                            <Badge variant="secondary" className="font-mono text-[11px]">
+                              {nodeProtocolLabel(n)}
+                            </Badge>
+                          ),
+                        },
+                        {
+                          title: "关联线路",
+                          render: (_, n) => {
+                            const boundPaths = data.nodeBoundRoutes?.[n.id] || [];
+                            const legacyRoutes = routes.filter((r) => r.hops.includes(n.id));
+                            if (!boundPaths.length && !legacyRoutes.length) {
+                              return <span className="text-xs text-muted-foreground">未绑定</span>;
+                            }
+                            return (
+                              <div className="flex flex-wrap gap-1">
+                                {boundPaths.map((pathName) => (
+                                  <Badge key={pathName} variant="outline" className="text-[11px]">
+                                    {pathName}
+                                  </Badge>
+                                ))}
+                                {legacyRoutes.map((r) => (
+                                  <Badge key={r.id} variant="secondary" className="text-[11px] font-normal">
+                                    {r.name}
+                                  </Badge>
+                                ))}
+                              </div>
+                            );
+                          },
                         },
                         {
                           title: "操作",
@@ -790,10 +952,18 @@ export function AdminPage({ page: selectedPage }: { page: Page }) {
                     />
                   ) : legacyInventoryReady ? (
                     <EmptyState
+                      icon={<CloudServerOutlined aria-hidden="true" />}
                       title="暂无连接端点"
-                      description="维护连接端点，供链路配置引用。"
+                      description="添加第三方代理或隧道目标（SOCKS5 / HTTP / VLESS / Shadowsocks / WireGuard / OpenVPN 等），供「线路」作为出口目标或分流去向统一复用。"
+                      points={[
+                        "受管服务器之间的中转由「线路」直接引用「监听端点」自动生成，无需在此重复添加",
+                      ]}
                       action={
-                        <ActionButton onClick={add} variant="default">
+                        <ActionButton
+                          leadingIcon={<PlusOutlined aria-hidden="true" />}
+                          onClick={add}
+                          variant="outline"
+                        >
                           添加端点
                         </ActionButton>
                       }
@@ -842,6 +1012,13 @@ export function AdminPage({ page: selectedPage }: { page: Page }) {
                             <TableRowActions name={u.name}>
                               <ActionButton
                                 disabled={!usersInventoryReady}
+                                onClick={() => openUserTask(() => setEntitlementUser(u))}
+                                variant="ghost"
+                              >
+                                授权与续期
+                              </ActionButton>
+                              <ActionButton
+                                disabled={!usersInventoryReady}
                                 onClick={() => openUserTask(() => setEntryUser(u))}
                                 variant="ghost"
                               >
@@ -886,17 +1063,23 @@ export function AdminPage({ page: selectedPage }: { page: Page }) {
                     />
                   ) : usersInventoryReady ? (
                     <EmptyState
+                      icon={<UserAddOutlined aria-hidden="true" />}
                       title="暂无用户"
-                      description="邀请用户注册，或直接添加账号。"
+                      description="创建账号或签发注册邀请，统一管理成员的服务方案、有效期与流量额度。"
+                      points={[
+                        "通过邀请链接可由成员自行设置登录密码完成注册",
+                        "密码重置、会话管理及账号停用操作位于「账号安全」",
+                      ]}
                       action={
                         <ActionButton
+                          leadingIcon={<UserAddOutlined aria-hidden="true" />}
                           onClick={() =>
                             setInvite((task) => ({
                               key: task.key + 1,
                               open: true,
                             }))
                           }
-                          variant="default"
+                          variant="outline"
                         >
                           邀请用户
                         </ActionButton>
@@ -911,7 +1094,18 @@ export function AdminPage({ page: selectedPage }: { page: Page }) {
                       rows={(data.services || []).filter((s) => match(s.name))}
                       count={{ total: data.services.length, unit: "个服务方案", filtered: !!searchTerm }}
                       columns={[
-                        { title: "服务方案", accessor: "name" },
+                        {
+                          title: "服务方案",
+                          render: (_, s) => (
+                            <button
+                              type="button"
+                              className="table-name inline-flex min-w-0 items-center gap-2 rounded-sm text-left text-sm font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                              onClick={() => setServiceEditor({ value: s })}
+                            >
+                              {s.name}
+                            </button>
+                          ),
+                        },
                         {
                           title: "额度",
                           render: (_, s) =>
@@ -933,8 +1127,8 @@ export function AdminPage({ page: selectedPage }: { page: Page }) {
                                 </span>
                                 <span>
                                   {s.connectionLimit
-                                    ? `${s.connectionLimit} 条并发流`
-                                    : "并发不限"}
+                                    ? `${s.connectionLimit} 条并发连接`
+                                    : "并发数不限"}
                                 </span>
                               </span>
                               {!!s.entryRateBps && (
@@ -975,10 +1169,19 @@ export function AdminPage({ page: selectedPage }: { page: Page }) {
                     />
                   ) : query.isSuccess && query.fetchStatus === "idle" ? (
                     <EmptyState
+                      icon={<Gauge aria-hidden="true" />}
                       title="暂无服务方案"
-                      description="新建方案后，可分配给用户或用户组。"
+                      description="定义可复用的流量配额、可用线路与接入限制策略，统一授予用户或用户组。"
+                      points={[
+                        "集中配置周期额度、重置规则、授权线路及在线 IP、并发与速率上限",
+                        "调整方案内容将同步更新所有关联成员，个别账号仍支持单独覆盖",
+                      ]}
                       action={
-                        <ActionButton onClick={add} variant="default">
+                        <ActionButton
+                          leadingIcon={<PlusOutlined aria-hidden="true" />}
+                          onClick={add}
+                          variant="outline"
+                        >
                           新建方案
                         </ActionButton>
                       }
@@ -1039,15 +1242,22 @@ export function AdminPage({ page: selectedPage }: { page: Page }) {
                     />
                   ) : (
                     <EmptyState
+                      icon={<FileCode2 aria-hidden="true" />}
                       title="还没有配置记录"
-                      description="在链路配置中执行校验后，会在这里保留生成记录。"
+                      description="校验或生成链路配置后，可随时回看当时的配置内容。"
+                      action={
+                        <ActionButton variant="outline" asChild>
+                          <a href="#legacy-routes">前往链路配置</a>
+                        </ActionButton>
+                      }
                     />
                   )}
                 </Section>
               </>
             )}
           </>
-        )}
+          );
+        })()}
       </QueryState>
       {page === "users" && data && (
         <UserGroups
@@ -1066,6 +1276,7 @@ export function AdminPage({ page: selectedPage }: { page: Page }) {
           }))}
         />
       )}
+      </div>
       {route && data && (
         <RouteEditor
           initial={route}
@@ -1077,6 +1288,14 @@ export function AdminPage({ page: selectedPage }: { page: Page }) {
       <EntityEditor
         entity={entity}
         state={data}
+        onOpenEntitlement={(targetUser) => {
+          setEntity(null);
+          openUserTask(() => setEntitlementUser(targetUser));
+        }}
+        onCreatedAndAuthorize={(createdUser) => {
+          setEntity(null);
+          setEntitlementUser(createdUser);
+        }}
         onClose={() => setEntity(null)}
       />
       <UserEntries
@@ -1107,6 +1326,7 @@ export function AdminPage({ page: selectedPage }: { page: Page }) {
         />
       )}
 
+      {page === "users" && batchUsersOpen && <BatchUserEditor users={users} services={data?.services || []} ready={usersInventoryReady} onClose={() => setBatchUsersOpen(false)} />}
       <InviteUser
         key={invite.key}
         open={invite.open}
@@ -1201,6 +1421,42 @@ export function AdminPage({ page: selectedPage }: { page: Page }) {
           </>
         )}
       </TaskSheet>
+      {outboundNodeDialog && (
+        <ServerConnectorConnectionDialog
+          mode="outbound"
+          program={outboundNodeDialog.program}
+          schemaVersion="1.0"
+          connectorId={outboundNodeDialog.connectorId}
+          isNew={outboundNodeDialog.isNew}
+          onEditingChange={() => {}}
+          onClose={() => setOutboundNodeDialog(null)}
+          onApply={(nextProgram) => {
+            const updated = (nextProgram.connectors || []).find(
+              (c) => c.id === outboundNodeDialog.connectorId,
+            );
+            if (!updated) return false;
+            const payload = nodeFromConnector(updated, outboundNodeDialog.existing);
+            const url = outboundNodeDialog.isNew
+              ? "/nodes"
+              : `/nodes/${encodeURIComponent(payload.id)}`;
+            void request<NodeRecord>(url, {
+              method: outboundNodeDialog.isNew ? "POST" : "PUT",
+              body: JSON.stringify(payload),
+            })
+              .then(() => {
+                void client.invalidateQueries({ queryKey: ["admin-state"] });
+                void client.invalidateQueries({ queryKey: ["nodes"] });
+                void client.invalidateQueries({ queryKey: ["instance-deployments"] });
+                toast.success("连接端点已保存；在「线路」中选用并确认应用后生效。");
+                setOutboundNodeDialog(null);
+              })
+              .catch((err) => {
+                setError(err as Error);
+              });
+            return true;
+          }}
+        />
+      )}
     </>
   );
 }
@@ -1329,7 +1585,7 @@ function RouteEditor({
     style: { stroke: "var(--primary)", strokeWidth: 2.5 },
   }));
   return (
-    <TaskSheet
+    <TaskPage
       title={isNew ? "新建链路配置" : `编辑链路配置 ${initial.name}`}
       open
       onOpenChange={(open) => {
@@ -1338,14 +1594,23 @@ function RouteEditor({
       pending={save.isPending}
       size="xl"
       footer={
-        <ActionButton
-          disabled={!draft.name.trim() || !draft.hops.length || confirming}
-          pending={save.isPending}
-          onClick={() => save.mutate(structuredClone(draft))}
-          variant="default"
-        >
-          保存草稿
-        </ActionButton>
+        <div className="flex w-full flex-wrap items-center justify-end gap-2">
+          <ActionButton
+            variant="outline"
+            disabled={save.isPending || confirming}
+            onClick={close}
+          >
+            取消
+          </ActionButton>
+          <ActionButton
+            disabled={!draft.name.trim() || !draft.hops.length || confirming}
+            pending={save.isPending}
+            onClick={() => save.mutate(structuredClone(draft))}
+            variant="default"
+          >
+            保存草稿
+          </ActionButton>
+        </div>
       }
     >
       <ErrorNotice error={error} />
@@ -1431,7 +1696,7 @@ function RouteEditor({
               ></RouteGraph>
             </div>
             <p className="muted text-sm text-muted-foreground">
-              点击端点选择入口，从当前末端连向下一跳。拖动仅调整视图位置。也可以切换到顺序编辑。
+              点击端点选择入口，从当前末端连向下一跳；拖动仅调整画布位置。
             </p>
           </>
         )}
@@ -1567,7 +1832,7 @@ function RouteEditor({
                   />
                   <small>
                     可用 {"{route}"}、{"{region}"}、{"{engine}"}、{"{id}"}
-                    。修改名称后保留现有授权引用。
+                    ；修改显示名称不影响已有的授权引用。
                   </small>
                 </label>
               ),
@@ -1585,7 +1850,7 @@ function RouteEditor({
           ))}
         </Accordion>
       </div>
-    </TaskSheet>
+    </TaskPage>
   );
 }
 const quotaInputError =
@@ -1624,7 +1889,7 @@ function EndpointSubmissionDetails({
         <CollapsibleTrigger asChild>
           <Button
             variant="ghost"
-            className="mb-3 min-h-11 w-full justify-between"
+            className="mb-3 min-h-11 sm:min-h-9 w-full justify-between"
           >
             查看本次提交
             <ChevronDown
@@ -1648,6 +1913,8 @@ function EndpointSubmissionDetails({
 function EntityEditor({
   entity,
   state: _state,
+  onOpenEntitlement,
+  onCreatedAndAuthorize,
   onClose,
 }: {
   entity: {
@@ -1655,6 +1922,8 @@ function EntityEditor({
     value: NodeRecord | UserRecord | null;
   } | null;
   state?: State;
+  onOpenEntitlement?: (user: UserRecord) => void;
+  onCreatedAndAuthorize?: (user: UserRecord) => void;
   onClose: () => void;
 }) {
   // Task ownership closes immediately; only the last committed presentation
@@ -1719,6 +1988,7 @@ function EntityEditor({
   } | null>(null);
   const creationOwner = useRef<CreationAttempt | null>(null);
   const creationDecisionRevision = useRef(0);
+  const openAuthorizeOnSuccess = useRef(false);
   const [creation, setCreation] = useState<CreationAttempt | null>(null);
   const updateCreation = (next: CreationAttempt | null) => {
     creationOwner.current = next;
@@ -1819,6 +2089,22 @@ function EntityEditor({
           return;
         }
       }
+      if (task.kind === "users" && !task.value && onCreatedAndAuthorize) {
+        if (openAuthorizeOnSuccess.current) {
+          openAuthorizeOnSuccess.current = false;
+          message.success("已保存，请继续配置授权");
+          onCreatedAndAuthorize(saved as UserRecord);
+          return;
+        }
+        message.success("已保存", {
+          action: {
+            label: "配置授权",
+            onClick: () => onCreatedAndAuthorize(saved as UserRecord),
+          },
+        });
+        onClose();
+        return;
+      }
       message.success("已保存");
       onClose();
     },
@@ -1881,13 +2167,13 @@ function EntityEditor({
       let current: UserRecord | NodeRecord | undefined;
       if (attempt.task.kind === "nodes") {
         if (!Array.isArray(snapshot?.nodes))
-          throw new Error("Invalid endpoint list");
+          throw new Error("未能读取端点列表，请重新检查。");
         const records = snapshot.nodes.map(readNodeRecord);
         if (
           records.some((record) => !record) ||
           new Set(records.map((record) => record!.id)).size !== records.length
         )
-          throw new Error("Invalid endpoint list");
+          throw new Error("未能读取端点列表，请重新检查。");
         current =
           records.find((record) => record!.id === attempt.record.id) ||
           undefined;
@@ -1947,6 +2233,7 @@ function EntityEditor({
   useLayoutEffect(() => {
     creationID.current = null;
     creationDecisionRevision.current = 0;
+    openAuthorizeOnSuccess.current = false;
     updateCreation(null);
     if (!entity) {
       setBaseline("");
@@ -2091,6 +2378,23 @@ function EntityEditor({
           检查创建结果
         </ActionButton>
       )}
+      {displayEntity?.kind === "users" &&
+        !displayEntity.value &&
+        !completedCreation &&
+        !recovering &&
+        onCreatedAndAuthorize && (
+          <ActionButton
+            type="button"
+            variant="outline"
+            disabled={pending || confirming || unsafeQuota}
+            onClick={() => {
+              openAuthorizeOnSuccess.current = true;
+              form.submit();
+            }}
+          >
+            保存并配置授权
+          </ActionButton>
+        )}
       <ActionButton
         ref={submitButton}
         form={recovering ? undefined : formId}
@@ -2102,7 +2406,9 @@ function EntityEditor({
               ? currentCreation?.phase === "absent"
                 ? retryCreation
                 : checkCreation
-              : undefined
+              : () => {
+                  openAuthorizeOnSuccess.current = false;
+                }
         }
         keepFocusableWhilePending
         pending={pending || currentCreation?.phase === "checking"}
@@ -2129,35 +2435,8 @@ function EntityEditor({
       </ActionButton>
     </div>
   );
-  return (
-    <TaskDialog
-      title={`${displayEntity?.value ? "编辑" : "添加"}${title}`}
-      open={!!entity}
-      onClosed={() => {
-        if (!owner.current && presentation.current === displayEntity)
-          presentation.current = null;
-      }}
-      scrollMode={endpointRecovery ? "auto" : "body"}
-      footer={
-        displayEntity?.kind === "nodes" ? (
-          <div className="w-full space-y-3">
-            {endpointRecovery && creationNotice}
-            {footerActions}
-          </div>
-        ) : (
-          footerActions
-        )
-      }
-      onOpenChange={(open) => {
-        if (!open) close();
-      }}
-      pending={pending}
-      size={displayEntity?.kind === "nodes" ? "lg" : "md"}
-      contentProps={{
-        onFocusCapture: revealFocusedModalAction,
-        inert: !entity,
-      }}
-    >
+  const entityContent = (
+    <>
       {submittedEndpoint && (
         <div className="mb-3 space-y-2 text-sm [overflow-wrap:anywhere]">
           <KeyValue label="端点名称">{submittedEndpoint.name}</KeyValue>
@@ -2250,7 +2529,7 @@ function EntityEditor({
           <div
             className={
               displayEntity?.kind === "nodes"
-                ? "grid gap-4 sm:grid-cols-[minmax(0,1fr)_10rem]"
+                ? "grid gap-4 rounded-lg border bg-card p-5 sm:grid-cols-[minmax(0,1fr)_10rem] sm:p-6"
                 : undefined
             }
           >
@@ -2269,9 +2548,10 @@ function EntityEditor({
           </div>
           {displayEntity?.kind === "nodes" ? (
             <>
-              <ConnectionFields prefix={[]} showAddressLegend={false} />
+              <ConnectionFields prefix={[]} sectioned showAddressLegend={false} />
+              <div className="rounded-lg border bg-card px-5 py-2 sm:px-6">
               <Accordion type="multiple">
-                <AccordionItem value="metadata">
+                <AccordionItem value="metadata" className="border-b-0">
                   <AccordionTrigger>核心与标签</AccordionTrigger>
                   <AccordionContent
                     forceMount
@@ -2291,6 +2571,7 @@ function EntityEditor({
                   </AccordionContent>
                 </AccordionItem>
               </Accordion>
+              </div>
             </>
           ) : (
             <>
@@ -2328,9 +2609,26 @@ function EntityEditor({
                 />
               </AppField>
               {displayEntity?.value && (
-                <p className="muted text-sm text-muted-foreground">
-                  额度与个人限制请在“授权与续期”中预览后调整。
-                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="muted text-sm text-muted-foreground">
+                    额度与个人限制请在“授权与续期”中预览后调整。
+                  </p>
+                  {onOpenEntitlement &&
+                    !changed &&
+                    !pending &&
+                    !confirming &&
+                    !currentCreation && (
+                      <ActionButton
+                        variant="outline"
+                        size="sm"
+                        onClick={() =>
+                          onOpenEntitlement(displayEntity.value as UserRecord)
+                        }
+                      >
+                        打开授权与续期
+                      </ActionButton>
+                    )}
+                </div>
               )}
               <AppField
                 name="enabled"
@@ -2347,6 +2645,68 @@ function EntityEditor({
           )}
         </AppForm>
       </EndpointSubmissionDetails>
+    </>
+  );
+
+  const entityTitle = `${displayEntity?.value ? "编辑" : "添加"}${title}`;
+  const entityFooter =
+    displayEntity?.kind === "nodes" ? (
+      <div className="w-full space-y-3">
+        {endpointRecovery && creationNotice}
+        {footerActions}
+      </div>
+    ) : (
+      footerActions
+    );
+
+  if (displayEntity?.kind === "nodes") {
+    return (
+      <TaskPage
+        bodySurface="plain"
+        bodyProps={{ className: "space-y-5" }}
+        title={entityTitle}
+        open={!!entity}
+        onClosed={() => {
+          if (!owner.current && presentation.current === displayEntity)
+            presentation.current = null;
+        }}
+        footer={entityFooter}
+        onOpenChange={(open) => {
+          if (!open) close();
+        }}
+        pending={pending}
+        size="lg"
+        contentProps={{
+          onFocusCapture: revealFocusedModalAction,
+          inert: !entity,
+        }}
+      >
+        {entityContent}
+      </TaskPage>
+    );
+  }
+
+  return (
+    <TaskDialog
+      title={entityTitle}
+      open={!!entity}
+      onClosed={() => {
+        if (!owner.current && presentation.current === displayEntity)
+          presentation.current = null;
+      }}
+      scrollMode={endpointRecovery ? "auto" : "body"}
+      footer={entityFooter}
+      onOpenChange={(open) => {
+        if (!open) close();
+      }}
+      pending={pending}
+      size="md"
+      contentProps={{
+        onFocusCapture: revealFocusedModalAction,
+        inert: !entity,
+      }}
+    >
+      {entityContent}
     </TaskDialog>
   );
 }
@@ -2373,14 +2733,219 @@ function InvitationExpiryInput({ value = "", onValueChange, onKeyDown, ...props 
     }} />;
 }
 
-const inviteDefaults = { name: "", role: "user", expiresInHours: "72" };
+const inviteDefaults = { name: "", batchNames: "", role: "user", expiresInHours: "72" };
+
+function BatchUserEditor({ users, services, ready, onClose }: { users: UserRecord[]; services: Service[]; ready: boolean; onClose: () => void }) {
+  const client = useQueryClient();
+  const [action, setAction] = useState<"quota" | "enable" | "disable" | "reset" | "expiry" | "pause" | "resume" | "service" | "limits">("quota");
+  const [limitField, setLimitField] = useState<"onlineIpLimit" | "connectionLimit" | "entryRateBps">("onlineIpLimit");
+  const [inheritLimit, setInheritLimit] = useState(true);
+  const [clearExpiry, setClearExpiry] = useState(false);
+  const [expiryPending, setExpiryPending] = useState(false);
+  const serviceAction = action === "pause" || action === "resume";
+  const resetAttempt = useRef<{ fingerprint: string; id: string } | null>(null);
+  const mutation = useMutation({
+    mutationFn: (input: { userIds: string[] } & ({ quotaBytes: number } | { enabled: boolean } | { reason: string; operationId: string } | { expiresAt: string } | { paused: boolean } | { serviceId: string } | { field: "onlineIpLimit" | "connectionLimit" | "entryRateBps"; value?: number })) =>
+      request<{ users: number }>("quotaBytes" in input ? "/users/batch-quota" : "enabled" in input ? "/users/batch-enabled" : "expiresAt" in input ? "/users/batch-expiry" : "paused" in input ? "/users/batch-service-pause" : "serviceId" in input ? "/users/batch-service" : "field" in input ? "/users/batch-limit-override" : "/users/batch-reset",
+        { method: "POST", body: JSON.stringify(input) }),
+    onSuccess: (result, input) => {
+      if ("serviceId" in input) {
+        const selected = services.find((item) => item.id === input.serviceId);
+        toast.success(`已为 ${result.users} 位用户分配服务方案${selected ? `「${selected.name}」` : ""}`, {
+          description: (
+            <div className="mt-1 space-y-1 leading-relaxed">
+              <p>已有授权保留期限、周期和个人设置；尚无个人授权的用户从现在开始使用该方案，既有用量继续累计。</p>
+            </div>
+          ),
+        });
+      } else if ("field" in input) {
+        const limitLabel = input.field === "onlineIpLimit" ? "在线 IP 数上限" : input.field === "connectionLimit" ? "并发连接数上限" : "个人入口限速";
+        const unit = input.field === "onlineIpLimit" ? " 个" : input.field === "connectionLimit" ? " 条" : " Mbps";
+        const shownValue = input.field === "entryRateBps" && input.value !== undefined ? input.value / 125000 : input.value;
+        toast.success(`已更新 ${result.users} 位用户的个人限制`, {
+          description: `${limitLabel}${input.value === undefined ? "已恢复方案继承" : input.value === 0 ? "已设为不限制" : `已设为 ${shownValue}${unit}`}`,
+        });
+      } else if ("paused" in input || "enabled" in input || "expiresAt" in input) {
+        const message = "paused" in input
+          ? `已更新 ${result.users} 位用户的平台服务授权`
+          : "expiresAt" in input ? `已更新 ${result.users} 位用户的到期时间`
+          : `已${input.enabled ? "启用" : "停用"} ${result.users} 位用户的账号`;
+        toast.success(message, {
+          description: "expiresAt" in input && input.expiresAt !== ""
+            ? "受管核心将在到期后自动拒绝新连接与续期"
+            : "受管核心将在新连接与短租约续期时生效",
+        });
+      } else {
+        toast.success("quotaBytes" in input
+          ? `已更新 ${result.users} 位用户的周期流量额度`
+          : `已重置 ${result.users} 位用户的用量`);
+      }
+      void client.invalidateQueries({ queryKey: ["admin-state"] });
+    },
+  });
+  return (
+    <TaskDialog title="批量编辑用户" open footer={null} pending={mutation.isPending}
+      onOpenChange={(open) => { if (!open && !mutation.isPending) onClose(); }}>
+      <AppForm<{ userIds: string[]; quota: string; reason: string; expiresAt: string; serviceId: string; limit: string }>
+        className="space-y-4"
+        onFinish={({ userIds, quota, reason, expiresAt, serviceId, limit }) => {
+          if (ready && !mutation.isPending && !expiryPending) {
+            if (serviceAction) {
+              mutation.mutate({ userIds, paused: action === "pause" }, { onSuccess: onClose });
+              return;
+            }
+            if (action === "expiry") {
+              mutation.mutate({ userIds, expiresAt: clearExpiry ? "" : expiresAt }, { onSuccess: onClose });
+              return;
+            }
+            if (action === "service") {
+              mutation.mutate({ userIds, serviceId }, { onSuccess: onClose });
+              return;
+            }
+            if (action === "limits") {
+              const value = limitField === "entryRateBps" ? exactEditedInteger(limit, 125000) : Number(limit);
+              mutation.mutate({ userIds, field: limitField, ...(inheritLimit ? {} : { value }) }, { onSuccess: onClose });
+              return;
+            }
+            if (action === "reset") {
+              const trimmedReason = reason.trim();
+              const fingerprint = JSON.stringify([[...userIds].sort(), trimmedReason]);
+              if (resetAttempt.current?.fingerprint !== fingerprint) {
+                resetAttempt.current = { fingerprint, id: randomUUID() };
+              }
+              mutation.mutate({ userIds, reason: trimmedReason, operationId: resetAttempt.current.id }, { onSuccess: onClose });
+              return;
+            }
+            const input = action === "quota" ? { userIds, quotaBytes: measuredBytes(quota, "GiB") } : { userIds, enabled: action === "enable" };
+            mutation.mutate(input, { onSuccess: onClose });
+          }
+        }}>
+        <AppField name="userIds" label="用户" trigger="onValueChange"
+          rules={[{ validator: async (_, value: string[] | undefined) => {
+            if (!value || value.length < 2 || value.length > 100) throw new Error("请选择 2 至 100 位用户");
+          } }]}>
+          <MultiChoice disabled={mutation.isPending} options={users.map((user) => ({ value: user.id, label: user.name }))} />
+        </AppField>
+        <label className="grid gap-2 text-sm font-medium">
+          操作
+          <ChoiceSelect value={action} disabled={mutation.isPending} searchable={false}
+            options={[
+              { value: "quota", label: "设置基础额度" },
+              { value: "enable", label: "启用账号" },
+              { value: "disable", label: "停用账号" },
+              { value: "reset", label: "重置用量" },
+              { value: "expiry", label: "设置到期时间" },
+              { value: "service", label: "分配服务方案" },
+              { value: "limits", label: "设置个人限制" },
+              { value: "pause", label: "暂停平台服务" },
+              { value: "resume", label: "恢复平台服务" },
+            ]}
+            onValueChange={(value) => {
+              if (!value) return;
+              setAction(value);
+              setExpiryPending(false);
+              if (value === "limits") setInheritLimit(true);
+              mutation.reset();
+            }} />
+        </label>
+        {serviceAction && (
+          <p className="text-sm text-muted-foreground">
+            {action === "pause" ? "暂停所选用户已有授权的平台服务，个人转换订阅仍可访问" : "恢复所选用户的授权，沿用各自的到期时间与额度"}
+          </p>
+        )}
+        {action === "disable" && (
+          <p className="text-sm text-muted-foreground">
+            停用后，所选用户将无法访问平台服务和个人转换订阅
+          </p>
+        )}
+        {action === "quota" && (
+          <AppField name="quota" label="基础额度（GiB）" description="覆盖所选用户的账户额度；0 为不限额"
+            rules={[{ validator: async (_, value: string | undefined) => { measuredBytes(value ?? "", "GiB"); } }]}>
+            <Input inputMode="decimal" disabled={mutation.isPending} />
+          </AppField>
+        )}
+        {action === "service" && (
+          <>
+            <AppField name="serviceId" label="服务方案" trigger="onValueChange" rules={[{ required: true, message: "请选择服务方案" }]}>
+              <ChoiceSelect searchable options={services.map((item) => ({ value: item.id, label: item.name }))} />
+            </AppField>
+            <div className="space-y-1 text-sm leading-relaxed text-muted-foreground">
+              <p>已有授权保留期限、周期和个人设置。</p>
+              <p>尚无个人授权的用户从现在开始使用该方案，既有用量继续累计。</p>
+            </div>
+          </>
+        )}
+        {action === "limits" && (
+          <div className="grid gap-3">
+            <label className="grid gap-2 text-sm font-medium">
+              限制类型
+              <ChoiceSelect value={limitField} disabled={mutation.isPending}
+                options={[{ value: "onlineIpLimit", label: "在线 IP 数上限" }, { value: "connectionLimit", label: "并发连接数上限" }, { value: "entryRateBps", label: "入口限速（Mbps）" }]}
+                onValueChange={(value) => { if (value === "onlineIpLimit" || value === "connectionLimit" || value === "entryRateBps") setLimitField(value); }} />
+            </label>
+            <label className="flex items-center justify-between gap-3 text-sm font-medium">
+              继承当前方案限制
+              <Switch checked={inheritLimit} disabled={mutation.isPending} onCheckedChange={setInheritLimit} />
+            </label>
+            {inheritLimit ? <p className="text-sm text-muted-foreground">清除所选用户的个人覆盖值，恢复继承各自方案限制。</p> : (
+              <AppField name="limit" label={limitField === "onlineIpLimit" ? "在线 IP 数上限" : limitField === "connectionLimit" ? "并发连接数上限" : "入口限速（Mbps）"}
+                description="输入 0 表示不限制"
+                rules={[{ required: true, message: limitField === "entryRateBps" ? "请输入入口限速" : "请输入限制数" }, { validator: async (_, value: string | undefined) => {
+                  if (limitField === "entryRateBps") {
+                    if (value === undefined || exactEditedInteger(value, 125000) === undefined) throw new Error("请输入有效的非负限速值");
+                  } else if (value === undefined || !/^\d+$/.test(value) || Number(value) > 2147483647) throw new Error("请输入有效的非负整数");
+                } }]}>
+                {limitField === "entryRateBps"
+                  ? <Input type="text" inputMode="decimal" disabled={mutation.isPending} />
+                  : <Input type="number" min={0} max={2147483647} step={1} inputMode="numeric" disabled={mutation.isPending} />}
+              </AppField>
+            )}
+          </div>
+        )}
+        {action === "reset" && (
+          <AppField name="reason" label="重置原因"
+            description="将所选用户当前周期的已用流量清零并重新累计；历史流量统计记录保持不变"
+            rules={[{ required: true, whitespace: true, message: "请填写重置原因" }]}>
+            <Textarea maxLength={256} rows={2} disabled={mutation.isPending} />
+          </AppField>
+        )}
+        {action === "expiry" && (
+          <>
+            <label className="flex items-center justify-between gap-3 text-sm font-medium">
+              设为不过期
+              <Switch checked={clearExpiry} disabled={mutation.isPending}
+                onCheckedChange={(checked) => { setClearExpiry(checked); setExpiryPending(false); }} />
+            </label>
+            {clearExpiry ? (
+              <p className="text-sm text-muted-foreground">移除所选用户现有授权的到期时间，改为长期有效</p>
+            ) : (
+              <AppField name="expiresAt" label="到期时间" description="仅调整已有服务授权用户的到期时间；尚未分配服务授权的账号需先分配方案"
+                rules={[{ required: true, message: "请选择到期时间" }]}>
+                <PolicyDateInput allowClear={false} disabled={mutation.isPending} onPendingChange={setExpiryPending} />
+              </AppField>
+            )}
+          </>
+        )}
+        <ErrorNotice error={mutation.error} />
+        <div className="flex flex-wrap justify-end gap-2">
+          <ActionButton variant="outline" disabled={mutation.isPending} onClick={onClose}>取消</ActionButton>
+          <ActionButton type="submit" variant={action === "disable" || action === "reset" || action === "pause" ? "destructive" : "default"}
+            disabled={!ready || expiryPending} pending={mutation.isPending}>
+            {action === "quota" ? "保存额度" : action === "enable" ? "启用所选用户" : action === "disable" ? "停用所选用户" : action === "expiry" ? "保存到期时间" : action === "service" ? "分配服务方案" : action === "limits" ? "保存个人限制" : serviceAction ? (action === "pause" ? "暂停平台服务" : "恢复平台服务") : "重置所选用户用量"}
+          </ActionButton>
+        </div>
+      </AppForm>
+    </TaskDialog>
+  );
+}
 
 function InviteUser({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [form] = useForm();
+  const [batch, setBatch] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [uncertain, setUncertain] = useState(false);
   const departureWarning =
-    "邀请可能已经创建。离开不会撤销邀请，也无法找回本次未收到的链接。";
+    "邀请可能已经发出；离开不会撤销邀请，也无法找回本次未显示的链接。";
   const active = useRef(open);
   const submitting = useRef(false);
   useLayoutEffect(() => {
@@ -2390,10 +2955,11 @@ function InviteUser({ open, onClose }: { open: boolean; onClose: () => void }) {
     };
   }, [open]);
   const { confirm, confirming } = useDiscardConfirmation("invite");
-  const [result, setResult] = useState<InvitationReceipt | null>(null);
+  const [copyStatus, setCopyStatus] = useState<"copied" | "failed" | null>(null);
+  const [result, setResult] = useState<InvitationReceipt[] | null>(null);
   const generateButton = useRef<HTMLButtonElement>(null);
   const invitationLink = useRef<HTMLInputElement>(null);
-  const focusReceipt = useRef<InvitationReceipt | null>(null);
+  const focusReceipt = useRef<InvitationReceipt[] | null>(null);
   useLayoutEffect(() => {
     const cancelFocusHandoff = (event: FocusEvent) => {
       if (event.target !== generateButton.current) focusReceipt.current = null;
@@ -2414,6 +2980,7 @@ function InviteUser({ open, onClose }: { open: boolean; onClose: () => void }) {
     gcTime: 0,
     mutationFn: async (values: {
       name: string;
+      batchNames?: string;
       role: string;
       expiresInHours: string;
     }) => {
@@ -2424,7 +2991,12 @@ function InviteUser({ open, onClose }: { open: boolean; onClose: () => void }) {
           : exactDraftInteger(values.expiresInHours, 168);
       if (values.expiresInHours !== "" && expiry === undefined)
         throw new Error("有效时长为 1–168 整数小时");
-      const receipt = await createInvitation({ ...values, expiresInHours: expiry });
+      const names = batch ? (values.batchNames ?? "").split(/\r?\n/).map((name) => name.trim()).filter(Boolean) : [];
+      if (batch && (!names.length || names.length > 100))
+        throw new Error("请输入 1–100 个受邀人名称");
+      const receipt = batch
+        ? await createInvitationBatch({ names, role: values.role, expiresInHours: expiry })
+        : [await createInvitation({ name: values.name, role: values.role, expiresInHours: expiry })];
       if (active.current) {
         // Hand off only the still-focused submitter, never a user's newer focus.
         focusReceipt.current = document.activeElement === generateButton.current ? receipt : null;
@@ -2449,7 +3021,7 @@ function InviteUser({ open, onClose }: { open: boolean; onClose: () => void }) {
     },
   });
   useUnsavedChanges(
-    open && ((!result && (dirty || uncertain)) || mutation.isPending),
+    open && ((!result && (dirty || batch || uncertain)) || mutation.isPending),
     uncertain || mutation.isPending ? departureWarning : undefined,
   );
   const close = () => {
@@ -2457,10 +3029,11 @@ function InviteUser({ open, onClose }: { open: boolean; onClose: () => void }) {
     const finish = () => {
       if (!active.current) return;
       setResult(null);
+      setCopyStatus(null);
       mutation.reset();
       onClose();
     };
-    if ((!dirty && !uncertain) || result) return finish();
+    if ((!dirty && !batch && !uncertain) || result) return finish();
     confirm(
       {
         title: uncertain ? "离开结果未确认的邀请？" : "放弃邀请草稿？",
@@ -2473,6 +3046,17 @@ function InviteUser({ open, onClose }: { open: boolean; onClose: () => void }) {
       },
       finish,
     );
+  };
+  const inviteURL = (receipt: InvitationReceipt) =>
+    `${location.origin}/?invite=${encodeURIComponent(receipt.token)}`;
+  const copyBatch = async () => {
+    if (!result || !active.current) return;
+    try {
+      await navigator.clipboard.writeText(result.map((receipt) => `${receipt.name}\n${inviteURL(receipt)}`).join("\n\n"));
+      if (active.current) setCopyStatus("copied");
+    } catch {
+      if (active.current) setCopyStatus("failed");
+    }
   };
   return (
     <TaskDialog
@@ -2488,10 +3072,30 @@ function InviteUser({ open, onClose }: { open: boolean; onClose: () => void }) {
     >
       {result ? (
         <>
+          {batch ? (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-sm font-medium">已创建 {result.length} 份邀请</p>
+                <ActionButton variant="outline" onClick={() => void copyBatch()}>复制全部邀请链接</ActionButton>
+              </div>
+              {copyStatus === "copied" && <p role="status" className="text-sm">已复制全部邀请链接</p>}
+              {copyStatus === "failed" && <p role="alert" className="text-sm text-destructive">复制失败，请重试或逐条复制</p>}
+              {result.map((receipt, index) => (
+                <label key={receipt.id} className="grid gap-2 text-sm font-medium">
+                  {receipt.name}
+                  <Input ref={index === 0 ? invitationLink : undefined} readOnly
+                    value={inviteURL(receipt)}
+                    onFocus={(event) => event.target.select()} />
+                </label>
+              ))}
+<p className="text-sm text-muted-foreground">{result[0].role === "admin" ? "管理员" : "普通用户"}，有效期至 {dateLabel(result[0].expiresAt)}</p>
+            </>
+          ) : (
+            <>
           <Notice tone="success" title="邀请已创建">
-            <span className="block font-medium">{result.name}</span>{" "}
+            <span className="block font-medium">{result[0].name}</span>{" "}
             <span className="block text-muted-foreground">
-              {result.role === "admin" ? "管理员" : "普通用户"}
+              {result[0].role === "admin" ? "管理员" : "普通用户"}
             </span>
           </Notice>
           <label className="standalone-label grid gap-2 text-sm font-medium">
@@ -2499,13 +3103,15 @@ function InviteUser({ open, onClose }: { open: boolean; onClose: () => void }) {
             <Input
               ref={invitationLink}
               readOnly
-              value={`${location.origin}/?invite=${encodeURIComponent(result.token)}`}
+              value={inviteURL(result[0])}
               onFocus={(e) => e.target.select()}
             />
           </label>
           <p className="muted text-sm text-muted-foreground">
-            有效期至 {dateLabel(result.expiresAt)}，请通过安全方式交给受邀人。
+            有效期至 {dateLabel(result[0].expiresAt)}，请通过安全方式交给受邀人。
           </p>
+            </>
+          )}
         </>
       ) : open ? (
         <AppForm
@@ -2515,7 +3121,7 @@ function InviteUser({ open, onClose }: { open: boolean; onClose: () => void }) {
           onValuesChange={(_changed, values) =>
             setDirty(
               Object.entries(inviteDefaults).some(
-                ([field, initial]) => values[field] !== initial,
+                ([field, initial]) => (values[field] ?? initial) !== initial,
               ),
             )
           }
@@ -2539,9 +3145,19 @@ function InviteUser({ open, onClose }: { open: boolean; onClose: () => void }) {
           ) : (
             <ErrorNotice error={mutation.error} />
           )}
-          <AppField name="name" label="受邀人名称" rules={[{ required: true }]}>
-            <Input />
-          </AppField>
+          <div className="flex items-center justify-between gap-3">
+            <label className="flex items-center gap-2 text-sm">
+              <Switch checked={batch} disabled={mutation.isPending || uncertain || confirming} onCheckedChange={setBatch} />
+              批量邀请
+            </label>
+          </div>
+          {batch ? (
+            <AppField key="batchNames" name="batchNames" label="受邀人名单" rules={[{ required: true }]}>
+              <Textarea rows={5} placeholder="每行一个名称" />
+            </AppField>
+          ) : (
+            <AppField key="name" name="name" label="受邀人名称" rules={[{ required: true }]}><Input /></AppField>
+          )}
           <AppField
             name="role"
             label="角色"
@@ -2639,10 +3255,11 @@ function PlatformSettingsTabs({
     },
     { key: "security", label: "账号安全", children: <SecuritySettings /> },
     { key: "backup", label: "备份与恢复", children: <BackupSettings /> },
+    { key: "ip-metadata", label: "IP 元数据", children: <IPMetadataSettings /> },
   ];
   return (
     <Tabs
-      className="platform-settings-page mx-auto w-full min-w-0 max-w-4xl gap-6"
+      className={platformSettingsPageClass}
       value={activeTab}
       onValueChange={(next) => {
         setActiveTab(next);
@@ -2661,7 +3278,7 @@ function PlatformSettingsTabs({
                 ? true : undefined
             }
             hidden={activeTab !== tab.key}
-            className="mt-0 min-w-0 space-y-6"
+            className="mt-0 w-full min-w-0 max-w-4xl space-y-6"
           >
             {tab.children}
           </TabsContent>
@@ -2914,7 +3531,7 @@ function Settings({
                 <ErrorNotice error={logoError} />
                 <AppField name="logo" hidden getValueProps={value=>({value:value ?? ""})}><Input /></AppField>
               </div>
-              <AppField hidden={editingField !== "timezone"} name="timezone" label="默认时区" trigger="onValueChange" description="用于时间显示和每日用量统计，不改变已有服务的额度重置周期">
+              <AppField hidden={editingField !== "timezone"} name="timezone" label="默认时区" trigger="onValueChange" description="用于界面时间展示与每日流量统计按天切分，不会改变已有服务方案或账号的额度重置时区">
                 <ChoiceSelect searchable options={[
                   {value:"UTC+8",label:"中国标准时间（UTC+8）"},
                   {value:"UTC",label:"协调世界时（UTC）"},
@@ -2928,7 +3545,7 @@ function Settings({
                   {value:"Australia/Sydney",label:"悉尼（Australia/Sydney）"},
                 ]} />
               </AppField>
-              <AppField hidden={editingField !== "registration"} name="registration" label="账号注册" trigger="onValueChange" description="关闭后，现有账号仍可登录，邀请码暂停使用">
+              <AppField hidden={editingField !== "registration"} name="registration" label="账号注册" trigger="onValueChange" description="关闭后将停止新用户使用邀请码注册，已有账号不受影响">
                 <ChoiceSelect options={[{value:"invite",label:"仅限邀请"},{value:"closed",label:"关闭注册"}]} />
               </AppField>
               <div className="flex flex-wrap gap-2">
@@ -2994,6 +3611,7 @@ function Settings({
       </PageSection>
       <PageSection id={`${sectionID}-subscription-domain`} label="订阅链接设置">
         <SubscriptionOriginSettings />
+        <SubscriptionDeliverySettings />
       </PageSection>
     </>
   );
@@ -3058,40 +3676,50 @@ function AuditLog() {
         error={query.error}
         retry={() => query.refetch()}
       >
-        {!!query.data?.length && <ResourceToolbar label="查找操作审计"
-          search={<SearchField ref={searchInput} type="search" aria-label="搜索操作审计"
-            placeholder="搜索操作、对象、账号或标识" value={search}
-            onValueChange={value => { setSearch(value); setPage(1); }} />}
-          filters={<ToolbarFilter label="操作类型" controlId={actionId}>
-            <ChoiceSelect id={actionId} aria-label="筛选审计操作"
-              value={action === undefined ? "all" : `action:${action}`}
-              options={[{ value: "all", label: "全部操作" }, ...actions.map(value => ({
-                value: `action:${value}`, label: labels[value] || value,
-              }))]}
-              onValueChange={value => { setAction(value?.startsWith("action:") ? value.slice(7) : undefined); setPage(1); }} />
-          </ToolbarFilter>} />}
-        <DataTable
-          rowKey="id"
-          rows={visibleRecords}
-          page={page} onPageChange={setPage}
-          count={{ total: query.data?.length || 0, unit: "条操作记录", filtered: !!term || action !== undefined }}
-          columns={[
-            { title: "操作", render: (_, v) => labels[v.action] || v.action },
-            { title: "对象", accessor: "targetId" },
-            { title: "时间", render: (_, v) => dateLabel(v.at) },
-          ]}
-          expandedRow={(value) => (
-            <p className="text-sm leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
-              <span className="block">操作代码：{value.action}</span>{" "}
-              <span className="block">操作者账号：{value.actorId}</span>{" "}
-              <span className="block">审计标识：{value.id}</span>
-            </p>
-          )}
-          pageSize={10}
-          empty={query.data?.length ? <EmptyState title="没有匹配的操作记录"
-            action={<ActionButton variant="outline" onClick={clearFilters}>清除筛选</ActionButton>} /> : "暂无管理操作记录"}
-          compact
-        />
+        {query.data?.length ? (
+          <>
+            <ResourceToolbar label="查找操作审计"
+              search={<SearchField ref={searchInput} type="search" aria-label="搜索操作审计"
+                placeholder="搜索操作、对象、账号或标识" value={search}
+                onValueChange={value => { setSearch(value); setPage(1); }} />}
+              filters={<ToolbarFilter label="操作类型" controlId={actionId}>
+                <ChoiceSelect id={actionId} aria-label="筛选审计操作"
+                  value={action === undefined ? "all" : `action:${action}`}
+                  options={[{ value: "all", label: "全部操作" }, ...actions.map(value => ({
+                    value: `action:${value}`, label: labels[value] || value,
+                  }))]}
+                  onValueChange={value => { setAction(value?.startsWith("action:") ? value.slice(7) : undefined); setPage(1); }} />
+              </ToolbarFilter>} />
+            <DataTable
+              rowKey="id"
+              rows={visibleRecords}
+              page={page} onPageChange={setPage}
+              count={{ total: query.data.length, unit: "条操作记录", filtered: !!term || action !== undefined }}
+              columns={[
+                { title: "操作", render: (_, v) => labels[v.action] || v.action },
+                { title: "对象", accessor: "targetId" },
+                { title: "时间", render: (_, v) => dateLabel(v.at) },
+              ]}
+              expandedRow={(value) => (
+                <p className="text-sm leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
+                  <span className="block">操作代码：{value.action}</span>{" "}
+                  <span className="block">操作者账号：{value.actorId}</span>{" "}
+                  <span className="block">审计标识：{value.id}</span>
+                </p>
+              )}
+              pageSize={10}
+              empty={<EmptyState title="没有匹配的操作记录"
+                action={<ActionButton variant="outline" onClick={clearFilters}>清除筛选</ActionButton>} />}
+              compact
+            />
+          </>
+        ) : query.data ? (
+          <EmptyState
+            icon={<ShieldCheck aria-hidden="true" />}
+            title="暂无管理操作记录"
+            description="核心配置、服务授权、用量重置与账号安全等管理操作将自动留存审计记录。"
+          />
+        ) : null}
       </QueryState>
     </Section>
   );
@@ -3123,7 +3751,7 @@ function AdminRowMenu({
           disabled={disabled}
           variant="ghost"
           size="icon"
-          className="size-11"
+          className="size-11 sm:size-9"
           aria-label={`更多操作 ${name}`}
         >
           <Ellipsis aria-hidden="true" />
@@ -3146,7 +3774,7 @@ function AdminRowMenu({
           <DropdownMenuItem
             key={action.label}
             disabled={disabled}
-            className="min-h-11"
+            className="min-h-11 sm:min-h-9"
             variant={action.destructive ? "destructive" : "default"}
             aria-label={action.accessibleLabel}
             onSelect={() => {

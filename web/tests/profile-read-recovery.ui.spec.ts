@@ -53,6 +53,7 @@ async function fixture(page: Page, baseURL: string | undefined) {
     throw new Error("Synthetic profile recovery requires loopback");
   const origin = new URL(baseURL).origin;
   const reads: Record<string, unknown> = {
+    "/api/branding": { name: "RouteWeaver", registration: "invite", timezone: "UTC+8" },
     "/api/auth/me": { user: { id: "synthetic-reader", name: "合成订阅用户", role: "user" }, csrfToken: csrf },
     "/api/me/overview": { user: { id: "synthetic-reader", name: "合成订阅用户" }, status: "active", quotaBytes: 0,
       usage: { rawBytes: 0, weightedBytes: 0 }, routes: [] },
@@ -60,6 +61,7 @@ async function fixture(page: Page, baseURL: string | undefined) {
       target: linked.target, mode: "full", status: "published", publishedAt: "2026-10-01T00:00:00Z" }],
     "/api/me/sources": [], "/api/me/collections": [], "/api/me/resources": [],
     "/api/me/platform-entries": [], "/api/me/notifications": [],
+    "/api/me/openvpn-entries": [],
     "/api/me/outputs/independent": { items: [] },
   };
   const ledger = {
@@ -83,7 +85,7 @@ async function fixture(page: Page, baseURL: string | undefined) {
       return reject("external or metadata-bearing request");
     if (!url.pathname.startsWith("/api/")) {
       // Shared Vite lane or its production build: forward local static GETs only.
-      const staticPath = ["/", "/favicon.ico", "/@vite/client", "/@react-refresh"].includes(url.pathname) ||
+      const staticPath = ["/", "/favicon.ico", "/theme-init.js", "/icons/app-192.png", "/@vite/client", "/@react-refresh"].includes(url.pathname) ||
         /^\/(?:src|node_modules|assets)\/[^?#]+\.(?:[cm]?[jt]sx?|css|woff2?|ttf|svg)$/.test(url.pathname);
       const staticQuery = [...url.searchParams].every(([key, value]) =>
         (key === "v" && /^[a-zA-Z0-9_-]+$/.test(value)) ||

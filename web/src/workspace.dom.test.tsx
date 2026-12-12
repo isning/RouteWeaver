@@ -179,6 +179,8 @@ describe("real component user tasks (DOM, not browser rendering)", () => {
     await user.click(
       await screen.findByRole("button", { name: "新建分流配置" }),
     );
+    await screen.findByRole("navigation", { name: "创建订阅步骤" });
+    await user.click(within(screen.getByRole("navigation", { name: "创建订阅步骤" })).getByRole("button", { name: "检查配置" }));
     await user.type(await screen.findByLabelText("配置名称"), "Before");
     await user.click(screen.getByRole("tab", { name: "检查与预览" }));
     await user.click(screen.getByRole("button", { name: "预览配置" }));
@@ -265,6 +267,7 @@ it("protects unsaved profile changes when navigating by keyboard", async () => {
   mount(<Workspace />);
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "新建分流配置" }));
+  await user.click(within(screen.getByRole("navigation", { name: "创建订阅步骤" })).getByRole("button", { name: "检查配置" }));
   await user.type(await screen.findByLabelText("配置名称"), "Keep this draft");
   await user.click(screen.getByText("订阅素材"));
   const target = screen.getByRole("button", { name: "订阅来源" });
@@ -533,8 +536,8 @@ it("reveals a server deployment only on edit and preserves its hidden TLS materi
   const core = {
     id: "core",
     hostId: "host",
-    adapterId: "routeweaver/xray",
-    version: "26.3.27",
+    adapterId: "routeweaver/managed-xray",
+    version: "26.10.31-rw1",
   };
   const endpoint = {
     id: "entry",
@@ -1040,6 +1043,7 @@ it("keeps malformed native client text after a rejected preview and saves the ex
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "新建分流配置" }));
   await user.type(screen.getByLabelText("配置名称"), "Native draft");
+  await user.click(within(await screen.findByRole("navigation", { name: "创建订阅步骤" })).getByRole("button", { name: "检查配置" }));
   await user.click(screen.getByRole("tab", { name: "运行设置" }));
   await user.click(screen.getByText("高级：目标原生覆盖"));
   await user.click(screen.getByRole("button", { name: "添加原生覆盖" }));
@@ -1082,6 +1086,7 @@ it("keeps native text and its original binding when the profile client changes",
   mount(<ProfilesPage />);
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "新建分流配置" }));
+  await user.click(within(await screen.findByRole("navigation", { name: "创建订阅步骤" })).getByRole("button", { name: "检查配置" }));
   await user.click(screen.getByRole("tab", { name: "运行设置" }));
   await user.click(screen.getByText("高级：目标原生覆盖"));
   await user.click(screen.getByRole("button", { name: "添加原生覆盖" }));
@@ -1092,17 +1097,15 @@ it("keeps native text and its original binding when the profile client changes",
   await user.click(screen.getByRole("tab", { name: "检查与预览" }));
   await user.click(screen.getByRole("combobox", { name: "预览客户端" }));
   await user.click(
-    await screen.findByText("sing-box", {
-      selector: "[cmdk-item] span",
-    }),
+    await screen.findByRole("option", { name: /sing-box 1\.14\.3/ }),
   );
   expect(await screen.findByText("原生覆盖的客户端绑定需要调整")).toBeTruthy();
   expect(
     screen.getByText(
-      "原文和原绑定已保留；到运行设置中检查，不能按当前草稿客户端直接发布。",
+      "原文与原客户端绑定已保留；请前往「运行设置」调整，当前无法直接按新客户端发布。",
     ),
   ).toBeTruthy();
-  await user.click(screen.getByRole("button", { name: "检查运行设置" }));
+  await user.click(screen.getByRole("tab", { name: "运行设置" }));
   await user.click(screen.getByText("高级：目标原生覆盖"));
   expect(
     await screen.findByText("原生覆盖与当前客户端版本不一致"),
@@ -1204,8 +1207,8 @@ it("requires explicit diagnostic confirmation and keeps a rejected submission un
           id: "core",
           hostId: "host",
           name: "Test core",
-          adapterId: "routeweaver/xray",
-          version: "26.3.27",
+          adapterId: "routeweaver/managed-xray",
+          version: "26.10.31-rw1",
           enabled: true,
         } as any,
       ]}
@@ -1384,8 +1387,8 @@ it("discards an older fleet impact preview when the planned operation changes", 
               id: "core",
               hostId: "host",
               name: "Core",
-              adapterId: "routeweaver/xray",
-              version: "26.3.27",
+              adapterId: "routeweaver/managed-xray",
+              version: "26.10.31-rw1",
             },
           ],
           endpoints: [],
@@ -1470,9 +1473,9 @@ it("uploads an encrypted backup as ordered multipart file data without a JSON co
     ).toBe(false),
   );
   await user.click(screen.getByRole("button", { name: "校验备份并查看影响" }));
-  await screen.findByText(
+  expect(await screen.findAllByText(
     "Synthetic archive rejected without changing live data",
-  );
+  )).not.toHaveLength(0);
   expect(body).toBeInstanceOf(FormData);
   const parts = [...(body as FormData).entries()];
   expect(parts.map(([name]) => name)).toEqual(["metadata", "archive"]);
@@ -1490,7 +1493,7 @@ it("keeps the profile's selected platform entries available when reviewing templ
 });
 
 it("reviews an existing output with its exact output identity before republishing it", async () => {
-  const { UpdateOutput } = await import("./Subscriptions");
+  const { UpdateOutput } = await import("./SubscriptionAccess");
   const calls: { url: string; body: any }[] = [];
   const output = {
     id: "existing-output",
@@ -1548,7 +1551,7 @@ it("reviews an existing output with its exact output identity before republishin
 });
 
 it("requires a fresh subscription review after a stale-digest rejection", async () => {
-  const { UpdateOutput } = await import("./Subscriptions");
+  const { UpdateOutput } = await import("./SubscriptionAccess");
   let previews = 0;
   const publishes: any[] = [];
   const output = {

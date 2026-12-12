@@ -12,6 +12,7 @@ test.use({
 });
 const draftName = "多选标签草稿";
 const fixtures: Record<string, unknown> = {
+  "/branding": { name: "RouteWeaver", registration: "invite", timezone: "UTC+8" },
   "/auth/me": {
     user: { id: "tag-owner", name: "标签测试用户", role: "user" },
     csrfToken: "synthetic",
@@ -336,7 +337,7 @@ for (const width of [1440, 390]) {
             "/@vite/",
             "/@react-refresh",
           ].some((prefix) => url.pathname.startsWith(prefix)) ||
-          ["/favicon.ico", "/vite.svg"].includes(url.pathname);
+          ["/favicon.ico", "/vite.svg", "/theme-init.js", "/icons/app-192.png"].includes(url.pathname);
         if (sameOrigin && method === "GET" && staticAsset)
           return route.continue();
         const key = url.pathname.slice(4);

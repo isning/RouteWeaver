@@ -4,7 +4,7 @@ import type { ServerProgram } from "./types";
 
 function fixture(): ServerProgram {
   return {
-    instance: { id: "core", hostId: "host", adapterId: "routeweaver/sing-box", version: "1.14.4" },
+    instance: { id: "core", hostId: "host", adapterId: "routeweaver/managed-sing-box", version: "1.14.4-rw1" },
     listener: { id: "entry", name: "Entry", instanceId: "core", connection: { protocol: "socks", host: "0.0.0.0", port: 1080 } },
     egress: [], rules: [], resources: [], defaultAction: { kind: "forward", ref: "exit" },
     connectors: [
@@ -57,9 +57,9 @@ it("does not upgrade a protected program into editable form", () => {
     program.instance.version = version;
     expect(connectorEditReason(program, "1.0", "exit")).toBeTruthy();
   }
-  program.instance.version = "1.14.4";
+  program.instance.version = "1.14.4-rw1";
   program.listener.authentication = "principals";
-  expect(connectorEditReason(program, "1.0", "exit")).toBeTruthy();
+  expect(connectorEditReason(program, "1.0", "exit")).toBeUndefined();
   delete program.listener.authentication;
   program.connectors![1].id = "exit";
   expect(connectorEditReason(program, "1.0", "exit")).toBeTruthy();
@@ -102,7 +102,7 @@ it.each(["hysteria2", "anytls"])("allows direct sing-box %s but rejects both dir
   if (protocol === "anytls") expect(throughSocks.program?.connectors?.[0].via).toBe("relay");
   else expect(throughSocks.error).toContain("直接连接");
   expect(updateServerConnectorVia(program, "1.0", "relay", "exit").error).toBeTruthy();
-  program.instance = { ...program.instance, adapterId: "routeweaver/xray", version: "26.10.31" };
+  program.instance = { ...program.instance, adapterId: "routeweaver/managed-xray", version: "26.10.31-rw1" };
   expect(connectorEditReason(program, "1.0", "exit")).toContain("仅支持 sing-box");
 });
 
@@ -193,4 +193,27 @@ it("allows one ordinary TLS VLESS relay for AnyTLS and disables incompatible pat
   expect(updateServerConnectorVia(program, "1.0", "exit", "relay").error).toBeTruthy();
   program.connectors![1].connection = { protocol: "trojan", host: "relay.example", port: 443, password: "synthetic", tls: { enabled: true } };
   expect(updateServerConnectorVia(program, "1.0", "exit", "relay").error).toBeTruthy();
+});
+
+it("offers ShadowTLS as a sing-box upstream connector", () => {
+  const program = fixture();
+  program.connectors![1].connection = {
+    protocol: "shadowtls", host: "relay.example", port: 443, shadowTlsVersion: 3,
+    password: "fixture-only", tls: { enabled: true, serverName: "handshake.example" },
+  };
+  expect(connectorEditReason(program, "1.0", "relay")).toBeUndefined();
+  expect(connectorViaChoices(program, "exit").find(option => option.value === "relay")?.disabled).toBe(false);
+  expect(updateServerConnectorVia(program, "1.0", "exit", "relay").program?.connectors?.[0].via).toBe("relay");
+});
+
+it("requires clearing a dial binding before selecting an upstream connector", () => {
+  const program = fixture();
+  const connector = program.connectors![0];
+  connector.bindInterface = "eth0";
+  expect(connectorViaChoices(program, "exit").find(option => option.value === "relay"))
+    .toMatchObject({ disabled: true, description: expect.stringContaining("绑定网卡") });
+  expect(updateServerConnectorVia(program, "1.0", "exit", "relay").error).toContain("绑定网卡");
+  delete connector.bindInterface;
+  expect(updateServerConnectorVia(program, "1.0", "exit", "relay").program?.connectors?.[0].via)
+    .toBe("relay");
 });

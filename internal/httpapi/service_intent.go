@@ -14,6 +14,7 @@ import (
 	"routeweaver/internal/service"
 	"routeweaver/internal/store"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -26,6 +27,7 @@ type serviceIntent struct {
 	Current             controlprotocol.Identity       `json:"current"`
 	Running             bool                           `json:"running"`
 	Status              string                         `json:"status"`
+	LeaseSeconds        int                            `json:"leaseSeconds,omitempty"`
 	AutomaticAttempts   int                            `json:"automaticAttempts"`
 	NextAttemptAt       time.Time                      `json:"nextAttemptAt,omitempty"`
 	FailedGeneration    uint64                         `json:"failedGeneration,string"`
@@ -43,7 +45,16 @@ type serviceRecovery struct {
 	Receipt serviceReceipt
 }
 
-func (h *server) serviceIntentView(id string, current controlprotocol.Identity) (map[string]any, error) {
+type serviceIntentStatusView struct {
+	ID                string    `json:"id"`
+	Running           bool      `json:"running"`
+	Status            string    `json:"status"`
+	AutomaticAttempts int       `json:"automaticAttempts"`
+	NextAttemptAt     time.Time `json:"nextAttemptAt"`
+	LeaseExpiresAt    time.Time `json:"leaseExpiresAt"`
+}
+
+func (h *server) serviceIntentView(id string, current controlprotocol.Identity) (*serviceIntentStatusView, error) {
 	var intent serviceIntent
 	if e := h.s.Get("agent-service-intents", id, &intent); e == store.ErrNotFound {
 		return nil, nil
@@ -55,7 +66,7 @@ func (h *server) serviceIntentView(id string, current controlprotocol.Identity) 
 		running = false
 		status = "superseded"
 	}
-	return map[string]any{"id": intent.ID, "running": running, "status": status, "automaticAttempts": intent.AutomaticAttempts, "nextAttemptAt": intent.NextAttemptAt, "leaseExpiresAt": intent.Lease.ExpiresAt}, nil
+	return &serviceIntentStatusView{ID: intent.ID, Running: running, Status: status, AutomaticAttempts: intent.AutomaticAttempts, NextAttemptAt: intent.NextAttemptAt, LeaseExpiresAt: intent.Lease.ExpiresAt}, nil
 }
 func (h *server) checkServiceAuthority(p *preparedFleet, intent serviceIntent) error {
 	if intent.MigrationID != "" {
@@ -123,9 +134,6 @@ func (h *server) processServiceHeartbeat(enrollment Enrollment, fact controlprot
 	if e := h.s.Get("agent-desired", enrollment.Scope.InstanceID, &desired); e != nil {
 		return result, e
 	}
-	if controlprotocol.CoreActivationWithdrawn(desired.AdapterID, desired.CoreVersion) {
-		return result, controlprotocol.ErrCoreReleaseRetired
-	}
 	if desired.Identity() != fact.Desired {
 		return result, fmt.Errorf("superseded desired")
 	}
@@ -169,6 +177,9 @@ func (h *server) processServiceHeartbeat(enrollment Enrollment, fact controlprot
 	compares := []store.RecordCompare{{Kind: "agent-desired", ID: desired.InstanceID, Expected: desired}, {Kind: "instance-enrollments", ID: desired.InstanceID, Expected: enrollment}, {Kind: "agent-enrollments", ID: enrollment.TokenDigest, Expected: enrollment}, {Kind: "agent-service-intents", ID: desired.InstanceID, Expected: previous}}
 	if e := h.s.CompareAndPutRecords(compares, []store.RecordWrite{{Kind: "agent-service-intents", ID: desired.InstanceID, Value: intent}, {Kind: "agent-service-receipts", ID: desired.InstanceID, Value: receipt}}); e != nil {
 		return result, e
+	}
+	if strings.HasPrefix(intent.BatchID, "instdeploy_") {
+		return h.processInstanceDeploymentServiceHeartbeat(enrollment, desired, intent, receipt, fact, live, now)
 	}
 	var record fleetRecord
 	if e := h.s.Get("fleet-batches", intent.BatchID, &record); e != nil {
@@ -273,6 +284,217 @@ func (h *server) blockService(intent serviceIntent, desired controlprotocol.Desi
 	next := intent
 	next.Status = status
 	return h.s.CompareAndPutRecords([]store.RecordCompare{{Kind: "agent-service-intents", ID: desired.InstanceID, Expected: intent}, {Kind: "agent-desired", ID: desired.InstanceID, Expected: desired}}, []store.RecordWrite{{Kind: "agent-service-intents", ID: desired.InstanceID, Value: next}})
+}
+
+func (h *server) processInstanceDeploymentServiceHeartbeat(
+	enrollment Enrollment,
+	desired controlprotocol.Desired,
+	intent serviceIntent,
+	receipt serviceReceipt,
+	fact controlprotocol.ServiceHeartbeat,
+	live bool,
+	now time.Time,
+) (controlprotocol.ServiceHeartbeatResult, error) {
+	result := controlprotocol.ServiceHeartbeatResult{}
+	if enrollment.Revoked || !now.Before(enrollment.ExpiresAt) || enrollment.Scope != desired.Scope {
+		return result, h.blockService(intent, desired, "review_required")
+	}
+	prepared := preparedFleet{
+		Policies: map[string]service.EffectivePolicy{},
+	}
+	var manifest domain.PublishedManifest
+	if err := h.fleetRead(&prepared, "published-manifests", desired.RevisionID, &manifest, false); err != nil {
+		return result, h.blockService(intent, desired, "review_required")
+	}
+	if manifest.DeploymentID != intent.BatchID ||
+		manifest.Identity.InstanceID != desired.InstanceID ||
+		manifest.Identity.RevisionID != desired.RevisionID ||
+		manifest.Identity.Digest != desired.Digest {
+		return result, h.blockService(intent, desired, "review_required")
+	}
+	if err := h.checkServiceAuthority(&prepared, intent); err != nil {
+		return result, h.blockService(intent, desired, "review_required")
+	}
+	now = time.Now().UTC()
+	if now.Sub(receipt.ReceivedAt) > 15*time.Second {
+		return result, fmt.Errorf("service observation expired during validation")
+	}
+	compares := append([]store.RecordCompare{}, prepared.Compares...)
+	compares = append(compares,
+		store.RecordCompare{Kind: "agent-desired", ID: desired.InstanceID, Expected: desired},
+		store.RecordCompare{Kind: "instance-enrollments", ID: desired.InstanceID, Expected: enrollment},
+		store.RecordCompare{Kind: "agent-enrollments", ID: enrollment.TokenDigest, Expected: enrollment},
+		store.RecordCompare{Kind: "agent-service-intents", ID: desired.InstanceID, Expected: intent},
+		store.RecordCompare{Kind: "agent-service-receipts", ID: desired.InstanceID, Expected: receipt},
+	)
+	if !live {
+		if intent.AutomaticAttempts >= 3 {
+			return result, h.blockService(intent, desired, "crash_loop_blocked")
+		}
+		if intent.FailedGeneration != desired.Generation || intent.NextAttemptAt.IsZero() {
+			next := intent
+			next.FailedGeneration = desired.Generation
+			next.NextAttemptAt = now.Add(5 * time.Second * time.Duration(1<<intent.AutomaticAttempts))
+			next.Status = "recovery_backoff"
+			return result, h.s.CompareAndPutRecords(compares, []store.RecordWrite{
+				{Kind: "agent-service-intents", ID: desired.InstanceID, Value: next},
+			})
+		}
+		if now.Before(intent.NextAttemptAt) {
+			return result, nil
+		}
+		return result, h.requeueInstanceDeploymentTarget(enrollment, desired, intent, manifest, compares, now)
+	}
+	h.closeSupersededBudgetsForDesired(desired, now)
+	if intent.PendingRefresh != nil {
+		pending := *intent.PendingRefresh
+		if !now.Before(pending.Lease.ExpiresAt) {
+			return result, h.blockService(intent, desired, "review_required")
+		}
+		if fact.PolicyIssuedAt == pending.Lease.IssuedAt {
+			next := intent
+			next.Lease = pending.Lease
+			next.PendingRefresh = nil
+			next.Status = "running"
+			manifest.PolicyExpiresAt = pending.Lease.ExpiresAt
+			err := h.s.CompareAndPutRecords(compares, []store.RecordWrite{
+				{Kind: "agent-service-intents", ID: desired.InstanceID, Value: next},
+				{Kind: "published-manifests", ID: desired.RevisionID, Value: manifest},
+			})
+			return result, err
+		}
+		if !now.Before(intent.Lease.ExpiresAt) {
+			return result, nil
+		}
+		result.PolicyRefresh = &pending
+		return result, h.s.CompareAndPutRecords(compares, nil)
+	}
+	if !now.Before(intent.Lease.ExpiresAt) || intent.Sequence == math.MaxUint64 {
+		return result, nil
+	}
+	leaseSecs := intent.LeaseSeconds
+	if leaseSecs < 30 || leaseSecs > 3600 {
+		leaseSecs = 3600
+	}
+	lease := controlprotocol.PolicyLease{
+		Revision:      desired.Lease.Revision,
+		IssuedAt:      now,
+		ExpiresAt:     now.Add(time.Duration(leaseSecs) * time.Second),
+		AccessAllowed: true,
+		QuotaCertain:  true,
+	}
+	if enrollment.ExpiresAt.Before(lease.ExpiresAt) {
+		lease.ExpiresAt = enrollment.ExpiresAt
+	}
+	if !lease.IssuedAt.After(intent.Lease.IssuedAt) || !lease.ExpiresAt.After(lease.IssuedAt) {
+		return result, nil
+	}
+	next := intent
+	next.Sequence++
+	next.PendingRefresh = &controlprotocol.PolicyRefresh{
+		Identity: desired.Identity(),
+		IntentID: intent.ID,
+		Sequence: next.Sequence,
+		Lease:    lease,
+	}
+	err := h.s.CompareAndPutRecords(compares, []store.RecordWrite{
+		{Kind: "agent-service-intents", ID: desired.InstanceID, Value: next},
+		{Kind: "audit", ID: fmt.Sprintf("service-refresh-%s-%d", intent.ID, next.Sequence), Value: store.AuditEvent{
+			ID:       fmt.Sprintf("service-refresh-%s-%d", intent.ID, next.Sequence),
+			ActorID:  intent.ActorID,
+			Action:   "service.policy.refresh.issued",
+			TargetID: desired.InstanceID + "/" + intent.ID,
+			At:       now,
+		}},
+	})
+	if err == nil {
+		result.PolicyRefresh = next.PendingRefresh
+	}
+	return result, err
+}
+
+func (h *server) requeueInstanceDeploymentTarget(
+	enrollment Enrollment,
+	desired controlprotocol.Desired,
+	intent serviceIntent,
+	manifest domain.PublishedManifest,
+	compares []store.RecordCompare,
+	now time.Time,
+) error {
+	revToken, err := auth.Token()
+	if err != nil {
+		return err
+	}
+	opToken, err := auth.Token()
+	if err != nil {
+		return err
+	}
+	leaseSecs := intent.LeaseSeconds
+	if leaseSecs < 30 || leaseSecs > 3600 {
+		leaseSecs = 3600
+	}
+	leaseExpires := now.Add(time.Duration(leaseSecs) * time.Second)
+	if enrollment.ExpiresAt.Before(leaseExpires) {
+		leaseExpires = enrollment.ExpiresAt
+	}
+	if !leaseExpires.After(now) {
+		return h.blockService(intent, desired, "review_required")
+	}
+	var owner instanceOwner
+	var ownerRaw json.RawMessage
+	if err := h.s.Get("instance-owners", desired.InstanceID, &ownerRaw); err != nil {
+		return h.blockService(intent, desired, "review_required")
+	}
+	if json.Unmarshal(ownerRaw, &owner) != nil || owner.DeploymentID != intent.BatchID {
+		return h.blockService(intent, desired, "review_required")
+	}
+	nextDesired := desired
+	nextDesired.RevisionID = "rev_" + revToken
+	nextDesired.OperationID = "op_" + opToken
+	nextDesired.Lease = controlprotocol.PolicyLease{
+		Revision:      desired.Lease.Revision,
+		IssuedAt:      now,
+		ExpiresAt:     leaseExpires,
+		AccessAllowed: true,
+		QuotaCertain:  true,
+	}
+	requeueCompares := append([]store.RecordCompare{}, compares...)
+	requeueCompares = append(requeueCompares,
+		store.RecordCompare{Kind: "instance-owners", ID: desired.InstanceID, Expected: ownerRaw},
+		store.RecordCompare{Kind: "published-manifests", ID: nextDesired.RevisionID},
+	)
+	_, err = h.s.CompareSetsAndGenerateRecords("agent-desired", []string{desired.InstanceID}, requeueCompares, nil, func(generations map[string]uint64) ([]store.RecordWrite, error) {
+		gen := generations[desired.InstanceID]
+		d := nextDesired
+		d.Generation = gen
+		m := manifest
+		m.PolicyExpiresAt = d.Lease.ExpiresAt
+		m.Identity = domain.DeploymentIdentity{
+			NodeID:          d.NodeID,
+			InstanceID:      d.InstanceID,
+			EnrollmentEpoch: d.EnrollmentEpoch,
+			AdapterID:       d.AdapterID,
+			CoreVersion:     d.CoreVersion,
+			Generation:      d.Generation,
+			RevisionID:      d.RevisionID,
+			OperationID:     d.OperationID,
+			Digest:          d.Digest,
+		}
+		nextIntent := intent
+		nextIntent.Current = d.Identity()
+		nextIntent.Lease = d.Lease
+		nextIntent.PendingRefresh = nil
+		nextIntent.AutomaticAttempts++
+		nextIntent.NextAttemptAt = time.Time{}
+		nextIntent.FailedGeneration = 0
+		nextIntent.Status = "recovery_queued"
+		return []store.RecordWrite{
+			{Kind: "agent-desired", ID: d.InstanceID, Value: d},
+			{Kind: "published-manifests", ID: d.RevisionID, Value: m},
+			{Kind: "agent-service-intents", ID: d.InstanceID, Value: nextIntent},
+		}, nil
+	})
+	return err
 }
 
 // Keep exact record CAS fences, but do not make normal login/MFA bookkeeping a

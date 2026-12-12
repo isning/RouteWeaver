@@ -17,7 +17,7 @@ func TestRawCoreLogsAuthenticatedDataPathAndRevocation(t *testing.T) {
 	user := inviteClient(t, s, srv, "diagnostic-viewer")
 	now := time.Now().UTC()
 	host := domain.Host{ID: "diag-host", Name: "Host"}
-	instance := domain.CoreInstance{ID: "diag-core", HostID: host.ID, AdapterID: "routeweaver/xray", Version: "26.3.27"}
+	instance := domain.CoreInstance{ID: "diag-core", HostID: host.ID, AdapterID: agent.ManagedXrayID, Version: agent.ManagedXrayVersion}
 	s.Put("hosts", host.ID, host)
 	s.Put("core-instances", instance.ID, instance)
 	base := srv.URL + "/api/admin/instances/" + instance.ID + "/core-logs"
@@ -42,7 +42,7 @@ func TestRawCoreLogsAuthenticatedDataPathAndRevocation(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer tr.Close()
-	report := diagnostics.RawCoreReport{Scope: scope, Session: "session", Sequence: 1, Events: []diagnostics.RawCoreEvent{{AdapterID: "routeweaver/xray", Version: "26.3.27", Stream: "stderr", Text: "original secret://test", ObservedAt: now}}}
+	report := diagnostics.RawCoreReport{Scope: scope, Session: "session", Sequence: 1, Events: []diagnostics.RawCoreEvent{{AdapterID: agent.ManagedXrayID, Version: agent.ManagedXrayVersion, Stream: "stderr", Text: "original secret://test", ObservedAt: now}}}
 	policy, pe := s.SetRawCoreSettings(instance.ID, "", true, 3600)
 	if pe != nil {
 		t.Fatal(pe)
@@ -99,7 +99,7 @@ func TestRawCoreSettingsAdminScopeCASAndRetention(t *testing.T) {
 	s, srv := makeServer(t)
 	admin := operatorClient()
 	user := inviteClient(t, s, srv, "settings-user")
-	s.Put("core-instances", "settings-core", domain.CoreInstance{ID: "settings-core", HostID: "node", AdapterID: "routeweaver/xray"})
+	s.Put("core-instances", "settings-core", domain.CoreInstance{ID: "settings-core", HostID: "node", AdapterID: agent.ManagedXrayID})
 	base := srv.URL + "/api/admin/instances/settings-core/core-logs/settings"
 	for _, c := range []struct {
 		client *http.Client
@@ -133,7 +133,7 @@ func TestRawCorePolicyJoinedAgentCaptureAndDisable(t *testing.T) {
 	admin := operatorClient()
 	now := time.Now().UTC()
 	host := domain.Host{ID: "policy-host", Name: "Policy Host"}
-	core := domain.CoreInstance{ID: "policy-core", HostID: host.ID, AdapterID: "routeweaver/xray", Version: "26.3.27"}
+	core := domain.CoreInstance{ID: "policy-core", HostID: host.ID, AdapterID: agent.ManagedXrayID, Version: agent.ManagedXrayVersion}
 	s.Put("hosts", host.ID, host)
 	s.Put("core-instances", core.ID, core)
 	code, enrolled, raw := req(t, admin, "POST", srv.URL+"/api/agent/enrollments", "", map[string]any{"nodeId": host.ID, "instanceId": core.ID, "expiresAt": now.Add(time.Hour)})

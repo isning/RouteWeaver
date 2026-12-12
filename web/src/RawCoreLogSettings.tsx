@@ -123,8 +123,8 @@ export function RawCoreLogSettings({
           setBlocked(true);
           setError(
             e instanceof APIError && e.status === 409
-              ? "设置已被修改。你的选择已保留，请重新读取后确认保存。"
-              : "未能确认保存结果。你的选择已保留，请重新读取设置，不要重复提交。",
+              ? "设置已被修改；当前选择已保留，请重新读取后确认保存。"
+              : "尚未确认保存结果；当前选择已保留，请重新读取设置，避免重复提交。",
           );
           onChanged();
         } finally {
@@ -145,7 +145,7 @@ export function RawCoreLogSettings({
         {open ? "收起采集设置" : "采集设置"}
       </ActionButton>
       {open && (
-        <div id={panelId} className="space-y-5 rounded-xl bg-card p-5 ring-1 ring-foreground/10 sm:p-6 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-top-1 motion-safe:duration-200">
+        <div id={panelId} className="space-y-5 rounded-lg bg-card p-5 ring-1 ring-foreground/10 sm:p-6 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-top-1 motion-safe:duration-200">
           <p className="text-sm text-muted-foreground">
             默认不接收。节点必须另行在本地使用{" "}
             <code>--raw-core-logs-accept-sensitive</code>

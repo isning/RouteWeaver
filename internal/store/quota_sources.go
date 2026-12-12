@@ -209,6 +209,23 @@ func (s *Store) quotaSourcesTx(tx *sql.Tx, account string, now time.Time) (quota
 		if grant.ID != b.GrantID || grant.UserID != account || grant.RouteID != b.RouteID || grant.CredentialVersion != b.CredentialVersion || grant.SubjectID != b.SubjectID || grant.PublishedRouteID != b.RouteID || grant.DeploymentID == "" || grant.OutputID != b.OutputID || grant.OutputRevision != b.OutputRevision {
 			return quotaSourceUnavailable("legacy_or_mismatched_grant")
 		}
+		if b.TransitRelay {
+			if b.OutputID != "" {
+				return quotaSourceUnavailable("legacy_or_mismatched_grant")
+			}
+			m, ok := manifests[b.InstanceID]
+			if !ok {
+				m, e = loadManifest(b.InstanceID)
+				if e != nil {
+					return quotaSourceFailure(e)
+				}
+				manifests[b.InstanceID] = m
+			}
+			if !domain.IsManagedServerAdapter(m.Program.Instance.AdapterID) || !domain.IsManagedServerAdapter(m.Identity.AdapterID) || !manifestCoversGrantRoute(m, grant.RouteID, grant.DeploymentID) {
+				return quotaSourceUnavailable("not_managed_entry")
+			}
+			continue
+		}
 		if b.OutputID != "" {
 			var claim OutputAttributionClaim
 			key := admissionBindingKey(b.InstanceID, b.EntryID, b.SubjectID, b.CredentialVersion)
@@ -234,7 +251,17 @@ func (s *Store) quotaSourcesTx(tx *sql.Tx, account string, now time.Time) (quota
 			}
 			manifests[b.InstanceID] = m
 		}
-		if m.Program.Instance.AdapterID != "routeweaver/managed-xray" || m.Identity.AdapterID != "routeweaver/managed-xray" || m.DeploymentID != grant.DeploymentID || m.Program.Listener.ID != b.EntryID {
+		var entryManifest domain.PublishedManifest
+		for _, candidate := range m.ListenerManifests() {
+			if candidate.Program.Listener.ID == b.EntryID && candidate.Program.Instance.ID == b.InstanceID {
+				if entryManifest.Program.Listener.ID != "" {
+					return quotaSourceUnavailable("not_managed_entry")
+				}
+				entryManifest = candidate
+			}
+		}
+		m = entryManifest
+		if !domain.IsManagedServerAdapter(m.Program.Instance.AdapterID) || !domain.IsManagedServerAdapter(m.Identity.AdapterID) || !manifestCoversGrantRoute(m, grant.RouteID, grant.DeploymentID) {
 			return quotaSourceUnavailable("not_managed_entry")
 		}
 		connection, route, err := domain.ResolvePublishedPrincipal(m, b.SubjectID, account, b.RouteID, b.CredentialVersion)
@@ -271,7 +298,13 @@ func (s *Store) quotaSourcesTx(tx *sql.Tx, account string, now time.Time) (quota
 				}
 				manifests[endpoint.InstanceID] = hop
 			}
-			if endpoint.ID != endpointID || hop.Program.Listener.ID != endpointID || hop.DeploymentID != m.DeploymentID || hop.Fingerprint != m.Fingerprint {
+			matches := 0
+			for _, view := range hop.ListenerManifests() {
+				if view.Program.Listener.ID == endpointID && view.Program.Instance.ID == endpoint.InstanceID {
+					matches++
+				}
+			}
+			if endpoint.ID != endpointID || matches != 1 || !manifestsMatchRouteRelease(hop, m, route.ID) {
 				return quotaSourceUnavailable("path_not_applied")
 			}
 		}
@@ -361,7 +394,7 @@ func quotaSourceManifest(r *quotaSourceReader, instanceID string, now time.Time)
 	if e := r.read("published-manifests", desired.RevisionID, &m); e != nil {
 		return domain.PublishedManifest{}, e
 	}
-	if m.Identity != desired || m.Program.Instance != instance || m.Fingerprint == "" || !now.Before(m.PolicyExpiresAt) {
+	if m.Identity != desired || !reflect.DeepEqual(m.Program.Instance, instance) || m.Fingerprint == "" || !now.Before(m.PolicyExpiresAt) {
 		return missing()
 	}
 	return m, nil

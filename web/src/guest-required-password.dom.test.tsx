@@ -350,25 +350,13 @@ it("forced-password administrator cannot load admin work or recovery until a suc
     exact: true,
   });
   fireEvent.change(mfaPassword, { target: { value: "synthetic-mfa-draft" } });
-  const beforeNavigation = calls.slice();
-  const beforeHistory = { hash: location.hash, length: history.length };
-  const mfaLink = screen.getByRole("button", {
-    name: "前往管理员二次验证",
-  });
-  mfaLink.focus();
-  await userEvent.keyboard("{Enter}");
-  expect(document.activeElement).toBe(mfaRegion);
-  await userEvent.click(screen.getByRole("button", { name: "前往修改密码" }));
-  await userEvent.click(mfaLink);
-  expect(document.activeElement).toBe(mfaRegion);
+  const beforeSettings = calls.slice();
+  expect(screen.queryByRole("button", { name: "前往管理员二次验证" })).toBeNull();
   expect(
     within(mfaRegion).getByLabelText("验证当前账号密码", { exact: true }),
   ).toBe(mfaPassword);
   expect(mfaPassword).toHaveProperty("value", "synthetic-mfa-draft");
-  expect({ hash: location.hash, length: history.length }).toEqual(
-    beforeHistory,
-  );
-  expect(calls).toEqual(beforeNavigation);
+  expect(calls).toEqual(beforeSettings);
   expect(screen.getByLabelText("新密码", { exact: true })).toHaveProperty(
     "value",
     "",

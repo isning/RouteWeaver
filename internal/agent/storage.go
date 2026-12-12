@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -108,7 +109,11 @@ func stageFiles(root string, d Desired) (string, error) {
 		if err = os.MkdirAll(filepath.Dir(name), 0700); err != nil {
 			return "", err
 		}
-		if err = atomicWrite(name, []byte(a.Content), 0600); err != nil {
+		data, err := controlprotocol.ArtifactBytes(a)
+		if err != nil {
+			return "", err
+		}
+		if err = atomicWrite(name, data, 0600); err != nil {
 			return "", err
 		}
 	}
@@ -181,7 +186,11 @@ func verifyStage(root, stage string, d Desired) error {
 		if err != nil {
 			return err
 		}
-		if string(b) != a.Content {
+		expected, err := controlprotocol.ArtifactBytes(a)
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(b, expected) {
 			return errors.New("staged artifact changed")
 		}
 	}

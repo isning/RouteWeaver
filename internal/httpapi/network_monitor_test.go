@@ -69,6 +69,46 @@ func TestNetworkMonitorAuthorizationSettingsAndQueue(t *testing.T) {
 		t.Fatalf("duplicate %d", code)
 	}
 }
+func TestNetworkMonitorRetryAfterReportsRemainingCooldown(t *testing.T) {
+	s, h, path := monitorFixture(t)
+	if code, _ := subscriptionRequest(t, h, "PUT", path, monitorSettings(0, false), true); code != http.StatusOK {
+		t.Fatalf("save monitor: %d", code)
+	}
+	monitor := readMonitorForTest(t, s)
+	recent := time.Now().UTC().Add(-55 * time.Second)
+	monitor.LastRequestedAt = &recent
+	if err := s.Put(networkMonitorKind, monitor.HostID, monitor); err != nil {
+		t.Fatal(err)
+	}
+	if code, state := subscriptionRequest(t, h, "GET", path, nil, true); code != http.StatusOK || state["manualCheckRetryAfterSeconds"] != float64(5) {
+		t.Fatalf("monitor read did not report remaining cooldown: %d", code)
+	}
+	check := func() *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, path+"/check", strings.NewReader(`{"expectedRevision":1}`))
+		r.Header.Set("Authorization", "Bearer "+subscriptionTestAdmin)
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	w := check()
+	delay, err := strconv.Atoi(w.Header().Get("Retry-After"))
+	if w.Code != http.StatusTooManyRequests || err != nil || delay < 1 || delay > 5 {
+		t.Fatalf("cooldown status %d, Retry-After %d, error %v", w.Code, delay, err)
+	}
+	if stored := readMonitorForTest(t, s); stored.Revision != monitor.Revision || stored.Queued {
+		t.Fatal("rate-limited request changed the monitor")
+	}
+	expired := time.Now().UTC().Add(-61 * time.Second)
+	monitor.LastRequestedAt = &expired
+	if err := s.Put(networkMonitorKind, monitor.HostID, monitor); err != nil {
+		t.Fatal(err)
+	}
+	if accepted := check(); accepted.Code != http.StatusAccepted || accepted.Header().Get("Retry-After") != "" {
+		t.Fatalf("expired cooldown returned %d", accepted.Code)
+	}
+}
+
 func TestNetworkMonitorUsesIndependentIPAfterHostAddressChanges(t *testing.T) {
 	s, h, path := monitorFixture(t)
 	host := domain.Host{ID: "monitor-host", Name: "Test", Address: "127.0.0.1"}

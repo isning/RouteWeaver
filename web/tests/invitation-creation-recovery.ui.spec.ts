@@ -39,6 +39,7 @@ for (const width of [390, 1440]) {
         throw new Error("Synthetic invitation coverage requires loopback");
       const origin = new URL(baseURL).origin;
       const fixtures: Record<string, unknown> = {
+        "/api/branding": { name: "RouteWeaver", registration: "invite", timezone: "UTC+8" },
         "/api/auth/me": {
           user: {
             id: "synthetic-admin",
@@ -55,6 +56,7 @@ for (const width of [390, 1440]) {
         "/api/me/sources": [],
         "/api/me/notifications": [],
         "/api/settings": {},
+        "/api/admin/subscription-delivery": { refreshHours: 6, revision: 1 },
         "/api/admin/subscription-origin": {
           revision: 0,
           configuredRevision: 0,
@@ -155,7 +157,7 @@ for (const width of [390, 1440]) {
         if (
           method === "GET" &&
           (url.pathname === "/" ||
-            url.pathname === "/favicon.ico" ||
+            (url.pathname === "/favicon.ico" || url.pathname === "/theme-init.js" || url.pathname === "/icons/app-192.png") ||
             /^\/assets\/[A-Za-z0-9_.-]+\.(?:js|css|woff2?)$/.test(url.pathname))
         )
           return route.continue();
@@ -196,13 +198,14 @@ for (const width of [390, 1440]) {
               r.right <= w + 1 &&
               node.scrollWidth <= node.clientWidth + 1,
             documentFits: document.documentElement.scrollWidth <= w + 1,
-            actionsFit: actions.every((el) => {
-              const b = el.getBoundingClientRect();
-              return (
-                b.left >= r.left &&
-                b.right <= r.right + 1 &&
-                el.scrollWidth <= el.clientWidth + 1
-              );
+            overflowingActions: actions.flatMap((element, index) => {
+              const b = element.getBoundingClientRect();
+              // The switch enlarges its hit target with an absolute pseudo-element.
+              const contentOverflow = element.getAttribute("role") === "switch"
+                ? 0 : element.scrollWidth - element.clientWidth;
+              return b.left >= r.left && b.right <= r.right + 1 && contentOverflow <= 1
+                ? []
+                : [{ index, leftInset: b.left - r.left, rightInset: r.right - b.right, contentOverflow }];
             }),
             activeElementVisible: (() => {
               const b = document.activeElement?.getBoundingClientRect();
@@ -219,7 +222,7 @@ for (const width of [390, 1440]) {
         geometry.push({ phase: label, ...dimensions });
         expect(dimensions.surfaceFits).toBe(true);
         expect(dimensions.documentFits).toBe(true);
-        expect(dimensions.actionsFit).toBe(true);
+        expect(dimensions.overflowingActions, label).toEqual([]);
       };
       const dialog = page.getByRole("dialog", {
         name: "邀请用户",

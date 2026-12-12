@@ -59,6 +59,7 @@ it("settles an active import with the current source continuation and preserves 
           "/me/collections",
           "/me/resources",
           "/me/platform-entries",
+          "/me/openvpn-entries",
           "/me/collections/preview",
         ].includes(path)
       )

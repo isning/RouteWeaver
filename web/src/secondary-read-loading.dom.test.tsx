@@ -77,8 +77,8 @@ const instance = {
   id: "core",
   hostId: "host",
   name: "Core",
-  adapterId: "routeweaver/xray",
-  version: "26.10.31",
+  adapterId: "routeweaver/managed-xray",
+  version: "26.10.31-rw1",
 };
 const listener = {
   id: "listener",
@@ -233,11 +233,7 @@ it.each(cases)(
     await act(async () => onlineManager.setOnline(true));
     const pending = await screen.findByRole("status", { name: "正在加载" });
     expect(pending.getAttribute("aria-busy")).toBe("true");
-    expect(
-      pending.querySelector(
-        layout === "form" ? ".sm\\:grid-cols-2" : ".min-h-16",
-      ),
-    ).toBeTruthy();
+    expect(pending.querySelector('[aria-hidden="true"]')).toBeTruthy();
     if (empty) expect(screen.queryByText(empty)).toBeNull();
     await act(async () => release(json({ message: "本次读取失败" }, 503)));
     await screen.findByText("本次读取失败");

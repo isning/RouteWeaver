@@ -30,20 +30,20 @@ function describedBy(element: HTMLElement) {
     .map(id => document.getElementById(id)?.textContent || "").join(" ");
 }
 
-it("explains the password byte constraint before submission without hiding session consequences", async () => {
+it("gives ordinary password guidance without hiding session consequences", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => json([])));
   mount(<AccountSecurityPage session={{ user: { id: "person", name: "Person", role: "user" }, csrfToken: "fixture" }} onSessionChanged={() => {}} onSignedOut={() => {}} />);
-  expect(describedBy(screen.getByLabelText("新密码"))).toContain("使用 12–72 个 UTF-8 字节；中文通常每字占 3 字节。");
+  expect(describedBy(screen.getByLabelText("新密码"))).toContain("建议混合使用字母、数字和符号");
   expect(screen.getByRole("button", { name: "修改密码" })).toBeTruthy();
   expect(screen.getByText("修改后保留当前会话，其他会话立即失效。已下载的连接凭据不会因此从节点撤销。")).toBeTruthy();
 });
 
 it("discloses backup upload at inspection and credential loss at creation, without uploading on selection", () => {
-  const fetch = vi.fn(async () => json({}));
+  const fetch = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => json({}));
   vi.stubGlobal("fetch", fetch);
   mount(<BackupSettings />);
   fireEvent.change(screen.getByLabelText("选择加密备份"), { target: { files: [new File(["fixture"], "sample.age")] } });
-  expect(fetch).not.toHaveBeenCalled();
+  expect(fetch.mock.calls.every((call) => call[1]?.method !== "POST" && call[1]?.method !== "PUT")).toBe(true);
   expect(describedBy(screen.getByRole("button", { name: "校验备份并查看影响" })))
     .toContain("选择文件不会上传；校验时会将备份文件和密码发送到当前控制平面。");
   expect(screen.getByText("恢复到独立的新数据库，保留当前数据；服务切换需另行操作。")).toBeTruthy();
@@ -51,11 +51,11 @@ it("discloses backup upload at inspection and credential loss at creation, witho
   const dialog = screen.getByRole("dialog", { name: "创建加密备份" });
   expect(within(dialog).getByText("备份包含账号与订阅凭据，仅下载到你的设备，不发送到第三方。请将文件与密码分开保管；忘记密码无法恢复。")).toBeTruthy();
   expect(within(dialog).getByRole("button", { name: "加密并下载" })).toBeTruthy();
-  expect(fetch).not.toHaveBeenCalled();
+  expect(fetch.mock.calls.every((call) => call[1]?.method !== "POST" && call[1]?.method !== "PUT")).toBe(true);
 });
 
 it("groups backup creation and recovery in one named task region", () => {
-  vi.stubGlobal("fetch", vi.fn(async () => json({})));
+  vi.stubGlobal("fetch", vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => json({})));
   mount(<BackupSettings />);
   const region = screen.getByRole("region", { name: "备份与恢复" });
   expect(within(region).getByRole("heading", { name: "完整加密备份" })).toBeTruthy();

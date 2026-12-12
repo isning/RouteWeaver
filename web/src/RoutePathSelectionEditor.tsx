@@ -31,7 +31,7 @@ function candidateFrom(route: PublishedRoute, inventory: Infrastructure): Candid
   const ordered = readOrderedServerPath(deployment, inventory);
   if (!ordered.editable) throw new Error(ordered.reason);
   if (ordered.hops[0]?.kind !== "managed" || ordered.hops[0].endpointId !== route.endpointIds[0])
-    throw new Error("入口已变化，不能在这里更新路径。");
+    throw new Error("入口监听已变更，请重新加载后再更新转发路径。");
   const hops = ordered.hops.map(hop => hop.kind === "managed" ? { kind: "managed" as const, endpointId: hop.endpointId } : { kind: "connector" as const, connectorId: hop.connectorId });
   if (JSON.stringify(hops) === JSON.stringify(routeHops(reviewed))) throw new Error("线路已使用当前完整路径，无需更新。");
   return publicRouteFields({ ...reviewed, hops, endpointIds: hops.flatMap(hop => hop.kind === "managed" ? [hop.endpointId] : []) });

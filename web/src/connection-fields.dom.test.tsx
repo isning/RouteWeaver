@@ -8,11 +8,14 @@ import {
   waitFor,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { UIProviders } from "@/ui-patterns/providers";
 import { AppForm as Form, useForm } from "@/ui-patterns/form";
 import type { Connection } from "./types";
+import { ListenerNetworkFields } from "./ListenerNetworkFields";
 import { ConnectionFields, normalizeConnection } from "./ConnectionFields";
+import { prepareConnectorConnection } from "./server-connector-connection";
 
 beforeAll(() => {
   vi.stubGlobal(
@@ -60,7 +63,7 @@ it("presents principal authentication without shared UUID or Flow controls", asy
   expect(screen.queryByLabelText("用户 UUID")).toBeNull();
   expect(screen.queryByLabelText("Flow")).toBeNull();
   expect(
-    screen.getByText(/在公开线路的「配置用户入口」中为每个用户签发独立凭据/),
+    screen.getByText(/在「配置用户入口」中按用户设置连接凭据/),
   ).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(save).toHaveBeenCalledOnce());
@@ -68,41 +71,23 @@ it("presents principal authentication without shared UUID or Flow controls", asy
   expect(save.mock.calls[0][0].connection).not.toHaveProperty("flow");
 });
 
-it("requires a valid UUID for ordinary VLESS listeners and keeps Flow editable", async () => {
-  const save = vi.fn();
+it("does not expose a fixed UUID or Flow on a server listener", async () => {
   render(
     <UIProviders>
       <Form
         initialValues={{
           connection: { host: "0.0.0.0", port: 443, protocol: "vless" },
         }}
-        onFinish={save}
       >
         <ConnectionFields server />
-        <Button type="submit">Save</Button>
       </Form>
     </UIProviders>,
   );
-  const user = userEvent.setup();
-  await user.click(screen.getByRole("button", { name: "高级协议参数" }));
-  expect(screen.getByLabelText("Flow")).toBeTruthy();
-  await user.type(screen.getByLabelText("共享 UUID"), "invalid");
-  await user.click(screen.getByRole("button", { name: "Save" }));
-  expect(await screen.findByText("请输入有效 UUID")).toBeTruthy();
-  expect(save).not.toHaveBeenCalled();
-  await user.clear(screen.getByLabelText("共享 UUID"));
-  await user.type(
-    screen.getByLabelText("共享 UUID"),
-    "00000000-0000-4000-8000-000000000001",
-  );
-  await user.click(screen.getByRole("button", { name: "Save" }));
-  await waitFor(() => expect(save).toHaveBeenCalledOnce());
-  expect(save.mock.calls[0][0].connection.uuid).toBe(
-    "00000000-0000-4000-8000-000000000001",
-  );
+  expect(screen.queryByLabelText("共享 UUID")).toBeNull();
+  expect(screen.getByText(/配置用户入口/)).toBeTruthy();
 });
 
-it("limits a new known managed listener to ordinary TLS and TCP without hiding client template fields", async () => {
+it("unlocks REALITY and Xray transports for managed-xray principals listener while keeping listener flow hidden and packet encoding blocked", async () => {
   render(
     <UIProviders>
       <Form
@@ -118,7 +103,8 @@ it("limits a new known managed listener to ordinary TLS and TCP without hiding c
         <ConnectionFields
           server
           authentication="principals"
-          managedEntryTarget
+          targetCore="managed-xray"
+          targetVersion="26.10.31-rw1"
         />
       </Form>
     </UIProviders>,
@@ -128,16 +114,17 @@ it("limits a new known managed listener to ordinary TLS and TCP without hiding c
   expect(screen.getByLabelText("服务器名称（SNI）")).toBeTruthy();
   expect(screen.getByLabelText("客户端指纹")).toBeTruthy();
   expect(screen.getByLabelText("ALPN")).toBeTruthy();
-  expect(screen.queryByLabelText("REALITY 公钥")).toBeNull();
+  expect(screen.getByRole("radio", { name: "REALITY" })).toBeTruthy();
   expect(screen.queryByLabelText("Flow")).toBeNull();
   await user.click(screen.getByLabelText("传输方式"));
   expect(await screen.findByRole("option", { name: "TCP" })).toBeTruthy();
-  expect(screen.queryByRole("option", { name: "WebSocket" })).toBeNull();
-  expect(screen.queryByRole("option", { name: "gRPC" })).toBeNull();
-  expect(screen.getByRole("option", { name: /XHTTP\s*Xray only/ }).getAttribute("aria-disabled")).toBe("true");
+  expect(screen.getByRole("option", { name: "WebSocket" }).getAttribute("aria-disabled")).not.toBe("true");
+  expect(screen.getByRole("option", { name: "gRPC" }).getAttribute("aria-disabled")).not.toBe("true");
+  expect(screen.getByRole("option", { name: "mKCP" }).getAttribute("aria-disabled")).not.toBe("true");
+  expect(screen.getByRole("option", { name: /XHTTP\s*仅 Xray/ }).getAttribute("aria-disabled")).not.toBe("true");
 });
 
-it("preserves existing unsupported managed intent until explicit correction", async () => {
+it("preserves existing unsupported managed-xray listener flow and packet encoding until cleared", async () => {
   const save = vi.fn();
   const connection = {
     host: "0.0.0.0",
@@ -147,10 +134,9 @@ it("preserves existing unsupported managed intent until explicit correction", as
       enabled: true,
       serverName: "entry.test",
       fingerprint: "chrome",
-      alpn: ["h2"],
       reality: { publicKey: "existing-key", shortId: "abcd" },
     },
-    transport: { type: "ws", path: "/existing" },
+    transport: { type: "xhttp", path: "/split" },
     flow: "xtls-rprx-vision",
     packetEncoding: "xudp",
   };
@@ -160,7 +146,8 @@ it("preserves existing unsupported managed intent until explicit correction", as
         <ConnectionFields
           server
           authentication="principals"
-          managedEntryTarget
+          targetCore="managed-xray"
+          targetVersion="26.10.31-rw1"
         />
         <Button type="submit">Save</Button>
       </Form>
@@ -171,27 +158,17 @@ it("preserves existing unsupported managed intent until explicit correction", as
     (screen.getByLabelText("REALITY 公钥") as HTMLInputElement).value,
   ).toBe("existing-key");
   expect(screen.getByRole("button", { name: "高级协议参数" })).toBeTruthy();
-  expect(screen.getByLabelText("Flow")).toBeTruthy();
+  expect(screen.getByLabelText("Flow").textContent).toContain("xtls-rprx-vision（此核心不支持）");
   expect(screen.getByLabelText("数据包封装（此核心不支持）").textContent).toBe(
     "xudp",
   );
-  expect(
-    screen.getByText(
-      "此核心仅支持普通 TLS 与 TCP，不支持 REALITY、Vision 或数据包封装。",
-    ),
-  ).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(save).toHaveBeenCalledOnce());
   expect(normalizeConnection(save.mock.calls[0][0].connection)).toEqual(
     connection,
   );
-  await user.click(
-    screen.getByRole("button", { name: "移除不支持的 REALITY 设置" }),
-  );
   await user.click(screen.getByRole("button", { name: "移除不支持的 Flow" }));
   await user.click(screen.getByRole("button", { name: "移除数据包封装" }));
-  await user.click(screen.getByLabelText("传输方式"));
-  await user.click(await screen.findByRole("option", { name: "TCP" }));
   await user.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
   expect(normalizeConnection(save.mock.calls[1][0].connection)).toEqual({
@@ -202,8 +179,9 @@ it("preserves existing unsupported managed intent until explicit correction", as
       enabled: true,
       serverName: "entry.test",
       fingerprint: "chrome",
-      alpn: ["h2"],
+      reality: { publicKey: "existing-key", shortId: "abcd" },
     },
+    transport: { type: "xhttp", path: "/split" },
   });
 });
 
@@ -364,7 +342,7 @@ it("exposes VMess AEAD modes without legacy authentication and warns for unencry
         }}
         onFinish={save}
       >
-        <ConnectionFields />
+        <ConnectionFields targetCore="xray" targetVersion="26.10.31" />
         <Button type="submit">Save</Button>
       </Form>
     </UIProviders>,
@@ -376,12 +354,13 @@ it("exposes VMess AEAD modes without legacy authentication and warns for unencry
     "value",
     "dial.test",
   );
+  await userEvent.click(screen.getByRole("switch", { name: "gRPC 多流模式" }));
   await userEvent.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(save).toHaveBeenCalledOnce());
   expect(normalizeConnection(save.mock.calls[0][0].connection)).toMatchObject({
     protocol: "vmess",
     vmessSecurity: "none",
-    transport: { type: "grpc", serviceName: "tunnel", authority: "dial.test" },
+    transport: { type: "grpc", serviceName: "tunnel", authority: "dial.test", grpcMultiMode: true },
   });
 });
 
@@ -463,7 +442,7 @@ it("labels sing-box WebSocket Host as a client dial template, preserving existin
   const view = render(
     <UIProviders>
       <Form initialValues={{ connection }}>
-        <ConnectionFields server targetCore="sing-box" />
+        <ConnectionFields server targetCore="managed-sing-box" targetVersion="1.14.4-rw1" />
       </Form>
     </UIProviders>,
   );
@@ -481,7 +460,7 @@ it("labels sing-box WebSocket Host as a client dial template, preserving existin
           },
         }}
       >
-        <ConnectionFields server targetCore="sing-box" />
+        <ConnectionFields server targetCore="managed-sing-box" targetVersion="1.14.4-rw1" />
       </Form>
     </UIProviders>,
   );
@@ -550,7 +529,7 @@ it("gates Xray REALITY choices without restricting ordinary TLS or sing-box", as
   );
   expect(screen.getByLabelText("ALPN")).toBeTruthy();
   await userEvent.click(screen.getByLabelText("传输方式"));
-  expect(screen.getByRole("option", { name: /XHTTP\s*Xray only/ }).getAttribute("aria-disabled")).toBe("false");
+  expect(screen.getByRole("option", { name: /XHTTP\s*仅 Xray/ }).getAttribute("aria-disabled")).toBe("false");
   await userEvent.click(screen.getByRole("option", { name: "gRPC" }));
   await userEvent.click(screen.getByRole("radio", { name: "REALITY" }));
   expect(screen.queryByLabelText("ALPN")).toBeNull();
@@ -560,7 +539,7 @@ it("gates Xray REALITY choices without restricting ordinary TLS or sing-box", as
       .getByRole("option", { name: "WebSocket" })
       .getAttribute("aria-disabled"),
   ).toBe("true");
-  expect(screen.getByRole("option", { name: /XHTTP\s*Xray only/ }).getAttribute("aria-disabled")).toBe("true");
+  expect(screen.getByRole("option", { name: /XHTTP\s*仅 Xray/ }).getAttribute("aria-disabled")).toBe("false");
   await userEvent.keyboard("{Escape}");
   view.unmount();
   render(
@@ -588,7 +567,7 @@ it("gates Xray REALITY choices without restricting ordinary TLS or sing-box", as
   expect(screen.getByLabelText("ALPN")).toBeTruthy();
   expect(screen.queryByText("当前 Xray REALITY 传输组合不受支持")).toBeNull();
   await userEvent.click(screen.getByLabelText("传输方式"));
-  expect(screen.getByRole("option", { name: /XHTTP\s*Xray only/ }).getAttribute("aria-disabled")).toBe("true");
+  expect(screen.getByRole("option", { name: /XHTTP\s*仅 Xray/ }).getAttribute("aria-disabled")).toBe("true");
 });
 
 it("retains incompatible imported Xray REALITY parameters until explicit correction", async () => {
@@ -618,7 +597,7 @@ it("retains incompatible imported Xray REALITY parameters until explicit correct
   expect(screen.getByRole("button", { name: "移除 h2" })).toBeTruthy();
   await userEvent.click(screen.getByRole("button", { name: "Save" }));
   expect(
-    await screen.findByText("Xray REALITY 仅支持 TCP 或 gRPC。"),
+    await screen.findByText("Xray REALITY 支持 TCP、gRPC 和 XHTTP"),
   ).toBeTruthy();
   expect(save).not.toHaveBeenCalled();
   await userEvent.click(screen.getByLabelText("传输方式"));
@@ -648,7 +627,7 @@ it("retains outbound-only VMess cipher on a listener until changed to auto", asy
         }}
         onFinish={save}
       >
-        <ConnectionFields server targetCore="xray" />
+        <ConnectionFields server targetCore="managed-xray" targetVersion="26.10.31-rw1" />
         <Button type="submit">Save</Button>
       </Form>
     </UIProviders>,
@@ -717,73 +696,35 @@ it("offers target-supported fingerprints and keeps incompatible imported authori
   expect(save.mock.calls[0][0].connection.tls.fingerprint).toBe("ios");
 });
 
-it.each(["shared", "principals"])(
-  "keeps an imported non-VLESS managed listener visible and invalid until explicit correction with %s authentication",
-  async (authentication) => {
-    const save = vi.fn();
-    render(
-      <UIProviders>
-        <Form
-          initialValues={{
-            connection: {
-              host: "0.0.0.0",
-              port: 1443,
-              protocol: "socks",
-              uuid: "b5270801-02f0-4ec4-8aef-eef6691ba288",
-            },
-          }}
-          onFinish={save}
-        >
-          <ConnectionFields
-            server
-            authentication={authentication}
-            targetCore="managed-xray"
-          />
-          <Button type="submit">Save</Button>
-        </Form>
-      </UIProviders>,
-    );
-    const user = userEvent.setup();
-    const control = screen.getByLabelText("协议") as HTMLButtonElement;
-    expect(control.textContent).toContain("SOCKS5");
-    expect(control.disabled).toBe(false);
-    expect(screen.getByText("当前托管监听协议不受支持")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Save" }));
-    expect(
-      await screen.findByText(
-        "此托管核心的监听端点仅支持 VLESS，请明确改为 VLESS",
-      ),
-    ).toBeTruthy();
-    expect(save).not.toHaveBeenCalled();
-    expect(control.textContent).toContain("SOCKS5");
-    await user.click(control);
-    for (const name of ["SOCKS5", "Shadowsocks", "Trojan", "VMess AEAD"]) {
-      expect(
-        screen.getByRole("option", { name }).getAttribute("aria-disabled"),
-      ).toBe("true");
-    }
-    await user.click(screen.getByRole("option", { name: "VLESS" }));
-    expect(control.textContent).toContain("VLESS");
-    expect(screen.queryByText("当前托管监听协议不受支持")).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(save).toHaveBeenCalledOnce());
-    expect(save.mock.calls[0][0].connection.protocol).toBe("vless");
-  },
-);
-
-it("prevents new non-VLESS choices for an explicitly managed listener even without principals authentication", async () => {
+it("allows managed-xray principals listener protocols while gating unsupported QUIC protocols", async () => {
   render(
     <UIProviders>
-      <Form initialValues={{ connection: { protocol: "vless" } }}>
-        <ConnectionFields server managedEntryTarget />
+      <Form
+        initialValues={{
+          connection: {
+            host: "0.0.0.0",
+            port: 1443,
+            protocol: "socks",
+          },
+        }}
+      >
+        <ConnectionFields
+          server
+          authentication="principals"
+          principalProtocols={["vless", "vmess", "trojan", "shadowsocks", "socks", "http"]}
+          targetCore="managed-xray"
+          targetVersion="26.10.31-rw1"
+        />
       </Form>
     </UIProviders>,
   );
   await userEvent.click(screen.getByLabelText("协议"));
-  expect(
-    screen.getByRole("option", { name: "VLESS" }).getAttribute("aria-disabled"),
-  ).not.toBe("true");
-  for (const name of ["SOCKS5", "Shadowsocks", "Trojan", "VMess AEAD"]) {
+  for (const name of ["SOCKS5", "HTTP CONNECT", "Shadowsocks", "VLESS", "Trojan", "VMess AEAD"]) {
+    expect(
+      screen.getByRole("option", { name }).getAttribute("aria-disabled"),
+    ).not.toBe("true");
+  }
+  for (const name of ["Hysteria2", "AnyTLS", "TUIC v5"]) {
     expect(
       screen.getByRole("option", { name }).getAttribute("aria-disabled"),
     ).toBe("true");
@@ -998,7 +939,7 @@ it("requires explicit removal of incompatible values before saving Hysteria2", a
   expect(save.mock.calls[0][0].transport).toBeUndefined();
   expect(original.transport.path).toBe("/old");
   view.unmount();
-  render(<UIProviders><Form initialValues={{ connection: { protocol: "socks" } }}><ConnectionFields server targetCore="sing-box" targetVersion="future" /></Form></UIProviders>);
+  render(<UIProviders><Form initialValues={{ connection: { protocol: "socks" } }}><ConnectionFields server targetCore="managed-sing-box" targetVersion="future" /></Form></UIProviders>);
   await userEvent.click(screen.getByLabelText("协议"));
   expect(screen.getByRole("option", { name: /^Hysteria2$/ }).getAttribute("aria-disabled")).toBe("true");
 });
@@ -1013,7 +954,7 @@ it("keeps unsupported Hysteria2 ALPN visible until removed and only offers h3", 
     <Button type="submit">Save</Button>
   </Form></UIProviders>);
   await userEvent.click(screen.getByRole("button", { name: "Save" }));
-  expect(await screen.findByText("Hysteria2 的 ALPN 只能留空或选择一个 h3，请移除其他值或重复项。")).toBeTruthy();
+  expect(await screen.findByText("Hysteria 的 ALPN 只能留空或选择一个 h3，请移除其他值或重复项。")).toBeTruthy();
   expect(save).not.toHaveBeenCalled();
   await userEvent.click(screen.getByRole("button", { name: "移除 h2" }));
   await userEvent.click(screen.getAllByRole("button", { name: "移除 h3" })[0]);
@@ -1052,18 +993,28 @@ it("edits AnyTLS with password and ordinary TLS while preserving unsupported fie
   expect(original.transport.path).toBe("/old");
 });
 
-it("edits HY2 obfuscation and hopping without dropping other parameters", async () => {
+it.each(["salamander", "gecko"])("edits HY2 %s obfuscation and hopping without dropping other parameters", async (type) => {
  const save=vi.fn();
  render(<UIProviders><Form initialValues={{connection:{host:"hy2.example",port:443,protocol:"hysteria2",password:"synthetic",tls:{enabled:true}}}} onFinish={values=>save(normalizeConnection(values.connection as Connection))}>
   <ConnectionFields targetCore="mihomo" targetVersion="1.19.32" /><Button type="submit">Save</Button>
  </Form></UIProviders>);
- await userEvent.type(screen.getByLabelText("Salamander 混淆密码"),"synthetic-obfs");
+ if (type === "gecko") {
+  await userEvent.click(screen.getByRole("combobox", {name: "混淆方式"}));
+  await userEvent.click(await screen.findByRole("option", {name: /Gecko/}));
+  await userEvent.type(screen.getByLabelText("最小包长（字节）"), "600");
+  const maximum = screen.getByLabelText("最大包长（字节）");
+  await userEvent.type(maximum, "500");
+  expect(await screen.findByText("最大包长不能小于最小包长")).toBeTruthy();
+  await userEvent.clear(maximum);
+  await userEvent.type(maximum, "1100");
+ }
+ await userEvent.type(screen.getByLabelText(type === "gecko" ? "Gecko 混淆密码" : "Salamander 混淆密码"),"synthetic-obfs");
  await userEvent.type(screen.getByLabelText("上传带宽（Mbps）"),"100");
  await userEvent.type(screen.getByLabelText("跳跃端口"),"443,10000:20000");
  await userEvent.type(screen.getByLabelText("跳跃间隔（秒）"),"30");
  await userEvent.click(screen.getByRole("button",{name:"Save"}));
  await waitFor(()=>expect(save).toHaveBeenCalledOnce());
- expect(save.mock.calls[0][0].hysteria2).toMatchObject({obfs:{type:"salamander",password:"synthetic-obfs"},upMbps:100,serverPorts:["443","10000:20000"],hopIntervalSeconds:30});
+ expect(save.mock.calls[0][0].hysteria2).toMatchObject({obfs:{type,password:"synthetic-obfs",...(type === "gecko" ? {minPacketSize:600,maxPacketSize:1100} : {})},upMbps:100,serverPorts:["443","10000:20000"],hopIntervalSeconds:30});
 });
 
 it("edits TUIC credentials and options without treating it as VLESS", async () => {
@@ -1073,6 +1024,571 @@ it("edits TUIC credentials and options without treating it as VLESS", async () =
  </Form></UIProviders>);
  expect(screen.getByLabelText("用户 UUID")).toBeTruthy();expect(screen.getByLabelText("连接密码")).toBeTruthy();
  expect(screen.queryByLabelText("传输方式")).toBeNull();
+ await userEvent.click(screen.getByRole("combobox",{name:"出站网络"}));
+ await userEvent.click(await screen.findByRole("option",{name:"仅 UDP"}));
+ await userEvent.click(screen.getByRole("switch",{name:"通过流转发 UDP"}));
+ await userEvent.type(screen.getByLabelText("客户端心跳间隔"),"3s");
+ await userEvent.click(screen.getByRole("switch",{name:"客户端尝试 0-RTT 握手"}));
+ await userEvent.type(screen.getByLabelText("QUIC 初始包长（字节）"),"1280");
+ await userEvent.click(screen.getByRole("switch",{name:"关闭 QUIC 路径 MTU 探测"}));
+ expect(screen.getByRole("combobox",{name:"UDP 转发方式"})).toHaveProperty("disabled",true);
  await userEvent.click(screen.getByRole("button",{name:"Save"}));await waitFor(()=>expect(save).toHaveBeenCalledOnce());
- expect(save.mock.calls[0][0]).toMatchObject({protocol:"tuic",password:"synthetic",uuid:"00000000-0000-4000-8000-000000000001",tuic:{congestionControl:"bbr",udpRelayMode:"native"}});
+ expect(save.mock.calls[0][0]).toMatchObject({protocol:"tuic",password:"synthetic",uuid:"00000000-0000-4000-8000-000000000001",tuic:{congestionControl:"bbr",network:"udp",udpOverStream:true,zeroRttHandshake:true,heartbeat:"3s",initialPacketSize:1280,disablePathMtuDiscovery:true}});
+ expect(save.mock.calls[0][0].tuic.udpRelayMode).toBeUndefined();
+});
+
+it("hides Xray listener fallback creation controls while preserving TLS rejection and session resumption", async () => {
+  const save = vi.fn();
+  const user = userEvent.setup();
+  render(
+    <QueryClientProvider client={new QueryClient()}><UIProviders>
+      <Form initialValues={{
+        connection: { protocol: "vless", host: "127.0.0.2", port: 443, tls: { enabled: true, alpn: ["http/1.1"] } },
+      }} onFinish={save}>
+        <ListenerNetworkFields adapter="routeweaver/managed-xray" version="26.10.31-rw1" protocol="vless" />
+        <Button type="submit">Save</Button>
+      </Form>
+    </UIProviders></QueryClientProvider>,
+  );
+
+  expect(screen.queryByLabelText("默认回落地址")).toBeNull();
+  expect(screen.queryByLabelText("默认回落端口")).toBeNull();
+  expect(screen.queryByRole("button", { name: "添加回落规则" })).toBeNull();
+  await user.click(screen.getByRole("switch", { name: "拒绝未知 SNI" }));
+  await user.click(screen.getByRole("switch", { name: "TLS 会话恢复" }));
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(save).toHaveBeenCalledOnce());
+  expect(save.mock.calls[0][0]).toMatchObject({ tlsRejectUnknownSni: true, tlsSessionResumption: true });
+});
+
+it("keeps TLS version choices editable after rejecting a reversed range", async () => {
+  const save = vi.fn();
+  const user = userEvent.setup();
+  render(
+    <QueryClientProvider client={new QueryClient()}><UIProviders>
+      <Form initialValues={{
+        connection: { protocol: "trojan", host: "127.0.0.1", port: 443, tls: { enabled: true } },
+      }} onFinish={save}>
+        <ListenerNetworkFields adapter="routeweaver/managed-sing-box" version="1.14.4-rw1" protocol="trojan" />
+        <Button type="submit">Save</Button>
+      </Form>
+    </UIProviders></QueryClientProvider>,
+  );
+
+  const selectVersion = async (label: string, version: string) => {
+    await user.click(screen.getByRole("combobox", { name: label }));
+    await user.click(await screen.findByRole("option", { name: version }));
+  };
+  await user.type(screen.getByRole("spinbutton", { name: "TLS 握手超时（秒）" }), "7");
+  await selectVersion("最低 TLS 版本", "TLS 1.3");
+  await selectVersion("最高 TLS 版本", "TLS 1.2");
+  const submit = screen.getByRole("button", { name: "Save" });
+  await user.click(submit);
+  expect(await screen.findByText("最高 TLS 版本须大于或等于最低版本")).toBeTruthy();
+  expect(save).not.toHaveBeenCalled();
+
+  await selectVersion("最高 TLS 版本", "TLS 1.3");
+  await user.click(submit);
+  await waitFor(() => expect(save).toHaveBeenCalledOnce());
+  expect(save.mock.calls[0][0]).toMatchObject({ tlsMinVersion: "1.3", tlsMaxVersion: "1.3", tlsHandshakeTimeoutSeconds: 7 });
+});
+
+it("keeps CA input focused and submits optional client certificate verification", async () => {
+  const save = vi.fn();
+  const user = userEvent.setup();
+  render(
+    <QueryClientProvider client={new QueryClient()}><UIProviders>
+      <Form initialValues={{
+        connection: { protocol: "trojan", host: "127.0.0.1", port: 443, tls: { enabled: true } },
+      }} onFinish={save}>
+        <ListenerNetworkFields adapter="routeweaver/managed-sing-box" version="1.14.4-rw1" protocol="trojan" />
+        <Button type="submit">Save</Button>
+      </Form>
+    </UIProviders></QueryClientProvider>,
+  );
+  const ca = screen.getByLabelText("客户端证书 CA");
+  const pem = "-----BEGIN CERTIFICATE-----\nfixture\n-----END CERTIFICATE-----";
+  await user.type(ca, pem);
+  expect(document.activeElement).toBe(ca);
+  expect(ca).toHaveProperty("value", pem);
+  await user.click(screen.getByRole("combobox", { name: "客户端证书验证" }));
+  await user.click(await screen.findByRole("option", { name: "出示时验证" }));
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(save).toHaveBeenCalledOnce());
+  expect(save.mock.calls[0][0]).toMatchObject({ tlsClientAuth: "verify-if-given", tlsClientCaPem: pem });
+});
+
+it("shows padding and bandwidth only after enabling listener multiplex", async () => {
+  const user = userEvent.setup();
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <UIProviders>
+        <Form initialValues={{ connection: { protocol: "vless" } }}>
+          <ListenerNetworkFields adapter="routeweaver/managed-sing-box" version="1.14.4-rw1" protocol="vless" />
+        </Form>
+      </UIProviders>
+    </QueryClientProvider>,
+  );
+  expect(screen.queryByRole("switch", { name: "要求填充" })).toBeNull();
+  await user.click(screen.getByRole("switch", { name: "允许多路复用" }));
+  await user.click(screen.getByRole("switch", { name: "要求填充" }));
+  await user.click(screen.getByRole("switch", { name: "TCP Brutal" }));
+  await user.type(screen.getByLabelText("上传带宽（Mbps）"), "50");
+  await user.type(screen.getByLabelText("下载带宽（Mbps）"), "100");
+  expect(screen.getByRole("switch", { name: "要求填充" }).getAttribute("aria-checked")).toBe("true");
+  expect(screen.getByLabelText("上传带宽（Mbps）")).toHaveProperty("value", "50");
+  expect(screen.getByLabelText("下载带宽（Mbps）")).toHaveProperty("value", "100");
+});
+
+it("submits the selected Naive outbound QUIC options", async () => {
+  const user = userEvent.setup();
+  const save = vi.fn();
+  render(<UIProviders>
+    <Form initialValues={{ connection: {
+      host: "proxy.example", port: 443, protocol: "naive", username: "fixture",
+      password: "fixture-only", tls: { enabled: true }, naiveQuic: true,
+    } }} onFinish={(values) => save(normalizeConnection(values.connection as Connection))}>
+      <ConnectionFields targetCore="sing-box" targetVersion="1.14.4" />
+      <Button type="submit">保存</Button>
+    </Form>
+  </UIProviders>);
+  await user.click(screen.getByRole("combobox", { name: "出站拥塞控制" }));
+  await user.click(screen.getByRole("option", { name: "BBRv2" }));
+  await user.type(screen.getByLabelText("并发隧道数"), "2");
+  await user.click(screen.getByRole("button", { name: "添加请求头" }));
+  await user.type(screen.getByLabelText("请求头名称"), "X-Fixture");
+  await user.type(screen.getByLabelText("请求头值"), "fixture-header");
+  await user.click(screen.getByLabelText("ECH 公开配置"));
+  await user.paste("-----BEGIN ECH CONFIGS-----\nAAEC\n-----END ECH CONFIGS-----");
+  await user.type(screen.getByLabelText("QUIC 流接收窗口（字节）"), "8388608");
+  await user.type(screen.getByLabelText("QUIC 会话接收窗口（字节）"), "20971520");
+  await user.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({
+    protocol: "naive", naiveQuic: true, naiveQuicCongestionControl: "bbr2",
+    tls: { enabled: true, echConfig: "AAEC" },
+    naiveHeaders: { "X-Fixture": "fixture-header" },
+    naiveConcurrency: 2, naiveReceiveWindow: 8388608, naiveQuicSessionReceiveWindow: 20971520,
+  })));
+});
+
+it("selects a ShadowTLS upstream and saves v1 without a password", async () => {
+  const user = userEvent.setup();
+  const save = vi.fn();
+  const original = { host: "proxy.example", port: 443, protocol: "socks" };
+  render(<UIProviders>
+    <Form initialValues={{ connection: original }}
+      onFinish={values => save(prepareConnectorConnection(original, values.connection as Connection).connection)}>
+      <ConnectionFields targetCore="sing-box" targetVersion="1.14.4" shadowTLSConnector />
+      <Button type="submit">保存</Button>
+    </Form>
+  </UIProviders>);
+  await user.click(screen.getByRole("combobox", { name: "协议" }));
+  await user.click(screen.getByRole("option", { name: "ShadowTLS" }));
+  expect(screen.getByLabelText("ShadowTLS 密码")).not.toBeNull();
+  await user.click(screen.getByRole("combobox", { name: "ShadowTLS 版本" }));
+  await user.click(screen.getByRole("option", { name: "v1" }));
+  expect(screen.queryByLabelText("ShadowTLS 密码")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({
+    protocol: "shadowtls", shadowTlsVersion: 1, tls: expect.objectContaining({ enabled: true }),
+  })));
+});
+
+it("preserves the stock Xray raw TCP HTTP header selection", async () => {
+  const save = vi.fn();
+  render(<UIProviders><Form initialValues={{ connection: {
+    protocol: "vmess", host: "proxy.example", port: 443,
+    uuid: "00000000-0000-4000-8000-000000000001", transport: { type: "tcp" },
+  } }} onFinish={values => save(normalizeConnection(values.connection as Connection))}>
+    <ConnectionFields targetCore="xray" targetVersion="26.10.31" />
+    <Button type="submit">Save</Button>
+  </Form></UIProviders>);
+  await userEvent.click(screen.getByRole("switch", { name: "使用 HTTP 头" }));
+  await userEvent.type(screen.getByLabelText("HTTP 请求路径"), "/fixture");
+  await userEvent.click(screen.getByRole("combobox", { name: "HTTP 请求方法" }));
+  await userEvent.click(await screen.findByRole("option", { name: "POST" }));
+  await userEvent.click(screen.getByRole("button", { name: "添加请求头" }));
+  await userEvent.type(screen.getByLabelText("请求头名称"), "X-Fixture");
+  await userEvent.type(screen.getByLabelText("请求头值"), "sample");
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(save).toHaveBeenCalledOnce());
+  expect(save.mock.calls[0][0].transport).toEqual({ type: "tcp", tcpHttpHeader: true, tcpHttpMethod: "POST", tcpHttpPath: "/fixture", headers: { "X-Fixture": "sample" } });
+});
+
+it("saves raw TCP HTTP response headers on the managed Xray listener", async () => {
+  const save = vi.fn();
+  render(<UIProviders><Form initialValues={{ connection: {
+    protocol: "vmess", host: "proxy.example", port: 443,
+    transport: { type: "tcp", tcpHttpHeader: true, tcpHttpResponseHeaders: { "X-Fixture": "existing" } },
+  } }} onFinish={values => save(normalizeConnection(values.connection as Connection))}>
+    <ConnectionFields server authentication="principals" targetCore="routeweaver/managed-xray" targetVersion="26.10.31-rw1" />
+    <Button type="submit">Save</Button>
+  </Form></UIProviders>);
+  const responseValue = await screen.findByLabelText("响应头值");
+  expect((responseValue as HTMLInputElement).value).toBe("existing");
+  await userEvent.clear(responseValue);
+  await userEvent.type(responseValue, "updated{enter}alternate");
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(save).toHaveBeenCalledOnce());
+  expect(save.mock.calls[0][0].transport).toEqual({
+    type: "tcp", tcpHttpHeader: true, tcpHttpResponseHeaderValues: { "X-Fixture": ["updated", "alternate"] },
+  });
+});
+
+it("clears obsolete SOCKS UDP fragmentation while preserving the idle timeout", async () => {
+  const save = vi.fn();
+  render(
+    <QueryClientProvider client={new QueryClient()}><UIProviders>
+      <Form initialValues={{ udp: { fragment: false, timeoutSeconds: 17 } }} onFinish={save}>
+        <ListenerNetworkFields adapter="routeweaver/managed-sing-box" version="1.14.4-rw1" protocol="socks" />
+        <Button type="submit">Save</Button>
+      </Form>
+    </UIProviders></QueryClientProvider>,
+  );
+  expect(screen.queryByLabelText("UDP 分片")).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "清除不支持的设置" }));
+  await userEvent.click(screen.getByRole("button", { name: "UDP 设置" }));
+  expect(screen.getByLabelText("UDP NAT 超时（秒）")).toHaveProperty("value", "17");
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(save).toHaveBeenCalledOnce());
+  expect(save.mock.calls[0][0].udp).toEqual({ timeoutSeconds: 17, fragment: undefined });
+});
+
+it("preserves explicit UDP fragmentation off on a sing-box Shadowsocks listener", async () => {
+  const save = vi.fn();
+  render(
+    <QueryClientProvider client={new QueryClient()}><UIProviders>
+      <Form initialValues={{ udp: { timeoutSeconds: 29 } }} onFinish={save}>
+        <ListenerNetworkFields adapter="routeweaver/managed-sing-box" version="1.14.4-rw1" protocol="shadowsocks" />
+        <Button type="submit">Save</Button>
+      </Form>
+    </UIProviders></QueryClientProvider>,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "UDP 设置" }));
+  await userEvent.click(screen.getByRole("combobox", { name: "UDP 分片" }));
+  await userEvent.click(screen.getByRole("option", { name: "关闭" }));
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(save).toHaveBeenCalledOnce());
+  expect(save.mock.calls[0][0].udp).toEqual({ timeoutSeconds: 29, fragment: false });
+});
+
+it("saves a sing-box listener interface", async () => {
+  const save = vi.fn();
+  render(
+    <QueryClientProvider client={new QueryClient()}><UIProviders>
+      <Form onFinish={save}>
+        <ListenerNetworkFields adapter="routeweaver/managed-sing-box" version="1.14.4-rw1" protocol="socks" />
+        <Button type="submit">Save</Button>
+      </Form>
+    </UIProviders></QueryClientProvider>,
+  );
+  await userEvent.type(screen.getByRole("textbox", { name: "监听网卡" }), "eth0");
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(save).toHaveBeenCalledOnce());
+  expect(save.mock.calls[0][0].listenInterface).toBe("eth0");
+});
+
+it("saves selected protocols for listener traffic sniffing", async () => {
+  const save = vi.fn();
+  render(
+    <QueryClientProvider client={new QueryClient()}><UIProviders>
+      <Form onFinish={save}>
+        <ListenerNetworkFields adapter="routeweaver/managed-xray" version="26.10.31-rw1" protocol="socks" />
+        <Button type="submit">Save</Button>
+      </Form>
+    </UIProviders></QueryClientProvider>,
+  );
+  await userEvent.click(screen.getByRole("switch", { name: "识别流量协议与域名" }));
+  await userEvent.click(screen.getByRole("combobox", { name: "用于域名分流的协议" }));
+  await userEvent.click(screen.getByRole("option", { name: "TLS" }));
+  await userEvent.keyboard("{Escape}");
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(save).toHaveBeenCalledOnce());
+  expect(save.mock.calls[0][0]).toMatchObject({ sniff: true, sniffProtocols: ["tls"] });
+});
+
+it("reads a local SSH key into the connection and preserves it on a failed file read", async () => {
+  const save = vi.fn();
+  const user = userEvent.setup();
+  render(
+    <UIProviders>
+      <Form initialValues={{ connection: {
+        protocol: "ssh", host: "ssh.example", port: 22, username: "user", sshHostKey: "fixture-host-key",
+      } }} onFinish={save}>
+        <ConnectionFields targetCore="routeweaver/managed-sing-box" targetVersion="1.14.4-rw1" />
+        <Button type="submit">Save</Button>
+      </Form>
+    </UIProviders>,
+  );
+  const picker = screen.getByLabelText("读取 SSH 私钥文件");
+  const key = "fixture private key";
+  const file = new File([key], "id_ed25519");
+  let finishRead!: (value: string) => void;
+  Object.defineProperty(file, "text", { value: () => new Promise<string>(resolve => { finishRead = resolve; }) });
+  await user.upload(picker, file);
+  await screen.findByText("正在读取 SSH 私钥");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(save).not.toHaveBeenCalled();
+  finishRead(key);
+  await waitFor(() => expect(screen.getByLabelText("SSH 私钥")).toHaveProperty("value", key));
+
+  const unreadable = new File(["fixture"], "unreadable");
+  Object.defineProperty(unreadable, "text", { value: async () => { throw new Error("read failed"); } });
+  await user.upload(picker, unreadable);
+  await screen.findByText("无法读取 SSH 私钥文件");
+  expect(screen.getByLabelText("SSH 私钥")).toHaveProperty("value", key);
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  expect(save.mock.calls[0][0].connection.sshPrivateKey).toBe(key);
+});
+
+
+it("renders and saves sing-box outbound TLS advanced options while hiding spoof on REALITY and hiding options on Naive and QUIC", async () => {
+  const save = vi.fn();
+  const user = userEvent.setup();
+  render(
+    <UIProviders>
+      <Form
+        initialValues={{
+          connection: {
+            protocol: "vless",
+            host: "edge.example",
+            port: 443,
+            uuid: "00000000-0000-4000-8000-000000000001",
+            tls: { enabled: true, serverName: "edge.example" },
+          },
+        }}
+        onFinish={(values) => save(normalizeConnection(values.connection as Connection))}
+      >
+        <ConnectionFields targetCore="sing-box" targetVersion="1.14.4" />
+        <Button type="submit">Save</Button>
+      </Form>
+    </UIProviders>,
+  );
+
+  await user.click(screen.getByRole("button", { name: "TLS 进阶选项（sing-box）" }));
+  await user.click(screen.getByRole("switch", { name: "TLS 分片（Fragment）" }));
+  await user.type(screen.getByLabelText("分片回退延迟"), "300ms");
+  await user.click(screen.getByRole("switch", { name: "记录层分片（Record Fragment）" }));
+  await user.click(screen.getByRole("switch", { name: "内核发送加速（kTLS TX）" }));
+  await user.click(screen.getByRole("switch", { name: "内核接收加速（kTLS RX）" }));
+  await user.type(screen.getByLabelText("TLS 伪装域名（Spoof）"), "decoy.example");
+  await user.click(screen.getByRole("combobox", { name: "TLS 伪装模式" }));
+  await user.click(await screen.findByRole("option", { name: "wrong-sequence" }));
+
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(save).toHaveBeenCalledOnce());
+  expect(save.mock.calls[0][0].tls).toMatchObject({
+    enabled: true,
+    fragment: true,
+    fragmentFallbackDelay: "300ms",
+    recordFragment: true,
+    kernelTx: true,
+    kernelRx: true,
+    spoof: "decoy.example",
+    spoofMethod: "wrong-sequence",
+  });
+
+  cleanup();
+  render(
+    <UIProviders>
+      <Form
+        initialValues={{
+          connection: {
+            protocol: "vless",
+            host: "edge.example",
+            port: 443,
+            uuid: "00000000-0000-4000-8000-000000000001",
+            tls: { enabled: true, serverName: "edge.example", reality: { publicKey: "pk", shortId: "aa" } },
+          },
+        }}
+      >
+        <ConnectionFields targetCore="sing-box" targetVersion="1.14.4" />
+      </Form>
+    </UIProviders>,
+  );
+  await user.click(screen.getByRole("button", { name: "TLS 进阶选项（sing-box）" }));
+  expect(screen.getByRole("switch", { name: "TLS 分片（Fragment）" })).toBeTruthy();
+  expect(screen.queryByLabelText("TLS 伪装域名（Spoof）")).toBeNull();
+
+  cleanup();
+  render(
+    <UIProviders>
+      <Form
+        initialValues={{
+          connection: {
+            protocol: "naive",
+            host: "naive.example",
+            port: 443,
+            username: "u",
+            password: "p",
+            tls: { enabled: true, serverName: "naive.example" },
+          },
+        }}
+      >
+        <ConnectionFields targetCore="sing-box" targetVersion="1.14.4" />
+      </Form>
+    </UIProviders>,
+  );
+  expect(screen.queryByRole("button", { name: "TLS 进阶选项（sing-box）" })).toBeNull();
+});
+
+it("supports sing-box HTTP timeouts and gRPC keepalive on client outbounds while hiding them on managed listeners", async () => {
+  const save = vi.fn();
+  const user = userEvent.setup();
+  render(
+    <UIProviders>
+      <Form
+        initialValues={{
+          connection: {
+            protocol: "vless",
+            host: "edge.example",
+            port: 8443,
+            uuid: "00000000-0000-4000-8000-000000000001",
+            transport: { type: "http", path: "/h2" },
+          },
+        }}
+        onFinish={(values) => save(normalizeConnection(values.connection as Connection))}
+      >
+        <ConnectionFields targetCore="sing-box" targetVersion="1.14.4" />
+        <Button type="submit">Save</Button>
+      </Form>
+    </UIProviders>,
+  );
+  await user.type(screen.getByLabelText("HTTP 空闲超时（秒）"), "45");
+  await user.type(screen.getByLabelText("HTTP 探测超时（秒）"), "15");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(save).toHaveBeenCalledOnce());
+  expect(save.mock.calls[0][0].transport).toMatchObject({
+    type: "http",
+    httpIdleTimeoutSeconds: 45,
+    httpPingTimeoutSeconds: 15,
+  });
+
+  cleanup();
+  const saveGrpc = vi.fn();
+  render(
+    <UIProviders>
+      <Form
+        initialValues={{
+          connection: {
+            protocol: "vless",
+            host: "edge.example",
+            port: 8443,
+            uuid: "00000000-0000-4000-8000-000000000001",
+            transport: { type: "grpc", serviceName: "svc" },
+          },
+        }}
+        onFinish={(values) => saveGrpc(normalizeConnection(values.connection as Connection))}
+      >
+        <ConnectionFields targetCore="sing-box" targetVersion="1.14.4" />
+        <Button type="submit">Save</Button>
+      </Form>
+    </UIProviders>,
+  );
+  await user.type(screen.getByLabelText("空闲间隔（秒）"), "30");
+  await user.type(screen.getByLabelText("探测超时（秒）"), "10");
+  await user.click(screen.getByRole("switch", { name: "没有活动流时也探测" }));
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(saveGrpc).toHaveBeenCalledOnce());
+  expect(saveGrpc.mock.calls[0][0].transport).toMatchObject({
+    type: "grpc",
+    grpcKeepalive: { idleSeconds: 30, timeoutSeconds: 10, permitWithoutStream: true },
+  });
+
+  cleanup();
+  render(
+    <UIProviders>
+      <Form
+        initialValues={{
+          connection: {
+            protocol: "vless",
+            host: "0.0.0.0",
+            port: 8443,
+            transport: { type: "grpc", serviceName: "svc" },
+          },
+        }}
+      >
+        <ConnectionFields server authentication="principals" targetCore="routeweaver/managed-sing-box" targetVersion="1.14.4-rw1" />
+      </Form>
+    </UIProviders>,
+  );
+  expect(screen.queryByLabelText("空闲间隔（秒）")).toBeNull();
+  expect(screen.queryByLabelText("HTTP 空闲超时（秒）")).toBeNull();
+
+  cleanup();
+  render(
+    <UIProviders>
+      <Form
+        initialValues={{
+          connection: {
+            protocol: "vless",
+            host: "0.0.0.0",
+            port: 8443,
+            transport: { type: "grpc", serviceName: "svc" },
+          },
+        }}
+      >
+        <ConnectionFields server authentication="principals" targetCore="routeweaver/managed-xray" targetVersion="26.10.31-rw1" />
+      </Form>
+    </UIProviders>,
+  );
+  expect(screen.queryByLabelText("空闲间隔（秒）")).toBeNull();
+});
+
+it("renders inbound sing-box TLS key pin, dynamic certificate provider, and Trojan ALPN fallbacks", async () => {
+  const save = vi.fn();
+  const user = userEvent.setup();
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <UIProviders>
+        <Form
+          initialValues={{
+            connection: {
+              protocol: "trojan",
+              host: "0.0.0.0",
+              port: 443,
+              tls: { enabled: true, serverName: "trojan.example", alpn: ["h2", "http/1.1"] },
+            },
+          }}
+          onFinish={save}
+        >
+          <ListenerNetworkFields adapter="routeweaver/managed-sing-box" protocol="trojan" version="1.14.4-rw1" />
+          <Button type="submit">Save</Button>
+        </Form>
+      </UIProviders>
+    </QueryClientProvider>,
+  );
+
+  await user.click(screen.getByRole("switch", { name: "内核发送加速（kTLS TX）" }));
+  await user.type(screen.getByLabelText("客户端公钥 SHA-256 固定"), "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
+  await user.click(screen.getByRole("combobox", { name: "动态证书提供方（sing-box）" }));
+  await user.click(await screen.findByRole("option", { name: "内联 Cloudflare Origin CA" }));
+  await user.type(screen.getByLabelText("证书域名"), "trojan.example");
+  await user.type(screen.getByLabelText("Origin CA Key"), "synthetic-origin-ca-key");
+
+  await user.type(screen.getByLabelText("默认回落地址"), "127.0.0.1");
+  await user.type(screen.getByLabelText("默认回落端口"), "8080");
+  await user.click(screen.getByRole("button", { name: "添加回落规则" }));
+  await user.click(screen.getByRole("combobox", { name: "ALPN" }));
+  await user.click(await screen.findByRole("option", { name: "h2" }));
+  await user.type(screen.getByLabelText("目标地址"), "127.0.0.1");
+  await user.type(screen.getByLabelText("目标端口"), "8444");
+  expect(screen.queryByLabelText("发送 PROXY 协议头")).toBeNull();
+  expect(screen.queryByLabelText("SNI")).toBeNull();
+  expect(screen.queryByLabelText("请求路径")).toBeNull();
+
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(save).toHaveBeenCalledOnce());
+  expect(save.mock.calls[0][0]).toMatchObject({
+    tlsKernelTx: true,
+    tlsClientPublicKeySha256: ["AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="],
+    tlsCertificateProviderConfig: {
+      domain: ["trojan.example"],
+      originCaKey: "synthetic-origin-ca-key",
+    },
+    fallbackHost: "127.0.0.1",
+    fallbackPort: 8080,
+    fallbacks: [{ alpn: "h2", host: "127.0.0.1", port: 8444 }],
+  });
 });

@@ -17,6 +17,7 @@ for (const width of [390, 1440]) {
     const entry = { id: "identity-entry", name: "待核对入口", routeId: "direct", credentialVersion: "synthetic-version", status: "configured",
       connection: { protocol: "socks", host: "endpoint.invalid", port: 1080 } };
     const fixtures: Record<string, unknown> = {
+      "/api/branding": { name: "RouteWeaver", timezone: "UTC+8", registration: "invite" },
       "/api/auth/me": { user: { id: "reviewer", name: "审查管理员", role: "admin" }, csrfToken: "synthetic-only" },
       "/api/state": { users: [member], nodes: [], routes, revisions: [], capabilities: [] },
       "/api/services": [], "/api/published-routes": [], "/api/user-groups": [], "/api/rates": [], "/api/audit": [],
@@ -50,13 +51,14 @@ for (const width of [390, 1440]) {
       await settledTask(editor);
       const choice = editor.getByRole("combobox", { name: "授权线路", exact: true });
       await choice.click();
-      await expect(page.getByRole("option")).toHaveCount(3);
-      await expect(page.getByRole("option", { name: "协作线路，线路标识：direct", exact: true })).toBeVisible();
-      await expect(page.getByRole("option", { name: "协作线路，线路标识：group，线路标识：literal", exact: true })).toBeVisible();
-      await expect(page.getByRole("option", { name: /forbidden/ })).toHaveCount(0);
+      const options = page.getByRole("listbox").getByRole("option");
+      await expect(options).toHaveCount(3);
+      await expect(page.getByRole("listbox").getByRole("option", { name: "协作线路，线路标识：direct", exact: true })).toBeVisible();
+      await expect(page.getByRole("listbox").getByRole("option", { name: "协作线路，线路标识：group，线路标识：literal", exact: true })).toBeVisible();
+      await expect(page.getByRole("listbox").getByRole("option", { name: /forbidden/ })).toHaveCount(0);
       await capture("distinct-options");
       await page.getByRole("combobox", { name: "搜索选项", exact: true }).fill("group");
-      await page.getByRole("option", { name: "协作线路，线路标识：group", exact: true }).click();
+      await page.getByRole("listbox").getByRole("option", { name: "协作线路，线路标识：group", exact: true }).click();
       await expect(choice).toContainText("线路标识：group");
       await capture("selected-route");
       expect(blocked).toEqual([]);

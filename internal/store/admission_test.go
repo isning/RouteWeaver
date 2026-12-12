@@ -146,6 +146,44 @@ func TestAdmissionRenewalRespectsRevocationQuotaAndHolds(t *testing.T) {
 		})
 	}
 }
+func TestBatchServicePauseDeniesAdmissionRenewalAcrossListeners(t *testing.T) {
+	s, _, _, scope, now := admissionFixture(t)
+	if err := s.PutUser(domain.User{ID: "peer", Name: "Peer", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutEntitlement(service.Entitlement{
+		UserID: "peer", StartsAt: now.Add(-time.Hour), Cycle: service.CyclePolicy{Mode: "none"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	requests := []store.AdmissionRequest{
+		admissionRequest("entry1", "192.0.2.10", "first"),
+		admissionRequest("entry2", "192.0.2.10", "second"),
+	}
+	for _, request := range requests {
+		if lease, err := s.AcquireAdmission(scope, request, now); err != nil || !lease.Allowed {
+			t.Fatalf("initial admission for %s: %+v %v", request.EntryID, lease, err)
+		}
+	}
+	for _, paused := range []bool{true, false} {
+		if err := s.SetUserServicePausedBatch("operator", []string{"account", "peer"}, paused); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(time.Second)
+		for _, request := range requests {
+			renewal, err := s.AcquireAdmission(scope, request, now)
+			if err != nil || renewal.Allowed == paused || (paused && renewal.Reason != "paused") {
+				t.Fatalf("renewal for %s with paused=%t: %+v %v", request.EntryID, paused, renewal, err)
+			}
+		}
+		fresh := admissionRequest("entry1", "192.0.2.10", "new-connection")
+		if lease, err := s.AcquireAdmission(scope, fresh, now); err != nil || lease.Allowed == paused ||
+			(paused && lease.Reason != "paused") {
+			t.Fatalf("new admission with paused=%t: %+v %v", paused, lease, err)
+		}
+	}
+}
+
 func TestAdmissionIPClaimIsAtomicAcrossStoreHandles(t *testing.T) {
 	s, path, key, scope, now := admissionFixture(t)
 	other, e := store.Open(path, key)

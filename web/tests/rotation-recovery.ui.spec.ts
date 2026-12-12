@@ -35,7 +35,7 @@ for (const { width, origin } of [
       hostId: "host",
       name: "入口实例",
       adapterId: "routeweaver/managed-xray",
-      version: "26.3.27-rw1",
+      version: "26.10.31-rw1",
     };
     const listener = {
       id: "entry",
@@ -84,6 +84,7 @@ for (const { width, origin } of [
         }
       } else {
         const data: Record<string, unknown> = {
+          "/api/branding": { name: "RouteWeaver", timezone: "UTC+8", registration: "invite" },
           "/api/auth/me": {
             user: { id: "administrator", name: "Administrator", role: "admin" },
             csrfToken: "synthetic-csrf",

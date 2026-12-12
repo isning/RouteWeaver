@@ -5,6 +5,7 @@ import type {
   MatchExpression,
   ServerProgram,
 } from "./types";
+const compactListenerLimit = 4;
 /** A program is one listener's policy, not one hop in the programs array. */
 export function ServerForwarding({
   programs,
@@ -17,15 +18,18 @@ export function ServerForwarding({
   compact?: boolean;
   onRefreshListener?: (endpointId: string) => void;
 }) {
+  // A list cell previews the first listeners; the detail view lists all of them.
+  const visible = compact ? programs.slice(0, compactListenerLimit) : programs;
+  const hidden = programs.length - visible.length;
   return (
     <div
       className={
         compact
-          ? "server-forwarding grid min-w-0 max-w-full whitespace-normal [overflow-wrap:anywhere] gap-3 [&>section]:min-w-0 [&_dl]:grid [&_dl]:gap-1 [&_dl>div]:grid [&_dl>div]:min-w-0 [&_dl>div]:gap-x-1.5 [&_dt]:text-muted-foreground [&_dd]:min-w-0 [&_dd]:max-w-full [&_dd]:[overflow-wrap:anywhere]"
+          ? "server-forwarding grid min-w-0 max-w-full whitespace-normal [overflow-wrap:anywhere] gap-3 [&>section]:min-w-0 [&_dl]:grid [&_dl]:gap-0.5 [&_dl>div]:min-w-0 [&_dt]:text-muted-foreground [&_dd]:min-w-0 [&_dd]:max-w-full [&_dd]:[overflow-wrap:anywhere]"
           : "server-forwarding grid min-w-0 max-w-full [overflow-wrap:anywhere] gap-4 [&>section]:min-w-0 [&>section]:border-b [&>section]:py-4 [&>section:last-child]:border-0 [&_dl]:grid [&_dl]:gap-3 [&_dl>div]:grid [&_dl>div]:gap-1 sm:[&_dl>div]:grid-cols-[minmax(100px,1fr)_minmax(0,2fr)] sm:[&_dl>div]:gap-4 [&_dt]:text-muted-foreground [&_dd]:min-w-0 [&_dd]:max-w-full [&_dd]:[overflow-wrap:anywhere]"
       }
     >
-      {programs.map((program) => (
+      {visible.map((program) => (
         <section
           key={program.listener.id}
           aria-label={`${program.listener.name}的转发`}
@@ -64,42 +68,38 @@ export function ServerForwarding({
               </ActionButton>
             )}
           </div>
-          <dl className={compact ? "text-xs leading-relaxed" : undefined}>
-            {(program.principals || []).map((principal, index) => (
-              <div key={`${principal.accountId}:${principal.routeId}:${index}`}>
+          {compact ? (
+            <CompactForwarding program={program} />
+          ) : (
+            <dl>
+              {(program.principals || []).map((principal, index) => (
+                <div key={`${principal.accountId}:${principal.routeId}:${index}`}>
+                  <dt>
+                    <span className="block">用户入口 {principal.accountId}</span>{" "}
+                    <span className="block">线路 {principal.routeId}</span>
+                  </dt>
+                  <dd>{actionLabel(program, principal.action)}</dd>
+                </div>
+              ))}
+              {(program.rules || []).map((rule, index) => (
+                <div key={rule.id}>
+                  <dt>
+                    <span className="block">规则 {index + 1}</span>{" "}
+                    <span className="block">{matchLabel(rule.match)}</span>
+                  </dt>
+                  <dd>{actionLabel(program, rule.action)}</dd>
+                </div>
+              ))}
+              <div>
                 <dt>
-                  <span className="block">用户入口 {principal.accountId}</span>{" "}
-                  <span className="block">线路 {principal.routeId}</span>
+                  {program.rules?.length || program.principals?.length
+                    ? "其余流量"
+                    : "默认流量"}
                 </dt>
-                <dd>{actionLabel(program, principal.action)}</dd>
+                <dd>{defaultLabel(program)}</dd>
               </div>
-            ))}
-            {(program.rules || []).map((rule, index) => (
-              <div key={rule.id}>
-                <dt>
-                  <span className="block">规则 {index + 1}</span>{" "}
-                  <span className="block">{matchLabel(rule.match)}</span>
-                </dt>
-                <dd>{actionLabel(program, rule.action)}</dd>
-              </div>
-            ))}
-            <div>
-              <dt
-                className={
-                  compact &&
-                  !program.rules?.length &&
-                  !program.principals?.length
-                    ? "sr-only"
-                    : undefined
-                }
-              >
-                {program.rules?.length || program.principals?.length
-                  ? "其余流量"
-                  : "默认流量"}
-              </dt>
-              <dd>{defaultLabel(program)}</dd>
-            </div>
-          </dl>
+            </dl>
+          )}
           {!compact && !!program.connectors?.length && (
             <details className="server-forwarding-connectors mt-4 rounded-lg border bg-muted/20 p-3 text-sm [&_summary]:cursor-pointer [&_summary]:font-medium [&_summary]:text-muted-foreground [&_dl]:mt-3">
               <summary>
@@ -120,8 +120,78 @@ export function ServerForwarding({
           )}
         </section>
       ))}
+      {hidden > 0 && (
+        <p className="text-xs text-muted-foreground">另有 {hidden} 个监听，打开转发路径查看</p>
+      )}
     </div>
   );
+}
+/**
+ * One line per branch in a list cell: grouped user entries, rule count and
+ * the fallback. Account and route identifiers stay in the detail view.
+ */
+function CompactForwarding({ program }: { program: ServerProgram }) {
+  const groups = principalGroups(program);
+  const rules = program.rules || [];
+  const fallback = defaultLabel(program);
+  const routes = new Set(groups.map((group) => group.routeId));
+  // Collapse only when nothing would be lost: one route, one outcome, no rules.
+  const uniform =
+    !rules.length &&
+    routes.size === 1 &&
+    groups.every((group) => group.label === fallback);
+  const entries = (count: number, accounts: string[]) =>
+    count === 1 ? `用户入口 ${accounts[0]}` : `${count} 个用户入口`;
+  const rows: { key: string; term: string; detail?: string; value: string }[] = [];
+  if (uniform) {
+    const accounts = groups.flatMap((group) => group.accounts);
+    rows.push({ key: "all", term: entries(accounts.length, accounts), detail: `线路 ${groups[0].routeId}`, value: fallback });
+  } else {
+    for (const group of groups)
+      rows.push({
+        key: group.key,
+        term: entries(group.accounts.length, group.accounts),
+        detail: `线路 ${group.routeId}`,
+        value: group.label,
+      });
+    rules.forEach((rule, index) =>
+      rows.push({
+        key: rule.id,
+        term: `规则 ${index + 1}`,
+        detail: matchLabel(rule.match),
+        value: actionLabel(program, rule.action),
+      }),
+    );
+    rows.push({
+      key: "default",
+      term: groups.length || rules.length ? "其余流量" : "",
+      value: fallback,
+    });
+  }
+  return (
+    <dl className="text-xs leading-relaxed">
+      {rows.map((row) => (
+        <div key={row.key} className="flex flex-wrap items-baseline gap-x-1.5">
+          <dt className={row.term ? "flex flex-wrap gap-x-1.5" : "sr-only"}>
+            <span>{row.term || "默认流量"}</span>
+            {row.detail && <span>{row.detail}</span>}
+          </dt>
+          <dd className="font-medium text-foreground">{row.value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+function principalGroups(program: ServerProgram) {
+  const groups = new Map<string, { key: string; routeId: string; label: string; accounts: string[] }>();
+  for (const principal of program.principals || []) {
+    const label = actionLabel(program, principal.action);
+    const key = `${principal.routeId}\u0000${label}`;
+    const group = groups.get(key) ?? { key, routeId: principal.routeId, label, accounts: [] };
+    group.accounts.push(principal.accountId);
+    groups.set(key, group);
+  }
+  return [...groups.values()];
 }
 function destination(connection?: { host: string; port: number }) {
   if (
@@ -136,7 +206,7 @@ function destination(connection?: { host: string; port: number }) {
     : connection.host;
   return `${host}:${connection.port}`;
 }
-function connectors(program: ServerProgram) {
+function connectors(program: ServerProgram): NonNullable<ServerProgram["connectors"]> {
   return program.connectors?.length
     ? program.connectors
     : (program.egress || []).map((connection, index) => ({
@@ -155,7 +225,7 @@ export function connectorPath(
   const connector = connectors(program).find((item) => item.id === id);
   if (!connector) return `连接器不可用：${id || "未指定"}`;
   const next = new Set(visited).add(id);
-  const target = destination(connector.connection);
+  const target = connector.wireGuard ? `WireGuard 连接器 ${connector.id}` : destination(connector.connection);
   return connector.via
     ? `${connectorPath(program, connector.via, next)} → ${target}`
     : target;
@@ -167,6 +237,8 @@ export function actionLabel(program: ServerProgram, action?: ActionRef) {
   if (action?.kind === "direct") return "直连";
   if (action?.kind === "forward")
     return `转发至 ${connectorPath(program, action.ref || "")}`;
+  if (action?.kind === "balancer")
+    return `按健康状态选择 ${program.balancers?.find((item) => item.id === action.ref)?.name || action.ref || "不可用的组"}`;
   return action?.kind ? `未识别的处理方式：${action.kind}` : "未设置处理方式";
 }
 export function defaultLabel(program: ServerProgram) {
@@ -196,8 +268,26 @@ export function matchLabel(match?: MatchExpression, depth = 0): string {
       return `域名 ${value}`;
     case "domain-suffix":
       return `域名后缀 ${value}`;
+    case "domain-keyword":
+      return `域名包含关键字 ${value}`;
+    case "domain-regex":
+      return `域名正则 ${value}`;
+    case "application-protocol":
+      return `识别到的协议 ${value.toUpperCase()}`;
+    case "network":
+      return `传输协议 ${value.toUpperCase()}`;
+    case "source-port":
+      return `来源端口 ${value}`;
+    case "destination-port":
+      return `目标端口 ${value}`;
+    case "source-ip-cidr":
+      return `来源 IP 网段 ${value}`;
     case "ip-cidr":
       return `IP 网段 ${value}`;
+    case "geoip":
+      return `GeoIP 分类 ${value}`;
+    case "geosite":
+      return `GeoSite 分类 ${value}`;
     case "resource":
       return `规则资源 ${value}`;
     case "and":

@@ -1,54 +1,37 @@
 package render_test
 
 import (
-	"context"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"routeweaver/internal/domain"
 	"routeweaver/internal/render"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestNativeCompletedProtocolOptions(t *testing.T) {
-	for _, adapter := range []string{"mihomo", "sing-box", "sing-box-current", "sing-box-server", "sing-box-server-current", "xray-server", "xray-server-historical"} {
-		for _, kind := range []string{"xhttp", "hy2-hop", "2022-blake3-aes-128-gcm", "2022-blake3-aes-256-gcm", "2022-blake3-chacha20-poly1305", "ss2022-user-keys"} {
-			if kind == "xhttp" && !strings.HasPrefix(adapter, "xray-server") {
+	targets := []nativeTarget{
+		{render.Target{AdapterID: "mihomo", Version: render.MihomoVersion}, "mihomo", "ROUTEWEAVER_MIHOMO_BIN"},
+		{render.Target{AdapterID: "sing-box", Version: render.SingBoxVersion}, "sing-box", "ROUTEWEAVER_SINGBOX_BIN"},
+		nativeManagedServerTargets()[0],
+		nativeManagedServerTargets()[1],
+	}
+	for _, target := range targets {
+		for _, kind := range []string{"xhttp", "hy2-hop", "hy2-gecko", "2022-blake3-aes-128-gcm", "2022-blake3-aes-256-gcm", "2022-blake3-chacha20-poly1305", "ss2022-user-keys"} {
+			if kind == "xhttp" && !target.isManaged() {
 				continue
 			}
-			if strings.Contains(adapter, "server") && (kind == "hy2-hop" || kind == "ss2022-user-keys") {
+			if kind == "xhttp" && target.AdapterID != render.ServerAdapterManagedXray {
 				continue
 			}
-			t.Run(adapter+"/"+kind, func(t *testing.T) {
-				env := "ROUTEWEAVER_MIHOMO_BIN"
-				if adapter == "sing-box" || adapter == "sing-box-server" {
-					env = "ROUTEWEAVER_SINGBOX_BIN"
+			if target.isManaged() && (kind == "hy2-hop" || kind == "hy2-gecko" || kind == "ss2022-user-keys") {
+				continue
+			}
+			t.Run(target.kind+"/"+kind, func(t *testing.T) {
+				if target.isManaged() && kind == "2022-blake3-chacha20-poly1305" {
+					t.Skip("SS2022 ChaCha is not supported for per-user server authentication")
 				}
-				if strings.HasSuffix(adapter, "current") || strings.HasPrefix(adapter, "xray-server") {
-					env = "ROUTEWEAVER_STOCK_CORE_BIN_DIR"
-				}
-				binary := os.Getenv(env)
-				if binary == "" {
-					t.Skip("native validator not requested: " + env)
-				}
-				version := render.SingBoxVersion
-				targetAdapter := adapter
-				if adapter == "mihomo" {
-					version = render.MihomoVersion
-				}
-				if adapter == "sing-box-current" || adapter == "sing-box-server-current" {
-					targetAdapter = "sing-box"
-					version = render.StockSingBoxVersion
-					binary = filepath.Join(binary, "sing-box-"+version+"-linux-amd64")
-				}
-				if strings.HasPrefix(adapter, "xray-server") {
-					version = render.StockXrayVersion
-					if adapter == "xray-server-historical" {
-						version = render.HistoricalStockXrayVersion
-					}
-					binary = filepath.Join(binary, "xray-"+version+"-linux-amd64")
+				if os.Getenv(target.env) == "" {
+					t.Skip("native validator not requested: " + target.env)
 				}
 				key := "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
 				if kind == "2022-blake3-aes-128-gcm" {
@@ -62,22 +45,33 @@ func TestNativeCompletedProtocolOptions(t *testing.T) {
 				if kind == "xhttp" {
 					c = domain.Connection{Protocol: "vless", Host: "127.0.0.1", Port: 18443, UUID: "00000000-0000-4000-8000-000000000001", Transport: &domain.TransportOptions{Type: "xhttp", Path: "/proxy", Mode: "packet-up"}}
 				}
-				if kind == "hy2-hop" {
+				if kind == "hy2-hop" || kind == "hy2-gecko" {
 					c = hysteria2Connection()
-					c.Hysteria2 = &domain.Hysteria2Options{Obfs: &domain.ObfuscationOptions{Type: "salamander", Password: "synthetic-obfs"}, UpMbps: 100, DownMbps: 200, ServerPorts: []string{"443", "10000:10010"}, HopIntervalSeconds: 30}
+					obfs := &domain.ObfuscationOptions{Type: "salamander", Password: "synthetic-obfs"}
+					if kind == "hy2-gecko" {
+						obfs = &domain.ObfuscationOptions{Type: "gecko", Password: "synthetic-obfs", MinPacketSize: 600, MaxPacketSize: 1100}
+					}
+					c.Hysteria2 = &domain.Hysteria2Options{Obfs: obfs, UpMbps: 100, DownMbps: 200, ServerPorts: []string{"443", "10000:10010"}, HopIntervalSeconds: 30}
 				}
 				var artifacts []domain.Artifact
-				if strings.Contains(adapter, "server") {
-					serverAdapter := render.ServerAdapterXray
-					if strings.HasPrefix(adapter, "sing-box") {
-						serverAdapter = render.ServerAdapterSingBox
-					}
-					ir := serverIR(serverAdapter, version)
+				if target.isManaged() {
+					ir := serverIR(target.AdapterID, target.Version)
 					ir.Programs[0].Listener.Connection = c
+					if c.Protocol == "shadowsocks" {
+						serverKey, userKey, _ := strings.Cut(c.Password, ":")
+						if userKey == "" {
+							userKey = "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+							if c.Method == "2022-blake3-aes-128-gcm" {
+								userKey = "AQAAAAAAAAAAAAAAAAAAAA=="
+							}
+						}
+						ir.Programs[0].Listener.Connection.Password = serverKey
+						setTestListenerPrincipal(&ir.Programs[0], domain.PrincipalCredential{Password: userKey})
+					}
 					ir.Programs[0].Egress = nil
 					ir.Programs[0].TLS = nil
 					var err error
-					artifacts, err = render.DefaultServers().Render(ir)
+					artifacts, err = renderNativeServer(ir)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -87,38 +81,51 @@ func TestNativeCompletedProtocolOptions(t *testing.T) {
 					p.Endpoints[0].Connection = c
 					p.Groups = nil
 					p.Rules = nil
-					r, err := render.DefaultClients().Render(p, render.Target{AdapterID: targetAdapter, Version: version}, render.FullConfig)
+					r, err := render.DefaultClients().Render(p, target.Target, render.FullConfig)
 					if err != nil {
 						t.Fatal(err)
 					}
 					artifacts = r.Artifacts
 				}
-				dir := t.TempDir()
-				for _, a := range artifacts {
-					path := filepath.Join(dir, a.Path)
-					if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-						t.Fatal(err)
-					}
-					if err := os.WriteFile(path, []byte(a.Content), 0600); err != nil {
-						t.Fatal(err)
-					}
-				}
-				path := filepath.Join(dir, artifacts[0].Path)
-				args := []string{"check", "-c", path}
-				if adapter == "mihomo" {
-					args = []string{"-t", "-d", dir, "-f", path}
-				}
-				if strings.HasPrefix(adapter, "xray-server") {
-					args = []string{"run", "-test", "-format", "json", "-config", path}
-				}
-				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-				defer cancel()
-				cmd := exec.CommandContext(ctx, binary, args...)
-				cmd.Dir = dir
-				if out, err := cmd.CombinedOutput(); err != nil {
-					t.Fatalf("native parser: %v\n%s", err, out)
-				}
+				target.checkArtifacts(t, artifacts)
 			})
 		}
 	}
+}
+
+func TestNativeUDPOverTCPOutboundConfiguration(t *testing.T) {
+	for _, candidate := range nativeProtocolTargets()[:2] {
+		t.Run(candidate.AdapterID+"/"+candidate.Version, func(t *testing.T) {
+			profile := clientProfile()
+			profile.Endpoints[1].Connection.UDPOverTCPVersion = 2
+			v1 := profile.Endpoints[1]
+			v1.ID, v1.Name = "uot-v1", "UoT v1"
+			v1.Connection.UDPOverTCPVersion = 1
+			profile.Endpoints = append(profile.Endpoints, v1)
+			if candidate.AdapterID == "sing-box" {
+				profile.Endpoints[0].Connection.UDPOverTCPVersion = 2
+			}
+			result, err := render.DefaultClients().Render(profile, candidate.Target, render.FullConfig)
+			if err != nil {
+				t.Fatal(err)
+			}
+			candidate.checkArtifacts(t, result.Artifacts)
+		})
+	}
+}
+
+func TestNativeSingBoxOutboundBrutal(t *testing.T) {
+	target := nativeProtocolTargets()[1]
+	t.Run(target.Version, func(t *testing.T) {
+		profile := clientProfile()
+		profile.Endpoints[1].Connection.Multiplex = &domain.OutboundMultiplexOptions{
+			Enabled: true, Protocol: "h2mux",
+			Brutal: &domain.TCPBrutalOptions{UpMbps: 50, DownMbps: 100},
+		}
+		result, err := render.DefaultClients().Render(profile, target.Target, render.FullConfig)
+		if err != nil {
+			t.Fatal(err)
+		}
+		target.checkArtifacts(t, result.Artifacts)
+	})
 }

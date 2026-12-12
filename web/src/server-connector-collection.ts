@@ -3,8 +3,8 @@ import type { ServerProgram } from "./types";
 type Connector = NonNullable<ServerProgram["connectors"]>[number];
 type Result = { program?: ServerProgram; error?: string };
 const targets: Record<string, string[]> = {
-  "routeweaver/xray": ["26.3.27", "26.10.29", "26.10.31"],
-  "routeweaver/sing-box": ["1.14.3", "1.14.4"],
+  "routeweaver/managed-xray": ["26.10.31-rw1"],
+  "routeweaver/managed-sing-box": ["1.14.4-rw1"],
 };
 
 function collectionShapeReason(program: ServerProgram) {
@@ -20,8 +20,6 @@ export function connectorCollectionEditReason(program: ServerProgram, schemaVers
   const shapeReason = collectionShapeReason(program);
   if (shapeReason) return shapeReason;
   if (schemaVersion !== "1.0") return "此配置版本请使用完整 JSON 编辑。";
-  if (program.instance.adapterId === "routeweaver/managed-xray" || program.listener.authentication === "principals" || program.principals?.length)
-    return "此监听关联用户入口或托管计量，连接器集合仅供查看。";
   if (!targets[program.instance.adapterId]?.includes(program.instance.version)) return "此核心版本不支持连接器集合表单，请使用完整 JSON。";
   if (program.egress?.length) return "顺序出口不能与命名连接器混用，请先在完整 JSON 中明确转换。";
   for (const connector of program.connectors || []) {
@@ -48,6 +46,10 @@ export function addServerConnector(program: ServerProgram, schemaVersion: string
   const reason = connectorAddReason(program, schemaVersion);
   if (reason) return { error: reason };
   const next = { ...program, connectors: [...(program.connectors || []), connector] };
+  if (connector.wireGuard || connector.openVpn || connector.tailscale) {
+    const error = connectorEditReason(next, schemaVersion, connector.id);
+    return error ? { error } : { program: next };
+  }
   return updateServerConnector(next, schemaVersion, connector.id, {
     host: connector.connection?.host,
     port: String(connector.connection?.port ?? ""),
@@ -67,7 +69,7 @@ export function serverConnectorReferences(program: ServerProgram, id: string): s
   return references;
 }
 function extraKeys(value: object | undefined, known: string[]) {
-  return !!value && Object.keys(value).some((key) => !known.includes(key));
+  return !!value && Object.entries(value).some(([key, field]) => field !== undefined && !known.includes(key));
 }
 function unknownConnection(c: ServerProgram["listener"]["connection"]) {
   return extraKeys(c, ["host", "port", "protocol", "username", "password", "method", "uuid", "flow", "packetEncoding", "vmessSecurity", "tls", "transport"]) ||
@@ -81,7 +83,7 @@ function unknownCondition(match: ServerProgram["rules"][number]["match"]) {
   for (let index = 0; index < queue.length; index++) {
     const condition = queue[index];
     if (!condition || typeof condition !== "object" || seen.has(condition) || extraKeys(condition, ["op", "value", "children"]) ||
-      !["domain", "domain-suffix", "ip-cidr", "resource", "and", "or", "not"].includes(condition.op)) return true;
+      !["domain", "domain-suffix", "ip-cidr", "geoip", "geosite", "source-ip-cidr", "destination-port", "source-port", "network", "application-protocol", "resource", "and", "or", "not"].includes(condition.op)) return true;
     seen.add(condition);
     if (condition.children !== undefined) {
       if (!Array.isArray(condition.children)) return true;
@@ -91,16 +93,17 @@ function unknownCondition(match: ServerProgram["rules"][number]["match"]) {
   return false;
 }
 function unknownReferences(program: ServerProgram) {
-  if (extraKeys(program, ["instance", "listener", "egress", "rules", "resources", "tls", "defaultAction", "connectors", "principals", "destinationPolicy"])) return true;
-  if (extraKeys(program.instance, ["id", "name", "hostId", "adapterId", "version"]) ||
+  if (extraKeys(program, ["instance", "listener", "egress", "rules", "resources", "tls", "defaultAction", "connectors", "principals", "destinationPolicy", "xrayFreedom"])) return true;
+  if (extraKeys(program.instance, ["id", "name", "hostId", "adapterId", "version", "nativeOverride"]) ||
     extraKeys(program.listener, ["revisionToken", "authentication", "id", "instanceId", "name", "connection"]) || unknownConnection(program.listener.connection) ||
     extraKeys(program.tls, ["certificatePem", "privateKeyPem", "certificatePath", "keyPath", "reality"]) ||
-    extraKeys(program.tls?.reality, ["privateKey", "handshakeServer", "handshakePort", "shortIds", "serverNames"]) ||
-    extraKeys(program.destinationPolicy, ["allowCidrs"])) return true;
+    extraKeys(program.tls?.reality, ["privateKey", "handshakeServer", "handshakePort", "shortIds", "serverNames", "maxTimeDifferenceMs"]) ||
+    extraKeys(program.destinationPolicy, ["allowCidrs"]) ||
+    extraKeys(program.xrayFreedom, ["redirectHost", "redirectPort", "proxyProtocol", "domainStrategy"])) return true;
   if (extraKeys(program.defaultAction, ["kind", "ref"]) || (program.defaultAction && !["direct", "reject", "forward"].includes(program.defaultAction.kind))) return true;
   for (const rule of program.rules || []) if (!rule?.action || extraKeys(rule, ["id", "match", "action"]) || extraKeys(rule.action, ["kind", "ref"]) || !["direct", "reject", "forward"].includes(rule.action.kind) || unknownCondition(rule.match)) return true;
   for (const resource of program.resources || []) if (extraKeys(resource, ["revisionToken", "acceptedVersion", "sizeBytes", "canRefresh", "acceptedAt", "refreshStatus", "lastRefreshError", "inspection", "id", "name", "ownerId", "revision", "digest", "format", "formatVersion", "behavior", "location", "path", "url", "visibility", "updatePolicy", "intervalSeconds"])) return true;
-  for (const connector of program.connectors || []) if (extraKeys(connector, ["id", "connection", "via"]) || unknownConnection(connector.connection)) return true;
+  for (const connector of program.connectors || []) if (extraKeys(connector, ["id", "connection", "via", "wireGuard", "openVpn", "openVpnDns", "openConnect", "tailscale"]) || unknownConnection(connector.connection)) return true;
   return false;
 }
 export function removeServerConnector(program: ServerProgram, schemaVersion: string, id: string): Result {

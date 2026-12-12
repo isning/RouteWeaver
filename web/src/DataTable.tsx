@@ -121,7 +121,7 @@ export function RowActionMenu({ name, disabled = false, actions }: {
   const [open, setOpen] = useState(false);
   return <DropdownMenu open={open} onOpenChange={setOpen}>
     <DropdownMenuTrigger asChild>
-      <Button ref={trigger} variant="ghost" size="icon" className="size-11" disabled={disabled} aria-label={`更多操作 ${name}`}>
+      <Button ref={trigger} variant="ghost" size="icon" className="size-11 sm:size-9" disabled={disabled} aria-label={`更多操作 ${name}`}>
         <Ellipsis aria-hidden="true" />
       </Button>
     </DropdownMenuTrigger>
@@ -134,7 +134,7 @@ export function RowActionMenu({ name, disabled = false, actions }: {
       trigger.current.focus();
       if (!disabled && !action.disabled) action.run();
     }}>
-      {actions.map(action => <DropdownMenuItem key={action.label} className="min-h-11"
+      {actions.map(action => <DropdownMenuItem key={action.label} className="min-h-11 sm:min-h-8"
         disabled={disabled || action.disabled} aria-describedby={action.describedBy}
         onSelect={() => { requested.current = action.label; setOpen(false); }}>
         {action.icon}{action.label}
@@ -460,7 +460,7 @@ export function DataTable<T extends object>({
       column?.pin &&
         (header
           ? "bg-muted"
-          : "bg-background group-hover/row:bg-muted group-focus-within/row:bg-muted group-data-[state=selected]/row:bg-muted"),
+          : "bg-card group-hover/row:bg-[color-mix(in_oklch,var(--muted)_55%,var(--card))] group-focus-within/row:bg-[color-mix(in_oklch,var(--muted)_55%,var(--card))] group-data-[state=selected]/row:bg-accent"),
       column?.className,
     );
   };
@@ -509,7 +509,7 @@ export function DataTable<T extends object>({
         </p>
       )}
       <div
-        className="overflow-hidden rounded-xl border bg-card [&>[data-slot=table-container]]:max-h-[var(--table-max-height)] [&>[data-slot=table-container]]:focus-visible:outline-2 [&>[data-slot=table-container]]:focus-visible:-outline-offset-2 [&>[data-slot=table-container]]:focus-visible:outline-ring"
+        className="overflow-hidden rounded-lg border bg-card [&>[data-slot=table-container]]:max-h-[var(--table-max-height)] [&>[data-slot=table-container]]:focus-visible:outline-2 [&>[data-slot=table-container]]:focus-visible:-outline-offset-2 [&>[data-slot=table-container]]:focus-visible:outline-ring"
         style={
           maxHeight
             ? ({ "--table-max-height": `${maxHeight}px` } as CSSProperties)
@@ -636,7 +636,7 @@ export function DataTable<T extends object>({
               table.getRowModel().rows.map((row) => (
                 <Fragment key={row.id}>
                   <TableRow
-                    className="group/row hover:bg-muted focus-within:bg-muted"
+                    className="group/row hover:bg-[color-mix(in_oklch,var(--muted)_55%,var(--card))] focus-within:bg-[color-mix(in_oklch,var(--muted)_55%,var(--card))]"
                     data-row-key={row.id}
                     data-state={row.getIsSelected() ? "selected" : undefined}
                   >
@@ -644,7 +644,7 @@ export function DataTable<T extends object>({
                       <TableCell
                         className={
                           selection.pinned
-                            ? "sticky left-0 z-10 bg-background group-hover/row:bg-muted group-focus-within/row:bg-muted group-data-[state=selected]/row:bg-muted"
+                            ? "sticky left-0 z-10 bg-card group-hover/row:bg-[color-mix(in_oklch,var(--muted)_55%,var(--card))] group-focus-within/row:bg-[color-mix(in_oklch,var(--muted)_55%,var(--card))] group-data-[state=selected]/row:bg-accent"
                             : undefined
                         }
                       >

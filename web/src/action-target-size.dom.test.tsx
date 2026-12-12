@@ -6,7 +6,7 @@ import { ActionButton } from "./ui-patterns/actions";
 
 afterEach(cleanup);
 it.each([undefined, "sm", "icon"] as const)(
-  "keeps real task action hit targets at least 44px (size=%s)",
+  "keeps touch targets at 44px and the desktop console rhythm compact (size=%s)",
   async (size) => {
     render(
       <>
@@ -27,12 +27,17 @@ it.each([undefined, "sm", "icon"] as const)(
     document.head.append(style);
     try {
       for (const control of controls) {
+        // Narrow/touch layouts: 44px. jsdom does not apply the sm: media rule.
         expect(getComputedStyle(control).minHeight).toBe(
           "calc(var(--spacing) * 11)",
         );
         expect(getComputedStyle(control).minWidth).toBe(
           "calc(var(--spacing) * 11)",
         );
+        // Desktop: 36px standard actions, 32px explicitly compact actions.
+        const desktop = size === "sm" ? "8" : "9";
+        expect(control.classList.contains(`sm:min-h-${desktop}`)).toBe(true);
+        expect(control.classList.contains(`sm:min-w-${desktop}`)).toBe(true);
       }
     } finally {
       style.remove();

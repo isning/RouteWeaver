@@ -22,7 +22,15 @@ import { useConfirm } from "@/ui-patterns/confirmations";
 import { Notice } from "@/ui-patterns/notice";
 import { TaskSheet } from "@/ui-patterns/task-overlays";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { Layers } from "lucide-react";
+import {
+  type ReactNode,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { list, post, request } from "./api";
 import { useOptionalSessionAccess } from "./SessionBoundary";
 import { useFleetCreation } from "./useFleetCreation";
@@ -35,15 +43,16 @@ import {
   PageHeader,
   QueryState,
   Section,
+  StatusBadge,
 } from "./components";
 import { DataTable } from "./DataTable";
 import {
   fleetActionLabel,
   fleetStatus,
+  fleetStatusTone,
   fleetStrategyIssue,
   stagesFor,
   strategyAssignments,
-  type CoreRelease,
   type FleetAction,
   type FleetBatch,
   type FleetInput,
@@ -60,17 +69,32 @@ const base = "/admin/fleet-batches";
 const emptyInventory: Infrastructure = { hosts: [], instances: [], endpoints: [], links: [], deployments: [] };
 function serviceConsequence(
   input: Pick<FleetInput, "action" | "continuousService">,
-): string {
-  if (input.continuousService)
-    return "授权与配置有效时继续续期；确认核心退出后，最多自动恢复 3 次，依次等待 5、10、20 秒。达到上限、结果未确认或权限变化时暂停，必须重新检查；不会自动恢复已撤销的权限。停止核心或提交未勾选持续运行的替代操作，会关闭原持续授权。仅退出 Agent 进程不等于关闭授权。";
-  return input.action === "stop"
-    ? "执行停止时会关闭所选实例的持续授权，不会再自动恢复。"
-    : "本次不授予持续运行权限；执行时会关闭原有持续授权。现有核心仅保留当前有时限的运行授权，到期后停止。";
+): ReactNode {
+  if (input.continuousService) {
+    return (
+      <ul className="list-disc space-y-1 pl-4">
+        <li>授权与配置有效时继续续期；确认核心退出后，最多自动恢复 3 次，依次等待 5、10、20 秒。</li>
+        <li>达到上限、结果未确认或权限变化时暂停，必须重新检查；不会自动恢复已撤销的权限。</li>
+        <li>停止核心或提交未勾选持续运行的替代操作，会关闭原持续授权；仅退出 Agent 进程不等于关闭授权。</li>
+      </ul>
+    );
+  }
+  if (input.action === "stop") {
+    return <p>执行停止时会关闭所选实例的持续授权，不会再自动恢复。</p>;
+  }
+  return (
+    <ul className="list-disc space-y-1 pl-4">
+      <li>本次不授予持续运行权限；执行时会关闭原有持续授权。</li>
+      <li>现有核心仅保留当前有时限的运行授权，到期后停止。</li>
+    </ul>
+  );
 }
 function fleetAttemptFeedback(
   attempt: FleetTarget["attempts"][number],
 ): string {
   switch (attempt.code) {
+    case "agent_platform_mismatch":
+      return "发行包与服务器 Agent 平台不匹配，请重新预览并选择匹配的发行包。";
     case "review_required":
       return "当前计划需要重新检查。请重新预览后再安排执行。";
     case "authorization_or_configuration_changed":
@@ -149,17 +173,17 @@ export function FleetPage({
           继续核对创建结果
         </ActionButton>}
       />}
-      <QueryState
-        loading={history.isPending || infrastructure.isPending}
-        paused={history.isPaused || infrastructure.isPaused}
-        loadingLayout="table"
-        error={history.error || infrastructure.error}
-        retry={() => {
-          history.refetch();
-          infrastructure.refetch();
-        }}
-      >
-        <Section title="变更历史" variant="plain">
+      <Section variant="plain">
+        <QueryState
+          loading={history.isPending || infrastructure.isPending}
+          paused={history.isPaused || infrastructure.isPaused}
+          loadingLayout="table"
+          error={history.error || infrastructure.error}
+          retry={() => {
+            history.refetch();
+            infrastructure.refetch();
+          }}
+        >
           {!!history.data?.length && <ResourceToolbar label="查找执行任务"
             search={<SearchField ref={searchInput} type="search" aria-label="搜索执行任务"
               placeholder="搜索任务、转发路径或 ID" value={search}
@@ -204,16 +228,16 @@ export function FleetPage({
                 {
                   title: "范围",
                   render: (_, b) => (
-                    <span className="grid gap-1">
+                    <span className="inline-flex flex-wrap gap-x-3 gap-y-0.5 tabular-nums">
                       <span>{b.targets.length} 个实例</span>{" "}
-                      <span>{b.affectedUsers} 位用户</span>
+                      <span className="text-muted-foreground">{b.affectedUsers} 位用户</span>
                     </span>
                   ),
                 },
                 {
                   title: "状态",
                   render: (_, b) => (
-                    <Badge variant="secondary">{fleetStatus(b.status)}</Badge>
+                    <StatusBadge tone={fleetStatusTone(b.status)}>{fleetStatus(b.status)}</StatusBadge>
                   ),
                 },
                 { title: "创建时间", render: (_, b) => dateLabel(b.createdAt) },
@@ -232,10 +256,29 @@ export function FleetPage({
               ]}
             />
           ) : !creationRecord && (
-            <EmptyState title="暂无批量变更" />
+            <EmptyState
+              icon={<Layers aria-hidden="true" />}
+              title="暂无批量变更"
+              description={
+                infrastructure.data && !infrastructure.data.instances.length
+                  ? "需先在「服务器」中添加核心实例，再创建批量变更任务。"
+                  : "按阶段批量执行多台核心实例的配置下发、重启或停止。"
+              }
+              points={[
+                "分阶段推进变更，确认当前阶段正常后再继续下一阶段",
+                "实例执行异常时自动暂停推进，支持仅对失败实例发起重试",
+              ]}
+              action={
+                infrastructure.data && !infrastructure.data.instances.length ? (
+                  <ActionButton variant="outline" asChild>
+                    <a href="#servers">前往添加核心实例</a>
+                  </ActionButton>
+                ) : undefined
+              }
+            />
           )}
-        </Section>
-      </QueryState>
+        </QueryState>
+      </Section>
       {creating && (
         <FleetPlanForm
           inventory={infrastructure.data}
@@ -297,14 +340,6 @@ export function FleetPlanForm({
     strategy === "custom"
       ? assignments
       : strategyAssignments(targetIds, strategy);
-  const [targetReleaseId, setRelease] = useState<string>();
-  const lifecycle = action === "install" || action === "upgrade";
-  const releases = useQuery({
-    queryKey: ["core-releases"],
-    queryFn: () => list<CoreRelease>("/admin/core-releases"),
-    enabled: lifecycle,
-  });
-  const selectedRelease = releases.data?.find((r) => r.id === targetReleaseId);
   const [sourceBatchId, setSource] = useState<string>(),
     [leaseSeconds, setLease] = useState<number | string>(300);
   const [group, setGroup] = useState<string>(),
@@ -393,7 +428,6 @@ export function FleetPlanForm({
     }))),
     ...(canContinue ? { continuousService } : {}),
     ...(action === "rollback" ? { sourceBatchId } : {}),
-    ...(lifecycle ? { targetReleaseId } : {}),
   });
   const inspect = useMutation({
     mutationFn: async (version: number) => {
@@ -411,8 +445,6 @@ export function FleetPlanForm({
         )
       )
         throw new Error("所选实例已不属于此转发路径，请重新选择执行范围。");
-      if (lifecycle && !targetReleaseId)
-        throw new Error("请选择目录中的目标核心版本。");
       if (action === "rollback" && !sourceBatchId)
         throw new Error("请选择要回退到的历史配置。");
       const plan = await post<FleetPlan>(`${base}/preview`, body);
@@ -668,86 +700,6 @@ export function FleetPlanForm({
             </label>
           )}
         </div>
-        {lifecycle && (
-          <QueryState
-            loading={lifecycle && releases.isPending}
-            paused={releases.isPaused}
-            loadingLayout="form"
-            error={releases.error}
-            retry={() => releases.refetch()}
-          >
-            <label className="standalone-label grid gap-2 text-sm font-medium">
-              目标核心版本
-              <ChoiceSelect
-                aria-label="目标核心版本"
-                value={targetReleaseId}
-                options={(releases.data || []).map((r) => ({
-                  value: r.id,
-                  label: (
-                    <span className="grid gap-1">
-                      <span>
-                        {r.adapterId.replace("routeweaver/", "")} {r.version}
-                      </span>{" "}
-                      <span className="text-xs text-muted-foreground">
-                        {r.platform}
-                      </span>
-                    </span>
-                  ),
-                }))}
-                onValueChange={(value) => {
-                  touch();
-                  setRelease(value);
-                }}
-              />
-            </label>
-            <p className="muted text-sm text-muted-foreground">
-              {action === "install"
-                ? "仅准备固定版本文件，保留核心当前的运行状态与版本。"
-                : "升级到不同的明确版本，当前连接可能中断。预览会检查实例当前版本与兼容性。"}
-            </p>
-            {selectedRelease?.adapterId === "routeweaver/xray" &&
-              selectedRelease.version === "26.10.31" && (
-                <Notice tone="warning" role="note">
-                  此版本默认阻止 VLESS、VMess、Trojan、Shadowsocks
-                  访问内网目标。
-                  依赖内网服务的旧路径可能中断，需先评审目标版本配置与迁移方案；旧版本不能直接保存网段例外。
-                  它使用内置 CA，不能直接沿用自定义系统 CA 信任。
-                </Notice>
-              )}
-            {selectedRelease && (
-              <Accordion type="multiple" defaultValue={[]} className="w-full">
-                {[
-                  {
-                    key: "release",
-                    label:
-                      "\u7248\u672C\u6765\u6E90\u4E0E\u6587\u4EF6\u6458\u8981",
-                    children: (
-                      <>
-                        <p className="break-all">{selectedRelease.url}</p>
-                        <p className="break-all font-mono text-xs">
-                          归档 SHA-256：{selectedRelease.archiveSHA256}
-                        </p>
-                        <p className="break-all font-mono text-xs">
-                          可执行文件 SHA-256：{selectedRelease.executableSHA256}
-                        </p>
-                      </>
-                    ),
-                  },
-                ].map((item) => (
-                  <AccordionItem
-                    key={String(item.key)}
-                    value={String(item.key)}
-                  >
-                    <AccordionTrigger>{item.label}</AccordionTrigger>
-                    <AccordionContent>
-                      <div className="space-y-4">{item.children}</div>
-                    </AccordionContent>
-                  </AccordionItem>
-                ))}
-              </Accordion>
-            )}
-          </QueryState>
-        )}
         {action === "rollback" && (
           <>
             <label className="standalone-label grid gap-2 text-sm font-medium">
@@ -760,7 +712,6 @@ export function FleetPlanForm({
                     (b) =>
                       b.deploymentId === deploymentId &&
                       b.action !== "stop" &&
-                      b.action !== "install" &&
                       targetIds.every((id) =>
                         b.targets.some(
                           (t) =>
@@ -803,7 +754,7 @@ export function FleetPlanForm({
               持续运行并有限自动恢复
             </label>
             <p className="text-sm text-muted-foreground">
-              仅在授权与配置仍有效时继续续期；确认核心退出后可有限重启。未勾选则只执行本次有时限的操作。
+              授权与配置有效期间自动续期；确认核心异常退出后可按上限自动重启。不勾选则仅授予单次短期运行租约。
             </p>
           </div>
         )}
@@ -872,7 +823,7 @@ export function FleetPlanForm({
                 />
               </label>
               <p className="muted text-sm text-muted-foreground">
-                执行顺序按勾选顺序生成；下方显示每个实例所在阶段。创建计划后仍需确认执行。
+                按勾选顺序分配阶段；创建后仍需逐阶段确认执行。
               </p>
               {strategyIssue && <Notice tone="warning" title={strategyIssue} />}
               <ResourceToolbar
@@ -1136,20 +1087,18 @@ export function FleetPlanForm({
               </span>
             </p>
             <p>
-              {action === "install"
-                ? "仅准备目标版本文件，保留核心当前的运行状态与版本。"
-                : action === "stop"
-                  ? "所选核心将停止，经过它们的线路暂时不可用。"
-                  : "所选核心将重启，现有连接可能中断；后续阶段等待前序成功。"}
+              {action === "stop"
+                ? "所选核心将停止，经过它们的线路暂时不可用。"
+                : "所选核心将重启，现有连接可能中断；前一阶段全部确认成功后才会进入下一阶段。"}
             </p>
             {review.input.continuousService ? (
               <Notice tone="info" title="持续运行授权">
                 {serviceConsequence(review.input)}
               </Notice>
             ) : (
-              <p className="text-sm text-muted-foreground">
+              <div className="space-y-1.5 text-sm leading-relaxed text-muted-foreground">
                 {serviceConsequence(review.input)}
-              </p>
+              </div>
             )}
             {review.plan.diagnostics?.map((d, i) => (
               <Notice key={i} tone="warning" title={d} />
@@ -1227,7 +1176,14 @@ function FleetTargets({
       pageSize={0}
       expandedRow={(t) => (
         <div className="space-y-3 break-words text-sm">
-          <p>受影响线路：{t.affectedRouteIds?.join("、") || "无"}</p>
+          {t.affectedRouteIds?.length ? (
+            <div className="space-y-1">
+              <p className="font-medium">受影响线路</p>
+              <ul aria-label="受影响线路" className="list-disc space-y-1 pl-5">
+                {t.affectedRouteIds.map(id => <li key={id}>{t.affectedRouteNames?.[id] || id}</li>)}
+              </ul>
+            </div>
+          ) : <p>无受影响线路</p>}
           <p>变更文件：{t.changes?.join("、") || "无文件内容变化"}</p>
           {t.configDiff?.map((diff) => (
             <details
@@ -1300,6 +1256,14 @@ function FleetTargets({
                   ? `${t.currentVersion} → ${t.coreVersion}`
                   : t.coreVersion}
               </p>
+              {t.releasePlatform && (
+                <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                  <dt>Agent 平台</dt>
+                  <dd className="break-all">{t.agentPlatform || "未上报"}</dd>
+                  <dt>发行包平台</dt>
+                  <dd className="break-all">{t.releasePlatform}</dd>
+                </dl>
+              )}
             </>
           ),
         },
@@ -1308,9 +1272,11 @@ function FleetTargets({
         {
           title: "状态",
           render: (_, t) => (
-            <Badge variant="secondary">
-              {t.supported ? fleetStatus(t.status) : "不支持此操作"}
-            </Badge>
+            <StatusBadge tone={t.agentPlatform && t.releasePlatform && t.agentPlatform !== t.releasePlatform || !t.supported ? "warning" : fleetStatusTone(t.status)}>
+              {t.agentPlatform && t.releasePlatform && t.agentPlatform !== t.releasePlatform
+                ? "平台不匹配"
+                : t.supported ? fleetStatus(t.status) : "不支持此操作"}
+            </StatusBadge>
           ),
         },
       ]}
@@ -1431,12 +1397,16 @@ export function FleetBatchDetail({
         : `执行第 ${stage! + 1} 阶段？`,
       description: (
         <div className="space-y-3">
-          <p>{(batch?.action === "install"
-            ? "仅准备目标版本文件，保留核心当前的运行状态与版本。"
-            : batch?.action === "stop"
+          <p>
+            {batch?.action === "stop"
               ? "所选实例将停止，相关连接会中断。"
-              : "所选实例将重启并应用已检查的配置，当前连接可能中断。成功实例不会重复执行。") +
-            (batch ? serviceConsequence(batch) : "")}</p>
+              : "所选实例将重启并应用已检查的配置，当前连接可能中断。成功实例不会重复执行。"}
+          </p>
+          {batch && (
+            <div className="space-y-1.5">
+              {serviceConsequence(batch)}
+            </div>
+          )}
           <div className="space-y-1">
             <p>本次目标</p>
             <ul aria-label="本次目标" className="list-disc space-y-1 pl-5 wrap-anywhere">
@@ -1507,7 +1477,7 @@ export function FleetBatchDetail({
                   </span>
                 </p>
               </div>
-              <Badge variant="secondary">{fleetStatus(batch.status)}</Badge>
+              <StatusBadge tone={fleetStatusTone(batch.status)}>{fleetStatus(batch.status)}</StatusBadge>
             </div>
             <p className="mb-4 text-sm text-muted-foreground">
               {batch.continuousService
@@ -1547,7 +1517,7 @@ export function FleetBatchDetail({
                 重新提交同一请求
               </ActionButton>
             )}
-            <Section title="分阶段执行">
+            <Section title="分阶段执行" variant="plain">
               <div className="stage-actions grid gap-3">
                 {[...new Set(batch.targets.map((t) => t.stage))]
                   .sort((a, b) => a - b)
@@ -1564,7 +1534,7 @@ export function FleetBatchDetail({
                           .every((t) => t.status === "succeeded");
                     return (
                       <div
-                        className="subscription-row flex flex-wrap items-center justify-between gap-3 rounded-lg border p-4"
+                        className="subscription-row flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card p-4"
                         key={stage}
                       >
                         <div>

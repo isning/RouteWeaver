@@ -19,6 +19,7 @@ for (const width of [390, 1440]) {
       sources: [], steps: [],
     };
     const fixtures: Record<string, unknown> = {
+      "/api/branding": { name: "RouteWeaver", registration: "invite", timezone: "UTC+8" },
       "/api/auth/me": {
         user: { id: "owner", name: "Owner", role: "user" },
         csrfToken: "synthetic",

@@ -282,6 +282,80 @@ func (s *Store) putUser(v domain.User, createOnly bool) (domain.User, error) {
 	}
 	return v, nil
 }
+
+// SetUserQuotaBatch changes base quotas without rewriting account metadata or usage.
+func (s *Store) SetUserQuotaBatch(actor string, ids []string, quotaBytes int64) error {
+	if quotaBytes < 0 {
+		return fmt.Errorf("base quota cannot be negative")
+	}
+	return s.updateUsersBatch(actor, ids, "user.base-quota.changed", func(user *domain.User) bool {
+		changed := user.QuotaBytes != quotaBytes
+		user.QuotaBytes = quotaBytes
+		return changed
+	})
+}
+
+func (s *Store) SetUserEnabledBatch(actor string, ids []string, enabled bool) error {
+	action := "user.disabled"
+	if enabled {
+		action = "user.enabled"
+	}
+	return s.updateUsersBatch(actor, ids, action, func(user *domain.User) bool {
+		changed := user.Enabled != enabled
+		user.Enabled = enabled
+		return changed
+	})
+}
+
+func validateUserBatch(ids []string) error {
+	if len(ids) < 2 || len(ids) > 100 {
+		return fmt.Errorf("select 2 to 100 users")
+	}
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if !domain.ValidID(id) || seen[id] {
+			return fmt.Errorf("user IDs must be valid and unique")
+		}
+		seen[id] = true
+	}
+
+	return nil
+}
+
+func (s *Store) updateUsersBatch(actor string, ids []string, action string, update func(*domain.User) bool) error {
+	if err := validateUserBatch(ids); err != nil {
+		return err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.beginWriteTx()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	now := time.Now().UTC()
+	for _, id := range ids {
+		var user domain.User
+		if err := s.getTx(tx, "users", id, &user); err != nil {
+			return err
+		}
+		if !update(&user) {
+			continue
+		}
+		if err := s.guardBudgetPolicyUpdate(tx, "users", id, user, now); err != nil {
+			return err
+		}
+		auditID := rand.Text()
+		if err := s.putTx(tx, "audit", auditID, AuditEvent{
+			ID: auditID, ActorID: actor, Action: action, TargetID: id, At: now,
+		}); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 func (s *Store) PutRoute(v domain.Route) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

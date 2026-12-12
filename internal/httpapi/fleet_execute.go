@@ -183,6 +183,13 @@ func (h *server) queueFleetServiceTarget(batchID, targetID, requestID, actor str
 		}
 		return fail("review_required")
 	}
+	for _, current := range prepared.Plan.Targets {
+		if current.InstanceID == targetID {
+			if current.GeoDataDigest != target.GeoDataDigest {
+				return fail("authorization_or_configuration_changed")
+			}
+		}
+	}
 	if e = h.fleetStageCurrent(record, target.Stage, &prepared); e != nil {
 		if recovery != nil {
 			return e
@@ -258,8 +265,10 @@ func (h *server) queueFleetServiceTarget(batchID, targetID, requestID, actor str
 		return e
 	}
 	var program domain.ServerProgram
+	var listeners []domain.ServerProgram
 	for _, p := range prepared.Deployment.IR.Programs {
 		if p.Instance.ID == targetID {
+			listeners = append(listeners, p)
 			program = p
 		}
 	}
@@ -280,41 +289,28 @@ func (h *server) queueFleetServiceTarget(batchID, targetID, requestID, actor str
 		return fmt.Errorf("service observation expired during validation")
 	}
 	build := func(g uint64) (any, []store.RecordWrite, error) {
-		desired := controlprotocol.Desired{Action: record.Batch.Action, CoreReleaseID: record.Batch.TargetReleaseID, Scope: prepared.Enrollments[targetID].Scope, AdapterID: program.Instance.AdapterID, CoreVersion: program.Instance.Version, Generation: g, RevisionID: revisionID, OperationID: operationID, Digest: digest, EntryFile: "config.json", Artifacts: parts, Lease: controlprotocol.PolicyLease{Revision: record.Deployment.IR.TopologyRevision, IssuedAt: now, ExpiresAt: expires, AccessAllowed: record.Batch.Action != "stop", QuotaCertain: true}}
+		desired := controlprotocol.Desired{Action: record.Batch.Action, Scope: prepared.Enrollments[targetID].Scope, AdapterID: program.Instance.AdapterID, CoreVersion: program.Instance.Version, Generation: g, RevisionID: revisionID, OperationID: operationID, Digest: digest, EntryFile: "config.json", Artifacts: parts, Lease: controlprotocol.PolicyLease{Revision: record.Deployment.IR.TopologyRevision, IssuedAt: now, ExpiresAt: expires, AccessAllowed: record.Batch.Action != "stop", QuotaCertain: true}}
 		if record.Batch.Action == "stop" {
 			if old := prepared.Baselines[targetID]; old != nil {
 				desired.EntryFile = old.EntryFile
 			}
 		}
-		if record.Batch.Action == "upgrade" {
-			transition, ok := record.Transitions[targetID]
-			if !ok || prepared.Transitions[targetID] != transition {
-				return nil, nil, fmt.Errorf("observed runtime changed; review upgrade again")
-			}
-			desired.Transition = &transition
-		}
 		identity := desired.Identity()
-		target.Attempts = append(target.Attempts, fleet.Attempt{CoreReleaseID: record.Batch.TargetReleaseID, Number: len(target.Attempts) + 1, RequestID: requestID, Identity: &identity, Status: "queued", QueuedAt: now, LeaseExpiresAt: expires})
+		target.Attempts = append(target.Attempts, fleet.Attempt{Number: len(target.Attempts) + 1, RequestID: requestID, Identity: &identity, Status: "queued", QueuedAt: now, LeaseExpiresAt: expires})
 		target.Status = "queued"
 		manifest := domain.PublishedManifest{DeploymentID: prepared.Deployment.ID, Fingerprint: serverFingerprint(prepared.Deployment.IR), Identity: domain.DeploymentIdentity{NodeID: identity.NodeID, InstanceID: identity.InstanceID, EnrollmentEpoch: identity.EnrollmentEpoch, AdapterID: identity.AdapterID, CoreVersion: identity.CoreVersion, Generation: identity.Generation, RevisionID: identity.RevisionID, OperationID: identity.OperationID, Digest: identity.Digest}, Program: program, Routes: prepared.Routes, PolicyExpiresAt: expires}
+		if len(listeners) > 1 {
+			manifest.Program = listeners[0]
+			manifest.Programs = listeners
+		}
 		audit := store.AuditEvent{ID: operationID, ActorID: actor, Action: "fleet." + record.Batch.Action + ".queued", TargetID: batchID + "/" + targetID, At: now}
 		writes, err := prepared.OwnershipWrites[targetID].queueWrites(targetID, record.Batch.Action, g)
 		if err != nil {
 			return nil, nil, err
 		}
 		writes = append(writes, []store.RecordWrite{{Kind: "fleet-batches", ID: batchID, Value: record}, {Kind: "audit", ID: audit.ID, Value: audit}}...)
-		if record.Batch.Action != "install" && record.Batch.Action != "stop" {
+		if record.Batch.Action != "stop" {
 			writes = append(writes, store.RecordWrite{Kind: "published-manifests", ID: revisionID, Value: manifest})
-		}
-		if record.Batch.Action == "upgrade" {
-			live := prepared.LiveDeployment
-			for i := range live.IR.Programs {
-				if live.IR.Programs[i].Instance.ID == targetID {
-					live.IR.Programs[i].Instance = program.Instance
-				}
-			}
-			live.UpdatedAt = now
-			writes = append(writes, store.RecordWrite{Kind: "core-instances", ID: targetID, Value: program.Instance}, store.RecordWrite{Kind: "server-deployments", ID: live.ID, Value: live})
 		}
 		if recovery != nil {
 			next := previousService

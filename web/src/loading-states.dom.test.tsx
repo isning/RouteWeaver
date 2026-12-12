@@ -98,7 +98,7 @@ it("keeps available subscription profiles editable while the link read is held t
       </UIProviders>
     </QueryClientProvider>,
   );
-  await screen.findByRole("status", { name: "正在加载配置与客户端订阅" });
+  await screen.findByText("正在核对配置与客户端订阅…");
   expect(
     screen.getByRole("article", { name: "分流配置 Available profile" }),
   ).toBeTruthy();
@@ -129,10 +129,10 @@ it.each(["subscriptions", "servers"])(
       0,
     );
     expect(
-      screen.queryByText(page === "servers" ? "暂无服务器" : "暂无订阅"),
+      screen.queryByText(page === "servers" ? "添加首台服务器" : "暂无订阅"),
     ).toBeNull();
     expect(
-      screen.queryByRole("status", { name: "正在加载配置与客户端订阅" }),
+      screen.queryByText("正在核对配置与客户端订阅…"),
     ).toBeNull();
     expect(fetcher).not.toHaveBeenCalled();
   },

@@ -373,6 +373,45 @@ func composeNativeDNS(base, patch map[string]any) error {
 	return nil
 }
 
+func validateSingBoxClientV2Scope(patch map[string]any) error {
+	for key := range patch {
+		if !has(singBoxNativeTopLevelSections, key) {
+			return nativeError("PROTECTED_FIELD", "/"+safeField(key), "unknown or protected field; select a valid sing-box section")
+		}
+	}
+	return walkSingBoxSafetyTree(patch, "", false, nativeError)
+}
+
+func composeSingBoxClientV2(p domain.ClientProfileIR, base, patch map[string]any, ruleMode string) error {
+	catalog := collectSingBoxCatalog(base)
+	extraOutboundOrEndpoint := map[string]bool{"rw-direct": true}
+	for tag := range catalog.outboundOrEndpoint {
+		extraOutboundOrEndpoint[tag] = true
+	}
+	for _, allocation := range p.NameAllocations {
+		extraOutboundOrEndpoint[allocation.OutputName] = true
+	}
+	for _, key := range singBoxAdditiveTopLevelArrays {
+		var extra map[string]bool
+		if key == "outbounds" || key == "endpoints" {
+			extra = extraOutboundOrEndpoint
+		}
+		if err := composeSingBoxTaggedArray(base, patch, key, key, extra, false, nativeError); err != nil {
+			return err
+		}
+		if key == "outbounds" || key == "endpoints" {
+			catalog = collectSingBoxCatalog(base)
+			for tag := range catalog.outboundOrEndpoint {
+				extraOutboundOrEndpoint[tag] = true
+			}
+		}
+	}
+	if err := composeSingBoxDNSBase(base, patch, nativeError); err != nil {
+		return err
+	}
+	return composeSingBoxRouteSection(base, patch, ruleMode, false, nativeError)
+}
+
 func nativeReferenceCycle(edges map[string][]string) bool {
 	visiting, visited := map[string]bool{}, map[string]bool{}
 	var visit func(string) bool

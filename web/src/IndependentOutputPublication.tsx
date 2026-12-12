@@ -73,7 +73,7 @@ function PendingCreation({ creation }: { creation: Creation }) {
     <li className="space-y-2 border-b py-3">
       <p className="text-sm font-medium">{creation.name}</p>
       <p className="text-sm text-muted-foreground">
-        创建结果待确认。核对进度或重试均使用同一份请求。
+        创建结果待确认。核对进度或重试不会重复创建订阅。
       </p>
       <ErrorNotice error={retry.error} />
       <ActionButton
@@ -116,6 +116,15 @@ function IndependentTask({ item }: { item: IndependentOutputIntent }) {
       void client.invalidateQueries({ queryKey: ["outputs"] });
     },
   });
+  const remove = useMutation({
+    mutationFn: () =>
+      request(`/me/outputs/independent/${encodeURIComponent(item.id)}`, {
+        method: "DELETE",
+      }),
+    onSettled: () => {
+      void client.invalidateQueries({ queryKey: independentTasksKey });
+    },
+  });
   const stoppable = ["reserved", "provisioning", "published"].includes(
     item.state,
   );
@@ -151,11 +160,12 @@ function IndependentTask({ item }: { item: IndependentOutputIntent }) {
             全部线路确认应用后才会提供订阅链接。
           </p>
         )}
-        <ErrorNotice error={cancel.error} />
+        <ErrorNotice error={cancel.error || remove.error} />
       </div>
       {stoppable && (
         <ActionButton
           variant="outline"
+          size="sm"
           pending={cancel.isPending}
           disabled={cancel.isPending}
           onClick={() =>
@@ -173,10 +183,27 @@ function IndependentTask({ item }: { item: IndependentOutputIntent }) {
           {item.state === "published" ? "停止订阅" : "取消创建"}
         </ActionButton>
       )}
+      {item.state === "cancelled" && (
+        <ActionButton
+          variant="outline"
+          size="sm"
+          pending={remove.isPending}
+          disabled={remove.isPending}
+          onClick={() => remove.mutate()}
+        >
+          移除记录
+        </ActionButton>
+      )}
     </li>
   );
 }
-export function IndependentOutputTasks() {
+export function IndependentOutputTasks({
+  search = "",
+  statusFilter = "all",
+}: {
+  search?: string;
+  statusFilter?: "all" | "published" | "revoked";
+} = {}) {
   const client = useQueryClient();
   const [visibleCount, setVisibleCount] = useState(10);
   const pending = useQuery<Creation[]>({
@@ -206,11 +233,25 @@ export function IndependentOutputTasks() {
         forgetPending(client, item.id);
     }
   }, [tasks.data, pending.data, client]);
-  const orderedTasks = [...(tasks.data?.items || [])].sort(
-    (a, b) =>
-      Number(isPending(b)) - Number(isPending(a)) ||
-      b.updatedAt.localeCompare(a.updatedAt),
-  );
+  const needle = search.trim().toLocaleLowerCase();
+  const orderedTasks = [...(tasks.data?.items || [])]
+    .filter((item) => {
+      if (needle && !`${item.name || ""} ${item.id}`.toLocaleLowerCase().includes(needle)) {
+        return false;
+      }
+      if (statusFilter === "published") {
+        return item.state !== "cancelled";
+      }
+      if (statusFilter === "revoked") {
+        return ["cancelled", "cancelling", "recovery_required"].includes(item.state);
+      }
+      return true;
+    })
+    .sort(
+      (a, b) =>
+        Number(isPending(b)) - Number(isPending(a)) ||
+        b.updatedAt.localeCompare(a.updatedAt),
+    );
   const publishedIDs = tasks.data?.items
     .filter((item) => item.state === "published")
     .map((item) => item.id)
@@ -220,7 +261,7 @@ export function IndependentOutputTasks() {
     if (publishedIDs !== undefined)
       void client.invalidateQueries({ queryKey: ["outputs"] });
   }, [publishedIDs, client]);
-  if (!tasks.isError && !tasks.data?.items.length && !pending.data.length)
+  if (!tasks.isError && !orderedTasks.length && !pending.data.length)
     return null;
   return (
     <Card className="gap-4">
@@ -327,7 +368,7 @@ export function IndependentOutputCreate({
     <div className="w-full space-y-2">
       <ErrorNotice error={mutation.error} />
       <ActionButton
-        className="min-h-11 w-full"
+        className="min-h-11 sm:min-h-9 w-full"
         disabled={!enabled || mutation.isPending}
         pending={mutation.isPending}
         onClick={() => {
@@ -338,8 +379,12 @@ export function IndependentOutputCreate({
           const reviewed = JSON.stringify(creation);
           confirm({
             title: `为「${creation.name}」创建独立计量订阅？`,
-            description:
-              "仅支持平台受管线路。会生成新的连接凭据并重载相关服务器，现有连接可能短暂中断。创建完成后可在客户端导入订阅。",
+            description: (
+              <div className="space-y-1.5">
+                <p>仅适用于支持独立计量的平台线路。创建时会分配独立凭据并重载相关服务器，现有连接可能短暂中断。</p>
+                <p>全部关联服务器确认应用后，即可获取订阅链接。</p>
+              </div>
+            ),
             confirmLabel: "创建独立计量订阅",
             onConfirm: async () => {
               if (

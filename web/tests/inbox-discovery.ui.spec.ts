@@ -10,6 +10,7 @@ for (const width of [1440, 390]) {
       const request = route.request(), url = new URL(request.url());
       if (url.origin !== origin) { unexpected.push("off-origin"); return route.abort(); }
       if (!url.pathname.startsWith("/api/") && request.method() === "GET") return route.continue();
+      if (request.method() === "GET" && url.pathname === "/api/branding") return route.fulfill({ json: { name: "RouteWeaver" } });
       if (request.method() === "GET" && url.pathname === "/api/auth/me") return route.fulfill({ json: { user: { id: "reader", name: "Reader", role: "user" }, csrfToken: "synthetic" } });
       if (request.method() === "GET" && url.pathname === "/api/me/notifications") return route.fulfill({ json: [
         { eventId: "old", title: "维护安排", body: "周末维护", createdAt: "2026-11-15T10:00:00Z", readAt: "2026-11-15T11:00:00Z" },

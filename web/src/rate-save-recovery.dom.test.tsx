@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -8,6 +8,10 @@ import { UIProviders } from "./ui-patterns/providers";
 import { setCSRF, setToken } from "./api";
 
 const clients: QueryClient[] = [];
+beforeAll(async () => {
+  // Keep route-module loading outside the save and recovery assertions.
+  await import("./Admin");
+});
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
   status, headers: { "Content-Type": "application/json" },
 });

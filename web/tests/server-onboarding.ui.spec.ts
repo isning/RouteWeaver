@@ -64,14 +64,15 @@ for (const width of [1440, 390]) {
         mutations.push(`${request.method()} ${path}`);
     });
     await page.goto("/#servers");
-    await page.locator(".page-heading").getByRole("button", { name: "添加服务器", exact: true }).click();
-    const hostEditor = page.getByRole("dialog", { name: "添加服务器", exact: true });
-    await hostEditor.getByLabel("服务器名称", { exact: true }).fill("Setup server");
-    await hostEditor.getByLabel("服务器连接地址", { exact: true }).fill("127.0.0.1");
-    await expect(hostEditor.getByText("将服务器信息登记到控制平面；服务器连接与配置需另行操作。", { exact: true })).toBeVisible();
-    await hostEditor.getByRole("button", { name: "保存", exact: true }).click();
+    const hostWizard = page.getByRole("region", { name: "接入首台服务器", exact: true });
+    await expect(hostWizard.getByRole("heading", { name: "添加首台服务器", exact: true })).toBeVisible();
+    await hostWizard.getByLabel("服务器名称", { exact: true }).fill("Setup server");
+    await hostWizard.getByLabel("服务器连接地址", { exact: true }).fill("127.0.0.1");
+    await hostWizard.getByRole("button", { name: "保存并继续", exact: true }).click();
+    await expect(hostWizard.getByRole("heading", { name: "部署主机 Agent", exact: true })).toBeVisible();
+    await hostWizard.getByRole("button", { name: "稍后接入，进入服务器", exact: true }).click();
     const host = page.getByRole("region", { name: "Setup server", exact: true });
-    await expect(host.getByText("服务器信息已登记", { exact: true })).toBeVisible();
+    await expect(host.getByText("服务器信息已保存", { exact: true })).toBeVisible();
     await expect(host.getByRole("heading", { level: 1, name: "Setup server", exact: true })).toBeVisible();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     const registeredHosts = await read(page.request, "/hosts");
@@ -84,46 +85,53 @@ for (const width of [1440, 390]) {
     await enterServer.click();
     const setup = host.getByRole("status", { name: "服务器配置提示" });
     await setup.getByRole("button", { name: "开始配置核心", exact: true }).click();
-    const coreEditor = page.getByRole("dialog", { name: "添加核心实例", exact: true });
+    const coreEditor = page.getByRole("region", { name: "添加核心实例", exact: true });
     await expect(coreEditor.getByLabel("所属服务器", { exact: true })).toHaveText("Setup server");
     await coreEditor.getByLabel("实例名称", { exact: true }).fill("Setup core");
-    await expect(coreEditor.getByLabel("核心版本", { exact: true })).toHaveText("1.14.4");
+    await expect(coreEditor.getByLabel("核心版本", { exact: true })).toHaveText("1.14.4-rw1");
     await coreEditor.getByRole("button", { name: "保存", exact: true }).click();
-    const coreOpener = host.getByRole("button", { name: "查看接入与配置", exact: true });
+    const coreOpener = host.getByRole("button", { name: "管理核心", exact: true });
     const core = page.getByRole("region", { name: "Setup server的Setup core", exact: true });
-    await expect(core.getByText("核心配置已登记", { exact: true })).toBeVisible();
+    await expect(core.getByText("核心配置已保存", { exact: true })).toBeVisible();
     await expect(page.getByRole("dialog")).toHaveCount(0);
-    await expect(core.getByText("尚未接入", { exact: true })).toBeVisible();
-    await expect(core.getByRole("heading", { name: "1. Agent 接入与上报", exact: true })).toBeVisible();
+    await expect(core.getByText("尚未下发任务", { exact: true })).toBeVisible();
+    await expect(core.getByRole("heading", { name: "核心运行状态", exact: true })).toBeVisible();
     await capture(page, info, `core-registration-${width}`, core);
     const registeredCores = await read(page.request, "/core-instances");
     const coreURL = `#servers?host=${registeredHosts[0].id}&instance=${registeredCores[0].id}`;
     expect(new URL(page.url()).hash).toBe(coreURL);
+    await core.getByRole("button", { name: "Setup server", exact: true }).click();
     await host.getByRole("tab", { name: "配置记录", exact: true }).click();
     await expect(host.getByText("暂无关联的转发配置", { exact: true })).toBeVisible();
     await expect(host.getByRole("tab", { name: "配置记录", exact: true })).toBeFocused();
     await capture(page, info, `server-workspace-records-${width}`, host);
     await page.goBack();
+    await page.goBack();
     await expect(core).toBeVisible();
     expect(new URL(page.url()).hash).toBe(coreURL);
     await page.goForward();
+    await page.goForward();
     await expect(host.getByRole("tab", { name: "配置记录", exact: true })).toHaveAttribute("aria-selected", "true");
     await host.getByRole("tab", { name: "核心与监听", exact: true }).click();
-    await expect(core.getByText("尚未接入", { exact: true })).toBeVisible();
+    await coreOpener.click();
+    await expect(core.getByText("尚未下发任务", { exact: true })).toBeVisible();
 
-    // Opening enrollment is not permission to create credentials. Inspect the
-    // real scoped decision and cancel without invalidating any credential.
-    await core.getByRole("button", { name: "接入 Agent", exact: true }).click();
-    const enrollment = page.getByRole("dialog", { name: "接入核心实例", exact: true });
-    await expect(enrollment.getByText(/旧凭据会失效/)).toBeVisible();
+    // Inspect server-scoped enrollment without issuing a credential.
+    await core.getByRole("button", { name: "Setup server", exact: true }).click();
+    const connect = host.getByRole("button", { name: "接入 Agent", exact: true });
+    await connect.click();
+    const enrollment = page.getByRole("dialog", { name: "接入服务器 Agent", exact: true });
+    await expect(enrollment).toBeVisible();
     await enrollment.getByRole("button", { name: "取消", exact: true }).click();
     await expect(enrollment).not.toBeVisible();
-    await settledTask(core);
-    await expect(core.getByRole("button", { name: "接入 Agent", exact: true })).toBeFocused();
+    await settledTask(host);
+    await expect(connect).toBeFocused();
+    await coreOpener.click();
+    await expect(core).toBeVisible();
 
     const add = core.getByRole("button", { name: "添加监听端点", exact: true });
     await add.click();
-    let listener = page.getByRole("dialog", { name: "添加监听端点", exact: true });
+    let listener = page.getByRole("region", { name: "添加监听端点", exact: true });
     await expect(listener.getByLabel("所属服务器", { exact: true })).toHaveText("Setup server");
     await expect(listener.getByLabel("所属核心", { exact: true })).toHaveText("Setup core");
     await listener.getByLabel("端点名称", { exact: true }).fill("Discarded listener");
@@ -141,12 +149,16 @@ for (const width of [1440, 390]) {
 
     // Completing the first listener replaces the overview tip. Its trigger
     // disappears, so successful completion returns focus to the stable heading.
+    await core.getByRole("button", { name: "返回 Setup server", exact: true }).click();
+    await settledTask(host);
+    await expect(coreOpener).toBeFocused();
     await host.getByRole("tab", { name: "概览", exact: true }).click();
     await setup.getByRole("button", { name: "设置监听入口", exact: true }).click();
-    listener = page.getByRole("dialog", { name: "添加监听端点", exact: true });
+    listener = page.getByRole("region", { name: "添加监听端点", exact: true });
     await listener.getByLabel("端点名称", { exact: true }).fill("Setup listener");
-    await listener.getByLabel("用户名", { exact: true }).fill("fixture");
-    await listener.getByLabel("密码", { exact: true }).fill("fixture-password");
+    await listener.getByLabel("协议", { exact: true }).click();
+    await page.getByRole("listbox").getByRole("option", { name: "SOCKS5", exact: true }).click();
+    await listener.getByLabel("端口", { exact: true }).fill("1080");
     await listener.getByRole("button", { name: "保存", exact: true }).click();
     await expect(listener).not.toBeVisible();
     await settledTask(host);
@@ -158,18 +170,17 @@ for (const width of [1440, 390]) {
     const cores = await read(page.request, "/core-instances");
     expect(listenerRecords).toHaveLength(1);
     expect(listenerRecords[0]).toMatchObject({ instanceId: cores[0].id, name: "Setup listener", connection: { protocol: "socks", host: "0.0.0.0", port: 1080 } });
-    await expect(core.getByText("尚未接入", { exact: true })).toBeVisible();
+    await expect(core.getByText("尚未下发任务", { exact: true })).toBeVisible();
     const paths = core.getByRole("link", { name: "用 Setup listener 创建转发路径", exact: true });
     await paths.scrollIntoViewIfNeeded();
     await expect(core.getByText("保存监听端点不会修改节点。转发路径需另行检查并确认应用。", { exact: true })).toBeVisible();
     await capture(page, info, `listener-path-continuation-${width}`, core);
-    await core.getByRole("button", { name: "返回核心列表", exact: true }).click();
+    await core.getByRole("button", { name: "返回 Setup server", exact: true }).click();
     await settledTask(host);
     await expect(coreOpener).toBeFocused();
-    await host.getByRole("tab", { name: "概览", exact: true }).click();
     await coreOpener.click();
-    await expect(core.getByText("尚未接入", { exact: true })).toBeVisible();
-    await host.getByRole("tab", { name: "概览", exact: true }).click();
+    await expect(core.getByText("尚未下发任务", { exact: true })).toBeVisible();
+    await core.getByRole("button", { name: "返回 Setup server", exact: true }).click();
     const createPath = setup.getByRole("link", { name: "创建转发路径", exact: true });
     await expect(createPath).toHaveAttribute("href", `#routes?entryEndpoint=${listenerRecords[0].id}&returnHost=${cores[0].hostId}&returnInstance=${cores[0].id}`);
     // Keep the next action in the reading area rather than flush against the
@@ -177,7 +188,7 @@ for (const width of [1440, 390]) {
     await createPath.evaluate((element) => element.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" }));
     await capture(page, info, `server-actionable-setup-${width}`, setup, [createPath]);
     await createPath.click();
-    const pathEditor = page.getByRole("dialog", { name: "新建转发路径", exact: true });
+    const pathEditor = page.getByRole("region", { name: "新建转发路径", exact: true });
     await expect(pathEditor).toBeVisible();
     const configureEntry = pathEditor.getByRole("button", { name: "配置第 1 跳 Setup listener", exact: true });
     await expect(configureEntry).toHaveAttribute("aria-expanded", "false");

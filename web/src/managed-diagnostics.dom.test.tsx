@@ -107,7 +107,7 @@ it("selects only an observed managed path and queues its route identity without 
           name: "Entry core",
           hostId: "host",
           adapterId: "routeweaver/managed-xray",
-          version: "26.3.27-rw1",
+          version: "26.10.31-rw1",
         },
       ]}
       onClose={() => {}}

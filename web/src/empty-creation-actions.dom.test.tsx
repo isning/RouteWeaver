@@ -135,11 +135,11 @@ it.each([false, true])(
       expect(screen.getByText("需先建立服务器转发路径。")).toBeTruthy();
     } else {
       await user.keyboard("{Enter}");
-      await screen.findByRole("dialog", { name: "配置公开线路" });
+      await screen.findByRole("region", { name: "配置公开线路" });
       await user.keyboard("{Escape}");
       await waitFor(() =>
         expect(
-          screen.queryByRole("dialog", { name: "配置公开线路" }),
+          screen.queryByRole("region", { name: "配置公开线路" }),
         ).toBeNull(),
       );
       await waitFor(() => expect(document.activeElement).toBe(action));

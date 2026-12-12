@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { touchTargetMinimum } from "./target-size";
 import path from "node:path";
 
 for (const width of [1440, 390]) {
@@ -36,19 +37,18 @@ for (const width of [1440, 390]) {
       id: `review-core-${suffix}`,
       hostId: host.id,
       name: "Review core",
-      adapterId: "routeweaver/xray",
-      version: "26.3.27",
+      adapterId: "routeweaver/managed-xray",
+      version: "26.10.31-rw1",
     };
     const listener = {
       id: `review-listener-${suffix}`,
       instanceId: instance.id,
       name: "Review listener",
+      authentication: "principals",
       connection: {
-        protocol: "socks",
+        protocol: "vless",
         host: "0.0.0.0",
         port: 1080,
-        username: "fixture-user",
-        password: "fixture-password",
       },
     };
     await create("hosts", host);
@@ -128,7 +128,7 @@ for (const width of [1440, 390]) {
       expect(recovery!.y).toBeGreaterThanOrEqual(
         description!.y + description!.height,
       );
-      expect(recovery!.height).toBeGreaterThanOrEqual(44);
+      expect(recovery!.height).toBeGreaterThanOrEqual(touchTargetMinimum(page));
     }
     const output = process.env.ROUTEWEAVER_EVIDENCE_DIR;
     if (output)

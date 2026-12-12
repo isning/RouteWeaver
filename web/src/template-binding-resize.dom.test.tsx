@@ -172,12 +172,12 @@ async function openLoadedMine() {
       </UIProviders>
     </QueryClientProvider>,
   );
-  await screen.findByText("日常分流模板");
+  expect(await screen.findAllByText("日常分流模板", { exact: true })).not.toHaveLength(0);
   // Data is already loaded before Tabs lazily mounts the actual table.
   await waitFor(() =>
     expect(client.getQueryData(["template-bindings"])).toBeTruthy(),
   );
-  expect(screen.queryByRole("table")).toBeNull();
+  expect(screen.getByRole("table")).toBeTruthy();
   await userEvent.click(screen.getByRole("tab", { name: "我的引用" }));
   const action = await screen.findByRole("button", {
     name: "查看固定版本 家庭配置",

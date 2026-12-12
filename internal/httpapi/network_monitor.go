@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 )
 
 const networkMonitorKind = "network-monitors"
+const networkMonitorPath = "/admin/hosts/{hostID}/network-monitor"
 const networkHistoryLimit = 288
 
 type networkObservation struct {
@@ -105,10 +107,27 @@ type networkMonitor struct {
 	ErrorCode       string         `json:"errorCode,omitempty"`
 	History         []networkRound `json:"history"`
 }
+type networkMonitorUpdate struct {
+	MonitorIP        string                   `json:"monitorIp,omitempty" doc:"An empty value uses the server address."`
+	Notify           bool                     `json:"notify,omitempty"`
+	ExpectedRevision uint64                   `json:"expectedRevision,omitempty" doc:"Use the latest revision. The first settings revision is zero."`
+	ProbeCities      map[string]string        `json:"probeCities,omitempty"`
+	Probes           *[]networkProbeSelection `json:"probes,omitempty" minItems:"1" maxItems:"8" doc:"Omit to retain the configured probes."`
+	Enabled          bool                     `json:"enabled,omitempty"`
+	IntervalMinutes  int                      `json:"intervalMinutes" enum:"1,5,10,15,30,60"`
+	Protocol         string                   `json:"protocol" enum:"tcp,icmp"`
+	Port             int                      `json:"port" minimum:"1" maximum:"65535"`
+}
+
+type networkMonitorCheck struct {
+	ExpectedRevision uint64 `json:"expectedRevision" minimum:"1"`
+}
+
 type networkMonitorView struct {
 	networkMonitor
-	CurrentTarget  string `json:"currentTarget"`
-	RequiresReview bool   `json:"requiresReview"`
+	CurrentTarget                string `json:"currentTarget"`
+	RequiresReview               bool   `json:"requiresReview"`
+	ManualCheckRetryAfterSeconds int64  `json:"manualCheckRetryAfterSeconds"`
 }
 
 func readNetworkMonitor(s *store.Store, host domain.Host) (networkMonitor, any, error) {
@@ -126,13 +145,24 @@ func monitorTarget(host domain.Host, ip string) string {
 	return host.Address
 }
 
+func manualCheckRetryAfter(m networkMonitor, now time.Time) int64 {
+	if m.LastRequestedAt == nil {
+		return 0
+	}
+	wait := m.LastRequestedAt.Add(time.Minute).Sub(now)
+	if wait <= 0 {
+		return 0
+	}
+	return int64((wait-1)/time.Second) + 1
+}
+
 func networkView(m networkMonitor, host domain.Host) networkMonitorView {
 	if m.History == nil {
 		m.History = []networkRound{}
 	}
 	m.PendingAlerts = nil
 	m.ProbePins = nil
-	return networkMonitorView{networkMonitor: m, CurrentTarget: monitorTarget(host, m.MonitorIP), RequiresReview: m.Revision > 0 && m.Target != monitorTarget(host, m.MonitorIP)}
+	return networkMonitorView{networkMonitor: m, CurrentTarget: monitorTarget(host, m.MonitorIP), RequiresReview: m.Revision > 0 && m.Target != monitorTarget(host, m.MonitorIP), ManualCheckRetryAfterSeconds: manualCheckRetryAfter(m, time.Now().UTC())}
 }
 func validNetworkTarget(target string) bool {
 	if target == "" || len(target) > 253 || strings.ContainsAny(target, "/@?#%\\: \t\r\n") {
@@ -159,7 +189,7 @@ func saveNetworkMonitor(s *store.Store, host domain.Host, previous any, m networ
 	return s.CompareAndPutRecords([]store.RecordCompare{{Kind: "hosts", ID: host.ID, Expected: host}, {Kind: networkMonitorKind, ID: host.ID, Expected: previous}}, []store.RecordWrite{{Kind: networkMonitorKind, ID: host.ID, Value: m}})
 }
 func (h *server) registerNetworkMonitors(r chi.Router) {
-	const path = "/admin/hosts/{hostID}/network-monitor"
+	const path = networkMonitorPath
 	hostFor := func(w http.ResponseWriter, r *http.Request) (domain.Host, bool) {
 		var host domain.Host
 		if err := h.s.Get("hosts", chi.URLParam(r, "hostID"), &host); err != nil {
@@ -189,17 +219,7 @@ func (h *server) registerNetworkMonitors(r chi.Router) {
 		if !ok {
 			return
 		}
-		var in struct {
-			MonitorIP        string                   `json:"monitorIp"`
-			Notify           bool                     `json:"notify"`
-			ExpectedRevision uint64                   `json:"expectedRevision"`
-			ProbeCities      map[string]string        `json:"probeCities"`
-			Probes           *[]networkProbeSelection `json:"probes"`
-			Enabled          bool                     `json:"enabled"`
-			IntervalMinutes  int                      `json:"intervalMinutes"`
-			Protocol         string                   `json:"protocol"`
-			Port             int                      `json:"port"`
-		}
+		var in networkMonitorUpdate
 		if !decode(w, r, &in) {
 			return
 		}
@@ -322,9 +342,7 @@ func (h *server) registerNetworkMonitors(r chi.Router) {
 		if !ok {
 			return
 		}
-		var in struct {
-			ExpectedRevision uint64 `json:"expectedRevision"`
-		}
+		var in networkMonitorCheck
 		if !decode(w, r, &in) {
 			return
 		}
@@ -338,9 +356,9 @@ func (h *server) registerNetworkMonitors(r chi.Router) {
 			return
 		}
 		now := time.Now().UTC()
-		if m.LastRequestedAt != nil && now.Sub(*m.LastRequestedAt) < time.Minute {
-			w.Header().Set("Retry-After", "60")
-			fail(w, 429, "wait one minute before another check")
+		if seconds := manualCheckRetryAfter(m, now); seconds > 0 {
+			w.Header().Set("Retry-After", strconv.FormatInt(seconds, 10))
+			fail(w, 429, "wait before requesting another connectivity check")
 			return
 		}
 		m.Queued = true

@@ -82,11 +82,11 @@ it("keeps one visible address label with its port and preserves the endpoint rel
     protocol: "socks",
   });
   await screen.findByRole("button", { name: /^Existing endpoint/ });
-  expect(screen.getByRole("columnheader", { name: "被链路配置引用" })).toBeTruthy();
+  expect(screen.getByRole("columnheader", { name: "关联线路" })).toBeTruthy();
   const add = screen.getByRole("button", { name: "添加端点" });
   expect(screen.queryByText("管理可复用的连接参数，供链路配置引用。")).toBeNull();
   await userEvent.click(add);
-  const dialog = within(await screen.findByRole("dialog", { name: "添加端点" }));
+  const dialog = within(await screen.findByRole("region", { name: "添加端点" }));
   const address = within(dialog.getByRole("group", { name: "连接地址" }));
   expect(address.getAllByText("连接地址", { exact: true })).toHaveLength(1);
   expect(address.getByRole("textbox", { name: "连接地址" })).toBeTruthy();
@@ -94,7 +94,7 @@ it("keeps one visible address label with its port and preserves the endpoint rel
   expect(dialog.getByRole("group", { name: "协议与认证" })).toBeTruthy();
   expect(dialog.getByRole("button", { name: "保存" })).toBeTruthy();
   await userEvent.click(dialog.getByRole("button", { name: "取消" }));
-  await waitFor(() => expect(screen.queryByRole("dialog", { name: "添加端点" })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("region", { name: "添加端点" })).toBeNull());
   await waitFor(() => expect(document.activeElement).toBe(add));
   expect(writes).toHaveLength(0);
 });
@@ -123,7 +123,7 @@ it("edits the primary endpoint with the complete client connection fields and pr
     await screen.findByRole("button", { name: /^Advanced endpoint/ }),
   );
   const dialog = within(
-    await screen.findByRole("dialog", { name: "编辑端点" }),
+    await screen.findByRole("region", { name: "编辑端点" }),
   );
   expect(dialog.getAllByText("连接地址", { exact: true })).toHaveLength(1);
   expect(dialog.getByRole("textbox", { name: "连接地址" })).toHaveProperty("value", node.host);
@@ -198,8 +198,7 @@ function finishDialogExit(dialog: HTMLElement) {
   Object.defineProperty(event, "animationName", { value: "task-exit" });
   fireEvent(dialog, event);
 }
-it("retains endpoint presentation while its exit is mounted and rejects closed-task submission", async () => {
-  retainDialogDuringExit();
+it("dismisses endpoint page cleanly on Escape, restores focus, and rejects detached submission", async () => {
   const node: NodeRecord = {
     id: "n1",
     name: "Closing endpoint",
@@ -212,26 +211,23 @@ it("retains endpoint presentation while its exit is mounted and rejects closed-t
     name: /^Closing endpoint/,
   });
   await userEvent.click(opener);
-  const dialog = await screen.findByRole("dialog", { name: "编辑端点" });
-  await userEvent.keyboard("{Escape}");
-  expect(dialog.isConnected).toBe(true);
-  expect(dialog.getAttribute("data-state")).toBe("closed");
+  const page = await screen.findByRole("region", { name: "编辑端点" });
   expect(
-    within(dialog).getByRole("heading", { name: "编辑端点" }),
+    within(page).getByRole("heading", { name: "编辑端点" }),
   ).toBeTruthy();
-  expect(within(dialog).getByLabelText("端点名称")).toHaveProperty(
+  expect(within(page).getByLabelText("端点名称")).toHaveProperty(
     "value",
     "Closing endpoint",
   );
-  expect(within(dialog).queryByLabelText("用户名称")).toBeNull();
-  fireEvent.submit(within(dialog).getByLabelText("端点名称").closest("form")!);
+  expect(within(page).queryByLabelText("用户名称")).toBeNull();
+  const form = within(page).getByLabelText("端点名称").closest("form")!;
+  await userEvent.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("region", { name: "编辑端点" })).toBeNull());
+  fireEvent.submit(form);
   expect(writes).toHaveLength(0);
-  finishDialogExit(dialog);
-  await waitFor(() => expect(dialog.isConnected).toBe(false));
   await waitFor(() => expect(document.activeElement).toBe(opener));
 });
-it("does not let a closing endpoint presentation replace a reopened task", async () => {
-  retainDialogDuringExit();
+it("does not let a closed endpoint presentation pollute a newly opened creation task", async () => {
   const node: NodeRecord = {
     id: "n1",
     name: "Old endpoint",
@@ -243,30 +239,57 @@ it("does not let a closing endpoint presentation replace a reopened task", async
   await screen.findByRole("button", { name: /^Old endpoint/ });
   const add = screen.getByRole("button", { name: "添加端点" });
   await userEvent.click(screen.getByRole("button", { name: /^Old endpoint/ }));
-  const closing = await screen.findByRole("dialog", { name: "编辑端点" });
+  await screen.findByRole("region", { name: "编辑端点" });
   await userEvent.keyboard("{Escape}");
-  expect(closing.getAttribute("data-state")).toBe("closed");
-  // An owner may open a new task before the previous exit has completed.
-  // The fading modal is inert; this models that parent transition directly.
-  fireEvent.click(add);
-  const reopened = await screen.findByRole("dialog", { name: "添加端点" });
-  expect(within(reopened).getByLabelText("端点名称")).toHaveProperty(
-    "value",
-    "",
-  );
-  finishDialogExit(closing);
-  expect(reopened.getAttribute("data-state")).toBe("open");
-  expect(screen.getByRole("dialog", { name: "添加端点" })).toBe(reopened);
+  await waitFor(() => expect(screen.queryByRole("region", { name: "编辑端点" })).toBeNull());
+  await userEvent.click(add);
+  const reopened = await screen.findByRole("region", { name: "添加端点" });
   expect(within(reopened).getByLabelText("端点名称")).toHaveProperty(
     "value",
     "",
   );
   expect(writes).toHaveLength(0);
   await userEvent.keyboard("{Escape}");
-  expect(reopened.getAttribute("data-state")).toBe("closed");
-  expect(
-    within(reopened).getByRole("heading", { name: "添加端点" }),
-  ).toBeTruthy();
-  finishDialogExit(reopened);
-  await waitFor(() => expect(reopened.isConnected).toBe(false));
+  await waitFor(() => expect(screen.queryByRole("region", { name: "添加端点" })).toBeNull());
+  expect(writes).toHaveLength(0);
+  await waitFor(() => expect(document.activeElement).toBe(add));
+});
+it("retains dialog presentation while user dialog exit animation is mounted", async () => {
+  retainDialogDuringExit();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          nodes: [],
+          users: [{ id: "u1", name: "Closing user", enabled: true, quotaBytes: 0, role: "user" }],
+          routes: [],
+          capabilities: [],
+          revisions: [],
+        }),
+        { headers: { "Content-Type": "application/json" } },
+      ),
+    ),
+  );
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  clients.push(client);
+  render(
+    <QueryClientProvider client={client}>
+      <UIProviders>
+        <AdminPage page="users" />
+      </UIProviders>
+    </QueryClientProvider>,
+  );
+  const opener = await screen.findByRole("button", { name: /^Closing user/ });
+  await userEvent.click(opener);
+  const dialog = await screen.findByRole("dialog", { name: "编辑用户" });
+  await userEvent.keyboard("{Escape}");
+  expect(dialog.isConnected).toBe(true);
+  expect(dialog.getAttribute("data-state")).toBe("closed");
+  expect(within(dialog).getByLabelText("用户名称")).toHaveProperty("value", "Closing user");
+  finishDialogExit(dialog);
+  await waitFor(() => expect(dialog.isConnected).toBe(false));
+  await waitFor(() => expect(document.activeElement).toBe(opener));
 });

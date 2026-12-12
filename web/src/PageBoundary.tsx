@@ -74,7 +74,7 @@ function PageRecovery({
     if (hadUnsavedChanges || hasUnsavedChanges()) {
       confirm({
         title: "放弃未保存内容并重新打开？",
-        description: "重新打开可能丢失尚未保存的内容。你也可以暂时留在这里。",
+        description: "重新加载将丢失当前未保存的更改，也可选择留在当前页面。",
         confirmLabel: "放弃修改并继续",
         cancelLabel: "暂不操作",
         destructive: true,
@@ -84,7 +84,7 @@ function PageRecovery({
   };
   return (
     <section
-      className="space-y-4 rounded-xl border bg-card p-6 text-card-foreground"
+      className="space-y-4 rounded-lg border bg-card p-6 text-card-foreground"
       role="alert"
       aria-labelledby="page-recovery-title"
     >

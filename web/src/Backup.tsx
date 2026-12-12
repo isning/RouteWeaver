@@ -4,6 +4,7 @@ import { BackupCapacity } from "./BackupCapacity";
 import { PasswordInput } from "@/ui-patterns/password-input";
 import { TaskDialog } from "@/ui-patterns/task-overlays";
 import { DataTable } from "./DataTable";
+import { Switch } from "@/components/ui/switch";
 import { Input } from "@/components/ui/input";
 import { Notice } from "@/ui-patterns/notice";
 import { ActionButton } from "@/ui-patterns/actions";
@@ -13,8 +14,8 @@ import { Download as DownloadOutlined, LoaderCircle as LoadingOutlined, Upload a
 import { wrapPublicationModalTab } from "./publication-modal-focus";
 import { revealFocusedPolicyModalControl } from "./drawer-control-visibility";
 import { useEffect, useId, useRef, useState } from "react";
-import { useMutation } from "@tanstack/react-query";
-import { BackupRestoreError, postArchive, requestFile, restoreArchive, type BackupRestoreResult, } from "./api";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { BackupRestoreError, postArchive, put, request, requestFile, restoreArchive, type BackupRestoreResult, } from "./api";
 import { ErrorNotice, Section } from "./components";
 import { bytesLabel, dateLabel } from "./model";
 interface BackupPreview {
@@ -48,6 +49,76 @@ const backupKindLabels = new Map<string, string>([
     ["outputs", "客户端订阅"],
 ]);
 const restoreConfirmationPhrase = "恢复到新数据库";
+type ScheduleSettings = { paused: boolean; intervalMinutes: number };
+
+function BackupScheduleSettings({ settings }: { settings: ScheduleSettings }) {
+  const [paused, setPaused] = useState(settings.paused);
+  const [interval, setInterval] = useState(String(settings.intervalMinutes || ""));
+  const minutes = Number(interval);
+  const valid = Number.isInteger(minutes) && minutes >= 0 && minutes <= 44640;
+  const client = useQueryClient();
+  const save = useMutation({
+    mutationFn: () => put<ScheduleSettings>("/admin/backups/schedule", { paused, intervalMinutes: minutes }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["backup-schedule"] }),
+  });
+  return (
+    <div className="grid gap-3">
+      <label className="flex items-center justify-between gap-3 text-sm">
+        暂停定时备份
+        <Switch checked={paused} onCheckedChange={setPaused} disabled={save.isPending} />
+      </label>
+      <label className="grid gap-2 text-sm">
+        备份周期（分钟）
+        <Input value={interval} inputMode="numeric" onChange={event => setInterval(event.target.value)}
+          placeholder="沿用调度进程设置" aria-invalid={!valid || undefined} disabled={save.isPending} />
+      </label>
+      <ErrorNotice error={save.error} />
+      <ActionButton className="justify-self-start" variant="outline" pending={save.isPending}
+        disabled={!valid || (settings.paused === paused && settings.intervalMinutes === minutes)}
+        onClick={() => save.mutate()}>
+        保存备份计划
+      </ActionButton>
+    </div>
+  );
+}
+
+export function BackupScheduleProgress() {
+  const status = useQuery({
+    queryKey: ["backup-schedule"],
+    queryFn: () => request<{ configured: boolean; pending?: string; complete?: string; settings?: ScheduleSettings; lastAttempt?: { finishedAt: string; outcome: "delivered" | "failed" } }>("/admin/backups/schedule"),
+    refetchInterval: 60_000,
+    retry: false,
+  });
+  if (!status.data?.configured && !status.isError) return null;
+  return (
+    <SettingsGroup title="定时备份进度">
+      <div className="space-y-3 px-5 pb-5 sm:px-6">
+        {status.isError ? (
+          <>
+            <ErrorNotice error={status.error} />
+            <ActionButton variant="outline" onClick={() => status.refetch()}>重试</ActionButton>
+          </>
+        ) : (
+          <dl className="grid gap-2 text-sm sm:grid-cols-[max-content_1fr] sm:gap-x-4">
+            <dt className="text-muted-foreground">最近成功的备份周期</dt>
+            <dd>{status.data?.complete ? dateLabel(status.data.complete) : "暂无"}</dd>
+            {status.data?.lastAttempt && <>
+              <dt className="text-muted-foreground">最近一次尝试</dt>
+        <dd>{status.data.lastAttempt.outcome === "failed" ? "失败" : "已交付"}，{dateLabel(status.data.lastAttempt.finishedAt)}</dd>
+            </>}
+            {status.data?.pending && <>
+              <dt className="text-muted-foreground">待交付周期</dt>
+              <dd>{dateLabel(status.data.pending)}</dd>
+            </>}
+          </dl>
+        )}
+        {status.data?.settings && !status.isError &&
+          <BackupScheduleSettings key={JSON.stringify(status.data.settings)} settings={status.data.settings} />}
+      </div>
+    </SettingsGroup>
+  );
+}
+
 export function BackupSettings() {
   const sectionID = useId();
     const fileInputID = useId();
@@ -279,9 +350,10 @@ export function BackupSettings() {
         } /></div>
       </SettingsGroup>
       </PageSection>
+      <BackupScheduleProgress />
       <PageSection id={`${sectionID}-backup-restore`} label="恢复备份设置">
       <SettingsGroup title="恢复备份" description="恢复到独立的新数据库，保留当前数据；服务切换需另行操作。">
-        <div className="settings-form backup-restore-form space-y-5 px-5 pb-5 sm:px-6">
+        <div className="settings-form backup-restore-form w-full max-w-[41rem] space-y-5 px-5 pb-5 sm:px-6">
           <ErrorNotice error={fileError || inspectionError}/>
           <ErrorNotice error={restoreError}/>
           {unresolved && (<Notice tone="warning" title="恢复结果尚未确认">{<>
@@ -344,47 +416,49 @@ export function BackupSettings() {
           <p id={uploadDescriptionID} className="text-sm text-muted-foreground">
             选择文件不会上传；校验时会将备份文件和密码发送到当前控制平面。
           </p>
-          <ActionButton ref={inspectTrigger} leadingIcon={<UploadOutlined aria-hidden="true"/>} aria-describedby={uploadDescriptionID} aria-label="校验备份并查看影响" aria-busy={inspect.isPending} pending={inspect.isPending} disabled={!file || !!fileError || !password || restore.isPending} onClick={() => {
-            if (activeAttempt.current !== null ||
-                activeInspection.current !== null ||
-                !file ||
-                !password ||
-                fileError)
-                return;
-            setInspectionError(null);
-            setPreview(null);
-            setConfirmation("");
-            const version = ++revision.current;
-            activeInspection.current = version;
-            inspectionSubmission.current = { version, password, file };
-            restore.reset();
-            setRestoreError(null);
-            inspect.mutate({ version });
-        }} variant="outline">
-            校验备份并查看影响
-          </ActionButton>
-          {(file || password) && (<ActionButton disabled={restore.isPending} onClick={(event) => {
-                if (activeAttempt.current !== null)
-                    return;
-                revision.current++;
-                setInspectionError(null);
-                setPassword("");
-                setFile(null);
-                setPreview(null);
-                setConfirmation("");
-                setFileError(null);
-                activeInspection.current = null;
-                inspectionSubmission.current = null;
-                inspect.reset();
-                restore.reset();
-                setRestoreError(null);
-                if (fileInput.current)
-                    fileInput.current.value = "";
-                if (event.currentTarget.ownerDocument.activeElement === event.currentTarget)
-                    fileTrigger.current?.focus();
-            }} variant="ghost">
-              清空备份输入
-            </ActionButton>)}
+          <div className="flex flex-wrap items-center gap-2">
+            <ActionButton ref={inspectTrigger} leadingIcon={<UploadOutlined aria-hidden="true"/>} aria-describedby={uploadDescriptionID} aria-label="校验备份并查看影响" aria-busy={inspect.isPending} pending={inspect.isPending} disabled={!file || !!fileError || !password || restore.isPending} onClick={() => {
+              if (activeAttempt.current !== null ||
+                  activeInspection.current !== null ||
+                  !file ||
+                  !password ||
+                  fileError)
+                  return;
+              setInspectionError(null);
+              setPreview(null);
+              setConfirmation("");
+              const version = ++revision.current;
+              activeInspection.current = version;
+              inspectionSubmission.current = { version, password, file };
+              restore.reset();
+              setRestoreError(null);
+              inspect.mutate({ version });
+          }} variant="outline">
+              校验备份并查看影响
+            </ActionButton>
+            {(file || password) && (<ActionButton disabled={restore.isPending} onClick={(event) => {
+                  if (activeAttempt.current !== null)
+                      return;
+                  revision.current++;
+                  setInspectionError(null);
+                  setPassword("");
+                  setFile(null);
+                  setPreview(null);
+                  setConfirmation("");
+                  setFileError(null);
+                  activeInspection.current = null;
+                  inspectionSubmission.current = null;
+                  inspect.reset();
+                  restore.reset();
+                  setRestoreError(null);
+                  if (fileInput.current)
+                      fileInput.current.value = "";
+                  if (event.currentTarget.ownerDocument.activeElement === event.currentTarget)
+                      fileTrigger.current?.focus();
+              }} variant="ghost">
+                清空备份输入
+              </ActionButton>)}
+          </div>
           {preview && (<div className="backup-preview space-y-4 border-t pt-4">
               <p role="status">文件校验通过</p>
               <div className="key-value flex flex-wrap justify-between gap-x-6 gap-y-1 text-sm">
@@ -466,7 +540,7 @@ export function BackupSettings() {
         ]}>
             <PasswordInput revealLabel="再次输入的密码" autoComplete="new-password"/>
           </AppField>
-          <p className="muted text-sm text-muted-foreground">
+          <p className="muted max-w-prose text-sm leading-relaxed text-pretty text-muted-foreground">
             备份包含账号与订阅凭据，仅下载到你的设备，不发送到第三方。请将文件与密码分开保管；忘记密码无法恢复。
           </p>
           <div className="form-footer flex flex-wrap items-center justify-end gap-2 border-t pt-4">

@@ -208,10 +208,9 @@ it("confirms explicit managed suspension consequences, cancels without writing a
   await user.click(submit);
   let confirm = within(await screen.findByRole("alertdialog"));
   expect(confirm.getByText("启用 host 的托管连接暂停策略？")).toBeTruthy();
-  expect(confirm.getByText(/超过 15 分钟/).textContent).toContain("stock 内核");
-  expect(confirm.getByText(/超过 15 分钟/).textContent).toContain(
-    "手工账单记录不会自动刷新",
-  );
+  expect(confirm.getByText(/超过 15 分钟/)).toBeTruthy();
+  expect(confirm.getByText(/手工账单记录不会自动刷新/)).toBeTruthy();
+  expect(confirm.getByText(/已导出的外部代理凭据不受此策略控制，不自动切换出口/)).toBeTruthy();
   expect(fetcher).not.toHaveBeenCalled();
   await user.click(confirm.getByRole("button", { name: "返回修改" }));
   await waitFor(() => expect(document.activeElement).toBe(submit));

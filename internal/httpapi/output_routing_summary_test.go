@@ -25,6 +25,62 @@ func basicSummaryProfile() httpapi.Profile {
 	}
 	return p
 }
+func TestRemoteRuleResourceDownloadRoutePersistsAndRejectsMissingReferences(t *testing.T) {
+	s, srv := makeServer(t)
+	u := inviteClient(t, s, srv, "resource-download-route")
+	p := basicSummaryProfile()
+	p.Target = render.Target{AdapterID: "sing-box", Version: render.SingBoxVersion}
+	p.IR.Resources = []domain.RuleResource{{
+		ID: "remote-rules", Name: "Remote rules", Revision: "1", Digest: "sha256:" + strings.Repeat("0", 64),
+		Format: "sing-box-source", FormatVersion: 5, Location: "remote", URL: "https://rules.example/rules.json",
+		Visibility: "public", UpdatePolicy: "follow", IntervalSeconds: 3600,
+		DownloadVia:  &domain.ActionRef{Kind: "endpoint", Ref: "node"},
+		DownloadHTTP: &domain.RuleDownloadHTTP{Engine: "go", Version: 3, DisableVersionFallback: true, BindInterface: "eth0", IPv4BindAddress: "192.0.2.10", RoutingMark: 42, TCPFastOpen: true, ConnectTimeoutSeconds: 12, Headers: map[string][]string{"Authorization": {"Bearer fixture-token"}}, TLS: &domain.RuleDownloadTLS{ServerName: "rules.example", ALPN: []string{"h2"}, MinVersion: "1.3", CertificatePublicKeySHA256: []string{strings.Repeat("A", 43) + "="}, ClientCertificatePath: "/etc/routeweaver/client.pem", ClientKeyPath: "/etc/routeweaver/client-key.pem", ECH: &domain.RuleDownloadECH{Config: "AAX+DQABAQ==", QueryServerName: "cover.example"}}},
+	}}
+	manifest := p.IR.Resources[0]
+	manifest.DownloadVia = nil
+	manifest.DownloadHTTP = nil
+	code, _, raw := req(t, u.c, "POST", srv.URL+"/api/me/resources", u.csrf, manifest)
+	if code != http.StatusOK {
+		t.Fatalf("save owned resource: %d %s", code, raw)
+	}
+	code, _, raw = req(t, u.c, "POST", srv.URL+"/api/me/profiles", u.csrf, p)
+	if code != http.StatusOK {
+		t.Fatalf("save resource route: %d %s", code, raw)
+	}
+	code, got, raw := req(t, u.c, "GET", srv.URL+"/api/me/profiles/"+p.ID, "", nil)
+	if code != http.StatusOK {
+		t.Fatal(raw)
+	}
+	ir := got["ir"].(map[string]any)
+	resource := ir["resources"].([]any)[0].(map[string]any)
+	if !reflect.DeepEqual(resource["downloadVia"], map[string]any{"kind": "endpoint", "ref": "node"}) {
+		t.Fatalf("saved download route changed: %#v", resource["downloadVia"])
+	}
+	if !reflect.DeepEqual(resource["downloadHTTP"], map[string]any{
+		"version": float64(3), "disableVersionFallback": true, "bindInterface": "eth0",
+		"engine":          "go",
+		"ipv4BindAddress": "192.0.2.10", "routingMark": float64(42), "tcpFastOpen": true,
+		"connectTimeoutSeconds": float64(12),
+		"headers":               map[string]any{"Authorization": []any{"Bearer fixture-token"}},
+		"tls":                   map[string]any{"serverName": "rules.example", "alpn": []any{"h2"}, "minVersion": "1.3", "certificatePublicKeySha256": []any{strings.Repeat("A", 43) + "="}, "clientCertificatePath": "/etc/routeweaver/client.pem", "clientKeyPath": "/etc/routeweaver/client-key.pem", "ech": map[string]any{"config": "AAX+DQABAQ==", "queryServerName": "cover.example"}},
+	}) {
+		t.Fatalf("saved download HTTP settings changed: %#v", resource["downloadHTTP"])
+	}
+	p.IR.Resources[0].DownloadVia = &domain.ActionRef{Kind: "group", Ref: "missing"}
+	code, _, raw = putCurrentProfileDraft(t, u, srv.URL+"/api/me/profiles/"+p.ID, p)
+	if code != http.StatusOK || !strings.Contains(raw, "resources[0].downloadVia: group reference missing") {
+		t.Fatalf("invalid editor draft did not preserve and diagnose its missing route: %d %s", code, raw)
+	}
+	code, got, raw = req(t, u.c, "GET", srv.URL+"/api/me/profiles/"+p.ID, "", nil)
+	if code != http.StatusOK {
+		t.Fatal(raw)
+	}
+	resource = got["ir"].(map[string]any)["resources"].([]any)[0].(map[string]any)
+	if !reflect.DeepEqual(resource["downloadVia"], map[string]any{"kind": "group", "ref": "missing"}) {
+		t.Fatal("invalid route reference was not retained for correction")
+	}
+}
 func TestPublishedRoutingSummaryStaysFrozenUntilReviewedPublication(t *testing.T) {
 	s, srv := makeServer(t)
 	u := inviteClient(t, s, srv, "routing-summary")

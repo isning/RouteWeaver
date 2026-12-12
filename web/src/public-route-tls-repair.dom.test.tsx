@@ -47,7 +47,7 @@ const instance = {
   hostId: "host",
   name: "Office core",
   adapterId: "routeweaver/managed-xray",
-  version: "26.3.27-rw1",
+  version: "26.10.31-rw1",
 };
 const listener = {
   authentication: "principals",
@@ -202,7 +202,7 @@ async function openEditor(
   await user.click(await screen.findByRole("button", { name: /^更多操作 / }));
   await user.click(await screen.findByRole("menuitem", { name: "编辑" }));
   const editor = within(
-    await screen.findByRole("dialog", { name: "编辑 Office line" }),
+    await screen.findByRole("region", { name: "编辑 Office line" }),
   );
   return {
     requests,
@@ -232,12 +232,12 @@ it.each(["8443", "+08443", "8.443e3"])(
       await screen.findByRole("dialog", { name: "修复公开线路 TLS" }),
     );
     expect(
-      screen.queryByRole("dialog", { name: "编辑 Office line" }),
+      screen.queryByRole("region", { name: "编辑 Office line" }),
     ).toBeNull();
     expect(repair.getByText("Office path", { exact: true })).toBeTruthy();
     await user.click(repair.getByRole("button", { name: "返回公开线路" }));
     const returned = within(
-      await screen.findByRole("dialog", { name: "编辑 Office line" }),
+      await screen.findByRole("region", { name: "编辑 Office line" }),
     );
     expect(
       (returned.getByRole("textbox", { name: "线路名称" }) as HTMLInputElement)
@@ -286,7 +286,7 @@ it.each(["stay", "edit", "navigate"] as const)(
     );
     await user.click(repair.getByRole("button", { name: "返回并重新检查" }));
     const returned = within(
-      await screen.findByRole("dialog", { name: "编辑 Office line" }),
+      await screen.findByRole("region", { name: "编辑 Office line" }),
     );
     const inspect = returned.getByRole("button", { name: "检查公开线路" });
     await waitFor(() => expect(inspect.getAttribute("aria-busy")).toBe("true"));
@@ -345,7 +345,7 @@ it("ignores a late endpoint reveal after returning to the public-line draft", as
     ),
   );
   await user.click(repair.getByRole("button", { name: "返回公开线路" }));
-  await screen.findByRole("dialog", { name: "编辑 Office line" });
+  await screen.findByRole("region", { name: "编辑 Office line" });
   await act(async () => {
     finish(json({ ...listener, revisionToken: "endpoint-r1" }));
     await reading;
@@ -398,7 +398,7 @@ it("does not recheck newer public-line input when a dismissed refresh finishes l
   );
   await user.click(repair.getByRole("button", { name: "返回公开线路" }));
   const returned = within(
-    await screen.findByRole("dialog", { name: "编辑 Office line" }),
+    await screen.findByRole("region", { name: "编辑 Office line" }),
   );
   const port = returned.getByRole("spinbutton", {
     name: "对外端口",
@@ -496,7 +496,7 @@ it.each(["endpoint", "summary"] as const)(
       await screen.findByRole("dialog", { name: "编辑监听端点" });
     } else {
       const returned = within(
-        await screen.findByRole("dialog", { name: "编辑 Office line" }),
+        await screen.findByRole("region", { name: "编辑 Office line" }),
       );
       await returned.findByText("公网入口需要启用 TLS", { exact: true });
       expect(
@@ -542,12 +542,12 @@ it("opens the initial listener comparison alone and returns to the untouched pat
   // Count mounted dialogs as well as accessible ones: another initially open
   // focus scope can hide this review in Chromium even if jsdom still sees it.
   expect(screen.getAllByRole("dialog", { hidden: true })).toHaveLength(1);
-  expect(screen.queryByRole("dialog", { name: "编辑 Office path" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "编辑 Office path" })).toBeNull();
   await user.click(comparison.getByRole("button", { name: "保留草稿" }));
   const pathEditor = within(
-    await screen.findByRole("dialog", { name: "编辑 Office path" }),
+    await screen.findByRole("region", { name: "编辑 Office path" }),
   );
-  expect(screen.getAllByRole("dialog", { hidden: true })).toHaveLength(1);
+  expect(screen.queryAllByRole("dialog", { hidden: true })).toHaveLength(0);
   expect(
     (
       pathEditor.getByRole("textbox", {
@@ -586,6 +586,8 @@ it("repairs TLS through endpoint impact review and explicit path adoption withou
         : json({ error: tlsRefusal }, 422);
     }
     if (path.endsWith("/managed-endpoints/entry/reveal")) return json(endpoint);
+    if (path.endsWith("/server-tls-certificates"))
+      return json([{ id: "office-cert", name: "Office certificate", expiresAt: "2099-01-01T00:00:00Z", dnsNames: ["office.example"] }]);
     if (path.endsWith("/managed-endpoints/entry/impact"))
       return json({
         endpoint: { id: "entry", name: "Office entry" },
@@ -643,6 +645,8 @@ it("repairs TLS through endpoint impact review and explicit path adoption withou
   );
   expect(screen.queryByRole("dialog", { name: "修复公开线路 TLS" })).toBeNull();
   await user.click(endpointEditor.getByRole("radio", { name: "TLS" }));
+  await user.click(endpointEditor.getByRole("combobox", { name: "平台证书" }));
+  await user.click(await screen.findByRole("option", { name: /Office certificate/ }));
   fireEvent.change(
     endpointEditor.getByRole("textbox", { name: "服务器名称（SNI）" }),
     { target: { value: "office.example" } },
@@ -671,18 +675,9 @@ it("repairs TLS through endpoint impact review and explicit path adoption withou
   ).toHaveLength(0);
   await user.click(adopt);
   const pathEditor = within(
-    await screen.findByRole("dialog", { name: "编辑 Office path" }),
+    await screen.findByRole("region", { name: "编辑 Office path" }),
   );
-  // Deliberately synthetic UI material: no real key, certificate generation,
-  // renderer validation or node application is represented by this HTTP fixture.
-  fireEvent.change(
-    await pathEditor.findByRole("textbox", { name: "证书 PEM" }),
-    { target: { value: "fixture-certificate-material" } },
-  );
-  await user.click(pathEditor.getByRole("button", { name: "编辑私钥 PEM" }));
-  fireEvent.change(pathEditor.getByRole("textbox", { name: "私钥 PEM" }), {
-    target: { value: "fixture-private-material" },
-  });
+  expect(pathEditor.getByText("使用监听端点选定的平台证书")).toBeTruthy();
   await user.click(pathEditor.getByRole("button", { name: "保存草稿" }));
   repair = within(
     await screen.findByRole("dialog", { name: "修复公开线路 TLS" }),
@@ -694,7 +689,7 @@ it("repairs TLS through endpoint impact review and explicit path adoption withou
   expect(repair.queryByText("fixture-private-material")).toBeNull();
   await user.click(repair.getByRole("button", { name: "返回并重新检查" }));
   const returned = within(
-    await screen.findByRole("dialog", { name: "编辑 Office line" }),
+    await screen.findByRole("region", { name: "编辑 Office line" }),
   );
   await returned.findByText("路径检查完成", { exact: true });
   expect(document.activeElement).toBe(

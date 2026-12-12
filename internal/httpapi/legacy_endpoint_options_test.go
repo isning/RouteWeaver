@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"routeweaver/internal/domain"
+	"routeweaver/internal/render"
 	"strings"
 	"testing"
 )
@@ -73,7 +74,7 @@ func TestLegacyEndpointEditorPreservesTypedOptionsAndRouteIdentity(t *testing.T)
 func TestListenerInventoryRejectsRequestOptionsBeforePersistence(t *testing.T) {
 	s, srv := makeServer(t)
 	admin := operatorClient()
-	instance := domain.CoreInstance{ID: "listener-core", HostID: "host", AdapterID: "routeweaver/sing-box", Version: "1.14.3"}
+	instance := domain.CoreInstance{ID: "listener-core", HostID: "host", AdapterID: render.ServerAdapterManagedSingBox, Version: render.ManagedSingBoxVersion}
 	if err := s.Put("core-instances", instance.ID, instance); err != nil {
 		t.Fatal(err)
 	}
@@ -98,14 +99,16 @@ func TestHysteria2InventoryTargetAndSecretRoundtrip(t *testing.T) {
 			adapter, version string
 			valid            bool
 		}{
-			{"routeweaver/sing-box", "1.14.3", true}, {"routeweaver/sing-box", "1.14.4", true},
-			{"routeweaver/xray", "26.10.31", false}, {"routeweaver/sing-box", "0.0.0", false},
+			{render.ServerAdapterManagedSingBox, render.ManagedSingBoxVersion, true},
+			{render.ServerAdapterManagedXray, render.ManagedXrayVersion, false},
+			{"routeweaver/sing-box", "1.14.4", false},
+			{render.ServerAdapterManagedSingBox, "0.0.0", false},
 		} {
 			instance := domain.CoreInstance{ID: "hy2-core", HostID: "host", AdapterID: target.adapter, Version: target.version}
 			if err := s.Put("core-instances", instance.ID, instance); err != nil {
 				t.Fatal(err)
 			}
-			endpoint := domain.ManagedEndpoint{ID: protocol + "-" + strings.ReplaceAll(target.version, ".", "-"), InstanceID: instance.ID, Name: "Hysteria2", Connection: domain.Connection{Protocol: protocol, Host: "127.0.0.1", Port: 443, Password: "synthetic-hy2-secret", TLS: &domain.TLSOptions{Enabled: true, ServerName: "proxy.example"}}}
+			endpoint := domain.ManagedEndpoint{ID: protocol + "-" + strings.ReplaceAll(target.version, ".", "-"), InstanceID: instance.ID, Name: "Hysteria2", Authentication: "principals", Connection: domain.Connection{Protocol: protocol, Host: "127.0.0.1", Port: 443, TLS: &domain.TLSOptions{Enabled: true, ServerName: "proxy.example"}}}
 			code, _, raw := req(t, admin, "POST", srv.URL+"/api/managed-endpoints", "", endpoint)
 			if target.valid {
 				if code != 200 && code != 201 {
@@ -115,14 +118,11 @@ func TestHysteria2InventoryTargetAndSecretRoundtrip(t *testing.T) {
 				if err := s.Get("managed-endpoints", endpoint.ID, &saved); err != nil {
 					t.Fatal(err)
 				}
-				if saved.Connection.Password != endpoint.Connection.Password || saved.Connection.TLS.ServerName != "proxy.example" {
-					t.Fatal("HY2 data lost")
+				if saved.Connection.Password != "" || saved.Connection.TLS.ServerName != "proxy.example" {
+					t.Fatal("HY2 endpoint unexpectedly stored user credentials or lost TLS data")
 				}
 			} else if code != 400 {
 				t.Fatalf("unsupported core accepted %d %s", code, raw)
-			}
-			if strings.Contains(raw, endpoint.Connection.Password) {
-				t.Fatal("save response leaked password")
 			}
 		}
 	}

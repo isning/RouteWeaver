@@ -1,4 +1,5 @@
 import { openWorkspace, navigateWorkspace } from "./ui-session";
+import { touchTargetMinimum } from "./target-size";
 import { test, expect } from "@playwright/test";
 test("imports directly into a configuration, retains a failed source, and saves only the draft", async ({
   page,
@@ -41,6 +42,7 @@ test("imports directly into a configuration, retains a failed source, and saves 
   const inputs = page.getByRole("region", { name: "连接与流量", exact: true });
   await expect(inputs).toContainText(sourceName);
   await expect(inputs.getByText("1 个有效连接", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "下一步：设置分流", exact: true }).click();
   await expect(
     inputs.locator(".default-route [role='combobox']"),
   ).toContainText("直连");
@@ -56,7 +58,7 @@ test("imports directly into a configuration, retains a failed source, and saves 
   expect(
     beforeSave.some((item: { name: string }) => item.name === profileName),
   ).toBe(false);
-  await page.getByRole("tab", { name: "检查与预览", exact: true }).click();
+  await page.getByRole("button", { name: "下一步：检查配置", exact: true }).click();
   await page.getByRole("button", { name: "预览配置", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "生成结果", exact: true }),
@@ -117,7 +119,7 @@ test("mobile navigation and cancellation preserve a useful return path", async (
     await expect(action).toBeInViewport({ ratio: 1 });
     await expect
       .poll(async () => (await action.boundingBox())?.height ?? 0)
-      .toBeGreaterThanOrEqual(44);
+      .toBeGreaterThanOrEqual(touchTargetMinimum(page));
   }
   await page.screenshot({
     path: testInfo.outputPath("discard-default-cancel-mobile.png"),

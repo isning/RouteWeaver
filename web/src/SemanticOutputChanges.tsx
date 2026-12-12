@@ -19,6 +19,7 @@ const strategyLabels = {
   "consistent-hashing": "一致性哈希",
   "round-robin": "轮询",
   "sticky-sessions": "会话保持",
+  "least-load": "按稳定性优选（Xray）",
 };
 const categoryLabels = {
   endpoint: "服务器地址或端口",
@@ -30,7 +31,7 @@ const categoryLabels = {
   other: "其他连接选项",
 };
 const unavailableReasons = {
-  "baseline-missing": "已发布版本没有可比较的快照。",
+  "baseline-missing": "已发布版本缺少可供对比的基准记录。",
   unsupported: "此配置不支持这项比较。",
   "size-limit": "内容超出比较范围。",
   "invalid-snapshot": "比较快照不可用。",
@@ -365,7 +366,7 @@ function CategoryReview<T extends { id: string }>({
   return (
     <section
       aria-label={title}
-      className="routing-decision-review routing-update-review semantic-change-review space-y-4 rounded-lg border p-4 [&_h3]:text-sm [&_h3]:font-semibold [&_summary]:min-h-11 [&_summary]:cursor-pointer [&_summary]:rounded-sm [&_summary]:py-3 [&_summary]:outline-none [&_summary]:focus-visible:ring-2 [&_summary]:focus-visible:ring-ring"
+      className="routing-decision-review routing-update-review semantic-change-review space-y-4 rounded-lg border p-4 [&_h3]:text-sm [&_h3]:font-semibold [&_summary]:min-h-11 sm:[&_summary]:min-h-9 [&_summary]:cursor-pointer [&_summary]:rounded-sm [&_summary]:py-3 [&_summary]:outline-none [&_summary]:focus-visible:ring-2 [&_summary]:focus-visible:ring-ring"
     >
       <h3>{title}</h3>
       {value.state === "unavailable" ? (
@@ -422,7 +423,7 @@ export function SemanticOutputChanges({
     return (
       <section
         aria-label="策略组与连接比较"
-        className="routing-decision-review routing-update-review space-y-4 rounded-lg border p-4 [&_h3]:text-sm [&_h3]:font-semibold [&_summary]:min-h-11 [&_summary]:cursor-pointer [&_summary]:rounded-sm [&_summary]:py-3 [&_summary]:outline-none [&_summary]:focus-visible:ring-2 [&_summary]:focus-visible:ring-ring"
+        className="routing-decision-review routing-update-review space-y-4 rounded-lg border p-4 [&_h3]:text-sm [&_h3]:font-semibold [&_summary]:min-h-11 sm:[&_summary]:min-h-9 [&_summary]:cursor-pointer [&_summary]:rounded-sm [&_summary]:py-3 [&_summary]:outline-none [&_summary]:focus-visible:ring-2 [&_summary]:focus-visible:ring-ring"
       >
         <h3>策略组与连接比较</h3>
         <p>此版本没有可用的策略组和连接比较。可查看待发布技术配置。</p>
@@ -472,7 +473,7 @@ export function SemanticOutputChanges({
       groups.reason === nodes.reason ? (
         <section
           aria-label="策略组与连接比较"
-          className="routing-decision-review routing-update-review space-y-4 rounded-lg border p-4 [&_h3]:text-sm [&_h3]:font-semibold [&_summary]:min-h-11 [&_summary]:cursor-pointer [&_summary]:rounded-sm [&_summary]:py-3 [&_summary]:outline-none [&_summary]:focus-visible:ring-2 [&_summary]:focus-visible:ring-ring"
+          className="routing-decision-review routing-update-review space-y-4 rounded-lg border p-4 [&_h3]:text-sm [&_h3]:font-semibold [&_summary]:min-h-11 sm:[&_summary]:min-h-9 [&_summary]:cursor-pointer [&_summary]:rounded-sm [&_summary]:py-3 [&_summary]:outline-none [&_summary]:focus-visible:ring-2 [&_summary]:focus-visible:ring-ring"
         >
           <h3>策略组与连接比较</h3>
           <p>{unavailableReasons[groups.reason]}可查看待发布技术配置。</p>

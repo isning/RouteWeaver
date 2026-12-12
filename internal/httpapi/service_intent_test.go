@@ -423,7 +423,7 @@ func managedServiceFixture(t *testing.T) (fleetFixture, sessionClient, int) {
 	f.in.Stages = nil
 	alice := inviteClient(t, f.s, f.srv, "service-alice")
 	instance := domain.CoreInstance{ID: "fleet-a", Name: "Managed entry", HostID: "host-fleet-a", AdapterID: render.ServerAdapterManagedXray, Version: render.ManagedXrayVersion}
-	endpoint := domain.ManagedEndpoint{ID: "entry-fleet-a", InstanceID: instance.ID, Name: "Managed public", Connection: domain.Connection{Protocol: "vless", Host: "127.0.0.1", Port: port, UUID: "00000000-0000-4000-8000-000000000001"}}
+	endpoint := domain.ManagedEndpoint{ID: "entry-fleet-a", InstanceID: instance.ID, Name: "Managed public", Authentication: "principals", Connection: domain.Connection{Protocol: "vless", Host: "127.0.0.1", Port: port}}
 	f.post(t, "core-instances", instance, 200)
 	f.updateEndpoint(t, endpoint)
 	deployment := httpapi.ServerDeployment{ID: f.in.DeploymentID, Name: "Managed fleet", IR: domain.ServerDeploymentIR{SchemaVersion: "1.0", ID: f.in.DeploymentID, TopologyRevision: "fleet-topology", Programs: []domain.ServerProgram{{Instance: instance, Listener: endpoint, DestinationPolicy: &domain.DestinationPolicy{AllowCIDRs: []string{"127.0.0.1/32"}}}}}}

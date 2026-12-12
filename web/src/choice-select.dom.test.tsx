@@ -449,3 +449,28 @@ it.each(["missing-server", "disabled-server"])("retains the current server when 
   expect(changed).toHaveBeenCalledExactlyOnceWith(undefined);
   expect(trigger.getAttribute("aria-expanded")).toBe("false");
 });
+
+it("changes only enabled choices in the displayed search results", async () => {
+  function Members() {
+    const [value, setValue] = useState(["existing", "disabled"]);
+    return (
+      <MultiChoice aria-label="组成员" bulkActions value={value} onValueChange={setValue}
+        options={[
+          { value: "existing", label: "Other team" },
+          { value: "alice", label: "Platform Alice" },
+          { value: "bob", label: "Platform Bob" },
+          { value: "disabled", label: "Platform archived", disabled: true },
+        ]} />
+    );
+  }
+  render(<Members />);
+  const user = userEvent.setup();
+  const trigger = screen.getByRole("combobox", { name: "组成员" });
+  await user.click(trigger);
+  await user.type(screen.getByRole("combobox", { name: "搜索选项" }), "Platform");
+  await user.click(screen.getByRole("button", { name: "选中显示项" }));
+  expect(trigger.textContent).toContain("已选择 4 项");
+  await user.click(screen.getByRole("button", { name: "取消显示项" }));
+  expect(trigger.textContent).toContain("已选择 2 项");
+  expect(screen.getByText("Other team")).toBeTruthy();
+});

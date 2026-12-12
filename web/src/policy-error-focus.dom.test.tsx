@@ -133,7 +133,7 @@ it("hands a settled retained-update failure to the current review error without 
   await owner.click(() => dialog.getByRole("button", { name: "返回编辑" }));
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "确认授权变更" })).toBeNull());
   owner.assertActive();
-  const editor = within(screen.getByRole("dialog", { name: "编辑 保留方案" }));
+  const editor = within(screen.getByRole("region", { name: "编辑 保留方案" }));
   const retainedError = editor.getByRole("alert");
   expect(within(retainedError).getByText("Update unavailable; draft retained")).toBeTruthy();
   expect(screen.getAllByRole("alert")).toEqual([retainedError]);

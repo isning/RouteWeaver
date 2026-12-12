@@ -12,7 +12,7 @@ test.use({
 });
 const submitted = "合成提交的平台名称";
 const newer = "核对期间继续编辑的平台名称";
-const domainDraft = "https://independent-draft.example";
+const domainDraft = "https://independent-draft.example/feed/{token}";
 const settings = (name: string) => ({
   name,
   timezone: "UTC+8",
@@ -41,6 +41,8 @@ async function fixture(
   };
   page.on("pageerror", () => ledger.pageErrors++);
   const reads: Record<string, unknown> = {
+    "/api/branding": settings("RouteWeaver"),
+    "/api/admin/subscription-delivery": { refreshHours: 6, revision: 1 },
     "/api/auth/me": {
       user: { id: "synthetic-admin", name: "合成管理员", role: "admin" },
       csrfToken: "synthetic-settings",
@@ -270,7 +272,7 @@ for (const width of [390, 1440]) {
       });
       const name = form.getByRole("textbox", { name: "平台名称", exact: true });
       const domain = page.getByRole("textbox", {
-        name: "订阅域名草稿",
+        name: "订阅链接模板",
         exact: true,
       });
       const save = form.getByRole("button", { name: "保存设置", exact: true });

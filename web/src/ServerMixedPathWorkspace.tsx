@@ -148,7 +148,7 @@ export function ServerMixedPathWorkspace({
         endpointRef={addControl} label={`第 ${index + 1} 跳`}
         onSelectionChange={invalidate}
         allowedIds={inventory.endpoints.filter((endpoint) => !changeReason(insert(index, { kind: "managed", endpointId: endpoint.id }))).map((endpoint) => endpoint.id)}
-        unavailableReason="此端点不能插入当前位置；同一核心不能重复使用，外部代理也不能转移到另一核心。"
+        unavailableReason="此端点与当前位置的转发设置不兼容"
         onPendingChange={setAddPending}
         onChange={(endpointId) => {
           const hop: OrderedServerHop = { kind: "managed", endpointId };
@@ -224,7 +224,7 @@ export function ServerMixedPathWorkspace({
                   ref={(control) => { if (control) rowControls.current.set(key, control); else rowControls.current.delete(key); }}
                   onClick={() => { const next = new Set(expanded); if (next.has(key)) next.delete(key); else next.add(key); setLocalExpanded(next); onExpandedHopsChange?.(next); }}>
                   <span className="contents sm:grid sm:min-w-0 sm:flex-1 sm:gap-1">
-                    <span className="col-start-1 row-start-1 flex min-h-11 min-w-0 items-center gap-2 text-sm font-semibold sm:min-h-0">
+                    <span className="col-start-1 row-start-1 flex min-h-11 sm:min-h-9 min-w-0 items-center gap-2 text-sm font-semibold sm:min-h-0">
                       <span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center rounded bg-muted text-xs font-medium tabular-nums text-muted-foreground">{hopNumber}</span>
                       <span className="min-w-0 break-words">{name(hop)}</span>
                     </span>
@@ -253,22 +253,22 @@ export function ServerMixedPathWorkspace({
                       if (menuAction.current === "insert") addPicker.current?.querySelector<HTMLButtonElement>('[role="combobox"]')?.focus();
                       menuAction.current = null;
                     }}>
-                    <DropdownMenuItem className="min-h-11 data-disabled:opacity-100 data-disabled:text-muted-foreground" aria-label={`上移第 ${hopNumber} 跳`} disabled={changing || index === 0 || !!upReason}
+                    <DropdownMenuItem className="min-h-11 sm:min-h-9 data-disabled:opacity-100 data-disabled:text-muted-foreground" aria-label={`上移第 ${hopNumber} 跳`} disabled={changing || index === 0 || !!upReason}
                       aria-describedby={upReason ? `${id}-up-${index}` : undefined}
                       onSelect={() => { menuAction.current = "change"; void change(up, menuControls.current.get(key) || null, hop); }}>
                       <ArrowUp aria-hidden="true" /><span>上移{upReason && <span id={`${id}-up-${index}`} className="mt-1 block text-xs font-normal">{upReason}</span>}</span>
                     </DropdownMenuItem>
-                    <DropdownMenuItem className="min-h-11 data-disabled:opacity-100 data-disabled:text-muted-foreground" aria-label={`下移第 ${hopNumber} 跳`} disabled={changing || index === hops.length - 1 || !!downReason}
+                    <DropdownMenuItem className="min-h-11 sm:min-h-9 data-disabled:opacity-100 data-disabled:text-muted-foreground" aria-label={`下移第 ${hopNumber} 跳`} disabled={changing || index === hops.length - 1 || !!downReason}
                       aria-describedby={downReason ? `${id}-down-${index}` : undefined}
                       onSelect={() => { menuAction.current = "change"; void change(down, menuControls.current.get(key) || null, hop); }}>
                       <ArrowDown aria-hidden="true" /><span>下移{downReason && <span id={`${id}-down-${index}`} className="mt-1 block text-xs font-normal">{downReason}</span>}</span>
                     </DropdownMenuItem>
-                    <DropdownMenuItem className="min-h-11 data-disabled:opacity-100 data-disabled:text-muted-foreground" aria-label={`在第 ${hopNumber} 跳后插入下一跳`} disabled={changing}
+                    <DropdownMenuItem className="min-h-11 sm:min-h-9 data-disabled:opacity-100 data-disabled:text-muted-foreground" aria-label={`在第 ${hopNumber} 跳后插入下一跳`} disabled={changing}
                       onSelect={() => { menuAction.current = "insert"; openAdd(index + 1, menuControls.current.get(key)!); }}>
                       <Plus aria-hidden="true" />在此后插入
                     </DropdownMenuItem>
                     <DropdownMenuSeparator />
-                    <DropdownMenuItem className="min-h-11 data-disabled:opacity-100 data-disabled:text-muted-foreground" variant="destructive" aria-label={`移除第 ${hopNumber} 跳`} disabled={changing || !!removeReason}
+                    <DropdownMenuItem className="min-h-11 sm:min-h-9 data-disabled:opacity-100 data-disabled:text-muted-foreground" variant="destructive" aria-label={`移除第 ${hopNumber} 跳`} disabled={changing || !!removeReason}
                       aria-describedby={removeReason ? `${id}-remove-${index}` : undefined}
                       onSelect={() => { menuAction.current = "change"; void change(removed, menuControls.current.get(key) || null, hops[index + 1] || hops[index - 1]); }}>
                       <Trash2 aria-hidden="true" /><span>移除此跳{removeReason && <span id={`${id}-remove-${index}`} className="mt-1 block text-xs font-normal">{removeReason}</span>}</span>
@@ -283,7 +283,7 @@ export function ServerMixedPathWorkspace({
               current={{ endpoint: program.listener, hostId: program.instance.hostId }}
               onSelectionChange={invalidate}
               allowedIds={inventory.endpoints.filter((endpoint) => !changeReason(replace(index, { kind: "managed", endpointId: endpoint.id }))).map((endpoint) => endpoint.id)}
-              unavailableReason="此端点不能替换当前监听；请先移除关联的外部代理跳，且不要重复使用同一核心。"
+              unavailableReason="此端点与当前监听的转发设置不兼容"
               onPendingChange={(pending) => {
                 onPendingChange(hop.endpointId, pending);
                 setPendingRows((current) => {

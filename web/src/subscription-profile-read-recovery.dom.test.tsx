@@ -58,7 +58,7 @@ function fixture(profiles: Profile[], outputs: Output[]) {
     if (method === "GET" && path === "/api/me/outputs/independent") return json({ items: [] });
     if (method === "GET" && path === "/api/me/outputs") return json(state.outputs);
     if (method === "GET" && path === "/api/me/overview") return json({ status: "active", routes: [] });
-    if (method === "GET" && ["sources", "collections", "resources", "platform-entries"].some((name) => path === `/api/me/${name}`)) return json([]);
+    if (method === "GET" && ["sources", "collections", "resources", "platform-entries", "openvpn-entries"].some((name) => path === `/api/me/${name}`)) return json([]);
     const reveal = path.match(/^\/api\/me\/profiles\/([^/]+)\/reveal$/);
     if (method === "GET" && reveal) {
       if (state.failReveal) return json({ error: "Fresh profile unavailable" }, 503);
@@ -176,8 +176,7 @@ it("explains a paused cached profile refresh while retaining identity and withho
     onlineManager.setOnline(false);
     void t.client.invalidateQueries({ queryKey: ["profiles"], exact: true });
   });
-  await screen.findByText("等待网络连接");
-  expect(screen.getByText("连接恢复后将继续核对配置与客户端订阅。")).toBeTruthy();
+  await screen.findByText("等待网络连接，恢复后将继续核对配置与客户端订阅。");
   expect(within(article("Linked profile")).getByRole("button", { name: "查看订阅 Phone" })).toBeTruthy();
   expectNoFalseOrphans();
   expect(update()).toHaveProperty("disabled", true);
@@ -187,7 +186,7 @@ it("explains a paused cached profile refresh while retaining identity and withho
   act(() => onlineManager.setOnline(true));
   await waitFor(() => expect(update()).toHaveProperty("disabled", false));
   expect(create()).toHaveProperty("disabled", false);
-  expect(screen.queryByText("等待网络连接")).toBeNull();
+  expect(screen.queryByText("等待网络连接，恢复后将继续核对配置与客户端订阅。")).toBeNull();
   expect(t.calls.filter((call) => call.path === "/api/me/profiles")).toHaveLength(priorReads + 1);
   expectNoFalseOrphans();
   expect(t.calls.filter((call) => call.method !== "GET")).toEqual([]);
@@ -207,7 +206,7 @@ it("shows a pending cached profile refresh without hiding the inventory or enabl
   t.state.pendingProfiles = new Promise((resolve) => { finish = resolve; });
   act(() => { void t.client.invalidateQueries({ queryKey: ["profiles"], exact: true }); });
   try {
-    await screen.findByRole("status", { name: "正在加载配置与客户端订阅" });
+    await screen.findByText("正在核对配置与客户端订阅…");
     expect(within(article("Linked profile")).getByRole("button", { name: "查看订阅 Phone" })).toBeTruthy();
     expectNoFalseOrphans();
     expect(update()).toHaveProperty("disabled", true);
@@ -218,7 +217,7 @@ it("shows a pending cached profile refresh without hiding the inventory or enabl
   }
   await waitFor(() => expect(update()).toHaveProperty("disabled", false));
   expect(create()).toHaveProperty("disabled", false);
-  expect(screen.queryByRole("status", { name: "正在加载配置与客户端订阅" })).toBeNull();
+  expect(screen.queryByText("正在核对配置与客户端订阅…")).toBeNull();
   expect(t.calls.filter((call) => call.method !== "GET")).toEqual([]);
   expect(t.unexpected).toEqual([]);
 });

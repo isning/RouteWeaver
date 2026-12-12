@@ -36,17 +36,17 @@ export async function seedNativePublication(
     hostId: host.id,
     name: "原生验收实例",
     adapterId: "routeweaver/managed-xray",
-    version: "26.3.27-rw1",
+    version: "26.10.31-rw1",
   };
   const endpoint = {
     id: "bridge-entry",
     instanceId: instance.id,
     name: "原生验收入口",
+    authentication: "principals",
     connection: {
       protocol: "vless",
       host: "127.0.0.1",
       port,
-      uuid: "00000000-0000-4000-8000-000000000001",
     },
   };
   const draft = {

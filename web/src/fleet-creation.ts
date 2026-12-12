@@ -44,9 +44,9 @@ function keys(value: Record<string, unknown>, required: string[], optional: stri
 function validRequest(value: unknown): value is FleetCreationRequest {
   if (!record(value) || !keys(value,
     ["action", "deploymentId", "targetIds", "stages", "expectedFingerprint", "leaseSeconds"],
-    ["continuousService", "sourceBatchId", "targetReleaseId"])) return false;
+    ["continuousService", "sourceBatchId"])) return false;
   if (!id(value.deploymentId) || typeof value.action !== "string" ||
-    !["configure", "start", "stop", "rollback", "install", "upgrade"].includes(String(value.action)) ||
+    !["configure", "start", "stop", "rollback"].includes(String(value.action)) ||
     typeof value.expectedFingerprint !== "string" || !/^[a-f0-9]{64}$/.test(value.expectedFingerprint) ||
     !Number.isInteger(value.leaseSeconds) || (value.leaseSeconds as number) < 30 || (value.leaseSeconds as number) > 3600 ||
     !Array.isArray(value.targetIds) || value.targetIds.length < 1 || value.targetIds.length > 100 ||
@@ -59,7 +59,6 @@ function validRequest(value: unknown): value is FleetCreationRequest {
   if (Object.hasOwn(value, "continuousService") && typeof value.continuousService !== "boolean") return false;
   if (value.continuousService === true && value.action !== "configure" && value.action !== "start") return false;
   if (value.action === "rollback" ? !id(value.sourceBatchId) : Object.hasOwn(value, "sourceBatchId")) return false;
-  if (["install", "upgrade"].includes(String(value.action)) ? !id(value.targetReleaseId) : Object.hasOwn(value, "targetReleaseId")) return false;
   return true;
 }
 
@@ -89,10 +88,9 @@ export function matchFleetCreation(value: unknown, envelope: FleetCreationEnvelo
     value.action !== input.action || value.deploymentId !== input.deploymentId ||
     value.fingerprint !== input.expectedFingerprint || value.leaseSeconds !== input.leaseSeconds ||
     !optional(value, "continuousService", (item) => typeof item === "boolean") ||
-    !optional(value, "sourceBatchId", text) || !optional(value, "targetReleaseId", text) ||
+    !optional(value, "sourceBatchId", text) ||
     (value.continuousService === undefined ? false : value.continuousService) !== (input.continuousService ?? false) ||
     (value.sourceBatchId === undefined ? "" : value.sourceBatchId) !== (input.sourceBatchId ?? "") ||
-    (value.targetReleaseId === undefined ? "" : value.targetReleaseId) !== (input.targetReleaseId ?? "") ||
     JSON.stringify(value.targetIds) !== JSON.stringify(input.targetIds) ||
     JSON.stringify(value.stages) !== JSON.stringify(input.stages) ||
     !date(value.createdAt) || !nonempty(value.status) || !count(value.affectedUsers) ||

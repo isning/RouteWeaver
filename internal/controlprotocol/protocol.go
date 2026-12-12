@@ -4,16 +4,21 @@
 package controlprotocol
 
 import (
+	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"path"
 	"routeweaver/internal/domain"
 	"routeweaver/internal/entrypolicy"
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -40,35 +45,18 @@ type PolicyLease struct {
 	QuotaCertain  bool      `json:"quotaCertain"`
 }
 
-// CoreTransition explicitly binds a reviewed replacement to the previous runtime
-// identity. Rollback uses a new generation and current policy, never old leases.
-type CoreTransition struct {
-	From             Identity `json:"from"`
-	ReleaseID        string   `json:"releaseId,omitempty"`
-	ExecutableSHA256 string   `json:"executableSHA256,omitempty"`
-}
-type CoreInstallation struct {
-	ReleaseID        string `json:"releaseId"`
-	AdapterID        string `json:"adapterId"`
-	Version          string `json:"version"`
-	Platform         string `json:"platform"`
-	ExecutableSHA256 string `json:"executableSHA256"`
-}
-
 type Desired struct {
 	Scope
-	Action        string            `json:"action,omitempty"`
-	CoreReleaseID string            `json:"coreReleaseId,omitempty"`
-	Transition    *CoreTransition   `json:"transition,omitempty"`
-	AdapterID     string            `json:"adapterId"`
-	CoreVersion   string            `json:"coreVersion"`
-	Generation    uint64            `json:"generation,string"`
-	RevisionID    string            `json:"revisionId"`
-	OperationID   string            `json:"operationId"`
-	Digest        string            `json:"digest"`
-	EntryFile     string            `json:"entryFile"`
-	Artifacts     []domain.Artifact `json:"artifacts"`
-	Lease         PolicyLease       `json:"policyLease"`
+	Action      string            `json:"action,omitempty"`
+	AdapterID   string            `json:"adapterId"`
+	CoreVersion string            `json:"coreVersion"`
+	Generation  uint64            `json:"generation,string"`
+	RevisionID  string            `json:"revisionId"`
+	OperationID string            `json:"operationId"`
+	Digest      string            `json:"digest"`
+	EntryFile   string            `json:"entryFile"`
+	Artifacts   []domain.Artifact `json:"artifacts"`
+	Lease       PolicyLease       `json:"policyLease"`
 }
 
 // Identity is safe to report without the private materialized artifact bytes.
@@ -96,30 +84,18 @@ type Observation struct {
 
 type State struct {
 	// ReportSequence orders snapshots within one enrollment; zero is legacy.
-	ReportSequence   uint64            `json:"reportSequence,string,omitempty"`
-	Installation     *CoreInstallation `json:"installation,omitempty"`
-	HighestAccepted  uint64            `json:"highestAccepted,string"`
-	Desired          *Identity         `json:"desired,omitempty"`
-	Observed         *Observation      `json:"observed,omitempty"`
-	LastKnownValid   *Identity         `json:"lastKnownValid,omitempty"`
-	Phase            string            `json:"phase"`
-	Code             string            `json:"code,omitempty"`
-	ErrorDetail      string            `json:"errorDetail,omitempty"`
-	NativeChecked    bool              `json:"nativeChecked"`
-	RecoveryRequired bool              `json:"recoveryRequired"`
+	ReportSequence   uint64       `json:"reportSequence,string,omitempty"`
+	HighestAccepted  uint64       `json:"highestAccepted,string"`
+	Desired          *Identity    `json:"desired,omitempty"`
+	Observed         *Observation `json:"observed,omitempty"`
+	LastKnownValid   *Identity    `json:"lastKnownValid,omitempty"`
+	Phase            string       `json:"phase"`
+	Code             string       `json:"code,omitempty"`
+	ErrorDetail      string       `json:"errorDetail,omitempty"`
+	NativeChecked    bool         `json:"nativeChecked"`
+	RecoveryRequired bool         `json:"recoveryRequired"`
 	// AccessDecision is a gate result, NOT evidence that existing sessions ended.
 	AccessDecision string `json:"accessDecision,omitempty"`
-}
-
-const MaxInstallErrorDetail = 512
-
-func AllowsInstallErrorDetail(code string) bool {
-	switch code {
-	case "core_installation_failed", "installed_adapter_unavailable", "core_install_policy_restriction_unknown":
-		return true
-	default:
-		return false
-	}
 }
 
 // MeterSample reports a cumulative source measurement, not a quota debit.
@@ -136,6 +112,9 @@ type MeterSample struct {
 	CycleID          string    `json:"cycleId"`
 	MeasurementLayer string    `json:"measurementLayer"`
 	CumulativeBytes  uint64    `json:"cumulativeBytes,string"`
+	UploadBytes      uint64    `json:"uploadBytes,string,omitempty"`
+	DownloadBytes    uint64    `json:"downloadBytes,string,omitempty"`
+	DirectionsKnown  bool      `json:"directionsKnown,omitempty"`
 	ObservedAt       time.Time `json:"observedAt"`
 }
 
@@ -164,8 +143,69 @@ func validArtifactPath(p string) bool {
 	return p != "" && p != "." && path.Clean(p) == p && !path.IsAbs(p) && p != ".." && !strings.HasPrefix(p, "../") && !strings.ContainsAny(p, "\\\x00\r\n") && len(p) <= 240
 }
 
-// ArtifactDigest is a deterministic SHA256 over sorted paths and exact content.
-// It is separate from any intent or renderer digest.
+const MaxGeoDataFileBytes = 32 << 20
+
+func geoDataPath(name string) bool {
+	return name == "geoip.dat" || name == "geosite.dat"
+}
+
+func EncodeGeoDataArtifact(name string, data []byte) (domain.Artifact, error) {
+	if !geoDataPath(name) || len(data) == 0 || len(data) > MaxGeoDataFileBytes {
+		return domain.Artifact{}, errors.New("invalid Xray geodata path or size")
+	}
+	var buffer bytes.Buffer
+	writer := gzip.NewWriter(&buffer)
+	if _, err := writer.Write(data); err != nil {
+		return domain.Artifact{}, err
+	}
+	if err := writer.Close(); err != nil {
+		return domain.Artifact{}, err
+	}
+	return domain.Artifact{
+		Path: name, Encoding: "gzip+base64", Content: base64.StdEncoding.EncodeToString(buffer.Bytes()),
+	}, nil
+}
+
+// ArtifactBytes decodes the on-disk representation of a packaged artifact.
+func ArtifactBytes(a domain.Artifact) ([]byte, error) {
+	switch a.Encoding {
+	case "":
+		if !utf8.ValidString(a.Content) {
+			return nil, errors.New("text artifact must contain valid UTF-8")
+		}
+		return []byte(a.Content), nil
+	case "base64", "gzip+base64":
+		if !geoDataPath(a.Path) {
+			return nil, errors.New("binary encoding is supported only for Xray GeoIP and GeoSite data files")
+		}
+		decoded, err := base64.StdEncoding.Strict().DecodeString(a.Content)
+		if err != nil || len(decoded) == 0 || base64.StdEncoding.EncodeToString(decoded) != a.Content {
+			return nil, errors.New("invalid binary artifact encoding")
+		}
+		if a.Encoding == "base64" {
+			if len(decoded) > MaxGeoDataFileBytes {
+				return nil, errors.New("expanded Xray geodata exceeds the file limit")
+			}
+			return decoded, nil
+		}
+		source := bytes.NewReader(decoded)
+		reader, err := gzip.NewReader(source)
+		if err != nil {
+			return nil, errors.New("invalid gzip geodata")
+		}
+		defer reader.Close()
+		reader.Multistream(false)
+		data, err := io.ReadAll(io.LimitReader(reader, MaxGeoDataFileBytes+1))
+		if err != nil || len(data) == 0 || len(data) > MaxGeoDataFileBytes || source.Len() != 0 {
+			return nil, errors.New("invalid gzip geodata or expanded size exceeds the file limit")
+		}
+		return data, nil
+	default:
+		return nil, errors.New("unknown artifact encoding")
+	}
+}
+
+// ArtifactDigest hashes sorted paths and exact wire content.
 func ArtifactDigest(artifacts []domain.Artifact) (string, error) {
 	if len(artifacts) == 0 || len(artifacts) > 64 {
 		return "", errors.New("artifact count out of bounds")
@@ -177,6 +217,9 @@ func ArtifactDigest(artifacts []domain.Artifact) (string, error) {
 		size += len(a.Content)
 		if !validArtifactPath(a.Path) || size > 8<<20 {
 			return "", errors.New("invalid artifact path or size")
+		}
+		if _, err := ArtifactBytes(a); err != nil {
+			return "", err
 		}
 		if i > 0 && sorted[i-1].Path == a.Path {
 			return "", errors.New("duplicate artifact path")
@@ -190,19 +233,25 @@ func ArtifactDigest(artifacts []domain.Artifact) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
-// ValidateDesired validates incoming intent, including the current install policy.
-func ValidateDesired(d Desired, scope Scope) error {
-	if d.Action == "install" || d.Action == "upgrade" {
-		if _, err := FindInstallableCoreRelease(d.CoreReleaseID); err != nil {
-			return err
-		}
+func validateCoreLifecycle(d Desired, _ Scope) error {
+	switch d.Action {
+	case "", "configure", "start", "stop", "rollback":
+	default:
+		return errors.New("unsupported core lifecycle action")
 	}
+	if d.Action == "stop" && d.Lease.AccessAllowed {
+		return errors.New("stop action must revoke access in its policy lease")
+	}
+	return nil
+}
+
+// ValidateDesired validates incoming deployment intent.
+func ValidateDesired(d Desired, scope Scope) error {
 	return ValidateRetainedDesired(d, scope)
 }
 
 // ValidateRetainedDesired checks immutable identity and artifact integrity for a
-// previously accepted private journal. It does not authorize new intent or
-// re-install retired releases. Incoming transport and Submit use ValidateDesired.
+// previously accepted private journal.
 func ValidateRetainedDesired(d Desired, scope Scope) error {
 	if err := validateCoreLifecycle(d, scope); err != nil {
 		return err
@@ -218,6 +267,9 @@ func ValidateRetainedDesired(d Desired, scope Scope) error {
 	}
 	found := false
 	for _, a := range d.Artifacts {
+		if a.Encoding != "" && (a.Path == d.EntryFile || d.AdapterID != "routeweaver/managed-xray") {
+			return errors.New("encoded geodata requires managed Xray and a separate text entry file")
+		}
 		found = found || a.Path == d.EntryFile
 	}
 	if !found {

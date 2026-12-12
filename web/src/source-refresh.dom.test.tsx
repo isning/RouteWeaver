@@ -406,6 +406,38 @@ it("rejects the candidate without creating an acceptance continuation", async ()
   ).toBeNull();
 });
 
+it("requires and submits explicit old-to-new identity choices before accepting an ambiguous refresh", async () => {
+  let submitted: Record<string, unknown> | undefined;
+  const resolved = { ...source, revision: "source-3", snapshot: { endpoints: [] } };
+  vi.stubGlobal("fetch", vi.fn(async (_url: unknown, init?: RequestInit) => {
+    submitted = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    return json({ ...resolved, application: { candidateId: "candidate-1", sourceRevision: "source-3", affected: [] } });
+  }));
+  const ambiguous: Source = {
+    ...candidate,
+    candidate: {
+      ...candidate.candidate,
+      identityConflicts: [{
+        previous: [{ id: "old-a", name: "Old A" }, { id: "old-b", name: "Old B" }],
+        incoming: [{ id: "new-a", name: "New A" }, { id: "new-b", name: "New B" }],
+      }],
+    },
+  };
+  const user = userEvent.setup();
+  mount(<SourceUpdateReview source={ambiguous} onClose={() => {}} />);
+  const accept = screen.getByRole("button", { name: "应用更新" });
+  expect((accept as HTMLButtonElement).disabled).toBe(true);
+  const first = screen.getByRole("combobox", { name: "选择「New A」对应的原节点" });
+  await user.click(first);
+  await user.click(await screen.findByRole("option", { name: "作为新节点" }));
+  const second = screen.getByRole("combobox", { name: "选择「New B」对应的原节点" });
+  await user.click(second);
+  await user.click(await screen.findByRole("option", { name: "Old A" }));
+  expect((accept as HTMLButtonElement).disabled).toBe(false);
+  await user.click(accept);
+  await waitFor(() => expect(submitted?.identityMapping).toEqual({ "new-a": "", "new-b": "old-a" }));
+});
+
 it("verifies a lost acceptance response by reading the source without inventing an acceptance receipt", async () => {
   let current = candidate as typeof source & {
     candidate?: typeof candidate.candidate;

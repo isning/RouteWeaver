@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { touchTargetMinimum } from "./target-size";
 import { settledTask } from "./ui-settled-task";
 import type {
   Collection,
@@ -83,6 +84,7 @@ const overview: Overview = {
   routes: [],
 };
 const fixtures: Record<string, unknown> = {
+  "/admin/ip-metadata": { available: false, sources: [], refreshAvailable: false },
   "/auth/me": {
     user: { id: "visual-admin", name: "视觉审查管理员", role: "admin" },
     csrfToken: "unused-read-only-fixture",
@@ -95,6 +97,9 @@ const fixtures: Record<string, unknown> = {
     registration: "invite",
     timezone: "UTC+8",
   },
+  "/branding": { name: "协作平台", registration: "invite", timezone: "UTC+8" },
+  "/admin/backups/schedule": { configured: false },
+  "/admin/subscription-delivery": { refreshHours: 6, revision: 1 },
   "/admin/subscription-origin": {
     revision: 0,
     configuredRevision: 0,
@@ -147,6 +152,7 @@ const fixtures: Record<string, unknown> = {
   "/me/outputs/independent": { items: [] },
   "/me/insights": { asOf: "2026-11-14T08:00:00Z", timezone: "UTC+8", daily: [], routes: [], admission: { available: false, asOf: "2026-11-14T08:00:00Z", maxLeaseSeconds: 0, onlineIps: [], activeStreams: 0 }, limits: { onlineIpLimit: 0, connectionLimit: 0, entryRateBps: 0 } },
   "/me/subscription-fetches": { items: [], collectionStartedAt: null },
+  "/me/openvpn-entries": [],
   "/me/output-usage": { asOf: "2026-11-14T08:00:00Z", period: "current-cycle", windowStart: "2026-11-01T00:00:00Z", windowEnd: "2026-12-01T00:00:00Z", complete: true, outputs: [], unattributedRawBytes: 0, unattributedWeightedBytes: 0 },
 };
 
@@ -205,7 +211,7 @@ for (const width of [1280, 390]) {
     await expect(table.locator("tbody tr")).toHaveCount(1);
     await expect(page.getByRole("button", { name: "亚太远程协作节点 订阅链接", exact: true })).toHaveCount(0);
     const clear = toolbar.getByRole("button", { name: "清除搜索输入", exact: true });
-    for (const control of [search, clear]) expect((await control.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+    for (const control of [search, clear]) expect((await control.boundingBox())?.height).toBeGreaterThanOrEqual(touchTargetMinimum(page));
     // Inventory feedback belongs to the table, including at narrow widths;
     // it no longer competes with the compact search control for row space.
     const sourceSearchBox = (await search.locator("..").boundingBox())!;
@@ -238,8 +244,8 @@ for (const width of [1280, 390]) {
       id: "visual-core",
       hostId: "visual-host",
       name: "协作核心",
-      adapterId: "routeweaver/xray",
-      version: "26.3.27",
+      adapterId: "routeweaver/managed-xray",
+      version: "26.10.31-rw1",
     };
     const origin = new URL(test.info().project.use.baseURL!).origin;
     await page.route(`${origin}/api/core-instances`, (route) =>
@@ -298,7 +304,7 @@ for (const width of [1280, 390]) {
       body: JSON.stringify({ search: searchBox, group: groupBox, tags: tagBox, toolbar: await range.boundingBox() }),
       contentType: "application/json",
     });
-    for (const box of [groupBox, tagBox, searchBox]) expect(box.height).toBeGreaterThanOrEqual(44);
+    for (const box of [groupBox, tagBox, searchBox]) expect(box.height).toBeGreaterThanOrEqual(touchTargetMinimum(page));
     const labelBox = (await range.getByText("服务器标签", { exact: true }).boundingBox())!;
     if (width >= 1280) {
       expect(Math.abs(groupBox.y - tagBox.y)).toBeLessThanOrEqual(2);
@@ -325,71 +331,33 @@ for (const width of [1280, 390]) {
     const settingsForm = page.getByRole("form", { name: "平台基本设置", exact: true });
     await expect(settingsForm.getByRole("combobox")).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "基本设置", exact: true })).toHaveCount(0);
-    for (const policy of [
-      { term: /^平台名称$/, help: null, value: "协作平台" },
-      { term: /^账号注册$/, help: "新账号须由管理员生成邀请后创建。", value: "仅受邀用户" },
-      { term: /^默认时区$/, help: "流量周期按 UTC+8 计算；具体重置方式在服务方案或用户授权中设置。", value: "UTC+8" },
+    for (const [label, value, action] of [
+      ["平台名称", "协作平台", "编辑平台名称"],
+      ["平台 Logo", "默认图标", "设置 Logo"],
+      ["默认时区", "UTC+8", "修改时区"],
+      ["账号注册", "仅受邀用户", "修改注册方式"],
     ]) {
-      const term = settingsForm.getByRole("term").filter({ hasText: policy.term });
-      await expect(term).toHaveCount(1);
-      await expect(term).toBeVisible();
+      const term = settingsForm.getByRole("term").filter({ hasText: new RegExp(`^${label}$`) });
       const row = term.locator("..");
-      const value = row.locator(":scope > dt + dd");
-      const help = row.locator(":scope > dt + dd + dd");
-      await expect(value).toHaveCount(1);
-      await expect(value).toBeVisible();
-      await expect(value).toHaveText(policy.value);
-      const surface = settingsForm.locator("..");
-      const surfaceBox = (await surface.boundingBox())!;
-      const rowBox = (await row.boundingBox())!;
-      expect(rowBox.x).toBeCloseTo(surfaceBox.x + 1, 0);
-      expect(rowBox.width).toBeCloseTo(surfaceBox.width - 2, 0);
-      if (!policy.help) {
-        await expect(settingsForm.getByText("用于记录此控制平面的名称。", { exact: true })).toHaveCount(0);
-        continue;
-      }
-      await expect(help).toHaveCount(1);
-      await expect(help).toBeVisible();
-      await expect(help).toHaveText(policy.help);
-      const termBox = (await term.boundingBox())!;
-      const valueBox = (await value.boundingBox())!;
-      const helpBox = (await help.boundingBox())!;
-      if (width <= 390) {
-        expect(valueBox.y).toBeGreaterThanOrEqual(termBox.y + termBox.height);
-        expect(helpBox.y).toBeGreaterThanOrEqual(valueBox.y + valueBox.height);
-        expect(valueBox.x).toBeCloseTo(termBox.x, 0);
-        expect(helpBox.x).toBeCloseTo(termBox.x, 0);
-      } else {
-        expect(valueBox.y).toBeCloseTo(termBox.y, 0);
-        expect(helpBox.x).toBeCloseTo(valueBox.x, 0);
-        expect(helpBox.y).toBeGreaterThanOrEqual(valueBox.y + valueBox.height);
-      }
+      await expect(row.locator(":scope > dt + dd")).toHaveText(value);
+      await expect(row.getByRole("button", { name: action, exact: true })).toBeVisible();
+      const surface = row.locator("xpath=ancestor::*[contains(@class, 'settings-surface')][1]");
+      const bounds = (await surface.boundingBox())!;
+      const rowBounds = (await row.boundingBox())!;
+      expect(rowBounds.x).toBeCloseTo(bounds.x, 0);
+      expect(rowBounds.width).toBeCloseTo(bounds.width, 0);
     }
     const platform = page.getByRole("region", { name: "平台信息", exact: true });
-    const groupHeading = platform.getByRole("heading", { name: "平台信息", exact: true });
-    const groupSurface = platform.locator(".settings-surface");
-    expect((await groupHeading.boundingBox())!.y + (await groupHeading.boundingBox())!.height).toBeLessThan((await groupSurface.boundingBox())!.y);
-    const lines = await settingsForm.evaluate(form => {
-      const name = form.querySelector("dl[hidden]") ? form.querySelector("dl:not([hidden])") : form.querySelector("dl");
-      const registration = Array.from(form.querySelectorAll("dt")).find(node => node.textContent === "账号注册")!.parentElement!;
-      return [name!, registration].map(node => parseFloat(getComputedStyle(node).borderBottomWidth) + parseFloat(getComputedStyle(node).borderTopWidth));
-    });
-    expect(lines.every(width => width >= 1)).toBe(true);
-    const platformRows = settingsForm.locator(".settings-row");
-    await expect(platformRows).toHaveCount(3);
-    const rowRects = await platformRows.evaluateAll(rows => rows.map(row => {
-      const box = row.getBoundingClientRect();
-      const term = row.querySelector("dt")!.getBoundingClientRect();
-      return { y: box.y, bottom: box.bottom, inset: term.y - box.y };
-    }));
-    // Only the separating 1px border may lie between consecutive setting rows.
-    for (let index = 1; index < rowRects.length; index++) {
-      expect(rowRects[index].y - rowRects[index - 1].bottom).toBeGreaterThanOrEqual(0);
-      expect(rowRects[index].y - rowRects[index - 1].bottom).toBeLessThanOrEqual(1);
-      expect(Math.abs(rowRects[index].inset - rowRects[0].inset)).toBeLessThanOrEqual(1);
+    for (const title of ["平台外观", "常规设置"]) {
+      const heading = platform.getByRole("heading", { name: title, exact: true });
+      const card = heading.locator('xpath=ancestor::*[@data-slot="card"][1]');
+      const headingBox = (await heading.boundingBox())!;
+      const contentBox = (await card.locator(".settings-surface").boundingBox())!;
+      expect(headingBox.y + headingBox.height).toBeLessThan(contentBox.y);
+      await expect(card.locator(".settings-row")).toHaveCount(2);
     }
-    const originHelp = page.getByText(/请先由运维配置 DNS、有效 HTTPS/);
-    const originSave = page.getByRole("button", { name: "保存域名草稿", exact: true });
+    const originHelp = page.getByText("使用 {token} 代表订阅凭据，留空使用默认订阅地址", { exact: true });
+    const originSave = page.getByRole("button", { name: "保存模板", exact: true });
     await expect(originHelp).toBeVisible();
     const originHelpBox = (await originHelp.boundingBox())!;
     const originSaveBox = (await originSave.boundingBox())!;
@@ -414,13 +382,13 @@ for (const width of [1280, 390]) {
     await page.screenshot({ path: info.outputPath(`refined-settings-${width}.png`), fullPage: true });
     await page.route("**/api/auth/me", route => route.fulfill({ status: 401, json: { detail: "Sign in required for the synthetic login view" } }));
     await page.goto("/");
-    await expect(page.getByRole("heading", { name: "登录 RouteWeaver", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "登录 协作平台", exact: true })).toBeVisible();
     const password = page.getByLabel("密码", { exact: true });
     const inputBox = (await password.boundingBox())!;
     const outlineBox = (await password.locator("..").boundingBox())!;
     const revealBox = (await page.getByRole("button", { name: "显示密码", exact: true }).boundingBox())!;
-    expect(inputBox.height).toBeGreaterThanOrEqual(44);
-    expect(revealBox.height).toBeGreaterThanOrEqual(44);
+    expect(inputBox.height).toBeGreaterThanOrEqual(touchTargetMinimum(page));
+    expect(revealBox.height).toBeGreaterThanOrEqual(touchTargetMinimum(page));
     expect(outlineBox.y).toBeLessThanOrEqual(inputBox.y);
     expect(outlineBox.y + outlineBox.height).toBeGreaterThanOrEqual(inputBox.y + inputBox.height);
     await page.screenshot({ path: info.outputPath(`refined-login-controls-${width}.png`) });
@@ -457,7 +425,7 @@ const surfaces = [
     route: "settings",
     title: "平台设置",
     state: "default-basic-settings",
-    ready: "当前订阅地址",
+    ready: "当前链接示例",
   },
   // Existing API journeys cover desktop subscriptions and inbox. Capture the
   // missing narrow inventory here without opening access or publication views.
@@ -489,7 +457,9 @@ for (const width of [1440, 390]) {
           main.getByRole("heading", { name: surface.title, exact: true }),
         ).toBeVisible();
         await expect(
-          main.getByText(surface.ready, { exact: true }),
+          surface.route === "collections"
+            ? main.getByRole("cell", { name: surface.ready, exact: true })
+            : main.getByText(surface.ready, { exact: true }),
         ).toBeVisible();
         if (surface.route === "activity")
           await expect(
@@ -502,9 +472,7 @@ for (const width of [1440, 390]) {
         if (surface.route === "settings") {
           // This fixture supplies an explicit default origin. Verify each
           // displayed value remains paired with its actual settings label.
-          const origin = main.getByRole("region", { name: "订阅域名设置", exact: true });
-          await expect(origin.getByRole("term").filter({ hasText: /^当前订阅地址$/ })
-            .locator("xpath=following-sibling::dd")).toHaveText("https://subscriptions.example.test");
+          const origin = main.getByRole("region", { name: "订阅链接设置", exact: true });
           await expect(origin.getByRole("term").filter({ hasText: /^当前链接示例$/ })
             .locator("xpath=following-sibling::dd")).toHaveText("https://subscriptions.example.test/feed/{existing-token}");
           await expect(origin.getByText("跟随当前访问地址", { exact: true })).toHaveCount(0);
@@ -631,220 +599,56 @@ for (const width of [3440, 2880, 2560, 2304, 1920, 1536, 1440, 1366, 1280, 1024,
         { id: "visual-route-three", name: "备用协作线路 BackupInternationalRemoteWorkspaceConnection", rateMicros: 500000 },
       ],
     } });
-    const assertLayout = async (navigation: boolean) => {
-      const workspace = page.locator('.workspace-frame[data-presentation="workspace"]');
-      if (await workspace.count()) {
-        const frame = (await workspace.boundingBox())!;
-        const canvas = (await workspace.locator('.workspace-canvas').boundingBox())!;
-        const content = (await workspace.locator('.workspace-canvas > .workspace-content').boundingBox())!;
-        const header = (await workspace.locator('.workspace-header > .workspace-content').boundingBox())!;
-        const pane = (await workspace.locator('.workspace-context').boundingBox())!;
-        const grid = (await workspace.locator('.workspace-grid').boundingBox())!;
-        const main = (await page.locator('#main').boundingBox())!;
-        const viewport = await page.evaluate(() => document.documentElement.clientWidth);
-        const topContext = await workspace.getAttribute("data-context-position") === "top";
-        const sideBySide = !topContext && frame.width >= (navigation ? 896 : 992);
-        expect(frame.x).toBeCloseTo(main.x, 0);
-        expect(frame.x + frame.width).toBeCloseTo(viewport, 0);
-        expect(content.width).toBeLessThanOrEqual(navigation ? 832 : 1152);
-        expect(content.x - canvas.x).toBeCloseTo(canvas.x + canvas.width - content.x - content.width, 0);
-        expect(header.x).toBeCloseTo(content.x, 0);
-        expect(header.width).toBeCloseTo(content.width, 0);
-        if (sideBySide) {
-          expect(pane.width).toBeCloseTo(navigation ? 224 : 320, 0);
-          expect(canvas.width).toBeGreaterThanOrEqual(672);
-          expect(pane.x).toBeCloseTo(canvas.x + canvas.width, 0);
-          expect(pane.x + pane.width).toBeCloseTo(viewport, 0);
-          expect(pane.y).toBeCloseTo(grid.y, 0);
-          expect(pane.height).toBeCloseTo(grid.height, 0);
-          const paneStyle = await workspace.locator('.workspace-context').evaluate(element => ({
-            border: getComputedStyle(element).borderLeftWidth,
-            position: getComputedStyle(element).position,
-          }));
-          expect(paneStyle.border).toBe("1px");
-          expect(paneStyle.position).not.toBe("fixed");
-        } else if (navigation || topContext) {
-          expect(header.y + header.height).toBeLessThanOrEqual(pane.y);
-          expect(pane.y + pane.height).toBeLessThanOrEqual(canvas.y);
-        } else expect(canvas.y + canvas.height).toBeLessThanOrEqual(pane.y);
-        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-        await info.attach(`pilot-${navigation ? "settings" : "subscriptions"}-${width}`, {
-          body: JSON.stringify({ frame, canvas, content, header, pane, grid, main, viewport, sideBySide }), contentType: "application/json",
-        });
-        return content;
-      }
-      const layout = page.locator(".context-layout:visible").first();
-      const primary = (await layout.locator(":scope > .page-primary").boundingBox())!;
-      const rail = (await layout.locator(":scope > .page-context").boundingBox())!;
-      const frame = (await layout.boundingBox())!;
-      const sideBySide = frame.width >= (navigation ? 896 : 992);
-      if (sideBySide) {
-        expect(primary.width).toBeGreaterThanOrEqual(648);
-        expect(rail.width).toBeCloseTo(navigation ? 224 : 320, 0);
-        expect(primary.x - frame.x).toBeCloseTo(rail.x - 24 - primary.x - primary.width, 0);
-        expect(primary.width).toBeLessThanOrEqual(1280);
-        expect(rail.x + rail.width).toBeLessThanOrEqual(width);
-      } else if (navigation) expect(rail.y + rail.height).toBeLessThanOrEqual(primary.y);
-      else expect(primary.y + primary.height).toBeLessThanOrEqual(rail.y);
-      const main = (await page.locator("#main").boundingBox())!;
-      const shell = (await page.locator(".main-shell").boundingBox())!;
-      const environment = await page.evaluate(() => ({
-        innerWidth: window.innerWidth,
-        clientWidth: document.documentElement.clientWidth,
-        devicePixelRatio: window.devicePixelRatio,
-        visualViewport: window.visualViewport && {
-          width: window.visualViewport.width, scale: window.visualViewport.scale,
-        },
-        rootFontSize: getComputedStyle(document.documentElement).fontSize,
-        mainMaxWidth: getComputedStyle(document.getElementById("main")!).maxWidth,
-        mainPaddingRight: getComputedStyle(document.getElementById("main")!).paddingRight,
-      }));
-      const viewport = environment.clientWidth;
-      // The task frame must use the available window, not strand the rail at
-      // an old max-width while the shell leaves a growing empty area beyond it.
-      expect(main.x + main.width).toBeCloseTo(viewport, 0);
-      expect(main.x + main.width).toBeCloseTo(shell.x + shell.width, 0);
-      const rightGutter = viewport - frame.x - frame.width;
-      expect(rightGutter).toBeCloseTo(width >= 640 ? 24 : 16, 0);
-      if (sideBySide) {
-        expect(rail.x + rail.width).toBeCloseTo(frame.x + frame.width, 0);
-        expect(viewport - rail.x - rail.width).toBeGreaterThanOrEqual(23);
-        expect(viewport - rail.x - rail.width).toBeLessThanOrEqual(25);
-      }
-      if (width >= 1024) {
-        const sidebar = (await page.locator('#workspace-navigation').boundingBox())!;
-        expect(sidebar.width).toBeCloseTo(256, 0);
-        // Center only the primary task inside its allocated canvas.
-        expect(primary.x - sidebar.x - sidebar.width).toBeGreaterThanOrEqual(24);
-        const primaryCanvasEnd = sideBySide ? rail.x - 24 : frame.x + frame.width;
-        expect(primary.x - frame.x).toBeCloseTo(primaryCanvasEnd - primary.x - primary.width, 0);
-      }
-      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-      await info.attach(`proportions-${navigation ? "directory" : "data"}-${width}`, {
-        body: JSON.stringify({ environment, shell, main, frame, primary, rail, sideBySide, rightGutter }), contentType: "application/json",
-      });
-      return primary;
-    };
     await page.goto("/#settings");
     const editName = page.getByRole("button", { name: "编辑平台名称", exact: true });
     await expect(editName).toBeVisible();
     const name = page.getByRole("textbox", { name: "平台名称", exact: true });
     await expect(name).toHaveCount(0);
-    const index = page.getByRole("navigation", { name: "本页设置", exact: true });
-    await expect(index).toBeVisible();
-    await assertLayout(true);
-    const originSummary = page.locator(".subscription-origin-summary");
-    await expect(originSummary).toBeVisible();
-    const originSurface = page.getByRole("region", { name: "订阅域名设置", exact: true }).locator(".settings-surface");
-    const surfaceBox = (await originSurface.boundingBox())!;
-    const summaryBox = (await originSummary.boundingBox())!;
-    expect(surfaceBox.width).toBeLessThanOrEqual(832);
-    expect(summaryBox.x).toBeCloseTo(surfaceBox.x + 1, 0);
-    expect(summaryBox.width).toBeCloseTo(surfaceBox.width - 2, 0);
-    for (const pair of await originSummary.locator(":scope > div").all()) {
-      const term = (await pair.locator("dt").boundingBox())!;
-      const value = (await pair.locator(":scope > dt + dd").boundingBox())!;
-      if (surfaceBox.width >= 640) {
-        expect(value.x - term.x - term.width).toBeCloseTo(20, 0);
-        expect(value.y).toBeCloseTo(term.y, 0);
-      } else {
-        expect(value.x).toBeCloseTo(term.x, 0);
-        expect(value.y - term.y - term.height).toBeCloseTo(6, 0);
-      }
-      expect(await pair.evaluate(element => element.scrollWidth)).toBeLessThanOrEqual((await pair.boundingBox())!.width + 1);
-    }
-    if ((await page.locator(".workspace-frame").boundingBox())!.width >= 896) {
-      const currentSection = index.locator('[aria-current="location"]');
-      await expect(currentSection).not.toBeFocused();
-      const marker = await currentSection.evaluate(element => {
-        const style = getComputedStyle(element);
-        return {
-          top: style.borderTopColor, right: style.borderRightColor,
-          bottom: style.borderBottomColor, left: style.borderLeftColor,
-          leftWidth: style.borderLeftWidth,
-        };
-      });
-      expect(marker.top).toBe("rgba(0, 0, 0, 0)");
-      expect(marker.right).toBe("rgba(0, 0, 0, 0)");
-      expect(marker.bottom).toBe("rgba(0, 0, 0, 0)");
-      expect(marker.left).not.toBe("rgba(0, 0, 0, 0)");
-      expect(marker.leftWidth).toBe("2px");
-    }
     const cardWithHeading = (heading: string) => page.locator('[data-slot="card"]').filter({
       has: page.getByRole("heading", { name: heading, exact: true }),
     });
+    const layout = page.locator(".platform-settings-page");
+    const basic = page.getByRole("tab", { name: "基本设置", exact: true });
+    const backup = page.getByRole("tab", { name: "备份与恢复", exact: true });
+    await expect(basic).toHaveAttribute("aria-selected", "true");
+    const linkSection = page.getByRole("region", { name: "订阅链接设置", exact: true });
     await expectAlignedSurfaces([
-      page.getByRole("region", { name: "平台信息", exact: true }).locator(".settings-surface").filter({
-        has: page.getByRole("form", { name: "平台基本设置", exact: true }),
-      }),
-      page.getByRole("region", { name: "订阅域名设置", exact: true }).locator(".settings-surface"),
+      page.getByRole("region", { name: "平台信息", exact: true }),
+      linkSection,
     ]);
+    expect((await layout.boundingBox())!.width).toBeLessThanOrEqual(896);
     await page.screenshot({ path: info.outputPath(`context-settings-${width}.png`), fullPage: true });
+
     await editName.click();
     await expect(name).toBeFocused();
-    expect((await name.boundingBox())!.width).toBeLessThanOrEqual(576);
     await name.fill("未保存的平台信息");
-    await page.screenshot({ path: info.outputPath(`pilot-settings-name-edit-${width}.png`) });
-    const domain = page.getByRole("textbox", { name: "订阅域名草稿", exact: true });
-    await domain.fill("https://draft.example.test");
+    const template = linkSection.getByRole("textbox", { name: "订阅链接模板" });
+    await template.fill("https://draft.example.test/sub/{token}");
     const historyBefore = await page.evaluate(() => ({ hash: location.hash, length: history.length }));
-    const goDomain = index.getByRole("button", { name: "前往订阅域名", exact: true });
-    await goDomain.focus();
+    await backup.focus();
     await page.keyboard.press("Enter");
-    const domainSection = page.getByRole("region", { name: "订阅域名设置", exact: true });
-    await settleSectionNavigation(page);
-    await expect(domainSection).toBeFocused();
-    await expect(goDomain).toHaveAttribute("aria-current", "location");
-    await page.screenshot({ path: info.outputPath(`context-settings-domain-focus-${width}.png`) });
-    await expect(page.getByRole("alertdialog")).toHaveCount(0);
-    expect(await page.evaluate(() => ({ hash: location.hash, length: history.length }))).toEqual(historyBefore);
-    await expect(name).toHaveValue("未保存的平台信息");
-    await expect(domain).toHaveValue("https://draft.example.test");
-    // Restore only the two edited inputs before a real workspace navigation.
-    await name.fill("协作平台");
-    await domain.fill("");
-    await page.getByRole("tab", { name: "备份与恢复", exact: true }).click();
-    const backupPrimary = await assertLayout(true);
-    const backupCanvas = (await page.locator(".workspace-canvas").boundingBox())!;
-    const backupLayout = (await page.locator(".context-layout:visible").boundingBox())!;
-    const backupHeader = (await page.locator(".workspace-header .context-heading").boundingBox())!;
-    expect(backupLayout.width).toBeCloseTo(backupCanvas.width, 0);
-    expect(backupPrimary.width).toBeLessThanOrEqual(832);
-    expect(backupHeader.x).toBeCloseTo(backupPrimary.x, 0);
-    expect(backupHeader.width).toBeCloseTo(backupPrimary.width, 0);
-    if (width >= 1440) {
-      const backupRail = (await page.locator(".context-layout:visible > .page-context").boundingBox())!;
-      expect(backupRail.width).toBeCloseTo(224, 0);
-      expect(backupRail.x).toBeGreaterThanOrEqual(backupPrimary.x + backupPrimary.width + 24);
-    }
+    await expect(backup).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("region", { name: "恢复备份设置", exact: true })).toBeVisible();
     const backupActions = page.getByRole("group", { name: "备份操作", exact: true });
     const createBackup = backupActions.getByRole("button", { name: "创建加密备份", exact: true });
     const checkCapacity = backupActions.getByRole("button", { name: "检查历史容量", exact: true });
     await expect(createBackup).toBeVisible();
     await expect(checkCapacity).toBeVisible();
-    const backupCreateBox = (await createBackup.boundingBox())!;
-    const backupCheckBox = (await checkCapacity.boundingBox())!;
-    if (width >= 390) {
-      expect(backupCheckBox.y).toBeCloseTo(backupCreateBox.y, 0);
-      expect(backupCheckBox.x).toBeGreaterThanOrEqual(backupCreateBox.x + backupCreateBox.width);
-    } else {
-      expect(backupCheckBox.y).toBeGreaterThanOrEqual(backupCreateBox.y);
-    }
     await createBackup.focus();
     await page.keyboard.press("Tab");
     await expect(checkCapacity).toBeFocused();
-    const restoreLink = page.getByRole("navigation", { name: "本页备份任务", exact: true }).getByRole("button", { name: "前往恢复备份", exact: true });
-    await restoreLink.focus();
-    await page.keyboard.press("Enter");
-    await settleSectionNavigation(page);
-    await expect(page.getByRole("region", { name: "恢复备份设置", exact: true })).toBeFocused();
-    await expect(restoreLink).toHaveAttribute("aria-current", "location");
-    await page.screenshot({ path: info.outputPath(`context-backup-restore-focus-${width}.png`) });
     await page.screenshot({ path: info.outputPath(`context-backup-${width}.png`), fullPage: true });
+
+    await basic.focus();
+    await page.keyboard.press("Enter");
+    await expect(basic).toHaveAttribute("aria-selected", "true");
+    await expect(name).toHaveValue("未保存的平台信息");
+    await expect(template).toHaveValue("https://draft.example.test/sub/{token}");
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
+    expect(await page.evaluate(() => ({ hash: location.hash, length: history.length }))).toEqual(historyBefore);
+    await page.getByRole("button", { name: "取消名称修改", exact: true }).click();
+    await template.fill("");
     await page.goto("/#account-security");
-    const securityIndex = page.getByRole("navigation", { name: "本页账号设置", exact: true });
-    await expect(securityIndex).toBeVisible();
-    await assertLayout(true);
     await expectAlignedSurfaces([
       cardWithHeading("修改密码"),
       cardWithHeading("登录会话"),
@@ -865,28 +669,14 @@ for (const width of [3440, 2880, 2560, 2304, 1920, 1536, 1440, 1366, 1280, 1024,
       expect(measure.width).toBeLessThanOrEqual(576);
       if (width <= 390) expect(measure.width).toBeCloseTo(measure.available, 0);
     }
-    const sessionsLink = securityIndex.getByRole("button", { name: "前往登录会话", exact: true });
-    await sessionsLink.focus();
-    await page.keyboard.press("Enter");
-    await settleSectionNavigation(page);
-    await expect(page.getByRole("region", { name: "登录会话设置", exact: true })).toBeFocused();
-    await expect(sessionsLink).toHaveAttribute("aria-current", "location");
-    await page.screenshot({ path: info.outputPath(`context-account-sessions-focus-${width}.png`) });
     for (const label of ["登录会话设置", "账号恢复与退役设置"]) {
       const region = page.getByRole("region", { name: label, exact: true });
       await expect(region.getByText(label === "登录会话设置" ? "没有有效会话。" : "没有账号记录。", { exact: true })).toBeVisible();
       await expect(region.getByRole("list")).toHaveCount(0);
     }
     await page.screenshot({ path: info.outputPath(`context-account-security-${width}.png`), fullPage: true });
-    const mfaLink = securityIndex.getByRole("button", { name: "前往管理员二次验证", exact: true });
-    await mfaLink.focus();
-    await page.keyboard.press("Enter");
-    await settleSectionNavigation(page);
     const mfa = page.getByRole("region", { name: "管理员二次验证设置", exact: true });
-    await expect(mfa).toBeFocused();
     await expect(mfa.getByLabel("验证当前账号密码", { exact: true })).toBeVisible();
-    await expect(mfaLink).toHaveAttribute("aria-current", "location");
-    await page.screenshot({ path: info.outputPath(`context-account-mfa-focus-${width}.png`) });
     await page.goto("/#subscriptions");
     // Subscription management owns its full canvas. Usage has moved to Overview;
     // the hidden legacy context must not reserve an obsolete 320px rail.
@@ -1002,10 +792,10 @@ for (const width of [3440, 2880, 2560, 2304, 1920, 1536, 1440, 1366, 1280, 1024,
     const panel = (await page.getByRole("tabpanel", { name: "运行设置", exact: true }).boundingBox())!;
     expect(panel.y - strip.y - strip.height).toBeGreaterThanOrEqual(0);
     expect(panel.y - strip.y - strip.height).toBeLessThanOrEqual(32);
-    const stickySave = (await page.locator(".profile-publish-action").boundingBox())!;
-    expect(stickySave.y).toBeGreaterThanOrEqual(0);
-    expect(stickySave.y).toBeLessThanOrEqual(1);
-    expect(strip.y).toBeGreaterThanOrEqual(stickySave.height);
+    const saveActions = page.getByRole("group", { name: "保存与检查配置" });
+    await expect(saveActions.getByRole("button", { name: "保存草稿" })).toBeVisible();
+    const saveBox = (await saveActions.boundingBox())!;
+    expect(saveBox.y + saveBox.height).toBeLessThanOrEqual(strip.y);
     const capabilities = page.getByRole("group", { name: "客户端网络能力", exact: true });
     const rows = capabilities.locator(":scope > .runtime-setting-row");
     await expect(rows).toHaveCount(3);
@@ -1056,6 +846,7 @@ for (const width of [3440, 2880, 2560, 2304, 1920, 1536, 1440, 1366, 1280, 1024,
 
 for (const width of [1536, 1920, 2560, 3440]) {
   test(`wide settings frame stays stable from loading to ready at ${width}`, async ({ page }, info) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
     await page.setViewportSize({ width, height: 900 });
     const unexpected = await readOnlyInventory(page);
     let releaseModule!: () => void;
@@ -1070,34 +861,28 @@ for (const width of [1536, 1920, 2560, 3440]) {
     try {
       await page.goto("/#settings", { waitUntil: "domcontentloaded" });
       await expect(page.getByRole("status", { name: "正在打开页面", exact: true })).toBeVisible();
-      const moduleRects = await Promise.all([".workspace-frame", ".workspace-header", ".workspace-canvas", ".workspace-context"].map(selector => page.locator(selector).boundingBox()));
+      const frame = page.locator(".platform-settings-page");
+      const tabs = frame.getByRole("tablist", { name: "平台设置分类" });
+      const measure = async () => {
+        const box = (await frame.boundingBox())!;
+        const rail = (await tabs.boundingBox())!;
+        return { x: box.x, y: box.y, width: box.width, tabX: rail.x, tabY: rail.y, tabHeight: rail.height };
+      };
+      const initial = await measure();
+      const expectSameLayout = async () => {
+        const actual = await measure();
+        for (const key of Object.keys(initial) as (keyof typeof initial)[]) {
+          expect(actual[key], key).toBeCloseTo(initial[key], 0);
+        }
+      };
       releaseModule();
       await expect(page.getByRole("status", { name: "正在加载", exact: true })).toBeVisible();
-      for (const [index, selector] of [".workspace-frame", ".workspace-header", ".workspace-canvas", ".workspace-context"].entries()) {
-        const box = (await page.locator(selector).boundingBox())!;
-        expect(box.x).toBeCloseTo(moduleRects[index]!.x, 0);
-        expect(box.y).toBeCloseTo(moduleRects[index]!.y, 0);
-        expect(box.width).toBeCloseTo(moduleRects[index]!.width, 0);
-      }
-      const pending = (await page.locator("#main").boundingBox())!;
-      const pendingFrame = (await page.locator(".workspace-frame").boundingBox())!;
-      const pendingCanvas = (await page.locator(".workspace-canvas").boundingBox())!;
-      const pendingPane = (await page.locator(".workspace-context").boundingBox())!;
-      expect(pending.x + pending.width).toBeCloseTo(await page.evaluate(() => document.documentElement.clientWidth), 0);
+      await expectSameLayout();
       await page.screenshot({ path: info.outputPath(`proportions-settings-loading-${width}.png`) });
       release();
       await expect(page.getByRole("button", { name: "编辑平台名称", exact: true })).toBeVisible();
       await expect(page.getByRole("form", { name: "平台基本设置" }).getByText("协作平台", { exact: true })).toBeVisible();
-      await settleSectionNavigation(page);
-      const ready = (await page.locator("#main").boundingBox())!;
-      expect(ready.x).toBe(pending.x);
-      expect(ready.width).toBe(pending.width);
-      for (const [selector, before] of [[".workspace-frame", pendingFrame], [".workspace-canvas", pendingCanvas], [".workspace-context", pendingPane]] as const) {
-        const after = (await page.locator(selector).boundingBox())!;
-        expect(after.x).toBeCloseTo(before.x, 0);
-        expect(after.y).toBeCloseTo(before.y, 0);
-        expect(after.width).toBeCloseTo(before.width, 0);
-      }
+      await expectSameLayout();
       expect(unexpected).toEqual([]);
     } finally {
       releaseModule();
@@ -1106,51 +891,22 @@ for (const width of [1536, 1920, 2560, 3440]) {
   });
 }
 
-// Sample both sides of each content budget rather than hard-coding a device name.
-test("context rails yield space before their primary task becomes cramped", async ({ page }) => {
+test("platform settings tabs and task share a contained column across desktop widths", async ({ page }) => {
   const unexpected = await readOnlyInventory(page);
-  for (const task of [
-    { route: "settings", navigation: true, widths: [1136, 1184], threshold: 896 },
-  ]) {
-    await page.goto(`/#${task.route}`);
-    // A visible grid can still belong to the lazy or GET skeleton. Await the
-    // actual task before testing resize; loading transitions have a separate test.
-    if (task.navigation) {
-      await expect(page.getByRole("button", { name: "编辑平台名称", exact: true })).toBeVisible();
-      await expect(page.getByRole("form", { name: "平台基本设置", exact: true })).toBeVisible();
-    } else {
-      await expect(page.getByRole("button", { name: "新建分流配置", exact: true })).toBeVisible();
-      await expect(page.getByRole("textbox", { name: "搜索配置或客户端订阅", exact: true })).toBeVisible();
-    }
-    await expect(page.locator(".workspace-grid:visible")).toHaveCount(1);
-    const modes: boolean[] = [];
-    for (const width of task.widths) {
-      await page.setViewportSize({ width, height: 900 });
-      await settleSectionNavigation(page);
-      const layout = page.locator(".workspace-grid:visible");
-      await expect(layout.locator(":scope > .workspace-canvas")).toBeVisible();
-      await expect(layout.locator(":scope > .workspace-context")).toBeVisible();
-      // Read one DOM generation atomically, not three locator resolutions that
-      // can span a render. Missing children remain an explicit test failure.
-      const { frame, main, rail } = await layout.evaluate(element => {
-        const canvas = element.querySelector(":scope > .workspace-canvas");
-        const context = element.querySelector(":scope > .workspace-context");
-        if (!canvas || !context) throw new Error("Ready workspace is missing its canvas or context pane");
-        const rect = (node: Element) => {
-          const box = node.getBoundingClientRect();
-          return { x: box.x, y: box.y, width: box.width, height: box.height };
-        };
-        return { frame: rect(element), main: rect(canvas), rail: rect(context) };
-      });
-      const sideBySide = frame.width >= task.threshold;
-      modes.push(sideBySide);
-      if (sideBySide) {
-        expect(main.width).toBeGreaterThanOrEqual(672);
-        expect(rail.x).toBeGreaterThanOrEqual(main.x + main.width);
-      } else if (task.navigation) expect(rail.y + rail.height).toBeLessThanOrEqual(main.y);
-      else expect(main.y + main.height).toBeLessThanOrEqual(rail.y);
-    }
-    expect(modes).toEqual([false, true]);
+  await page.goto("/#settings");
+  await expect(page.getByRole("button", { name: "编辑平台名称", exact: true })).toBeVisible();
+  const frame = page.locator(".platform-settings-page");
+  const tabs = frame.getByRole("tablist", { name: "平台设置分类" });
+  const form = frame.getByRole("form", { name: "平台基本设置" });
+  for (const width of [1136, 1184]) {
+    await page.setViewportSize({ width, height: 900 });
+    const [frameBox, tabsBox, formBox] = await Promise.all([
+      frame.boundingBox(), tabs.boundingBox(), form.boundingBox(),
+    ]);
+    expect(frameBox!.width).toBeLessThanOrEqual(896);
+    expect(formBox!.x).toBeCloseTo(frameBox!.x, 0);
+    expect(formBox!.width).toBeCloseTo(frameBox!.width, 0);
+    expect(tabsBox!.y + tabsBox!.height).toBeLessThanOrEqual(formBox!.y);
   }
   expect(unexpected).toEqual([]);
 });
@@ -1228,94 +984,33 @@ for (const width of [1440, 390]) {
   });
 }
 
-// Explicit synthetic GET-state visual coverage. These screenshots prove rendering
-// and action eligibility only, NOT DNS/TLS verification or deployed availability.
-// The real HTTP E13 suite separately covers draft/error/default activation tasks.
+// Saved-link presentation uses synthetic reads. This does not exercise probing.
 for (const width of [390, 768, 1440]) {
-  for (const status of ["verified", "expired", "failed"] as const) {
-    test(`saved origin ${status} remains distinguishable at ${width}`, async ({ page }, info) => {
+  for (const status of ["verified", "unverified", "failed"] as const) {
+    test(`saved subscription link ${status} fits at ${width}`, async ({ page }, info) => {
       await page.setViewportSize({ width, height: 900 });
-      // Freeze Date only: rendering timers and transitions still run normally.
-      await page.clock.setFixedTime(new Date("2026-11-03T12:03:00Z"));
-      const current = "https://current.example.test/feed/{existing-token}";
-      const proposed = "https://proposed.example.test/feed/{existing-token}";
-      const failure = "HTTPS 证书校验失败，无法确认该地址属于当前实例。";
+      const template = "http://subscriptions.example.test/feed?subscription={token}";
+      const current = template.replace("{token}", "{existing-token}");
       const unexpected = await readOnlyInventory(page, {
         "/admin/subscription-origin": {
-          revision: 7, configuredRevision: 6, effectiveRevision: 2,
-          draftOrigin: "https://proposed.example.test",
-          effectiveOrigin: "https://current.example.test",
+          revision: 7, linkTemplate: template, effectiveOrigin: "",
           defaultOrigin: "https://default.example.test",
-          verificationStatus: status,
-          verifiedAt: status === "failed" ? undefined : status === "expired"
-            ? "2026-11-03T11:55:00Z" : "2026-11-03T12:00:00Z",
-          verificationExpiresAt: status === "failed" ? undefined : status === "expired"
-            ? "2026-11-03T12:00:00Z" : "2026-11-03T12:05:00Z",
-          lastFailure: status === "failed" ? failure : undefined,
-          currentLinkExample: current, proposedLinkExample: proposed,
-          tokensUnchanged: true,
+          verificationStatus: status, probeAvailable: true,
+          currentLinkExample: current, tokensUnchanged: true,
         },
       });
       await page.goto("/#settings");
-      const region = page.getByRole("region", { name: "订阅域名设置", exact: true });
-      await expect(region.getByRole("textbox", { name: "订阅域名草稿", exact: true })).toHaveValue("https://proposed.example.test");
+      const region = page.getByRole("region", { name: "订阅链接设置", exact: true });
+      await expect(region.getByRole("textbox", { name: "订阅链接模板" })).toHaveValue(template);
       await expect(region.getByText(current, { exact: true })).toBeVisible();
-      await expect(region.getByText(proposed, { exact: true })).toBeVisible();
-      const proof = {
-        verified: "草稿已验证",
-        expired: "再次启用前需要重新验证",
-        failed: "草稿验证未通过",
-      }[status];
-      await expect(region.getByText(proof, { exact: false })).toBeVisible();
-      await expect(region.getByText("待启用", { exact: true })).toBeVisible();
-      if (status === "verified") await expect(region.getByText(/^本次验证有效至 .*过期后需重新验证再启用。$/)).toBeVisible();
-      if (status === "expired") await expect(region.getByText(/^验证已于 .*过期，请重新验证后再启用。$/)).toBeVisible();
-      if (status === "failed") await expect(region.getByText(/5 分钟/)).toHaveCount(0);
-      await expect(region.getByText(/上次验证|不代表持续可用性/)).toHaveCount(0);
-      // Both summaries use the same row grid and container breakpoint, including 768px.
-      const linkRows = await region.locator(".settings-row").evaluateAll(rows => rows
-        .filter(row => ["当前链接示例", "拟用链接"].includes(row.querySelector("dt")?.textContent ?? ""))
-        .map(row => {
-          const label = row.querySelector("dt")!.getBoundingClientRect();
-          const value = row.querySelector("dd")!.getBoundingClientRect();
-          return { labelX: label.x, labelY: label.y, valueX: value.x, valueY: value.y };
-        }));
-      expect(linkRows).toHaveLength(2);
-      expect(Math.abs(linkRows[0].labelX - linkRows[1].labelX)).toBeLessThanOrEqual(1);
-      expect(Math.abs(linkRows[0].valueX - linkRows[1].valueX)).toBeLessThanOrEqual(1);
-      const groupWidth = await region.locator(".settings-group").evaluate(el => el.getBoundingClientRect().width);
-      for (const row of linkRows) {
-        if (groupWidth >= 640) expect(Math.abs(row.valueY - row.labelY)).toBeLessThanOrEqual(1);
-        else expect(row.valueY - row.labelY).toBeGreaterThanOrEqual(24);
-      }
-      const enable = region.getByRole("button", { name: "启用已保存草稿", exact: true });
-      await expect(region.getByRole("button", { name: "验证 HTTPS 与实例", exact: true })).toBeEnabled();
-      if (status === "verified") await expect(enable).toBeEnabled();
-      else await expect(enable).toBeDisabled();
-      if (status === "failed") {
-        await expect(region.getByText(failure, { exact: true })).toBeVisible();
-        await expect(region.getByText("检查域名解析、HTTPS 证书与 /feed 路由后重试", { exact: true })).toBeVisible();
-      }
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+      await expect(region.getByRole("button", { name: "检查连通性" })).toBeEnabled();
+      await expect(region.getByRole("button", { name: "保存模板" })).toBeDisabled();
+      const passed = region.getByText("上次连通性检查通过", { exact: true });
+      const failed = region.getByText("上次检查未能访问订阅地址", { exact: true });
+      await expect(passed).toHaveCount(status === "verified" ? 1 : 0);
+      await expect(failed).toHaveCount(status === "failed" ? 1 : 0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await page.screenshot({ path: info.outputPath(`origin-state-${status}-${width}.png`), fullPage: true });
-      if (status === "verified") {
-        await enable.click();
-        const dialog = page.getByRole("dialog", { name: "启用订阅地址", exact: true });
-        await expect(dialog).toBeVisible();
-        await expect(dialog.getByText(current, { exact: true })).toBeVisible();
-        await expect(dialog.getByText(proposed, { exact: true })).toBeVisible();
-        await expect(dialog.getByText(/旧链接只有在旧域名的 DNS/)).toBeVisible();
-        await expect(dialog.getByRole("button", { name: "确认启用", exact: true })).toBeDisabled();
-        await settledTask(dialog);
-        const backdrop = page.locator('[data-slot="dialog-overlay"][data-state="open"]');
-        await expect(backdrop).toHaveCount(1);
-        await settledTask(backdrop);
-        await page.screenshot({ path: info.outputPath(`origin-review-verified-${width}.png`) });
-        await page.keyboard.press("Escape");
-        await expect(dialog).toBeHidden();
-        await expect(enable).toBeFocused();
-        await expect(region.getByText(current, { exact: true })).toBeVisible();
-      }
       expect(unexpected).toEqual([]);
     });
   }
@@ -1333,7 +1028,7 @@ for (const width of [320, 390, 768, 1440, 1920, 2048, 3440]) {
       const host = page.locator(".route-content");
       const content = (await host.boundingBox())!;
       const main = (await page.locator("#main").boundingBox())!;
-      const wideTable = ["sources", "resources", "activity", "published-routes"].includes(route);
+      const wideTable = ["sources", "collections", "resources", "activity", "published-routes"].includes(route);
       const maximum = route === "fleet" ? 1280 : wideTable ? 1600 : 1152;
       const gutter = width < 640 ? 16 : 24;
       expect(content.width).toBeCloseTo(Math.min(maximum, main.width - gutter * 2), 0);
@@ -1382,25 +1077,22 @@ for (const width of [1440, 390]) {
     const helperColor = await helper.evaluate(element => getComputedStyle(element).color);
     const neutralColor = await page.locator(".profile-save-state").evaluate(element => getComputedStyle(element).color);
     expect(helperColor).toBe(neutralColor);
-    await expect(page.getByRole("button", { name: "保存草稿", exact: true })).toBeDisabled();
-    await expect(page.getByRole("button", { name: "保存并检查", exact: true })).toBeDisabled();
-    await expect(page.getByRole("navigation", { name: "配置内容", exact: true })).toHaveCount(0);
+    const save = page.getByRole("button", { name: "保存草稿", exact: true });
+    const review = page.getByRole("button", { name: "保存并检查", exact: true });
+    await expect(save).toBeDisabled();
+    await expect(review).toHaveCount(0);
+    const steps = page.getByRole("navigation", { name: "创建订阅步骤", exact: true });
+    await expect(steps.getByRole("button", { name: "添加代理", exact: true })).toHaveAttribute("aria-current", "step");
     const tabs = page.getByRole("tablist", { name: "配置内容", exact: true });
-    await expect(page.getByRole("tablist")).toHaveCount(1);
-    await expect(tabs.getByRole("tab")).toHaveCount(4);
-    await expect(tabs.getByRole("tab", { selected: true })).toHaveCount(1);
+    await expect(tabs).toHaveCount(0);
     const connections = page.getByRole("region", { name: "连接与流量", exact: true });
     await expect(connections.getByRole("combobox", { name: "使用的订阅来源", exact: true })).toBeVisible();
-    await expect(connections.getByRole("combobox", { name: "默认流量行为", exact: true })).toContainText("直连");
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-    await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
     await page.screenshot({ path: info.outputPath(`new-profile-single-navigation-${width}.png`), fullPage: true });
-    await name.fill("日常分流配置");
-    await expect(helper).toHaveCount(0);
-    await expect(name).not.toHaveAttribute("aria-describedby", /.+/);
-    await expect(page.getByRole("button", { name: "保存草稿", exact: true })).toBeEnabled();
-    await expect(page.getByRole("button", { name: "保存并检查", exact: true })).toBeEnabled();
     const historyBefore = await page.evaluate(() => ({ hash: location.hash, length: history.length }));
+    await page.getByRole("button", { name: "下一步：设置分流", exact: true }).click();
+    await expect(connections.getByRole("combobox", { name: "默认流量行为", exact: true })).toHaveText("直连");
+    await expect(tabs.getByRole("tab")).toHaveCount(4);
     const rules = tabs.getByRole("tab", { name: "分流规则", exact: true });
     await rules.focus();
     await page.keyboard.press("End");
@@ -1410,8 +1102,13 @@ for (const width of [1440, 390]) {
     await page.keyboard.press("Home");
     await expect(rules).toBeFocused();
     await expect(rules).toHaveAttribute("aria-selected", "true");
-    await expect(name).toHaveValue("日常分流配置");
-    await expect(connections).toBeVisible();
+    await page.getByRole("button", { name: "下一步：检查配置", exact: true }).click();
+    await expect(review).toBeDisabled();
+    await name.fill("日常分流配置");
+    await expect(helper).toHaveCount(0);
+    await expect(name).not.toHaveAttribute("aria-describedby", /.+/);
+    await expect(save).toBeEnabled();
+    await expect(review).toBeEnabled();
     expect(await page.evaluate(() => ({ hash: location.hash, length: history.length }))).toEqual(historyBefore);
     expect(unexpected).toEqual([]);
   });

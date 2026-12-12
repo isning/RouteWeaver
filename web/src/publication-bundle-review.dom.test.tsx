@@ -11,7 +11,8 @@ import {
 import userEvent from "@testing-library/user-event";
 import { UIProviders } from "./ui-patterns/providers";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { PublishOutput, UpdateOutput } from "./Subscriptions";
+import { UpdateOutput } from "./SubscriptionAccess";
+import { PublishOutput } from "./Subscriptions";
 import { emptyProfile } from "./model";
 
 const profile = { ...emptyProfile(), id: "rules-profile", name: "Rule files" };

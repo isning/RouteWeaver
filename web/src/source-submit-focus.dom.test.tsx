@@ -120,38 +120,13 @@ it("returns invalid source imports to required input without losing mode, conten
       "文件先在本地读取，提交后才上传。仅提取受支持的连接内容。",
     ),
   ).toBeTruthy();
-  expect(
-    editor.getByText(
-      "首次导入立即可用。后续更新按此方式应用到来源，不会自动发布订阅。",
-    ),
-  ).toBeTruthy();
-  expect(
-    editor
-      .getByRole("button", { name: "导入选项" })
-      .getAttribute("aria-expanded"),
-  ).toBe("false");
   await user.type(name, "Retained source");
-  await user.click(editor.getByRole("radio", { name: "订阅 URL" }));
-  const url = editor.getByLabelText("订阅地址", { exact: true });
+  await user.clear(content);
   await user.click(submit);
-  await editor.findByText("请输入订阅地址");
-  await waitFor(() => expect(document.activeElement).toBe(url));
+  await editor.findByText("请粘贴链接、配置内容或选择文件");
+  await waitFor(() => expect(document.activeElement).toBe(content));
   expect((name as HTMLInputElement).value).toBe("Retained source");
-  expect(
-    editor
-      .getByRole("radio", { name: "订阅 URL" })
-      .getAttribute("aria-checked"),
-  ).toBe("true");
-  await user.click(submit);
-  await waitFor(() => expect(document.activeElement).toBe(url));
-  await user.click(editor.getByRole("radio", { name: "节点 URI / 配置文本" }));
-  expect(
-    (
-      editor.getByRole("textbox", {
-        name: "节点链接或配置内容",
-      }) as HTMLTextAreaElement
-    ).value,
-  ).toBe("socks5://example.test:1080#Retained");
+  expect((content as HTMLTextAreaElement).value).toBe("");
   expect(writes).toEqual([]);
   await user.click(editor.getByRole("button", { name: "取消" }));
   const discard = within(
@@ -172,11 +147,12 @@ it("returns invalid source imports to required input without losing mode, conten
     await screen.findByRole("dialog", { name: "添加订阅来源" }),
   );
   const nextName = reopened.getByRole("textbox", { name: "来源名称" });
+  const nextContent = reopened.getByRole("textbox", { name: "节点链接或配置内容" });
   expect((nextName as HTMLInputElement).value).toBe("");
   await user.click(
     reopened.getByRole("button", { name: "导入来源" }),
   );
   await reopened.findByText("给来源取一个名称");
-  await waitFor(() => expect(document.activeElement).toBe(nextName));
+  await waitFor(() => expect(document.activeElement).toBe(nextContent));
   expect(writes).toEqual([]);
 });

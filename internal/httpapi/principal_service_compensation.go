@@ -43,12 +43,14 @@ func (h *server) principalCompensationCandidate(proof *preparedFleet, source pri
 				}
 			}
 		}
-		for _, p := range manifest.Program.Principals {
-			if !old[p.SubjectID] {
-				if p.AccountID != source.Owner {
-					return candidate, nil, fmt.Errorf("receipt includes foreign principal")
+		for _, view := range manifest.ListenerManifests() {
+			for _, p := range view.Program.Principals {
+				if !old[p.SubjectID] {
+					if p.AccountID != source.Owner {
+						return candidate, nil, fmt.Errorf("receipt includes foreign principal")
+					}
+					remove[instance+"\x00"+p.SubjectID] = p
 				}
-				remove[p.SubjectID] = p
 			}
 		}
 	}
@@ -59,11 +61,12 @@ func (h *server) principalCompensationCandidate(proof *preparedFleet, source pri
 	for i := range candidate.IR.Programs {
 		retained := []domain.ServerPrincipal{}
 		for _, p := range candidate.IR.Programs[i].Principals {
-			if exact, ok := remove[p.SubjectID]; ok {
+			key := candidate.IR.Programs[i].Instance.ID + "\x00" + p.SubjectID
+			if exact, ok := remove[key]; ok {
 				if !reflect.DeepEqual(exact, p) {
 					return candidate, nil, fmt.Errorf("principal changed after provisioning")
 				}
-				found[p.SubjectID] = true
+				found[key] = true
 			} else {
 				retained = append(retained, p)
 			}
@@ -78,21 +81,73 @@ func (h *server) principalCompensationCandidate(proof *preparedFleet, source pri
 		return candidate, nil, err
 	}
 	writes := []store.RecordWrite{}
+	removedSubjects := map[string]domain.ServerPrincipal{}
+	for _, principal := range remove {
+		removedSubjects[principal.SubjectID] = principal
+	}
+	matchedSubjects := map[string]bool{}
+	affectedTransitSources := map[string]bool{}
 	for _, raw := range grants {
 		var grant PublicEntryGrant
 		if err = json.Unmarshal(raw, &grant); err != nil {
 			return candidate, nil, err
 		}
-		if p, ok := remove[grant.SubjectID]; ok {
-			if grant.OutputID != source.OutputID || grant.OutputRevision != source.OutputRevision || grant.CredentialVersion != p.CredentialVersion || grant.UserID != source.Owner || grant.DeploymentID != source.DeploymentID {
+		if principal, removed := removedSubjects[grant.SubjectID]; removed {
+			if grant.OutputID != source.OutputID || grant.OutputRevision != source.OutputRevision || grant.CredentialVersion != principal.CredentialVersion || grant.UserID != source.Owner || grant.DeploymentID != source.DeploymentID {
 				return candidate, nil, fmt.Errorf("grant changed after provisioning")
 			}
 			grant.Revoked = true
 			writes = append(writes, store.RecordWrite{Kind: store.TenantKind(source.Owner, "platform-entries"), ID: grant.ID, Value: grant})
+			removeTransitBindings(&candidate.IR, grant.SubjectID, grant.TransitCredentials)
+			var route domain.PublishedRoute
+			if err := h.fleetRead(proof, "published-routes", grant.RouteID, &route, false); err != nil {
+				return candidate, nil, err
+			}
+			for _, binding := range grant.TransitCredentials {
+				for i, endpointID := range route.EndpointIDs {
+					if endpointID == binding.EndpointID && i > 0 {
+						affectedTransitSources[route.EndpointIDs[i-1]] = true
+						break
+					}
+				}
+			}
+			matchedSubjects[grant.SubjectID] = true
 		}
 	}
-	if len(writes) != len(remove) {
+	if len(matchedSubjects) != len(removedSubjects) {
 		return candidate, nil, fmt.Errorf("compensation requires all exact new grants")
+	}
+	// Restore the pre-migration shared connector template when no later output
+	// has added a transit connector on that source. If a newer output is active,
+	// its connector remains and its shared template must remain available too.
+	for sourceID := range affectedTransitSources {
+		currentIndex, originalIndex := -1, -1
+		for i := range candidate.IR.Programs {
+			if candidate.IR.Programs[i].Listener.ID == sourceID {
+				currentIndex = i
+			}
+		}
+		for i := range source.OldDeployment.IR.Programs {
+			if source.OldDeployment.IR.Programs[i].Listener.ID == sourceID {
+				originalIndex = i
+			}
+		}
+		if currentIndex < 0 || originalIndex < 0 {
+			return candidate, nil, fmt.Errorf("compensation transit source disappeared")
+		}
+		current, original := &candidate.IR.Programs[currentIndex], source.OldDeployment.IR.Programs[originalIndex]
+		newerBindingRemains := false
+		for _, connector := range current.Connectors {
+			if transitConnector(connector.ID) && findConnector(original.Connectors, connector.ID) == nil {
+				newerBindingRemains = true
+				break
+			}
+		}
+		if !newerBindingRemains {
+			current.Connectors = append([]domain.ServerConnector(nil), original.Connectors...)
+			current.Egress = append([]domain.Connection(nil), original.Egress...)
+			current.DefaultAction = original.DefaultAction
+		}
 	}
 	return candidate, writes, nil
 }

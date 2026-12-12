@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http/httptest"
 	"reflect"
@@ -13,6 +14,7 @@ import (
 	"routeweaver/internal/controlprotocol"
 	"routeweaver/internal/domain"
 	"routeweaver/internal/httpapi"
+	"routeweaver/internal/render"
 	"routeweaver/internal/service"
 	"routeweaver/internal/store"
 )
@@ -38,6 +40,14 @@ func mixedInput(ids ...string) map[string]any {
 func seedMixedPath(t *testing.T, ids ...string) (*store.Store, *httptest.Server, httpapi.ServerDeployment) {
 	t.Helper()
 	s, srv, deployment, old, _ := newRetargetFixture(t)
+	var perUserTransit *domain.ServerConnector
+	for i := range deployment.IR.Programs[0].Connectors {
+		connector := deployment.IR.Programs[0].Connectors[i]
+		if strings.HasPrefix(connector.ID, "transit_") {
+			copy := connector
+			perUserTransit = &copy
+		}
+	}
 	for i := range deployment.IR.Programs {
 		deployment.IR.Programs[i].Egress = nil
 		deployment.IR.Programs[i].Connectors = nil
@@ -47,7 +57,11 @@ func seedMixedPath(t *testing.T, ids ...string) (*store.Store, *httptest.Server,
 	for _, id := range ids[1:] {
 		p := &deployment.IR.Programs[program]
 		if id == "uk" {
-			p.Connectors = append(p.Connectors, domain.ServerConnector{ID: "to-uk", Via: previous, Connection: old.Connection})
+			connection := old.Connection
+			if connection.Protocol == "vless" && connection.UUID == "" {
+				connection.UUID = "33333333-3333-4333-8333-333333333333"
+			}
+			p.Connectors = append(p.Connectors, domain.ServerConnector{ID: "to-uk", Via: previous, Connection: connection})
 			p.DefaultAction = domain.ActionRef{Kind: "forward", Ref: "to-uk"}
 			program, previous = 1, ""
 		} else {
@@ -56,7 +70,15 @@ func seedMixedPath(t *testing.T, ids ...string) (*store.Store, *httptest.Server,
 			previous = id
 		}
 	}
-	deployment.IR.Programs[0].Principals[0].Action = deployment.IR.Programs[0].DefaultAction
+	if perUserTransit != nil {
+		for _, connector := range deployment.IR.Programs[0].Connectors {
+			if connector.ID == "to-uk" {
+				perUserTransit.Via = connector.Via
+				break
+			}
+		}
+		deployment.IR.Programs[0].Connectors = append(deployment.IR.Programs[0].Connectors, *perUserTransit)
+	}
 	if err := s.Put("server-deployments", deployment.ID, deployment); err != nil {
 		t.Fatal(err)
 	}
@@ -254,15 +276,43 @@ func TestPublishedMixedPathsTenantAuthorizationAndProjection(t *testing.T) {
 }
 
 func TestPublishedMixedPathsPrincipalRequiresEveryAppliedHop(t *testing.T) {
+	testPublishedMixedPathsPrincipal(t, false)
+}
+
+func TestWireGuardRouteSubscriptionContainsOnlyPublicEntry(t *testing.T) {
+	testPublishedMixedPathsPrincipal(t, true)
+}
+
+func testPublishedMixedPathsPrincipal(t *testing.T, wireGuard bool) {
+	t.Helper()
 	s, srv, deployment := seedMixedPath(t, "fra", "x", "uk")
+	hops := []string{"fra", "x", "uk"}
+	var tunnelSecrets []string
+	if wireGuard {
+		encoded := func(value string) string {
+			return base64.StdEncoding.EncodeToString([]byte(strings.Repeat(value, 32)))
+		}
+		privateKey, publicKey, sharedKey := encoded("a"), encoded("b"), encoded("c")
+		const endpoint = "192.0.2.44:51820"
+		tunnelSecrets = []string{privateKey, publicKey, sharedKey, endpoint}
+		exit := &deployment.IR.Programs[1]
+		exit.Connectors = []domain.ServerConnector{{ID: "wireguard", WireGuard: &domain.WireGuardOptions{
+			PrivateKey: privateKey, Addresses: []string{"10.64.0.2/32"},
+			Peers: []domain.WireGuardPeer{{PublicKey: publicKey, PreSharedKey: sharedKey, Endpoint: endpoint, AllowedIPs: []string{"10.65.0.0/24"}}},
+		}}}
+		exit.DefaultAction = domain.ActionRef{Kind: "forward", Ref: "wireguard"}
+		hops = append(hops, "wireguard")
+	}
 	// Replace the fixture principal with an actual provisioned account credential.
-	deployment.IR.Programs[0].Principals = nil
+	for i := range deployment.IR.Programs {
+		deployment.IR.Programs[i].Principals = nil
+	}
 	if err := s.Put("server-deployments", deployment.ID, deployment); err != nil {
 		t.Fatal(err)
 	}
 	tenant := inviteClient(t, s, srv, "mixed-grant-user")
 	admin := operatorClient()
-	code, _, raw := req(t, admin, "POST", srv.URL+"/api/published-routes", "", mixedInput("fra", "x", "uk"))
+	code, _, raw := req(t, admin, "POST", srv.URL+"/api/published-routes", "", mixedInput(hops...))
 	if code != 200 {
 		t.Fatalf("route: %d %s", code, raw)
 	}
@@ -286,8 +336,17 @@ func TestPublishedMixedPathsPrincipalRequiresEveryAppliedHop(t *testing.T) {
 		t.Fatal(err)
 	}
 	principals := deployment.IR.Programs[0].Principals
-	if len(principals) != 1 || principals[0].RouteID != "mixed-route" || principals[0].Action != (domain.ActionRef{Kind: "forward", Ref: "to-uk"}) {
+	if len(principals) != 1 || principals[0].RouteID != "mixed-route" || principals[0].Action.Kind != "forward" || !strings.HasPrefix(principals[0].Action.Ref, "transit_") {
 		t.Fatalf("principal selected wrong chain: %#v", principals)
+	}
+	var transit *domain.ServerConnector
+	for i := range deployment.IR.Programs[0].Connectors {
+		if deployment.IR.Programs[0].Connectors[i].ID == principals[0].Action.Ref {
+			transit = &deployment.IR.Programs[0].Connectors[i]
+		}
+	}
+	if transit == nil || transit.Via != "x" || transit.Connection.Host != "10.0.0.2" || transit.Connection.UUID == "" {
+		t.Fatalf("per-user credential did not preserve the selected mixed connector chain: %#v", transit)
 	}
 	reveal := srv.URL + "/api/users/" + tenant.id + "/entries/mixed-entry/reveal"
 	code, _, raw = req(t, admin, "GET", reveal, "", nil)
@@ -350,5 +409,16 @@ func TestPublishedMixedPathsPrincipalRequiresEveryAppliedHop(t *testing.T) {
 	code, revealed, raw := req(t, admin, "GET", reveal, "", nil)
 	if code != 200 || revealed["connection"] == nil || strings.Contains(raw, mixedSecret) || strings.Contains(raw, ".example.invalid") {
 		t.Fatalf("observed public entry was unavailable or exposed upstream material: %d %s", code, raw)
+	}
+	if wireGuard {
+		connection := revealed["connection"].(map[string]any)
+		key := connection["uuid"].(string)
+		body := assertDownloadedPrincipalKey(t, srv.URL, tenant, "mixed-entry",
+			render.Target{AdapterID: "sing-box", Version: render.SingBoxVersion}, "", key, tunnelSecrets[0])
+		for _, secret := range tunnelSecrets {
+			if strings.Contains(body, secret) || strings.Contains(raw, secret) {
+				t.Fatal("published entry or downloaded subscription contains WireGuard peer material")
+			}
+		}
 	}
 }

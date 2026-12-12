@@ -38,7 +38,7 @@ const instance = {
   hostId: "host",
   name: "Office core",
   adapterId: "routeweaver/managed-xray",
-  version: "26.3.27-rw1",
+  version: "26.10.31-rw1",
 };
 const listener = {
   authentication: "principals",
@@ -169,7 +169,7 @@ async function openEditor(extra?: Parameters<typeof mockInventory>[0], workspace
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: /^更多操作 / }));
   await user.click(await screen.findByRole("menuitem", { name: "编辑" }));
-  const editor = within(await screen.findByRole("dialog", { name: "编辑 Office line" }));
+  const editor = within(await screen.findByRole("region", { name: "编辑 Office line" }));
   return { requests, user, editor, port: editor.getByRole("spinbutton", { name: "对外端口" }) };
 }
 // Presentation is tested through the public page and HTTP boundary. The real
@@ -357,9 +357,9 @@ it("keeps one repair surface and restores its trigger after cancel without reche
   const repair = within(await screen.findByRole("dialog", { name: "修复公开线路 TLS" }));
   expect(screen.getAllByRole("dialog")).toHaveLength(1);
   await user.click(repair.getByRole("button", { name: "返回公开线路" }));
-  const returned = within(await screen.findByRole("dialog", { name: "编辑 Office line" }));
+  const returned = within(await screen.findByRole("region", { name: "编辑 Office line" }));
   await waitFor(() => expect(document.activeElement).toBe(returned.getByRole("button", { name: "就地修复 TLS" })));
-  expect(screen.getAllByRole("dialog")).toHaveLength(1);
+  expect(screen.queryByRole("dialog")).toBeNull();
   expect((returned.getByRole("textbox", { name: "线路名称" }) as HTMLInputElement).value).toBe("Preserved name");
   expect((returned.getByRole("spinbutton", { name: "对外端口" }) as HTMLInputElement).value).toBe("+0443");
   expect(returned.queryByRole("button", { name: "保存公开线路" })).toBeNull();
@@ -387,7 +387,7 @@ it("ignores delayed TLS refresh after an accepted new view and preserves the pub
       finish(json(inventory.hosts));
     });
     expect(screen.queryByRole("dialog", { name: "修复公开线路 TLS" })).toBeNull();
-    const returned = within(await screen.findByRole("dialog", { name: "编辑 Office line" }));
+    const returned = within(await screen.findByRole("region", { name: "编辑 Office line" }));
     expect((returned.getByRole("textbox", { name: "线路名称" }) as HTMLInputElement).value).toBe("Preserved after navigation");
     expect(returned.queryByRole("button", { name: "保存公开线路" })).toBeNull();
     expect(requests.filter(request => request.method !== "GET").map(request => request.path)).toEqual(["/api/published-routes/preview"]);
@@ -406,7 +406,7 @@ it("lets a suspended repair return safely without authorizing stale recheck or s
     await user.click(repair.getByRole("button", { name: "返回并重新检查" }));
     expect(requests.filter(request => request.path.endsWith("/preview"))).toHaveLength(1);
     await user.click(repair.getByRole("button", { name: "返回公开线路" }));
-    const returned = within(await screen.findByRole("dialog", { name: "编辑 Office line" }));
+    const returned = within(await screen.findByRole("region", { name: "编辑 Office line" }));
     expect(returned.queryByRole("button", { name: "保存公开线路" })).toBeNull();
     expect(requests.filter(request => request.method === "PUT")).toHaveLength(0);
   } finally { workspace.dispose(); }

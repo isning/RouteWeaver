@@ -74,7 +74,7 @@ export function SubscriptionFetchAlerts({ history, refresh, disabled = false }: 
           confirm({
             title: enabled ? "恢复新 IP 提醒？" : "关闭并清除来源 IP？",
             description: enabled
-              ? `记录后续订阅拉取的来源 IP，用于站内新 IP 提醒。保留近 ${history.windowDays} 天内最近 ${history.limit} 次记录。`
+              ? `记录后续拉取订阅时的来源 IP，用于站内新 IP 提醒（保留近 ${history.windowDays} 天内最多 ${history.limit} 条记录）。`
               : "停止记录来源 IP，并清除当前拉取记录中的地址。已有备份不受影响。",
             confirmLabel: enabled ? "恢复提醒" : "关闭并清除",
             cancelLabel: "取消", destructive: !enabled,

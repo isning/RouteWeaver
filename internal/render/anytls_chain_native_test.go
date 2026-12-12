@@ -2,9 +2,6 @@ package render_test
 
 import (
 	"encoding/json"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"routeweaver/internal/domain"
 	"routeweaver/internal/render"
 	"testing"
@@ -18,12 +15,11 @@ func TestNativeAnyTLSViaTwoTrojanConfiguration(t *testing.T) {
 func TestNativeAnyTLSViaVLESSConfiguration(t *testing.T) { nativeAnyTLSViaConfiguration(t, "vless") }
 func nativeAnyTLSViaConfiguration(t *testing.T, relay string) {
 	t.Helper()
-	for _, target := range nativeStockServerTargets() {
-		if target.AdapterID != render.ServerAdapterSingBox {
+	for _, target := range nativeManagedServerTargets() {
+		if target.AdapterID != render.ServerAdapterManagedSingBox {
 			continue
 		}
 		t.Run(target.Version, func(t *testing.T) {
-			binary := target.binary(t)
 			ir := serverIR(target.AdapterID, target.Version)
 			p := &ir.Programs[0]
 			p.Egress = nil
@@ -44,7 +40,7 @@ func nativeAnyTLSViaConfiguration(t *testing.T, relay string) {
 				p.Connectors = append(p.Connectors, domain.ServerConnector{ID: "m-first-relay", Connection: first})
 			}
 			p.DefaultAction = domain.ActionRef{Kind: "forward", Ref: "a-anytls"}
-			artifacts, err := render.DefaultServers().Render(ir)
+			artifacts, err := renderNativeServer(ir)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -66,22 +62,7 @@ func nativeAnyTLSViaConfiguration(t *testing.T, relay string) {
 			if !found || !secondHop {
 				t.Fatal("named AnyTLS detour was flattened or lost")
 			}
-			dir := t.TempDir()
-			for _, a := range artifacts {
-				path := filepath.Join(dir, a.Path)
-				if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-					t.Fatal(err)
-				}
-				if err = os.WriteFile(path, []byte(a.Content), 0600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			file := filepath.Join(dir, artifacts[0].Path)
-			cmd := exec.Command(binary, "check", "-c", file)
-			cmd.Dir = filepath.Dir(file)
-			if out, e := cmd.CombinedOutput(); e != nil {
-				t.Fatalf("AnyTLS named relay detour parser: %v\n%s", e, out)
-			}
+			target.checkArtifacts(t, artifacts)
 		})
 	}
 }

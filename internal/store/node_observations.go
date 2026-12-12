@@ -81,7 +81,7 @@ func (s *Store) ConfigureNodeObservations(id string, config observability.Config
 				if err := json.Unmarshal(item, &instance); err != nil {
 					return state, err
 				}
-				if instance.HostID == id && instance.AdapterID == "routeweaver/managed-xray" {
+				if instance.HostID == id && domain.IsManagedServerAdapter(instance.AdapterID) {
 					supported = true
 				}
 			}

@@ -17,6 +17,7 @@ import { dateLabel } from "./model";
 import { ChartTooltip } from "./ChartTooltip";
 import { randomUUID } from "./random-id";
 import { useUnsavedChanges } from "./navigation";
+import { useDiscardConfirmation } from "./useDiscardConfirmation";
 import type { HostRecord } from "./types";
 
 const carriers = [
@@ -89,6 +90,7 @@ type Monitor = {
   queued: boolean;
   startedAt?: string;
   nextCheckAt?: string;
+  manualCheckRetryAfterSeconds?: number;
   errorCode?: string;
   incidents?: Record<string, boolean>;
   history: Round[];
@@ -128,6 +130,11 @@ function status(o?: Observation) {
     : o?.status === "down"
       ? "未连通"
       : "无结果";
+}
+function packetLoss(protocol: string, observation?: Observation) {
+  return protocol === "icmp" && observation?.loss !== undefined
+    ? `${Number(observation.loss.toFixed(1))}%`
+    : undefined;
 }
 function monitorError(error: unknown): Error {
   if (error instanceof APIError) {
@@ -234,7 +241,9 @@ export function NetworkMonitor({ host }: { host: HostRecord }) {
     </div>
   );
 }
-function LatencyComparison({ rounds, labels: carriers }: { rounds: Round[]; labels: ReturnType<typeof probeLabels> }) {
+function LatencyComparison({ history, labels: carriers }: { history: Round[]; labels: ReturnType<typeof probeLabels> }) {
+  const [range, setRange] = useState<"recent" | "all">("recent");
+  const rounds = range === "all" ? history : history.slice(-48);
   const tooltipId = useId();
   const plot = useRef<HTMLDivElement>(null);
   const [selectedAt, setSelectedAt] = useState<string | null>(null);
@@ -295,6 +304,24 @@ function LatencyComparison({ rounds, labels: carriers }: { rounds: Round[]; labe
     <section aria-label="延迟对比" className="min-w-0 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h3 className="text-sm font-medium">延迟对比</h3>
+        {history.length > 48 && (
+          <ChoiceSelect
+            aria-label="延迟记录范围"
+            className="w-auto"
+            value={range}
+            options={[
+              { value: "recent", label: "最近 48 次" },
+              { value: "all", label: "全部记录" },
+            ]}
+            searchable={false}
+            onValueChange={(value) => {
+              if (!value) return;
+              setRange(value);
+              setSelectedAt(null);
+              setAnchor(null);
+            }}
+          />
+        )}
         <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
           {carriers.map((c) => (
             <span key={c.id} className="inline-flex items-center gap-1.5">
@@ -425,8 +452,8 @@ function LatencyComparison({ rounds, labels: carriers }: { rounds: Round[]; labe
                 )}
               </svg>
               <div className="flex justify-between gap-2 text-xs text-muted-foreground">
-                <span>{dateLabel(rounds[0].at).slice(-5)}</span>
-                <span>{dateLabel(rounds.at(-1)!.at).slice(-5)}</span>
+                <span>{dateLabel(rounds[0].at)}</span>
+                <span className="text-right">{dateLabel(rounds.at(-1)!.at)}</span>
               </div>
               {selected && anchor && (
                 <ChartTooltip id={tooltipId} anchor={anchor}>
@@ -472,11 +499,36 @@ function MonitorTask({
   current.current = draft;
   const baseline = useRef(selection(state));
   const [error, setError] = useState<Error | null>(null);
+  const reportedSeconds = state.manualCheckRetryAfterSeconds ?? 0;
+  const reportedDeadline = Number.isSafeInteger(reportedSeconds) && reportedSeconds > 0
+    ? readAt + reportedSeconds * 1000
+    : 0;
+  const reportedCooldown = () => {
+    const seconds = Math.ceil((reportedDeadline - Date.now()) / 1000);
+    return seconds > 0 ? { until: reportedDeadline, seconds } : null;
+  };
+  const [checkCooldown, setCheckCooldown] = useState(reportedCooldown);
+  useEffect(() => {
+    const reported = reportedCooldown();
+    if (reported) setCheckCooldown((current) => current && current.until >= reported.until ? current : reported);
+  }, [reportedDeadline]);
+  useEffect(() => {
+    if (!checkCooldown) return;
+    const timer = window.setTimeout(() => {
+      const seconds = Math.ceil((checkCooldown.until - Date.now()) / 1000);
+      setCheckCooldown(seconds > 0 ? { until: checkCooldown.until, seconds } : null);
+    }, Math.max(0, checkCooldown.until - Date.now() - (checkCooldown.seconds - 1) * 1000));
+    return () => window.clearTimeout(timer);
+  }, [checkCooldown]);
   const [receiptUncertain, setReceiptUncertain] = useState(false);
   useEffect(() => setReceiptUncertain(false), [readAt]);
   const [feedback, setFeedback] = useState("");
   const [page, setPage] = useState(1);
+  const [focusedCheck, setFocusedCheck] = useState<{ probe: string; at: string } | null>(null);
   const [portText, setPortText] = useState(String(state.port));
+  const settingsFormId = useId();
+  const { confirm: confirmDiscardSettings, confirming: confirmingSettings } =
+    useDiscardConfirmation(`network-monitor:${host.id}`);
   const dirty =
     !equal(draft, selection(state)) || portText !== String(state.port);
   useEffect(() => {
@@ -529,6 +581,13 @@ function MonitorTask({
           throw new Error("未能确认监控操作结果");
         return { next, submitted, kind };
       } catch (cause) {
+        if (kind === "check" && cause instanceof APIError && cause.status === 429) {
+          const seconds = cause.retryAfterSeconds;
+          if (seconds && seconds <= 60) {
+            setCheckCooldown({ until: Date.now() + seconds * 1000, seconds });
+            return null;
+          }
+        }
         if (!(
           cause instanceof APIError &&
           [400, 401, 403, 404, 409, 413, 429].includes(cause.status)
@@ -538,7 +597,9 @@ function MonitorTask({
         throw monitorError(cause);
       }
     },
-    onSuccess: async ({ next, submitted, kind }) => {
+    onSuccess: async (result) => {
+      if (!result) return;
+      const { next, submitted, kind } = result;
       await accept(next);
       if (kind === "save" && equal({ ...current.current, probes: current.current.probes?.map((probe) => ({ ...probe, name: probe.name.trim(), city: probe.city.trim() })), monitorIp: current.current.monitorIp.trim(), port: submitted.port }, submitted)) {
         setDraft(selection(next));
@@ -553,8 +614,31 @@ function MonitorTask({
   const pending = !!state.queued || !!state.startedAt;
   const busy = commit.isPending;
   useUnsavedChanges(dirty || busy || receiptUncertain);
+  const requestCloseSettings = () => {
+    if (busy || confirmingSettings) return;
+    if (!dirty) {
+      setError(null);
+      setSettingsOpen(false);
+      return;
+    }
+    confirmDiscardSettings(
+      {
+        title: "放弃监控设置修改？",
+        description: "尚未保存的监控设置改动将会丢失。",
+        confirmLabel: "放弃修改",
+        cancelLabel: "继续编辑",
+      },
+      (stillCurrent) => {
+        if (!stillCurrent()) return;
+        setDraft(selection(state));
+        setPortText(String(state.port));
+        setError(null);
+        setSettingsOpen(false);
+      },
+    );
+  };
   const run = async (kind: "save" | "check") => {
-    if (sending.current) return;
+    if (sending.current || (kind === "check" && checkCooldown)) return;
     sending.current = true;
     setError(null);
     setFeedback("");
@@ -614,6 +698,7 @@ function MonitorTask({
                 disabled={
                   busy ||
                   pending ||
+                  !!checkCooldown ||
                   dirty ||
                   receiptUncertain ||
                   !!readError ||
@@ -622,7 +707,7 @@ function MonitorTask({
                 }
                 onClick={() => void run("check")}
               >
-                {pending ? "检测中" : "立即检查"}
+                {pending ? "检测中" : checkCooldown ? `${checkCooldown.seconds} 秒后可检查` : "立即检查"}
               </ActionButton>
               )}
             </div>
@@ -654,7 +739,7 @@ function MonitorTask({
             </Notice>
           )}
           <div
-            className="space-y-1 rounded-xl bg-muted/20 p-2 sm:p-4"
+            className="space-y-1 rounded-lg bg-muted/20 p-2 sm:p-4"
             role="group"
             aria-label="探针连通状态"
           >
@@ -663,6 +748,10 @@ function MonitorTask({
                 (o) => o.carrier === carrier.id,
               );
               const recent = state.history.slice(-48);
+              const focusIndex = focusedCheck?.probe === carrier.id
+                ? recent.findIndex((round) => round.at === focusedCheck.at)
+                : -1;
+              const tabIndex = focusIndex < 0 ? recent.length - 1 : focusIndex;
               const valid = recent.flatMap((r) =>
                 r.results.filter(
                   (o) =>
@@ -714,20 +803,36 @@ function MonitorTask({
                     className="col-start-2 row-start-1 flex h-7 min-w-0 gap-0.5"
                     role="group"
                     aria-label={`${carrier.name}最近 ${recent.length} 次检测`}
+                    onKeyDown={(event) => {
+                      const cells = Array.from(event.currentTarget.querySelectorAll("button"));
+                      const index = cells.findIndex((cell) => cell === event.target);
+                      if (index < 0) return;
+                      const next = event.key === "ArrowLeft" ? Math.max(0, index - 1)
+                        : event.key === "ArrowRight" ? Math.min(cells.length - 1, index + 1)
+                          : event.key === "Home" ? 0
+                            : event.key === "End" ? cells.length - 1
+                              : undefined;
+                      if (next === undefined) return;
+                      event.preventDefault();
+                      cells[next].focus();
+                    }}
                   >
                     {recent.length ? recent.map((round, index) => {
                       const observation = round.results.find((item) => item.carrier === carrier.id);
                       const time = dateLabel(round.at);
                       const resultLabel = status(observation);
+                      const loss = packetLoss(round.protocol, observation);
                       const reason = observation?.code && (codes[observation.code] || "未取得有效结果");
                       return (
-                        <Tooltip key={`${round.at}-${index}`}>
+                        <Tooltip key={round.at}>
                           <TooltipTrigger asChild>
                             <button
                               type="button"
-                              tabIndex={index === recent.length - 1 ? 0 : -1}
-                              aria-label={`${carrier.name} ${time} ${resultLabel}${reason ? `，${reason}` : ""}`}
-                              className={`min-w-0 flex-1 rounded-[2px] hover:brightness-90 focus-visible:outline-2 focus-visible:outline-ring ${observation?.status === "up" ? "bg-emerald-500/80" : observation?.status === "down" ? "bg-destructive/80" : "bg-muted-foreground/25"}`}
+                              tabIndex={index === tabIndex ? 0 : -1}
+                              onFocus={() => setFocusedCheck({ probe: carrier.id, at: round.at })}
+                              aria-keyshortcuts="ArrowLeft ArrowRight Home End"
+                              aria-label={`${carrier.name} ${time} ${resultLabel}${loss ? `，丢包率 ${loss}` : ""}${reason ? `，${reason}` : ""}`}
+                              className={`min-w-0 flex-1 rounded-[2px] hover:brightness-90 focus-visible:outline-2 focus-visible:outline-ring ${observation?.status === "up" ? "bg-success/80" : observation?.status === "down" ? "bg-destructive/80" : "bg-muted-foreground/25"}`}
                             />
                           </TooltipTrigger>
                           <TooltipContent sideOffset={4}>
@@ -735,6 +840,7 @@ function MonitorTask({
                               <p>{carrier.name}</p>
                               <p>{time}</p>
                               <p>{resultLabel}{observation?.latencyMs != null ? `，${observation.latencyMs.toFixed(0)} ms` : ""}</p>
+                              {loss && <p>丢包率 {loss}</p>}
                               {reason && <p>{reason}</p>}
                               {observation?.city && <p>{observation.city}</p>}
                             </div>
@@ -748,15 +854,54 @@ function MonitorTask({
             })}
           </div>
           {!state.probes && state.history.length > 0 && <p className="text-xs text-muted-foreground">历史检测可能来自不同探针。添加固定探针后可比较同一探针的延迟。</p>}
-          <LatencyComparison rounds={state.history.slice(-48)} labels={labels} />
+          <LatencyComparison history={state.history} labels={labels} />
           <p className="text-xs leading-relaxed text-muted-foreground">
             绿色为可达，红色为未连通，灰色为无结果；无结果不计入可用率。TCP
             检测不代表 UDP 代理协议可用
           </p>
         </Section>
       </section>
-      <TaskDialog open={settingsOpen} onOpenChange={setSettingsOpen} title="监控设置" pending={busy}>
+      <TaskDialog
+        open={settingsOpen}
+        onOpenChange={(next) => {
+          if (next) setSettingsOpen(true);
+          else requestCloseSettings();
+        }}
+        title="监控设置"
+        size="lg"
+        scrollMode="auto"
+        bodyProps={{ className: "space-y-5" }}
+        pending={busy || confirmingSettings}
+        footer={
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <ActionButton
+              type="button"
+              variant="outline"
+              disabled={busy || confirmingSettings}
+              onClick={requestCloseSettings}
+            >
+              取消
+            </ActionButton>
+            <ActionButton
+              pending={busy && commit.variables === "save"}
+              type="submit"
+              form={settingsFormId}
+              disabled={
+                busy ||
+                pending ||
+                confirmingSettings ||
+                receiptUncertain ||
+                !!readError ||
+                (!dirty && state.revision > 0 && !state.requiresReview)
+              }
+            >
+              保存监控设置
+            </ActionButton>
+          </div>
+        }
+      >
           <form
+            id={settingsFormId}
             aria-label="连通性监控设置"
             onSubmit={(event) => {
               event.preventDefault();
@@ -793,7 +938,7 @@ function MonitorTask({
                   const patch = (values: Partial<Probe>) => change({
                     probes: probeDraft.map((item) => item.id === probe.id ? { ...item, ...values } : item),
                   });
-                  return <div key={probe.id} className="space-y-3 rounded-lg border p-3">
+                  return <div key={probe.id} className="space-y-3 rounded-lg border bg-muted/20 p-3.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-sm font-medium">{probe.name || "新探针"}</span>
                       <div className="flex flex-wrap gap-2">
@@ -806,10 +951,10 @@ function MonitorTask({
                       </div>
                     </div>
                     <div className="grid gap-3 sm:grid-cols-2">
-                      <label className="grid gap-1 text-sm">名称<Input aria-label={`探针 ${index + 1} 名称`} value={probe.name} maxLength={32} required disabled={busy || pending} placeholder="例如北京电信" onChange={(event) => patch({ name: event.target.value })} /></label>
-                      <label className="grid gap-1 text-sm">国家代码<Input aria-label={`探针 ${index + 1} 国家代码`} value={probe.country} maxLength={2} pattern="[A-Z]{2}" required disabled={busy || pending} placeholder="CN" onChange={(event) => patch({ country: event.target.value.toUpperCase() })} /></label>
-                      <label className="grid gap-1 text-sm">城市<Input aria-label={`探针 ${index + 1} 城市`} value={probe.city} maxLength={48} required disabled={busy || pending} placeholder="例如 Beijing" onChange={(event) => patch({ city: event.target.value })} /></label>
-                      <label className="grid gap-1 text-sm">网络 ASN<Input aria-label={`探针 ${index + 1} 网络 ASN`} type="number" min={1} max={4294967295} value={probe.asn || ""} required disabled={busy || pending} placeholder="例如 4134" onChange={(event) => patch({ asn: Number(event.target.value) })} /></label>
+                      <label className="grid gap-1 text-sm font-medium">名称<Input aria-label={`探针 ${index + 1} 名称`} value={probe.name} maxLength={32} required disabled={busy || pending} placeholder="例如北京电信" onChange={(event) => patch({ name: event.target.value })} /></label>
+                      <label className="grid gap-1 text-sm font-medium">国家代码<Input aria-label={`探针 ${index + 1} 国家代码`} value={probe.country} maxLength={2} pattern="[A-Z]{2}" required disabled={busy || pending} placeholder="CN" onChange={(event) => patch({ country: event.target.value.toUpperCase() })} /></label>
+                      <label className="grid gap-1 text-sm font-medium">城市<Input aria-label={`探针 ${index + 1} 城市`} value={probe.city} maxLength={48} required disabled={busy || pending} placeholder="例如 Beijing" onChange={(event) => patch({ city: event.target.value })} /></label>
+                      <label className="grid gap-1 text-sm font-medium">网络 ASN<Input aria-label={`探针 ${index + 1} 网络 ASN`} type="number" min={1} max={4294967295} value={probe.asn || ""} required disabled={busy || pending} placeholder="例如 4134" onChange={(event) => patch({ asn: Number(event.target.value) })} /></label>
                     </div>
                   </div>;
                 })}
@@ -886,22 +1031,6 @@ function MonitorTask({
                 Globalping
                 公共探针。免费检测额度由所有节点共享，额度不足时暂停检测
               </p>
-              <div className="flex flex-wrap gap-2">
-                <ActionButton
-                  pending={busy && commit.variables === "save"}
-                  type="submit"
-                  disabled={
-                    busy ||
-                    pending ||
-                    receiptUncertain ||
-                    !!readError ||
-                    (!dirty && state.revision > 0 && !state.requiresReview)
-                  }
-                >
-                  保存监控设置
-                </ActionButton>
-
-              </div>
             </div>
           </form>
       </TaskDialog>
@@ -938,6 +1067,10 @@ function MonitorTask({
                   ? "—"
                   : `${r.latencyMs.toFixed(1)} ms`,
             },
+            ...(rows.some((row) => row.protocol === "icmp") ? [{
+              title: "丢包率",
+              render: (_: unknown, row: (typeof rows)[number]) => packetLoss(row.protocol, row) ?? "—",
+            }] : []),
             {
               title: "探针",
               render: (_, r) => (r.city ? `${r.city} / AS${r.asn}` : "—"),

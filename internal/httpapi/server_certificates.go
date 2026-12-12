@@ -17,17 +17,19 @@ import (
 )
 
 const serverCertificateKind = "server-tls-certificates"
+const serverCertificatesPath = "/server-tls-certificates"
 
 type serverCertificateSummary struct {
 	ID        string    `json:"id"`
 	Name      string    `json:"name"`
 	DNSNames  []string  `json:"dnsNames,omitempty"`
+	ValidFrom time.Time `json:"validFrom"`
 	ExpiresAt time.Time `json:"expiresAt"`
 }
 
 type serverCertificateMaterial struct {
-	CertificatePEM string `json:"certificatePem"`
-	PrivateKeyPEM  string `json:"privateKeyPem"`
+	CertificatePEM string `json:"certificatePem" maxLength:"1048576"`
+	PrivateKeyPEM  string `json:"privateKeyPem" maxLength:"1048576" writeOnly:"true"`
 }
 
 func (m serverCertificateMaterial) summary() (serverCertificateSummary, bool) {
@@ -42,6 +44,19 @@ func (m serverCertificateMaterial) summary() (serverCertificateSummary, bool) {
 	if err != nil {
 		return serverCertificateSummary{}, false
 	}
+	validFrom, expiresAt := leaf.NotBefore, leaf.NotAfter
+	for _, der := range pair.Certificate[1:] {
+		certificate, err := x509.ParseCertificate(der)
+		if err != nil {
+			return serverCertificateSummary{}, false
+		}
+		if certificate.NotBefore.After(validFrom) {
+			validFrom = certificate.NotBefore
+		}
+		if certificate.NotAfter.Before(expiresAt) {
+			expiresAt = certificate.NotAfter
+		}
+	}
 	name := leaf.Subject.CommonName
 	if len(leaf.DNSNames) > 0 {
 		name = leaf.DNSNames[0]
@@ -52,7 +67,7 @@ func (m serverCertificateMaterial) summary() (serverCertificateSummary, bool) {
 	if name == "" {
 		name = "TLS " + hex.EncodeToString(digest[:4])
 	}
-	return serverCertificateSummary{ID: "cert_" + base64.RawURLEncoding.EncodeToString(digest[:]), Name: name, DNSNames: leaf.DNSNames, ExpiresAt: leaf.NotAfter}, true
+	return serverCertificateSummary{ID: "cert_" + base64.RawURLEncoding.EncodeToString(digest[:]), Name: name, DNSNames: leaf.DNSNames, ValidFrom: validFrom, ExpiresAt: expiresAt}, true
 }
 
 func eachDeploymentCertificate(records []json.RawMessage, visit func(serverCertificateMaterial)) error {
@@ -95,6 +110,12 @@ func (h *server) useEndpointSecurity(ir *domain.ServerDeploymentIR, ids map[stri
 		if endpoint.Reality != nil {
 			program.TLS = &domain.ServerTLSOptions{Reality: endpoint.Reality}
 		}
+		if endpoint.HasTLSCertificateProvider() {
+			if requested, ok := ids[endpoint.ID]; ok && requested != "" {
+				return false, nil
+			}
+			continue
+		}
 		if endpoint.CertificateID == "" {
 			continue
 		}
@@ -106,7 +127,7 @@ func (h *server) useEndpointSecurity(ir *domain.ServerDeploymentIR, ids map[stri
 		}
 		ids[endpoint.ID] = endpoint.CertificateID
 	}
-	return h.selectServerCertificates(ir, ids)
+	return ResolveServerCertificates(h.s, ir, ids)
 }
 
 func (h *server) listServerCertificates(w http.ResponseWriter, r *http.Request) {
@@ -154,7 +175,8 @@ func (h *server) listServerCertificates(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, out)
 }
 
-func (h *server) selectServerCertificates(ir *domain.ServerDeploymentIR, ids map[string]string) (bool, error) {
+// ResolveServerCertificates attaches platform certificate material to the selected listeners.
+func ResolveServerCertificates(repository *store.Store, ir *domain.ServerDeploymentIR, ids map[string]string) (bool, error) {
 	if len(ids) == 0 {
 		return true, nil
 	}
@@ -170,11 +192,11 @@ func (h *server) selectServerCertificates(ir *domain.ServerDeploymentIR, ids map
 			return false, nil
 		}
 		var material serverCertificateMaterial
-		switch err := h.s.Get(serverCertificateKind, id, &material); err {
+		switch err := repository.Get(serverCertificateKind, id, &material); err {
 		case nil:
 		case store.ErrNotFound:
 			if legacy == nil {
-				legacy, err = h.s.List("server-deployments")
+				legacy, err = repository.List("server-deployments")
 				if err != nil {
 					return false, err
 				}
@@ -219,10 +241,55 @@ func serverCertificateWrites(ir domain.ServerDeploymentIR) []store.RecordWrite {
 
 func serverTLSPlatformDiagnostic(ir domain.ServerDeploymentIR) error {
 	for i, p := range ir.Programs {
-		if c := p.Listener.Connection.TLS; c != nil && c.Enabled && c.Reality == nil {
+		if c := p.Listener.Connection.TLS; c != nil && c.Enabled && c.Reality == nil && !p.Listener.HasTLSCertificateProvider() {
 			if p.TLS == nil || p.TLS.CertificatePEM == "" || p.TLS.PrivateKeyPEM == "" {
 				return fmt.Errorf("第 %d 段需要选择或上传平台证书", i+1)
 			}
+		}
+	}
+	return nil
+}
+
+func serverTLSValidityDiagnostic(ir domain.ServerDeploymentIR, now time.Time) error {
+	for _, program := range ir.Programs {
+		security, material := program.Listener.Connection.TLS, program.TLS
+		if security == nil || !security.Enabled || security.Reality != nil || material == nil || material.Reality != nil {
+			continue
+		}
+		pair, err := tls.X509KeyPair([]byte(material.CertificatePEM), []byte(material.PrivateKeyPEM))
+		if err != nil {
+			continue
+		}
+		var validFrom, expiresAt time.Time
+		var timeError error
+		for index, der := range pair.Certificate {
+			label := "TLS 证书"
+			if index > 0 {
+				label = fmt.Sprintf("TLS 证书链第 %d 项", index+1)
+			}
+			certificate, err := x509.ParseCertificate(der)
+			if err != nil {
+				return fmt.Errorf("监听 %q 的 %s无法解析", program.Listener.Name, label)
+			}
+			if certificate.NotBefore.After(validFrom) {
+				validFrom = certificate.NotBefore
+			}
+			if index == 0 || certificate.NotAfter.Before(expiresAt) {
+				expiresAt = certificate.NotAfter
+			}
+			if timeError == nil {
+				if now.Before(certificate.NotBefore) {
+					timeError = fmt.Errorf("监听 %q 的 %s尚未生效", program.Listener.Name, label)
+				} else if !now.Before(certificate.NotAfter) {
+					timeError = fmt.Errorf("监听 %q 的 %s已过期", program.Listener.Name, label)
+				}
+			}
+		}
+		if len(pair.Certificate) > 1 && !validFrom.Before(expiresAt) {
+			return fmt.Errorf("监听 %q 的 TLS 证书链没有共同有效期", program.Listener.Name)
+		}
+		if timeError != nil {
+			return timeError
 		}
 	}
 	return nil

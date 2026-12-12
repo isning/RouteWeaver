@@ -10,7 +10,7 @@ import { settledTask } from "./ui-settled-task";
 test.use({ serviceWorkers: "block", trace: "off", screenshot: "off", video: "off" });
 const name = "待核对的办公线路";
 const instance = { id: "recovery-core", hostId: "recovery-host", name: "办公核心",
-  adapterId: "routeweaver/managed-xray", version: "26.3.27-rw1" };
+  adapterId: "routeweaver/managed-xray", version: "26.10.31-rw1" };
 const listener = { id: "recovery-entry", name: "办公入口", instanceId: instance.id,
   authentication: "principals", connection: { protocol: "vless", host: "0.0.0.0", port: 24443 } };
 const deployment = { id: "recovery-path", name: "办公转发路径", status: "draft", diagnostics: [],
@@ -39,6 +39,7 @@ for (const width of [390, 1440]) for (const resolution of ["matching", "differen
     let resolveReads = 0;
     const writes: string[] = [], unexpected: string[] = [], errors: string[] = [];
     const reads: Record<string, unknown> = {
+      "/api/branding": { name: "RouteWeaver", registration: "invite", timezone: "UTC+8" },
       "/api/auth/me": { user: { id: "recovery-admin", username: "review-admin", name: "Review admin", role: "admin" }, csrfToken: "synthetic-csrf" },
       "/api/hosts": [{ id: instance.hostId, name: "办公服务器", address: "127.0.0.1" }],
       "/api/core-instances": [instance], "/api/managed-endpoints": [listener],
@@ -53,7 +54,7 @@ for (const width of [390, 1440]) for (const resolution of ["matching", "differen
       if (url.origin !== origin) return reject("external request redacted");
       if (url.search) return reject("unexpected query redacted");
       if (!url.pathname.startsWith("/api/")) {
-        if (method === "GET" && (url.pathname === "/" || /^\/assets\/[A-Za-z0-9_.-]+$/.test(url.pathname) || url.pathname === "/favicon.ico"))
+        if (method === "GET" && (url.pathname === "/" || /^\/assets\/[A-Za-z0-9_.-]+$/.test(url.pathname) || (url.pathname === "/favicon.ico" || url.pathname === "/theme-init.js" || url.pathname === "/icons/app-192.png")))
           return route.continue();
         return reject("unexpected static request redacted");
       }
@@ -91,7 +92,7 @@ for (const width of [390, 1440]) for (const resolution of ["matching", "differen
       await page.setViewportSize({ width, height: 900 });
       await page.goto("/#published-routes");
       await page.getByRole("button", { name: "配置公开线路", exact: true }).click();
-      const editor = page.getByRole("dialog", { name: "配置公开线路", exact: true });
+      const editor = page.getByRole("region", { name: "配置公开线路", exact: true });
       await editor.getByRole("textbox", { name: "线路名称", exact: true }).fill(name);
       await editor.getByRole("combobox", { name: "服务器转发路径", exact: true }).click();
       await page.getByRole("option", { name: deployment.name, exact: true }).click();

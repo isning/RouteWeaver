@@ -17,7 +17,7 @@ func TestEntryAdministrationDoesNotReviveRetiredFeedCredentials(t *testing.T) {
 	if err := s.Put("routes", "r", domain.Route{ID: "r", Name: "Entitled route", UserIDs: []string{user.id}}); err != nil {
 		t.Fatal(err)
 	}
-	grant := httpapi.PublicEntryGrant{ID: "entry", Name: "User entry", RouteID: "r", CredentialVersion: "v1", Connection: domain.Connection{Host: "127.0.0.1", Port: 1080, Protocol: "socks", Username: "synthetic-user", Password: "synthetic-entry-secret"}}
+	grant := httpapi.PublicEntryGrant{ID: "entry", Name: "User entry", RouteID: "r", CredentialVersion: "v1", Connection: domain.Connection{Host: "127.0.0.1", Port: 1080, Protocol: "socks", Username: "synthetic-user", Password: "synthetic-entry-secret"}, TransitCredentials: []httpapi.TransitCredentialBinding{{EndpointID: "transit-listener", Credential: domain.PrincipalCredential{UUID: "transit-only-secret"}, Action: domain.ActionRef{Kind: "direct"}}}}
 	path := srv.URL + "/api/users/" + user.id + "/entries"
 	if code, _, raw := req(t, admin, "POST", path, "", grant); code != 201 {
 		t.Fatalf("grant %d %s", code, raw)
@@ -25,8 +25,16 @@ func TestEntryAdministrationDoesNotReviveRetiredFeedCredentials(t *testing.T) {
 	if code, _, raw := req(t, admin, "GET", path, "", nil); code != 200 || strings.Contains(raw, "synthetic-entry-secret") {
 		t.Fatalf("summary %d %s", code, raw)
 	}
-	if code, _, raw := req(t, admin, "GET", path+"/entry/reveal", "", nil); code != 200 || !strings.Contains(raw, "synthetic-entry-secret") {
+	if code, _, raw := req(t, admin, "GET", path+"/entry/reveal", "", nil); code != 200 || !strings.Contains(raw, "synthetic-entry-secret") || strings.Contains(raw, "transit-only-secret") || strings.Contains(raw, "transitCredentials") {
 		t.Fatalf("reveal %d %s", code, raw)
+	}
+	response, err := admin.Get(path + "/entry/reveal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusOK || response.Header.Get("Cache-Control") != "no-store" {
+		t.Fatal("credential reveal must prohibit caching")
 	}
 	if code, _, raw := req(t, other.c, "GET", path+"/entry/reveal", "", nil); code != 403 {
 		t.Fatalf("unauthorized reveal %d %s", code, raw)
@@ -53,6 +61,9 @@ func TestEntryAdministrationDoesNotReviveRetiredFeedCredentials(t *testing.T) {
 	}
 	if code, _, raw = req(t, admin, "DELETE", path+"/entry", "", nil); code != 200 {
 		t.Fatalf("revoke %d %s", code, raw)
+	}
+	if code, _, _ = req(t, admin, "GET", path+"/entry/reveal", "", nil); code != http.StatusNotFound {
+		t.Fatalf("revoked entry reveal returned %d", code)
 	}
 	if code, _, raw = req(t, http.DefaultClient, "GET", feed, "", nil); code == 200 {
 		t.Fatalf("revoked credential served %s", raw)

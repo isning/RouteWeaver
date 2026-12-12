@@ -2,9 +2,10 @@ import { serviceCountInteger, serviceQuotaBytes, serviceRateBytes } from "./serv
 import { operationalInteger } from "./OperationalIntegerInput";
 import { NumericInput } from "@/ui-patterns/numeric-input";
 import { Accordion, AccordionItem, AccordionTrigger, AccordionContent } from "@/components/ui/accordion";
-import { TaskSheet, useTaskReturnFocus } from "@/ui-patterns/task-overlays";
+import { TaskPage, useTaskReturnFocus } from "@/ui-patterns/task-overlays";
 import { MultiChoice } from "@/ui-patterns/choice-select";
 import { Input } from "@/components/ui/input";
+import { FieldLegend, FieldSet } from "@/components/ui/field";
 import { useForm, AppField, AppForm } from "@/ui-patterns/form";
 import { ActionButton } from "@/ui-patterns/actions";
 import { useConfirm } from "@/ui-patterns/confirmations";
@@ -100,13 +101,13 @@ function ServiceEditSession({ id, seed, retained: initialRetained, restartCreati
         return () => { current = false; controller.abort(); };
     }, [id, attempt]);
     if (!context)
-        return <TaskSheet returnFocus={props.returnFocus} returnFocusFallback={props.returnFocusFallback} title={props.initial ? `编辑 ${props.initial.name}` : "新建服务方案"} open onOpenChange={open => {
+        return <TaskPage returnFocus={props.returnFocus} returnFocusFallback={props.returnFocusFallback} title={props.initial ? `编辑 ${props.initial.name}` : "新建服务方案"} open onOpenChange={open => {
                 if (!open)
                     (closeLoading)();
             }} size="lg" bodyProps={{ className: "space-y-6" }}>
     <QueryState loading={!error} error={error} retry={() => setAttempt((value) => value + 1)}><></></QueryState>
     {!props.initial && error instanceof APIError && error.status === 409 && <ActionButton onClick={() => restartCreation(seed, retained)} variant="outline">使用新标识重新新建</ActionButton>}
-  </TaskSheet>;
+  </TaskPage>;
     return <ServicePolicyDraft key={generation} {...props} context={context} seed={seed} retained={retained} discardRetained={(index) => setRetained((values) => values.filter((_value, position) => position !== index))} acceptLatest={(latest, draft) => { setRetained((values) => [...values, draft]); setContext(latest); setGeneration((value) => value + 1); }} restartCreation={(draft) => restartCreation(draft, [...retained, draft])}/>;
 }
 function ServicePolicyDraft({ context, seed, retained, discardRetained, acceptLatest, restartCreation, ...props }: Props & {
@@ -279,10 +280,10 @@ function ServicePolicyDraft({ context, seed, retained, discardRetained, acceptLa
             }
         });
     };
-    return <TaskSheet returnFocus={props.returnFocus} returnFocusFallback={props.returnFocusFallback} title={context.precondition.exists ? `编辑 ${value.name}` : "新建服务方案"} open onOpenChange={open => {
+    return <TaskPage bodySurface="plain" returnFocus={props.returnFocus} returnFocusFallback={props.returnFocusFallback} title={context.precondition.exists ? `编辑 ${value.name}` : "新建服务方案"} open onOpenChange={open => {
             if (!open)
                 (policy.requestClose)();
-        }} pending={!(!policy.closingBlocked)} size="lg" bodyProps={{ className: "space-y-6" }}>
+        }} pending={!(!policy.closingBlocked)} size="lg" bodyProps={{ className: "space-y-5" }}>
     {retained.length > 0 && <Accordion type="multiple">{(retained.map((saved, index) => ({ key: `${index}`, label: index === retained.length - 1 ? "\u4E0A\u4E00\u7248\u8349\u7A3F\uFF08\u672A\u4FDD\u5B58\uFF09" : `较早草稿 ${index + 1}（未保存）`, children: <>
       <ServicePolicyComparison resource={{ target: { kind: "service", id: saved.service.id }, before: saved.baseline, after: { service: saved.service } }} title="保留的草稿" showAll draftQuota={saved.quotaText !== undefined ? { value: saved.quotaText } : undefined} draftRate={saved.rateText !== undefined ? { value: saved.rateText } : undefined} draftCounts={saved.countText} draftCycle={saved.cycleText} beforeLabel="当时打开的版本" afterLabel="保留的草稿"/>
       <ActionButton onClick={() => discardRetained(index)} variant="destructive">丢弃此草稿副本</ActionButton>
@@ -304,11 +305,14 @@ function ServicePolicyDraft({ context, seed, retained, discardRetained, acceptLa
           {!context.precondition.exists && latest.record && <ActionButton onClick={() => { if (pendingQuota.current === null && rateReady() && countsReady() && cycleReady()) restartCreation(draftCopy()); }} disabled={policy.closingBlocked || unfinishedQuota !== null || unfinishedRate !== null || !countsReady() || !cycleReady()} variant="outline">使用新标识另建方案</ActionButton>}
         </>}
       </section>}
-        <AppField name="name" label="服务方案名称" rules={[{ required: true, whitespace: true }]}>
-          <Input />
-        </AppField>
-        <fieldset className="policy-field-group space-y-4 rounded-lg border p-4">
-          <legend className="px-1 text-sm font-medium">流量与重置</legend>
+        <div className="rounded-lg border bg-card p-5 sm:p-6">
+          <AppField name="name" label="服务方案名称" rules={[{ required: true, whitespace: true }]}>
+            <Input />
+          </AppField>
+        </div>
+        <div className="policy-field-group rounded-lg border bg-card p-5 sm:p-6">
+        <FieldSet className="min-w-0 gap-4">
+          <FieldLegend className="mb-0 w-full border-b pb-3 text-base font-semibold tracking-tight text-foreground">流量与重置</FieldLegend>
           <AppField name="quotaGiB" label="周期额度（GiB，0 为不限额）" rules={[
             { required: true },
             {
@@ -320,7 +324,7 @@ function ServicePolicyDraft({ context, seed, retained, discardRetained, acceptLa
             <NumericInput min={0} max={Number.MAX_SAFE_INTEGER / 1024 ** 3} resetKey={quotaKey} onInputText={inputQuota}/>
           </AppField>
           {unfinishedQuota !== null && <div role="status" className="space-y-2">
-            <p>额度输入「{unfinishedQuota}」无法表示为安全范围内的整数字节；当前额度为 {acceptedQuota.current} 字节。请修正输入，或保留当前额度。</p>
+            <p>输入「{unfinishedQuota}」无法换算为有效字节数，请修改后再保存；当前额度为 {acceptedQuota.current} 字节。</p>
             <ActionButton onClick={discardQuota} variant="outline">放弃未完成输入，保留当前额度</ActionButton>
           </div>}
           <CycleFields planDefaults numericControls={{
@@ -330,13 +334,17 @@ function ServicePolicyDraft({ context, seed, retained, discardRetained, acceptLa
           <p className="muted text-sm text-muted-foreground">
             用户组首次设置账号周期时使用；已有周期和用量继续保留，方案额度按优先级选用一份，个人覆盖优先。
           </p>
-        </fieldset>
-        <fieldset className="policy-field-group space-y-4 rounded-lg border p-4">
-          <legend className="px-1 text-sm font-medium">线路权限</legend>
+        </FieldSet>
+        </div>
+        <div className="policy-field-group rounded-lg border bg-card p-5 sm:p-6">
+        <FieldSet className="min-w-0 gap-4">
+          <FieldLegend className="mb-0 w-full border-b pb-3 text-base font-semibold tracking-tight text-foreground">线路权限</FieldLegend>
           <AppField name="routeIds" label="方案授权线路" trigger="onValueChange">
             <MultiChoice options={props.routes.map((r) => ({ value: r.id, label: r.name }))}/>
           </AppField>
-        </fieldset>
+        </FieldSet>
+        </div>
+        <div className="rounded-lg border bg-card px-5 py-2 sm:px-6">
         <Accordion type="multiple" value={limitSections} onValueChange={setLimitSections}>{([
             {
                 key: "limits",
@@ -345,21 +353,22 @@ function ServicePolicyDraft({ context, seed, retained, discardRetained, acceptLa
                     onInput: (text: string) => inputCount(field, text), valid: () => countReady(field), resetKey: countKeys[field], initialInputText: rawCounts[field],
                 }]))}/>,
             },
-        ]).map(section => <AccordionItem key={section.key} value={String(section.key)}><AccordionTrigger>{section.label}</AccordionTrigger><AccordionContent className="space-y-4 px-1" onAnimationEnd={revealFocusedDrawerControlAfterAccordionOpen}>{section.children}</AccordionContent></AccordionItem>)}</Accordion>
+        ]).map(section => <AccordionItem key={section.key} value={String(section.key)} className="border-b-0"><AccordionTrigger>{section.label}</AccordionTrigger><AccordionContent className="space-y-4 px-1" onAnimationEnd={revealFocusedDrawerControlAfterAccordionOpen}>{section.children}</AccordionContent></AccordionItem>)}</Accordion>
+        </div>
         {unfinishedRate !== null && <div role="status" className="space-y-2">
           <p>限速输入「{unfinishedRate}」暂不可用。请修正 Mbps 数值，或保留上一个有效限速。</p>
           <ActionButton onClick={discardRate} variant="outline">放弃本次输入，保留上一个有效限速</ActionButton>
         </div>}
         {countFields.filter(field => rawCounts[field] !== undefined && !countReady(field)).map(field => <div key={field} role="status" className="space-y-2">
-          <p>{countLabels[field]}输入「{rawCounts[field]}」暂不可用。请填写非负整数，或保留上一个有效上限。</p>
+          <p>{countLabels[field]}「{rawCounts[field]}」格式无效，请填写大于或等于 0 的整数，或保留原有上限。</p>
           <ActionButton onClick={() => discardCount(field)} variant="outline">{field === "onlineIpLimit" ? "放弃输入，保留 IP 上限" : "放弃输入，保留并发上限"}</ActionButton>
         </div>)}
 
-      <div className="form-footer flex flex-wrap items-center justify-end gap-2 border-t pt-4">
+      <div className="form-footer flex flex-wrap items-center justify-end gap-2 rounded-lg border bg-card px-5 py-3.5">
         <ActionButton disabled={policy.closingBlocked} onClick={policy.requestClose} variant="outline">取消</ActionButton>
         <ActionButton type="submit" aria-label="预览影响" aria-busy={policy.pending} keepFocusableWhilePending pending={policy.pending} variant="default">预览影响</ActionButton>
       </div>
     </AppForm>
     {policy.dialog}
-  </TaskSheet>;
+  </TaskPage>;
 }

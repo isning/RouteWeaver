@@ -21,7 +21,7 @@ type managedMeterCursor struct {
 // Restart cannot duplicate an old zero baseline after a newer cumulative value.
 // Unknown nonzero epochs are rejected, never given an invented baseline.
 func (s *MeterSpool) EnqueueManagedSnapshot(snapshot entrypolicy.Snapshot) error {
-	if snapshot.AdapterID != ManagedXrayID || snapshot.RuntimeVersion != ManagedXrayVersion || snapshot.LedgerMode != "admission-budget" || snapshot.ObservedAt.IsZero() || len(snapshot.Counters) == 0 || len(snapshot.Counters) > 1000 {
+	if !IsManagedRuntime(snapshot.AdapterID, snapshot.RuntimeVersion) || snapshot.LedgerMode != "admission-budget" || snapshot.ObservedAt.IsZero() || len(snapshot.Counters) == 0 || len(snapshot.Counters) > 1000 {
 		return errors.New("invalid managed snapshot")
 	}
 	s.mu.Lock()
@@ -34,6 +34,9 @@ func (s *MeterSpool) EnqueueManagedSnapshot(snapshot entrypolicy.Snapshot) error
 	for _, c := range snapshot.Counters {
 		if c.CounterEpoch == "" || c.SubjectID == "" || c.RouteID == "" || c.PolicyRevision == "" || c.CycleID == "" || c.MeasurementLayer != entrypolicy.MeasurementLayer || c.CumulativeBytes != c.UploadBytes+c.DownloadBytes {
 			return errors.New("invalid managed counter binding")
+		}
+		if c.TransitRelay {
+			continue
 		}
 		key := c.CounterEpoch + "\x00" + c.SubjectID + "\x00" + c.RouteID + "\x00" + c.MeasurementLayer
 		previous, exists := sources[key]
@@ -54,7 +57,7 @@ func (s *MeterSpool) EnqueueManagedSnapshot(snapshot entrypolicy.Snapshot) error
 			return errors.New("managed counter needs actual zero baseline")
 		}
 		sum := sha256.Sum256([]byte(fmt.Sprintf("%s:%s:%d", key, snapshot.ObservedAt.UTC().Format(time.RFC3339Nano), c.CumulativeBytes)))
-		samples = append(samples, MeterSample{LedgerMode: snapshot.LedgerMode, SampleID: "native-" + hex.EncodeToString(sum[:16]), CounterEpoch: c.CounterEpoch, SubjectID: c.SubjectID, RouteID: c.RouteID, PolicyRevision: c.PolicyRevision, CycleID: c.CycleID, MeasurementLayer: c.MeasurementLayer, CumulativeBytes: c.CumulativeBytes, ObservedAt: snapshot.ObservedAt})
+		samples = append(samples, MeterSample{LedgerMode: snapshot.LedgerMode, SampleID: "native-" + hex.EncodeToString(sum[:16]), CounterEpoch: c.CounterEpoch, SubjectID: c.SubjectID, RouteID: c.RouteID, PolicyRevision: c.PolicyRevision, CycleID: c.CycleID, MeasurementLayer: c.MeasurementLayer, CumulativeBytes: c.CumulativeBytes, UploadBytes: c.UploadBytes, DownloadBytes: c.DownloadBytes, DirectionsKnown: true, ObservedAt: snapshot.ObservedAt})
 		sources[key] = managedMeterCursor{Value: c.CumulativeBytes, ObservedAt: snapshot.ObservedAt}
 	}
 	if len(samples) == 0 {

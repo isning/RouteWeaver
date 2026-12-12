@@ -126,9 +126,9 @@ it("does not scroll an opener that reopens its task during focus return", async 
 function ConditionalHost({ sheet = false }: { sheet?: boolean }) {
   const [open, setOpen] = useState(false);
   const Component = sheet ? TaskSheet : TaskDialog;
-  return <><button onClick={() => setOpen(true)}>登记测试目标</button>
+  return <><button onClick={() => setOpen(true)}>添加测试目标</button>
     <button>另一个任务</button>
-    {open && <Component open onOpenChange={setOpen} title="登记授权测试目标">
+    {open && <Component open onOpenChange={setOpen} title="添加授权测试目标">
       <input aria-label="目标名称" />
       <button onClick={() => setOpen(false)}>取消</button>
     </Component>}
@@ -138,7 +138,7 @@ function ConditionalHost({ sheet = false }: { sheet?: boolean }) {
 it.each([false, true])("recovers a clipped opener when its always-open task is conditionally unmounted (sheet=%s)", async (sheet) => {
   vi.stubGlobal("innerWidth", 1440); vi.stubGlobal("innerHeight", 640);
   render(<ConditionalHost sheet={sheet} />);
-  const opener = screen.getByRole("button", { name: "登记测试目标" });
+  const opener = screen.getByRole("button", { name: "添加测试目标" });
   const scroll = observeScroll(opener, new DOMRect(795.5, 596.25, 106, 44));
   await userEvent.click(opener);
   await userEvent.keyboard("{Escape}");
@@ -150,7 +150,7 @@ it.each([false, true])("recovers a clipped opener when its always-open task is c
 
 it("leaves a safely visible opener stationary after conditional task unmount", async () => {
   render(<ConditionalHost />);
-  const opener = screen.getByRole("button", { name: "登记测试目标" });
+  const opener = screen.getByRole("button", { name: "添加测试目标" });
   const scroll = observeScroll(opener, new DOMRect(100, 100, 106, 44));
   await userEvent.click(opener);
   await userEvent.keyboard("{Escape}");
@@ -161,7 +161,7 @@ it("leaves a safely visible opener stationary after conditional task unmount", a
 
 it("does not scroll or refocus a conditionally unmounted task's opener over a newer interaction", async () => {
   render(<ConditionalHost />);
-  const opener = screen.getByRole("button", { name: "登记测试目标" });
+  const opener = screen.getByRole("button", { name: "添加测试目标" });
   const scroll = observeScroll(opener, new DOMRect(0, 0, 106, 44));
   await userEvent.click(opener);
   const next = screen.getByText("另一个任务");
@@ -177,7 +177,7 @@ it("does not scroll or refocus a conditionally unmounted task's opener over a ne
 
 it("does not scroll a disposed task's opener after focus return opens a replacement task", async () => {
   render(<ConditionalHost />);
-  const opener = screen.getByRole("button", { name: "登记测试目标" });
+  const opener = screen.getByRole("button", { name: "添加测试目标" });
   const scroll = observeScroll(opener, new DOMRect(0, 0, 106, 44));
   await userEvent.click(opener);
   const original = screen.getByRole("dialog");

@@ -154,7 +154,7 @@ func (s *Store) prepareOutputAttributionWritesTx(tx *sql.Tx, expected service.Ef
 		if e = s.getTx(tx, "core-instances", b.InstanceID, &instance); e != nil {
 			return nil, e
 		}
-		if instance.AdapterID != "routeweaver/managed-xray" {
+		if !domain.IsManagedServerAdapter(instance.AdapterID) {
 			return nil, fmt.Errorf("attribution requires managed entry runtime")
 		}
 		var endpoint domain.ManagedEndpoint

@@ -186,3 +186,30 @@ func TestFetchRuleFileRejectsChangedBytesBehindPin(t *testing.T) {
 		t.Fatal("HTML response accepted as rule source")
 	}
 }
+
+func TestFetchWithUserAgentUsesSourceOriginOnly(t *testing.T) {
+	const custom = "ExampleClient/1.2"
+	f, dialed := fixtureFetcher(t, func(req *http.Request) string {
+		want := custom
+		if req.Host == "redirect.example" {
+			want = defaultUserAgent
+		}
+		if req.UserAgent() != want {
+			t.Errorf("wrong client identifier for %s", req.Host)
+		}
+		switch req.URL.Path {
+		case "/start":
+			return "HTTP/1.1 302 Found\r\nLocation: /same-origin\r\nContent-Length: 0\r\n\r\n"
+		case "/same-origin":
+			return "HTTP/1.1 302 Found\r\nLocation: http://redirect.example/final\r\nContent-Length: 0\r\n\r\n"
+		default:
+			return "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello"
+		}
+	})
+	if result, err := f.FetchWithUserAgent(context.Background(), "http://public.example/start", custom); err != nil || string(result.Body) != "hello" {
+		t.Fatalf("source request failed: %v", err)
+	}
+	if _, err := f.FetchWithUserAgent(context.Background(), "http://public.example/start", "valid\r\nX-Injected: yes"); err == nil || len(*dialed) != 3 {
+		t.Fatal("invalid User-Agent reached the transport")
+	}
+}

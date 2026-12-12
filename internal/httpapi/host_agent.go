@@ -17,6 +17,7 @@ import (
 	"routeweaver/internal/controlprotocol"
 	"routeweaver/internal/domain"
 	"routeweaver/internal/observability"
+	"routeweaver/internal/render"
 	"routeweaver/internal/store"
 )
 
@@ -31,6 +32,7 @@ type hostEnrollment struct {
 type hostAgentReceipt struct {
 	EnrollmentEpoch string    `json:"enrollmentEpoch"`
 	LastSeen        time.Time `json:"lastSeen"`
+	Platform        string    `json:"platform,omitempty"`
 }
 
 func hostChildToken(parent hostEnrollment, scope controlprotocol.Scope) string {
@@ -38,6 +40,7 @@ func hostChildToken(parent hostEnrollment, scope controlprotocol.Scope) string {
 	mac.Write([]byte("routeweaver-host-child-v1\x00" + scope.NodeID + "\x00" + scope.InstanceID + "\x00" + scope.EnrollmentEpoch))
 	return hex.EncodeToString(mac.Sum(nil))
 }
+
 func newHostChild(parent hostEnrollment, instance domain.CoreInstance) (Enrollment, error) {
 	epoch, err := auth.Token()
 	if err != nil {
@@ -209,6 +212,11 @@ func (h *server) registerHostAgent(r chi.Router) {
 		if !ok {
 			return
 		}
+		platform := r.URL.Query().Get("platform")
+		if len(platform) > 32 || platform != "" && !domain.ValidID(platform) {
+			fail(w, 400, "invalid agent platform")
+			return
+		}
 		proof := preparedFleet{}
 		var current hostEnrollment
 		if err := h.fleetRead(&proof, "host-enrollments", parent.NodeID, &current, false); err != nil || current != parent {
@@ -249,7 +257,17 @@ func (h *server) registerHostAgent(r chi.Router) {
 		sort.Slice(assignments.Instances, func(i, j int) bool {
 			return assignments.Instances[i].Instance.ID < assignments.Instances[j].Instance.ID
 		})
-		receipt := hostAgentReceipt{EnrollmentEpoch: parent.EnrollmentEpoch, LastSeen: time.Now().UTC()}
+		if platform == "" {
+			var previous hostAgentReceipt
+			if err = h.fleetRead(&proof, "host-agent-receipts", parent.NodeID, &previous, true); err != nil {
+				storeError(w, err)
+				return
+			}
+			if previous.EnrollmentEpoch == parent.EnrollmentEpoch {
+				platform = previous.Platform
+			}
+		}
+		receipt := hostAgentReceipt{EnrollmentEpoch: parent.EnrollmentEpoch, LastSeen: time.Now().UTC(), Platform: platform}
 		if err = h.s.CompareSetsAndPutRecords(proof.Compares, proof.Sets, []store.RecordWrite{{Kind: "host-agent-receipts", ID: parent.NodeID, Value: receipt}}); err != nil {
 			storeError(w, err)
 			return
@@ -257,14 +275,44 @@ func (h *server) registerHostAgent(r chi.Router) {
 		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, 200, assignments)
 	})
+	h.registerHostAgentArtifacts(r)
 }
+
+const (
+	hostAgentEnrollPath = "/agent/hosts/enrollments"
+	hostAgentRevokePath = "/agent/hosts/{nodeId}/revoke"
+	hostAgentStatePath  = "/agent/hosts/{nodeId}/state"
+)
+
+type hostAgentEnrollRequest struct {
+	NodeID    string    `json:"nodeId"`
+	ExpiresAt time.Time `json:"expiresAt"`
+}
+
+type hostAgentEnrollResponse struct {
+	Scope struct {
+		NodeID          string `json:"nodeId"`
+		EnrollmentEpoch string `json:"enrollmentEpoch"`
+	} `json:"scope"`
+	Token     string    `json:"token"`
+	ExpiresAt time.Time `json:"expiresAt"`
+}
+
+type hostAgentRevokeResponse struct {
+	Revoked bool `json:"revoked"`
+}
+
+type hostAgentStateResponse struct {
+	NodeID    string     `json:"nodeId"`
+	Phase     string     `json:"phase" enum:"unregistered,awaiting-agent,revoked,expired,offline,online"`
+	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
+	LastSeen  *time.Time `json:"lastSeen,omitempty"`
+	Platform  string     `json:"platform,omitempty"`
+}
+
 func (h *server) registerHostAgentAdmin(r chi.Router) {
-	h.registerHostCoreInstall(r)
-	r.Post("/agent/hosts/enrollments", func(w http.ResponseWriter, r *http.Request) {
-		var in struct {
-			NodeID    string    `json:"nodeId"`
-			ExpiresAt time.Time `json:"expiresAt"`
-		}
+	r.Post(hostAgentEnrollPath, func(w http.ResponseWriter, r *http.Request) {
+		var in hostAgentEnrollRequest
 		if !decode(w, r, &in) {
 			return
 		}
@@ -278,18 +326,22 @@ func (h *server) registerHostAgentAdmin(r chi.Router) {
 			return
 		}
 		h.s.Audit(current(r).Account.ID, "host-agent.enrolled", in.NodeID)
-		writeJSON(w, 201, map[string]any{"scope": map[string]string{"nodeId": in.NodeID, "enrollmentEpoch": enrollment.EnrollmentEpoch}, "token": token, "expiresAt": enrollment.ExpiresAt})
+		view := hostAgentEnrollResponse{Token: token, ExpiresAt: enrollment.ExpiresAt}
+		view.Scope.NodeID = in.NodeID
+		view.Scope.EnrollmentEpoch = enrollment.EnrollmentEpoch
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, 201, view)
 	})
-	r.Post("/agent/hosts/{nodeId}/revoke", func(w http.ResponseWriter, r *http.Request) {
+	r.Post(hostAgentRevokePath, func(w http.ResponseWriter, r *http.Request) {
 		_, _, err := h.replaceHostEnrollment(chi.URLParam(r, "nodeId"), time.Now(), true)
 		if err != nil {
 			storeError(w, err)
 			return
 		}
 		h.s.Audit(current(r).Account.ID, "host-agent.revoked", chi.URLParam(r, "nodeId"))
-		writeJSON(w, 200, map[string]bool{"revoked": true})
+		writeJSON(w, 200, hostAgentRevokeResponse{Revoked: true})
 	})
-	r.Get("/agent/hosts/{nodeId}/state", func(w http.ResponseWriter, r *http.Request) {
+	r.Get(hostAgentStatePath, func(w http.ResponseWriter, r *http.Request) {
 		id := chi.URLParam(r, "nodeId")
 		var host domain.Host
 		if err := h.s.Get("hosts", id, &host); err != nil {
@@ -301,7 +353,7 @@ func (h *server) registerHostAgentAdmin(r chi.Router) {
 			storeError(w, err)
 			return
 		}
-		view := map[string]any{"nodeId": id, "phase": "unregistered"}
+		view := hostAgentStateResponse{NodeID: id, Phase: "unregistered"}
 		if parent.NodeID != "" {
 			phase := "awaiting-agent"
 			if parent.Revoked {
@@ -311,18 +363,20 @@ func (h *server) registerHostAgentAdmin(r chi.Router) {
 			} else {
 				var receipt hostAgentReceipt
 				if h.s.Get("host-agent-receipts", id, &receipt) == nil && receipt.EnrollmentEpoch == parent.EnrollmentEpoch {
-					view["lastSeen"] = receipt.LastSeen
+					view.LastSeen = &receipt.LastSeen
+					view.Platform = receipt.Platform
 					phase = "offline"
 					if age := time.Since(receipt.LastSeen); age >= 0 && age < 35*time.Second {
 						phase = "online"
 					}
 				}
 			}
-			view["phase"] = phase
-			view["expiresAt"] = parent.ExpiresAt
+			view.Phase = phase
+			view.ExpiresAt = &parent.ExpiresAt
 		}
 		writeJSON(w, 200, view)
 	})
+	h.registerHostAgentArtifactsAdmin(r)
 }
 
 // Server-owned core bindings inherit the one host agent authority. Existing
@@ -336,6 +390,29 @@ func (h *server) saveHostCore(instance domain.CoreInstance) error {
 	var previous domain.CoreInstance
 	if err := h.fleetRead(&proof, "core-instances", instance.ID, &previous, true); err != nil {
 		return err
+	}
+	if previous.ID != "" && (previous.HostID != instance.HostID || previous.AdapterID != instance.AdapterID || previous.Version != instance.Version) {
+		endpointProof := endpointImpactProof{}
+		if err := endpointProof.list(h.s, "managed-endpoints", func(raw json.RawMessage) error {
+			var endpoint domain.ManagedEndpoint
+			if err := json.Unmarshal(raw, &endpoint); err != nil {
+				return err
+			}
+			if endpoint.InstanceID != instance.ID {
+				return nil
+			}
+			if err := validateProtocolEndpointTarget(endpoint, instance); err != nil {
+				return err
+			}
+			if err := render.ValidateListenerNetworkOptions(endpoint, instance); err != nil {
+				return err
+			}
+			return render.ValidateEndpointReality(endpoint, instance)
+		}); err != nil {
+			return err
+		}
+		proof.Compares = append(proof.Compares, endpointProof.compares...)
+		proof.Sets = append(proof.Sets, endpointProof.sets...)
 	}
 	var parent hostEnrollment
 	if err := h.fleetRead(&proof, "host-enrollments", instance.HostID, &parent, true); err != nil {

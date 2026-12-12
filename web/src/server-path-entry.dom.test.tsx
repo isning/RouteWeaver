@@ -11,7 +11,7 @@ import { hasUnsavedChanges } from "./navigation";
 import type { ServerDeployment } from "./types";
 
 const host = { id: "server", name: "Original server", address: "127.0.0.1" };
-const instance = { id: "core", hostId: host.id, name: "Original core", adapterId: "routeweaver/xray", version: "26.10.31" };
+const instance = { id: "core", hostId: host.id, name: "Original core", adapterId: "routeweaver/managed-xray", version: "26.10.31-rw1" };
 const listener = { id: "listener", instanceId: instance.id, name: "Selected listener", connection: { protocol: "socks", host: "127.0.0.1", port: 1080, username: "fixture", password: "synthetic-only" } };
 const origin = "#routes?entryEndpoint=listener&returnHost=server&returnInstance=core";
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
@@ -62,7 +62,7 @@ function mount(hash = origin, reveal?: () => Promise<Response>) {
 
 it("starts an unsaved path with only the exact revealed listener and its original server return link", async () => {
   const { requests } = mount();
-  const editor = await screen.findByRole("dialog", { name: "新建转发路径" });
+  const editor = await screen.findByRole("region", { name: "新建转发路径" });
   expect(within(editor).getByRole("button", { name: "配置第 1 跳 Selected listener" }).getAttribute("aria-expanded")).toBe("false");
   expect(within(editor).getByRole("link", { name: "返回原服务器" }).getAttribute("href")).toBe("#servers?host=server&instance=core");
   expect(within(editor).getByRole("region", { name: "路径摘要" }).textContent).toContain("客户端 → Selected listener → 目标");
@@ -85,7 +85,7 @@ it.each([
 ])("rejects missing, malformed or conflicting context before any reveal (%s)", async (hash) => {
   const { requests } = mount(hash);
   await screen.findByText(/找不到指定的入口监听|入口监听与原服务器不一致/);
-  expect(screen.queryByRole("dialog", { name: "新建转发路径" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "新建转发路径" })).toBeNull();
   expect(requests.some((request) => request.endsWith("/reveal"))).toBe(false);
   expect(requests.every((request) => request.startsWith("GET "))).toBe(true);
 });
@@ -95,10 +95,10 @@ it("retains the contextual task after a failed reveal and only retries on reques
   let failing = true;
   const { requests } = mount(origin, async () => failing ? json({ detail: "Cannot read selected endpoint" }, 503) : json(listener));
   const retry = await screen.findByRole("button", { name: "重新读取入口" });
-  expect(screen.queryByRole("dialog", { name: "新建转发路径" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "新建转发路径" })).toBeNull();
   failing = false;
   await user.click(retry);
-  await screen.findByRole("dialog", { name: "新建转发路径" });
+  await screen.findByRole("region", { name: "新建转发路径" });
   expect(requests.filter((request) => request.endsWith("/reveal"))).toHaveLength(2);
   expect(requests.every((request) => request.startsWith("GET "))).toBe(true);
 });
@@ -106,7 +106,7 @@ it("retains the contextual task after a failed reveal and only retries on reques
 it("rejects changed listener ownership rather than using another core from the response", async () => {
   mount(origin, async () => json({ ...listener, instanceId: "another-core" }));
   await screen.findByText("入口监听的所属核心已变化，请返回服务器重新选择。");
-  expect(screen.queryByRole("dialog", { name: "新建转发路径" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "新建转发路径" })).toBeNull();
 });
 
 it("does not reopen a delayed contextual draft after newer same-page navigation", async () => {
@@ -117,7 +117,7 @@ it("does not reopen a delayed contextual draft after newer same-page navigation"
   await act(async () => controller.navigate("#routes"));
   await act(async () => release(json(listener)));
   expect(location.hash).toBe("#routes");
-  expect(screen.queryByRole("dialog", { name: "新建转发路径" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "新建转发路径" })).toBeNull();
 });
 
 it("does not initialize a draft if its registered owner disappears during the reveal", async () => {
@@ -132,14 +132,14 @@ it("does not initialize a draft if its registered owner disappears during the re
     release(json(listener));
   });
   await screen.findByText("入口监听的所属核心已变化，请返回服务器重新选择。");
-  expect(screen.queryByRole("dialog", { name: "新建转发路径" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "新建转发路径" })).toBeNull();
   expect(requests.every((request) => request.startsWith("GET "))).toBe(true);
 });
 
 it("preserves the selected entry and typed name when dirty navigation is cancelled", async () => {
   const user = userEvent.setup();
   const { decisions, requests } = mount();
-  const editor = await screen.findByRole("dialog", { name: "新建转发路径" });
+  const editor = await screen.findByRole("region", { name: "新建转发路径" });
   await user.type(within(editor).getByRole("textbox", { name: "转发路径名称" }), "Keep my path");
   await act(async () => controller.navigate("#routes?entryEndpoint=missing"));
   expect(decisions).toHaveLength(1);
@@ -150,7 +150,7 @@ it("preserves the selected entry and typed name when dirty navigation is cancell
   await act(async () => controller.navigate("#routes?entryEndpoint=missing"));
   expect(decisions).toHaveLength(2);
   await act(async () => decisions[1].proceed());
-  await waitFor(() => expect(screen.queryByRole("dialog", { name: "新建转发路径" })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("region", { name: "新建转发路径" })).toBeNull());
   await screen.findByText("找不到指定的入口监听，请返回服务器选择当前可用的端点。");
   expect(requests.filter((request) => request.endsWith("/reveal"))).toHaveLength(1);
 });
@@ -158,14 +158,14 @@ it("preserves the selected entry and typed name when dirty navigation is cancell
 it("asks before discarding a prefilled draft and consumes its creation link after closing", async () => {
   const user = userEvent.setup();
   mount();
-  const editor = await screen.findByRole("dialog", { name: "新建转发路径" });
+  const editor = await screen.findByRole("region", { name: "新建转发路径" });
   await user.click(within(editor).getByRole("button", { name: "关闭" }));
   const confirmation = await screen.findByRole("alertdialog", { name: "放弃尚未保存的转发路径修改？" });
   await user.click(within(confirmation).getByRole("button", { name: "继续编辑" }));
   expect(within(editor).getByRole("button", { name: "配置第 1 跳 Selected listener" }).getAttribute("aria-expanded")).toBe("false");
   await user.click(within(editor).getByRole("button", { name: "关闭" }));
   await user.click(within(await screen.findByRole("alertdialog", { name: "放弃尚未保存的转发路径修改？" })).getByRole("button", { name: "放弃修改" }));
-  await waitFor(() => expect(screen.queryByRole("dialog", { name: "新建转发路径" })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("region", { name: "新建转发路径" })).toBeNull());
   expect(location.hash).toBe("#routes?returnHost=server&returnInstance=core");
   expect(hasUnsavedChanges()).toBe(false);
 });
@@ -173,7 +173,7 @@ it("asks before discarding a prefilled draft and consumes its creation link afte
 it("replaces the creation context with the saved deployment identity only after an explicit save", async () => {
   const user = userEvent.setup();
   const { requests } = mount();
-  const editor = await screen.findByRole("dialog", { name: "新建转发路径" });
+  const editor = await screen.findByRole("region", { name: "新建转发路径" });
   await user.type(within(editor).getByRole("textbox", { name: "转发路径名称" }), "Saved selected entry");
   expect(requests.some((request) => request.startsWith("POST "))).toBe(false);
   await user.click(within(editor).getByRole("button", { name: "保存草稿" }));

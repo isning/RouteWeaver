@@ -12,7 +12,7 @@ import type { AgentState, ManagedEndpoint } from "./types";
 
 const host = { id: "host-setup", name: "Setup server", address: "setup.example.com" };
 const otherHost = { id: "host-moved", name: "Other server", address: "other.example.com" };
-const core = { id: "core-setup", hostId: host.id, name: "Setup core", adapterId: "routeweaver/sing-box", version: "1.14.4" };
+const core = { id: "core-setup", hostId: host.id, name: "Setup core", adapterId: "routeweaver/managed-sing-box", version: "1.14.4-rw1" };
 const endpoint: ManagedEndpoint = {
   id: "listener-setup", instanceId: core.id, name: "Setup listener",
   connection: { protocol: "socks", host: "0.0.0.0", port: 1080 },
@@ -22,7 +22,7 @@ const json = (value: unknown, status = 200) => new Response(JSON.stringify(value
 });
 
 const histories: WorkspaceHistory[] = [];
-function mount({ listeners = [], phase = "unregistered", relatedPath = false, noCore = false, coreHostId = host.id, ownedHistory = false, secondHost = false }: {
+function mount({ listeners = [], phase = "unregistered", relatedPath = false, noCore = false, coreHostId = host.id, ownedHistory = false, secondHost = false, configuredCore = false }: {
   listeners?: ManagedEndpoint[];
   phase?: string;
   relatedPath?: boolean;
@@ -30,11 +30,14 @@ function mount({ listeners = [], phase = "unregistered", relatedPath = false, no
   coreHostId?: string;
   ownedHistory?: boolean;
   secondHost?: boolean;
+  configuredCore?: boolean;
 } = {}) {
   const controls = { removeCore: false, movedCoreHostId: null as string | null, failSave: false, failReveal: false, failState: false, failInventory: false, inventoryReply: null as Promise<Response> | null };
   const writes: { path: string; value: Record<string, unknown> }[] = [];
   const current = [...listeners];
-  const currentCores = noCore ? [] : [{ ...core, hostId: coreHostId }];
+  const currentCores = noCore ? [] : [{ ...core, hostId: coreHostId, ...(configuredCore ? {
+    logLevel: "debug", ntp: { server: "time.example", intervalSeconds: 60 },
+  } : {}) }];
   const state: AgentState = { instanceId: core.id, phase };
   if (phase === "observed_conformant") state.state = {
     phase, nativeChecked: true, recoveryRequired: false,
@@ -64,12 +67,30 @@ function mount({ listeners = [], phase = "unregistered", relatedPath = false, no
     }
     if (path === `/api/admin/nodes/${host.id}/observability`) return json({ nodeId: host.id, config: { revision: 1, observerInstanceId: "", billedInterfaces: [], provider: null }, latest: null, provider: {} });
     if (/\/api\/agent\/hosts\/[^/]+\/state$/.test(path)) return json({ nodeId: path.split("/").at(-2), phase: "unregistered" });
-    if (path === "/api/admin/core-releases") return json([]);
     if (path === "/api/hosts") return json(secondHost || controls.movedCoreHostId ? [host, otherHost] : [host]);
     if (path === "/api/core-instances") return json(controls.removeCore ? [] : currentCores.map((value) => controls.movedCoreHostId ? { ...value, hostId: controls.movedCoreHostId } : value));
     if (path === "/api/managed-endpoints") {
       if (controls.inventoryReply) return controls.inventoryReply.then((response) => response.clone());
-      return controls.failInventory ? json({ error: "清单暂时不可用" }, 503) : json(current);
+      const baseList = relatedPath && current.length === 0 ? [endpoint] : current;
+      const listView = relatedPath
+        ? baseList.map((item) =>
+            item.instanceId === core.id
+              ? {
+                  ...item,
+                  boundRoute: {
+                    id: "path/setup",
+                    name: "Saved setup path",
+                    enabled: true,
+                    exposure: "public",
+                    hopCount: 1,
+                    hopIndex: 0,
+                    exitLabel: "直连",
+                  },
+                }
+              : item,
+          )
+        : current;
+      return controls.failInventory ? json({ error: "清单暂时不可用" }, 503) : json(listView);
     }
     if (path.endsWith("/reveal")) return controls.failReveal
       ? json({ error: "无权读取监听端点凭据" }, 403)
@@ -142,17 +163,25 @@ it("keeps the selected core across keyboard tab navigation and filters configura
   history.replaceState(null, "", `#servers?host=${host.id}&instance=${core.id}`);
   const { writes } = mount({ relatedPath: true });
   const user = userEvent.setup();
+  const corePage = await screen.findByRole("region", { name: `${host.name}的${core.name}` });
+  expect(screen.queryByRole("region", { name: host.name })).toBeNull();
+  await user.click(within(corePage).getByRole("button", { name: host.name }));
   const page = await screen.findByRole("region", { name: host.name });
   const selected = within(page).getByRole("tab", { name: "核心与监听" });
+  await user.click(selected);
   selected.focus();
   await user.keyboard("{ArrowRight}{Enter}");
-  const records = within(page).getByRole("tab", { name: "配置记录" });
+  const records = within(page).getByRole("tab", { name: "关联线路" });
   expect(records.getAttribute("aria-selected")).toBe("true");
   expect(document.activeElement).toBe(records);
-  expect(location.hash).toBe(`#servers?host=${host.id}&instance=${core.id}&section=records`);
-  expect(within(page).getByRole("link", { name: "查看转发路径 Saved setup path" })).toBeTruthy();
+  expect(location.hash).toBe(`#servers?host=${host.id}&section=records`);
+  expect(within(page).getByRole("link", { name: "查看线路 Saved setup path" })).toBeTruthy();
   await user.click(selected);
-  expect(within(page).getByRole("region", { name: `${host.name}的${core.name}` })).toBeTruthy();
+  await user.click(within(page).getByRole("button", { name: "管理核心" }));
+  expect(screen.getByRole("region", { name: `${host.name}的${core.name}` })).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "返回核心列表" }));
+  expect(location.hash).toBe(`#servers?host=${host.id}&section=cores`);
+  expect(screen.getByRole("region", { name: host.name })).toBeTruthy();
   expect(writes).toEqual([]);
 });
 
@@ -182,11 +211,11 @@ it("retains the same server page node underneath a cancellable editor", async ()
   const page = await screen.findByRole("region", { name: host.name });
   const action = within(page).getByRole("button", { name: "添加核心" });
   await user.click(action);
-  const editor = await screen.findByRole("dialog", { name: "添加核心实例" });
+  const editor = await screen.findByRole("region", { name: "添加核心实例" });
   expect(page.isConnected).toBe(true);
-  expect(screen.getAllByRole("dialog")).toEqual([editor]);
+  expect(screen.queryByRole("dialog")).toBeNull();
   await user.click(within(editor).getByRole("button", { name: "取消" }));
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("region", { name: "添加核心实例" })).toBeNull());
   expect(screen.getByRole("region", { name: host.name })).toBe(page);
   await waitFor(() => expect(document.activeElement).toBe(action));
   expect(writes).toEqual([]);
@@ -211,7 +240,7 @@ it("retires the old server/core context after editing the core onto another serv
   const user = userEvent.setup();
   await selectedCore(user);
   await user.click(screen.getByRole("button", { name: "编辑核心" }));
-  const editor = await screen.findByRole("dialog", { name: "编辑核心实例" });
+  const editor = await screen.findByRole("region", { name: "编辑核心实例" });
   await user.click(within(editor).getByLabelText("所属服务器"));
   await user.click(await screen.findByRole("option", { name: otherHost.name }));
   await user.click(within(editor).getByRole("button", { name: "保存" }));
@@ -232,8 +261,12 @@ it("retires the old server/core context after editing the core onto another serv
 
 async function fillValidListener(user: ReturnType<typeof userEvent.setup>, editor: HTMLElement) {
   await user.type(within(editor).getByLabelText("端点名称"), "Retained draft");
-  await user.type(within(editor).getByLabelText("用户名"), "synthetic-user");
-  await user.type(within(editor).getByLabelText("密码"), "synthetic-listener-password");
+  const ip = within(editor).getByLabelText("监听 IP");
+  await user.clear(ip);
+  await user.type(ip, "127.0.0.1");
+  const port = within(editor).getByLabelText("端口");
+  await user.clear(port);
+  await user.type(port, "1088");
 }
 
 it.each(["core", "overview"] as const)("saves the complete listener fixture when its %s owner remains valid", async (origin) => {
@@ -246,13 +279,14 @@ it.each(["core", "overview"] as const)("saves the complete listener fixture when
     await user.click(await screen.findByRole("button", { name: host.name }));
     await user.click(screen.getByRole("button", { name: `为 ${core.name} 添加监听端点` }));
   }
-  const editor = await screen.findByRole("dialog", { name: "添加监听端点" });
+  const editor = await screen.findByRole("region", { name: "添加监听端点" });
   await fillValidListener(user, editor);
   await user.click(within(editor).getByRole("button", { name: "保存" }));
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("region", { name: "添加监听端点" })).toBeNull());
   expect(writes).toEqual([{ path: "/api/managed-endpoints", value: expect.objectContaining({
     name: "Retained draft", instanceId: core.id,
-    connection: { host: "0.0.0.0", port: 1080, protocol: "socks", username: "synthetic-user", password: "synthetic-listener-password" },
+    authentication: "principals",
+    connection: { host: "127.0.0.1", port: 1088, protocol: "vless" },
   }) }]);
 });
 
@@ -261,7 +295,7 @@ it("keeps an unsaved listener draft but blocks its submission after authoritativ
   const user = userEvent.setup();
   const page = await selectedCore(user);
   await user.click(within(page).getByRole("button", { name: "添加监听端点" }));
-  const editor = await screen.findByRole("dialog", { name: "添加监听端点" });
+  const editor = await screen.findByRole("region", { name: "添加监听端点" });
   await fillValidListener(user, editor);
   const save = within(editor).getByRole("button", { name: "保存" });
   const form = within(editor).getByLabelText("端点名称").closest("form")!;
@@ -278,10 +312,10 @@ it("keeps an unsaved listener draft but blocks its submission after authoritativ
   expect(writes).toEqual([]);
   // Copy/disabled state is asserted after the observer renders the same task.
   expect(await within(editor).findByText("此核心已从清单移除。请返回核心列表重新选择。")).toBeTruthy();
-  expect(screen.getByRole("dialog", { name: "添加监听端点" })).toBe(editor);
+  expect(screen.getByRole("region", { name: "添加监听端点" })).toBe(editor);
   expect(within(editor).getByLabelText("端点名称")).toHaveProperty("value", "Retained draft");
-  expect(within(editor).getByLabelText("用户名")).toHaveProperty("value", "synthetic-user");
-  expect(within(editor).getByLabelText("密码")).toHaveProperty("value", "synthetic-listener-password");
+  expect(within(editor).getByLabelText("监听 IP")).toHaveProperty("value", "127.0.0.1");
+  expect(within(editor).getByLabelText("端口")).toHaveProperty("value", "1088");
   expect(save).toHaveProperty("disabled", true);
   await act(async () => { fireEvent.submit(form); });
   await user.click(within(editor).getByRole("button", { name: "取消" }));
@@ -295,7 +329,7 @@ it.each(["removed", "moved"] as const)("retains an overview-origin listener draf
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: host.name }));
   await user.click(screen.getByRole("button", { name: `为 ${core.name} 添加监听端点` }));
-  const editor = await screen.findByRole("dialog", { name: "添加监听端点" });
+  const editor = await screen.findByRole("region", { name: "添加监听端点" });
   await fillValidListener(user, editor);
   const save = within(editor).getByRole("button", { name: "保存" });
   const form = within(editor).getByLabelText("端点名称").closest("form")!;
@@ -316,10 +350,10 @@ it.each(["removed", "moved"] as const)("retains an overview-origin listener draf
     ? "此核心已从清单移除。请返回核心列表重新选择。"
     : "此核心已转移到其他服务器。请打开核心所在服务器后继续配置。";
   expect(await within(editor).findByText(message)).toBeTruthy();
-  expect(screen.getByRole("dialog", { name: "添加监听端点" })).toBe(editor);
+  expect(screen.getByRole("region", { name: "添加监听端点" })).toBe(editor);
   expect(within(editor).getByLabelText("端点名称")).toHaveProperty("value", "Retained draft");
-  expect(within(editor).getByLabelText("用户名")).toHaveProperty("value", "synthetic-user");
-  expect(within(editor).getByLabelText("密码")).toHaveProperty("value", "synthetic-listener-password");
+  expect(within(editor).getByLabelText("监听 IP")).toHaveProperty("value", "127.0.0.1");
+  expect(within(editor).getByLabelText("端口")).toHaveProperty("value", "1088");
   expect(save).toHaveProperty("disabled", true);
   await act(async () => { fireEvent.submit(form); });
   await user.click(within(editor).getByRole("button", { name: "取消" }));
@@ -332,7 +366,7 @@ it.each(["before issuance", "after issuance"])("keeps server enrollment independ
   const { controls, client, writes } = mount();
   const user = userEvent.setup();
   await selectedCore(user);
-  await user.click(screen.getByRole("tab", { name: "概览" }));
+  await user.click(screen.getByRole("button", { name: `返回 ${host.name}` }));
   await user.click(await screen.findByRole("button", { name: "接入 Agent" }));
   const enrollment = await screen.findByRole("dialog", { name: "接入服务器 Agent" });
   if (stage === "after issuance") {
@@ -371,7 +405,7 @@ it("does not resurrect a removed core when Back revisits its old workspace URL",
   await selectedCore(user);
   controls.removeCore = true;
   await act(async () => { await client.invalidateQueries({ queryKey: ["infrastructure"] }); });
-  await user.click(screen.getByRole("button", { name: "返回服务器清单" }));
+  await user.click(await screen.findByRole("button", { name: "返回服务器清单" }));
   act(() => history.back());
   await waitFor(() => expect(location.hash).toBe(`#servers?host=${host.id}&instance=${core.id}`));
   expect(await screen.findByText("找不到匹配的服务器与核心，请从服务器清单重新选择。")).toBeTruthy();
@@ -382,7 +416,7 @@ it("does not resurrect a removed core when Back revisits its old workspace URL",
 
  it.each([
   ["设置采集与额度", "诊断"],
-  ["查看转发配置", "配置记录"],
+  ["查看线路", "关联线路"],
  ])("hands off overview shortcut %s to its destination tab", async (action, destination) => {
   history.replaceState(null, "", `#servers?host=${host.id}`);
   const { writes } = mount({ relatedPath: true });
@@ -396,3 +430,20 @@ it("does not resurrect a removed core when Back revisits its old workspace URL",
   expect(document.activeElement).toBe(within(page).getByRole("tab", { name: "概览" }));
   expect(writes).toEqual([]);
  });
+
+it("copies core settings to a fresh instance without writing listeners", async () => {
+  const { writes } = mount({ configuredCore: true, listeners: [endpoint] });
+  const user = userEvent.setup();
+  await selectedCore(user);
+  await user.click(screen.getByRole("button", { name: "复制核心设置" }));
+  const editor = within(await screen.findByRole("region", { name: "复制核心实例" }));
+  expect(editor.getByRole("textbox", { name: "实例名称" })).toHaveProperty("value", "Setup core 副本");
+  expect(writes).toEqual([]);
+  await user.click(editor.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(writes).toEqual([{ path: "/api/core-instances", value: expect.objectContaining({
+    id: expect.stringMatching(/^core_/), hostId: host.id, name: "Setup core 副本",
+    adapterId: core.adapterId, version: core.version, logLevel: "debug",
+    ntp: { server: "time.example", intervalSeconds: 60 },
+  }) }]));
+  expect(writes[0].value.id).not.toBe(core.id);
+});

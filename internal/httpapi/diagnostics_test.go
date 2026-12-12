@@ -54,13 +54,22 @@ func TestDiagnosticAdminRequestRunsThroughRealAgentAndDurableResult(t *testing.T
 		t.Fatalf("tenant diagnostics %d", c)
 	}
 	var requests atomic.Int64
+	var headRequests atomic.Int64
+	var reject atomic.Bool
 	fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
+		if r.Method == http.MethodHead {
+			headRequests.Add(1)
+		}
+		if reject.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
 		w.Header().Set("Content-Length", "4096")
 		io.WriteString(w, strings.Repeat("a", 4096))
 	}))
 	defer fixture.Close()
-	target := diagnostics.Target{ID: "diagnostic-target", Name: "Explicit synthetic target", NodeID: scope.NodeID, URL: fixture.URL, Methods: []string{"download"}}
+	target := diagnostics.Target{ID: "diagnostic-target", Name: "Explicit synthetic target", NodeID: scope.NodeID, URL: fixture.URL, Methods: []string{"download", "connectivity"}}
 	if c, _, _ := req(t, admin, "POST", srv.URL+"/api/admin/diagnostic-targets", "", target); c != 400 {
 		t.Fatalf("API allowed loopback bypass %d", c)
 	}
@@ -96,6 +105,13 @@ func TestDiagnosticAdminRequestRunsThroughRealAgentAndDurableResult(t *testing.T
 	if e = worker.RunOnce(context.Background(), tr); e != nil {
 		t.Fatal(e)
 	}
+	code, _, body = req(t, admin, "GET", base, "", nil)
+	var listed []diagnostics.Job
+	if code != 200 || json.Unmarshal([]byte(body), &listed) != nil || len(listed) != 1 ||
+		listed[0].ID != job.ID || listed[0].Status != "succeeded" ||
+		listed[0].Result == nil || listed[0].Result.BytesReceived != job.Result.BytesReceived {
+		t.Fatalf("job list did not return the stored measurement: %d %s", code, body)
+	}
 	if requests.Load() != 1 {
 		t.Fatal("completed traffic repeated")
 	}
@@ -110,6 +126,38 @@ func TestDiagnosticAdminRequestRunsThroughRealAgentAndDurableResult(t *testing.T
 	otherScope, other := enrolledDiagnosticAgent(t, s, srv, "other-node", "other-core")
 	if _, e = other.ReadDiagnostic(context.Background(), otherScope, job.ID); e == nil {
 		t.Fatal("cross-enrollment diagnostic disclosed")
+	}
+	runDiagnostic := func(input diagnostics.Request) diagnostics.Job {
+		t.Helper()
+		if code, _, body := req(t, admin, "POST", base, "", input); code != 201 {
+			t.Fatalf("queue diagnostic: %d %s", code, body)
+		}
+		if err := worker.RunOnce(context.Background(), tr); err != nil {
+			t.Fatal(err)
+		}
+		code, _, body := req(t, admin, "GET", base+"/"+input.ID, "", nil)
+		var result diagnostics.Job
+		if code != 200 || json.Unmarshal([]byte(body), &result) != nil || result.Result == nil {
+			t.Fatalf("read diagnostic result: %d %s", code, body)
+		}
+		return result
+	}
+	connectivityInput := input
+	connectivityInput.ID, connectivityInput.Kind, connectivityInput.MaxBytes = "connectivity-job", "connectivity", 0
+	probe := runDiagnostic(connectivityInput)
+	if probe.Status != "succeeded" || probe.Result.HTTPStatus != http.StatusOK || !probe.Result.CostKnown ||
+		probe.Result.DurationMS != probe.Result.FinishedAt.Sub(probe.Result.StartedAt).Milliseconds() ||
+		probe.Result.BytesReceived != 0 || probe.Result.BytesSent != 0 || probe.Result.BytesPerSecond != nil ||
+		headRequests.Load() != 1 || requests.Load() != 2 {
+		t.Fatalf("invalid HEAD measurement: %+v", probe.Result)
+	}
+	reject.Store(true)
+	rejectedInput := input
+	rejectedInput.ID = "rejected-diagnostic-job"
+	rejected := runDiagnostic(rejectedInput)
+	if rejected.Status != "failed" || rejected.Result.Code != "http_rejected" ||
+		rejected.Result.HTTPStatus != http.StatusServiceUnavailable || rejected.Result.BytesPerSecond != nil {
+		t.Fatalf("HTTP failure details were not retained: %+v", rejected.Result)
 	}
 	// Re-enrollment invalidates even an otherwise correctly signed old report.
 	enrolledDiagnosticAgent(t, s, srv, scope.NodeID, scope.InstanceID)

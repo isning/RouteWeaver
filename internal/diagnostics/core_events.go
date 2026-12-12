@@ -57,7 +57,8 @@ type CoreHistory struct {
 }
 
 func CoreSupported(adapter, version string) bool {
-	return adapter == "routeweaver/xray" && (version == "26.3.27" || version == "26.10.31") || adapter == "routeweaver/sing-box" && (version == "1.14.3" || version == "1.14.4")
+	return (adapter == domain.ServerAdapterManagedXray && version == "26.10.31-rw1") ||
+		(adapter == domain.ServerAdapterManagedSingBox && version == "1.14.4-rw1")
 }
 func ValidCoreCode(adapter, version, code string) bool {
 	if !CoreSupported(adapter, version) {
@@ -67,9 +68,9 @@ func ValidCoreCode(adapter, version, code string) bool {
 	case "tls_certificate_file_missing", "unsupported_protocol_configuration":
 		return true
 	case "listener_address_in_use":
-		return adapter == "routeweaver/xray"
+		return adapter == domain.ServerAdapterManagedXray
 	case "network_initialization_permission_denied":
-		return adapter == "routeweaver/sing-box"
+		return adapter == domain.ServerAdapterManagedSingBox
 	}
 	return false
 }
@@ -120,11 +121,8 @@ func ClassifyCoreLine(adapter, version, line string) string {
 			return ""
 		}
 	}
-	if adapter == "routeweaver/xray" {
-		listenPhrase := " > transport/internet/tcp: failed to listen TCP on "
-		if version == "26.10.31" {
-			listenPhrase = " > transport/internet/tcp: failed to listen tcp on "
-		}
+	if adapter == domain.ServerAdapterManagedXray {
+		listenPhrase := " > transport/internet/tcp: failed to listen tcp on "
 		if strings.HasPrefix(s, "Failed to start: ") && strings.HasSuffix(s, ": bind: address already in use") && strings.Contains(s, listenPhrase) {
 			return "listener_address_in_use"
 		}

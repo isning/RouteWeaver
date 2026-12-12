@@ -6,19 +6,22 @@ import (
 )
 
 func fleetConfigDiff(previous, next []domain.Artifact) []fleet.ConfigChange {
-	old, new := map[string]string{}, map[string]string{}
+	old, new := map[string]domain.Artifact{}, map[string]domain.Artifact{}
 	for _, a := range previous {
-		old[a.Path] = a.Content
+		old[a.Path] = a
 	}
 	for _, a := range next {
-		new[a.Path] = a.Content
+		new[a.Path] = a
 	}
 	out := []fleet.ConfigChange{}
-	preview := func(content string) string {
-		if content == "" {
+	preview := func(artifact domain.Artifact) string {
+		if artifact.Encoding != "" {
+			return "[Binary artifact]"
+		}
+		if artifact.Content == "" {
 			return ""
 		}
-		redacted := redactArtifact(content)
+		redacted := redactArtifact(artifact.Content)
 		if len(redacted) > 16384 {
 			return redacted[:16384] + "\n[Preview truncated]"
 		}

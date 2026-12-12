@@ -22,6 +22,7 @@ test("shared endpoint impact review stays readable and cancel preserves exact dr
     connection: { ...endpointImpactConnection },
   };
   const fixtures: Record<string, unknown> = {
+    "/branding": { name: "RouteWeaver", registration: "invite", timezone: "UTC+8" },
     "/auth/me": {
       user: { id: "admin", name: "Admin", role: "admin" },
       csrfToken: "fixture",
@@ -39,8 +40,8 @@ test("shared endpoint impact review stays readable and cancel preserves exact dr
         id: "core",
         hostId: "host",
         name: "参考核心",
-        adapterId: "routeweaver/xray",
-        version: "26.10.31",
+        adapterId: "routeweaver/managed-xray",
+        version: "26.10.31-rw1",
       },
     ],
     "/managed-endpoints": [endpoint],
@@ -106,7 +107,7 @@ test("shared endpoint impact review stays readable and cancel preserves exact dr
   await page.goto("/#servers");
   await page.getByRole("tab", { name: "监听端点 1" }).click();
   await page.getByRole("button", { name: "编辑", exact: true }).click();
-  const editor = page.getByRole("dialog", { name: "编辑监听端点" });
+  const editor = page.getByRole("region", { name: "编辑监听端点" });
   const port = editor.getByRole("spinbutton", { name: "端口", exact: true });
   for (const raw of ["1e", "443.0000000000000000001"]) {
     await port.fill(raw);

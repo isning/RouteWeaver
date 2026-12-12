@@ -67,7 +67,7 @@ it("returns rejected route JSON to the retained input and permits correction wit
   const user = userEvent.setup();
   const header = (await screen.findByRole("heading", { name: "转发路径", level: 1 })).closest("header")!;
   await user.click(within(header).getByRole("button", { name: "新建转发路径" }));
-  const route = within(await screen.findByRole("dialog", { name: "新建转发路径" }));
+  const route = within(await screen.findByRole("region", { name: "新建转发路径" }));
   await user.type(route.getByRole("textbox", { name: "转发路径名称" }), "Retained route");
   await user.click(route.getByRole("button", { name: "完整配置（JSON）" }));
   await user.click(route.getByRole("button", { name: "编辑 JSON" }));

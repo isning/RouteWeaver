@@ -141,7 +141,7 @@ func (w *RawCoreLogs) record(adapter, version, stream, line string, oversized bo
 // NewWriter captures only stdout/stderr of an owned supported-adapter process.
 // No log file paths, arbitrary commands, network I/O or parser inference.
 func (w *RawCoreLogs) NewWriter(adapter, version, stream string) io.WriteCloser {
-	if w == nil || (adapter != "routeweaver/xray" && adapter != "routeweaver/sing-box" && adapter != ManagedXrayID) {
+	if w == nil || !IsManagedAdapter(adapter) {
 		return coreDiscard{}
 	}
 	writer := &rawCoreLineWriter{owner: w, adapter: adapter, version: version, stream: stream}

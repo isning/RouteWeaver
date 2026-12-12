@@ -13,7 +13,7 @@ import (
 // Joined with the real published-route authoring/rendering/desired/observation
 // flow, not a fabricated HTTP path descriptor. Observations in the fast caller
 // are a fixture; the opt-in native caller supplies actual process observations.
-func assertPublishedDiagnosticSelection(t *testing.T, base string, admin, tenant *http.Client, tr *agent.HTTPTransport, scope agent.Scope, privateTransit string) {
+func assertPublishedDiagnosticSelection(t *testing.T, base string, admin, tenant *http.Client, tr *agent.HTTPTransport, scope agent.Scope, privateTransit string, additionalRoutes ...string) {
 	t.Helper()
 	url := base + "/api/admin/diagnostic-paths"
 	if code, _, _ := req(t, tenant, "GET", url, "", nil); code != 403 {
@@ -21,10 +21,22 @@ func assertPublishedDiagnosticSelection(t *testing.T, base string, admin, tenant
 	}
 	code, _, raw := req(t, admin, "GET", url, "", nil)
 	var paths []diagnostics.AvailablePath
-	if code != 200 || json.Unmarshal([]byte(raw), &paths) != nil || len(paths) != 1 || paths[0].ManagedPath.ConnectorID != "egress-1" || len(paths[0].ManagedPath.Hops) != 2 {
+	if code != 200 || json.Unmarshal([]byte(raw), &paths) != nil || len(paths) != 1+len(additionalRoutes) {
 		t.Fatalf("published diagnostic paths %d %s", code, raw)
 	}
-	if strings.Contains(raw, privateTransit) || strings.Contains(raw, "uuid") || strings.Contains(raw, "password") || strings.Contains(raw, "subjectId") {
+	routeIDs := map[string]bool{}
+	for _, path := range paths {
+		routeIDs[path.PublishedRouteID] = true
+		if path.PublishedRouteID == "published-route" && (!strings.HasPrefix(path.ManagedPath.ConnectorID, "transit_") || len(path.ManagedPath.Hops) != 2) {
+			t.Fatal("published transit path lost its connector or hop")
+		}
+	}
+	for _, id := range append([]string{"published-route"}, additionalRoutes...) {
+		if !routeIDs[id] {
+			t.Fatalf("published diagnostic inventory omitted %s", id)
+		}
+	}
+	if privateTransit != "" && strings.Contains(raw, privateTransit) || strings.Contains(raw, "uuid") || strings.Contains(raw, "password") || strings.Contains(raw, "subjectId") {
 		t.Fatal("diagnostic selection leaked principal or transit material")
 	}
 	target := diagnostics.Target{ID: "published-diagnostic-target", Name: "Authorized HTTPS method target", NodeID: scope.NodeID, URL: "https://example.com/diagnostic", Methods: []string{"connectivity"}}
@@ -37,7 +49,7 @@ func assertPublishedDiagnosticSelection(t *testing.T, base string, admin, tenant
 	if code != 201 || json.Unmarshal([]byte(raw), &job) != nil || job.ManagedPath == nil || job.Validate(scope) != nil {
 		t.Fatalf("managed request %d %s", code, raw)
 	}
-	if strings.Contains(raw, privateTransit) || strings.Contains(raw, "uuid") || strings.Contains(raw, "password") {
+	if privateTransit != "" && strings.Contains(raw, privateTransit) || strings.Contains(raw, "uuid") || strings.Contains(raw, "password") {
 		t.Fatal("diagnostic job leaked connection material")
 	}
 	override := map[string]any{"id": "override-job", "targetId": target.ID, "instanceId": scope.InstanceID, "kind": "connectivity", "maxBytes": 0, "timeoutSeconds": 1, "pathMode": "managed_route", "publishedRouteId": "published-route", "managedPath": map[string]string{"connectorId": "rw-direct"}}

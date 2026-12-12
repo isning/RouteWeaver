@@ -55,7 +55,7 @@ for (const width of [320, 390, 640]) {
     await page.goto("/#legacy-routes");
     const opener = page.getByRole("button", { name: new RegExp(`^${name}`) });
     await opener.click();
-    const editor = page.getByRole("dialog", { name: `编辑链路配置 ${name}` });
+    const editor = page.getByRole("region", { name: `编辑链路配置 ${name}` });
     const field = editor.getByRole("textbox", { name: "链路配置名称" });
     await field.fill("保留的跨区域链路草稿");
     const close = editor.getByRole("button", { name: "关闭", exact: true });

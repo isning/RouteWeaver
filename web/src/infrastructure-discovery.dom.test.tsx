@@ -15,7 +15,7 @@ function mount() {
       { id: "osaka", name: "Osaka server", address: "osaka.example.test" },
     ],
     "/api/core-instances": Array.from({ length: 12 }, (_, i) => ({
-      id: `core-${i}`, hostId: i ? "osaka" : "tokyo", name: `Core ${i}`, adapterId: "routeweaver/xray", version: "1",
+      id: `core-${i}`, hostId: i ? "osaka" : "tokyo", name: `Core ${i}`, adapterId: "routeweaver/managed-xray", version: "26.10.31-rw1",
     })),
     "/api/managed-endpoints": [
       { id: "entry", name: "Tokyo entry", instanceId: "core-0", connection: { host: "0.0.0.0", port: 443, protocol: "vless", password: "private-unsearchable" } },
@@ -45,11 +45,11 @@ it("finds inventory by visible identity, keeps each tab query and restores keybo
   await userEvent.click(screen.getByRole("button", { name: "下一页" }));
   const cores = screen.getByRole("searchbox", { name: "搜索核心实例" });
   await userEvent.type(cores, "osaka");
-  expect(screen.getByRole("button", { name: "Core 1 1" })).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Core 11 1" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Core 1 26.10.31-rw1" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Core 11 26.10.31-rw1" })).toBeNull();
   await userEvent.clear(cores);
   await userEvent.type(cores, "tokyo");
-  expect(screen.getByRole("button", { name: "Core 0 1" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Core 0 26.10.31-rw1" })).toBeTruthy();
   await userEvent.click(screen.getByRole("tab", { name: "监听端点 2" }));
   const endpoints = screen.getByRole("searchbox", { name: "搜索监听端点" });
   await userEvent.type(endpoints, "0.0.0.0:443");

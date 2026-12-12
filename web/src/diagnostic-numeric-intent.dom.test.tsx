@@ -9,7 +9,7 @@ import { DiagnosticStartForm } from "./Diagnostics";
 
 const session = { user: { id: "admin-a", role: "admin", name: "Admin" }, csrfToken: "secret-not-for-storage" };
 const target = { id: "target", nodeId: "host", name: "Owned target", url: "https://example.test/probe", methods: ["connectivity" as const, "download" as const, "upload" as const] };
-const instance = { id: "core", hostId: "host", name: "Core", adapterId: "routeweaver/xray", version: "26.10.31" };
+const instance = { id: "core", hostId: "host", name: "Core", adapterId: "routeweaver/managed-xray", version: "26.10.31-rw1" };
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "Content-Type": "application/json" } });
 const key = "routeweaver.diagnostic-request.v1.admin-a";
 function mount(onCreated = vi.fn()) {

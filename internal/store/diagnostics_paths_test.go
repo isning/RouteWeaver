@@ -17,7 +17,7 @@ func diagnosticPathFixture(t *testing.T, s *store.Store, now time.Time) []domain
 	out := []domain.PublishedManifest{}
 	for i, id := range []string{"one", "two"} {
 		endpoint := route.EndpointIDs[i]
-		identity := domain.DeploymentIdentity{NodeID: "node", InstanceID: id, EnrollmentEpoch: "epoch", AdapterID: "routeweaver/managed-xray", CoreVersion: "26.3.27-rw1", Generation: 1, RevisionID: "revision-" + id, OperationID: "operation-" + id, Digest: strings.Repeat("a", 64)}
+		identity := domain.DeploymentIdentity{NodeID: "node", InstanceID: id, EnrollmentEpoch: "epoch", AdapterID: "routeweaver/managed-xray", CoreVersion: "26.10.31-rw1", Generation: 1, RevisionID: "revision-" + id, OperationID: "operation-" + id, Digest: strings.Repeat("a", 64)}
 		program := domain.ServerProgram{Instance: domain.CoreInstance{ID: id, HostID: "node", AdapterID: identity.AdapterID}, Listener: domain.ManagedEndpoint{ID: endpoint, InstanceID: id}}
 		if i == 0 {
 			program.Principals = []domain.ServerPrincipal{{SubjectID: "subject", RouteID: "route", Action: domain.ActionRef{Kind: "forward", Ref: "through-uk"}, Credential: domain.PrincipalCredential{UUID: "private-test-principal-not-returned"}}}
@@ -94,6 +94,27 @@ func TestManagedDiagnosticPinsEveryAppliedHopAndRejectsUnknownOrAmbiguousPath(t 
 		t.Fatal("ambiguous route was offered")
 	}
 }
+func TestManagedDiagnosticSelectsAnAppliedPerUserTransitConnector(t *testing.T) {
+	s, _, _, now := diagnosticStoreFixture(t)
+	manifests := diagnosticPathFixture(t, s, now)
+	manifest := manifests[0]
+	first := domain.ActionRef{Kind: "forward", Ref: "transit_subject_a"}
+	second := domain.ActionRef{Kind: "forward", Ref: "transit_subject_b"}
+	manifest.Program.Principals = []domain.ServerPrincipal{
+		{SubjectID: "subject-a", RouteID: "route", Action: first},
+		{SubjectID: "subject-b", RouteID: "route", Action: second},
+	}
+	manifest.Program.Connectors = []domain.ServerConnector{
+		{ID: first.Ref, Connection: domain.Connection{Protocol: "vless", Host: "exit.example", Port: 443, UUID: "private-a"}},
+		{ID: second.Ref, Connection: domain.Connection{Protocol: "vless", Host: "exit.example", Port: 443, UUID: "private-b"}},
+	}
+	diagnosticSaveManifest(t, s, manifest, now)
+	paths, err := s.DiagnosticPaths(now)
+	if err != nil || len(paths) != 1 || paths[0].ManagedPath.ConnectorID != first.Ref {
+		t.Fatalf("per-user managed diagnostic path was not selected safely: paths=%+v error=%v", paths, err)
+	}
+}
+
 func TestManagedDiagnosticChangedHopCannotReportSuccessAndExactReplayRemainsIdempotent(t *testing.T) {
 	s, _, _, now := diagnosticStoreFixture(t)
 	manifests := diagnosticPathFixture(t, s, now)

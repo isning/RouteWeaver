@@ -18,7 +18,7 @@ import (
 // These source-local sentinels preserve the existing redacted HTTP detail while
 // providing stable classification independent of English presentation strings.
 var (
-	errSourceParse      = errors.New("source parse failed; check the supported input format and resolve ambiguous changed entries")
+	errSourceParse      = errors.New("source parse failed; check the supported input format and connection settings")
 	errSourceIncomplete = errors.New("source could not be imported completely; previous accepted snapshot retained")
 )
 
@@ -34,6 +34,8 @@ func sourceFailureCode(err error) string {
 		return "source_fetch_timeout"
 	case errors.Is(err, resources.ErrFetch):
 		return "source_fetch_failed"
+	case errors.Is(err, importer.ErrSSHPrivateKeyPath):
+		return "source_ssh_private_key_path"
 	case errors.Is(err, errSourceParse):
 		return "source_parse_failed"
 	case errors.Is(err, errSourceIncomplete):
@@ -45,7 +47,7 @@ func sourceFailureCode(err error) string {
 
 func knownSourceFailureCode(code string) bool {
 	switch code {
-	case "source_url_not_allowed", "source_address_not_public", "source_content_too_large", "source_fetch_timeout", "source_fetch_failed", "source_parse_failed", "source_import_incomplete":
+	case "source_url_not_allowed", "source_address_not_public", "source_content_too_large", "source_fetch_timeout", "source_fetch_failed", "source_parse_failed", "source_import_incomplete", "source_ssh_private_key_path":
 		return true
 	default:
 		return false
@@ -64,10 +66,14 @@ func (h *server) saveSource(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	owner := current(r).Account.ID
-	var v Source
-	if !decode(w, r, &v) {
+	var input struct {
+		Source
+		UserAgent *string `json:"userAgent"`
+	}
+	if !decode(w, r, &input) {
 		return
 	}
+	v := input.Source
 	if err := ensureID(&v.ID); err != nil {
 		storeError(w, err)
 		return
@@ -118,6 +124,16 @@ func (h *server) saveSource(w http.ResponseWriter, r *http.Request) {
 	if !validSubscriptionInterval(v.RefreshIntervalSeconds) {
 		fail(w, 400, "unsupported subscription refresh interval")
 		return
+	}
+	if v.Kind == "url" {
+		v.UserAgent = old.UserAgent
+		if input.UserAgent != nil {
+			v.UserAgent = strings.TrimSpace(*input.UserAgent)
+		}
+		if !resources.ValidUserAgent(v.UserAgent) {
+			fail(w, 400, "invalid subscription User-Agent")
+			return
+		}
 	}
 	v.ApplyHistory = old.ApplyHistory
 	v.Snapshot = old.Snapshot
@@ -188,6 +204,7 @@ func (h *server) executeSourceInput(r *http.Request, raw json.RawMessage, old, v
 	}
 	v.Revision = "sr_" + revision
 	status := http.StatusOK
+	var deploymentWrites []store.RecordWrite
 	if v.Enabled {
 		checked := time.Now().UTC()
 		v.CheckedAt = &checked
@@ -195,8 +212,12 @@ func (h *server) executeSourceInput(r *http.Request, raw json.RawMessage, old, v
 		if err == nil {
 			err = h.prepareSourceUpdate(old, &v, inputs)
 		}
+		if err == nil && v.RefreshStatus == "accepted" {
+			deploymentWrites, err = h.syncFollowedSourceDrafts(old, v, inputs)
+		}
 		if err != nil {
 			v.Snapshot = old.Snapshot
+			v.ApplyHistory = old.ApplyHistory
 			v.Candidate = nil
 			v.Diagnostics = old.Diagnostics
 			v.LastError = err.Error()
@@ -209,7 +230,8 @@ func (h *server) executeSourceInput(r *http.Request, raw json.RawMessage, old, v
 		v.RefreshStatus = "paused"
 		v.CheckedAt = old.CheckedAt
 	}
-	if err := h.s.CompareSetsAndPutRecords(inputs.compares(), inputs.sets, []store.RecordWrite{{Kind: store.TenantKind(v.OwnerID, "sources"), ID: v.ID, Value: v}}); err != nil {
+	writes := append(deploymentWrites, store.RecordWrite{Kind: store.TenantKind(v.OwnerID, "sources"), ID: v.ID, Value: v})
+	if err := h.s.CompareSetsAndPutRecords(inputs.compares(), inputs.sets, writes); err != nil {
 		return v, 0, err
 	}
 	return v, status, nil
@@ -218,7 +240,7 @@ func (h *server) executeSourceInput(r *http.Request, raw json.RawMessage, old, v
 func (h *server) parseSource(r *http.Request, v *Source) error {
 	text := v.Content
 	if v.Kind == "url" {
-		fetched, err := resources.New(resources.Options{MaxBytes: 2 << 20, Timeout: 15 * time.Second}).Fetch(r.Context(), v.URL)
+		fetched, err := resources.New(resources.Options{MaxBytes: 2 << 20, Timeout: 15 * time.Second}).FetchWithUserAgent(r.Context(), v.URL, v.UserAgent)
 		if err != nil {
 			return err
 		}
@@ -229,6 +251,9 @@ func (h *server) parseSource(r *http.Request, v *Source) error {
 		return err
 	}
 	parsed, err := importer.Parse(importer.Request{SourceID: v.ID, SourceName: v.Name, SnapshotID: "s_" + snapshot, OwnerID: v.OwnerID, Format: v.Format, Data: []byte(text), Previous: v.Snapshot})
+	if errors.Is(err, importer.ErrSSHPrivateKeyPath) {
+		return importer.ErrSSHPrivateKeyPath
+	}
 	if err != nil {
 		return errSourceParse
 	}
@@ -236,6 +261,7 @@ func (h *server) parseSource(r *http.Request, v *Source) error {
 		return errSourceIncomplete
 	}
 	v.Snapshot = &parsed.Snapshot
+	v.pendingIdentityConflicts = parsed.IdentityConflicts
 	v.Diagnostics = parsed.Warnings
 	v.LastError = ""
 	return nil

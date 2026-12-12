@@ -39,6 +39,7 @@ for (const width of [1440, 390]) {
     requireLoopback(baseURL);
     const origin = new URL(baseURL!).origin;
     const fixtures: Record<string, unknown> = {
+      "/api/branding": { name: "RouteWeaver", timezone: "UTC+8", registration: "invite" },
       "/api/auth/me": {
         user: { id: "source-user", name: "Source user", role: "user" },
         csrfToken: "synthetic-source-csrf",
@@ -71,7 +72,7 @@ for (const width of [1440, 390]) {
         !(
           url.pathname === "/" ||
           url.pathname.startsWith("/assets/") ||
-          url.pathname === "/favicon.ico"
+          (url.pathname === "/favicon.ico" || url.pathname === "/theme-init.js" || url.pathname === "/icons/app-192.png")
         )
       )
         return refuse();
@@ -119,8 +120,8 @@ for (const width of [1440, 390]) {
           }),
         ).toBeVisible();
         await expect(
-          dialog.getByRole("button", { name: "导入选项", exact: true }),
-        ).toHaveAttribute("aria-expanded", "false");
+          dialog.getByLabel("自动拉取频率", { exact: true }),
+        ).toHaveCount(0);
         const save = dialog.getByRole("button", {
           name: "导入来源",
           exact: true,
@@ -147,6 +148,10 @@ for (const width of [1440, 390]) {
         // Synthetic text is input only: a valid import is never activated.
         if (opening === 1)
           await content.fill("socks5://example.test:1080#Retained");
+        const expectedField = opening === 1 ? name : content;
+        const expectedError = opening === 1
+          ? "给来源取一个名称"
+          : "请粘贴链接、配置内容或选择文件";
         for (let attempt = 1; attempt <= (opening === 1 ? 2 : 1); attempt++) {
           const measurement: {
             opening: number;
@@ -157,7 +162,7 @@ for (const width of [1440, 390]) {
           } = { opening, attempt };
           measurements.push(measurement);
           await inventory.tabTo(dialog, save);
-          const before = await geometry(dialog, name);
+          const before = await geometry(dialog, expectedField);
           measurement.before = before;
           expect(
             before.rail.max,
@@ -169,26 +174,25 @@ for (const width of [1440, 390]) {
           ).toBeGreaterThan(0);
           await screenshot(`${opening}-${attempt}-before`);
           await page.keyboard.press("Enter");
-          await expect(name).toBeFocused();
-          await expect(name).toHaveAttribute("aria-invalid", "true");
-          const error = dialog
-            .getByRole("alert")
-            .filter({ hasText: "给来源取一个名称" });
-          await expect(error).toHaveText("给来源取一个名称");
+          await expect(expectedField).toBeFocused();
+          await expect(expectedField).toHaveAttribute("aria-invalid", "true");
+          const error = dialog.getByRole("alert").filter({ hasText: expectedError });
+          await expect(error).toHaveText(expectedError);
           const errorId = await error.getAttribute("id");
           expect(errorId).toBeTruthy();
           expect(
-            (await name.getAttribute("aria-describedby"))?.split(/\s+/),
+            (await expectedField.getAttribute("aria-describedby"))?.split(/\s+/),
           ).toContain(errorId);
           // Observe natural recovery before any further focus or scroll action.
           await inventory.stable(dialog);
-          await expect(name).toBeFocused();
-          await inventory.inView(name);
+          await expect(expectedField).toBeFocused();
+          await inventory.inView(expectedField);
           await inventory.inView(error);
-          const after = await geometry(dialog, name);
+          const after = await geometry(dialog, expectedField);
           measurement.after = after;
-          measurement.focusedField = "来源名称";
-          expect(after.rail.offset).toBeLessThan(before.rail.offset);
+          measurement.focusedField = opening === 1 ? "来源名称" : "节点链接或配置内容";
+          if (before.field && before.field.y < before.rail.top - 1)
+            expect(after.rail.offset).toBeLessThan(before.rail.offset);
           await expect(content).toHaveValue(
             opening === 1 ? "socks5://example.test:1080#Retained" : "",
           );

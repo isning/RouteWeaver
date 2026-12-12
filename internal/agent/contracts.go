@@ -58,6 +58,7 @@ type Descriptor struct {
 
 type Staged struct {
 	nativeReceipt *nativeValidationReceipt
+	previousOwner *ProcessSupervisor
 	Desired       Desired
 	Directory     string
 	Root          string
@@ -184,10 +185,4 @@ func (r *Registry) snapshot() *Registry {
 		copy.adapters[key] = adapter
 	}
 	return copy
-}
-func (r *Registry) replacePrepared(adapter Adapter) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	d := adapter.Descriptor()
-	r.adapters[d.ID+"@"+d.Version] = adapter
 }

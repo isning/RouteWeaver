@@ -18,11 +18,12 @@ import (
 // authorized by resolving this owner's immutable accepted version and its bytes.
 type ownedRuleResource struct {
 	domain.RuleResource
-	SourceURL        string    `json:"sourceUrl,omitempty"`
-	AcceptedAt       time.Time `json:"acceptedAt,omitempty"`
-	Inspection       string    `json:"inspection,omitempty"`
-	RefreshStatus    string    `json:"refreshStatus,omitempty"`
-	LastRefreshError string    `json:"lastRefreshError,omitempty"`
+	SourceURL             string    `json:"sourceUrl,omitempty"`
+	SourceIntervalSeconds int       `json:"sourceIntervalSeconds,omitempty"`
+	AcceptedAt            time.Time `json:"acceptedAt,omitempty"`
+	Inspection            string    `json:"inspection,omitempty"`
+	RefreshStatus         string    `json:"refreshStatus,omitempty"`
+	LastRefreshError      string    `json:"lastRefreshError,omitempty"`
 }
 
 func (h *server) importRuleResource(w http.ResponseWriter, r *http.Request) {
@@ -66,8 +67,10 @@ func (h *server) importRuleResource(w http.ResponseWriter, r *http.Request) {
 	}
 	var body []byte
 	var sourceURL string
+	sourceInterval := 0
 	if in.Fetch {
 		sourceURL = in.Resource.URL
+		sourceInterval = in.Resource.IntervalSeconds
 		fetched, err := resources.New(resources.Options{MaxBytes: resources.MaxRuleFileBytes, Timeout: 15 * time.Second}).Fetch(r.Context(), sourceURL)
 		if err != nil {
 			fail(w, 422, err.Error())
@@ -95,7 +98,7 @@ func (h *server) importRuleResource(w http.ResponseWriter, r *http.Request) {
 		fail(w, 422, err.Error())
 		return
 	}
-	record := ownedRuleResource{RuleResource: file.Resource, SourceURL: sourceURL, AcceptedAt: time.Now().UTC(), Inspection: file.Inspection, RefreshStatus: "accepted"}
+	record := ownedRuleResource{RuleResource: file.Resource, SourceURL: sourceURL, SourceIntervalSeconds: sourceInterval, AcceptedAt: time.Now().UTC(), Inspection: file.Inspection, RefreshStatus: "accepted"}
 	if err = h.putAcceptedResource(owner, previous, record, file); err != nil {
 		ruleResourceSaveError(w, err)
 		return
@@ -240,9 +243,15 @@ func (h *server) resolveOwnedResource(owner string, ref domain.RuleResource, rea
 		}
 		pinned := file.Resource
 		pinned.UpdatePolicy = "pinned"
+		pinned.DownloadVia = ref.DownloadVia
+		pinned.DownloadHTTP = ref.DownloadHTTP
 		return pinned, nil
 	}
 	resolved := current.RuleResource
+	// Download routing belongs to this profile reference, not the shared
+	// resource manifest, so it must survive resolving the owned file metadata.
+	resolved.DownloadVia = ref.DownloadVia
+	resolved.DownloadHTTP = ref.DownloadHTTP
 	if resolved.AcceptedVersion != "" {
 		if _, err := resolveAcceptedRuleFile(owner, resolved, reader); err != nil {
 			return ref, err
@@ -251,4 +260,60 @@ func (h *server) resolveOwnedResource(owner string, ref domain.RuleResource, rea
 		return ref, fmt.Errorf("private and local rule files must be imported before use")
 	}
 	return resolved, nil
+}
+
+// inlineXrayRuleFiles resolves immutable, owned rule data for the compiler.
+// The saved profile keeps the original references and update policies.
+func inlineXrayRuleFiles(owner string, ir domain.ClientProfileIR, reader tenantRecordReader) (domain.ClientProfileIR, error) {
+	if len(ir.Resources) == 0 {
+		return ir, nil
+	}
+	if len(ir.Resources) > resources.MaxBundleFiles {
+		return ir, fmt.Errorf("too many rule files; maximum %d", resources.MaxBundleFiles)
+	}
+	matches := make(map[string]domain.MatchExpression, len(ir.Resources))
+	size := int64(0)
+	for _, ref := range ir.Resources {
+		size += ref.SizeBytes
+		if size > resources.MaxBundleFileBytes {
+			return ir, fmt.Errorf("rule files exceed accepted size limit")
+		}
+		file, err := resolveAcceptedRuleFile(owner, ref, reader)
+		if err != nil {
+			return ir, fmt.Errorf("XRAY_RULE_FILE_UNSUPPORTED: %s: %w", ref.ID, err)
+		}
+		project := resources.MihomoRuleMatch
+		if ref.Format == "sing-box-source" {
+			project = resources.SingBoxSourceRuleMatch
+		}
+		match, err := project(file)
+		if err != nil {
+			return ir, fmt.Errorf("XRAY_RULE_FILE_UNSUPPORTED: %s: %w", ref.ID, err)
+		}
+		matches[ref.ID] = match
+	}
+	var expand func(match domain.MatchExpression) domain.MatchExpression
+	expand = func(match domain.MatchExpression) domain.MatchExpression {
+		if match.Op == "resource" {
+			if resolved, ok := matches[match.Value]; ok {
+				return resolved
+			}
+		}
+		if len(match.Children) != 0 {
+			children := make([]domain.MatchExpression, len(match.Children))
+			for i, child := range match.Children {
+				children[i] = expand(child)
+			}
+			match.Children = children
+		}
+		return match
+	}
+	rules := make([]domain.PolicyRule, len(ir.Rules))
+	for i, rule := range ir.Rules {
+		rule.Match = expand(rule.Match)
+		rules[i] = rule
+	}
+	ir.Rules = rules
+	ir.Resources = nil
+	return ir, nil
 }

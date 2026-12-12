@@ -721,7 +721,7 @@ it("uses the same monthly anchor-day wording in the service list without changin
   expect(screen.queryByText("开通日每月")).toBeNull();
   await owner.click(() => screen.getByRole("button", { name: /编\s*辑/ }));
   expect(
-    await screen.findByRole("dialog", { name: "编辑 标准方案" }),
+    await screen.findByRole("region", { name: "编辑 标准方案" }),
   ).toBeTruthy();
   owner.assertActive();
   expect(await screen.findByLabelText("默认重置规则")).toBeTruthy();

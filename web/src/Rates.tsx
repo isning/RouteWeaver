@@ -15,6 +15,7 @@ import { revealFocusedPolicyModalControl } from "./drawer-control-visibility";
 import { useEffect, useId, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { APIError, list, post } from "./api";
+import { Gauge } from "lucide-react";
 import { EmptyState, ErrorNotice, QueryState, Section } from "./components";
 import { dateLabel, newID } from "./model";
 import type { RouteRecord } from "./types";
@@ -214,7 +215,13 @@ export function RateSettings({ routes }: { routes: RouteRecord[] }) {
   return (
     <Section
       title="线路扣量倍率"
-      description="整条线路统一计算一次倍率。历史账期沿用当时的倍率。"
+      variant="plain"
+      description={
+        <>
+          <p>无论直连还是经过中转节点转发，每条线路只按一个总倍率折算额度，途经节点不会重复计费。</p>
+          <p>新倍率仅对生效时间之后的流量生效，此前已记账的用量不会重新计算。</p>
+        </>
+      }
       extra={
         <ActionButton
           onClick={() => {
@@ -249,52 +256,63 @@ export function RateSettings({ routes }: { routes: RouteRecord[] }) {
         error={rates.length === 0 ? query.error : null}
         retry={() => query.refetch()}
       >
-        {!!rates.length && <ResourceToolbar label="查找倍率记录"
-          search={<SearchField ref={searchInput} type="search" aria-label="搜索倍率记录"
-            placeholder="搜索线路" value={search}
-            onValueChange={value => { setSearch(value); setPage(1); }} />}
-          filters={<ToolbarFilter label="线路" controlId={routeFilterId}>
-            <ChoiceSelect id={routeFilterId} aria-label="筛选倍率线路"
-              value={routeFilter === undefined ? "all" : `route:${routeFilter}`}
-              options={[{ value: "all", label: "全部线路" },
-                ...Array.from(new Set([...rates.map(rate => rate.routeId), ...(routeFilter === undefined ? [] : [routeFilter])]))
-                  .map(id => ({ value: `route:${id}`, label: routeLabel(id) }))]}
-              onValueChange={value => { setRouteFilter(value?.startsWith("route:") ? value.slice(6) : undefined); setPage(1); }} />
-          </ToolbarFilter>} />}
-        <DataTable
-          rowKey="id"
-          page={page} onPageChange={setPage}
-          summary={<ItemCount scope={query.data === undefined ? "loaded" : "total"} total={rates.length}
-            matched={searchTerm || routeFilter !== undefined ? visibleRates.length : undefined} unit="条倍率记录" />}
-          rows={[...visibleRates].sort(
-            (a, b) => Date.parse(b.effectiveAt) - Date.parse(a.effectiveAt),
-          )}
-          columns={[
-            {
-              title: "线路",
-              render: (_, r) => routeLabel(r.routeId),
-            },
-            { title: "倍率", render: (_, r) => `${r.micros / 1000000}×` },
-            {
-              title: "生效时间（UTC+8）",
-              render: (_, r) => dateLabel(r.effectiveAt, "UTC+8"),
-            },
-            {
-              title: "状态",
-              render: (_, r) =>
-                Date.parse(r.effectiveAt) > renderedAt ? (
-                  <Badge variant="secondary">待生效</Badge>
-                ) : null,
-            },
-          ]}
-          pageSize={6}
-          empty={searchTerm || routeFilter !== undefined
-            ? <EmptyState title="没有匹配的倍率记录" action={
-              <ActionButton variant="outline" onClick={clearFilters}>清除筛选</ActionButton>
-            } /> :
-            <EmptyState title="暂无倍率调整记录" description="未设置倍率版本的线路按 1× 扣量" />
-          }
-        />
+        {rates.length ? (
+          <>
+            <ResourceToolbar label="查找倍率记录"
+              search={<SearchField ref={searchInput} type="search" aria-label="搜索倍率记录"
+                placeholder="搜索线路" value={search}
+                onValueChange={value => { setSearch(value); setPage(1); }} />}
+              filters={<ToolbarFilter label="线路" controlId={routeFilterId}>
+                <ChoiceSelect id={routeFilterId} aria-label="筛选倍率线路"
+                  value={routeFilter === undefined ? "all" : `route:${routeFilter}`}
+                  options={[{ value: "all", label: "全部线路" },
+                    ...Array.from(new Set([...rates.map(rate => rate.routeId), ...(routeFilter === undefined ? [] : [routeFilter])]))
+                      .map(id => ({ value: `route:${id}`, label: routeLabel(id) }))]}
+                  onValueChange={value => { setRouteFilter(value?.startsWith("route:") ? value.slice(6) : undefined); setPage(1); }} />
+              </ToolbarFilter>} />
+            <DataTable
+              rowKey="id"
+              page={page} onPageChange={setPage}
+              summary={<ItemCount scope={query.data === undefined ? "loaded" : "total"} total={rates.length}
+                matched={searchTerm || routeFilter !== undefined ? visibleRates.length : undefined} unit="条倍率记录" />}
+              rows={[...visibleRates].sort(
+                (a, b) => Date.parse(b.effectiveAt) - Date.parse(a.effectiveAt),
+              )}
+              columns={[
+                {
+                  title: "线路",
+                  render: (_, r) => routeLabel(r.routeId),
+                },
+                { title: "倍率", render: (_, r) => `${r.micros / 1000000}×` },
+                {
+                  title: "生效时间（UTC+8）",
+                  render: (_, r) => dateLabel(r.effectiveAt, "UTC+8"),
+                },
+                {
+                  title: "状态",
+                  render: (_, r) =>
+                    Date.parse(r.effectiveAt) > renderedAt ? (
+                      <Badge variant="secondary">待生效</Badge>
+                    ) : null,
+                },
+              ]}
+              pageSize={6}
+              empty={<EmptyState title="没有匹配的倍率记录" action={
+                <ActionButton variant="outline" onClick={clearFilters}>清除筛选</ActionButton>
+              } />}
+            />
+          </>
+        ) : searchTerm || routeFilter !== undefined ? (
+          <EmptyState title="没有匹配的倍率记录" action={
+            <ActionButton variant="outline" onClick={clearFilters}>清除筛选</ActionButton>
+          } />
+        ) : (
+          <EmptyState
+            icon={<Gauge aria-hidden="true" />}
+            title="暂无倍率调整记录"
+            description="未单独设置倍率的线路默认按 1×（即实际流量 1:1）扣减额度"
+          />
+        )}
       </QueryState>
       <TaskDialog
         title="调整线路扣量倍率"
@@ -361,8 +379,8 @@ export function RateSettings({ routes }: { routes: RouteRecord[] }) {
           >
             <Input type="datetime-local" />
           </AppField>
-          <p className="muted text-sm text-muted-foreground">
-            每次保存创建独立倍率版本，保存后锁定；历史记录沿用原版本。
+          <p className="muted text-sm leading-relaxed text-muted-foreground">
+            保存后会新增一条按时间生效的倍率记录且不可直接修改；如需再次调整，请新建一条更晚生效的记录，已记账流量不受影响。
           </p>
           <div className="form-footer flex flex-wrap items-center justify-end gap-2 border-t pt-4">
             <ActionButton

@@ -57,8 +57,15 @@ func applyNativeOverride(p domain.ClientProfileIR, target Target, mode OutputMod
 		return ClientResult{}, err
 	}
 	report := &NativeOverrideReport{Target: target, RuleMode: o.RuleMode, Nonportable: true, ChangedPaths: []string{}, ReplacedPaths: []string{}, Validation: "bounded-schema-and-references"}
-	if err = validateNativeScope(target, patch); err != nil {
-		return ClientResult{}, err
+	singBoxFullV2 := target.AdapterID == "sing-box" && o.SchemaVersion == "2"
+	if singBoxFullV2 {
+		if err = validateSingBoxClientV2Scope(patch); err != nil {
+			return ClientResult{}, err
+		}
+	} else {
+		if err = validateNativeScope(target, patch); err != nil {
+			return ClientResult{}, err
+		}
 	}
 	if target.AdapterID == "mihomo" {
 		if err = validateMihomoPatch(patch); err != nil {
@@ -66,8 +73,14 @@ func applyNativeOverride(p domain.ClientProfileIR, target Target, mode OutputMod
 		}
 	}
 	changedNativePaths(base, patch, "", report)
-	if err = composeNativePolicy(p, target, base, patch, o.RuleMode); err != nil {
-		return ClientResult{}, err
+	if singBoxFullV2 {
+		if err = composeSingBoxClientV2(p, base, patch, o.RuleMode); err != nil {
+			return ClientResult{}, err
+		}
+	} else {
+		if err = composeNativePolicy(p, target, base, patch, o.RuleMode); err != nil {
+			return ClientResult{}, err
+		}
 	}
 	if err := budget.tree(base, "composed-base"); err != nil {
 		return ClientResult{}, err
@@ -97,6 +110,15 @@ func applyNativeOverride(p domain.ClientProfileIR, target Target, mode OutputMod
 		}
 	}
 	if target.AdapterID == "sing-box" {
+		if singBoxFullV2 {
+			catalog := collectSingBoxCatalog(final)
+			if err = validateSingBoxFullTreeReferences(final, "", catalog, true, nativeError); err != nil {
+				return ClientResult{}, err
+			}
+			if err = validateSingBoxSelfReferencesAndCycles(final, true, nativeError); err != nil {
+				return ClientResult{}, err
+			}
+		}
 		if err = validateSingBoxNativeVersion(final, target.Version); err != nil {
 			return ClientResult{}, err
 		}
@@ -110,7 +132,7 @@ func applyNativeOverride(p domain.ClientProfileIR, target Target, mode OutputMod
 	result.Artifacts[0].Content = content
 	kept := report.ReplacedPaths[:0]
 	for _, path := range report.ReplacedPaths {
-		if path == "/proxy-groups" || path == "/outbounds" || (target.AdapterID == "sing-box" && path == "/dns/servers") {
+		if path == "/proxy-groups" || path == "/outbounds" || (target.AdapterID == "sing-box" && (path == "/dns/servers" || (singBoxFullV2 && has([]string{"/certificate_providers", "/endpoints", "/http_clients", "/inbounds", "/network_namespaces", "/services", "/route/rule_set", "/dns/rules"}, path)))) {
 			continue
 		}
 		if (path == "/rules" || path == "/route/rules") && o.RuleMode != "replace" {
@@ -135,29 +157,33 @@ func nativeError(code, path, message string) error {
 // Parsing is bounded data-only. YAML aliases/anchors/custom tags, duplicate
 // keys, multi-documents and non-JSON map keys are intentionally unsupported.
 func decodeNative(o *domain.NativeClientOverride) (map[string]any, error) {
-	if len(o.Content) > 256*1024 {
-		return nil, nativeError("SIZE", "/nativeOverride/content", "maximum size is 256 KiB")
+	return decodeBoundedNative(o.Content, o.Format, "/nativeOverride", 256*1024, nativeError)
+}
+
+func decodeBoundedNative(content, format, errPath string, maxBytes int, errFn func(code, path, msg string) error) (map[string]any, error) {
+	if len(content) > maxBytes {
+		return nil, errFn("SIZE", errPath+"/content", "maximum size is 256 KiB")
 	}
-	if o.Format != "json" && o.Format != "yaml" {
-		return nil, nativeError("FORMAT", "/nativeOverride/format", "select JSON or YAML")
+	if format != "json" && format != "yaml" {
+		return nil, errFn("FORMAT", errPath+"/format", "select JSON or YAML")
 	}
-	if o.Format == "json" && !json.Valid([]byte(o.Content)) {
-		return nil, nativeError("SYNTAX", "/nativeOverride/content", "invalid JSON")
+	if format == "json" && !json.Valid([]byte(content)) {
+		return nil, errFn("SYNTAX", errPath+"/content", "invalid JSON")
 	}
-	decoder := yaml.NewDecoder(strings.NewReader(o.Content))
+	decoder := yaml.NewDecoder(strings.NewReader(content))
 	var node yaml.Node
 	if decoder.Decode(&node) != nil {
-		return nil, nativeError("SYNTAX", "/nativeOverride/content", "invalid YAML/JSON syntax")
+		return nil, errFn("SYNTAX", errPath+"/content", "invalid YAML/JSON syntax")
 	}
 	count := 0
 	var inspect func(*yaml.Node, int) error
 	inspect = func(n *yaml.Node, depth int) error {
 		count++
 		if depth > 40 || count > 20000 {
-			return nativeError("SIZE", "/nativeOverride/content", "document is too complex")
+			return errFn("SIZE", errPath+"/content", "document is too complex")
 		}
 		if n.Kind == yaml.AliasNode || n.Anchor != "" || (n.Tag != "" && !has([]string{"!!map", "!!seq", "!!str", "!!int", "!!float", "!!bool", "!!null"}, n.Tag)) {
-			return nativeError("SYNTAX", "/nativeOverride/content", "aliases, anchors and custom tags are not supported")
+			return errFn("SYNTAX", errPath+"/content", "aliases, anchors and custom tags are not supported")
 		}
 		for _, c := range n.Content {
 			if err := inspect(c, depth+1); err != nil {
@@ -171,18 +197,18 @@ func decodeNative(o *domain.NativeClientOverride) (map[string]any, error) {
 	}
 	var extra yaml.Node
 	if decoder.Decode(&extra) != io.EOF {
-		return nil, nativeError("SYNTAX", "/nativeOverride/content", "exactly one document is required")
+		return nil, errFn("SYNTAX", errPath+"/content", "exactly one document is required")
 	}
 	var tree map[string]any
 	if node.Decode(&tree) != nil || tree == nil {
-		return nil, nativeError("SYNTAX", "/nativeOverride/content", "root must be an object with unique string keys")
+		return nil, errFn("SYNTAX", errPath+"/content", "root must be an object with unique string keys")
 	}
 	raw, err := json.Marshal(tree)
 	if err != nil {
-		return nil, nativeError("SYNTAX", "/nativeOverride/content", "only JSON-compatible values are supported")
+		return nil, errFn("SYNTAX", errPath+"/content", "only JSON-compatible values are supported")
 	}
 	if json.Unmarshal(raw, &tree) != nil {
-		return nil, nativeError("SYNTAX", "/nativeOverride/content", "invalid values")
+		return nil, errFn("SYNTAX", errPath+"/content", "invalid values")
 	}
 	return tree, nil
 }
@@ -271,7 +297,7 @@ func safeField(key string) string {
 }
 
 func validateNativeEnvelope(o *domain.NativeClientOverride, target Target, mode OutputMode) error {
-	if o.SchemaVersion != "1" || o.Namespace != "routeweaver/native-client" {
+	if o.Namespace != "routeweaver/native-client" || (o.SchemaVersion != "1" && !(o.SchemaVersion == "2" && target.AdapterID == "sing-box")) {
 		return nativeError("ENVELOPE", "/nativeOverride", "unsupported namespace or schema version")
 	}
 	if o.Target.AdapterID != target.AdapterID || o.Target.Version != target.Version {

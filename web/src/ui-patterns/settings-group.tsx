@@ -2,9 +2,9 @@ import type { ReactNode } from "react";
 import { Card, CardHeader, CardContent } from "@/components/ui/card";
 
 export function SettingsGroup({title,description,children}:{title:string;description?:string;children:ReactNode}) {
- return <Card className="settings-group @container/settings min-w-0 gap-0 rounded-xl py-0 shadow-none">
+ return <Card className="settings-group @container/settings min-w-0 gap-0 rounded-lg py-0 shadow-none">
   <CardHeader className="gap-1 px-5 py-5 sm:px-6"><h2 className="text-base font-semibold tracking-tight">{title}</h2>{description && <p className="max-w-prose text-sm leading-relaxed text-muted-foreground">{description}</p>}</CardHeader>
-  <CardContent className="settings-surface min-w-0 px-0 pb-0">{children}</CardContent>
+  <CardContent className="settings-surface min-w-0 px-0 pb-0 [&>dl]:divide-y [&>dl]:divide-border/60">{children}</CardContent>
  </Card>;
 }
 

@@ -368,14 +368,13 @@ jobs:
           retention-days: 7
 
   native:
-    name: Pinned parsers, both stock processes and managed loopback
+    name: Pinned client parsers and managed server loopback
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
       ROUTEWEAVER_CORE_BIN_DIR: ${{ github.workspace }}/bin/cores
-      ROUTEWEAVER_STOCK_CORE_BIN_DIR: ${{ github.workspace }}/bin/stock-cores
       ROUTEWEAVER_NATIVE_PROCESS_TESTS: xray,sing-box
-      ROUTEWEAVER_CLIENT_PROCESS_TESTS: mihomo,sing-box
+      ROUTEWEAVER_CLIENT_PROCESS_TESTS: mihomo,sing-box,auto-mihomo,auto-sing-box
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:

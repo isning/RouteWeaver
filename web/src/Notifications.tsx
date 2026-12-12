@@ -27,9 +27,11 @@ import { Notice } from "@/ui-patterns/notice";
 import {
   Bell as BellOutlined,
   Check,
+  Megaphone,
   Pencil,
   Plus as PlusOutlined,
   RotateCw as ReloadOutlined,
+  Send,
 } from "lucide-react";
 import { useUnsavedChanges } from "./navigation";
 import { DataTable, TableRowActions } from "./DataTable";
@@ -67,6 +69,7 @@ interface Announcement {
   enabled: boolean;
 }
 interface Settings {
+  dailyReportUtcHour?: number;
   revision: number;
   inApp: boolean;
   quotaPercent: number[];
@@ -88,9 +91,20 @@ interface Settings {
     automatic: boolean;
     url: string;
   };
+  discord?: { enabled: boolean; automatic: boolean };
+  discordWebhookSet?: boolean;
+  telegram?: { enabled: boolean; automatic: boolean; chatId: string };
+  telegramBotTokenSet?: boolean;
   smtpPasswordSet: boolean;
   webhookSecretSet: boolean;
 }
+const dailyReportOptions = [
+  { value: "off", label: "关闭" },
+  ...Array.from({ length: 24 }, (_, hour) => ({
+    value: String(hour),
+    label: `${String(hour).padStart(2, "0")}:00 UTC`,
+  })),
+];
 interface Delivery {
   eventId: string;
   kind: string;
@@ -99,6 +113,7 @@ interface Delivery {
   status: string;
   attempts: number;
   nextAttemptAt?: string;
+  channelCooldownUntil?: string;
   lastError?: string;
   createdAt: string;
 }
@@ -222,7 +237,9 @@ export function InboxPage() {
           />}
           {!query.data?.length ? (
             <EmptyState
+              icon={<BellOutlined aria-hidden="true" />}
               title="暂无消息"
+              description="流量预警、到期提醒及系统公告将推送至此。"
             />
           ) : !visibleMessages.length ? (
             <EmptyState title={searchTerm ? "没有匹配的消息" : "没有未读消息"}
@@ -337,20 +354,22 @@ export function NotificationsAdminPage() {
         title="公告与通知"
       />
       <Tabs
-        className="gap-6"
+        className="gap-5"
         value={activeSection}
         onValueChange={(next) => {
           setSection(next);
           if (next === "settings") setSettingsVisited(true);
         }}
       >
-        <ScrollableTabsList>
-          {sections.map((section) => (
-            <TabsTrigger key={section.key} value={section.key}>
-              {section.label}
-            </TabsTrigger>
-          ))}
-        </ScrollableTabsList>
+        <div className="border-b">
+          <ScrollableTabsList variant="line" className="gap-5 px-0">
+            {sections.map((section) => (
+              <TabsTrigger key={section.key} value={section.key}>
+                {section.label}
+              </TabsTrigger>
+            ))}
+          </ScrollableTabsList>
+        </div>
         {sections.map((section) => (
           <TabsContent
             key={section.key}
@@ -526,9 +545,8 @@ function Announcements() {
         extra={<div className="flex flex-wrap gap-2">
           {query.data !== undefined && <ActionButton variant="outline"
             pending={query.isFetching || query.isPaused} keepFocusableWhilePending
-            onClick={() => { void query.refetch({ cancelRefetch: false }); }}>
-            刷新公告
-          </ActionButton>}
+            aria-label="刷新公告" title="刷新公告" leadingIcon={<ReloadOutlined aria-hidden="true" />}
+            onClick={() => { void query.refetch({ cancelRefetch: false }); }} />}
           <ActionButton
             leadingIcon={<PlusOutlined aria-hidden="true" />}
             onClick={() => edit()}
@@ -557,7 +575,9 @@ function Announcements() {
           />}
           {!query.data?.length ? (
             <EmptyState
+              icon={<Megaphone aria-hidden="true" />}
               title="暂无公告"
+              description="可向全部用户、管理员或指定成员发送站内通知。"
             />
           ) : (
             <DataTable
@@ -569,8 +589,17 @@ function Announcements() {
               columns={[
                 {
                   title: "标题",
-                  accessor: "title",
                   className: "min-w-48 max-w-xs whitespace-normal wrap-anywhere",
+                  render: (_, a) => (
+                    <button
+                      type="button"
+                      disabled={!listReady}
+                      className="table-name inline-flex min-w-0 items-center gap-2 rounded-sm text-left text-sm font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring wrap-anywhere disabled:pointer-events-none disabled:opacity-50"
+                      onClick={() => edit(a)}
+                    >
+                      {a.title}
+                    </button>
+                  ),
                 },
                 {
                   title: "受众",
@@ -598,7 +627,8 @@ function Announcements() {
                   ),
                 },
                 {
-                  title: "",
+                  title: "操作",
+                  align: "right",
                   render: (_, a) => (
                     <TableRowActions name={a.title}>
                       <ActionButton leadingIcon={<Pencil aria-hidden="true" />} disabled={!listReady} onClick={() => edit(a)} variant="outline">
@@ -620,7 +650,7 @@ function Announcements() {
         open={!!editing}
         footer={<div className="w-full space-y-3">
           <p className="text-sm text-muted-foreground">
-            公告仅在站内向所选受众展示，按开始和结束时间安排。
+            公告仅在站内向所选受众展示，不发送外部通知。
           </p>
           <div className="flex flex-wrap items-center justify-end gap-2">
             <ActionButton onClick={close} variant="outline">
@@ -683,7 +713,7 @@ function Announcements() {
           }}
         >
           <ErrorNotice error={save.error} />
-          {!isNew && <p className="rounded-lg border bg-muted/30 p-3 text-sm text-muted-foreground">修改此公告保留已读记录；需要重新通知时请创建新公告。</p>}
+          {!isNew && <p className="rounded-lg border bg-muted/30 p-3 text-sm text-muted-foreground">编辑此公告不会清除用户已读状态；如需重新通知，请发布新公告。</p>}
           <AppField name="title" label="公告标题" required rules={[announcementTextRule("标题", 160)]}>
             <Input />
           </AppField>
@@ -741,7 +771,7 @@ function Announcements() {
             <AppField
               name="expiresAt"
               label="结束时间（本机时区）"
-              description="结束时间须晚于开始时间，有效期最长为 366 天。"
+              description="有效期最长 366 天。"
               dependencies={["startsAt"]}
               rules={[{ required: true }, { validator: (_rule, value: string | undefined) => {
                 const start = form.getFieldValue("startsAt");
@@ -963,6 +993,11 @@ function SettingsForm({ initial, saved, savedReady }: { initial: Settings; saved
         webhookSecret?: string;
         clearSMTP?: boolean;
         clearWebhook?: boolean;
+        discordWebhookURL?: string;
+        clearDiscord?: boolean;
+        telegramBotToken?: string;
+        clearTelegram?: boolean;
+        dailyReportSchedule: string;
       },
     ) => {
       const {
@@ -970,6 +1005,11 @@ function SettingsForm({ initial, saved, savedReady }: { initial: Settings; saved
         webhookSecretSet,
         clearSMTP,
         clearWebhook,
+        clearDiscord,
+        discordWebhookSet,
+        clearTelegram,
+        telegramBotTokenSet,
+        dailyReportSchedule,
         ...v
       } = values;
       return request<Settings>("/admin/notification-settings", {
@@ -982,6 +1022,13 @@ function SettingsForm({ initial, saved, savedReady }: { initial: Settings; saved
           webhook: { ...baseline.webhook, ...v.webhook },
           smtpPasswordSet: undefined,
           webhookSecretSet: undefined,
+          discordWebhookSet: undefined,
+          discord: { ...baseline.discord, ...v.discord },
+          discordWebhookURL: clearDiscord ? "" : v.discordWebhookURL?.trim() || undefined,
+          telegramBotTokenSet: undefined,
+          telegram: { ...baseline.telegram, ...v.telegram },
+          telegramBotToken: clearTelegram ? "" : v.telegramBotToken?.trim() || undefined,
+          dailyReportUtcHour: dailyReportSchedule === "off" ? null : Number(dailyReportSchedule),
           revision: baseline.revision,
           quotaPercent: v.quotaPercent.map((token) => notificationInteger(token, 100)),
           expiryHours: v.expiryHours.map((token) => notificationInteger(token, 8784)),
@@ -1002,6 +1049,10 @@ function SettingsForm({ initial, saved, savedReady }: { initial: Settings; saved
         webhookSecret: "",
         clearSMTP: false,
         clearWebhook: false,
+        discordWebhookURL: "",
+        clearDiscord: false,
+        telegramBotToken: "",
+        clearTelegram: false,
       });
       client.invalidateQueries({ queryKey: ["notification-settings"] });
       message.success("通知设置已保存");
@@ -1090,7 +1141,11 @@ function SettingsForm({ initial, saved, savedReady }: { initial: Settings; saved
           ? `将向已保存的收件人 ${reviewed.email.to.join("、")} 发送测试内容。`
           : channel === "webhook"
             ? `将向已保存的 Webhook ${reviewed.webhook.url} 发送测试内容。`
-            : "将在站内消息中生成测试通知。",
+            : channel === "discord"
+              ? "将向已配置的 Discord 频道发送一条测试消息。"
+              : channel === "telegram"
+                ? `将向已保存的 Telegram 聊天 ${reviewed.telegram?.chatId ?? ""} 发送一条测试消息。`
+                : "将在站内消息中生成测试通知。",
       confirmLabel: "发送测试",
       cancelLabel: "取消",
       onCancel: releaseDecision,
@@ -1156,6 +1211,7 @@ function SettingsForm({ initial, saved, savedReady }: { initial: Settings; saved
       // A malformed read or conversion failure must never reach resetFields.
       const replacement = {
         ...reviewed,
+        dailyReportSchedule: String(reviewed.dailyReportUtcHour ?? "off"),
         quotaPercent: reviewed.quotaPercent.map(String),
         expiryHours: reviewed.expiryHours.map(String),
         providerRemainingPercent: reviewed.providerRemainingPercent.map(String),
@@ -1163,11 +1219,23 @@ function SettingsForm({ initial, saved, savedReady }: { initial: Settings; saved
         webhookSecret: "",
         clearSMTP: false,
         clearWebhook: false,
+        discordWebhookURL: "",
+        clearDiscord: false,
+        telegramBotToken: "",
+        clearTelegram: false,
       };
       let invalidated = false;
       recoveryDecision.current = confirm({
         title: "用最新设置替换当前修改？",
-        description: "这会替换当前未保存的修改，并清除本次输入的替换密码、签名密钥及清除选择。服务器上已保存的设置不会改变；如需修改，请载入后重新编辑并保存。",
+        description: (
+          <div className="space-y-2">
+            <p>确认后将放弃本页尚未保存的草稿：</p>
+            <ul className="list-disc space-y-1 pl-4">
+              <li>替换当前未保存的修改，并清除本次输入的替换密码、签名密钥及清除选择。</li>
+              <li>服务器上已保存的设置不会改变；如需修改，请载入后重新编辑并保存。</li>
+            </ul>
+          </div>
+        ),
         confirmLabel: "替换当前修改",
         cancelLabel: "继续编辑",
         onCancel: release,
@@ -1211,13 +1279,20 @@ function SettingsForm({ initial, saved, savedReady }: { initial: Settings; saved
               ? ["email"]
               : ["webhook", "webhookSecret", "clearWebhook"].includes(String(name[0]))
                 ? ["webhook"]
-                : [],
+                : ["discord", "discordWebhookURL", "clearDiscord"].includes(String(name[0]))
+                  ? ["discord"]
+                  : ["telegram", "telegramBotToken", "clearTelegram"].includes(String(name[0]))
+                    ? ["telegram"]
+                    : [],
           );
           setOpenChannels((current) => [...new Set([...current, ...invalidChannels])]);
         }}
         onValuesChange={() => setDirty(true)}
         initialValues={{
           ...baseline,
+          dailyReportSchedule: String(baseline.dailyReportUtcHour ?? "off"),
+          discord: baseline.discord ?? { enabled: false, automatic: false },
+          telegram: baseline.telegram ?? { enabled: false, automatic: false, chatId: "" },
           quotaPercent: baseline.quotaPercent.map(String),
           expiryHours: baseline.expiryHours.map(String),
           providerRemainingPercent:
@@ -1235,7 +1310,7 @@ function SettingsForm({ initial, saved, savedReady }: { initial: Settings; saved
           save.mutate(values);
         }}
       >
-        <SettingsGroup title="提醒规则" description="账号额度与到期提醒仅在站内展示，邮件和 Webhook 用于供应商提醒与测试"><div className="space-y-5 px-5 pb-5 sm:px-6">
+        <SettingsGroup title="提醒规则" description="用户的流量与到期通知仅推送到站内消息；下方配置的邮件、Webhook 等外部渠道仅向管理员发送服务器资源预警及测试消息。"><div className="space-y-5 px-5 pb-5 sm:px-6">
         <ErrorNotice error={test.error} />
         <p className="text-sm text-muted-foreground">
           每类可设置多个阈值；清空即关闭该类提醒。
@@ -1248,7 +1323,7 @@ function SettingsForm({ initial, saved, savedReady }: { initial: Settings; saved
                 name="quotaPercent"
                 rules={notificationThresholdRules(100)}
                 label="已用额度提醒阈值（%）"
-                description="账号已用流量达到任一比例时提醒本人；每个计费周期、每个阈值生成一次。"
+                description="当用户本周期已用流量达到任一百分比时向本人发送站内提醒；同一计费周期内每个阈值最多提醒一次。"
                 trigger="onValueChange"
               >
                 <MultiChoice
@@ -1283,7 +1358,7 @@ function SettingsForm({ initial, saved, savedReady }: { initial: Settings; saved
                 name="expiryHours"
                 rules={notificationThresholdRules(8784)}
                 label="到期前提醒（小时）"
-                description="账号服务和供应商资源共用这些提前量；剩余时间进入范围后生成提醒。"
+                description="同时适用于用户服务到期与服务器供应商资源到期；当剩余有效时间少于所设小时数时触发提醒。"
                 trigger="onValueChange"
               >
                 <MultiChoice
@@ -1298,7 +1373,7 @@ function SettingsForm({ initial, saved, savedReady }: { initial: Settings; saved
                 name="repeatHours"
                 rules={notificationIntegerRules(720)}
                 label="到期提醒重复周期（小时）"
-                description="按距到期时间划分时段，同一提醒阈值每段最多生成一次；额度提醒沿用原设置。"
+                description="按距离到期时间的剩余小时数按周期分段，同一到期阈值在每个时段内最多再次提醒一次；流量额度提醒不受此项影响。"
                 trigger="onRawChange"
               >
                 <NotificationIntegerInput max={720} />
@@ -1309,13 +1384,21 @@ function SettingsForm({ initial, saved, savedReady }: { initial: Settings; saved
         <AppField
           name="inApp"
           label="站内提醒"
-          description="控制新生成的账号和供应商站内提醒；公告展示与手动测试照常可用。"
+          description="关闭后不再新生成用户与供应商的自动站内提醒；系统公告展示和渠道手动测试不受影响。"
           valuePropName="checked"
           trigger="onCheckedChange"
         >
           <Switch />
         </AppField>
         </div></SettingsGroup>
+        <SettingsGroup title="每日资源汇总">
+          <div className="px-5 pb-5 sm:px-6">
+            <AppField name="dailyReportSchedule" label="发送时间（UTC）" trigger="onValueChange"
+              description="每日定时发送汇总通知，包含服务器、核心实例、监听端口、用户与已发布线路的数量">
+              <ChoiceSelect options={dailyReportOptions} />
+            </AppField>
+          </div>
+        </SettingsGroup>
         <Accordion type="multiple" className="space-y-6" value={openChannels} onValueChange={setOpenChannels}>
           {[
             {
@@ -1499,10 +1582,90 @@ function SettingsForm({ initial, saved, savedReady }: { initial: Settings; saved
                 </>
               ),
             },
+            {
+              key: "discord",
+              label: "Discord 通知",
+              children: (
+                <>
+                  <AppField name={["discord", "enabled"]} label="启用 Discord 渠道"
+                    valuePropName="checked" trigger="onCheckedChange">
+                    <Switch />
+                  </AppField>
+                  <AppField name={["discord", "automatic"]} label="自动发送供应商配额和到期提醒"
+                    valuePropName="checked" trigger="onCheckedChange">
+                    <Checkbox />
+                  </AppField>
+                  <AppField name="discordWebhookURL"
+                    label={baseline.discordWebhookSet ? "更新 Discord Webhook 地址" : "Discord Webhook 地址"}
+                    description={baseline.discordWebhookSet ? "留空保留已保存的地址" : undefined}>
+                    <PasswordInput revealLabel="Discord Webhook 地址" autoComplete="new-password" />
+                  </AppField>
+                  {baseline.discordWebhookSet && (
+                    <AppField name="clearDiscord" dependencies={["discordWebhookURL"]}
+                      rules={[{ validator: (_rule, clear: boolean) =>
+                        clear && form.getFieldValue("discordWebhookURL")?.trim()
+                          ? Promise.reject(new Error("请选择更新或清除 Discord Webhook 地址"))
+                          : Promise.resolve(),
+                      }]}
+                      valuePropName="checked" trigger="onCheckedChange"
+                      label="清除已保存的 Discord Webhook 地址">
+                      <Checkbox />
+                    </AppField>
+                  )}
+                  <ActionButton
+                    disabled={!savedReady || !saved.discord?.enabled || save.isPending || test.isPending}
+                    onClick={() => sendTest("discord")} variant="outline">
+                    发送 Discord 测试
+                  </ActionButton>
+                </>
+              ),
+            },
+            {
+              key: "telegram",
+              label: "Telegram 通知",
+              children: (
+                <>
+                  <AppField name={["telegram", "enabled"]} label="启用 Telegram 渠道"
+                    valuePropName="checked" trigger="onCheckedChange">
+                    <Switch />
+                  </AppField>
+                  <AppField name={["telegram", "automatic"]} label="自动发送供应商配额和到期提醒"
+                    valuePropName="checked" trigger="onCheckedChange">
+                    <Checkbox />
+                  </AppField>
+                  <AppField name={["telegram", "chatId"]} label="Telegram 聊天"
+                    description="填写 Telegram 纯数字 Chat ID 或以 @ 开头的公开用户名">
+                    <Input autoComplete="off" />
+                  </AppField>
+                  <AppField name="telegramBotToken"
+                    label={baseline.telegramBotTokenSet ? "更新 Telegram Bot token" : "Telegram Bot token"}
+                    description={baseline.telegramBotTokenSet ? "留空保留已保存的 token" : undefined}>
+                    <PasswordInput revealLabel="Telegram Bot token" autoComplete="new-password" />
+                  </AppField>
+                  {baseline.telegramBotTokenSet && (
+                    <AppField name="clearTelegram" dependencies={["telegramBotToken"]}
+                      rules={[{ validator: (_rule, clear: boolean) =>
+                        clear && form.getFieldValue("telegramBotToken")?.trim()
+                          ? Promise.reject(new Error("请选择更新或清除 Telegram Bot token"))
+                          : Promise.resolve(),
+                      }]}
+                      valuePropName="checked" trigger="onCheckedChange"
+                      label="清除已保存的 Telegram Bot token">
+                      <Checkbox />
+                    </AppField>
+                  )}
+                  <ActionButton
+                    disabled={!savedReady || !saved.telegram?.enabled || save.isPending || test.isPending}
+                    onClick={() => sendTest("telegram")} variant="outline">
+                    发送 Telegram 测试
+                  </ActionButton>
+                </>
+              ),
+            },
           ].map((section) => (
             <AccordionItem
               key={section.key}
-              className="overflow-hidden rounded-xl border-0 bg-card px-5 ring-1 ring-foreground/10 sm:px-6"
+              className="overflow-hidden rounded-lg border-0 bg-card px-5 ring-1 ring-foreground/10 sm:px-6"
               value={String(section.key)}
               disabled={
                 "collapsible" in section && section.collapsible === "disabled"
@@ -1513,7 +1676,7 @@ function SettingsForm({ initial, saved, savedReady }: { initial: Settings; saved
             </AccordionItem>
           ))}
         </Accordion>
-        <div ref={saveDecision} role="group" aria-label="保存通知设置" className="flex flex-wrap items-center justify-end gap-3 rounded-xl bg-card p-5 ring-1 ring-foreground/10 sm:p-6">
+        <div ref={saveDecision} role="group" aria-label="保存通知设置" className="flex flex-wrap items-center justify-end gap-3 rounded-lg bg-card p-5 ring-1 ring-foreground/10 sm:p-6">
           {saveConflict ? (
             <div className="w-full space-y-3">
               <Notice tone="warning">通知设置已由其他操作更新，当前修改尚未保存。</Notice>
@@ -1582,6 +1745,8 @@ function Outbox() {
   const reasons: Record<string, string> = {
     "channel delivery failed; verify destination, credentials and TLS, then test again":
       "请在“提醒与渠道”检查该渠道的目标地址、凭据和 TLS 设置。",
+    "channel rate limited delivery; automatic retry is delayed":
+      "渠道限制了发送频率。",
     "delivery attempts exhausted; receiver acceptance may be unknown":
       "请先核对接收方记录，再决定是否在“提醒与渠道”发送新的测试。",
     "recipient or validity is no longer eligible":
@@ -1592,9 +1757,8 @@ function Outbox() {
   return (
     <Section variant="plain" title="通知发送记录" description="渠道接收不等于收件人已经阅读。" extra={
       <ActionButton variant="outline" pending={query.isFetching || query.isPaused} keepFocusableWhilePending
-        onClick={() => void query.refetch({ cancelRefetch: false })}>
-        刷新记录
-      </ActionButton>
+        aria-label="刷新记录" title="刷新记录" leadingIcon={<ReloadOutlined aria-hidden="true" />}
+        onClick={() => void query.refetch({ cancelRefetch: false })} />
     }>
       {query.data !== undefined && (query.isPaused
         ? <p role="status">等待网络连接，恢复后将刷新记录。仍显示上次读取的记录。</p>
@@ -1607,87 +1771,98 @@ function Outbox() {
         error={query.data === undefined ? query.error : null}
         retry={() => query.refetch()}
       >
-        {!!query.data?.length && <ResourceToolbar label="查找发送记录"
-          search={<SearchField ref={searchInput} type="search" aria-label="搜索发送记录" placeholder="搜索已加载记录的标题" value={search}
-            onValueChange={value => { setSearch(value); setPage(1); }} />}
-          filters={<QuickFilters label="发送渠道" value={channel}
-            onValueChange={value => { setChannel(value); setPage(1); }}
-            options={[{ value: "all", label: "全部" }, { value: "in-app", label: "站内" }, { value: "email", label: "邮件" }, { value: "webhook", label: "Webhook" }]} />}
-        />}
-        <DataTable
-          rowKey={(r) => `${r.eventId}-${r.channel}`}
-          rows={visibleDeliveries}
-          page={page} onPageChange={setPage}
-          summary={<ItemCount scope="loaded" total={query.data?.length || 0} unit="条记录" matched={searchTerm || channel !== "all" ? visibleDeliveries.length : undefined} />}
-          className="[&_tbody_td]:align-top"
-          columns={[
-            {
-              title: "通知",
-              accessor: "title",
-              render: (title, r) => {
-                const channel = r.channel === "in-app"
-                  ? "站内"
-                  : r.channel === "email"
-                    ? "邮件"
-                    : r.channel === "webhook" ? "Webhook" : r.channel || "未知渠道";
-                const knownStatus = Object.hasOwn(labels, r.status);
-                const retrying = r.status === "retrying" || r.status === "retry";
-                const waiting = r.status === "queued" || retrying;
-                // Terminal rows retain their last deadline; it is not a new retry.
-                const nextAttempt = waiting ? inboxDateLabel(r.nextAttemptAt) : "未设置";
-                const showReason = retrying || r.status === "failed" || r.status === "cancelled" || !knownStatus;
-                const recovery = showReason && r.lastError
-                  ? Object.hasOwn(reasons, r.lastError)
-                    ? reasons[r.lastError]
-                    : knownStatus ? "原因尚未识别，请查看技术详情。" : undefined
-                  : showReason && knownStatus ? "服务端未提供原因，请核对该通知与渠道的记录。" : undefined;
-                return (
-                  <div className="w-[min(24rem,calc(var(--table-viewport-width,100vw)-2rem))] space-y-2 whitespace-normal wrap-anywhere">
-                    <strong className="block font-medium">{title}</strong>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-muted-foreground">{channel}</span>
-                      <Badge variant={r.status === "failed" ? "destructive" : "secondary"}>
-                        {knownStatus ? labels[r.status] : "未知状态"}
-                      </Badge>
-                    </div>
-                    {waiting && (
-                      <p>
-                        {nextAttempt === "未设置"
-                          ? "下次尝试时间未提供。"
-                          : <>下次尝试不早于 <time dateTime={r.nextAttemptAt}>{nextAttempt}</time></>}
-                      </p>
-                    )}
-                    {r.status === "failed" && <p>已停止自动重试。接收方是否已接收尚未确认。</p>}
-                    {retrying && <p>接收方是否已接收尚未确认。</p>}
-                    {r.status === "sending" && <p>接收结果尚未确认。</p>}
-                    {r.status === "cancelled" && <p>已停止后续发送。</p>}
-                    {!knownStatus && <p>请刷新记录并查看技术详情。</p>}
-                    {recovery && <p>{recovery}</p>}
-                    {(r.lastError || !knownStatus) && (
-                      <details className="text-muted-foreground">
-                        <summary
-                          aria-label={`${title} 的${channel}发送技术详情`}
-                          className="w-fit min-h-11 cursor-pointer rounded-sm py-3 outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                        >技术详情</summary>
-                        <dl className="space-y-2">
-                          <div><dt className="font-medium">服务端状态</dt><dd>{r.status || "未提供"}</dd></div>
-                          {r.lastError && <div><dt className="font-medium">服务端原因</dt><dd>{r.lastError}</dd></div>}
-                        </dl>
-                      </details>
-                    )}
-                  </div>
-                );
-              },
-            },
-            { title: "尝试次数", accessor: "attempts" },
-            {
-              title: "创建时间（北京时间）",
-              render: (_, r) => dateLabel(r.createdAt),
-            },
-          ]}
-          empty={query.data?.length ? <EmptyState title="没有匹配的发送记录" action={<ActionButton variant="outline" onClick={resetFilters}>清除筛选</ActionButton>} /> : "暂无发送记录"}
-          minWidth={760}
-        />
+        {query.data?.length ? (
+          <>
+            <ResourceToolbar label="查找发送记录"
+              search={<SearchField ref={searchInput} type="search" aria-label="搜索发送记录" placeholder="搜索已加载记录的标题" value={search}
+                onValueChange={value => { setSearch(value); setPage(1); }} />}
+              filters={<QuickFilters label="发送渠道" value={channel}
+                onValueChange={value => { setChannel(value); setPage(1); }}
+                options={[{ value: "all", label: "全部" }, { value: "in-app", label: "站内" }, { value: "email", label: "邮件" }, { value: "webhook", label: "Webhook" }, { value: "discord", label: "Discord" }, { value: "telegram", label: "Telegram" }]} />}
+            />
+            <DataTable
+              rowKey={(r) => `${r.eventId}-${r.channel}`}
+              rows={visibleDeliveries}
+              page={page} onPageChange={setPage}
+              summary={<ItemCount scope="loaded" total={query.data.length} unit="条记录" matched={searchTerm || channel !== "all" ? visibleDeliveries.length : undefined} />}
+              className="[&_tbody_td]:align-top"
+              columns={[
+                {
+                  title: "通知",
+                  accessor: "title",
+                  render: (title, r) => {
+                    const channel = r.channel === "in-app"
+                      ? "站内"
+                      : r.channel === "email"
+                        ? "邮件"
+                        : r.channel === "webhook" ? "Webhook" : r.channel === "discord" ? "Discord" : r.channel === "telegram" ? "Telegram" : r.channel || "未知渠道";
+                    const knownStatus = Object.hasOwn(labels, r.status);
+                    const retrying = r.status === "retrying" || r.status === "retry";
+                    const waiting = r.status === "queued" || retrying;
+                    // Terminal rows retain their last deadline; it is not a new retry.
+                    const nextAttempt = waiting ? inboxDateLabel(r.nextAttemptAt) : "未设置";
+                    const showReason = retrying || r.status === "failed" || r.status === "cancelled" || !knownStatus;
+                    const recovery = showReason && r.lastError
+                      ? Object.hasOwn(reasons, r.lastError)
+                        ? reasons[r.lastError]
+                        : knownStatus ? "原因尚未识别，请查看技术详情。" : undefined
+                      : showReason && knownStatus ? "服务端未提供原因，请核对该通知与渠道的记录。" : undefined;
+                    const coolingDown = waiting && !!r.channelCooldownUntil && Date.parse(r.channelCooldownUntil) > Date.now();
+                    return (
+                      <div className="w-[min(24rem,calc(var(--table-viewport-width,100vw)-2rem))] space-y-2 whitespace-normal wrap-anywhere">
+                        <strong className="block font-medium">{title}</strong>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-muted-foreground">{channel}</span>
+                          <Badge variant={r.status === "failed" ? "destructive" : "secondary"}>
+                            {knownStatus ? labels[r.status] : "未知状态"}
+                          </Badge>
+                        </div>
+                        {waiting && (
+                          <p>
+                            {nextAttempt === "未设置"
+                              ? "下次尝试时间未提供。"
+                              : <>下次尝试不早于 <time dateTime={r.nextAttemptAt}>{nextAttempt}</time></>}
+                          </p>
+                        )}
+                        {r.status === "failed" && <p>已停止自动重试。接收方是否已接收尚未确认。</p>}
+                        {retrying && <p>接收方是否已接收尚未确认。</p>}
+                        {r.status === "sending" && <p>接收结果尚未确认。</p>}
+                        {r.status === "cancelled" && <p>已停止后续发送。</p>}
+                        {!knownStatus && <p>请刷新记录并查看技术详情。</p>}
+                        {coolingDown ? <p>渠道限流，等待恢复发送。</p> : recovery && <p>{recovery}</p>}
+                        {(r.lastError || !knownStatus) && (
+                          <details className="text-muted-foreground">
+                            <summary
+                              aria-label={`${title} 的${channel}发送技术详情`}
+                              className="w-fit min-h-11 sm:min-h-9 cursor-pointer rounded-sm py-3 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            >技术详情</summary>
+                            <dl className="space-y-2">
+                              <div><dt className="font-medium">服务端状态</dt><dd>{r.status || "未提供"}</dd></div>
+                              {r.lastError && <div><dt className="font-medium">服务端原因</dt><dd>{r.lastError}</dd></div>}
+                            </dl>
+                          </details>
+                        )}
+                      </div>
+                    );
+                  },
+                },
+                { title: "尝试次数", accessor: "attempts" },
+                {
+                  title: "创建时间（北京时间）",
+                  render: (_, r) => dateLabel(r.createdAt),
+                },
+              ]}
+              empty={<EmptyState title="没有匹配的发送记录" action={<ActionButton variant="outline" onClick={resetFilters}>清除筛选</ActionButton>} />}
+              minWidth={760}
+            />
+          </>
+        ) : query.data ? (
+          <EmptyState
+            icon={<Send aria-hidden="true" />}
+            title="暂无发送记录"
+            description="触发站内提醒或外部渠道通知后，可在此核对投递结果与重试状态。"
+          />
+        ) : null}
       </QueryState>
     </Section>
   );

@@ -88,7 +88,7 @@ const entitlementFixture = entitlementEditFixture(before);
 const effect = { userId: "u1", before, after };
 const consent = "我已核对本次授权变更";
 const boundary = "受管入口配置需单独应用。";
-const noReset = "切换方案或续期后，保留已有用量。";
+const noReset = "切换服务方案或延长有效期不会清零本周期已用流量，已产生的用量会继续计入当前周期额度。";
 
 beforeEach((context) => {
   currentOwner = ownedClickScenario(context);
@@ -255,7 +255,7 @@ it.each(["service", "group", "entitlement"] as const)(
     const rules = review.getByRole("button", { name: "授权规则" });
     expect(rules.getAttribute("aria-expanded")).toBe("false");
     await owner.click(() => rules);
-    expect(review.getByText("多个用户组按优先级选用一份方案额度，个人覆盖优先。")).toBeTruthy();
+    expect(review.getByText("用户同时属于多个用户组时，仅套用优先级最高一组的方案与额度（多组不叠加）；个人单独指定的设置优先于用户组。")).toBeTruthy();
     expect(review.getByText(noReset)).toBeTruthy();
     const apply = review.getByRole("button", {
       name: "更新授权",
@@ -324,7 +324,7 @@ it("shows the authoritative affected count and preserves exact comparisons, prov
   expect(table.getAllByText("不限制").length).toBeGreaterThan(0);
   expect(review.getAllByText(noReset)).toHaveLength(1);
   await owner.click(() => review.getByRole("button", { name: "授权规则" }));
-  expect(review.getByText("多个用户组按优先级选用一份方案额度，个人覆盖优先。")).toBeTruthy();
+  expect(review.getByText("用户同时属于多个用户组时，仅套用优先级最高一组的方案与额度（多组不叠加）；个人单独指定的设置优先于用户组。")).toBeTruthy();
   expect(review.getAllByText(noReset)).toHaveLength(1);
 });
 

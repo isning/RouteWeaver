@@ -11,10 +11,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"mime"
 	"net"
 	"net/http"
 	"net/smtp"
+	"net/url"
+	"regexp"
 	"routeweaver/internal/domain"
 	"routeweaver/internal/resources"
 	"strconv"
@@ -52,6 +55,16 @@ func (t *SecureTransport) Send(ctx context.Context, channel string, event Event,
 			return fmt.Errorf("webhook disabled")
 		}
 		return t.webhook(ctx, event, settings.Webhook, secrets.WebhookSecret)
+	case "discord":
+		if !settings.Discord.Enabled {
+			return fmt.Errorf("Discord disabled")
+		}
+		return t.discord(ctx, event, secrets.DiscordWebhookURL)
+	case "telegram":
+		if !settings.Telegram.Enabled {
+			return fmt.Errorf("Telegram disabled")
+		}
+		return t.telegram(ctx, event, settings.Telegram.ChatID, secrets.TelegramBotToken)
 	default:
 		return fmt.Errorf("unsupported external channel")
 	}
@@ -88,6 +101,126 @@ func (t *SecureTransport) webhook(ctx context.Context, event Event, settings Web
 	}
 	return nil
 }
+
+var discordWebhookPath = regexp.MustCompile(`^/api/(v10/)?webhooks/[0-9]{1,20}/[A-Za-z0-9_-]{1,256}$`)
+
+func validDiscordWebhookURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && u.Scheme == "https" && u.Host == "discord.com" &&
+		u.User == nil && u.RawQuery == "" && !u.ForceQuery && u.Fragment == "" &&
+		discordWebhookPath.MatchString(u.EscapedPath())
+}
+
+func (t *SecureTransport) discord(ctx context.Context, event Event, endpoint string) error {
+	content := []rune(event.Title + "\n" + event.Body)
+	if len(content) > 1000 {
+		content = append(content[:999], '…')
+	}
+	body, err := json.Marshal(map[string]any{
+		"content":          string(content),
+		"allowed_mentions": map[string][]string{"parse": {}},
+	})
+	if err != nil {
+		return fmt.Errorf("invalid Discord notification payload")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint+"?wait=true", bytes.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("invalid Discord request")
+	}
+	req.Header.Set("Content-Type", "application/json")
+	response, err := t.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("Discord notification transport failed")
+	}
+	defer response.Body.Close()
+	if response.StatusCode == http.StatusTooManyRequests {
+		return notificationRateLimit(response)
+	}
+	io.Copy(io.Discard, io.LimitReader(response.Body, 8<<10))
+	if response.StatusCode != http.StatusOK {
+		return fmt.Errorf("Discord rejected notification (HTTP %d)", response.StatusCode)
+	}
+	return nil
+}
+
+var (
+	telegramChatID = regexp.MustCompile(`^(?:-?[1-9][0-9]{0,15}|@[A-Za-z0-9_]{1,32})$`)
+	telegramToken  = regexp.MustCompile(`^[1-9][0-9]{0,19}:[A-Za-z0-9_-]{1,128}$`)
+)
+
+func (t *SecureTransport) telegram(ctx context.Context, event Event, chatID, token string) error {
+	text := []rune(event.Title + "\n" + event.Body)
+	if len(text) > 2048 {
+		text = append(text[:2047], '…')
+	}
+	body, err := json.Marshal(map[string]any{
+		"chat_id":              chatID,
+		"text":                 string(text),
+		"link_preview_options": map[string]bool{"is_disabled": true},
+	})
+	if err != nil {
+		return fmt.Errorf("invalid Telegram notification payload")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.telegram.org/bot"+token+"/sendMessage", bytes.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("invalid Telegram request")
+	}
+	req.Header.Set("Content-Type", "application/json")
+	response, err := t.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("Telegram notification transport failed")
+	}
+	defer response.Body.Close()
+	if response.StatusCode == http.StatusTooManyRequests {
+		return notificationRateLimit(response)
+	}
+	if response.StatusCode != http.StatusOK {
+		return fmt.Errorf("Telegram rejected notification (HTTP %d)", response.StatusCode)
+	}
+	var result struct {
+		OK bool `json:"ok"`
+	}
+	if err := json.NewDecoder(io.LimitReader(response.Body, 32<<10)).Decode(&result); err != nil || !result.OK {
+		return fmt.Errorf("Telegram did not confirm notification")
+	}
+	return nil
+}
+
+type rateLimited struct {
+	wait time.Duration
+}
+
+func (rateLimited) Error() string { return "notification channel rate limited" }
+
+func notificationRateLimit(response *http.Response) error {
+	var result struct {
+		RetryAfter float64 `json:"retry_after"`
+		Parameters struct {
+			RetryAfter float64 `json:"retry_after"`
+		} `json:"parameters"`
+	}
+	_ = json.NewDecoder(io.LimitReader(response.Body, 8<<10)).Decode(&result)
+	wait := max(retryAfterSeconds(result.RetryAfter), retryAfterSeconds(result.Parameters.RetryAfter))
+	if header := response.Header.Get("Retry-After"); header != "" {
+		if seconds, err := strconv.ParseFloat(header, 64); err == nil {
+			wait = max(wait, retryAfterSeconds(seconds))
+		} else if until, err := http.ParseTime(header); err == nil {
+			wait = max(wait, time.Until(until))
+		}
+	}
+	return rateLimited{wait: wait}
+}
+
+func retryAfterSeconds(seconds float64) time.Duration {
+	if !(seconds > 0) || math.IsInf(seconds, 0) {
+		return 0
+	}
+	if seconds >= float64(math.MaxInt64/int64(time.Second)) {
+		return time.Duration(math.MaxInt64)
+	}
+	return time.Duration(math.Ceil(seconds*1000)) * time.Millisecond
+}
+
 func (t *SecureTransport) email(ctx context.Context, event Event, settings EmailSettings, password string) error {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()

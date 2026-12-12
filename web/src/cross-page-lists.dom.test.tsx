@@ -107,5 +107,5 @@ it("line editing opens from its secondary menu without changing the primary entr
   expect(screen.getByRole("button",{name:"配置用户入口"}).getAttribute("data-variant")).toBe("ghost");
   await user.click(trigger);
   await user.click(screen.getByRole("menuitem", {name:"编辑"}));
-  expect(await screen.findByRole("dialog",{name:"编辑 Tokyo"})).toBeTruthy();
+  expect(await screen.findByRole("region",{name:"编辑 Tokyo"})).toBeTruthy();
 });

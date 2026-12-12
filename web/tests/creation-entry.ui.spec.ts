@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { touchTargetMinimum } from "./target-size";
 import { openWorkspace, navigateWorkspace } from "./ui-session";
 
 for (const width of [1280, 390])
@@ -61,8 +62,8 @@ for (const width of [1280, 390])
           contentType: "application/json",
         });
         expect(bounds).not.toBeNull();
-        expect(bounds!.width).toBeGreaterThanOrEqual(44);
-        expect(bounds!.height).toBeGreaterThanOrEqual(44);
+        expect(bounds!.width).toBeGreaterThanOrEqual(touchTargetMinimum(page));
+        expect(bounds!.height).toBeGreaterThanOrEqual(touchTargetMinimum(page));
       };
       await expect(create).toHaveCount(1);
       await expect(create).toBeInViewport({ ratio: 1 });

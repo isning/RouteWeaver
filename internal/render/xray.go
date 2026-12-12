@@ -11,7 +11,7 @@ import (
 type Xray struct{}
 
 func (Xray) Capability() domain.Capability {
-	return domain.Capability{ID: "xray", Name: "Xray", Protocols: []string{"socks", "shadowsocks", "vless", "trojan", "vmess"}, MaxHops: 0}
+	return domain.Capability{ID: "xray", Name: "Xray", Protocols: []string{"socks", "http", "shadowsocks", "vless", "trojan", "vmess", "masque"}, MaxHops: 0}
 }
 func (Xray) Render(r domain.Route, ns []domain.Node) ([]domain.Artifact, error) {
 	if len(ns) == 0 {
@@ -19,6 +19,12 @@ func (Xray) Render(r domain.Route, ns []domain.Node) ([]domain.Artifact, error) 
 	}
 	out := []any{}
 	for i, n := range ns {
+		if n.Transport != nil && n.Transport.Type == "mkcp" {
+			return nil, fmt.Errorf("MKCP_TRANSPORT_TARGET_UNSUPPORTED: select a current stock Xray deployment")
+		}
+		if n.Transport != nil && n.Transport.XHTTPMultiplex != nil {
+			return nil, fmt.Errorf("XHTTP_MULTIPLEX_TARGET_UNSUPPORTED: select a current stock Xray deployment")
+		}
 		if err := validateOutboundTarget(n.ConnectionValue(), "xray"); err != nil {
 			return nil, err
 		}

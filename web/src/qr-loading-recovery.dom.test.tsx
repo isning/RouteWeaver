@@ -12,7 +12,7 @@ import { useState } from "react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { UIProviders } from "./ui-patterns/providers";
-import { AccessSubscription } from "./Subscriptions";
+import { AccessSubscription } from "./SubscriptionAccess";
 import { emptyProfile } from "./model";
 import type { Output } from "./types";
 const chunk = vi.hoisted(() => {
@@ -42,6 +42,11 @@ it("keeps copying and dismissal available while QR is held, closed, reopened and
           JSON.stringify({
             delivery: "feed",
             feedPath: "/feed/nonfunctional-loading-test",
+            configURL: "/feed/nonfunctional-loading-test/config",
+            shareLinksURL: "/feed/nonfunctional-loading-test/links",
+            encodedLinksURL: "/feed/nonfunctional-loading-test/links-base64",
+            xrayURL: "/feed/nonfunctional-loading-test/xray",
+            singBoxURL: "/feed/nonfunctional-loading-test/sing-box",
           }),
           { headers: { "Content-Type": "application/json" } },
         ),
@@ -52,7 +57,7 @@ it("keeps copying and dismissal available while QR is held, closed, reopened and
     name: "Phone",
     profileId: "profile",
     status: "published",
-    mode: "full",
+    mode: "nodes-only",
     target: emptyProfile().target,
     delivery: "feed",
   };
@@ -79,6 +84,16 @@ it("keeps copying and dismissal available while QR is held, closed, reopened and
   await user.click(screen.getByRole("button", { name: "Open access" }));
   let dialog = await screen.findByRole("dialog", { name: "获取「Phone」" });
   await within(dialog).findByRole("status", { name: "正在加载二维码" });
+  expect(within(dialog).getByRole("link", { name: "下载配置" }).getAttribute("href"))
+    .toBe("/feed/nonfunctional-loading-test/config");
+  expect(within(dialog).getByRole("link", { name: "下载分享链接" }).getAttribute("href"))
+    .toBe("/feed/nonfunctional-loading-test/links");
+  expect(within(dialog).getByRole("link", { name: "下载 Base64 节点列表" }).getAttribute("href"))
+    .toBe("/feed/nonfunctional-loading-test/links-base64");
+  expect(within(dialog).getByRole("link", { name: "下载 Xray JSON" }).getAttribute("href"))
+    .toBe("/feed/nonfunctional-loading-test/xray");
+  expect(within(dialog).getByRole("link", { name: "下载 sing-box 配置" }).getAttribute("href"))
+    .toBe("/feed/nonfunctional-loading-test/sing-box");
   await user.click(
     within(dialog).getByRole("button", { name: "复制订阅链接" }),
   );

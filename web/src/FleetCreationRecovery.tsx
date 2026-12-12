@@ -45,7 +45,6 @@ export function FleetCreationRecovery({
             <p>计划执行策略有效秒数：{input.leaseSeconds}</p>
             <p>{input.continuousService ? "计划执行时授予持续运行权限" : "计划不授予持续运行权限"}</p>
             {input.sourceBatchId && <p>回退来源批次：{input.sourceBatchId}</p>}
-            {input.targetReleaseId && <p>目标核心版本：{input.targetReleaseId}</p>}
             {input.stages.map((targets, index) => (
               <div key={index}>
                 <p className="font-medium">第 {index + 1} 阶段</p>

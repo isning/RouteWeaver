@@ -207,7 +207,7 @@ it("shows the exact target and consequence before an administrator disables an a
   fireEvent.click(await screen.findByRole("button", { name: "管理 Target · Personal" }));
   const dialog = screen.getByRole("dialog", { name: "管理 Target · Personal 的账号" });
   expect(within(dialog).getByText("登录名：target")).toBeTruthy();
-  const warning = within(dialog).getByText(/立即阻止登录和订阅链接交付/);
+  const warning = within(dialog).getByText(/立即阻止登录和订阅链接交付/).parentElement!;
   expect(warning.textContent).toContain("托管入口将拒绝新连接与续期");
   expect(warning.textContent).toContain("已有连接可能在续期被拒绝或租约到期时结束");
   expect(warning.textContent).toContain("非托管节点");
@@ -459,7 +459,7 @@ it.each(["reset-password", "reset-mfa", "retire", "enable"] as const)(
     if (action === "retire") {
       const warning = within(screen.getByRole("dialog")).getByText(
         /永久阻止登录和订阅链接交付/,
-      );
+      ).parentElement!;
       expect(warning.textContent).toContain("账号不能重新启用");
       expect(warning.textContent).toContain("托管入口将拒绝新连接与续期");
       expect(warning.textContent).toContain("已有连接可能在续期被拒绝或租约到期时结束");

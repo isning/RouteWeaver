@@ -154,10 +154,25 @@ func ResolvePolicy(in PolicyInput, now time.Time) EffectivePolicy {
 		p.Status = "disabled"
 	} else if ent.Paused {
 		p.Status = "paused"
-	} else if now.Before(ent.StartsAt) {
+	} else if now.Before(ent.StartsAt) || !ent.Cycle.Anchor.IsZero() && now.Before(ent.Cycle.Anchor) {
 		p.Status = "not-started"
 	} else if ent.ExpiresAt != nil && !now.Before(*ent.ExpiresAt) {
 		p.Status = "expired"
+	}
+	if p.Status == "not-started" {
+		// Keep the selected service definition for administrative review, but do
+		// not expose its quota or route grants as effective before authorization
+		// starts (including a future cycle anchor).
+		p.QuotaBytes = 0
+		p.OnlineIPLimit = 0
+		p.ConnectionLimit = 0
+		p.EntryRateBPS = 0
+		p.RouteIDs = []string{}
+		p.Provenance["quotaBytes"] = "not-started"
+		p.Provenance["routes"] = "not-started"
+		p.Provenance["onlineIpLimit"] = "not-started"
+		p.Provenance["connectionLimit"] = "not-started"
+		p.Provenance["entryRateBps"] = "not-started"
 	}
 	return p
 }

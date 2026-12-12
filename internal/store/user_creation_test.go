@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"routeweaver/internal/domain"
 	"routeweaver/internal/store"
+	"strings"
 	"testing"
 	"time"
 )
@@ -171,8 +172,31 @@ func TestUserCreationKeepsIssuedBudgetPolicyGuard(t *testing.T) {
 	if err := s.PutUser(domain.User{ID: "account", Name: "Lowered", Enabled: true, QuotaBytes: 1}); err == nil {
 		t.Fatal("legacy upsert bypassed the issued byte budget guard")
 	}
+	beforeAudit, err := s.List("audit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := []string{"new-user", "account"}
+	if err := s.SetUserQuotaBatch("admin", ids, 1); err == nil || !strings.Contains(err.Error(), "quota reduction overlaps issued byte budgets") {
+		t.Fatalf("expected the existing budget to block batch quota reduction: %v", err)
+	}
+	var other domain.User
+	if err := s.Get("users", "new-user", &other); err != nil || other.QuotaBytes != 100 {
+		t.Fatalf("first user's quota changed after the second user's budget rejected the batch: %+v %v", other, err)
+	}
+	if afterAudit, err := s.List("audit"); err != nil || len(afterAudit) != len(beforeAudit) {
+		t.Fatalf("rejected quota batch left audit entries: %v", err)
+	}
 	var saved domain.User
 	if err := s.Get("users", "account", &saved); err != nil || saved.Name != "Fixture" || saved.QuotaBytes != 1000 {
 		t.Fatalf("rejected policy mutation was not rolled back: %+v %v", saved, err)
+	}
+	if err := s.SetUserQuotaBatch("admin", ids, 1500); err != nil {
+		t.Fatalf("quota increase should work while the existing budget is active: %v", err)
+	}
+	for _, id := range ids {
+		if err := s.Get("users", id, &saved); err != nil || saved.QuotaBytes != 1500 {
+			t.Fatalf("batch quota increase failed for %s: %+v %v", id, saved, err)
+		}
 	}
 }

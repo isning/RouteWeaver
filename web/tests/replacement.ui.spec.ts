@@ -1,4 +1,5 @@
 import { currentProfileFixtureHeaders } from "./profile-fixture";
+import { touchTargetMinimum } from "./target-size";
 import { openWorkspace, navigateWorkspace } from "./ui-session";
 import { createHash } from "node:crypto";
 import { auditTextGeometry } from "./text-geometry";
@@ -590,7 +591,7 @@ test("normal private-rule bundle update immediately offers a real configuration-
     await expect(confirm).toBeFocused();
     await expect(consequence).toBeInViewport({ ratio: 1 });
     await expect(confirm).toBeInViewport({ ratio: 1 });
-    expect((await confirm.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect((await confirm.boundingBox())!.height).toBeGreaterThanOrEqual(touchTargetMinimum(page));
     await expect(page.locator("body")).toHaveJSProperty("scrollWidth", 390);
     const geometry = await review.evaluate(auditTextGeometry);
     expect(geometry.issues).toEqual([]);

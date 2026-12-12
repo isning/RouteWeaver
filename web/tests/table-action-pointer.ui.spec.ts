@@ -5,6 +5,7 @@ import { test, expect, type Page } from "@playwright/test";
 test.use({ trace: "off", screenshot: "off", video: "off" });
 const names = ["日常连接订阅", "备用连接 · 长期维护的欧洲与亚太跨区域订阅来源"];
 const fixtures: Record<string, unknown> = {
+  "/branding": { name: "RouteWeaver", timezone: "UTC+8", registration: "invite" },
   "/auth/me": {
     user: { id: "review-admin", name: "审查管理员", role: "admin" },
     csrfToken: "local-ui-fixture",

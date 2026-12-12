@@ -20,7 +20,7 @@ func quotaSourceFixture(t *testing.T) (*Store, time.Time, domain.DeploymentIdent
 	}
 	t.Cleanup(func() { s.Close() })
 	now := time.Now().UTC()
-	instance := domain.CoreInstance{ID: "core", HostID: "node", AdapterID: "routeweaver/managed-xray", Version: "26.3.27-rw1"}
+	instance := domain.CoreInstance{ID: "core", HostID: "node", AdapterID: "routeweaver/managed-xray", Version: "26.10.31-rw1"}
 	endpoint := domain.ManagedEndpoint{ID: "entry", InstanceID: "core", Authentication: "principals", Connection: domain.Connection{Host: "127.0.0.1", Port: 443, Protocol: "vless", TLS: &domain.TLSOptions{Enabled: true, ServerName: "entry.example.invalid"}}}
 	principal := domain.ServerPrincipal{SubjectID: "subject", AccountID: "account", RouteID: "route", CredentialVersion: "v1", PolicyRevision: "policy", CycleID: "cycle", Credential: domain.PrincipalCredential{UUID: "00000000-0000-4000-8000-000000000001"}}
 	route := domain.PublishedRoute{ID: "route", DeploymentID: "deployment", PublicHost: "entry.example.invalid", PublicPort: 443, Path: domain.RoutePath{ID: "path", Entry: "entry", Exit: "entry"}, EndpointIDs: []string{"entry"}}
@@ -88,6 +88,26 @@ func TestQuotaSourcesCurrentManagedProofAndOwnerIsolation(t *testing.T) {
 		}
 	}
 }
+func TestQuotaSourcesResolveSecondaryListener(t *testing.T) {
+	s, now, identity := quotaSourceFixture(t)
+	var manifest domain.PublishedManifest
+	if err := s.Get("published-manifests", identity.RevisionID, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	entry := manifest.Program
+	primary := domain.ServerProgram{Instance: entry.Instance, Listener: entry.Listener}
+	primary.Listener.ID = "primary"
+	primary.Listener.Connection.Port++
+	manifest.Program = primary
+	manifest.Programs = []domain.ServerProgram{primary, entry}
+	if err := s.Put("published-manifests", identity.RevisionID, manifest); err != nil {
+		t.Fatal(err)
+	}
+	if proof := quotaRead(t, s, now); !proof.Available {
+		t.Fatalf("applied secondary listener unavailable: %+v", proof)
+	}
+}
+
 func TestQuotaSourcesRejectIncompleteLegacyAndUnapplied(t *testing.T) {
 	for _, tc := range []string{"ordinary", "missing-meter", "wrong-desired", "revoked-enrollment", "expired", "missing-hop", "unbound-grant", "unknown-attribution", "stop-desired"} {
 		t.Run(tc, func(t *testing.T) {

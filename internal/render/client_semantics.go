@@ -101,9 +101,9 @@ func (s *semanticCapture) node(adapter, id string, emitted map[string]any) {
 			category = "protocol"
 		case "username", "password", "uuid", "obfs-password", "obfs":
 			category = "authentication"
-		case "tls", "sni", "servername", "client-fingerprint", "alpn", "reality-opts":
+		case "tls", "sni", "servername", "client-fingerprint", "alpn", "reality-opts", "ech-opts":
 			category = "security"
-		case "transport", "network", "ws-opts", "grpc-opts":
+		case "transport", "network", "ws-opts", "grpc-opts", "shadowtls", "detour":
 			category = "transport"
 		case "congestion_control", "congestion-controller", "udp_relay_mode", "udp-relay-mode", "server_ports", "ports", "hop_interval", "hop-interval", "up", "down", "up_mbps", "down_mbps", "cipher", "security", "alterId", "alter_id", "method", "flow", "packet-encoding", "packet_encoding":
 			category = "protocol-options"

@@ -190,8 +190,17 @@ export function ObservationConfigForm({
             confirmPolicy(
               {
                 title: `启用 ${initial.nodeId} 的托管连接暂停策略？`,
-                description:
-                  "该主机参与的托管线路在额度耗尽、所选依据缺失或超过 15 分钟、周期失效时拒绝新连接及续期；现有连接按短租约结束。手工账单记录不会自动刷新。stock 内核和已导出的外部代理凭据不受此策略控制，不自动切换出口。更新有效用量或改回仅提醒可恢复后续准入。启用后数据需支持此策略的控制平面版本；回退旧版本需启用前备份，关闭策略不会降级数据。",
+                description: (
+                  <div className="space-y-2">
+                    <p>该主机参与的托管线路将按以下边界执行暂停策略：</p>
+                    <ul className="list-disc space-y-1 pl-4">
+                      <li>额度耗尽、所选依据缺失或超过 15 分钟、周期失效时拒绝新连接及续期；现有连接按短租约结束。</li>
+                      <li>手工账单记录不会自动刷新；更新有效用量或改回仅提醒可恢复后续准入。</li>
+                      <li>已导出的外部代理凭据不受此策略控制，不自动切换出口。</li>
+                      <li>启用后数据需支持此策略的控制平面版本；回退旧版本需启用前备份，关闭策略不会降级数据。</li>
+                    </ul>
+                  </div>
+                ),
                 confirmLabel: "确认启用并保存",
                 cancelLabel: "返回修改",
               },
@@ -220,7 +229,11 @@ export function ObservationConfigForm({
         }}
       >
         <ErrorNotice error={save.error} />
-        {initial.config.observerInstanceId && <Notice tone="warning">保存后将改由服务器 Agent 采集，原资源历史与网卡用量基线会重新开始记录</Notice>}
+        {initial.config.observerInstanceId && (
+          <Notice tone="warning" title="采集方式将切换">
+            保存后将改由服务器 Agent 采集，原资源历史与网卡用量基线会重新开始记录
+          </Notice>
+        )}
         <FieldSet className="min-w-0">
           <FieldLegend variant="label">主机采集</FieldLegend>
           <p className="text-sm text-muted-foreground">由此服务器的 Agent 统一上报资源数据</p>
@@ -356,7 +369,7 @@ export function ObservationConfigForm({
                   <AppField
                     name={["provider", "notificationSource"]}
                     label="供应商额度提醒依据"
-                    description="托管连接暂停策略固定使用此依据；切换来源需手动选择。"
+                    description="系统将按此处选定的数据来源判断供应商流量是否超额（若启用暂停策略也以此为准），不会自动切换统计来源。"
                     trigger="onValueChange"
                   >
                     <ChoiceSelect
@@ -379,7 +392,7 @@ export function ObservationConfigForm({
                 <AppField
                   name={["provider", "exhaustionAction"]}
                   label="额度耗尽行为"
-                  description="暂停仅对通过控制平面准入的托管连接生效；缺失或过期用量也暂停，不把未知用量当作零。"
+                  description="暂停策略仅对受管核心（受管 Xray 与受管 sing-box）线路生效；当流量数据缺失或超时未更新时也会暂停新连接，不会将未知用量默认视作零流量放行。"
                   trigger="onValueChange"
                 >
                   <ChoiceSelect
@@ -391,7 +404,8 @@ export function ObservationConfigForm({
                         disabled: !instances.some(
                           (i) =>
                             i.hostId === initial.nodeId &&
-                            i.adapterId === "routeweaver/managed-xray",
+                            (i.adapterId === "routeweaver/managed-xray" ||
+                              i.adapterId === "routeweaver/managed-sing-box"),
                         ),
                       },
                     ]}

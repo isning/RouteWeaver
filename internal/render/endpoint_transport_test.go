@@ -41,18 +41,18 @@ func TestGRPCAuthorityIsTargetScoped(t *testing.T) {
 			t.Fatal("unsupported authority silently dropped")
 		}
 	}
-	ir := serverIR(render.ServerAdapterXray, render.XrayVersion)
+	ir := serverIR(render.ServerAdapterManagedXray, render.ManagedXrayVersion)
 	ir.Programs[0].Egress = []domain.Connection{c}
-	artifacts, err := render.DefaultServers().Render(ir)
+	artifacts, err := renderNativeServer(ir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(artifacts[0].Content, `"authority": "grpc.example"`) {
 		t.Fatal("Xray authority lost")
 	}
-	ir.Programs[0].Instance.AdapterID = render.ServerAdapterSingBox
-	ir.Programs[0].Instance.Version = render.SingBoxVersion
-	if _, err = render.DefaultServers().Render(ir); err == nil {
+	ir.Programs[0].Instance.AdapterID = render.ServerAdapterManagedSingBox
+	ir.Programs[0].Instance.Version = render.ManagedSingBoxVersion
+	if _, err = renderNativeServer(ir); err == nil {
 		t.Fatal("sing-box authority silently dropped")
 	}
 }
@@ -83,14 +83,15 @@ func TestTransportHeaderChangesAffectPrivateSemanticSnapshot(t *testing.T) {
 }
 
 func TestGRPCAuthorityRejectsServerListenerRole(t *testing.T) {
-	ir := serverIR(render.ServerAdapterXray, render.XrayVersion)
+	ir := serverIR(render.ServerAdapterManagedXray, render.ManagedXrayVersion)
 	ir.Programs[0].Listener.Connection = domain.Connection{Host: "127.0.0.1", Port: 443, Protocol: "vless", UUID: "00000000-0000-4000-8000-000000000001", Transport: &domain.TransportOptions{Type: "grpc", ServiceName: "service", Authority: "grpc.example"}}
+	setTestListenerPrincipal(&ir.Programs[0], domain.PrincipalCredential{UUID: "00000000-0000-4000-8000-000000000001"})
 	if _, err := render.DefaultServers().Render(ir); err == nil || !strings.Contains(err.Error(), "GRPC_AUTHORITY_OUTBOUND_ONLY") {
 		t.Fatalf("listener authority falsely promised: %v", err)
 	}
 	for _, adapter := range []interface {
 		RenderServer(domain.ServerProgram) (any, error)
-	}{render.XrayServer{}, render.SingBoxServer{}, render.ManagedXrayServer{}} {
+	}{render.ManagedXrayServer{}, render.ManagedSingBoxServer{}} {
 		if _, err := adapter.RenderServer(ir.Programs[0]); err == nil || !strings.Contains(err.Error(), "GRPC_AUTHORITY_OUTBOUND_ONLY") {
 			t.Fatalf("direct listener authority falsely promised: %v", err)
 		}
@@ -100,7 +101,7 @@ func TestGRPCAuthorityRejectsServerListenerRole(t *testing.T) {
 func TestListenerRequestHeadersRejectAtInventoryRegistryAndDirectAdapters(t *testing.T) {
 	for _, protocol := range []string{"vless", "trojan", "vmess"} {
 		for _, transport := range []string{"ws", "httpupgrade"} {
-			for _, target := range []render.Target{{AdapterID: render.ServerAdapterXray, Version: render.XrayVersion}, {AdapterID: render.ServerAdapterSingBox, Version: render.SingBoxVersion}, {AdapterID: render.ServerAdapterManagedXray, Version: render.ManagedXrayVersion}} {
+			for _, target := range []render.Target{{AdapterID: render.ServerAdapterManagedXray, Version: render.ManagedXrayVersion}, {AdapterID: render.ServerAdapterManagedSingBox, Version: render.ManagedSingBoxVersion}} {
 				ir := serverIR(target.AdapterID, target.Version)
 				p := &ir.Programs[0]
 				c := trojanConnection(transport)
@@ -113,6 +114,14 @@ func TestListenerRequestHeadersRejectAtInventoryRegistryAndDirectAdapters(t *tes
 				}
 				c.Host = "127.0.0.1"
 				p.Listener.Connection = c
+				credential := domain.PrincipalCredential{}
+				switch protocol {
+				case "trojan":
+					credential.Password = c.Password
+				case "vless", "vmess":
+					credential.UUID = c.UUID
+				}
+				setTestListenerPrincipal(p, credential)
 				if err := domain.ValidateManagedEndpoint(p.Listener); err == nil || !strings.Contains(err.Error(), "HEADERS_OUTBOUND_ONLY") {
 					t.Fatalf("inventory accepted request headers: %v", err)
 				}
@@ -121,10 +130,8 @@ func TestListenerRequestHeadersRejectAtInventoryRegistryAndDirectAdapters(t *tes
 				}
 				var err error
 				switch target.AdapterID {
-				case render.ServerAdapterXray:
-					_, err = (render.XrayServer{}).RenderServer(*p)
-				case render.ServerAdapterSingBox:
-					_, err = (render.SingBoxServer{}).RenderServer(*p)
+				case render.ServerAdapterManagedSingBox:
+					_, err = (render.ManagedSingBoxServer{}).RenderServer(*p)
 				default:
 					_, err = (render.ManagedXrayServer{}).RenderServer(*p)
 				}
@@ -137,11 +144,13 @@ func TestListenerRequestHeadersRejectAtInventoryRegistryAndDirectAdapters(t *tes
 }
 
 func TestSingBoxWebSocketHostRemainsClientTemplateNotListenerEnforcement(t *testing.T) {
-	ir := serverIR(render.ServerAdapterSingBox, render.SingBoxVersion)
+	ir := serverIR(render.ServerAdapterManagedSingBox, render.ManagedSingBoxVersion)
 	p := &ir.Programs[0]
-	p.Listener.Connection = domain.Connection{Protocol: "vless", Host: "127.0.0.1", Port: 443, UUID: "00000000-0000-4000-8000-000000000001", Transport: &domain.TransportOptions{Type: "ws", Path: "/proxy", Host: "cdn.example"}}
-	p.Egress = []domain.Connection{p.Listener.Connection}
-	artifacts, err := render.DefaultServers().Render(ir)
+	listenerConnection := domain.Connection{Protocol: "vless", Host: "127.0.0.1", Port: 443, UUID: "00000000-0000-4000-8000-000000000001", Transport: &domain.TransportOptions{Type: "ws", Path: "/proxy", Host: "cdn.example"}}
+	p.Listener.Connection = listenerConnection
+	setTestListenerPrincipal(p, domain.PrincipalCredential{UUID: "00000000-0000-4000-8000-000000000001"})
+	p.Egress = []domain.Connection{listenerConnection}
+	artifacts, err := renderNativeServer(ir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +171,7 @@ func TestSingBoxWebSocketHostRemainsClientTemplateNotListenerEnforcement(t *test
 		t.Fatal("outbound Host template lost")
 	}
 	route := domain.PublishedRoute{ID: "route", Path: domain.RoutePath{Entry: p.Listener.ID}, PublicHost: "127.0.0.1", PublicPort: 443}
-	c, err := domain.PublicPrincipalConnection(route, p.Listener, domain.ServerPrincipal{RouteID: "route", Credential: domain.PrincipalCredential{UUID: p.Listener.Connection.UUID}})
+	c, err := domain.PublicPrincipalConnection(route, p.Listener, domain.ServerPrincipal{RouteID: "route", Credential: domain.PrincipalCredential{UUID: "00000000-0000-4000-8000-000000000001"}})
 	if err != nil || c.Transport.Host != "cdn.example" || p.Listener.Connection.Transport.Host != "cdn.example" {
 		t.Fatalf("public Host template lost or input mutated: %v", err)
 	}
@@ -175,15 +184,19 @@ func TestListenerPathsUsePortableDecodedPathContract(t *testing.T) {
 			if err := domain.ValidateConnection(c); err != nil {
 				t.Fatal("outbound path contract incorrectly narrowed")
 			}
-			endpoint := domain.ManagedEndpoint{ID: "entry", Connection: c}
+			listenerConnection := c
+			listenerConnection.UUID = ""
+			endpoint := domain.ManagedEndpoint{ID: "entry", Authentication: "principals", Connection: listenerConnection}
 			if err := domain.ValidateManagedEndpoint(endpoint); err == nil || !strings.Contains(err.Error(), "LISTENER_PATH_UNSUPPORTED") {
 				t.Fatalf("listener URI path accepted: %v", err)
 			}
-			p := serverIR(render.ServerAdapterXray, render.XrayVersion).Programs[0]
-			p.Listener.Connection = c
+			p := serverIR(render.ServerAdapterManagedXray, render.ManagedXrayVersion).Programs[0]
+			p.Listener.Authentication = "principals"
+			p.Listener.Connection = listenerConnection
+			setTestListenerPrincipal(&p, domain.PrincipalCredential{UUID: "00000000-0000-4000-8000-000000000001"})
 			for _, adapter := range []interface {
 				RenderServer(domain.ServerProgram) (any, error)
-			}{render.XrayServer{}, render.SingBoxServer{}, render.ManagedXrayServer{}} {
+			}{render.ManagedXrayServer{}, render.ManagedSingBoxServer{}} {
 				if _, err := adapter.RenderServer(p); err == nil || !strings.Contains(err.Error(), "LISTENER_PATH_UNSUPPORTED") {
 					t.Fatalf("direct listener path accepted: %v", err)
 				}

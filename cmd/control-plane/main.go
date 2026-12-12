@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/hex"
 	"errors"
 	"flag"
@@ -15,12 +16,15 @@ import (
 	"os/signal"
 	"path/filepath"
 	"routeweaver/internal/backup"
+	"routeweaver/internal/controlprotocol"
 	"routeweaver/internal/httpapi"
 	"routeweaver/internal/ipmeta"
 	"routeweaver/internal/ipmetaupdate"
 	"routeweaver/internal/render"
+	"routeweaver/internal/resources"
 	"routeweaver/internal/store"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -32,6 +36,41 @@ func main() {
 	}
 }
 func run() error {
+	if len(os.Args) > 1 && os.Args[1] == "backup-schedule" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return runBackupSchedule(ctx, os.Args[2:], os.Stdin, os.Stdout, os.Getenv)
+	}
+	if len(os.Args) > 1 && os.Args[1] == "backup-job" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return runBackupJob(ctx, os.Args[2:], os.Stdin, os.Getenv)
+	}
+	if len(os.Args) > 1 && os.Args[1] == "backup-send-telegram" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return runBackupTelegram(ctx, os.Args[2:], os.Stdin, os.Stdout, os.Getenv)
+	}
+	if len(os.Args) > 1 && os.Args[1] == "backup-restore" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return runBackupRestore(ctx, os.Args[2:], os.Stdin, os.Stdout, os.Getenv)
+	}
+	if len(os.Args) > 1 && os.Args[1] == "backup-download" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return runBackupDownload(ctx, os.Args[2:], os.Stdin, os.Getenv)
+	}
+	if len(os.Args) > 1 && os.Args[1] == "backup-upload" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return runBackupUpload(ctx, os.Args[2:], os.Stdin, os.Getenv)
+	}
+	if len(os.Args) > 1 && os.Args[1] == "backup-export" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return runBackupExport(ctx, os.Args[2:], os.Stdin, os.Getenv)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "backup-set" {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
@@ -41,11 +80,23 @@ func run() error {
 		return fmt.Errorf("unknown control-plane command")
 	}
 	listen := flag.String("listen", "127.0.0.1:8080", "bind address; remote interfaces require TLS")
+	subscriptionListen := flag.String("subscription-listen", "", "optional independent subscription bind address; remote interfaces require TLS")
+	subscriptionOnlyDedicated := flag.Bool("subscription-only-dedicated", false, "serve subscriptions only on their dedicated listener")
+	subscriptionPublicOrigin := flag.String("subscription-public-origin", "", "public HTTP or HTTPS origin for default subscription links")
+	xrayGeoIP := flag.String("xray-geoip", "", "local Xray GeoIP data file for published server rules")
+	xrayGeoSite := flag.String("xray-geosite", "", "local Xray GeoSite data file for published server rules")
+	xrayGeoIPURL := flag.String("xray-geoip-url", "", "HTTPS source for Xray GeoIP data")
+	xrayGeoSiteURL := flag.String("xray-geosite-url", "", "HTTPS source for Xray GeoSite data")
+	xrayGeoIPDigest := flag.String("xray-geoip-sha256", "", "expected SHA-256 of the downloaded Xray GeoIP file")
+	xrayGeoSiteDigest := flag.String("xray-geosite-sha256", "", "expected SHA-256 of the downloaded Xray GeoSite file")
 	dbPath := flag.String("db", ".local/routeweaver.db", "encrypted SQLite database path")
 	uiDir := flag.String("ui-dir", "web/dist", "built web UI directory")
+	agentDistDir := flag.String("agent-dist-dir", "", "optional directory containing packaged node-agent, managed xray, and managed sing-box binaries for one-click VPS installation")
 	demo := flag.Bool("demo", false, "isolated ephemeral demo with known local credentials; loopback only")
 	tlsCert := flag.String("tls-cert", "", "TLS certificate path")
 	tlsKey := flag.String("tls-key", "", "TLS private key path")
+	subscriptionTLSCert := flag.String("subscription-tls-cert", "", "optional TLS certificate path for the subscription listener")
+	subscriptionTLSKey := flag.String("subscription-tls-key", "", "optional TLS private key path for the subscription listener")
 	trustedProxies := flag.String("trusted-proxy-cidrs", "", "comma-separated IP CIDRs of trusted X-Forwarded-For proxies; empty trusts no forwarded headers")
 	recoverAccount := flag.String("recover-account", "", "offline recovery of an existing administrator username; temporary password from standard input")
 	recoverReason := flag.String("recover-reason", "", "required audit reason for offline account recovery")
@@ -55,6 +106,7 @@ func run() error {
 	backupArchiveMiB := flag.Int64("backup-max-archive-mib", 1024, "maximum encrypted backup upload/download MiB (1–1024)")
 	backupRecordMiB := flag.Int("backup-max-record-mib", 32, "maximum logical backup record MiB (1–128)")
 	backupRows := flag.Int("backup-max-rows", 2000000, "maximum logical backup rows (1–2000000)")
+	backupScheduleDir := flag.String("backup-schedule-dir", "", "archive directory whose backup progress is shown in the panel")
 	backupTimeout := flag.Duration("backup-timeout", 10*time.Minute, "bounded backup operation timeout (at most 10m)")
 	autoIPDB := flag.Bool("ip-db-auto-update", true, "automatically download monthly DB-IP Lite databases (CC BY 4.0); no client IP lookups leave this server")
 	ipDBCache := flag.String("ip-db-cache", "", "automatic IP database cache directory; defaults beside --db")
@@ -88,22 +140,78 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	host, _, e := net.SplitHostPort(*listen)
-	if e != nil {
-		return fmt.Errorf("invalid listen address")
+	feedOrigin, err := httpapi.CanonicalSubscriptionOrigin(*subscriptionPublicOrigin)
+	if err != nil {
+		return err
 	}
-	ip := net.ParseIP(host)
-	loopback := host == "localhost" || ip != nil && ip.IsLoopback()
-	tlsEnabled := *tlsCert != "" && *tlsKey != ""
-	if (*tlsCert == "") != (*tlsKey == "") {
-		return fmt.Errorf("both TLS certificate and key are required")
+	if *subscriptionOnlyDedicated && (*subscriptionListen == "" || feedOrigin == "") {
+		return fmt.Errorf("--subscription-only-dedicated requires --subscription-listen and --subscription-public-origin")
 	}
-	if !loopback && !tlsEnabled {
-		return fmt.Errorf("remote binding requires TLS certificate and key; use 127.0.0.1 for local development")
+	type listenerOptions struct {
+		address, cert, key string
 	}
-	if *demo && !loopback {
-		return fmt.Errorf("demo mode is restricted to loopback")
+	panelOptions := listenerOptions{*listen, *tlsCert, *tlsKey}
+	subscriptionOptions := listenerOptions{*subscriptionListen, *subscriptionTLSCert, *subscriptionTLSKey}
+	if subscriptionOptions.address == "" && (subscriptionOptions.cert != "" || subscriptionOptions.key != "") {
+		return fmt.Errorf("subscription TLS options require --subscription-listen")
 	}
+	if subscriptionOptions.cert == "" && subscriptionOptions.key == "" {
+		subscriptionOptions.cert, subscriptionOptions.key = panelOptions.cert, panelOptions.key
+	}
+	listenerConfigs := []listenerOptions{panelOptions}
+	if subscriptionOptions.address != "" {
+		listenerConfigs = append(listenerConfigs, subscriptionOptions)
+	}
+	for _, endpoint := range listenerConfigs {
+		if (endpoint.cert == "") != (endpoint.key == "") {
+			return fmt.Errorf("both TLS certificate and key are required for %q", endpoint.address)
+		}
+		host, _, err := net.SplitHostPort(endpoint.address)
+		if err != nil {
+			return fmt.Errorf("invalid listen address %q", endpoint.address)
+		}
+		ip := net.ParseIP(host)
+		loopback := host == "localhost" || ip != nil && ip.IsLoopback()
+		if *demo && !loopback {
+			return fmt.Errorf("demo mode is restricted to loopback")
+		}
+		if !loopback && endpoint.cert == "" {
+			return fmt.Errorf("remote binding %q requires a TLS certificate and key", endpoint.address)
+		}
+	}
+	type listenerCertificates [2]*tls.Certificate
+	var certificates atomic.Pointer[listenerCertificates]
+	loadCertificates := func() error {
+		var next listenerCertificates
+		for i, endpoint := range listenerConfigs {
+			if endpoint.cert == "" {
+				continue
+			}
+			if i == 1 && *subscriptionTLSCert == "" {
+				next[i] = next[0]
+				continue
+			}
+			pair, err := tls.LoadX509KeyPair(endpoint.cert, endpoint.key)
+			if err != nil {
+				return fmt.Errorf("load TLS credentials for %q: %w", endpoint.address, err)
+			}
+			next[i] = &pair
+		}
+		certificates.Store(&next)
+		return nil
+	}
+	if err := loadCertificates(); err != nil {
+		return err
+	}
+	tlsConfigFor := func(index int) *tls.Config {
+		if certificates.Load()[index] == nil {
+			return nil
+		}
+		return &tls.Config{GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+			return certificates.Load()[index], nil
+		}}
+	}
+	panelTLS, subscriptionTLS := tlsConfigFor(0), tlsConfigFor(1)
 	var key []byte
 	adminToken := os.Getenv("ROUTEWEAVER_ADMIN_TOKEN")
 	username, password := os.Getenv("ROUTEWEAVER_ADMIN_USERNAME"), os.Getenv("ROUTEWEAVER_ADMIN_PASSWORD")
@@ -124,8 +232,8 @@ func run() error {
 		username = "routeweaver"
 		password = "local-demo-password"
 	} else {
-		key, e = hex.DecodeString(os.Getenv("ROUTEWEAVER_MASTER_KEY"))
-		if e != nil || len(key) != 32 {
+		key, err = hex.DecodeString(os.Getenv("ROUTEWEAVER_MASTER_KEY"))
+		if err != nil || len(key) != 32 {
 			return fmt.Errorf("ROUTEWEAVER_MASTER_KEY must be 64 hexadecimal characters (32 bytes), supplied by the operator")
 		}
 		if adminToken != "" && len(adminToken) < 32 {
@@ -173,6 +281,16 @@ func run() error {
 			return fmt.Errorf("initialize administrator: %w", e)
 		}
 	}
+	if migrated, migErr := httpapi.MigrateLegacyForwardingPaths(s); migErr != nil {
+		log.Printf("warning: legacy forwarding path migration encountered an error: %v", migErr)
+	} else if migrated > 0 {
+		log.Printf("Migrated %d legacy published route(s) into declarative forwarding paths", migrated)
+	}
+	if ingMigrated, ingErr := httpapi.MigrateForwardingPathIngresses(s); ingErr != nil {
+		log.Printf("warning: forwarding path ingress migration encountered an error: %v", ingErr)
+	} else if ingMigrated > 0 {
+		log.Printf("Migrated %d forwarding path(s) onto (endpointId, ingressId) 2-tuple ingresses", ingMigrated)
+	}
 	restoreDir, e := filepath.Abs(filepath.Join(filepath.Dir(*dbPath), "restore-staging"))
 	if e != nil {
 		return fmt.Errorf("resolve restore directory: %w", e)
@@ -203,22 +321,79 @@ func run() error {
 			log.Printf("IP database cache unavailable; IP metadata disabled: %v", err)
 		}
 	}
-	apiOptions := httpapi.Options{IPMetadata: ipMetadata, OIDC: oidcProvider, TrustedProxyCIDRs: proxyCIDRs, PublicOrigin: publicOrigin, AdminToken: adminToken, UIDir: *uiDir, SecureCookies: tlsEnabled, BackupRestoreDir: restoreDir, BackupRestoreKey: key, BackupLimits: backupLimits}
+	geoData, err := loadXrayGeoData(context.Background(), resources.New(resources.Options{
+		MaxBytes: controlprotocol.MaxGeoDataFileBytes,
+	}).Fetch, []xrayGeoDataSource{
+		{name: "geoip.dat", path: *xrayGeoIP, url: *xrayGeoIPURL, sha256: *xrayGeoIPDigest},
+		{name: "geosite.dat", path: *xrayGeoSite, url: *xrayGeoSiteURL, sha256: *xrayGeoSiteDigest},
+	})
+	if err != nil {
+		return err
+	}
+	if len(geoData) != 0 {
+		if _, err := controlprotocol.ArtifactDigest(geoData); err != nil {
+			return fmt.Errorf("invalid Xray geodata package: %w", err)
+		}
+	}
+	resolvedAgentDistDir := strings.TrimSpace(*agentDistDir)
+	if resolvedAgentDistDir != "" {
+		if err := httpapi.ValidateAgentDistDir(resolvedAgentDistDir); err != nil {
+			return err
+		}
+	} else {
+		resolvedAgentDistDir = discoverAgentDistDir()
+	}
+	apiOptions := httpapi.Options{XrayGeoData: geoData, SubscriptionOnlyDedicated: *subscriptionOnlyDedicated, SubscriptionPublicOrigin: feedOrigin, IPMetadata: ipMetadata, OIDC: oidcProvider, TrustedProxyCIDRs: proxyCIDRs, PublicOrigin: publicOrigin, AdminToken: adminToken, UIDir: *uiDir, AgentDistDir: resolvedAgentDistDir, SecureCookies: panelOptions.cert != "", BackupRestoreDir: restoreDir, BackupRestoreKey: key, BackupLimits: backupLimits, BackupScheduleDir: *backupScheduleDir}
 	if ipUpdater != nil {
 		apiOptions.IPMetadata = ipUpdater
+		apiOptions.RequestIPMetadataRefresh = ipUpdater.RequestRefresh
+		apiOptions.IPMetadataRefreshStatus = ipUpdater.Status
 	}
-	app := httpapi.NewWithOptions(s, render.Default(), apiOptions)
-	srv := &http.Server{Addr: *listen, Handler: app, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20}
-	listener, e := listenControlPlane(context.Background(), *listen)
-	if e != nil {
-		return e
+	registry := render.Default()
+	type binding struct {
+		server   *http.Server
+		listener net.Listener
 	}
-	defer listener.Close()
-	scheme := "http"
-	if tlsEnabled {
-		scheme = "https"
+	bind := func(options listenerOptions, tlsConfig *tls.Config) (binding, error) {
+		listener, err := listenControlPlane(context.Background(), options.address)
+		if err != nil {
+			return binding{}, err
+		}
+		server := &http.Server{Addr: options.address, TLSConfig: tlsConfig, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20}
+		return binding{server: server, listener: listener}, nil
 	}
-	log.Printf("RouteWeaver listening at %s://%s", scheme, listener.Addr())
+	scheme := func(endpoint binding) string {
+		if endpoint.server.TLSConfig != nil {
+			return "https"
+		}
+		return "http"
+	}
+	reloadTLS := make(chan os.Signal, 1)
+	signal.Notify(reloadTLS, syscall.SIGHUP)
+	defer signal.Stop(reloadTLS)
+	panel, err := bind(panelOptions, panelTLS)
+	if err != nil {
+		return err
+	}
+	defer panel.listener.Close()
+	bindings := []binding{panel}
+	if subscriptionOptions.address != "" {
+		subscriptions, err := bind(subscriptionOptions, subscriptionTLS)
+		if err != nil {
+			return fmt.Errorf("subscription listener: %w", err)
+		}
+		defer subscriptions.listener.Close()
+		apiOptions.SubscriptionListener = &httpapi.SubscriptionListenerStatus{
+			Address: subscriptions.listener.Addr().String(),
+			Scheme:  scheme(subscriptions),
+		}
+		panel.server.Handler, subscriptions.server.Handler = httpapi.NewWithSubscriptionListener(s, registry, apiOptions)
+		bindings = append(bindings, subscriptions)
+		log.Printf("RouteWeaver subscriptions listening at %s://%s", scheme(subscriptions), subscriptions.listener.Addr())
+	} else {
+		panel.server.Handler = httpapi.NewWithOptions(s, registry, apiOptions)
+	}
+	log.Printf("RouteWeaver listening at %s://%s", scheme(panel), panel.listener.Addr())
 	if *demo {
 		log.Print("Ephemeral local demo: username routeweaver; password local-demo-password. State is removed on exit.")
 	}
@@ -275,36 +450,67 @@ func run() error {
 	notificationsDone := make(chan struct{})
 	go func() {
 		defer close(notificationsDone)
-		httpapi.RunNotificationsWithBudget(notificationCtx, s, time.Minute, notificationBudget, func(err error) {
+		httpapi.RunNotificationsWithBudget(notificationCtx, s, time.Minute, notificationBudget, *backupScheduleDir, func(err error) {
 			// RunNotifications supplies only sanitized operational classes.
 			log.Printf("Background notifications: %v", err)
 		})
 	}()
 	defer func() { cancelNotifications(); <-notificationsDone }()
-	done := make(chan error, 1)
-	go func() {
-		if tlsEnabled {
-			done <- srv.ServeTLS(listener, *tlsCert, *tlsKey)
-		} else {
-			done <- srv.Serve(listener)
-		}
-	}()
-	select {
-	case e := <-done:
-		if !errors.Is(e, http.ErrServerClosed) {
-			return e
-		}
-	case <-ctx.Done():
-		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if e = srv.Shutdown(shutdown); e != nil {
-			srv.Close()
-			return e
-		}
-		e = <-done
-		if !errors.Is(e, http.ErrServerClosed) {
-			return e
+	done := make(chan error, len(bindings))
+	for _, endpoint := range bindings {
+		defer endpoint.server.Close()
+		go func() {
+			if endpoint.server.TLSConfig != nil {
+				done <- endpoint.server.ServeTLS(endpoint.listener, "", "")
+			} else {
+				done <- endpoint.server.Serve(endpoint.listener)
+			}
+		}()
+	}
+	for {
+		select {
+		case err := <-done:
+			if !errors.Is(err, http.ErrServerClosed) {
+				return err
+			}
+			return nil
+		case <-reloadTLS:
+			if panelTLS == nil && subscriptionTLS == nil {
+				continue
+			}
+			if err := loadCertificates(); err != nil {
+				log.Printf("TLS reload failed; keeping current certificates: %v", err)
+			} else {
+				log.Print("TLS certificates reloaded")
+			}
+		case <-ctx.Done():
+			shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			for _, endpoint := range bindings {
+				if err := endpoint.server.Shutdown(shutdown); err != nil {
+					return err
+				}
+			}
+			for range bindings {
+				if err := <-done; !errors.Is(err, http.ErrServerClosed) {
+					return err
+				}
+			}
+			return nil
 		}
 	}
-	return nil
+}
+
+func discoverAgentDistDir() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	exeDir := filepath.Dir(exe)
+	for _, candidate := range []string{filepath.Join(exeDir, "agent-dist"), exeDir} {
+		if httpapi.ValidateAgentDistDir(candidate) == nil {
+			return candidate
+		}
+	}
+	return ""
 }

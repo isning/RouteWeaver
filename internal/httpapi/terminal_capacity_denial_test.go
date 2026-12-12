@@ -30,11 +30,20 @@ func TestManagedOversizedLegacyPublicationCanDenyButCannotGrant(t *testing.T) {
 	}
 	deployment.IR.Programs = deployment.IR.Programs[:1]
 	program := &deployment.IR.Programs[0]
+	// This legacy capacity fixture intentionally keeps one listener. Remove the
+	// base fixture's second route so it cannot make the denial publication fail
+	// for an unrelated missing listener.
+	if err := f.s.Remove("published-routes", "route-fleet-b"); err != nil {
+		t.Fatal(err)
+	}
 	program.Instance.AdapterID = render.ServerAdapterManagedXray
 	program.Instance.Version = render.ManagedXrayVersion
 	program.Listener.Connection = domain.Connection{Protocol: "vless", Host: "127.0.0.1", Port: 22000}
+	// Replace the fixture's SOCKS principal; this synthetic legacy deployment
+	// must contain exactly the verified cardinality limit of VLESS principals.
+	program.Principals = nil
 	for i := 0; i < 1000; i++ {
-		program.Principals = append(program.Principals, domain.ServerPrincipal{SubjectID: fmt.Sprintf("sub_%043d", i), AccountID: "u_" + strings.Repeat("a", 43), RouteID: "public-route_" + strings.Repeat("b", 16), CredentialVersion: "credential_" + strings.Repeat("c", 16), Credential: domain.PrincipalCredential{UUID: fmt.Sprintf("00000000-0000-4000-8000-%012d", i)}, Action: domain.ActionRef{Kind: "direct"}, PolicyRevision: "topology_" + strings.Repeat("d", 16), CycleID: "cycle_" + strings.Repeat("e", 32)})
+		program.Principals = append(program.Principals, domain.ServerPrincipal{SubjectID: fmt.Sprintf("sub_%043d", i), AccountID: "u_" + strings.Repeat("a", 43), RouteID: "route-fleet-a", CredentialVersion: "credential_" + strings.Repeat("c", 16), Credential: domain.PrincipalCredential{UUID: fmt.Sprintf("00000000-0000-4000-8000-%012d", i)}, Action: domain.ActionRef{Kind: "direct"}, PolicyRevision: "topology_" + strings.Repeat("d", 16), CycleID: "cycle_" + strings.Repeat("e", 32)})
 	}
 	for _, record := range []struct {
 		kind, id string

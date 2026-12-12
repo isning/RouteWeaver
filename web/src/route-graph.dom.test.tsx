@@ -90,8 +90,8 @@ const instances = hosts.map((h) => ({
   id: `core-${h.id}`,
   hostId: h.id,
   name: `Core ${h.name}`,
-  adapterId: "routeweaver/xray",
-  version: "26.3.27",
+  adapterId: "routeweaver/managed-xray",
+  version: "26.10.31-rw1",
 }));
 const endpoints = hosts.map((h) => ({
   id: `entry-${h.id}`,

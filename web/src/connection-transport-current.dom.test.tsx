@@ -80,6 +80,78 @@ it("identifies implicit TCP as current without changing the draft when navigatio
   expect(JSON.parse(JSON.stringify(saved[0]))).toEqual(connection);
 });
 
+it("preserves outbound XHTTP request headers through the connection editor", async () => {
+  const initial: Connection = {
+    ...connection,
+    transport: { type: "xhttp", path: "/split", headers: { "X-Route": "fixture" } },
+  };
+  const saved: Connection[] = [];
+  render(
+    <UIProviders>
+      <Form initialValues={{ connection: initial }} onFinish={(values) => saved.push(normalizeConnection(values.connection as Connection))}>
+        <ConnectionFields targetCore="xray" />
+        <Button type="submit">Save connection</Button>
+      </Form>
+    </UIProviders>,
+  );
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "自定义请求头" }));
+  expect(screen.getByRole("textbox", { name: "请求头名称" })).toHaveProperty("value", "X-Route");
+  expect(screen.getByRole("textbox", { name: "请求头值" })).toHaveProperty("value", "fixture");
+  await user.click(screen.getByRole("button", { name: "Save connection" }));
+  await waitFor(() => expect(saved).toHaveLength(1));
+  expect(saved[0].transport?.headers).toEqual({ "X-Route": "fixture" });
+});
+
+it("preserves MASQUE connection settings in the current Xray editor", async () => {
+  const initial: Connection = {
+    protocol: "masque", host: "endpoint.test", port: 443,
+    username: "fixture-user", password: "fixture-password",
+    tls: { enabled: true, serverName: "endpoint.test", alpn: ["h2"] },
+    masque: { path: "/.well-known/masque/ip/{target}/{ipproto}/", authority: "endpoint.test", remoteDns: ["1.1.1.1"], headers: { "User-Agent": "chrome", "X-Route": "fixture" } },
+  };
+  const saved: Connection[] = [];
+  render(
+    <UIProviders>
+      <Form initialValues={{ connection: initial }} onFinish={(values) => saved.push(normalizeConnection(values.connection as Connection))}>
+        <ConnectionFields targetCore="xray" targetVersion="26.10.31" />
+        <Button type="submit">Save MASQUE</Button>
+      </Form>
+    </UIProviders>,
+  );
+  expect(screen.getByRole("textbox", { name: "请求域名（Authority）" })).toHaveProperty("value", "endpoint.test");
+  expect(screen.getByRole("textbox", { name: "隧道内 DNS" })).toHaveProperty("value", "1.1.1.1");
+  expect(screen.getByDisplayValue("User-Agent")).toBeTruthy();
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Save MASQUE" }));
+  await waitFor(() => expect(saved).toHaveLength(1));
+  expect(saved[0].protocol).toBe("masque");
+  expect(saved[0].masque?.remoteDns).toEqual(["1.1.1.1"]);
+  expect(saved[0].masque?.headers).toEqual({ "User-Agent": "chrome", "X-Route": "fixture" });
+  expect(saved[0].tls?.alpn).toEqual(["h2"]);
+});
+
+it("shows XHTTP listener flow controls without outbound request headers", async () => {
+  const initial: Connection = {
+    ...connection,
+    transport: { type: "xhttp", path: "/split", xhttpMaxBufferedPosts: 24, xhttpNoSseHeader: true, xhttpServerMaxHeaderBytes: 16384, xhttpPaddingObfsMode: true, xhttpPaddingKey: "x_padding", xhttpPaddingHeader: "X-Padding", xhttpPaddingPlacement: "queryInHeader", xhttpPaddingMethod: "repeat-x" },
+  };
+  render(
+    <UIProviders>
+      <Form initialValues={{ connection: initial }} onFinish={() => undefined}>
+        <ConnectionFields server targetCore="managed-xray" targetVersion="26.10.31-rw1" />
+      </Form>
+    </UIProviders>,
+  );
+  expect(screen.queryByRole("button", { name: "自定义请求头" })).toBeNull();
+  expect(screen.getByRole("textbox", { name: "填充参数名" })).toHaveProperty("value", "x_padding");
+  expect(screen.getByRole("textbox", { name: "填充请求头" })).toHaveProperty("value", "X-Padding");
+  await userEvent.setup().click(screen.getByRole("button", { name: "上行与流控" }));
+  expect(screen.getByRole("spinbutton", { name: "最多缓冲请求数" })).toHaveProperty("value", "24");
+  expect(screen.getByRole("spinbutton", { name: "请求头大小上限（字节）" })).toHaveProperty("value", "16384");
+  expect(screen.getByRole("switch", { name: "不发送 SSE 响应头" }).getAttribute("aria-checked")).toBe("true");
+});
+
 it.each([
   { prefix: ["connection"], initialValues: { connection } },
   {
@@ -140,14 +212,14 @@ it.each([
 it.each([
   { name: "explicit TCP", transport: { type: "tcp" }, current: "TCP" },
   {
-    name: "unsupported WebSocket",
-    transport: { type: "ws", path: "/retained" },
-    current: "WebSocket（此核心不支持）",
+    name: "unsupported gRPC",
+    transport: { type: "grpc", serviceName: "svc" },
+    current: "gRPC",
   },
   {
-    name: "unknown transport",
-    transport: { type: "future-transport" },
-    current: "future-transport（此核心不支持）",
+    name: "unsupported HTTP",
+    transport: { type: "http", path: "/h2" },
+    current: "HTTP 传输",
   },
   {
     name: "missing type in a present object",
@@ -179,7 +251,7 @@ it.each([
               stored.push(form.getFieldsValue(true).connection);
             }}
           >
-            <ConnectionFields server managedEntryTarget />
+            <ConnectionFields server targetCore="managed-sing-box" targetVersion="1.14.4-rw1" />
             <Button type="submit">Save connection</Button>
           </Form>
         </UIProviders>

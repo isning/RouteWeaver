@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import {
   act,
   cleanup,
@@ -22,6 +22,10 @@ const json = (value: unknown, status = 200) =>
     headers: { "Content-Type": "application/json" },
   });
 const clients: QueryClient[] = [];
+beforeAll(async () => {
+  // These tests exercise invitation receipts after the lazy admin route loads.
+  await import("./Admin");
+});
 beforeEach(() => {
   setToken("");
   setCSRF("");

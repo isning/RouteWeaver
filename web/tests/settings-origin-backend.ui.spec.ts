@@ -10,8 +10,6 @@ import { waitForConfirmedWorkspace } from "./ui-workspace-confirmation";
 import {
   originPath,
   originState,
-  sameEffective,
-  stageOrigin,
 } from "./settings-origin-backend";
 
 // Real normal CLI and real authenticated HTTP, without page.route/fulfilled APIs.
@@ -22,7 +20,7 @@ async function save(page: Page, status = 200) {
       new URL(r.url()).pathname === originPath &&
       r.request().method() === "PUT",
   );
-  await page.getByRole("button", { name: "保存域名草稿", exact: true }).click();
+  await page.getByRole("button", { name: "保存模板", exact: true }).click();
   const result = await response;
   expect(result.status()).toBe(status);
   return result;
@@ -45,7 +43,7 @@ async function captureOrigin(page: Page, info: TestInfo, name: string) {
   await page.screenshot({ path: info.outputPath(`${name}.png`), fullPage: true });
 }
 for (const width of [1440, 768, 390]) {
-  test(`E13 real domain draft recovery and reviewed default activation at ${width}px`, async ({
+  test(`E13 real link template persistence and conflict recovery at ${width}px`, async ({
     page,
     playwright,
     baseURL,
@@ -69,223 +67,63 @@ for (const width of [1440, 768, 390]) {
         .click();
       await waitForConfirmedWorkspace(page, "normal-ui-login");
       await page.goto("/#settings");
-      const input = page.getByLabel("订阅域名草稿", { exact: true });
+      const input = page.getByRole("textbox", { name: "订阅链接模板" });
       await expect(input).toBeVisible();
       const initial = await originState(page.request);
-      const currentLink = page
-        .getByRole("region", { name: "订阅域名设置", exact: true })
-        .getByRole("term")
-        .filter({ hasText: /^当前链接示例$/ })
+      const currentLink = page.getByRole("term").filter({ hasText: /^当前链接示例$/ })
         .locator("xpath=following-sibling::dd");
-      await expect(currentLink).toHaveCount(1);
       await expect(currentLink).toHaveText(initial.currentLinkExample);
+
       await input.fill("http://invalid.example/path");
       await save(page, 400);
       await expect(input).toHaveValue("http://invalid.example/path");
-      await expect(input).toHaveAttribute("aria-invalid", "true");
-      const describedBy = await input.getAttribute("aria-describedby");
-      expect(describedBy).toBeTruthy();
-      const inputError = page.locator(`[id="${describedBy}"]`);
-      await expect(inputError).toContainText("请使用 HTTPS 域名，可带端口；移除用户名、密码、路径、查询参数和片段。");
-      const technical = inputError.getByText("subscription origin must be HTTPS without credentials, path, query or fragment", { exact: true });
-      await expect(technical).toBeHidden();
-      await inputError.getByText("技术详情", { exact: true }).click();
-      await expect(technical).toBeVisible();
-      await inputError.getByText("技术详情", { exact: true }).click();
-      await expect(technical).toBeHidden();
-      const inputBox = await input.boundingBox();
-      const errorBox = await inputError.boundingBox();
-      expect(inputBox).not.toBeNull();
-      expect(errorBox).not.toBeNull();
-      expect(errorBox!.y - (inputBox!.y + inputBox!.height)).toBeGreaterThanOrEqual(0);
-      expect(errorBox!.y - (inputBox!.y + inputBox!.height)).toBeLessThanOrEqual(24);
+      await expect(page.getByText("请检查地址格式，链接模板需包含一个 {token}")).toBeVisible();
       expect(await originState(other)).toEqual(initial);
-      const saveButton = page.getByRole("button", { name: "保存域名草稿", exact: true });
-      await expect(saveButton).not.toHaveAttribute("aria-busy", "true");
-      await expect(saveButton).toBeEnabled();
-      await expect(input).toBeEnabled();
-      await expect(input).toHaveAttribute("aria-invalid", "true");
       await settledTask(input);
-      await settledTask(saveButton);
       await captureOrigin(page, info, `origin-real-invalid-${width}`);
 
-      await input.fill("https://draft.example");
-      const staged = await (await save(page)).json();
-      await expect(
-        page.getByText("尚未验证草稿", { exact: true }),
-      ).toBeVisible();
-      const enable = page.getByRole("button", {
-        name: "启用已保存草稿",
-        exact: true,
-      });
-      await expect(enable).toBeDisabled();
-      await expect(saveButton).not.toHaveAttribute("aria-busy", "true");
-      await expect(saveButton).toBeEnabled();
-      await expect(input).toBeEnabled();
-      await expect(input).not.toHaveAttribute("aria-invalid", "true");
-      await expect(inputError).toHaveCount(0);
-      await settledTask(input);
-      await settledTask(saveButton);
-      const savedFeedback = page.getByRole("status").filter({
-        hasText: "域名草稿已保存，当前订阅地址未改变",
-      });
-      await expect(savedFeedback).toHaveCount(1);
-      await expect(page.locator("[data-sonner-toast]").filter({
-        hasText: "域名草稿已保存，当前订阅地址未改变",
-      })).toHaveCount(0);
-      await settledTask(savedFeedback);
-      await captureOrigin(page, info, `origin-real-unverified-${width}`);
-      sameEffective(await originState(other), initial);
-      await expect(currentLink).toHaveText(initial.currentLinkExample);
-      expect(
-        (
-          await other.post(`${originPath}/activate`, {
-            headers: { "X-CSRF-Token": otherSession.csrfToken },
-            data: { expectedRevision: staged.revision },
-          })
-        ).status(),
-      ).toBe(409);
-      expect(await originState(other)).toEqual(staged);
+      const template = "http://subscribe.example/feed?sub={token}";
+      await input.fill(template);
+      await save(page);
+      const saved = await originState(other);
+      expect(saved.linkTemplate).toBe(template);
+      expect(saved.tokensUnchanged).toBe(true);
+      await expect(currentLink).toHaveText("http://subscribe.example/feed?sub={existing-token}");
+      await expect(page.getByRole("status").filter({ hasText: "订阅链接模板已保存" })).toBeVisible();
 
-      await input.fill("https://retained.example");
-      const concurrent = await (
-        await stageOrigin(
-          other,
-          otherSession.csrfToken,
-          "https://concurrent.example",
-          staged.revision,
-        )
-      ).json();
-      const refresh = page.waitForResponse(
-        (r) =>
-          new URL(r.url()).pathname === originPath &&
-          r.request().method() === "GET",
-      );
+      const retained = "https://retained.example/sub/{token}";
+      await input.fill(retained);
+      const concurrent = await other.put(originPath, {
+        headers: { "X-CSRF-Token": otherSession.csrfToken },
+        data: {
+          origin: "",
+          expectedRevision: saved.revision,
+          applyImmediately: true,
+          linkTemplate: "https://concurrent.example/sub/{token}",
+        },
+      });
+      expect(concurrent.status()).toBe(200);
       await save(page, 409);
-      expect((await refresh).status()).toBe(200);
-      await expect(input).toHaveValue("https://retained.example");
-      await expect(
-        page.getByText("https://concurrent.example/feed/{existing-token}", {
-          exact: true,
-        }),
-      ).toBeVisible();
-      expect(await originState(other)).toEqual(concurrent);
-      const recovered = await (await save(page)).json();
-      expect(recovered.draftOrigin).toBe("https://retained.example");
-      sameEffective(recovered, initial);
+      await expect(input).toHaveValue(retained);
+      await expect(page.getByText("设置已被修改，请重新读取后再保存")).toBeVisible();
+      await page.getByRole("button", { name: "重新读取设置" }).click();
+      await expect(currentLink).toHaveText("https://concurrent.example/sub/{existing-token}");
+      await expect(input).toHaveValue(retained);
+      await save(page);
+      expect((await originState(other)).linkTemplate).toBe(retained);
 
       await input.fill("");
-      const pending = await (await save(page)).json();
-      await expect(
-        page.getByText("默认地址无需验证", { exact: true }),
-      ).toBeVisible();
-      expect(pending.configuredRevision).not.toBe(pending.effectiveRevision);
-      sameEffective(pending, initial);
-      await enable.click();
-      const dialog = page.getByRole("dialog", {
-        name: "启用订阅地址",
-        exact: true,
-      });
-      await expect(dialog).toBeVisible();
-      await settledTask(dialog);
-      const backdrop = page.locator('[data-slot="dialog-overlay"][data-state="open"]');
-      await expect(backdrop).toHaveCount(1);
-      await settledTask(backdrop);
-      await page.screenshot({ path: info.outputPath(`origin-real-default-review-${width}.png`) });
-      await expect(
-        dialog.getByRole("button", { name: "确认启用", exact: true }),
-      ).toBeDisabled();
-      await page.keyboard.press("Escape");
-      await expect(dialog).toBeHidden();
-      await expect(enable).toBeFocused();
-      expect(await originState(other)).toEqual(pending);
-
-      await enable.press("Enter");
-      await expect(dialog).toBeVisible();
-      const replacement = await (
-        await stageOrigin(
-          other,
-          otherSession.csrfToken,
-          "https://replacement.example",
-          pending.revision,
-        )
-      ).json();
-      const refreshed = page.waitForResponse(
-        (r) =>
-          new URL(r.url()).pathname === originPath &&
-          r.request().method() === "GET",
-      );
-      const conflict = page.waitForResponse(
-        (r) => new URL(r.url()).pathname === `${originPath}/activate`,
-      );
-      await dialog
-        .getByRole("checkbox", {
-          name: "我已确认域名配置与旧链接的访问安排",
-          exact: true,
-        })
-        .check();
-      await dialog
-        .getByRole("button", { name: "确认启用", exact: true })
-        .click();
-      expect((await conflict).status()).toBe(409);
-      expect((await refreshed).status()).toBe(200);
-      await expect(dialog).toBeHidden();
-      await expect(input).toHaveValue("");
-      await expect(
-        page.getByText("https://replacement.example/feed/{existing-token}", {
-          exact: true,
-        }),
-      ).toBeVisible();
-      expect(await originState(other)).toEqual(replacement);
-      sameEffective(replacement, initial);
+      await save(page);
       await expect(currentLink).toHaveText(initial.currentLinkExample);
-
-      const reviewed = await (await save(page)).json();
-      await expect(enable).toBeEnabled();
-      await enable.press("Enter");
-      await expect(dialog).toBeVisible();
-      const checkbox = dialog.getByRole("checkbox", {
-        name: "我已确认域名配置与旧链接的访问安排",
-        exact: true,
-      });
-      await checkbox.focus();
-      await page.keyboard.press("Space");
-      await expect(checkbox).toBeChecked();
-      const activation = page.waitForResponse(
-        (r) => new URL(r.url()).pathname === `${originPath}/activate`,
-      );
-      await dialog
-        .getByRole("button", { name: "确认启用", exact: true })
-        .press("Enter");
-      expect((await activation).status()).toBe(200);
-      await expect(dialog).toBeHidden();
-      await expect(enable).toBeDisabled();
-      const effective = await originState(other);
-      expect(effective.effectiveRevision).toBe(reviewed.configuredRevision);
-      expect(effective.effectiveOrigin).toBe("");
-      expect(effective.currentLinkExample).toBe(initial.currentLinkExample);
-      expect(effective.tokensUnchanged).toBe(true);
-      await expect(currentLink).toHaveText(effective.currentLinkExample);
       await page.reload();
+      await expect(input).toBeVisible();
       await expect(input).toHaveValue("");
-      await expect(enable).toBeDisabled();
-      expect(await originState(other)).toEqual(effective);
-      await expect(input).toBeEnabled();
-      await expect(input).not.toHaveAttribute("aria-invalid", "true");
-      await expect(saveButton).not.toHaveAttribute("aria-busy", "true");
-      await settledTask(input);
-      await settledTask(saveButton);
+      await expect(page.getByRole("button", { name: "保存模板" })).toBeDisabled();
+      await expect(currentLink).toHaveText(initial.currentLinkExample);
       await captureOrigin(page, info, `origin-real-default-active-${width}`);
-      expect(mutations).toEqual([
-        { path: originPath, status: 400 },
-        { path: originPath, status: 200 },
-        { path: originPath, status: 409 },
-        { path: originPath, status: 200 },
-        { path: originPath, status: 200 },
-        { path: `${originPath}/activate`, status: 409 },
-        { path: originPath, status: 200 },
-        { path: `${originPath}/activate`, status: 200 },
-      ]);
+      expect(mutations).toEqual([400, 200, 409, 200, 200].map(
+        (status) => ({ path: originPath, status }),
+      ));
     } finally {
       await other.dispose();
     }

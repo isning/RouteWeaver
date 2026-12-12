@@ -40,6 +40,7 @@ for (const width of [1440, 390])
     requireLoopback(baseURL);
     const origin = new URL(baseURL!).origin;
     const fixtures: Record<string, unknown> = {
+      "/api/branding": { name: "RouteWeaver" },
       "/api/auth/me": {
         user: { id: "admin", name: "Admin", role: "admin" },
         csrfToken: "synthetic-group-csrf",
@@ -113,7 +114,7 @@ for (const width of [1440, 390])
       if (!(
         url.pathname === "/" ||
         url.pathname.startsWith("/assets/") ||
-        url.pathname === "/favicon.ico"
+        (url.pathname === "/favicon.ico" || url.pathname === "/theme-init.js" || url.pathname === "/icons/app-192.png")
       ))
         return refuse();
       return route.continue();

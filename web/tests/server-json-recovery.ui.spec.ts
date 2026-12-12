@@ -1,4 +1,5 @@
 import { writeFile } from "node:fs/promises";
+import { touchTargetMinimum } from "./target-size";
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./isolated-control-plane-fixture";
 import { requireLoopback } from "./account-security-backend";
@@ -20,6 +21,7 @@ for (const width of [1440, 390]) {
     requireLoopback(baseURL);
     const origin = new URL(baseURL!).origin;
     const fixtures: Record<string, unknown> = {
+      "/api/branding": { name: "RouteWeaver", timezone: "UTC+8", registration: "invite" },
       "/api/auth/me": { user: { id: "admin", name: "Route admin", role: "admin" }, csrfToken: "synthetic-route-csrf" },
       "/api/hosts": [], "/api/core-instances": [], "/api/managed-endpoints": [],
       "/api/links": [], "/api/server-deployments": [], "/api/me/inbox": [],
@@ -36,7 +38,7 @@ for (const width of [1440, 390]) {
         reads.push(url.pathname);
         return route.fulfill({ json: fixtures[url.pathname] });
       }
-      if (!(url.pathname === "/" || url.pathname.startsWith("/assets/") || url.pathname === "/favicon.ico")) return refuse();
+      if (!(url.pathname === "/" || url.pathname.startsWith("/assets/") || (url.pathname === "/favicon.ico" || url.pathname === "/theme-init.js" || url.pathname === "/icons/app-192.png"))) return refuse();
       return route.continue();
     });
     const inventory = new Inventory(page, info, "admin", "routes");
@@ -76,7 +78,7 @@ for (const width of [1440, 390]) {
       await capture("route-page-before-open");
       await expect(opener).toBeVisible({ timeout: 5000 });
       await opener.click({ timeout: 5000 });
-      const route = page.getByRole("dialog", { name: "新建转发路径", exact: true });
+      const route = page.getByRole("region", { name: "新建转发路径", exact: true });
       await inventory.stable(route);
       const name = route.getByRole("textbox", { name: "转发路径名称", exact: true });
       await name.fill("Retained route");
@@ -119,7 +121,7 @@ for (const width of [1440, 390]) {
           const rail = dialog.getAttribute("data-task-scroll") === "task" ? dialog : dialog.querySelector("[data-task-overlay-body]")!;
           const box = el.getBoundingClientRect(), clip = rail.getBoundingClientRect();
           return Math.min(box.bottom, clip.bottom, innerHeight) - Math.max(box.top, clip.top, 0);
-        })).toBeGreaterThanOrEqual(44);
+        })).toBeGreaterThanOrEqual(touchTargetMinimum(page));
         expect(blocked).toEqual([]);
       }
       await field.fill(corrected);

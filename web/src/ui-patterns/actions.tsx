@@ -26,6 +26,12 @@ export function ActionButton({
   keepFocusableWhilePending?: boolean;
   leadingIcon?: ReactNode;
 }) {
+  // Touch layouts keep 44px targets; desktop uses the console's 36px rhythm,
+  // and explicitly small actions keep a 32px compact rhythm.
+  const compact = ["sm", "xs", "icon-sm", "icon-xs"].includes(String(props.size));
+  const density = compact
+    ? "h-auto min-h-11 min-w-11 sm:min-h-8 sm:min-w-8"
+    : "h-auto min-h-11 min-w-11 sm:min-h-9 sm:min-w-9";
   if (asChild && isValidElement(children)) {
     const child = children as ReactElement<{
       children?: ReactNode;
@@ -37,7 +43,7 @@ export function ActionButton({
     return (
       <Button
         {...props}
-        className={cn("h-auto min-h-11 min-w-11", className)}
+        className={cn(density, className)}
         asChild
         disabled={disabled || pending}
         aria-disabled={
@@ -73,7 +79,7 @@ export function ActionButton({
     <Button
       type="button"
       {...props}
-      className={cn("h-auto min-h-11 min-w-11", className)}
+      className={cn(density, className)}
       disabled={disabled || (pending && !keepFocusableWhilePending)}
       aria-disabled={disabled || pending || props["aria-disabled"] || undefined}
       aria-busy={pending ? true : props["aria-busy"]}

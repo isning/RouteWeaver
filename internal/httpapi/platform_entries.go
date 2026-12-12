@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"github.com/go-chi/chi/v5"
 	"net/http"
+	"routeweaver/internal/auth"
 	"routeweaver/internal/domain"
-	"routeweaver/internal/render"
 	"routeweaver/internal/store"
 	"time"
 )
@@ -15,19 +15,65 @@ import (
 // never inferred from a route's transit chain or a node's server credentials.
 // Configuration records do not establish that a node has applied credentials.
 type PublicEntryGrant struct {
-	StaticPrincipal   bool              `json:"staticPrincipal,omitempty"`
-	OutputID          string            `json:"outputId,omitempty"`
-	OutputRevision    string            `json:"outputRevision,omitempty"`
-	PublishedRouteID  string            `json:"publishedRouteId,omitempty"`
-	SubjectID         string            `json:"subjectId,omitempty"`
-	DeploymentID      string            `json:"deploymentId,omitempty"`
-	Revoked           bool              `json:"revoked,omitempty"`
-	ID                string            `json:"id"`
-	UserID            string            `json:"userId"`
-	RouteID           string            `json:"routeId"`
-	Name              string            `json:"name"`
-	CredentialVersion string            `json:"credentialVersion"`
-	Connection        domain.Connection `json:"connection"`
+	StaticPrincipal          bool                       `json:"staticPrincipal,omitempty"`
+	OutputID                 string                     `json:"outputId,omitempty"`
+	OutputRevision           string                     `json:"outputRevision,omitempty"`
+	PublishedRouteID         string                     `json:"publishedRouteId,omitempty"`
+	SubjectID                string                     `json:"subjectId,omitempty"`
+	DeploymentID             string                     `json:"deploymentId,omitempty"`
+	Revoked                  bool                       `json:"revoked,omitempty"`
+	ID                       string                     `json:"id"`
+	UserID                   string                     `json:"userId"`
+	RouteID                  string                     `json:"routeId"`
+	Name                     string                     `json:"name"`
+	CredentialVersion        string                     `json:"credentialVersion"`
+	Connection               domain.Connection          `json:"connection"`
+	RouteAction              domain.ActionRef           `json:"routeAction,omitempty"`
+	TransitCredentials       []TransitCredentialBinding `json:"transitCredentials,omitempty"`
+	OpenVPNClientCertificate string                     `json:"openVpnClientCertificate,omitempty"`
+	OpenVPNClientKey         string                     `json:"openVpnClientKey,omitempty"`
+}
+
+// TransitCredentialBinding is tenant-private server-to-server authentication.
+// It is never projected into a client profile or the public entry reveal view.
+type TransitCredentialBinding struct {
+	EndpointID string                     `json:"endpointId"`
+	Credential domain.PrincipalCredential `json:"credential"`
+	Action     domain.ActionRef           `json:"action"`
+}
+
+type entryRevocationResponse struct {
+	OK                 bool   `json:"ok"`
+	Status             string `json:"status" enum:"revoked"`
+	DeploymentRequired bool   `json:"deploymentRequired,omitempty" doc:"Apply the deployment to revoke access on the running core."`
+}
+
+type entrySecretReveal struct {
+	StaticPrincipal          bool              `json:"staticPrincipal,omitempty"`
+	OutputID                 string            `json:"outputId,omitempty"`
+	OutputRevision           string            `json:"outputRevision,omitempty"`
+	PublishedRouteID         string            `json:"publishedRouteId,omitempty"`
+	SubjectID                string            `json:"subjectId,omitempty"`
+	DeploymentID             string            `json:"deploymentId,omitempty"`
+	Revoked                  bool              `json:"revoked,omitempty"`
+	ID                       string            `json:"id"`
+	UserID                   string            `json:"userId"`
+	RouteID                  string            `json:"routeId"`
+	Name                     string            `json:"name"`
+	CredentialVersion        string            `json:"credentialVersion"`
+	Connection               domain.Connection `json:"connection"`
+	OpenVPNClientCertificate string            `json:"openVpnClientCertificate,omitempty"`
+	OpenVPNClientKey         string            `json:"openVpnClientKey,omitempty"`
+}
+
+func revealEntrySecret(v PublicEntryGrant) entrySecretReveal {
+	return entrySecretReveal{
+		StaticPrincipal: v.StaticPrincipal, OutputID: v.OutputID, OutputRevision: v.OutputRevision,
+		PublishedRouteID: v.PublishedRouteID, SubjectID: v.SubjectID, DeploymentID: v.DeploymentID,
+		Revoked: v.Revoked, ID: v.ID, UserID: v.UserID, RouteID: v.RouteID, Name: v.Name,
+		CredentialVersion: v.CredentialVersion, Connection: v.Connection,
+		OpenVPNClientCertificate: v.OpenVPNClientCertificate, OpenVPNClientKey: v.OpenVPNClientKey,
+	}
 }
 
 func (h *server) registerEntryAdmin(r chi.Router) {
@@ -37,7 +83,7 @@ func (h *server) registerEntryAdmin(r chi.Router) {
 			storeError(w, e)
 			return
 		}
-		out := []map[string]any{}
+		out := []platformEntrySummary{}
 		for _, b := range raw {
 			var v PublicEntryGrant
 			if e = json.Unmarshal(b, &v); e != nil {
@@ -47,7 +93,7 @@ func (h *server) registerEntryAdmin(r chi.Router) {
 			summary := entrySummary(v)
 			if v.PublishedRouteID != "" && !v.Revoked {
 				if _, err := h.effectivePublishedGrant(v); err == nil {
-					summary["status"] = "effective"
+					summary.Status = "effective"
 				}
 			}
 			out = append(out, summary)
@@ -77,7 +123,7 @@ func (h *server) registerEntryAdmin(r chi.Router) {
 			fail(w, 503, "required audit unavailable")
 			return
 		}
-		writeJSON(w, 200, v)
+		writeJSON(w, 200, revealEntrySecret(v))
 	})
 	r.Delete("/users/{id}/entries/{entryId}", func(w http.ResponseWriter, r *http.Request) {
 		user, id := chi.URLParam(r, "id"), chi.URLParam(r, "entryId")
@@ -92,12 +138,14 @@ func (h *server) registerEntryAdmin(r chi.Router) {
 			storeError(w, err)
 			return
 		}
-		if grant.StaticPrincipal {
-			if err := h.revokeStaticPrincipal(kind, raw, grant, current(r).Account.ID); err != nil {
+		var pathProbe domain.ForwardingPath
+		hasForwardingPath := grant.PublishedRouteID != "" && h.s.Get("forwarding-paths", grant.PublishedRouteID, &pathProbe) == nil
+		if grant.StaticPrincipal || hasForwardingPath {
+			if _, err := h.revokeEntries([]entryRevocation{{kind: kind, raw: raw, grant: grant}}, current(r).Account.ID, nil); err != nil {
 				storeError(w, err)
 				return
 			}
-			writeJSON(w, 200, map[string]any{"ok": true, "status": "revoked", "deploymentRequired": true})
+			writeJSON(w, 200, entryRevocationResponse{OK: true, Status: "revoked", DeploymentRequired: true})
 			return
 		}
 		e := h.s.UpdateRecords(store.TenantKind(user, "platform-entries"), id, func(raw json.RawMessage) ([]store.RecordWrite, error) {
@@ -119,7 +167,7 @@ func (h *server) registerEntryAdmin(r chi.Router) {
 			storeError(w, e)
 			return
 		}
-		writeJSON(w, 200, map[string]any{"ok": true, "status": "revoked"})
+		writeJSON(w, 200, entryRevocationResponse{OK: true, Status: "revoked"})
 	})
 	r.Post("/users/{id}/entries", func(w http.ResponseWriter, r *http.Request) {
 		var v PublicEntryGrant
@@ -223,46 +271,258 @@ func (h *server) registerEntryAdmin(r chi.Router) {
 	})
 }
 
-// A static credential remains usable on the node until the revised
-// configuration is applied. Record both changes in one transaction.
+type entryRevocation struct {
+	kind  string
+	raw   json.RawMessage
+	grant PublicEntryGrant
+}
+
+type publishedPrincipalRevocationResponse struct {
+	Status        string   `json:"status" enum:"revoked"`
+	Count         int      `json:"count"`
+	DeploymentIDs []string `json:"deploymentIds"`
+}
+
+type publishedPrincipalRevocationRequest struct {
+	Entries []struct {
+		AccountID         string `json:"accountId"`
+		RouteID           string `json:"routeId,omitempty"`
+		EntryID           string `json:"entryId"`
+		CredentialVersion string `json:"credentialVersion"`
+	} `json:"entries"`
+}
+
+func (h *server) revokePublishedPrincipalBatch(w http.ResponseWriter, r *http.Request) {
+	var in publishedPrincipalRevocationRequest
+	if !decode(w, r, &in) {
+		return
+	}
+	if len(in.Entries) < 2 || len(in.Entries) > 100 {
+		fail(w, 400, "select 2 to 100 entries")
+		return
+	}
+	routeID := chi.URLParam(r, "id")
+	var scope []store.RecordCompare
+	validatedRoutes := map[string]string{}
+	for _, entry := range in.Entries {
+		if entry.RouteID != "" && entry.RouteID != routeID {
+			var err error
+			validatedRoutes, scope, err = h.batchRevocationScope(routeID, entry.RouteID, validatedRoutes, scope)
+			if err != nil {
+				storeError(w, err)
+				return
+			}
+		}
+	}
+	seen := make(map[[2]string]bool, len(in.Entries))
+	revocations := make([]entryRevocation, 0, len(in.Entries))
+	for _, entry := range in.Entries {
+		key := [2]string{entry.AccountID, entry.EntryID}
+		if seen[key] || !domain.ValidID(entry.AccountID) || !domain.ValidID(entry.EntryID) || !domain.ValidID(entry.CredentialVersion) {
+			fail(w, 400, "each entry must have a distinct account and entry pair and a valid version")
+			return
+		}
+		seen[key] = true
+		target := entryRevocation{kind: store.TenantKind(entry.AccountID, "platform-entries")}
+		if err := h.s.Get(target.kind, entry.EntryID, &target.raw); err != nil {
+			storeError(w, err)
+			return
+		}
+		if err := json.Unmarshal(target.raw, &target.grant); err != nil {
+			storeError(w, err)
+			return
+		}
+		grant := target.grant
+		selectedRoute := entry.RouteID
+		if selectedRoute == "" {
+			selectedRoute = routeID
+		}
+		if expectedDeployment := validatedRoutes[selectedRoute]; expectedDeployment != "" && grant.DeploymentID != expectedDeployment {
+			fail(w, 409, "entry deployment no longer matches the selected route")
+			return
+		}
+		if grant.ID != entry.EntryID || grant.UserID != entry.AccountID || grant.PublishedRouteID != selectedRoute || grant.RouteID != selectedRoute || grant.OutputID != "" || grant.CredentialVersion != entry.CredentialVersion {
+			fail(w, 409, "entry no longer matches the selected published route and credential version")
+			return
+		}
+		revocations = append(revocations, target)
+	}
+	deployments, err := h.revokeEntries(revocations, current(r).Account.ID, scope)
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	writeJSON(w, 200, publishedPrincipalRevocationResponse{Status: "revoked", Count: len(revocations), DeploymentIDs: deployments})
+}
+
+func (h *server) batchRevocationScope(anchorID, selectedID string, validated map[string]string, compares []store.RecordCompare) (map[string]string, []store.RecordCompare, error) {
+	if _, ok := validated[selectedID]; ok {
+		return validated, compares, nil
+	}
+	if !domain.ValidID(selectedID) {
+		return nil, nil, store.ErrConflict
+	}
+	var anchor, selected domain.PublishedRoute
+	var anchorRaw, selectedRaw, deploymentRaw json.RawMessage
+	for _, item := range []struct {
+		id    string
+		raw   *json.RawMessage
+		route *domain.PublishedRoute
+	}{{anchorID, &anchorRaw, &anchor}, {selectedID, &selectedRaw, &selected}} {
+		if err := h.s.Get("published-routes", item.id, item.raw); err != nil {
+			return nil, nil, err
+		}
+		if err := json.Unmarshal(*item.raw, item.route); err != nil {
+			return nil, nil, err
+		}
+	}
+	if anchor.DeploymentID != selected.DeploymentID {
+		return nil, nil, store.ErrConflict
+	}
+	if err := h.s.Get("server-deployments", anchor.DeploymentID, &deploymentRaw); err != nil {
+		return nil, nil, err
+	}
+	var deployment ServerDeployment
+	if err := json.Unmarshal(deploymentRaw, &deployment); err != nil {
+		return nil, nil, err
+	}
+	coreByListener := make(map[string]string, len(deployment.IR.Programs))
+	for _, program := range deployment.IR.Programs {
+		coreByListener[program.Listener.ID] = program.Instance.ID
+	}
+	core := coreByListener[anchor.Path.Entry]
+	if core == "" || core != coreByListener[selected.Path.Entry] {
+		return nil, nil, store.ErrConflict
+	}
+	if validated[anchorID] == "" {
+		compares = append(compares, store.RecordCompare{Kind: "published-routes", ID: anchorID, Expected: anchorRaw},
+			store.RecordCompare{Kind: "server-deployments", ID: anchor.DeploymentID, Expected: deploymentRaw})
+	}
+	validated[anchorID], validated[selectedID] = anchor.DeploymentID, selected.DeploymentID
+	compares = append(compares, store.RecordCompare{Kind: "published-routes", ID: selectedID, Expected: selectedRaw})
+	return validated, compares, nil
+}
+
+// A static credential remains usable on the node until its revised draft is applied.
 func (h *server) revokeStaticPrincipal(kind string, raw json.RawMessage, grant PublicEntryGrant, actor string) error {
 	if grant.Revoked {
 		return nil
 	}
-	var previous json.RawMessage
-	if err := h.s.Get("server-deployments", grant.DeploymentID, &previous); err != nil {
-		return err
+	_, err := h.revokeEntries([]entryRevocation{{kind: kind, raw: raw, grant: grant}}, actor, nil)
+	return err
+}
+
+func (h *server) revokeEntries(targets []entryRevocation, actor string, compares []store.RecordCompare) ([]string, error) {
+	type deploymentUpdate struct {
+		ServerDeployment
+		previous json.RawMessage
+		changed  bool
 	}
-	var deployment ServerDeployment
-	if err := json.Unmarshal(previous, &deployment); err != nil {
-		return err
+	type pathUpdate struct {
+		domain.ForwardingPath
+		previous json.RawMessage
+		changed  bool
 	}
-	for i := range deployment.IR.Programs {
-		program := &deployment.IR.Programs[i]
-		if program.Instance.AdapterID != render.ServerAdapterSingBox && program.Instance.AdapterID != render.ServerAdapterXray {
+	deployments := make(map[string]*deploymentUpdate)
+	deploymentIDs := []string{}
+	paths := make(map[string]*pathUpdate)
+	pathIDs := []string{}
+	var writes []store.RecordWrite
+	now := time.Now().UTC()
+	for _, target := range targets {
+		grant := target.grant
+		compares = append(compares, store.RecordCompare{Kind: target.kind, ID: grant.ID, Expected: target.raw})
+		if grant.PublishedRouteID != "" && !grant.Revoked {
+			pu := paths[grant.PublishedRouteID]
+			if pu == nil {
+				var prev json.RawMessage
+				if err := h.s.Get("forwarding-paths", grant.PublishedRouteID, &prev); err == nil {
+					var fp domain.ForwardingPath
+					if err := json.Unmarshal(prev, &fp); err != nil {
+						return nil, err
+					}
+					pu = &pathUpdate{ForwardingPath: fp, previous: prev}
+					paths[grant.PublishedRouteID] = pu
+					pathIDs = append(pathIDs, grant.PublishedRouteID)
+				}
+			}
+			if pu != nil && grant.SubjectID != "" {
+				for i := range pu.Hops {
+					hop := &pu.Hops[i]
+					filteredPrincipals := hop.Principals[:0]
+					for _, pr := range hop.Principals {
+						if pr.SubjectID == grant.SubjectID && pr.RouteID == grant.RouteID {
+							pu.changed = true
+							continue
+						}
+						filteredPrincipals = append(filteredPrincipals, pr)
+					}
+					hop.Principals = filteredPrincipals
+					if len(hop.Connectors) > 0 {
+						filteredConns := hop.Connectors[:0]
+						for _, c := range hop.Connectors {
+							if i+1 < len(pu.Hops) && pu.Hops[i+1].Kind == domain.PublishedHopManaged &&
+								c.ID == transitConnectorID(grant.SubjectID, pu.Hops[i+1].EndpointID) {
+								pu.changed = true
+								continue
+							}
+							filteredConns = append(filteredConns, c)
+						}
+						hop.Connectors = filteredConns
+					}
+				}
+				if pu.changed {
+					pu.UpdatedAt = now
+				}
+			}
+		}
+		if grant.StaticPrincipal {
+			update := deployments[grant.DeploymentID]
+			if update == nil {
+				update = &deploymentUpdate{}
+				if err := h.s.Get("server-deployments", grant.DeploymentID, &update.previous); err != nil {
+					return nil, err
+				}
+				if err := json.Unmarshal(update.previous, &update.ServerDeployment); err != nil {
+					return nil, err
+				}
+				deployments[grant.DeploymentID] = update
+				deploymentIDs = append(deploymentIDs, grant.DeploymentID)
+			}
+			if !grant.Revoked {
+				update.changed = true
+				update.Status, update.UpdatedAt = "draft", now
+			}
+		}
+		if grant.Revoked {
 			continue
 		}
-		var kept []domain.ServerPrincipal
-		for _, principal := range program.Principals {
-			if principal.SubjectID == grant.SubjectID && principal.AccountID == grant.UserID && principal.RouteID == grant.RouteID && principal.CredentialVersion == grant.CredentialVersion {
-				continue
-			}
-			kept = append(kept, principal)
+		grant.Revoked = true
+		auditID, err := auth.Token()
+		if err != nil {
+			return nil, err
 		}
-		program.Principals = kept
+		audit := store.AuditEvent{ID: auditID, ActorID: actor, Action: "entry.revoked", TargetID: grant.UserID + ":" + grant.ID, At: now}
+		writes = append(writes, store.RecordWrite{Kind: target.kind, ID: grant.ID, Value: grant}, store.RecordWrite{Kind: "audit", ID: audit.ID, Value: audit})
 	}
-	now := time.Now().UTC()
-	grant.Revoked = true
-	deployment.Status, deployment.UpdatedAt = "draft", now
-	audit := store.AuditEvent{ID: fmt.Sprintf("%d", now.UnixNano()), ActorID: actor, Action: "entry.revoked", TargetID: grant.UserID + ":" + grant.ID, At: now}
-	return h.s.CompareAndPutRecords([]store.RecordCompare{
-		{Kind: kind, ID: grant.ID, Expected: raw},
-		{Kind: "server-deployments", ID: deployment.ID, Expected: previous},
-	}, []store.RecordWrite{
-		{Kind: kind, ID: grant.ID, Value: grant},
-		{Kind: "server-deployments", ID: deployment.ID, Value: deployment},
-		{Kind: "audit", ID: audit.ID, Value: audit},
-	})
+	for _, id := range deploymentIDs {
+		update := deployments[id]
+		compares = append(compares, store.RecordCompare{Kind: "server-deployments", ID: id, Expected: update.previous})
+		if update.changed {
+			writes = append(writes, store.RecordWrite{Kind: "server-deployments", ID: id, Value: update.ServerDeployment})
+		}
+	}
+	for _, id := range pathIDs {
+		pu := paths[id]
+		compares = append(compares, store.RecordCompare{Kind: "forwarding-paths", ID: id, Expected: pu.previous})
+		if pu.changed {
+			writes = append(writes, store.RecordWrite{Kind: "forwarding-paths", ID: id, Value: pu.ForwardingPath})
+		}
+	}
+	if err := h.s.CompareAndPutRecords(compares, writes); err != nil {
+		return nil, err
+	}
+	return deploymentIDs, nil
 }
 
 func (h *server) resolveEntry(owner, id string) (domain.ClientEndpoint, error) {
@@ -313,16 +573,35 @@ func (h *server) resolveEntryWithReader(owner, id string, reader tenantRecordRea
 		return domain.ClientEndpoint{}, fmt.Errorf("platform route is not entitled")
 	}
 	if grant.PublishedRouteID != "" {
-		connection, err := h.effectivePublishedGrant(grant)
+		bundle, err := h.appliedPublishedPathBundle(grant.PublishedRouteID)
+		if err != nil {
+			return domain.ClientEndpoint{}, err
+		}
+		connection, err := connectionForPublishedGrant(grant, bundle.Entry)
 		if err != nil {
 			return domain.ClientEndpoint{}, err
 		}
 		grant.Connection = connection
+		return domain.ClientEndpoint{ID: grant.ID, Name: grant.Name, OwnerID: owner, Origin: "platform-entry", Connection: grant.Connection, Provenance: []domain.SourceRef{{SourceID: grant.RouteID, SnapshotID: grant.CredentialVersion, EndpointID: grant.ID}}}, nil
 	}
 	return domain.ClientEndpoint{ID: grant.ID, Name: grant.Name, OwnerID: owner, Origin: "platform-entry", Connection: grant.Connection, Provenance: []domain.SourceRef{{SourceID: grant.RouteID, SnapshotID: grant.CredentialVersion, EndpointID: grant.ID}}}, nil
 }
 
-func entrySummary(v PublicEntryGrant) map[string]any {
+type platformEntrySummary struct {
+	ID                   string `json:"id"`
+	Name                 string `json:"name"`
+	RouteID              string `json:"routeId"`
+	CredentialVersion    string `json:"credentialVersion"`
+	Status               string `json:"status" enum:"configured-unverified,pending-deployment,effective,revoked"`
+	Revoked              bool   `json:"revoked"`
+	PublishedRouteID     string `json:"publishedRouteId"`
+	SubjectID            string `json:"subjectId"`
+	DeploymentID         string `json:"deploymentId"`
+	StaticPrincipal      bool   `json:"staticPrincipal"`
+	IndependentlyMetered bool   `json:"independentlyMetered"`
+}
+
+func entrySummary(v PublicEntryGrant) platformEntrySummary {
 	status := "configured-unverified"
 	if v.PublishedRouteID != "" {
 		status = "pending-deployment"
@@ -330,5 +609,9 @@ func entrySummary(v PublicEntryGrant) map[string]any {
 	if v.Revoked {
 		status = "revoked"
 	}
-	return map[string]any{"id": v.ID, "name": v.Name, "routeId": v.RouteID, "credentialVersion": v.CredentialVersion, "status": status, "revoked": v.Revoked, "publishedRouteId": v.PublishedRouteID, "subjectId": v.SubjectID, "deploymentId": v.DeploymentID, "staticPrincipal": v.StaticPrincipal}
+	return platformEntrySummary{
+		ID: v.ID, Name: v.Name, RouteID: v.RouteID, CredentialVersion: v.CredentialVersion,
+		Status: status, Revoked: v.Revoked, PublishedRouteID: v.PublishedRouteID, SubjectID: v.SubjectID,
+		DeploymentID: v.DeploymentID, StaticPrincipal: v.StaticPrincipal, IndependentlyMetered: v.OutputID != "",
+	}
 }

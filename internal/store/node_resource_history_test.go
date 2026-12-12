@@ -46,8 +46,8 @@ func TestNodeHistoryCapacityCleanupAndConfigurationIsolation(t *testing.T) {
 		t.Fatal(e)
 	}
 	v, e = db.NodeResourceHistory(context.Background(), "node", now)
-	if e != nil || len(v.Points) != 0 {
-		t.Fatal("mixed differently configured interfaces", e)
+	if e != nil || len(v.Points) != 1 {
+		t.Fatalf("billing-interface settings discarded node-wide history: points=%d err=%v", len(v.Points), e)
 	}
 	if e = db.Put("node-resource-history", "node", map[string]any{"points": make([]observability.ResourcePoint, 289)}); e != nil {
 		t.Fatal(e)

@@ -49,6 +49,10 @@ for (const width of [1440, 390]) {
       if (!url.pathname.startsWith("/api/")) return route.continue();
       const entry = { method: request.method(), path: url.pathname + url.search, outcome: "" };
       requests.push(entry);
+      if (url.pathname === "/api/branding" && !url.search) {
+        entry.outcome = "branding";
+        return route.fulfill({ json: { name: "RouteWeaver" } });
+      }
       if (url.pathname === "/api/auth/me" && !url.search) {
         entry.outcome = "session";
         return route.fulfill({ json: { user: { id: "reader", name: "Reader", role: "user", passwordChangeRequired: false }, csrfToken: "synthetic" } });

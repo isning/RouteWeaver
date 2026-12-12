@@ -10,7 +10,7 @@ This package is the local runtime/application seam, separate from `internal/rend
 - A single serialized mutation lane including restart recovery and policy restrictions. Unknown native completion prevents the next mutation until actual quiescence/identity can be observed. Restart does not optimistically replay a pending activation.
 - A known **not-applied** failure can restore the uncommitted file pointer. A deployment rollback is a new generation with an explicitly selected old artifact and current authorization. Atomic file pointer replacement is not atomic process replacement or a distributed transaction.
 - Bounded native command execution without a shell, clean environment, exact runtime-version checks, capped output, timeout and stable-handle cancellation. Native error output is not exposed because it can contain secrets.
-- `PolicyLease` checks access permission, quota certainty, explicit validity duration and observed clock rollback. Accepted denials supersede old allowed leases. Unknown first activation is still restricted on expiry. The stock process restrictor stops its whole owned instance; it is not per-account native session revocation. The separately identified managed Xray adapter adds the per-account enforcement path described below; stock adapters do not inherit it.
+- `PolicyLease` checks access permission, quota certainty, explicit validity duration and observed clock rollback. Accepted denials supersede old allowed leases. Unknown first activation is still restricted on expiry. Only the managed server adapters (`routeweaver/managed-xray` and `routeweaver/managed-sing-box`) are supported, adding the per-account enforcement path described below.
 - A bounded durable meter outbox with explicit source/counter epoch, subject/route/policy/cycle attribution, decimal-string counters/sequences, digest-bound ordered ACK, restart replay and duplicate-last-ACK idempotency. It reports raw cumulative evidence, not quota debits. Limits: 128 pending batches, 1,000 samples/batch, 1 MiB/batch, 8 MiB total serialized outbox. Full queues reject collection rather than silently drop evidence.
 - Concrete outbound HTTP transport: operator-supplied scoped bearer, node/epoch headers, verified TLS, redirects disabled, no ambient proxy, strict response decoding, 12 MiB body bound, finite context-aware backoff, idempotency keys for POSTs and meter receipt integrity checks. Literal loopback HTTP requires explicit test opt-in. No insecure-TLS mode exists.
 - `RunDriver`: desired poll → reconcile → report; durable meter drain → exact ACK; independent lease timer unaffected by slow control-plane requests; bounded session by default or explicit continuous foreground mode, and cleanup on cancellation. Serialized bounded re-observation occurs before each outbound report and on the lease timer, including previously conformant runtimes. No network request happens merely by importing the package or starting the default fixture CLI.
@@ -19,10 +19,10 @@ This package is the local runtime/application seam, separate from `internal/rend
 
 The checker paths are source-verified and executable versions are checked on every validation:
 
-- Xray **26.3.27**: `version`; `run -test -format json -config FILE`. [Pinned source](https://github.com/XTLS/Xray-core/blob/d2758a023cd7f4174a5a5fa4ff66e487d4342ba0/main/run.go).
-- sing-box **1.14.3**: `version -n`; `check -c FILE`. [Check implementation](https://github.com/SagerNet/sing-box/blob/7054cac5124465ffdb145870d7c01885566711b1/cmd/sing-box/cmd_check.go), [flags](https://github.com/SagerNet/sing-box/blob/7054cac5124465ffdb145870d7c01885566711b1/cmd/sing-box/cmd.go).
+- `routeweaver/managed-xray@26.10.31-rw1`: `version`; `run -test -format json -config FILE` (and client compatibility checks against Xray 26.3.27 / 26.10.31). [Pinned source](https://github.com/XTLS/Xray-core/blob/d2758a023cd7f4174a5a5fa4ff66e487d4342ba0/main/run.go).
+- `routeweaver/managed-sing-box@1.14.4-rw1`: `version -n`; `check -c FILE` (and client compatibility checks against sing-box 1.14.3 / 1.14.4). [Check implementation](https://github.com/SagerNet/sing-box/blob/7054cac5124465ffdb145870d7c01885566711b1/cmd/sing-box/cmd_check.go), [flags](https://github.com/SagerNet/sing-box/blob/7054cac5124465ffdb145870d7c01885566711b1/cmd/sing-box/cmd.go).
 
-`NativeChecker` is validation-only. `ProcessSupervisor` is a separate explicit local opt-in: Xray `run -format json -config FILE`, sing-box `run -c FILE`. [sing-box run source](https://github.com/SagerNet/sing-box/blob/7054cac5124465ffdb145870d7c01885566711b1/cmd/sing-box/cmd_run.go).
+`NativeChecker` is validation-only. `ProcessSupervisor` is a separate explicit local opt-in: managed Xray `run -format json -config FILE`, managed sing-box `run -c FILE`. [sing-box run source](https://github.com/SagerNet/sing-box/blob/7054cac5124465ffdb145870d7c01885566711b1/cmd/sing-box/cmd_run.go).
 
 The supervisor starts direct child processes from explicit trusted executables and staged files. It observes Linux boot ID, PID, start ticks, resolved executable and process-group identity. Stop opens a **pidfd before final identity verification**, then signals only that stable leader, not a reusable PID/group. Unknown descendants block reconciliation, including leader exit/cancellation during startup grace; a direct child exit does not establish group absence. No service manager, host route, TUN, firewall or cgroup is modified by the supervisor. The supplied native configuration must itself be trusted and appropriate for the execution environment; this is not an OS sandbox for arbitrary native files.
 
@@ -36,13 +36,7 @@ The package trusts an explicitly supplied binary path. `scripts/native-cores.sh`
 
 ## Managed account enforcement
 
-`routeweaver/managed-xray@26.3.27-rw1` is a separate executable embedding the
-unchanged pinned Xray module, not a capability of stock Xray or sing-box. Its
-positively tested Linux-amd64 entry envelope is authenticated VLESS raw TCP,
-optionally TLS, with TCP payload and independent native mux streams. Vision,
-REALITY, UDP and other entry protocols/transports are rejected, not silently
-weakened. See `runtimes/xray/README.md` in the repository, or `MANAGED-XRAY.md`
-in the application package, for the exact profile and destination policy.
+`routeweaver/managed-xray@26.10.31-rw1` and `routeweaver/managed-sing-box@1.14.4-rw1` are the two managed server executables embedding unchanged pinned Xray and sing-box cores. See `runtimes/xray/README.md` (`MANAGED-XRAY.md` in the package) and `runtimes/sing-box/README.md` (`MANAGED-SING-BOX.md` in the package) for each core's supported listener protocols, transports, and destination policy.
 
 The agent supplies inherited private pipes and exact immutable principal/route
 bindings. The control plane transactionally admits account-global normalized IPs
@@ -117,7 +111,7 @@ Executed successfully in this workspace:
 - Durable meter sequence/receipt/restart tests; outbound TLS/auth/scope/retry/redirect/strict-JSON tests; full synthetic TLS desired → reconciliation → observed report → meter ACK driver test; slow-control-plane lease-expiry test.
 - **Real Xray** process start, observe, restart/recover, generation replacement and verified cleanup.
 - **Real Xray two-hop loopback SOCKS**: fixture-authenticated client → owned core A → owned core B → local TCP echo. Stopping B makes a fresh flow fail rather than silently bypassing it. These smoke configurations are handwritten runtime fixtures, not evidence about the server renderer or complete product deployment path.
-- **Separately joined managed CP/native path**: `TestNativePublishedManagedPrincipalEndToEnd` provisions principals through the real local API, applies immutable rendered artifacts through the agent, and measures actual native payload and exact quota settlement, including packaged TLS and group/stream limits. The integrated managed gate also covers selective principal paths and broker-EOF shutdown/final journal. This is stronger than the handwritten stock smoke fixture, but still not real-VPS acceptance.
+- **Separately joined managed CP/native path**: `TestNativePublishedManagedPrincipalEndToEnd` provisions principals through the real local API, applies immutable rendered artifacts through the agent, and measures actual native payload and exact quota settlement, including packaged TLS and group/stream limits. The integrated managed gate also covers selective principal paths and broker-EOF shutdown/final journal. This is still not real-VPS acceptance.
 
 **Blocked, not passed:** sing-box actual `run` in this workspace fails before listeners with `initialize network: create netlink socket: operation not permitted`. Native `check` does pass. No privilege/network-setting bypass was attempted. Select sing-box runtime tests only in a permitted environment using `ROUTEWEAVER_NATIVE_PROCESS_TESTS=xray,sing-box`.
 
@@ -130,98 +124,13 @@ Executed successfully in this workspace:
 3. Isolated sing-box runtime evidence is blocked here. Verify it in a permitted environment before enabling that target for production.
 4. Durable launch intent is recorded before spawning. A crash between spawn and completed PID journal leaves an explicit unknown/pending record, not permission to spawn another core. Parent-death signaling limits direct-child survival but is not a proof covering all OS crashes or descendants. Resolve the birth window and descendant model before production supervision.
 5. Private local POSIX storage, working fsync/atomic rename/locking, Linux `/proc`/pidfd availability and a trusted binary/root are assumptions. Network filesystems, administrator out-of-band edits, disk corruption, process-ID identity guarantees across hostile OS behavior and unbounded artifact retention are not solved.
-6. Stock Xray/sing-box process supervision supplies whole-instance restriction, not managed per-account termination or quota enforcement. The managed adapter has positive native per-account revoke, local expiry, shared rate and finite-ceiling evidence within its explicit VLESS TCP/TLS envelope. Its at-most-30-second leases are distinct from the configured instance `PolicyLease`. Production enforcement latency, reboot/clock behavior and the wider OS/crash envelope still require acceptance; no unlimited offline authorization or instant fleet-wide effect is claimed.
-7. The managed adapter has an actual attributed native counter/journal path and authoritative CP account-global IP/stream admission; stock adapters do not gain those capabilities merely by exposing a meter outbox or an alive process. Admitted payload, canonical quota settlement and provider IN+OUT remain distinct. Counter resets/gaps and crash uncertainty retain conservative holds; no per-byte WAL, remote-receipt meter, automatic uncertain-byte refund or arbitrary multi-control-plane availability is claimed.
+6. Only the managed adapters (`routeweaver/managed-xray` and `routeweaver/managed-sing-box`) are supported for server instances; both embed per-account admission, revocation, local expiry, rate buckets, and byte budgets within their declared envelopes. Their at-most-30-second leases are distinct from the configured instance `PolicyLease`. Production enforcement latency, reboot/clock behavior and the wider OS/crash envelope still require acceptance; no unlimited offline authorization or instant fleet-wide effect is claimed.
+7. The managed adapters have attributed native counter/journal paths and authoritative CP account-global IP/stream admission. Admitted payload, canonical quota settlement and provider IN+OUT remain distinct. Counter resets/gaps and crash uncertainty retain conservative holds; no per-byte WAL, remote-receipt meter, automatic uncertain-byte refund or arbitrary multi-control-plane availability is claimed.
 8. Unknown or unsupported runtime behavior blocks; no alternate exit, silently dropped policy, optimistic green state or automatic replay is substituted.
 
-## Immutable official core lifecycle
+## Immutable local adapter lifecycle
 
-The opt-in `CoreInstaller` resolves a release ID through the build-reviewed
-`controlprotocol.OfficialCoreReleases` catalog. Current installable entries are
-stock Xray 26.3.27 and sing-box 1.14.3 on Linux amd64. Unsupported adapter,
-version, platform and archive formats fail with actionable errors. Mihomo's
-client checker is not a server runtime adapter. The managed RouteWeaver/Xray
-adapter is a different capability identity and has no invented upstream release
-URL; use its separately built/reviewed local package until distribution exists.
-
-`Prepare` accepts no control-plane URL, path or shell. Default retrieval has
-bounded HTTPS/public-address-pinned connections, no ambient proxy, exact official
-GitHub redirect-host allowlisting and compressed size limits. An explicit local
-archive-source callback supports verified offline caches. Both release archive
-and executable SHA256 pins must match. Every zip/tar member is checked for path
-traversal, duplicates, links, special types, counts and expansion bounds. Only
-the reviewed executable is retained; archive-selected paths are never extracted
-to the filesystem. The exact native version is checked before an fsynced private
-preparation directory is atomically published under release ID plus executable
-digest. Existing paths are verified, not overwritten. Archive hashes are content
-pins, not a claim of publisher signature attestation.
-
-`Desired.action=install` validates the prepared executable and configuration,
-then reports `phase=installed`, `code=artifact_installed` and exact `installation`
-metadata. This does not switch configuration, start a core, or mark the new core
-observed. Existing runtime identity and lease remain separate. A later confirmed
-runtime restriction retains this installed result with denied/expired access and
-no observed process; an uncertain restriction still becomes unknown. The latest
-non-install policy lease is durably retained, so preparing another binary cannot
-erase a revocation or extend the active generation's authorization. A durable
-policy-issuance high-water mark also prevents an equal-time or backdated denial
-from enabling replay of an older allowed lease; restoring access requires a
-newly issued current lease. An expired active lease is enforced during slow
-retrieval or native validation, not deferred
-until installation completes.
-
-Adapter/version changes require `transition.from` to equal the exact prior
-runtime identity, including node/instance/enrollment, generation, revision,
-operation and artifact digest. Official upgrades additionally bind release ID
-and executable digest. Native validation and immutable-byte checks finish before
-the old adapter is allowed to stop its own process. Only that old adapter performs
-its existing pidfd/executable ownership checks. Absence/quiescence is observed
-before new activation, and only exact new observation is conformant. Recovery
-uses only the explicitly known old and new adapters, never a relaxed executable
-identity comparison. Uncertain stop/activation is not green or automatically
-replayed. Old immutable binaries, revision files and release manifests remain.
-If retrieval fails before a target adapter exists, the durable absence of a
-candidate stage permits exact old-owner recovery and lease-expiry cleanup.
-A missing adapter after staging stays unknown rather than assuming it is absent.
-Rollback is another higher generation with the current source identity and a
-fresh current policy lease, not a generation rewind or authorization replay.
-
-A private, reconciliation-local native validation receipt binds checked
-configuration identity/directory and executable SHA256 before and after native
-checking. Both inputs are rechecked before stopping the source and again before
-launch. This avoids a second slow parser pass in the activation lane without
-letting the wire manufacture a receipt. Direct supervisor callers without a
-receipt still receive normal validation. Retrieval/checking retain the mutation
-lane while evaluating active policy every 25 ms. Native process stop and startup
-remain synchronous and bounded by configured stop timeout/startup grace; this is
-not a claim of zero-delay session revocation or OS-sandbox protection against a
-hostile administrator replacing trusted files.
-
-Additional verification commands:
-
-```sh
-scripts/go.sh test -race ./internal/agent ./internal/controlprotocol ./cmd/node-agent
-ROUTEWEAVER_CORE_BIN_DIR=/workspace/shared/routeweaver-tools/cores \
-  scripts/go.sh test -race ./internal/agent -run 'TestNative(CoreInstaller|Install)'
-```
-
-Positive evidence: official Xray and sing-box archives prepare into new immutable
-temporary roots and pass exact native configuration checks; installation preserves
-an active runtime and survives restart; held archive/native-validation work does
-not extend an old lease; revoked policy remains denied after installation.
-Adversarial evidence covers corrupt hashes, root replacement, archive traversal,
-links, duplicate entries, expansion metadata, changed checked binaries, stale and
-cross-instance transition identities, and uncertain old-process stop. Separate
-synthetic version-1/version-2 native executables exercise actual Linux owned
-process replacement, recovery and explicit fresh-policy rollback.
-
-There is currently one reviewed upstream release per server adapter, so these
-results are **not** a positive native Xray/sing-box cross-version upgrade proof.
-A production upgrade requires source-verified adapter registration for the old
-version and a reviewed target release. No existing binary is relabeled as a new
-version. Real VPS installation, a production managed-runtime release and the
-previously documented sing-box process-start restriction remain outside this
-local evidence.
+The opt-in managed adapters (`routeweaver/managed-xray@26.10.31-rw1` and `routeweaver/managed-sing-box@1.14.4-rw1`) are launched from explicitly verified local operator paths (`--managed-xray-binary`, `--managed-sing-box-binary`); official client compatibility cores (Xray 26.3.27/26.10.31, sing-box 1.14.3/1.14.4, Mihomo 1.19.32) are used only for subscription export/client testing, not server instances. Unsupported adapter, version, or runtime formats fail with actionable errors.
 
 
 ## Production lifecycle remediation (2026-10-31)

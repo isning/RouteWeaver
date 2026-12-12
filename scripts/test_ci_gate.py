@@ -127,16 +127,19 @@ class CIGateTests(unittest.TestCase):
         self.assertIn("globalThis.process.env.ROUTEWEAVER_CHROMIUM", native)
         self.assertNotIn("--no-sandbox", native)
 
-    def test_native_ci_keeps_compatibility_and_stock_caches_separate(self):
+    def test_native_ci_uses_pinned_compatibility_cache_and_managed_processes(self):
         root = Path(__file__).resolve().parents[1]
         workflow = (root / ".github/workflows/ci.yml").read_text()
         native = workflow.split("\n  native:\n", 1)[1].split("\n  package:\n", 1)[0]
         self.assertIn("ROUTEWEAVER_CORE_BIN_DIR: ${{ github.workspace }}/bin/cores", native)
-        self.assertIn("ROUTEWEAVER_STOCK_CORE_BIN_DIR: ${{ github.workspace }}/bin/stock-cores", native)
+        self.assertNotIn("ROUTEWEAVER_STOCK_CORE_BIN_DIR", native)
+        self.assertNotIn("singbox_statistics", native)
         self.assertIn("python3 scripts/bootstrap-cores.py 2>&1 | tee bin/verification/native-bootstrap.log", native)
         self.assertIn("set -o pipefail", native)
         self.assertIn("- run: scripts/verify.sh native", native)
         self.assertIn("- run: scripts/verify.sh runtime", native)
+        self.assertIn("- run: scripts/verify.sh managed", native)
+        self.assertIn("ROUTEWEAVER_CLIENT_PROCESS_TESTS: mihomo,sing-box,auto-mihomo,auto-sing-box", native)
 
     def test_native_bootstrap_diagnostics_preserve_real_exit_status(self):
         root = Path(__file__).resolve().parents[1]

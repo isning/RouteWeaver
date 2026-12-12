@@ -16,8 +16,11 @@ export function ruleResourceReference(r: RuleResource): RuleResource {
     visibility,
     updatePolicy,
     intervalSeconds,
+    downloadVia,
+    downloadHTTP,
     acceptedVersion,
     sizeBytes,
+    variants,
   } = r;
   return {
     id,
@@ -34,7 +37,10 @@ export function ruleResourceReference(r: RuleResource): RuleResource {
     visibility,
     updatePolicy,
     intervalSeconds,
+    downloadVia,
+    downloadHTTP,
     acceptedVersion,
     sizeBytes,
+    ...(variants?.length ? { variants } : {}),
   };
 }

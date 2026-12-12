@@ -44,7 +44,7 @@ func (h *server) fleetStageCurrent(record fleetRecord, stage int, p *preparedFle
 		if service.Running && service.Current == desired.Identity() && service.Lease.AccessAllowed && service.Lease.QuotaCertain && service.Lease.ExpiresAt.After(expires) {
 			expires = service.Lease.ExpiresAt
 		}
-		if record.Batch.Action != "stop" && record.Batch.Action != "install" && !time.Now().Before(expires) {
+		if record.Batch.Action != "stop" && !time.Now().Before(expires) {
 			return fmt.Errorf("previous stage policy lease expired; review a new batch before continuing")
 		}
 	}

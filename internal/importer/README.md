@@ -4,6 +4,21 @@
 SourceSnapshot. Network retrieval belongs to `internal/resources`; authorizing and
 accepting/replacing a snapshot belongs to the control-plane application.
 
+The authenticated profile workspace has separate full-profile import previews
+for Mihomo and sing-box. Mihomo imports proxy definitions, static proxy groups
+(including `include-all` over imported proxies), and supported ordered rules.
+sing-box imports connection outbounds, selector/urltest groups, and simple
+ordered domain/IP rules. Both produce `ClientProfileIR`; previews are not
+persisted and can be reviewed and edited before using the normal profile API.
+Rule providers, proxy providers, DNS and unrelated runtime settings are not
+migrated. Provider-backed nodes are rejected because their membership cannot
+be resolved offline. Rule forms and group settings the profile model cannot
+represent are rejected rather than silently approximated. Omitted settings,
+including presentation-only Mihomo group icons/visibility and sing-box default
+selection, are reported. Duplicate JSON/YAML keys and YAML aliases are rejected
+to avoid ambiguous configuration interpretation. Endpoint identities are
+source-scoped to the imported profile and never include credentials.
+
 Implemented inputs:
 - URI lines and standard/URL-safe base64 URI subscriptions: SOCKS5, SIP002
   Shadowsocks (including validated SS2022 single keys) and VLESS with explicitly modeled TCP, WS, gRPC or HTTPUpgrade,
@@ -15,11 +30,13 @@ Implemented inputs:
 - `auto` format selection, with explicit format available to avoid ambiguity.
 
 Mihomo/sing-box import is **connection extraction**, not lossless migration of
-full configurations. Diagnostics identify omitted full-config sections and
-non-connection outbounds. Unknown behavior-bearing connection fields, insecure
-TLS settings, unsupported protocols, duplicate JSON members and invalid nodes
-reject the candidate; they are not silently stripped. An error returns no usable
-partial snapshot, and callers preserve the last accepted snapshot.
+full configurations. Diagnostics identify canonical omitted section labels,
+non-connection outbounds and unsupported endpoint types. Labels come from a
+fixed allowlist; arbitrary input keys and values are never echoed. Unknown behavior-bearing
+connection fields, insecure TLS settings, unsupported protocols, duplicate JSON
+members and invalid nodes reject the candidate; they are not silently stripped.
+An error returns no usable partial snapshot, and callers preserve the last
+accepted snapshot.
 
 IDs are source-scoped and independent of display names and secrets. Pass the
 previous accepted snapshot in `Request.Previous` during refresh: exact connection
@@ -27,9 +44,11 @@ matching retains IDs across source reordering/renaming, and a unique remaining
 connection preserves identity on credential rotation. Initial same-location
 multiple accounts receive independent random IDs. Credentials are compared only
 for reconciliation, never hashed into an exported ID. Ambiguous bulk credential
-changes reject the candidate rather than guessing which previous identity each
-replacement belongs to. Explicit ambiguity-resolution UI remains an acceptance
-gap; the previous accepted snapshot stays usable.
+changes produce a private review candidate with provisional identities. Automatic
+application pauses until the owner identifies each incoming node as a continuation
+of one previous node or as a new node. Acceptance validates the complete mapping,
+retains selected stable identities and treats unmatched previous nodes as removed;
+rejection leaves the previous accepted snapshot usable.
 
 No arbitrary script execution, live fetch or external credentials appear in tests.
 Tests include positive imports, rename/credential identity continuity, rejected

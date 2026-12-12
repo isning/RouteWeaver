@@ -36,18 +36,19 @@ func sameConnection(a, b domain.Connection) bool {
 // random identity; credentials are never hashed into or exposed as that identity.
 // Unique locations retain identity across credential rotation. Ambiguous bulk
 // changes preserve the prior snapshot instead of silently swapping identities.
-func assignIdentities(req Request, nodes []candidate) ([]string, error) {
+func assignIdentities(req Request, nodes []candidate) ([]string, []IdentityConflict, error) {
 	ids := make([]string, len(nodes))
+	conflicts := []IdentityConflict{}
 	groups := map[string][]int{}
 	old := map[string][]domain.ClientEndpoint{}
 	used := map[string]bool{}
 	if req.Previous != nil {
 		if req.Previous.SourceID != req.SourceID || req.Previous.OwnerID != req.OwnerID {
-			return nil, fmt.Errorf("%w: prior snapshot ownership mismatch", ErrInput)
+			return nil, nil, fmt.Errorf("%w: prior snapshot ownership mismatch", ErrInput)
 		}
 		for _, e := range req.Previous.Endpoints {
 			if !domain.ValidID(e.ID) || e.OwnerID != req.OwnerID || e.Origin != "imported" || used[e.ID] {
-				return nil, fmt.Errorf("%w: prior snapshot identity invalid", ErrInput)
+				return nil, nil, fmt.Errorf("%w: prior snapshot identity invalid", ErrInput)
 			}
 			used[e.ID] = true
 			key := locationKey(req.SourceID, e.Connection)
@@ -98,11 +99,15 @@ func assignIdentities(req Request, nodes []candidate) ([]string, error) {
 			remainingNew = nil
 			remainingOld = nil
 		}
-		if len(remainingNew) > 0 && len(remainingOld) > 0 {
-			return nil, fmt.Errorf("%w: ambiguous connection identity changes; keep previous snapshot and resolve changed entries", ErrInput)
+		ambiguous := len(remainingNew) > 0 && len(remainingOld) > 0
+		conflict := IdentityConflict{}
+		if ambiguous {
+			for _, j := range remainingOld {
+				conflict.Previous = append(conflict.Previous, IdentityOption{ID: prior[j].ID, Name: prior[j].Name})
+			}
 		}
 		for _, i := range remainingNew {
-			if len(indexes) == 1 && !used[key] {
+			if !ambiguous && len(indexes) == 1 && !used[key] {
 				ids[i] = key
 				used[key] = true
 				continue
@@ -110,16 +115,22 @@ func assignIdentities(req Request, nodes []candidate) ([]string, error) {
 			for {
 				var bytes [16]byte
 				if _, err := rand.Read(bytes[:]); err != nil {
-					return nil, fmt.Errorf("cannot allocate imported connection identity")
+					return nil, nil, fmt.Errorf("cannot allocate imported connection identity")
 				}
 				id := "ep_" + hex.EncodeToString(bytes[:])
 				if !used[id] {
 					used[id] = true
 					ids[i] = id
+					if ambiguous {
+						conflict.Incoming = append(conflict.Incoming, IdentityOption{ID: id, Name: nodes[i].Name})
+					}
 					break
 				}
 			}
 		}
+		if ambiguous {
+			conflicts = append(conflicts, conflict)
+		}
 	}
-	return ids, nil
+	return ids, conflicts, nil
 }

@@ -15,6 +15,7 @@ import { Notice } from "@/ui-patterns/notice";
 import { PageNavigation } from "@/ui-patterns/page-navigation";
 import { TaskDialog, TaskSheet } from "@/ui-patterns/task-overlays";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { KeyRound } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ConnectionFields, normalizeConnection } from "./ConnectionFields";
@@ -362,7 +363,7 @@ function UserEntryTask({
           if (!visible && !open) onExited();
         })(false);
       }}
-      size="lg"
+      size="xl"
       footer={
         <ActionButton variant="default" asChild>
           <a
@@ -414,8 +415,9 @@ function UserEntryTask({
         >
           {!query.data?.length ? (
             <EmptyState
-              title="还没有分配公开入口"
-              description="从公开线路为此用户分配入口。"
+              icon={<KeyRound aria-hidden="true" />}
+              title="暂无已分配的公开入口"
+              description="为用户分配公开线路或手动添加入口后，可在此查看、轮换或撤销连接凭据。"
             />
           ) : (
             <>
@@ -511,7 +513,7 @@ function UserEntryTask({
                                   description: (
                                     <div className="space-y-2">
                                       <p>用户：{user?.name}；公开线路：{publishedRoutes.find((r) => r.id === g.publishedRouteId)?.name || g.publishedRouteId}。</p>
-                                      <p>会准备新的凭据版本；需要重新检查并应用服务器路径，确认后才能再次交付。旧订阅中的凭据不能继续使用。</p>
+                                      <p>轮换后会生成新版本凭据；需要重新检查并应用服务器路径，确认生效后才能下发新订阅。旧订阅中的凭据将无法继续使用。</p>
                                     </div>
                                   ),
                                   confirmLabel:
@@ -547,12 +549,25 @@ function UserEntryTask({
                               onClick={() =>
                                 confirm({
                                   title: `停止交付「${g.name}」？`,
-                                  description:
-                                    g.staticPrincipal
-                                      ? "订阅将停止交付。请应用新的核心配置，让节点停止接受已下载的 UUID。"
-                                      : g.publishedRouteId
-                                      ? "将阻止相关平台订阅继续交付。此托管入口将拒绝新连接与续期，已有连接可能在续期被拒绝或租约到期时结束，无需重新发布订阅或重启核心。"
-                                      : "将阻止相关平台订阅继续交付。已下载的凭据不会因此从节点撤销。",
+                                  description: g.staticPrincipal ? (
+                                    <div className="space-y-1.5">
+                                      <p>订阅将停止交付。</p>
+                                      <p>请应用新的核心配置，让节点停止接受已下载的 UUID。</p>
+                                    </div>
+                                  ) : g.publishedRouteId ? (
+                                    <div className="space-y-2">
+                                      <p>暂停后将阻止相关平台订阅继续交付，并按受管核心规则限制访问：</p>
+                                      <ul className="list-disc space-y-1 pl-4">
+                                        <li>此托管入口将拒绝新连接与续期；已有连接可能在续期被拒绝或租约到期时结束。</li>
+                                        <li>无需重新发布订阅或重启核心。</li>
+                                      </ul>
+                                    </div>
+                                  ) : (
+                                    <div className="space-y-1.5">
+                                      <p>将阻止相关平台订阅继续交付。</p>
+                                      <p>已下载的凭据不会因此从节点撤销。</p>
+                                    </div>
+                                  ),
                                   confirmLabel: "\u505C\u6B62\u4EA4\u4ED8",
                                   cancelLabel: "\u4FDD\u7559",
                                   destructive: true,
@@ -597,10 +612,8 @@ function UserEntryTask({
         open={open && !!editing}
         footer={
           <div className="w-full space-y-3">
-            <Notice tone="info" title="登记已准备好的公开连接">
-              {
-                "\u8BF7\u4F7F\u7528\u5DF2\u4E3A\u8BE5\u7528\u6237\u51C6\u5907\u7684\u5165\u53E3\u51ED\u636E\u3002\u8FD0\u884C\u72B6\u6001\u9700\u5728\u5BF9\u5E94\u5B9E\u4F8B\u5355\u72EC\u6838\u5B9E\u3002"
-              }
+            <Notice tone="info" title="添加已准备好的公开连接">
+              {"请填写已为该用户预先分配好的入口凭据；实际运行状态需前往对应核心实例页面核实。"}
             </Notice>
             <div className="flex flex-wrap items-center justify-end gap-2">
               <ActionButton onClick={closeEditor} variant="outline">
@@ -620,7 +633,9 @@ function UserEntryTask({
         onOpenChange={(next) => {
           if (!next) closeEditor();
         }}
-        size="md"
+        size="lg"
+        scrollMode="auto"
+        bodyProps={{ className: "space-y-5" }}
         pending={save.isPending}
       >
         <AppForm
@@ -661,7 +676,8 @@ function UserEntryTask({
           <ErrorNotice error={save.error || error} />
           {editing?.revoked && (
             <Notice tone="info" title="填写新连接凭据">
-              已撤销的凭据不会重新读取。请填写为此用户新准备的连接；保存将使用新凭据版本，旧版本仍不可用于订阅交付。
+              <p>已撤销的旧凭据不会恢复使用，请填写为该用户新准备的连接信息。</p>
+              <p>保存后将启用新版本凭据，旧凭据仍无法用于订阅下发。</p>
             </Notice>
           )}
           <AppField name="name" label="入口名称" rules={[{ required: true }]}>
@@ -692,7 +708,7 @@ function UserEntryTask({
               options={authorizedRouteChoices(routes.filter((r) => permitted.has(r.id)))}
             />
           </AppField>
-          <ConnectionFields />
+          <ConnectionFields sectioned />
 
           <Accordion type="multiple" defaultValue={[]} className="w-full">
             {[

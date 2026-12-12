@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"bytes"
+	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"routeweaver/internal/domain"
@@ -154,5 +155,54 @@ func TestProfileSaveAndPreviewRedactionPreserveExportCredentials(t *testing.T) {
 	}
 	if len(output.Artifacts) == 0 || !strings.Contains(output.Artifacts[0].Content, "synthetic-export-password") || !strings.Contains(output.Artifacts[0].Content, "synthetic-export-query") {
 		t.Fatal("presentation changed rendered authentication data")
+	}
+}
+
+func TestXrayDraftPreviewHidesCredentialsBeforeSubscriptionDelivery(t *testing.T) {
+	s, srv := makeServer(t)
+	user := inviteClient(t, s, srv, "xray-preview-privacy")
+	base := srv.URL + "/api/me"
+	const uuid = "00000000-0000-4000-8000-000000000012"
+	const password = "synthetic-xray-login"
+	const queryToken = "synthetic-xray-query"
+	profile := templateTestProfile("xray-private", render.Target{AdapterID: "xray", Version: render.ClientXrayVersion})
+	profile.IR.Endpoints[0].Connection = domain.Connection{
+		Protocol: "vmess", Host: "proxy.example", Port: 443, UUID: uuid,
+		Transport: &domain.TransportOptions{Type: "ws", Path: "/relay?token=" + queryToken},
+	}
+	profile.IR.Endpoints = append(profile.IR.Endpoints, domain.ClientEndpoint{
+		ID: "socks", Name: "Private SOCKS", Origin: "imported",
+		Connection: domain.Connection{Protocol: "socks", Host: "socks.example", Port: 1080, Username: "fixture-user", Password: password},
+	})
+	credentials := []string{uuid, password, queryToken, "fixture-user"}
+	for _, mode := range []render.OutputMode{render.FullConfig, render.NodesOnly} {
+		profile.Mode = mode
+		code, preview, raw := req(t, user.c, "POST", base+"/profiles/preview", user.csrf, profile)
+		if code != http.StatusOK || preview["valid"] != true || !strings.Contains(raw, "proxy.example") {
+			t.Fatalf("Xray draft preview returned %d for %s", code, mode)
+		}
+		for _, credential := range credentials {
+			if strings.Contains(raw, credential) {
+				t.Fatalf("Xray %s draft preview exposed a credential", mode)
+			}
+		}
+	}
+	if code, _, _ := req(t, user.c, "POST", base+"/profiles", user.csrf, profile); code != http.StatusOK {
+		t.Fatalf("save Xray profile returned %d", code)
+	}
+	code, out, _ := req(t, user.c, "POST", base+"/outputs", user.csrf, map[string]any{
+		"id": "xray-private-feed", "name": "Private Xray", "profileId": profile.ID,
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("publish Xray profile returned %d", code)
+	}
+	code, _, feed := req(t, http.DefaultClient, "GET", srv.URL+out["feedPath"].(string), "", nil)
+	if code != http.StatusOK {
+		t.Fatalf("authorized feed returned %d", code)
+	}
+	for _, credential := range credentials {
+		if !strings.Contains(feed, credential) {
+			t.Fatal("authorized Xray delivery lost a required credential")
+		}
 	}
 }

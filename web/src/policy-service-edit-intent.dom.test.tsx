@@ -834,7 +834,7 @@ it("retains service-plan fields and exact Close focus after two canceled discard
   mount(plan, onClose);
   const field = await screen.findByLabelText("服务方案名称") as HTMLInputElement;
   owner.change(() => field, { target: { value: "Retained service plan" } });
-  const dialog = screen.getByRole("dialog", { name: "编辑 Standard" });
+  const dialog = screen.getByRole("region", { name: "编辑 Standard" });
   const close = within(dialog).getByRole("button", { name: "关闭" });
   for (let attempt = 0; attempt < 2; attempt++) {
     await owner.click(() => close);

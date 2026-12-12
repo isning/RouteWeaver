@@ -56,11 +56,11 @@ it("does not queue legacy creation while initial inventory is unavailable, then 
   expect(screen.queryByRole("dialog")).toBeNull();
   task.recover();
   await user.click(screen.getByRole("button", { name: "重试" }));
-  await screen.findByRole("textbox", { name: "搜索链路配置", hidden: true });
+  await screen.findByRole("heading", { name: "暂无链路配置" });
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(add).toHaveProperty("disabled", false);
   await user.click(add);
-  const dialog = await screen.findByRole("dialog", { name: "新建链路配置" });
+  const dialog = await screen.findByRole("region", { name: "新建链路配置" });
   expect(within(dialog).getByRole("combobox", { name: "配置目标" }).textContent).toContain("Known Xray");
   await user.click(within(dialog).getByRole("combobox", { name: "添加下一跳" }));
   expect(await screen.findByRole("option", { name: "Known endpoint" })).toBeTruthy();
@@ -76,11 +76,11 @@ it("requires an explicit new legacy task after a successful initial held read", 
   expect(add).toHaveProperty("disabled", true);
   await userEvent.click(add);
   task.recover(); await act(async () => task.release(task.response()));
-  await screen.findByRole("textbox", { name: "搜索链路配置" });
+  await screen.findByRole("heading", { name: "暂无链路配置" });
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(add).toHaveProperty("disabled", false);
   await userEvent.click(add);
-  const dialog = await screen.findByRole("dialog", { name: "新建链路配置" });
+  const dialog = await screen.findByRole("region", { name: "新建链路配置" });
   expect(within(dialog).getByRole("combobox", { name: "配置目标" }).textContent).toContain("Known Xray");
 });
 
@@ -88,7 +88,7 @@ it("allows cached legacy creation and preserves its draft during later inventory
   const task = setup();
   const user = userEvent.setup();
   task.recover(); await act(async () => task.release(task.response()));
-  await screen.findByRole("textbox", { name: "搜索链路配置" });
+  await screen.findByRole("heading", { name: "暂无链路配置" });
   task.fail(); await act(async () => { await client.invalidateQueries({ queryKey: ["admin-state"] }); });
   await screen.findByText("Inventory unavailable");
   const add = screen.getByRole("button", { name: "新建链路配置" });
@@ -117,7 +117,7 @@ for (const taskName of ["node", "user", "invite"] as const) {
     const add = screen.getByRole("button", { name: label });
     expect(add).toHaveProperty("disabled", false);
     await userEvent.click(add);
-    expect(await screen.findByRole("dialog", { name: label })).toBeTruthy();
+    expect(await screen.findByRole(taskName === "node" ? "region" : "dialog", { name: label })).toBeTruthy();
     expect(task.requests.every(request => request.startsWith("GET "))).toBe(true);
   });
 }

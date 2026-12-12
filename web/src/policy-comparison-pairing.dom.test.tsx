@@ -272,7 +272,7 @@ it("keeps full-view status, routes, validity, calendar and all zero-limit values
     "不限制",
   );
   expect(
-    dialog.getAllByText("切换方案或续期后，保留已有用量。"),
+    dialog.getAllByText("切换服务方案或延长有效期不会清零本周期已用流量，已产生的用量会继续计入当前周期额度。"),
   ).toHaveLength(1);
 });
 

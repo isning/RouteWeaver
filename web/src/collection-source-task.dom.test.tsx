@@ -985,9 +985,9 @@ it(
   SOURCE_IMPORT_JOURNEY_TIMEOUT_MS,
 );
 
-it.each(["auto", "manual"] as const)(
-  "uses the first imported snapshot in %s mode after one child save without a forced review or collection write",
-  async (applyMode) => {
+it(
+  "uses the first imported snapshot after one child save without a forced review or collection write",
+  async () => {
     const { writes } = api({
       saveSource: async (value) =>
         json({
@@ -1017,14 +1017,7 @@ it.each(["auto", "manual"] as const)(
       target: { value: "Unsaved first import" },
     });
     const editor = await addSource("Immediately available");
-    if (applyMode === "manual") {
-      await userEvent.click(
-        editor.getByRole("combobox", { name: "更新应用方式" }),
-      );
-      await userEvent.click(
-        await screen.findByRole("option", { name: "手动应用" }),
-      );
-    }
+    // Manual text imports have no subscription refresh mode to configure.
     await userEvent.click(editor.getByRole("button", { name: "导入来源" }));
     const parent = within(
       await screen.findByRole("dialog", { name: "新建集合" }),
@@ -1045,7 +1038,7 @@ it.each(["auto", "manual"] as const)(
     expect(writes[0]).toMatchObject({
       path: "/me/sources",
       method: "POST",
-      body: { applyMode },
+      body: { applyMode: "auto" },
     });
   },
   SOURCE_IMPORT_JOURNEY_TIMEOUT_MS,
@@ -1127,7 +1120,7 @@ it(
       await screen.findByRole("dialog", { name: "查看导入变化" }),
     );
     expect(
-      review.getByText("已跳过分流、DNS、分组等其他配置。"),
+      review.getByText("完整配置中的其他设置不会随节点导入。"),
     ).toBeTruthy();
     expect(
       screen.queryByRole("dialog", { name: "Unsaved review task" }),

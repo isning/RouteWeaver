@@ -242,7 +242,7 @@ it.each(["profile", "server"] as const)(
       kind === "profile"
         ? screen.getByRole("button", { name: "返回", hidden: true })
         : screen
-            .getByRole("dialog", { name: "编辑 JSON route", hidden: true })
+            .getByRole("region", { name: "编辑 JSON route", hidden: true })
             .querySelector<HTMLButtonElement>('button[aria-label="关闭"]')!;
     expect(outerClose).not.toBeNull();
     fireEvent.click(outerClose);

@@ -23,11 +23,13 @@ def compatibility_entries(lock):
     entries = []
     for pin in lock["cores"]:
         core = dict(pin)
-        if core["id"] == "mihomo":
+        if "archiveFormat" in core and "executablePath" in core:
+            pass
+        elif core["id"] == "mihomo":
             core.update(archiveFormat="gzip", executablePath="")
-        elif core["id"] == "sing-box":
+        elif core["id"] == "sing-box" or core["id"].startswith("sing-box-"):
             core.update(archiveFormat="tar.gz", executablePath=f"sing-box-{core['version']}-linux-amd64/sing-box")
-        elif core["id"] == "xray":
+        elif core["id"] == "xray" or core["id"].startswith("xray-"):
             core.update(archiveFormat="zip", executablePath="xray")
         else:
             raise SystemExit("Unknown compatibility core packaging; refusing to guess.")
@@ -115,26 +117,12 @@ def materialize(core, destination):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--kind", choices=["all", "compatibility", "stock"], default="all")
+    parser.add_argument("--kind", choices=["all", "compatibility"], default="all")
     args = parser.parse_args()
     if platform.system() != "Linux" or platform.machine() not in {"x86_64", "amd64"}:
         raise SystemExit("Native bootstrap is pinned for Linux amd64 only; do not substitute unverified platform assets.")
-    groups = []
-    if args.kind in {"all", "compatibility"}:
-        lock = json.loads((ROOT / "scripts/core-lock.json").read_text())
-        groups.append((Path(os.environ.get("ROUTEWEAVER_CORE_BIN_DIR", ROOT / "bin/cores")).resolve(), compatibility_entries(lock)))
-    if args.kind in {"all", "stock"}:
-        lock = json.loads((ROOT / "scripts/stock-core-lock.json").read_text())
-        if any(core["platform"] != "linux-amd64" for core in lock["releases"]):
-            raise SystemExit("Stock lock has an unverified platform")
-        unavailable = set(lock.get("unavailableFixtureReleaseIDs", []))
-        if unavailable - {core["id"] for core in lock["releases"]}:
-            raise SystemExit("Unavailable fixture policy references unknown release")
-        for core in lock["releases"]:
-            if core["id"] in unavailable:
-                print(f"Withdrawn upstream fixture is not downloaded: {core['id']} (receipt metadata retained)")
-        groups.append((Path(os.environ.get("ROUTEWEAVER_STOCK_CORE_BIN_DIR", ROOT / "bin/stock-cores")).resolve(),
-                       [core for core in lock["releases"] if core["id"] not in unavailable]))
+    lock = json.loads((ROOT / "scripts/core-lock.json").read_text())
+    groups = [(Path(os.environ.get("ROUTEWEAVER_CORE_BIN_DIR", ROOT / "bin/cores")).resolve(), compatibility_entries(lock))]
     for destination, cores in groups:
         destination.mkdir(parents=True, exist_ok=True)
         if len({core["id"] for core in cores}) != len(cores):

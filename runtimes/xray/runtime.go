@@ -10,16 +10,19 @@ import (
 	"net"
 	"net/netip"
 	"sort"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	xappLog "github.com/xtls/xray-core/app/log"
 	"github.com/xtls/xray-core/common"
 	"github.com/xtls/xray-core/common/serial"
 	"github.com/xtls/xray-core/common/session"
 	"github.com/xtls/xray-core/core"
 	"github.com/xtls/xray-core/transport"
 	"golang.org/x/time/rate"
+	"google.golang.org/protobuf/proto"
 	"routeweaver/internal/entrypolicy"
 	// Register native implementations, not a private copy of their logic.
 	_ "github.com/xtls/xray-core/main/distro/all"
@@ -34,27 +37,31 @@ type counter struct {
 	download atomic.Uint64
 }
 type Runtime struct {
-	diagnostics *runtimeDiagnostics
-	context     context.Context
-	cancel      context.CancelFunc
-	pending     sync.WaitGroup
-	settlements sync.WaitGroup
-	instance    *core.Instance
-	admission   entrypolicy.Admission
-	policy      entrypolicy.DestinationPolicy
-	resolver    DestinationResolver
-	epoch       string
-	mu          sync.Mutex
-	closed      bool
-	revoked     map[string]bool
-	bindings    map[string]entrypolicy.Binding
-	flows       map[*flow]struct{}
-	buckets     map[string]*rate.Limiter
-	counters    map[string]*counter
-	sequence    atomic.Uint64
-	rejected    atomic.Uint64
-	closeOnce   sync.Once
-	closeErr    error
+	diagnostics       *runtimeDiagnostics
+	context           context.Context
+	cancel            context.CancelFunc
+	pending           sync.WaitGroup
+	settlements       sync.WaitGroup
+	instance          *core.Instance
+	admission         entrypolicy.Admission
+	policy            entrypolicy.DestinationPolicy
+	probePolicy       entrypolicy.DestinationPolicy
+	entryPolicies     map[string]entrypolicy.DestinationPolicy
+	observatoryProbes []observatoryProbeTarget
+	outboundTags      map[string]bool
+	resolver          DestinationResolver
+	epoch             string
+	mu                sync.Mutex
+	closed            bool
+	revoked           map[string]bool
+	bindings          map[string]entrypolicy.Binding
+	flows             map[*flow]struct{}
+	buckets           map[string]*rate.Limiter
+	counters          map[string]*counter
+	sequence          atomic.Uint64
+	rejected          atomic.Uint64
+	closeOnce         sync.Once
+	closeErr          error
 }
 
 type Options struct {
@@ -81,7 +88,50 @@ func NewWithOptions(native []byte, d entrypolicy.Descriptor, a entrypolicy.Admis
 		return nil, err
 	}
 	rctx, rcancel := context.WithCancel(context.Background())
-	r := &Runtime{context: rctx, cancel: rcancel, admission: a, policy: entrypolicy.DestinationPolicy{AllowCIDRs: append([]string(nil), d.DestinationPolicy.AllowCIDRs...)}, resolver: options.DestinationResolver, epoch: hex.EncodeToString(epoch), revoked: map[string]bool{}, bindings: map[string]entrypolicy.Binding{}, flows: map[*flow]struct{}{}, buckets: map[string]*rate.Limiter{}, counters: map[string]*counter{}}
+	observatoryProbes, outboundTags := collectObservatoryProbes(c)
+	r := &Runtime{
+		context:           rctx,
+		cancel:            rcancel,
+		admission:         a,
+		policy:            entrypolicy.DestinationPolicy{AllowCIDRs: append([]string(nil), d.DestinationPolicy.AllowCIDRs...)},
+		probePolicy:       entrypolicy.DestinationPolicy{AllowCIDRs: collectAllowCIDRs(d)},
+		observatoryProbes: observatoryProbes,
+		outboundTags:      outboundTags,
+		resolver:          options.DestinationResolver,
+		epoch:             hex.EncodeToString(epoch),
+		revoked:           map[string]bool{},
+		bindings:          map[string]entrypolicy.Binding{},
+		flows:             map[*flow]struct{}{},
+		buckets:           map[string]*rate.Limiter{},
+		counters:          map[string]*counter{},
+	}
+	if r.resolver == nil {
+		var resolver DestinationResolver = net.DefaultResolver
+		server := "system"
+		if d.DestinationDNS.Address != "" {
+			configured := newConfiguredDestinationResolver(d.DestinationDNS)
+			resolver = configured
+			server = configured.server
+		}
+		for _, app := range c.App {
+			if app.Type == "xray.app.log.Config" {
+				config := &xappLog.Config{}
+				if err := proto.Unmarshal(app.Value, config); err != nil {
+					rcancel()
+					return nil, err
+				}
+				if config.EnableDnsLog {
+					resolver = loggedDestinationResolver{resolver: resolver, server: server}
+				}
+				break
+			}
+		}
+		r.resolver = resolver
+	}
+	r.entryPolicies = make(map[string]entrypolicy.DestinationPolicy, len(d.EntryDestinationPolicies))
+	for entry, policy := range d.EntryDestinationPolicies {
+		r.entryPolicies[entry] = entrypolicy.DestinationPolicy{AllowCIDRs: append([]string(nil), policy.AllowCIDRs...)}
+	}
 	for _, b := range d.Bindings {
 		key := bindingKey(b.InboundTag, b.SubjectID)
 		r.bindings[key] = b
@@ -170,6 +220,23 @@ func (r *Runtime) reject() error {
 	r.rejected.Add(1)
 	return errors.New("managed entry admission denied")
 }
+func (r *Runtime) destinationPolicy(ctx context.Context) entrypolicy.DestinationPolicy {
+	if len(r.entryPolicies) == 0 {
+		return r.policy
+	}
+	if access, ok := ctx.Value(diagnosticContextKey{}).(diagnosticAccess); ok && access.runtime == r {
+		if route, exists := r.diagnostics.routes[access.route]; exists && route.entry == access.entry && route.connector == access.connector {
+			return r.entryPolicies[route.entry]
+		}
+	}
+	if in := session.InboundFromContext(ctx); in != nil && in.User != nil {
+		if binding, ok := r.bindings[bindingKey(in.Tag, in.User.Email)]; ok {
+			return r.entryPolicies[binding.EntryID]
+		}
+	}
+	return entrypolicy.DestinationPolicy{}
+}
+
 func (r *Runtime) admit(ctx context.Context, direct bool) (*flow, error) {
 	in := session.InboundFromContext(ctx)
 	if in == nil || in.User == nil || in.Conn == nil {
@@ -180,9 +247,13 @@ func (r *Runtime) admit(ctx context.Context, direct bool) (*flow, error) {
 		return nil, r.reject()
 	}
 	// Never trust mux's client-controlled Source override. Config validation also
-	// excludes PROXY-protocol transports which could replace RemoteAddr.
-	host, _, err := net.SplitHostPort(in.Conn.RemoteAddr().String())
+	// excludes PROXY-protocol and trusted-XFF transports which could replace RemoteAddr.
+	host, portText, err := net.SplitHostPort(in.Conn.RemoteAddr().String())
 	if err != nil {
+		return nil, r.reject()
+	}
+	port, err := strconv.Atoi(portText)
+	if err != nil || port < 1 || port > 65535 {
 		return nil, r.reject()
 	}
 	ip, err := netip.ParseAddr(host)
@@ -190,6 +261,9 @@ func (r *Runtime) admit(ctx context.Context, direct bool) (*flow, error) {
 		return nil, r.reject()
 	}
 	ip = ip.Unmap()
+	if !ip.IsValid() || ip.IsUnspecified() || ip.IsMulticast() {
+		return nil, r.reject()
+	}
 	r.mu.Lock()
 	denied := r.closed || r.revoked[b.AccountID]
 	if !denied {
@@ -200,7 +274,7 @@ func (r *Runtime) admit(ctx context.Context, direct bool) (*flow, error) {
 		return nil, r.reject()
 	}
 	defer r.pending.Done()
-	req := entrypolicy.AdmissionRequest{EntryID: b.EntryID, SubjectID: b.SubjectID, CredentialVersion: b.CredentialVersion, ClientIP: ip.String(), PresenceID: fmt.Sprintf("%s-%d", r.epoch, r.sequence.Add(1))}
+	req := entrypolicy.AdmissionRequest{EntryID: b.EntryID, SubjectID: b.SubjectID, CredentialVersion: b.CredentialVersion, ClientIP: ip.String(), PresenceID: fmt.Sprintf("%s-%d", r.epoch, r.sequence.Add(1)), DirectionsKnown: true}
 	ask, cancel := context.WithTimeout(ctx, 2*time.Second)
 	lease, err := r.admission.Acquire(ask, req)
 	cancel()
@@ -212,10 +286,13 @@ func (r *Runtime) admit(ctx context.Context, direct bool) (*flow, error) {
 		r.discardGrant(req, lease.LeaseID)
 		return nil, r.reject()
 	}
-	// Plain VLESS already sets 3; copy metadata rather than racing other streams
-	// of a mux carrier. Vision is rejected in native config before startup.
+	// Force CanSpliceCopy = 3 on all admitted flows (including Vision) and strip
+	// PacketConn so outbounds always pass through metered transport links.
 	metadata := *in
 	metadata.CanSpliceCopy = 3
+	if _, isPacket := metadata.Conn.(net.PacketConn); isPacket {
+		metadata.Conn = nil
+	}
 	ctx = session.ContextWithInbound(ctx, &metadata)
 	fctx, fcancel := context.WithCancel(ctx)
 	f := &flow{runtime: r, binding: b, request: req, ctx: fctx, cancel: fcancel, raw: in.Conn, direct: direct, counter: r.counters[bindingKey(b.InboundTag, b.SubjectID)], lease: lease, renewNow: make(chan struct{}, 1), budgetChanged: make(chan struct{})}
@@ -279,6 +356,8 @@ type flow struct {
 	mu            sync.Mutex
 	ioMu          sync.RWMutex
 	admitted      uint64
+	upload        uint64
+	download      uint64
 	renewNow      chan struct{}
 	budgetChanged chan struct{}
 	link          *transport.Link
@@ -394,6 +473,9 @@ func (f *flow) renew() {
 		f.mu.Lock()
 		request := f.request
 		request.AdmittedBytes = f.admitted
+		request.UploadBytes = f.upload
+		request.DownloadBytes = f.download
+		request.DirectionsKnown = true
 		f.mu.Unlock()
 		lease, err := f.runtime.admission.Acquire(ask, request)
 		cancel()
@@ -446,7 +528,7 @@ func (f *flow) renew() {
 
 // reserveBytes is the payload gate, shared by both directions of one presence.
 // Absolute ceilings are supplied by CP reservations across all account entries.
-func (f *flow) reserveBytes(maximum int32) (int32, error) {
+func (f *flow) reserveBytes(maximum int32, upload bool) (int32, error) {
 	for {
 		f.mu.Lock()
 		if f.closed || f.ctx.Err() != nil {
@@ -475,6 +557,11 @@ func (f *flow) reserveBytes(maximum int32) (int32, error) {
 			}
 		}
 		f.admitted += n
+		if upload {
+			f.upload += n
+		} else {
+			f.download += n
+		}
 		low := f.lease.ByteBudget != nil && *f.lease.ByteBudget-f.admitted <= 4*chunkSize
 		f.mu.Unlock()
 		if low {
@@ -490,6 +577,9 @@ func (f *flow) settleAndRelease(id string) {
 	f.mu.Lock()
 	request := f.request
 	request.AdmittedBytes = f.admitted
+	request.UploadBytes = f.upload
+	request.DownloadBytes = f.download
+	request.DirectionsKnown = true
 	request.Final = true
 	f.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)

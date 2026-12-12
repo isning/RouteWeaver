@@ -12,7 +12,7 @@ import userEvent from "@testing-library/user-event";
 import { flushSync } from "react-dom";
 import { UIProviders } from "./ui-patterns/providers";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { UpdateOutput } from "./Subscriptions";
+import { UpdateOutput } from "./SubscriptionAccess";
 import { StrictMode, useState, type ReactNode } from "react";
 import realOwnerPreview from "./test-fixtures/platform-entry-refresh-owner-preview.json?raw";
 const summary = (chat: string, other: string) => ({

@@ -404,8 +404,7 @@ it(
     fireEvent.change(editor.getByLabelText("来源名称"), {
       target: { value: "URL fixture" },
     });
-    await userEvent.click(editor.getByRole("radio", { name: "订阅 URL" }));
-    fireEvent.change(editor.getByLabelText("订阅地址"), {
+    fireEvent.change(editor.getByLabelText("节点链接或配置内容"), {
       target: { value: "https://localhost/synthetic" },
     });
     await userEvent.click(editor.getByRole("button", { name: "导入来源" }));

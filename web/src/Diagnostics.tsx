@@ -19,9 +19,10 @@ import { AppField, AppForm, useForm, useWatch } from "@/ui-patterns/form";
 import { Notice } from "@/ui-patterns/notice";
 import { TaskDialog, TaskSheet } from "@/ui-patterns/task-overlays";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Activity, Globe } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { list, post } from "./api";
-import { EmptyState, ErrorNotice, QueryState, Section } from "./components";
+import { EmptyState, ErrorNotice, InlineEmpty, QueryState, Section } from "./components";
 import { DataTable } from "./DataTable";
 import {
   diagnosticActive,
@@ -57,6 +58,7 @@ export function DiagnosticsPanel({
   instances: CoreInstance[];
 }) {
   const client = useQueryClient();
+  const [receipt, setReceipt] = useState<DiagnosticJob | null>(null);
   const targets = useQuery({
     queryKey: ["diagnostic-targets"],
     queryFn: () => list<DiagnosticTarget>("/admin/diagnostic-targets"),
@@ -64,8 +66,14 @@ export function DiagnosticsPanel({
   const jobs = useQuery({
     queryKey: ["diagnostic-jobs"],
     queryFn: () => list<DiagnosticJob>(base),
-    refetchInterval: (q) =>
-      q.state.data?.some((j) => diagnosticActive(j.status)) ? 5000 : false,
+    refetchInterval: (q) => {
+      const localReceipt = receipt?.scope.nodeId === host.id ? receipt : null;
+      const activeReceipt = localReceipt && diagnosticActive(localReceipt.status);
+      const activeRows = q.state.data?.some((job) =>
+        job.scope.nodeId === host.id && diagnosticActive(job.status) &&
+        (!localReceipt || diagnosticActive(localReceipt.status) || !sameDiagnosticRequest(job, localReceipt)));
+      return activeReceipt || activeRows ? 5000 : false;
+    },
   });
   const refreshJobs = async () => {
     // refetch alone cannot supersede an initial read with no cached data.
@@ -76,7 +84,6 @@ export function DiagnosticsPanel({
   const [creating, setCreating] = useState(false),
     [adding, setAdding] = useState(false),
     [selected, setSelected] = useState<string | null>(null);
-  const [receipt, setReceipt] = useState<DiagnosticJob | null>(null);
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<string>();
   const [page, setPage] = useState(1);
@@ -127,7 +134,9 @@ export function DiagnosticsPanel({
   // Keep selectedJob above based on that full collection, not these visible rows.
   const visibleRows = rows.filter(job => (status === undefined || job.status === status) &&
     [job.target.name, diagnosticKindLabel[job.kind] || job.kind,
-      job.pathMode === "managed_route" ? "已应用线路路径" : "服务器直连"]
+      job.pathMode === "managed_route" ? "已应用线路路径" : "服务器直连",
+      job.result?.code ?? "",
+      job.result?.httpStatus == null ? "" : `HTTP ${job.result.httpStatus}`]
       .some(value => value.toLowerCase().includes(searchTerm)));
   useEffect(() => {
     setPage(current => Math.min(current, Math.max(1, Math.ceil(visibleRows.length / 5))));
@@ -139,8 +148,8 @@ export function DiagnosticsPanel({
     <>
       <Section
         className="embedded-section space-y-4"
+        variant="plain"
         title="节点连接诊断"
-        description="测试服务器直连或已应用线路的连通性、下载与上传性能。"
         extra={
           <ActionButton
             onClick={() => setCreating(true)}
@@ -162,18 +171,19 @@ export function DiagnosticsPanel({
         >
           {!availableTargets.length && (
             <EmptyState
-              title="先登记测试目标"
-              description="选择可用于测试的 HTTPS 地址，并声明它支持的测试方式。"
+              icon={<Globe aria-hidden="true" />}
+              title="尚未添加测试目标"
+              description="先添加允许探测的 HTTPS 地址，再从服务器测试连通性或吞吐速率。"
               action={
                 <ActionButton onClick={() => setAdding(true)} variant="outline">
-                  登记测试目标
+                  添加测试目标
                 </ActionButton>
               }
             />
           )}
           {!!rows.length && <ResourceToolbar label="查找测试记录"
             search={<SearchField ref={searchInput} type="search" aria-label="搜索测试记录"
-              placeholder="搜索目标、测试类型或路径模式" value={search}
+              placeholder="搜索目标、路径或错误代码" value={search}
               onValueChange={value => { setSearch(value); setPage(1); }} />}
             filters={<ToolbarFilter label="测试状态" controlId={statusId}>
               <ChoiceSelect id={statusId} aria-label="筛选测试状态" searchable={false}
@@ -222,9 +232,21 @@ export function DiagnosticsPanel({
                 {
                   title: "结果",
                   render: (_, j) => (
-                    <Badge variant="secondary">
-                      {diagnosticStatus(j.status)}
-                    </Badge>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <Badge variant="secondary">{diagnosticStatus(j.status)}</Badge>
+                      {j.status === "succeeded" && j.result?.status === "succeeded" && (
+                        <span className="whitespace-nowrap text-sm text-muted-foreground tabular-nums">
+                          {j.kind === "connectivity"
+                            ? `${j.result.durationMs} ms`
+                            : j.result.bytesPerSecond != null && `${bytesLabel(Math.round(j.result.bytesPerSecond))}/s`}
+                        </span>
+                      )}
+                      {j.status === "failed" && j.result?.status === "failed" && j.result.httpStatus != null && (
+                        <span className="whitespace-nowrap text-sm text-muted-foreground tabular-nums">
+                          HTTP {j.result.httpStatus}
+                        </span>
+                      )}
+                    </div>
                   ),
                 },
                 {
@@ -245,9 +267,11 @@ export function DiagnosticsPanel({
             />
           )}
           {!!availableTargets.length && !rows.length && (
-            <p className="inline-empty rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
-              尚未执行测试。选择目标与流量上限后，再提交到节点。
-            </p>
+            <EmptyState
+              icon={<Activity aria-hidden="true" />}
+              title="暂无测试记录"
+              description="选择测试目标发起探测后，可查看延迟、吞吐速率与流量消耗。"
+            />
           )}
           <Accordion type="multiple" defaultValue={[]} className="w-full">
             {[
@@ -284,10 +308,10 @@ export function DiagnosticsPanel({
                       onClick={() => setAdding(true)}
                       variant="outline"
                     >
-                      登记测试目标
+                      添加测试目标
                     </ActionButton>
                     <p className="muted text-sm text-muted-foreground">
-                      目标地址固定保存。更换地址请登记新目标，既有测试记录保留。
+                      目标地址固定保存。更换地址请添加新目标，既有测试记录保留。
                     </p>
                   </>
                 ),
@@ -395,14 +419,13 @@ export function DiagnosticResult({
           : "服务器 → 测试目标（直连出站）"}
       </p>
       {job.pathMode === "managed_route" && (
-        <p className="muted text-sm text-muted-foreground">
-          测试的是已应用连接路径，不测试公开入口 TLS
-          或客户端接入认证。测试载荷不扣租户额度；每一跳的网卡与供应商流量仍会增加。
+        <p className="muted text-sm leading-relaxed text-muted-foreground">
+          本次仅测试服务器间已应用的连接路径，不包含公开入口 TLS 与客户端接入认证。测试流量不扣减用户套餐额度，但途经各台服务器的网卡与供应商实际流量仍会增加。
         </p>
       )}
       <p className="break-all text-sm">
         <span className="block">
-          载荷方向：
+          传输方向：
           {job.kind === "download" ? "目标 → 服务器" : "服务器 → 目标"}
         </span>{" "}
         <span className="block">{job.target.url}</span>
@@ -411,15 +434,21 @@ export function DiagnosticResult({
         <span className="block">提交于 {dateLabel(job.requestedAt)}</span>{" "}
         <span className="block">最长 {job.timeoutSeconds} 秒</span>
       </p>
+      {job.kind === "connectivity" && result?.status === "succeeded" && (
+        <div className="observation-metric space-y-1 [&_strong]:block [&_strong]:text-xl">
+          <span>请求耗时</span>
+          <strong>{result.durationMs} ms</strong>
+        </div>
+      )}
       {result?.status === "succeeded" && result.bytesPerSecond != null && (
         <div className="observation-metric space-y-1 [&_strong]:block [&_strong]:text-xl">
-          <span>本次应用载荷速率</span>
+          <span>测试传输速率</span>
           <strong>{bytesLabel(Math.round(result.bytesPerSecond))}/s</strong>
         </div>
       )}
       {result?.costKnown ? (
         <p>
-          实际测试载荷：发送 {bytesLabel(result.bytesSent)}，接收{" "}
+          实际传输数据：发送 {bytesLabel(result.bytesSent)}，接收{" "}
           {bytesLabel(result.bytesReceived)}。
         </p>
       ) : (
@@ -434,17 +463,24 @@ export function DiagnosticResult({
           上传结果确认本地请求发送和目标响应完成，不代表接收端已持久保存内容。
         </p>
       )}
-      {result?.action && (
+      {result && (result.action || (result.status === "failed" && result.code)) && (
         <Notice
-          tone={result.status === "succeeded" ? "info" : "warning"}
-          title={result.action}
-        />
+          tone={result.status === "failed" ? "error" : result.status === "succeeded" ? "info" : "warning"}
+          title={result.action || diagnosticStatus(result.status)}
+        >
+          {result.status === "failed" && (
+            <span className="flex flex-wrap gap-x-3 gap-y-1">
+              {result.code && <code>{result.code}</code>}
+              {result.httpStatus != null && <span>HTTP {result.httpStatus}</span>}
+            </span>
+          )}
+        </Notice>
       )}
-      <p className="muted text-sm text-muted-foreground">
+      <p className="muted text-sm leading-relaxed text-muted-foreground">
         {job.kind === "connectivity"
-          ? "连通性仅发送 HEAD 请求，不下载测试正文。"
-          : `测试载荷上限 ${bytesLabel(job.estimatedMaxBytes)}。`}
-        载荷只计一次，不是各跳合计流量。协议与加密开销另计，这些数值不是供应商账单流量。
+          ? "连通性测试仅发送 HEAD 请求，不下载测试正文。"
+          : `单次测试数据上限为 ${bytesLabel(job.estimatedMaxBytes)}。`}
+        此处仅统计单端测试数据量（不含中转转发产生的多机累计流量及协议加密开销），不等同于供应商账单流量。
       </p>
       <div className={"flex flex-wrap items-center gap-2"}>
         <ActionButton onClick={refresh} variant="outline">
@@ -585,7 +621,7 @@ function DiagnosticTargetForm({
   return (
     <TaskDialog
       bodyProps={{ className: "space-y-5" }}
-      title="登记授权测试目标"
+      title="添加授权测试目标"
       open
       pending={save.isPending}
       footer={null}
@@ -595,7 +631,7 @@ function DiagnosticTargetForm({
     >
       <AppForm
         submitErrorFocusOwner={submitErrorFocusOwner.current}
-        initialValues={{ methods: ["connectivity"] }}
+        initialValues={{ name: "", url: "", methods: ["connectivity"] }}
         disabled={save.isPending}
         onValuesChange={() => setDirty(true)}
         onFinish={(values) => {
@@ -643,7 +679,7 @@ function DiagnosticTargetForm({
           <DiagnosticMethods />
         </AppField>
         <p className="muted text-sm text-muted-foreground">
-          只登记你有权用于测试的公开地址。下载目标需支持精确
+          只添加你有权用于测试的公开地址。下载目标需支持精确
           Range；上传必须使用专用诊断上传端点，PUT
           可能覆盖该地址的内容，不应填写文件或业务资源地址。不会发送账号凭据。
         </p>
@@ -766,9 +802,25 @@ function DiagnosticStartEditor({
       : undefined;
     confirm({
       title: pending ? "清除测试提交记录？" : "清除无法读取的测试提交记录？",
-      description: pending
-        ? `测试请求 ${pending.id}，目标 ${targetName ? `${targetName}（${pending.targetId}）` : pending.targetId}。原测试可能仍在运行或已产生流量。清除本页记录不会取消原测试，并会失去本页核对记录、重置此窗口的测试设置；重新提交可能重复产生流量。`
-        : "这不会取消原测试，但会重置此窗口的测试设置。原测试可能已产生流量，重新提交可能重复产生流量。请先检查节点测试记录。",
+      description: pending ? (
+        <div className="space-y-2">
+          <p>
+            {`测试请求 ${pending.id}，目标 ${targetName ? `${targetName}（${pending.targetId}）` : pending.targetId}。原测试可能仍在运行或已产生流量。`}
+          </p>
+          <ul className="list-disc space-y-1 pl-4">
+            <li>清除后不会取消原测试，但无法再从当前窗口核对该次提交，且表单设置会重置。</li>
+            <li>重新提交可能重复产生流量。</li>
+          </ul>
+        </div>
+      ) : (
+        <div className="space-y-2">
+          <p>这不会取消原测试，但会重置此窗口的测试设置。</p>
+          <ul className="list-disc space-y-1 pl-4">
+            <li>原测试可能已产生流量，重新提交可能重复产生流量。</li>
+            <li>请先检查节点测试记录。</li>
+          </ul>
+        </div>
+      ),
       confirmLabel: "清除本页记录",
       cancelLabel: "保留记录",
       destructive: true,
@@ -790,17 +842,21 @@ function DiagnosticStartEditor({
           : "原测试可能已提交并产生流量。关闭此窗口不会取消测试；核对提交只读取原测试记录。"}
       </Notice>
       {recovery.error && <Notice tone="error" title={recovery.error} />}
-      {recovery.envelope && <>
+      {recovery.envelope && (
         <p className="break-all text-sm">测试请求：{recovery.envelope.request.id}</p>
-        <ActionButton disabled={!recovery.available} pending={recovery.busy} onClick={recovery.reconcile}>核对上次测试提交</ActionButton>
-      </>}
-      {recovery.unavailable && <ActionButton disabled={!recovery.available} onClick={recovery.retryStorage}>重新读取本页记录</ActionButton>}
-      {(recovery.corrupt || recovery.envelope) && (
-        <ActionButton variant="destructive" disabled={!recovery.available || recovery.busy} onClick={confirmRecordDiscard}>
-          {recovery.corrupt ? "清除无法读取的记录" : "清除本页提交记录"}
-        </ActionButton>
       )}
-      <ActionButton variant="outline" disabled={recovery.busy} onClick={close}>关闭</ActionButton>
+      <div className="flex flex-wrap items-center gap-2">
+        {recovery.envelope && (
+          <ActionButton disabled={!recovery.available} pending={recovery.busy} onClick={recovery.reconcile}>核对上次测试提交</ActionButton>
+        )}
+        {recovery.unavailable && <ActionButton disabled={!recovery.available} onClick={recovery.retryStorage}>重新读取本页记录</ActionButton>}
+        {(recovery.corrupt || recovery.envelope) && (
+          <ActionButton variant="destructive" disabled={!recovery.available || recovery.busy} onClick={confirmRecordDiscard}>
+            {recovery.corrupt ? "清除无法读取的记录" : "清除本页提交记录"}
+          </ActionButton>
+        )}
+        <ActionButton variant="outline" disabled={recovery.busy} onClick={close}>关闭</ActionButton>
+      </div>
     </TaskDialog>
   );
   return (
@@ -910,10 +966,9 @@ function DiagnosticStartEditor({
                   />
                 </AppField>
                 {!paths.isLoading && !paths.error && !availablePaths.length && (
-                  <p className="inline-empty rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
-                    此入口暂无可测试的已应用线路。请先应用线路，并确认每一跳的
-                    Agent 在线回报。
-                  </p>
+                  <InlineEmpty className="text-center">
+                    此入口暂无可测试的已应用线路。请先应用线路配置，并确认路径上各台服务器的 Agent 均在线且正常上报。
+                  </InlineEmpty>
                 )}
               </QueryState>
               <ActionButton
@@ -927,8 +982,7 @@ function DiagnosticStartEditor({
                 刷新可测试线路
               </ActionButton>
               <p className="muted text-sm text-muted-foreground">
-                从入口核心经过已配置中转与出口访问目标，不测试公开入口 TLS
-                或客户端接入认证。任务按提交时的已应用路径固定，途中变化不会认定测试成功。
+                从入口核心经过已配置中转与出口访问目标，不测试公开入口 TLS 或客户端接入认证。测试期间若已应用的路径配置发生变更，本次结果不会记为成功。
               </p>
             </>
           )}
@@ -998,14 +1052,17 @@ function DiagnosticStartEditor({
             )}
           </div>
         </FieldSet>
-        <p className="rounded-lg border bg-muted/30 p-3 text-sm leading-relaxed text-muted-foreground">
-          {kind === "connectivity"
-            ? "仅发送 HEAD 请求，不下载测试正文，仍会产生协议流量。"
-            : "上传或下载会消耗实际网络流量。上传另允许最多 16 KiB 的响应正文。"}
-          载荷上限只计一次，不含各跳的协议与加密开销，不等于供应商账单流量。
-          {pathMode === "managed_route" &&
-            "测试载荷不扣租户额度，但各跳的网卡与供应商流量仍会增加。"}
-        </p>
+        <div className="space-y-1.5 rounded-lg border bg-muted/30 p-3 text-sm leading-relaxed text-muted-foreground">
+          <p>
+            {kind === "connectivity"
+              ? "连通性测试仅发送 HEAD 请求，不下载测试正文，但仍会产生少量协议流量。"
+              : "上传或下载会消耗实际网络流量；上传测试另允许最多 16 KiB 的响应正文。"}
+          </p>
+          <p>数据量上限仅按单端测试内容计算，不含途经各台服务器的协议与加密开销，不等同于供应商账单流量。</p>
+          {pathMode === "managed_route" && (
+            <p>测试流量不扣减用户套餐额度，但途经各台服务器的网卡与供应商实际流量仍会增加。</p>
+          )}
+        </div>
         {kind === "upload" && (
           <Notice tone="warning" title="上传将向此地址发送 PUT">
             {

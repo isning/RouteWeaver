@@ -482,10 +482,10 @@ func (h *server) buildTemplateCandidate(owner string, b templateBinding, v Templ
 				c.view.Changes = append(c.view.Changes, "runtime")
 			}
 			var rendered render.ClientResult
-			rendered, e = render.DefaultClients().Render(next.IR, next.Target, next.Mode)
+			rendered, e = renderProfileDraft(owner, next, c.inputs)
 			c.view.Artifacts = rendered.Artifacts
 			if e == nil && !initial {
-				c.view.Review = summarizeTemplateRoutingReview(currentProfile, next, rendered)
+				c.view.Review = summarizeTemplateRoutingReview(owner, currentProfile, next, rendered, c.inputs)
 			}
 		}
 		if e != nil {
@@ -541,7 +541,7 @@ func (h *server) validatePresetDependents(owner string, c domain.Collection, end
 			}
 		}
 		p.IR.Endpoints = append(append([]domain.ClientEndpoint{}, endpoints...), own...)
-		if _, e = render.DefaultClients().Render(p.IR, p.Target, p.Mode); e != nil {
+		if _, e = renderProfileDraft(owner, p, inputs); e != nil {
 			return fmt.Errorf("dependent profile %s: %w", p.Name, e)
 		}
 	}
@@ -579,7 +579,7 @@ func templateDigest(v any) string {
 
 // Both sides come from the same captured inputs. Before compilation is advisory:
 // a broken current draft must not prevent an otherwise valid repair candidate.
-func summarizeTemplateRoutingReview(currentProfile, candidate Profile, candidateRender render.ClientResult) *templateRoutingReview {
+func summarizeTemplateRoutingReview(owner string, currentProfile, candidate Profile, candidateRender render.ClientResult, inputs tenantRecordReader) *templateRoutingReview {
 	side := func(p Profile, rendered render.ClientResult) templateRoutingReviewSide {
 		intent := summarizeFrozenRoutingIntent(p.IR, p.Mode, rendered.Names, maxFrozenRoutingIntentBytes)
 		if intent == nil {
@@ -588,7 +588,7 @@ func summarizeTemplateRoutingReview(currentProfile, candidate Profile, candidate
 		return templateRoutingReviewSide{State: "available", Intent: intent}
 	}
 	review := &templateRoutingReview{Version: 1, Scope: "profile-routing", Candidate: side(candidate, candidateRender)}
-	before, err := render.DefaultClients().Render(currentProfile.IR, currentProfile.Target, currentProfile.Mode)
+	before, err := renderProfileDraft(owner, currentProfile, inputs)
 	if err != nil {
 		review.Current = templateRoutingReviewSide{State: "unavailable", Reason: "render-failed"}
 	} else {

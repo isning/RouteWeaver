@@ -3,12 +3,14 @@ package httpapi
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/go-chi/chi/v5"
 	"net/http"
 	"reflect"
 	"routeweaver/internal/domain"
 	"routeweaver/internal/render"
 	"routeweaver/internal/store"
+	"slices"
 )
 
 type endpointImpactItem struct {
@@ -98,7 +100,10 @@ func (h *server) endpointImpactReview(v domain.ManagedEndpoint, revision string)
 	if err := proof.read(h.s, "core-instances", v.InstanceID, &instance); err != nil {
 		return view, proof, err
 	}
-	if err := validateSingBoxOnlyEndpointTarget(v, instance); err != nil {
+	if err := validateProtocolEndpointTarget(v, instance); err != nil {
+		return view, proof, err
+	}
+	if err := validateFallbackListenerReferences(&proof, h.s, v, instance); err != nil {
 		return view, proof, err
 	}
 	if err := render.ValidateListenerNetworkOptions(v, instance); err != nil {
@@ -118,17 +123,90 @@ func (h *server) endpointImpactReview(v domain.ManagedEndpoint, revision string)
 	if old.Authentication != v.Authentication {
 		view.ChangedFields = append(view.ChangedFields, "认证模式")
 	}
-	if !reflect.DeepEqual(old.UDP, v.UDP) || old.AcceptProxyProtocol != v.AcceptProxyProtocol {
+	if !reflect.DeepEqual(old.UDP, v.UDP) {
 		view.ChangedFields = append(view.ChangedFields, "网络监听设置")
+	}
+	if !slices.Equal(old.AnyTLSPaddingScheme, v.AnyTLSPaddingScheme) {
+		view.ChangedFields = append(view.ChangedFields, "AnyTLS 填充方案")
+	}
+	if !reflect.DeepEqual(old.Hysteria2, v.Hysteria2) {
+		view.ChangedFields = append(view.ChangedFields, "Hysteria2 监听设置")
+	}
+	if !reflect.DeepEqual(old.Hysteria, v.Hysteria) {
+		view.ChangedFields = append(view.ChangedFields, "Hysteria v1 监听设置")
+	}
+	if !reflect.DeepEqual(old.TUIC, v.TUIC) {
+		view.ChangedFields = append(view.ChangedFields, "TUIC 监听设置")
+	}
+	if !reflect.DeepEqual(old.ShadowTLS, v.ShadowTLS) {
+		view.ChangedFields = append(view.ChangedFields, "ShadowTLS")
+	}
+	if !reflect.DeepEqual(old.Multiplex, v.Multiplex) {
+		view.ChangedFields = append(view.ChangedFields, "多路复用")
+	}
+	if old.ListenInterface != v.ListenInterface {
+		view.ChangedFields = append(view.ChangedFields, "绑定网卡")
+	}
+	if old.IPv6Only != v.IPv6Only {
+		view.ChangedFields = append(view.ChangedFields, "仅监听 IPv6")
+	}
+	if old.TLSECHKeyPEM != v.TLSECHKeyPEM {
+		view.ChangedFields = append(view.ChangedFields, "TLS ECH")
+	}
+	if old.TLSClientCAPEM != v.TLSClientCAPEM || old.TLSClientAuth != v.TLSClientAuth {
+		view.ChangedFields = append(view.ChangedFields, "TLS 客户端证书验证")
+	}
+	if (len(old.TLSClientPublicKeySHA256) > 0 || len(v.TLSClientPublicKeySHA256) > 0) && !reflect.DeepEqual(old.TLSClientPublicKeySHA256, v.TLSClientPublicKeySHA256) {
+		view.ChangedFields = append(view.ChangedFields, "TLS 客户端公钥固定")
+	}
+	if old.TLSKernelTX != v.TLSKernelTX || old.TLSKernelRX != v.TLSKernelRX {
+		view.ChangedFields = append(view.ChangedFields, "TLS 内核加速")
+	}
+	if old.TLSCertificateProvider != v.TLSCertificateProvider || !reflect.DeepEqual(old.TLSCertificateProviderConfig, v.TLSCertificateProviderConfig) {
+		view.ChangedFields = append(view.ChangedFields, "TLS 动态证书提供方")
+	}
+	if !slices.Equal(old.TLSCurves, v.TLSCurves) {
+		view.ChangedFields = append(view.ChangedFields, "TLS 握手曲线")
+	}
+	if !slices.Equal(old.TLSCipherSuites, v.TLSCipherSuites) {
+		view.ChangedFields = append(view.ChangedFields, "TLS 密码套件")
+	}
+	if old.TLSHandshakeTimeoutSeconds != v.TLSHandshakeTimeoutSeconds {
+		view.ChangedFields = append(view.ChangedFields, "TLS 握手超时")
+	}
+	if old.TLSSessionResumption != v.TLSSessionResumption {
+		view.ChangedFields = append(view.ChangedFields, "TLS 会话恢复")
+	}
+	if old.TLSRejectUnknownSNI != v.TLSRejectUnknownSNI {
+		view.ChangedFields = append(view.ChangedFields, "拒绝未知 SNI")
+	}
+	if old.TLSMinVersion != v.TLSMinVersion || old.TLSMaxVersion != v.TLSMaxVersion {
+		view.ChangedFields = append(view.ChangedFields, "TLS 版本范围")
+	}
+	if old.Sniff != v.Sniff || !slices.Equal(old.SniffProtocols, v.SniffProtocols) {
+		view.ChangedFields = append(view.ChangedFields, "流量识别")
+	}
+	if old.FallbackHost != v.FallbackHost || old.FallbackPort != v.FallbackPort || old.FallbackListenerID != v.FallbackListenerID || !reflect.DeepEqual(old.Fallbacks, v.Fallbacks) {
+		view.ChangedFields = append(view.ChangedFields, "回落设置")
 	}
 	if !reflect.DeepEqual(old.TCP, v.TCP) {
 		view.ChangedFields = append(view.ChangedFields, "TCP 设置")
 	}
-	if !reflect.DeepEqual(old.Reality, v.Reality) {
+	oldReality, newReality := old.Reality, v.Reality
+	if oldReality != nil && newReality != nil && oldReality.MaxTimeDifferenceMS != newReality.MaxTimeDifferenceMS {
+		view.ChangedFields = append(view.ChangedFields, "REALITY 最大时差")
+		oldWithoutClock := *oldReality
+		oldWithoutClock.MaxTimeDifferenceMS = newReality.MaxTimeDifferenceMS
+		oldReality = &oldWithoutClock
+	}
+	if !reflect.DeepEqual(oldReality, newReality) {
 		view.ChangedFields = append(view.ChangedFields, "REALITY 服务端参数")
 	}
 	if old.CertificateID != v.CertificateID {
 		view.ChangedFields = append(view.ChangedFields, "平台证书")
+	}
+	if old.DisableDefaultIngress != v.DisableDefaultIngress || !reflect.DeepEqual(old.Ingresses, v.Ingresses) {
+		view.ChangedFields = append(view.ChangedFields, "接入入口")
 	}
 	if !reflect.DeepEqual(old.Connection, v.Connection) {
 		view.ChangedFields = append(view.ChangedFields, "连接参数（含受保护字段）")
@@ -186,6 +264,31 @@ func (h *server) endpointImpactReview(v domain.ManagedEndpoint, revision string)
 	if err != nil {
 		return view, proof, err
 	}
+	err = proof.list(h.s, "forwarding-paths", func(raw json.RawMessage) error {
+		var fp domain.ForwardingPath
+		if err := json.Unmarshal(raw, &fp); err != nil {
+			return err
+		}
+		for _, id := range fp.ManagedEndpointIDs() {
+			if id == v.ID {
+				seen := false
+				for _, existing := range view.Routes {
+					if existing.ID == fp.ID {
+						seen = true
+						break
+					}
+				}
+				if !seen {
+					view.Routes = append(view.Routes, endpointImpactItem{ID: fp.ID, Name: fp.Name})
+				}
+				break
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return view, proof, err
+	}
 	view.ReviewToken, err = h.s.ReviewToken("managed-endpoint-impact/"+v.ID, struct {
 		Draft   domain.ManagedEndpoint
 		Records []store.RecordCompare
@@ -215,7 +318,21 @@ func (h *server) previewEndpointImpact(w http.ResponseWriter, r *http.Request) {
 }
 func (h *server) saveReviewedEndpoint(r *http.Request, v domain.ManagedEndpoint) error {
 	if r.Method == http.MethodPost {
-		return h.s.CompareAndPutRecords([]store.RecordCompare{{Kind: "managed-endpoints", ID: v.ID}}, []store.RecordWrite{{Kind: "managed-endpoints", ID: v.ID, Value: v}})
+		proof := endpointImpactProof{compares: []store.RecordCompare{{Kind: "managed-endpoints", ID: v.ID}}}
+		if err := domain.ValidateManagedEndpoint(v); err != nil {
+			return err
+		}
+		var instance domain.CoreInstance
+		if err := proof.read(h.s, "core-instances", v.InstanceID, &instance); err != nil {
+			return err
+		}
+		if err := validateFallbackListenerReferences(&proof, h.s, v, instance); err != nil {
+			return err
+		}
+		if err := render.ValidateListenerNetworkOptions(v, instance); err != nil {
+			return err
+		}
+		return h.s.CompareSetsAndPutRecords(proof.compares, proof.sets, []store.RecordWrite{{Kind: "managed-endpoints", ID: v.ID, Value: v}})
 	}
 	view, proof, err := h.endpointImpactReview(v, r.Header.Get("If-Match"))
 	if err != nil {
@@ -225,4 +342,39 @@ func (h *server) saveReviewedEndpoint(r *http.Request, v domain.ManagedEndpoint)
 		return store.ErrConflict
 	}
 	return h.s.CompareSetsAndPutRecords(proof.compares, proof.sets, []store.RecordWrite{{Kind: "managed-endpoints", ID: v.ID, Value: v}})
+}
+
+func validateFallbackListenerReferences(proof *endpointImpactProof, s *store.Store, listener domain.ManagedEndpoint, instance domain.CoreInstance) error {
+	ids := []string{listener.FallbackListenerID}
+	for _, fallback := range listener.Fallbacks {
+		ids = append(ids, fallback.TargetListenerID)
+	}
+	seen := map[string]bool{}
+	for _, id := range ids {
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		if id == listener.ID {
+			return errors.New("回落目标不能指向当前监听")
+		}
+		var target domain.ManagedEndpoint
+		if err := proof.read(s, "managed-endpoints", id, &target); err != nil {
+			return fmt.Errorf("回落目标监听 %q 不存在: %w", id, err)
+		}
+		if target.InstanceID != listener.InstanceID {
+			return fmt.Errorf("回落目标监听 %q 必须属于同一核心", id)
+		}
+		var targetInstance domain.CoreInstance
+		if err := proof.read(s, "core-instances", target.InstanceID, &targetInstance); err != nil {
+			return err
+		}
+		if targetInstance.HostID != instance.HostID || targetInstance.ID != instance.ID {
+			return fmt.Errorf("回落目标监听 %q 必须属于同一核心和服务器", id)
+		}
+		if target.Connection.Port < 1 || target.Connection.Port > 65535 || target.Connection.Transport != nil && (target.Connection.Transport.Type == "quic" || target.Connection.Transport.Type == "mkcp") {
+			return fmt.Errorf("回落目标监听 %q 必须使用 TCP", id)
+		}
+	}
+	return nil
 }

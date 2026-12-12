@@ -50,6 +50,7 @@ test("managed provider suspension opt-in preserves complete consequences and saf
     },
   };
   const fixtures: Record<string, unknown> = {
+    "/branding": { name: "RouteWeaver", registration: "invite", timezone: "UTC+8" },
     "/auth/me": {
       user: { id: "review-admin", name: "Review admin", role: "admin" },
       csrfToken: "fixture",
@@ -63,9 +64,10 @@ test("managed provider suspension opt-in preserves complete consequences and saf
         hostId,
         name: "Managed core",
         adapterId: "routeweaver/managed-xray",
-        version: "26.3.27-rw1",
+        version: "26.10.31-rw1",
       },
     ],
+    [`/agent/hosts/${hostId}/state`]: { nodeId: hostId, phase: "unregistered" },
     "/agent/instances/managed-core/state": { instanceId: "managed-core", phase: "unregistered" },
     "/managed-endpoints": [],
     "/links": [],
@@ -135,7 +137,7 @@ test("managed provider suspension opt-in preserves complete consequences and saf
     );
     await expect(description).toContainText("手工账单记录不会自动刷新");
     await expect(description).toContainText(
-      "stock 内核和已导出的外部代理凭据不受此策略控制，不自动切换出口",
+      "已导出的外部代理凭据不受此策略控制，不自动切换出口",
     );
     await expect(description).toContainText(
       "更新有效用量或改回仅提醒可恢复后续准入",

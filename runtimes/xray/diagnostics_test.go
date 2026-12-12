@@ -27,7 +27,7 @@ func diagnosticJob(t *testing.T, url string) diagnostics.Job {
 	if e != nil {
 		t.Fatal(e)
 	}
-	identity := domain.DeploymentIdentity{NodeID: scope.NodeID, InstanceID: scope.InstanceID, EnrollmentEpoch: scope.EnrollmentEpoch, AdapterID: "routeweaver/managed-xray", CoreVersion: "26.3.27-rw1", Generation: 1, RevisionID: "revision-1", OperationID: "op-1", Digest: strings.Repeat("a", 64)}
+	identity := domain.DeploymentIdentity{NodeID: scope.NodeID, InstanceID: scope.InstanceID, EnrollmentEpoch: scope.EnrollmentEpoch, AdapterID: "routeweaver/managed-xray", CoreVersion: "26.10.31-rw1", Generation: 1, RevisionID: "revision-1", OperationID: "op-1", Digest: strings.Repeat("a", 64)}
 	exit := identity
 	exit.NodeID = "uk"
 	exit.InstanceID = "uk-core"
@@ -38,12 +38,21 @@ func diagnosticJob(t *testing.T, url string) diagnostics.Job {
 	j.ClaimedAt = &now
 	return j
 }
+func relayConfig(port int) []byte {
+	b, _ := json.Marshal(map[string]any{
+		"log":       map[string]any{"loglevel": "none"},
+		"inbounds":  []any{map[string]any{"tag": "public", "listen": "127.0.0.1", "port": port, "protocol": "vless", "settings": map[string]any{"decryption": "none", "clients": []any{map[string]any{"id": "00112233-4455-6677-8899-aabbccddeeff", "email": "opaque-subject"}}}, "streamSettings": map[string]any{"network": "tcp", "security": "none"}}},
+		"outbounds": []any{map[string]any{"tag": "direct", "protocol": "freedom", "settings": map[string]any{"finalRules": []any{map[string]any{"action": "allow", "ip": []string{"127.0.0.1/32"}}}}}},
+	})
+	return b
+}
+
 func managedDiagnosticFixture(t *testing.T, target string, allowLocal ...bool) (*managed.Runtime, *core.Instance, *privateipc.ControlClient, int) {
 	t.Helper()
 	transitPort := freePort(t)
 	// This actual stock native transit is deliberately separate from the managed
 	// entry. Stopping it must make the target unreachable through this connector.
-	transit, e := core.StartInstance("json", config(transitPort))
+	transit, e := core.StartInstance("json", relayConfig(transitPort))
 	if e != nil {
 		t.Fatal(e)
 	}

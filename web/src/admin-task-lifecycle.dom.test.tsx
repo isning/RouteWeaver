@@ -181,10 +181,13 @@ async function openNode(name = "Alpha endpoint") {
   await userEvent.click(
     await screen.findByRole("button", { name: new RegExp(`^${name}`) }),
   );
-  return screen.findByRole("dialog", { name: "编辑端点" });
+  return screen.findByRole("region", { name: "编辑端点" });
 }
 async function nav(group: string, name: string) {
-  if (screen.queryByRole("dialog")) {
+  if (
+    screen.queryByRole("dialog") ||
+    document.querySelector('[data-task-overlay="page"][data-state="open"]')
+  ) {
     // Radix correctly makes sidebar interaction inert. Exercise the existing
     // external hash-navigation guard while the asynchronous editor is pending.
     const pages: Record<string, string> = { 用户: "users", 连接端点: "nodes" };
@@ -211,9 +214,9 @@ it("closes an untouched endpoint immediately without a false discard prompt", as
   mount(<AdminPage page="nodes" />);
   const opener = await screen.findByRole("button", { name: /^Alpha endpoint/ });
   fireEvent.click(opener);
-  const dialog = screen.getByRole("dialog", { name: "编辑端点" });
+  const dialog = screen.getByRole("region", { name: "编辑端点" });
   fireEvent.keyDown(dialog, { key: "Escape", code: "Escape" });
-  await waitFor(() => expect(screen.queryByRole("dialog", { name: "编辑端点", hidden: true })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("region", { name: "编辑端点", hidden: true })).toBeNull());
   expect(screen.queryByRole("alertdialog")).toBeNull();
   expect(state.writes).toHaveLength(0);
 });
@@ -252,7 +255,7 @@ it("retains edited endpoint Cancel and discards only after explicit confirmation
     within(review).getByRole("button", { name: "放弃修改" }),
   );
   await waitFor(() =>
-    expect(screen.queryByRole("dialog", { name: "编辑端点" })).toBeNull(),
+    expect(screen.queryByRole("region", { name: "编辑端点" })).toBeNull(),
   );
   dialog = await openNode();
   expect(
@@ -264,7 +267,7 @@ it("retains edited endpoint Cancel and discards only after explicit confirmation
   ).toBe("Alpha endpoint");
   await userEvent.click(cancel(dialog));
   await waitFor(() =>
-    expect(screen.queryByRole("dialog", { name: "编辑端点" })).toBeNull(),
+    expect(screen.queryByRole("region", { name: "编辑端点" })).toBeNull(),
   );
   expect(
     screen.queryByRole("alertdialog", { name: "放弃未保存的修改？" }),
@@ -306,7 +309,7 @@ it("protects legacy route edits on drawer close", async () => {
   await userEvent.click(
     await screen.findByRole("button", { name: /^Example legacy route/ }),
   );
-  const dialog = await screen.findByRole("dialog", {
+  const dialog = await screen.findByRole("region", {
     name: "编辑链路配置 Example legacy route",
   });
   fireEvent.change(
@@ -356,7 +359,7 @@ it("locks endpoint dismissal while saving, preserves failed input and allows a s
       .hasAttribute("disabled"),
   ).toBe(true);
   await userEvent.click(cancel(dialog));
-  expect(screen.getByRole("dialog", { name: "编辑端点" })).toBeTruthy();
+  expect(screen.getByRole("region", { name: "编辑端点" })).toBeTruthy();
   await act(async () => {
     release(json({ error: "save temporarily unavailable" }, 503));
     await pending;
@@ -373,7 +376,7 @@ it("locks endpoint dismissal while saving, preserves failed input and allows a s
   ).toBe("Saved Alpha");
   await userEvent.click(save(dialog));
   await waitFor(() =>
-    expect(screen.queryByRole("dialog", { name: "编辑端点" })).toBeNull(),
+    expect(screen.queryByRole("region", { name: "编辑端点" })).toBeNull(),
   );
   expect(state.writes).toHaveLength(2);
 });
@@ -411,7 +414,7 @@ it("does not let an older endpoint save dismiss a new editor after explicit navi
   await waitFor(() =>
     expect(
       (
-        within(screen.getByRole("dialog", { name: "编辑端点" })).getByRole(
+        within(screen.getByRole("region", { name: "编辑端点" })).getByRole(
           "textbox",
           { name: "端点名称" },
         ) as HTMLInputElement
@@ -429,23 +432,23 @@ it("shows fixed platform policies as values and saves their complete payload wit
   expect(screen.queryByRole("combobox", { name: "默认时区" })).toBeNull();
   expect(screen.queryByRole("heading", { name: "基本设置" })).toBeNull();
   const settings = screen.getByRole("form", { name: "平台基本设置" });
-  expect(within(settings).getByText("账号注册").tagName).toBe("DT");
+  expect(within(settings).getAllByText("账号注册", { exact: true }).some((item) => item.tagName === "DT")).toBe(true);
   expect(within(settings).getByText("仅受邀用户").tagName).toBe("DD");
-  expect(within(settings).getByText("默认时区").tagName).toBe("DT");
-  expect(within(settings).getByText("UTC+8").tagName).toBe("DD");
+  expect(within(settings).getAllByText("默认时区", { exact: true }).some((item) => item.tagName === "DT")).toBe(true);
   for (const policy of [
-    { label: "账号注册", help: "新账号须由管理员生成邀请后创建。", value: "仅受邀用户" },
-    { label: "默认时区", help: "流量周期按 UTC+8 计算；具体重置方式在服务方案或用户授权中设置。", value: "UTC+8" },
+    { label: "账号注册", value: "仅受邀用户" },
+    { label: "默认时区", value: "UTC+8" },
   ]) {
-    const term = within(settings).getByText(policy.label, { exact: true });
+    const term = within(settings)
+      .getAllByText(policy.label, { exact: true })
+      .find((item) => item.tagName === "DT");
+    expect(term).toBeTruthy();
+    if (!term) throw new Error(`Missing settings term ${policy.label}`);
     expect(term.tagName).toBe("DT");
     expect(term.textContent?.trim()).toBe(policy.label);
     const value = term.nextElementSibling!;
-    const help = value.nextElementSibling!;
     expect(value.tagName).toBe("DD");
     expect(value.textContent?.trim()).toBe(policy.value);
-    expect(help.tagName).toBe("DD");
-    expect(help.textContent?.trim().replace(/\s+/g, " ")).toBe(policy.help);
   }
   expect(state.writes).toEqual([]);
   fireEvent.change(name, { target: { value: "Clear platform" } });
@@ -459,30 +462,22 @@ it("shows fixed platform policies as values and saves their complete payload wit
   expect(within(settings).getByText("UTC+8")).toBeTruthy();
 });
 
-it("navigates settings sections without leaving or saving either dirty draft", async () => {
+it("keeps basic platform settings in one editable section without saving drafts", async () => {
   const state = fixture();
   history.replaceState(null, "", "#settings");
   mount();
   await userEvent.click(await screen.findByRole("button", { name: "编辑平台名称" }));
   const name = await screen.findByRole("textbox", { name: "平台名称" });
   fireEvent.change(name, { target: { value: "Retained local name" } });
-  const domain = await screen.findByRole("textbox", { name: "订阅域名草稿" });
+  const domain = await screen.findByRole("textbox", { name: "订阅链接模板" });
   fireEvent.change(domain, { target: { value: "https://draft.example.test" } });
-  const before = { hash: location.hash, length: history.length };
-  const index = screen.getByRole("navigation", { name: "本页设置" });
-  const go = within(index).getByRole("button", { name: "前往订阅域名" });
-  go.focus();
-  await userEvent.keyboard("{Enter}");
-  expect(document.activeElement?.getAttribute("aria-label")).toBe("订阅域名设置");
-  expect(location.hash).toBe(before.hash);
-  expect(history.length).toBe(before.length);
+  expect(screen.queryByRole("navigation", { name: "本页设置" })).toBeNull();
   expect(screen.queryByRole("alertdialog")).toBeNull();
   expect((name as HTMLInputElement).value).toBe("Retained local name");
   expect((domain as HTMLInputElement).value).toBe("https://draft.example.test");
   expect(state.writes).toEqual([]);
   expect(screen.queryByText("用于记录此控制平面的名称。")).toBeNull();
-  expect(screen.getByText("新账号须由管理员生成邀请后创建。")).toBeTruthy();
-  expect(screen.getByText("流量周期按 UTC+8 计算；具体重置方式在服务方案或用户授权中设置。")).toBeTruthy();
+  expect(screen.getByRole("form", { name: "平台基本设置" })).toBeTruthy();
 });
 
 it("protects unsaved basic settings through real workspace navigation", async () => {
@@ -629,13 +624,13 @@ it("distinguishes editable link configuration from published network routes in n
   await nav("连接诊断", "链路配置");
   await screen.findByRole("heading", { name: "链路配置" });
   await userEvent.click(screen.getByRole("button", { name: "新建链路配置" }));
-  const editor = await screen.findByRole("dialog", { name: "新建链路配置" });
+  const editor = await screen.findByRole("region", { name: "新建链路配置" });
   expect(
     within(editor).getByRole("textbox", { name: "链路配置名称" }),
   ).toBeTruthy();
   await userEvent.click(within(editor).getByRole("button", { name: "关闭" }));
   await waitFor(() =>
-    expect(screen.queryByRole("dialog", { name: "新建链路配置" })).toBeNull(),
+    expect(screen.queryByRole("region", { name: "新建链路配置" })).toBeNull(),
   );
   await nav("网络资源", "线路");
   await screen.findByRole("heading", { name: "线路" });
@@ -1084,7 +1079,7 @@ it("preserves the exact legacy route draft after failed save, canceled discard, 
   mount(<AdminPage page="legacy-routes" />);
   const opener = await screen.findByRole("button", { name: /^Example legacy route/ });
   await userEvent.click(opener);
-  const dialog = await screen.findByRole("dialog", { name: "编辑链路配置 Example legacy route" });
+  const dialog = await screen.findByRole("region", { name: "编辑链路配置 Example legacy route" });
   const name = within(dialog).getByRole("textbox", { name: "链路配置名称" });
   fireEvent.change(name, { target: { value: "Retained route draft" } });
   await userEvent.click(within(dialog).getByRole("button", { name: "保存草稿" }));
@@ -1099,7 +1094,7 @@ it("preserves the exact legacy route draft after failed save, canceled discard, 
   await userEvent.keyboard("{Escape}");
   await waitFor(() => expect(document.activeElement).toBe(close));
   await userEvent.click(within(dialog).getByRole("button", { name: "保存草稿" }));
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("region", { name: "编辑链路配置 Example legacy route" })).toBeNull());
   expect(state.writes).toHaveLength(2);
   expect(state.writes[1]).toEqual(state.writes[0]);
   await waitFor(() => expect(document.activeElement).toBe(opener));
@@ -1112,7 +1107,7 @@ it.each([
   const state = fixture();
   mount(<AdminPage page={page} />);
   await userEvent.click(await screen.findByRole("button", { name: new RegExp(`^${target}`) }));
-  const dialog = await screen.findByRole("dialog", { name: title });
+  const dialog = await screen.findByRole(page === "nodes" ? "region" : "dialog", { name: title });
   const name = within(dialog).getByRole("textbox", { name: field });
   fireEvent.change(name, { target: { value: "Retained edit" } });
   const close = within(dialog).getByRole("button", { name: "关闭" });

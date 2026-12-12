@@ -83,15 +83,30 @@ func (h *server) prepareOutput(owner string, output Output, inputs *templateInpu
 		output.Mode = p.Mode
 	}
 	p.IR.NameAllocations = output.NameAllocations
+	renderIR := p.IR
+	if output.Target.AdapterID == "xray" && output.Mode == render.FullConfig {
+		if boundedRender && len(renderIR.Resources) != 0 {
+			// The dashboard has already bounded resource reads and parsing.
+			// Validate the source tree before recursively replacing its leaves.
+			if err := domain.ValidateClientProfile(renderIR); err != nil {
+				return candidate, err
+			}
+		}
+		var err error
+		renderIR, err = inlineXrayRuleFiles(owner, renderIR, inputs)
+		if err != nil {
+			return candidate, err
+		}
+	}
 	var result render.ClientResult
 	var err error
 	if boundedRender {
 		// Only the read-only dashboard opts into this contract. It checks the
 		// materialized IR before recursive validation and bounds every rendering
 		// phase; a declined candidate remains explicitly unchecked.
-		result, err = render.DefaultClients().RenderBounded(p.IR, output.Target, output.Mode)
+		result, err = render.DefaultClients().RenderBounded(renderIR, output.Target, output.Mode)
 	} else {
-		result, err = render.DefaultClients().Render(p.IR, output.Target, output.Mode)
+		result, err = render.DefaultClients().Render(renderIR, output.Target, output.Mode)
 	}
 	if err != nil {
 		return candidate, err
@@ -121,10 +136,65 @@ func (h *server) prepareOutput(owner string, output Output, inputs *templateInpu
 	}
 	output.NameAllocations = result.NameAllocations
 	output.Artifacts = result.Artifacts
+	output.MihomoAlternative = ""
+	output.SingBoxAlternative = ""
+	if p.IR.NativeOverride == nil && len(result.Resources) == 0 {
+		alternate := p.IR
+		alternate.NameAllocations = result.NameAllocations
+		clients := render.DefaultClients()
+		for _, candidate := range []struct {
+			target  render.Target
+			content *string
+		}{
+			{render.Target{AdapterID: "mihomo", Version: render.MihomoVersion}, &output.MihomoAlternative},
+			{render.Target{AdapterID: "sing-box", Version: render.SingBoxVersion}, &output.SingBoxAlternative},
+		} {
+			if candidate.target.AdapterID == output.Target.AdapterID {
+				continue
+			}
+			compiled, err := clients.RenderBounded(alternate, candidate.target, output.Mode)
+			if err == nil && len(compiled.Artifacts) == 1 && len(compiled.Resources) == 0 &&
+				len(compiled.Artifacts[0].Content) <= 1<<20 {
+				*candidate.content = compiled.Artifacts[0].Content
+			}
+		}
+	}
+	output.ShareLinks = ""
+	output.ShadowrocketShareLinks = ""
+	output.XrayNodeConfigs = ""
+	output.XrayFullConfig = ""
+	if output.Mode == render.NodesOnly {
+		output.ShareLinks = render.ClientShareLinks(p.IR, result.Names)
+		output.ShadowrocketShareLinks = render.ShadowrocketShareLinks(p.IR, result.Names)
+		if output.Target.AdapterID == "xray" {
+			output.XrayNodeConfigs = result.Artifacts[0].Content
+		} else {
+			output.XrayNodeConfigs = render.XrayNodeConfigs(p.IR, result.Names)
+		}
+	} else if output.Target.AdapterID == "xray" {
+		output.XrayFullConfig = result.Artifacts[0].Content
+	} else {
+		output.XrayFullConfig = render.XrayFullConfig(p.IR, result.Names)
+	}
 	output.SemanticSnapshot = result.Semantics
 	output.RoutingSummary = summarizeOutputRouting(p, output.Mode, result.Names)
 	output.RoutingIntent = summarizeFrozenRoutingIntent(p.IR, output.Mode, result.Names, maxFrozenRoutingIntentBytes)
 	encodedOutput, err := json.Marshal(output)
+	if err == nil && len(encodedOutput) > 24<<20 && (output.MihomoAlternative != "" || output.SingBoxAlternative != "") {
+		output.MihomoAlternative = ""
+		output.SingBoxAlternative = ""
+		encodedOutput, err = json.Marshal(output)
+	}
+	if err == nil && len(encodedOutput) > 24<<20 && output.hasXrayConfig() {
+		output.XrayNodeConfigs = ""
+		output.XrayFullConfig = ""
+		encodedOutput, err = json.Marshal(output)
+	}
+	if err == nil && len(encodedOutput) > 24<<20 && output.ShareLinks != "" {
+		output.ShareLinks = ""
+		output.ShadowrocketShareLinks = ""
+		encodedOutput, err = json.Marshal(output)
+	}
 	if err == nil && len(encodedOutput) > 24<<20 && output.SemanticSnapshot != nil {
 		// Optional comparison metadata must not reduce accepted publication size.
 		output.SemanticSnapshot = nil

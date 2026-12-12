@@ -43,12 +43,15 @@ async function fixture(page: Page, baseURL: string | undefined) {
     throw new Error("Synthetic backup continuity requires loopback");
   const origin = new URL(baseURL).origin;
   const reads: Record<string, unknown> = {
+    "/api/branding": { name: "RouteWeaver", registration: "invite", timezone: "UTC+8" },
     "/api/auth/me": { user: { id: "synthetic-admin", name: "合成管理员", role: "admin" }, csrfToken: "synthetic-only" },
     "/api/settings": { name: "RouteWeaver", registration: "invite", timezone: "UTC+8" },
     "/api/state": { users: [], nodes: [], routes: [], revisions: [], capabilities: [], deploymentAvailable: false },
     "/api/services": [],
     "/api/published-routes": [],
     "/api/me/notifications": [],
+    "/api/admin/backups/schedule": { configured: false },
+    "/api/admin/subscription-delivery": { refreshHours: 6, revision: 1 },
     "/api/admin/subscription-origin": {
       revision: 1, configuredRevision: 1, draftOrigin: "", effectiveRevision: 1,
       effectiveOrigin: "", defaultOrigin: "", currentLinkExample: "/feed/{existing-token}",
@@ -75,7 +78,7 @@ async function fixture(page: Page, baseURL: string | undefined) {
     if (!url.pathname.startsWith("/api/")) {
       // The shared lane uses Vite; allow only its local app/module/font GETs.
       // Production build assets are accepted too. Never forward an API or write.
-      const staticPath = ["/", "/favicon.ico", "/@vite/client", "/@react-refresh"].includes(url.pathname) ||
+      const staticPath = ["/", "/favicon.ico", "/theme-init.js", "/icons/app-192.png", "/@vite/client", "/@react-refresh"].includes(url.pathname) ||
         /^\/(?:src|node_modules|assets)\/[^?#]+\.(?:[cm]?[jt]sx?|css|woff2?|ttf|svg)$/.test(url.pathname);
       const staticQuery = [...url.searchParams].every(([key, value]) =>
         (key === "v" && /^[a-zA-Z0-9_-]+$/.test(value)) ||
@@ -186,6 +189,7 @@ for (const width of [390, 1440]) {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
     const http = await fixture(page, baseURL);
     const basicTab = page.getByRole("tab", { name: "基本设置", exact: true });
+    const securityTab = page.getByRole("tab", { name: "账号安全", exact: true });
     const backupTab = page.getByRole("tab", { name: "备份与恢复", exact: true });
     const region = page.getByRole("region", { name: "备份与恢复", exact: true });
     const password = page.getByLabel("备份密码", { exact: true });
@@ -198,9 +202,10 @@ for (const width of [390, 1440]) {
       await page.goto("/#settings");
       await expect(page.getByRole("button", { name: "编辑平台名称", exact: true })).toBeEnabled();
       await tabTo(page, basicTab);
-      // Radix tabs use roving focus. End/Home select the actual local panels;
-      // inactive tabs are not reachable by ordinary Tab traversal.
-      await page.keyboard.press("End");
+      // Radix uses arrow-key navigation between local panels.
+      await page.keyboard.press("ArrowRight");
+      await expect(securityTab).toBeFocused();
+      await page.keyboard.press("ArrowRight");
       await expect(backupTab).toBeFocused();
       await expect(backupTab).toHaveAttribute("aria-selected", "true");
       const filechooser = page.waitForEvent("filechooser");
@@ -238,7 +243,9 @@ for (const width of [390, 1440]) {
       expect(http.ledger.restores).toBe(1);
 
       await tabTo(page, basicTab, "Shift+Tab");
-      await page.keyboard.press("End");
+      await page.keyboard.press("ArrowRight");
+      await expect(securityTab).toBeFocused();
+      await page.keyboard.press("ArrowRight");
       await expect(backupTab).toBeFocused();
       await expect(page.getByText("恢复结果尚未确认", { exact: true })).toBeVisible();
       await expect(page.getByText(`待检查目标：${uncertainTarget}`, { exact: true })).toBeVisible();

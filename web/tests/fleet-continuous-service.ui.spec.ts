@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
+import { touchTargetMinimum } from "./target-size";
 async function scrollSheetToBottom(page: Page, dialog: Locator) {
   const body = dialog.locator("[data-task-overlay-body]");
   await expect(body).toBeVisible();
@@ -13,7 +14,7 @@ async function scrollSheetToBottom(page: Page, dialog: Locator) {
 async function visibleControl(control: Locator, body: Locator) {
   await expect(control).toBeInViewport({ ratio: 1 });
   const box = (await control.boundingBox())!, bounds = (await body.boundingBox())!;
-  expect(box.height).toBeGreaterThanOrEqual(44);
+  expect(box.height).toBeGreaterThanOrEqual(touchTargetMinimum(control.page()));
   expect(box.x).toBeGreaterThanOrEqual(bounds.x - 1);
   expect(box.x + box.width).toBeLessThanOrEqual(bounds.x + bounds.width + 1);
   expect(box.y).toBeGreaterThanOrEqual(bounds.y - 1);
@@ -41,10 +42,11 @@ for (const width of [320, 390, 1440]) {
       id: "core",
       name: "Core",
       hostId: "host",
-      adapterId: "routeweaver/xray",
-      version: "26.3.27",
+      adapterId: "routeweaver/managed-xray",
+      version: "26.10.31-rw1",
     };
     const fixtures: Record<string, unknown> = {
+      "/api/branding": { name: "RouteWeaver", timezone: "UTC+8", registration: "invite" },
       "/api/auth/me": {
         user: { id: "viewer", name: "Admin", role: "admin" },
         csrfToken: "synthetic",

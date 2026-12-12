@@ -1,3 +1,4 @@
+import { configureManualTextReview } from "./source-publication-backend";
 import { sourceRowAction } from "./source-row-actions";
 import { openWorkspace, navigateWorkspace } from "./ui-session";
 import { test as base, expect, type Page } from "@playwright/test";
@@ -107,21 +108,17 @@ test("reviews material source changes and preserves accepted options until an ex
   });
   await expect(importDialog).toBeVisible();
   await page.getByLabel("来源名称").fill(name);
-  await page
-    .getByRole("combobox", { name: "更新应用方式", exact: true })
-    .click();
-  await page.getByRole("option", { name: "手动应用", exact: true }).click();
-  await page
-    .getByLabel("节点链接或配置内容")
-    .fill(
-      "socks5://synthetic:before-fixture@one.example:1080#London\nsocks5://two.example:1080#Tokyo",
-    );
+  const initialContent = "socks5://synthetic:before-fixture@one.example:1080#London\nsocks5://two.example:1080#Tokyo";
+  await page.getByLabel("节点链接或配置内容").fill(initialContent);
+  await expect(importDialog.getByRole("switch", { name: "自动应用更新" })).toHaveCount(0);
   await page.getByRole("button", { name: "导入来源", exact: true }).click();
   // A closing field popover also has role=dialog. Wait for this owned task,
   // not a strict single-element match across unrelated transient overlays.
   await expect(importDialog).not.toBeVisible();
   let list = await (await page.request.get("/api/me/sources")).json();
-  const original = list.find((item: { name: string }) => item.name === name);
+  const imported = list.find((item: { name: string }) => item.name === name);
+  const original = await configureManualTextReview(page.request, headers, imported, initialContent);
+  await page.reload();
   expect(original.snapshot.endpoints).toHaveLength(2);
   // Separate setup: two same-named configurations/Outputs expose stable-ID navigation.
   const suffix = Date.now().toString(36);

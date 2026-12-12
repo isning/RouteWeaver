@@ -12,24 +12,24 @@ import (
 )
 
 type HostServiceOptions struct {
-	ObserveNode       bool
-	StateDir          string
-	CoreStore         string
-	Transport         HTTPTransportOptions
-	MaxLease          time.Duration
-	AllowProcess      bool
-	ManagedXrayBinary string
-	Diagnostics       bool
-	CoreDiagnostics   bool
-	RawCoreLogs       bool
-	OnError           func(error)
+	ObserveNode          bool
+	StateDir             string
+	Transport            HTTPTransportOptions
+	MaxLease             time.Duration
+	AllowProcess         bool
+	ManagedXrayBinary    string
+	ManagedSingBoxBinary string
+	Diagnostics          bool
+	CoreDiagnostics      bool
+	RawCoreLogs          bool
+	OnError              func(error)
 }
 
 // RunHostService starts one server agent, including an empty server with no
-// installed cores. Download and process activation remain explicit local opt-ins.
+// assigned cores. Process activation remains an explicit local opt-in.
 func RunHostService(ctx context.Context, o HostServiceOptions) error {
-	if o.StateDir == "" || o.CoreStore == "" || o.MaxLease <= 0 || o.MaxLease > 24*time.Hour || o.Transport.Scope.InstanceID != "host-agent" || !domain.ValidID(o.Transport.Scope.NodeID) || !domain.ValidID(o.Transport.Scope.EnrollmentEpoch) || ((o.RawCoreLogs || o.CoreDiagnostics) && !o.AllowProcess) {
-		return errors.New("host service requires private state, core store and a host identity")
+	if o.StateDir == "" || o.MaxLease <= 0 || o.MaxLease > 24*time.Hour || o.Transport.Scope.InstanceID != "host-agent" || !domain.ValidID(o.Transport.Scope.NodeID) || !domain.ValidID(o.Transport.Scope.EnrollmentEpoch) || ((o.RawCoreLogs || o.CoreDiagnostics) && !o.AllowProcess) {
+		return errors.New("host service requires private state and a host identity")
 	}
 	root, err := filepath.Abs(o.StateDir)
 	if err != nil {
@@ -70,10 +70,6 @@ func RunHostService(ctx context.Context, o HostServiceOptions) error {
 	if err = writeJSON(identityPath, identity); err != nil {
 		return err
 	}
-	installer, err := NewCoreInstaller(o.CoreStore, CoreInstallerOptions{})
-	if err != nil {
-		return err
-	}
 	transport, err := NewHTTPTransport(o.Transport)
 	if err != nil {
 		return err
@@ -96,13 +92,13 @@ func RunHostService(ctx context.Context, o HostServiceOptions) error {
 			o.OnError(hostWorkerError(id, err))
 		}
 	}, StartInstance: func(instanceCtx context.Context, a controlprotocol.HostAssignment) error {
-		return runHostInstance(instanceCtx, root, installer, o, a)
+		return runHostInstance(instanceCtx, root, o, a)
 	}})
 }
-func runHostInstance(ctx context.Context, root string, installer *CoreInstaller, o HostServiceOptions, a controlprotocol.HostAssignment) error {
+func runHostInstance(ctx context.Context, root string, o HostServiceOptions, a controlprotocol.HostAssignment) error {
 	stateDir := filepath.Join(root, "instances", a.Instance.ID, a.Scope.EnrollmentEpoch)
 	registry := NewRegistry()
-	options := Options{MaxLease: o.MaxLease, CoreInstaller: installer}
+	options := Options{MaxLease: o.MaxLease}
 	transportOptions := o.Transport
 	transportOptions.Token = a.Token
 	transportOptions.Scope = a.Scope
@@ -128,14 +124,14 @@ func runHostInstance(ctx context.Context, root string, installer *CoreInstaller,
 		defer diagnostics.Close()
 	}
 	supervisor := SupervisorOptions{AllowLocalProcess: true, StartupGrace: 200 * time.Millisecond, StopTimeout: 2 * time.Second, CoreDiagnostics: diagnostics, RawCoreLogs: raw}
-	if o.AllowProcess {
-		options.InstallSupervisor = &supervisor
-	}
-	if a.Instance.AdapterID != ManagedXrayID && a.Instance.AdapterID != "routeweaver/xray" && a.Instance.AdapterID != "routeweaver/sing-box" {
-		return errors.New("host core adapter is not supported by the installed catalog")
+	if !IsManagedAdapter(a.Instance.AdapterID) {
+		return errors.New("host core adapter is not a supported managed runtime")
 	}
 	if a.Instance.AdapterID == ManagedXrayID && (o.ManagedXrayBinary == "" || !o.AllowProcess) {
 		return errors.New("managed Xray requires its packaged trusted binary and explicit process supervision")
+	}
+	if a.Instance.AdapterID == ManagedSingBoxID && (o.ManagedSingBoxBinary == "" || !o.AllowProcess) {
+		return errors.New("managed sing-box requires its packaged trusted binary and explicit process supervision")
 	}
 	if o.ManagedXrayBinary != "" && o.AllowProcess {
 		checker, err := NewManagedXrayChecker(o.ManagedXrayBinary, 5*time.Second)
@@ -150,6 +146,20 @@ func runHostInstance(ctx context.Context, root string, installer *CoreInstaller,
 			return err
 		}
 	}
+	if o.ManagedSingBoxBinary != "" && o.AllowProcess {
+		checker, err := NewManagedSingBoxChecker(o.ManagedSingBoxBinary, 5*time.Second)
+		if err != nil {
+			return err
+		}
+		runtime, err := NewProcessSupervisor(checker, supervisor)
+		if err != nil {
+			return err
+		}
+		if err = registry.Register(runtime); err != nil {
+			return err
+		}
+	}
+	options.OnTelemetryError = o.OnError
 	reconciler, err := Open(stateDir, a.Scope, registry, options)
 	if err != nil {
 		return err

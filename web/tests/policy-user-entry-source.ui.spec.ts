@@ -88,7 +88,7 @@ for (const width of [1440, 390]) {
     await page.goto("/#routes");
     const edit = page.getByRole("button", { name: `编辑转发路径 ${names.deployment}`, exact: true });
     await edit.click();
-    const editor = page.getByRole("dialog", { name: `编辑 ${names.deployment}`, exact: true });
+    const editor = page.getByRole("region", { name: `编辑 ${names.deployment}`, exact: true });
     await editor.getByRole("textbox", { name: "转发路径名称", exact: true }).fill("Keep my unsaved source draft");
     // Keep a future/unknown program field entirely client-side to detect lossy
     // replacement while visiting source management. Never submit unknown IR.

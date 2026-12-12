@@ -42,8 +42,8 @@ async function uncovered(control: Locator) {
 // a resolved input/anchor preview into failed-step logs. Inspect the real access
 // controls through page.evaluate instead, returning only Boolean observations.
 // No bearer value is sent as an argument or returned to the test runner.
-async function accessDeliveryObservation({ expectedPathDigest, prepareDownload = false }: {
-  expectedPathDigest: string; prepareDownload?: boolean;
+async function accessDeliveryObservation({ expectedPathDigest, expectedDownloadDigest, prepareDownload = false }: {
+  expectedPathDigest: string; expectedDownloadDigest: string; prepareDownload?: boolean;
 }) {
   const empty = { inputVisible: false, linkMatches: false, downloadMatches: false, downloadReady: false };
   try {
@@ -59,7 +59,9 @@ async function accessDeliveryObservation({ expectedPathDigest, prepareDownload =
     const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(url.pathname));
     const pathDigest = [...new Uint8Array(hash)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
     const linkMatches = url.origin === location.origin && pathDigest === expectedPathDigest;
-    const downloadMatches = download.href === input.value;
+    const downloadHash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(download.href));
+    const downloadMatches = [...new Uint8Array(downloadHash)]
+      .map((byte) => byte.toString(16).padStart(2, "0")).join("") === expectedDownloadDigest;
     if (prepareDownload) {
       download.scrollIntoView({ block: "center", inline: "nearest" });
       download.focus({ preventScroll: true });
@@ -102,7 +104,7 @@ function retainedIntent(profile: Profile, tun: boolean) {
   const dns = profile.ir.runtime.dns;
   expect(dns?.servers.length, "One DNS resolver is retained").toBe(1);
   expect(dns?.servers[0].type === "tls" && dns.servers[0].address === "192.0.2.53" &&
-    dns.servers[0].port === 853 && dns.final === dns.servers[0].id,
+    dns.servers[0].port === 8853 && dns.final === dns.servers[0].id,
     "DNS settings retain the explicitly selected resolver").toBe(true);
   expect(profile.ir.runtime.sniff, "Sniff remains enabled").toBe(true);
   expect(isDeepStrictEqual(profile.ir.runtime.tun, { enabled: tun, addresses: ["172.19.0.1/30"], autoRoute: true }),
@@ -176,6 +178,7 @@ for (const width of [1440, 390]) {
       await editor.getByRole("tab", { name: "运行设置", exact: true }).click();
       await editor.getByRole("switch", { name: "启用 DNS", exact: true }).click();
       await editor.getByRole("textbox", { name: "DNS 服务器 1", exact: true }).fill("192.0.2.53");
+      await page.getByLabel("DNS 端口 1", { exact: true }).fill("8853");
       await editor.getByRole("switch", { name: "启用流量嗅探", exact: true }).click();
       const tun = editor.getByRole("switch", { name: "启用 TUN", exact: true });
       await tun.focus();
@@ -342,7 +345,7 @@ for (const width of [1440, 390]) {
         "The generated group contains the chosen direct member").toBe(true);
       expect(isDeepStrictEqual(rendered.rules, [`DOMAIN-SUFFIX,${names.domain},${names.group}`, "MATCH,DIRECT"]),
         "The generated rule routes the chosen domain through that group").toBe(true);
-      expect(isDeepStrictEqual(rendered.dns, { enable: true, "enhanced-mode": "redir-host", nameserver: ["tls://192.0.2.53:853"] }),
+      expect(isDeepStrictEqual(rendered.dns, { enable: true, "enhanced-mode": "redir-host", nameserver: ["tls://192.0.2.53:8853"] }),
         "The generated DNS settings match the edited resolver").toBe(true);
       expect((rendered.sniffer as { enable?: boolean } | undefined)?.enable === true,
         "The generated sniff setting remains enabled").toBe(true);
@@ -373,8 +376,15 @@ for (const width of [1440, 390]) {
       const accessRead = responseFor(page, accessPath, "GET");
       await retry.focus();
       await page.keyboard.press("Enter");
-      expect((await accessRead).status()).toBe(200);
-      const deliveryCheck = { expectedPathDigest: digest(Buffer.from(f.chosen.feedPath!)) };
+      const deliveryResponse = await accessRead;
+      expect(deliveryResponse.status()).toBe(200);
+      const delivery = await deliveryResponse.json() as { configURL?: string; feedURL?: string; feedPath?: string };
+      const downloadURL = delivery.configURL ?? delivery.feedURL ?? delivery.feedPath;
+      if (!downloadURL) throw new Error("The subscription response is missing a download URL");
+      const deliveryCheck = {
+        expectedPathDigest: digest(Buffer.from(f.chosen.feedPath!)),
+        expectedDownloadDigest: digest(Buffer.from(new URL(downloadURL, baseURL).href)),
+      };
       await expect.poll(async () => {
         const observed = await page.evaluate(accessDeliveryObservation, deliveryCheck);
         return observed.inputVisible && observed.linkMatches && observed.downloadMatches;

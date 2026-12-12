@@ -1,3 +1,4 @@
+import { cn } from "@/lib/utils";
 import {
   OverviewOutputChecks,
   type UncheckedOutput,
@@ -14,6 +15,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { list, request } from "./api";
+import { bytesLabel, dateLabel } from "./model";
 import type { Output, Overview, Profile, RuleResource, Source } from "./types";
 import {
   sourceHasFailure,
@@ -101,7 +103,7 @@ export function OverviewActions({
       title: `${source.name} ${failed ? "更新失败" : "有待确认的更新"}`,
       description: failed
         ? (sourceIssueText(source) ?? "检查来源设置后重试。")
-        : "查看变化后再应用。",
+        : "确认前仍使用上次应用的节点。",
       href: `#sources?source=${encodeURIComponent(source.id)}${failed ? "" : "&review=1"}`,
       priority: failed ? "high" : "normal",
       label: failed ? "检查来源" : "查看变化",
@@ -163,7 +165,9 @@ export function OverviewActions({
         id: "account:quota",
         kind: "quota-low",
         title: remaining === 0 ? "平台流量已用尽" : "平台流量剩余不足 10%",
-        description: "查看本周期用量和重置时间。",
+        description: remaining === 0
+          ? "平台线路已暂停接入，私有来源不受影响。"
+          : `当前剩余 ${bytesLabel(remaining)}。`,
         href: "#overview",
         priority: "high",
         label: "查看用量",
@@ -181,7 +185,7 @@ export function OverviewActions({
         id: "account:expiry",
         kind: "entitlement-expiring",
         title: "平台服务即将到期",
-        description: "查看到期时间。",
+        description: `将于 ${dateLabel(overview.entitlement?.expiresAt || overview.user.expiresAt)} 到期。`,
         href: "#overview",
         priority: "normal",
         label: "查看服务",
@@ -222,9 +226,9 @@ export function OverviewActions({
         summary.data?.partial) && (
         <section
           aria-labelledby="home-attention"
-          className="rounded-xl border border-amber-200 bg-amber-50/60 text-card-foreground dark:border-amber-900/60 dark:bg-amber-950/20"
+          className={cn("overflow-hidden rounded-lg border bg-card text-card-foreground", items.length > 0 && "border-warning/35")}
         >
-          <div className="flex items-center justify-between px-5 pt-4">
+          <div className={cn("flex items-center justify-between border-b px-5 py-3", items.length > 0 ? "border-warning/25 bg-warning/[0.06]" : "bg-muted/40")}>
             <h2 id="home-attention" className="text-sm font-semibold">
               需要你处理{" "}
               <span className="ml-1 font-normal text-muted-foreground tabular-nums">
@@ -265,7 +269,7 @@ export function OverviewActions({
               )}
             </div>
           )}
-          <ul className="divide-y divide-amber-200/70 dark:divide-amber-900/50">
+          <ul className="divide-y">
             {(expanded ? items : items.slice(0, 4)).map((item) => {
               const Icon = actionIcon(item.kind);
               return (
@@ -275,7 +279,7 @@ export function OverviewActions({
                 >
                   <Icon
                     aria-hidden="true"
-                    className="size-4 shrink-0 text-amber-600 dark:text-amber-400"
+                    className="size-4 shrink-0 text-warning"
                   />
                   <div className="min-w-0 flex-1 basis-48">
                     <p className="text-sm font-medium wrap-anywhere">

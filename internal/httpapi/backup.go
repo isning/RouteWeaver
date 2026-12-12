@@ -21,6 +21,22 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
+const (
+	backupExportPath   = "/admin/backups"
+	backupCapacityPath = backupExportPath + "/capacity"
+	backupPreviewPath  = backupExportPath + "/preview"
+	backupRestorePath  = backupExportPath + "/restore"
+)
+
+type backupExportRequest struct {
+	Password string `json:"password" writeOnly:"true"`
+}
+
+type backupPreviewView struct {
+	backup.Summary
+	RestoreAvailable bool `json:"restoreAvailable"`
+}
+
 type backupRequest struct {
 	Password     string `json:"password"`
 	Archive      string `json:"archive"`
@@ -44,12 +60,15 @@ func (h *server) registerBackupWithRestore(r chi.Router, restore func(context.Co
 
 // Private per-router final operations; production constructors always bind real operations.
 func (h *server) registerBackupWithOperations(r chi.Router, create func(context.Context, *store.Store, string, io.Writer, backup.Limits) error, restore func(context.Context, *backup.Prepared, string, []byte) error) {
+	r.Get(backupSchedulePath, h.backupScheduleStatus)
+	r.Put(backupSchedulePath, h.saveBackupScheduleSettings)
+
 	gate := make(chan struct{}, 1)
 	previews := map[string]time.Time{}
 	limits, limitsError := h.opts.BackupLimits.Normalize()
 	// This router is mounted behind requireAdmin, like backup creation/restore.
 	// Inventory uses metadata only and a separate finite request budget.
-	r.Get("/admin/backups/capacity", func(w http.ResponseWriter, r *http.Request) {
+	r.Get(backupCapacityPath, func(w http.ResponseWriter, r *http.Request) {
 		select {
 		case gate <- struct{}{}:
 			defer func() { <-gate }()
@@ -92,10 +111,8 @@ func (h *server) registerBackupWithOperations(r chi.Router, create func(context.
 			withBackupDeadlinePolicy(w, r, limits.Duration, responseAllowance, strictDeadlines, fn)
 		}
 	}
-	r.Post("/admin/backups", run(time.Second, true, func(w http.ResponseWriter, r *http.Request) {
-		var in struct {
-			Password string `json:"password"`
-		}
+	r.Post(backupExportPath, run(time.Second, true, func(w http.ResponseWriter, r *http.Request) {
+		var in backupExportRequest
 		if !decode(w, r, &in) {
 			return
 		}
@@ -170,7 +187,7 @@ func (h *server) registerBackupWithOperations(r chi.Router, create func(context.
 		w.WriteHeader(http.StatusOK)
 		io.Copy(w, archive)
 	}))
-	r.Post("/admin/backups/preview", run(0, false, func(w http.ResponseWriter, r *http.Request) {
+	r.Post(backupPreviewPath, run(0, false, func(w http.ResponseWriter, r *http.Request) {
 		in, archive, finish, ok := readBackupUpload(w, r)
 		if !ok {
 			return
@@ -204,12 +221,9 @@ func (h *server) registerBackupWithOperations(r chi.Router, create func(context.
 		}
 		summary := prepared.Summary()
 		previews[current(r).Account.ID+"/"+summary.Digest] = now.Add(10 * time.Minute)
-		writeJSON(w, 200, struct {
-			backup.Summary
-			RestoreAvailable bool `json:"restoreAvailable"`
-		}{summary, h.backupRestoreAvailable()})
+		writeJSON(w, 200, backupPreviewView{summary, h.backupRestoreAvailable()})
 	}))
-	r.Post("/admin/backups/restore", run(time.Second, false, func(w http.ResponseWriter, r *http.Request) {
+	r.Post(backupRestorePath, run(time.Second, false, func(w http.ResponseWriter, r *http.Request) {
 		if !h.backupRestoreAvailable() {
 			fail(w, 409, "restore storage is not configured; ask the operator to configure a private restore directory and master key")
 			return
@@ -263,6 +277,61 @@ func (h *server) registerBackupWithOperations(r chi.Router, create func(context.
 func backupExportExpired(ctx context.Context) bool {
 	deadline, ok := ctx.Deadline()
 	return errors.Is(ctx.Err(), context.DeadlineExceeded) || !ok || !time.Now().Before(deadline)
+}
+
+const backupSchedulePath = "/admin/backups/schedule"
+
+type backupScheduleView struct {
+	Configured  bool                     `json:"configured"`
+	Pending     *time.Time               `json:"pending,omitempty"`
+	Complete    *time.Time               `json:"complete,omitempty"`
+	Settings    *backup.ScheduleSettings `json:"settings,omitempty"`
+	LastAttempt *backup.ScheduleAttempt  `json:"lastAttempt,omitempty"`
+}
+
+func (h *server) backupScheduleStatus(w http.ResponseWriter, _ *http.Request) {
+	result := backupScheduleView{Configured: h.opts.BackupScheduleDir != ""}
+	if result.Configured {
+		settings, err := backup.ReadScheduleSettings(h.opts.BackupScheduleDir)
+		if err != nil {
+			fail(w, 503, "backup schedule settings unavailable")
+			return
+		}
+		result.Settings = &settings
+		state, err := backup.ReadScheduleState(h.opts.BackupScheduleDir)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			fail(w, 503, "backup schedule progress unavailable")
+			return
+		}
+		result.LastAttempt = state.LastAttempt
+		if !state.Pending.IsZero() {
+			result.Pending = &state.Pending
+		}
+		if !state.Complete.IsZero() {
+			result.Complete = &state.Complete
+		}
+	}
+	writeJSON(w, 200, result)
+}
+
+func (h *server) saveBackupScheduleSettings(w http.ResponseWriter, r *http.Request) {
+	if h.opts.BackupScheduleDir == "" {
+		fail(w, 409, "backup schedule directory is not configured")
+		return
+	}
+	var settings backup.ScheduleSettings
+	if !decode(w, r, &settings) {
+		return
+	}
+	if err := settings.Validate(); err != nil {
+		fail(w, 422, err.Error())
+		return
+	}
+	if err := backup.WriteScheduleSettings(h.opts.BackupScheduleDir, settings); err != nil {
+		fail(w, 503, "backup schedule settings could not be saved")
+		return
+	}
+	writeJSON(w, 200, settings)
 }
 
 func writeBackupExportDeadline(w http.ResponseWriter) {

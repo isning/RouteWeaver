@@ -7,6 +7,7 @@ import {
   render,
   screen,
   within,
+  waitFor,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -294,4 +295,137 @@ it("draws latency trends with gaps and never substitutes zero latency for unknow
   expect(screen.getByRole("tooltip").textContent).toContain("中国电信无结果");
   fireEvent.keyDown(chart, { key: "Escape" });
   expect(screen.queryByRole("tooltip")).toBeNull();
+});
+
+it("uses the cooldown response to re-enable manual checking without submitting again", async () => {
+  const fetchMock = vi.fn(async (_url, init) => {
+    if (init?.method === "POST") {
+      return new Response(JSON.stringify({ detail: "wait before requesting another connectivity check" }), {
+        status: 429,
+        headers: { "Content-Type": "application/json", "Retry-After": "1" },
+      });
+    }
+    return json({ ...base(), revision: 1 });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  mount();
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "立即检查" }));
+  expect((await screen.findByRole<HTMLButtonElement>("button", { name: "1 秒后可检查" })).disabled).toBe(true);
+  await waitFor(() => {
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "立即检查" }).disabled).toBe(false);
+  }, { timeout: 2500 });
+  expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+});
+
+it("restores the manual check cooldown when opening persisted monitoring settings", async () => {
+  const fetchMock = vi.fn(async (_url, _init) => json({
+    ...base(), revision: 2, manualCheckRetryAfterSeconds: 1,
+  }));
+  vi.stubGlobal("fetch", fetchMock);
+  mount();
+  expect((await screen.findByRole<HTMLButtonElement>("button", { name: "1 秒后可检查" })).disabled).toBe(true);
+  await waitFor(() => {
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "立即检查" }).disabled).toBe(false);
+  }, { timeout: 2500 });
+  expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);
+});
+
+it("shows measured ICMP packet loss and keeps missing observations empty", async () => {
+  const at = new Date().toISOString();
+  vi.stubGlobal("fetch", vi.fn(async () => json({
+    ...base(), revision: 1, protocol: "icmp",
+    history: [{
+      at, target: host.address, port: 443, protocol: "icmp",
+      results: [
+        { carrier: "telecom", status: "up", latencyMs: 30, loss: 0 },
+        { carrier: "unicom", status: "down", loss: 100 },
+        { carrier: "mobile", status: "unknown", code: "no-probe" },
+      ],
+    }],
+  })));
+  mount();
+  expect(await screen.findByRole("button", { name: /电信.+可达，丢包率 0%/ })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /联通.+未连通，丢包率 100%/ })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /移动.+无结果/ }).getAttribute("aria-label")).not.toContain("丢包率");
+  await userEvent.click(screen.getByText("检测记录"));
+  const table = screen.getByRole("table");
+  expect(within(table).getByRole("columnheader", { name: "丢包率" })).toBeTruthy();
+  expect(within(table).getByRole("cell", { name: "0%" })).toBeTruthy();
+  expect(within(table).getByRole("cell", { name: "100%" })).toBeTruthy();
+});
+
+it("lets keyboard users inspect older checks without adding a tab stop for every cell", async () => {
+  const now = Date.now();
+  vi.stubGlobal("fetch", vi.fn(async () => json({
+    ...base(), revision: 1,
+    history: ["up", "unknown", "down"].map((status, index) => ({
+      at: new Date(now - (2 - index) * 60000).toISOString(),
+      target: host.address, port: 443, protocol: "tcp",
+      results: [{ carrier: "telecom", status, ...(status === "up" ? { latencyMs: 12 } : {}) }],
+    })),
+  })));
+  mount();
+  const group = await screen.findByRole("group", { name: "中国电信最近 3 次检测" });
+  const [first, missing, latest] = within(group).getAllByRole<HTMLButtonElement>("button");
+  expect([first.tabIndex, missing.tabIndex, latest.tabIndex]).toEqual([-1, -1, 0]);
+  act(() => latest.focus());
+  const user = userEvent.setup();
+  await user.keyboard("{ArrowLeft}");
+  expect(document.activeElement).toBe(missing);
+  expect(missing.getAttribute("aria-label")).toContain("无结果");
+  expect([first.tabIndex, missing.tabIndex, latest.tabIndex]).toEqual([-1, 0, -1]);
+  await user.keyboard("{Home}");
+  expect(document.activeElement).toBe(first);
+  await user.keyboard("{ArrowRight}");
+  expect(document.activeElement).toBe(missing);
+  await user.keyboard("{End}");
+  expect(document.activeElement).toBe(latest);
+  await user.keyboard("{Home}");
+  await user.tab();
+  expect(document.activeElement).toBe(within(screen.getByRole("group", { name: "中国联通最近 3 次检测" })).getAllByRole("button").at(-1));
+});
+
+it("keeps focus on the same check when new history shifts the visible strip", async () => {
+  const now = Date.now();
+  const makeRound = (index: number) => ({
+    at: new Date(now - (47 - index) * 60000).toISOString(),
+    target: host.address, port: 443, protocol: "tcp",
+    results: [{ carrier: "telecom", status: "up", latencyMs: 12 }],
+  });
+  const initial = { ...base(), revision: 1, history: Array.from({ length: 48 }, (_, index) => makeRound(index)) };
+  vi.stubGlobal("fetch", vi.fn(async () => json(initial)));
+  const client = mount();
+  const group = await screen.findByRole("group", { name: "中国电信最近 48 次检测" });
+  const selected = within(group).getAllByRole<HTMLButtonElement>("button")[20];
+  act(() => selected.focus());
+  await act(async () => {
+    client.setQueryData(["network-monitor", "host"], {
+      ...initial, revision: 2, history: [...initial.history, makeRound(48)],
+    });
+  });
+  expect(document.activeElement).toBe(selected);
+  expect(within(group).getAllByRole("button")[19]).toBe(selected);
+  expect(selected.tabIndex).toBe(0);
+});
+
+it("can compare all retained latency samples without expanding the status strip", async () => {
+  const now = Date.now();
+  vi.stubGlobal("fetch", vi.fn(async () => json({
+    ...base(), revision: 1,
+    history: Array.from({ length: 49 }, (_, index) => ({
+      at: new Date(now - (48 - index) * 60 * 60000).toISOString(),
+      target: host.address, port: 443, protocol: "tcp",
+      results: [{ carrier: "telecom", status: "up", latencyMs: index === 0 ? 120 : 10 }],
+    })),
+  })));
+  mount();
+  const chart = await screen.findByRole("region", { name: "延迟对比" });
+  expect(within(chart).queryByText("120")).toBeNull();
+  const user = userEvent.setup();
+  await user.click(within(chart).getByRole("combobox", { name: "延迟记录范围" }));
+  await user.click(await screen.findByRole("option", { name: "全部记录" }));
+  expect(within(chart).getByText("120")).toBeTruthy();
+  const strip = screen.getByRole("group", { name: "中国电信最近 48 次检测" });
+  expect(within(strip).getAllByRole("button")).toHaveLength(48);
 });

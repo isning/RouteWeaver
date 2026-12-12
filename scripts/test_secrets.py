@@ -171,9 +171,9 @@ class SecretScannerTests(unittest.TestCase):
         self.assertIn("github-pat", self.scan(1))
 
     def test_reviewed_module_checksum_is_exact_line_and_path_only(self):
-        path = "runtimes/xray/go.sum"
+        path = "go.sum"
         line = next(line for line in (ROOT / path).read_text().splitlines()
-                    if line.startswith("golang.org/x/oauth2 v0.36.0 "))
+                    if line.startswith("golang.org/x/oauth2 v0.38.0 "))
         self.write(path, line + "\n")
         self.assertIn("PASS", self.scan())
         # Even a harmless change cannot inherit the content exception.

@@ -1,9 +1,9 @@
 /** Cap the task, never the shell or its independent context pane. */
 export const contentWidth = {
   settings: "max-w-[52rem]",
-  list: "max-w-[72rem]",
-  table: "max-w-[100rem]",
-  workspace: "max-w-[80rem]",
+  list: "max-w-[96rem]",
+  table: "max-w-[96rem]",
+  workspace: "max-w-[96rem]",
 } as const;
 export type ContentKind = keyof typeof contentWidth;
 

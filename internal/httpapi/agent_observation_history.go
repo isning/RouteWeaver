@@ -2,8 +2,10 @@ package httpapi
 
 import (
 	"encoding/json"
+	"errors"
 	"reflect"
 	"routeweaver/internal/controlprotocol"
+	"routeweaver/internal/domain"
 	"routeweaver/internal/fleet"
 	"routeweaver/internal/store"
 	"time"
@@ -47,7 +49,7 @@ func (h *server) recordAgentObservation(desired controlprotocol.Desired, enrollm
 	}
 	retained := state
 	identity := desired.Identity()
-	success := fleet.Outcome(desired.Action, fleet.Attempt{Identity: &identity, CoreReleaseID: desired.CoreReleaseID}, &archived, time.Now().UTC()).Status == "succeeded"
+	success := fleet.Outcome(desired.Action, fleet.Attempt{Identity: &identity}, &archived, time.Now().UTC()).Status == "succeeded"
 	if success {
 		retained = archived
 	}
@@ -56,5 +58,257 @@ func (h *server) recordAgentObservation(desired controlprotocol.Desired, enrollm
 		writes = append(writes, store.RecordWrite{Kind: "agent-operation-received", ID: desired.OperationID, Value: time.Now().UTC()})
 	}
 	compares = append(compares, store.RecordCompare{Kind: "agent-operation-observations", ID: desired.OperationID, Expected: expected})
-	return h.s.CompareAndPutRecords(compares, writes)
+	if err := h.s.CompareAndPutRecords(compares, writes); err != nil {
+		return err
+	}
+	if state.Phase == controlprotocol.ObservedConformant && state.NativeChecked && !state.RecoveryRequired {
+		h.reconcileAppliedInstanceDeployment(desired)
+	}
+	return nil
+}
+
+// closeSupersededBudgetsForDesired settles expired unclosed connection leases
+// from prior runtime generations on desired.InstanceID once desired.OperationID
+// has been confirmed active.
+func (h *server) closeSupersededBudgetsForDesired(desired controlprotocol.Desired, now time.Time) {
+	var activatedAt time.Time
+	if err := h.s.Get("agent-operation-received", desired.OperationID, &activatedAt); err == nil && !activatedAt.IsZero() {
+		_ = h.s.CloseSupersededInstanceBudgets(desired.InstanceID, activatedAt, now)
+	}
+}
+
+// reconcileAppliedInstanceDeployment synchronizes user PublicEntryGrants and
+// same-credential published Outputs once a ForwardingPath's InstanceDeployment
+// manifest is confirmed applied across all hops. Credential rotations (where
+// CredentialVersion changed) remain strictly gated on explicit user review.
+func (h *server) reconcileAppliedInstanceDeployment(desired controlprotocol.Desired) {
+	h.closeSupersededBudgetsForDesired(desired, time.Now().UTC())
+	var manifest domain.PublishedManifest
+	if err := h.s.Get("published-manifests", desired.RevisionID, &manifest); err != nil || len(manifest.PathRevisions) == 0 {
+		return
+	}
+	appliedBundles := map[string]appliedPathBundle{}
+	for _, route := range manifest.Routes {
+		if _, seen := appliedBundles[route.ID]; seen {
+			continue
+		}
+		if bundle, err := h.appliedPublishedPathBundle(route.ID); err == nil {
+			appliedBundles[route.ID] = bundle
+		}
+	}
+	if len(appliedBundles) == 0 {
+		return
+	}
+	userRaws, err := h.s.List("users")
+	if err != nil {
+		return
+	}
+	for _, uRaw := range userRaws {
+		var u domain.User
+		if json.Unmarshal(uRaw, &u) != nil || u.ID == "" {
+			continue
+		}
+		entryRaws, err := h.s.TenantList(u.ID, "platform-entries")
+		if err != nil {
+			continue
+		}
+		tenantKind := store.TenantKind(u.ID, "platform-entries")
+		versionKind := store.TenantKind(u.ID, "entry-versions")
+		grantsByID := map[string]PublicEntryGrant{}
+		for _, eRaw := range entryRaws {
+			var grant PublicEntryGrant
+			if json.Unmarshal(eRaw, &grant) != nil || grant.ID == "" || grant.Revoked {
+				continue
+			}
+			if grant.PublishedRouteID != "" {
+				if bundle, ok := appliedBundles[grant.PublishedRouteID]; ok {
+					if conn, route, rErr := domain.ResolvePublishedPrincipal(bundle.Entry, grant.SubjectID, grant.UserID, grant.RouteID, grant.CredentialVersion); rErr == nil {
+						nextName := grant.Name
+						if route.Name != "" && grant.OutputID == "" {
+							nextName = route.Name
+						}
+						if !reflect.DeepEqual(grant.Connection, conn) || grant.Name != nextName {
+							var exactGrantRaw json.RawMessage
+							if h.s.Get(tenantKind, grant.ID, &exactGrantRaw) == nil {
+								updated := grant
+								updated.Connection = conn
+								updated.Name = nextName
+								compares := []store.RecordCompare{{Kind: tenantKind, ID: grant.ID, Expected: exactGrantRaw}}
+								writes := []store.RecordWrite{{Kind: tenantKind, ID: grant.ID, Value: updated}}
+								verID := grant.ID + ":" + grant.CredentialVersion
+								var exactVerRaw json.RawMessage
+								if h.s.Get(versionKind, verID, &exactVerRaw) == nil {
+									compares = append(compares, store.RecordCompare{Kind: versionKind, ID: verID, Expected: exactVerRaw})
+									writes = append(writes, store.RecordWrite{Kind: versionKind, ID: verID, Value: connectionDigest(conn)})
+								} else if errors.Is(h.s.Get(versionKind, verID, &exactVerRaw), store.ErrNotFound) {
+									compares = append(compares, store.RecordCompare{Kind: versionKind, ID: verID, Expected: nil})
+									writes = append(writes, store.RecordWrite{Kind: versionKind, ID: verID, Value: connectionDigest(conn)})
+								}
+								if h.s.CompareAndPutRecords(compares, writes) == nil {
+									grant = updated
+								}
+							}
+						}
+					}
+				}
+			}
+			grantsByID[grant.ID] = grant
+		}
+
+		outRaws, err := h.s.TenantList(u.ID, "outputs")
+		if err != nil {
+			continue
+		}
+		for _, oRaw := range outRaws {
+			var out Output
+			if json.Unmarshal(oRaw, &out) != nil || out.ID == "" || out.Status != "published" || out.Token == "" || len(out.PlatformDependencies) == 0 {
+				continue
+			}
+			touchesAppliedRoute := false
+			sameCredentials := true
+			needsConnectionRefresh := false
+			for _, dep := range out.PlatformDependencies {
+				g, ok := grantsByID[dep.ID]
+				if !ok || g.Revoked || g.RouteID != dep.RouteID || g.CredentialVersion != dep.CredentialVersion {
+					sameCredentials = false
+					break
+				}
+				if _, applied := appliedBundles[dep.RouteID]; applied {
+					touchesAppliedRoute = true
+				}
+				if connectionDigest(g.Connection) != dep.ConnectionDigest {
+					needsConnectionRefresh = true
+				}
+			}
+			if !touchesAppliedRoute || !sameCredentials || !needsConnectionRefresh {
+				continue
+			}
+			inputs := newTemplateInputs(h.s)
+			prepared, prepErr := h.prepareOutput(u.ID, out, inputs)
+			if prepErr != nil {
+				continue
+			}
+			refreshed := prepared.output
+			refreshed.Attribution = out.Attribution
+			refreshed.Token = out.Token
+			refreshed.TokenDigest = out.TokenDigest
+			refreshed.DeviceLimit = out.DeviceLimit
+			refreshed.CreationReviewDigest = ""
+			if stampPublishedOutput(&refreshed) != nil {
+				continue
+			}
+			_ = h.s.CompareInputsAndPutWithToken(
+				store.TenantKind(u.ID, "outputs"),
+				out.ID,
+				out,
+				refreshed,
+				"feeds",
+				out.TokenDigest,
+				refreshed.TokenDigest,
+				u.ID+"/"+out.ID,
+				inputs.compares(),
+				inputs.sets,
+			)
+		}
+	}
+}
+
+// reconcileForwardingPathOutputIfEligible refreshes a published Output in place
+// when all changed platform dependencies are confirmed ForwardingPath routes
+// whose CredentialVersion is unchanged (i.e. an operator updated endpoint
+// port/host/ingress without rotating user credentials).
+func (h *server) reconcileForwardingPathOutputIfEligible(owner string, out *Output) bool {
+	if out == nil || out.Status != "published" || out.Token == "" || len(out.PlatformDependencies) == 0 {
+		return false
+	}
+	now := time.Now().UTC()
+	if desiredRaws, err := h.s.List("agent-desired"); err == nil {
+		for _, dRaw := range desiredRaws {
+			var d controlprotocol.Desired
+			if json.Unmarshal(dRaw, &d) != nil || d.InstanceID == "" {
+				continue
+			}
+			var obs controlprotocol.State
+			if h.s.Get("agent-observations", d.InstanceID, &obs) == nil &&
+				obs.Phase == controlprotocol.ObservedConformant &&
+				obs.NativeChecked &&
+				!obs.RecoveryRequired &&
+				obs.Observed != nil &&
+				obs.Observed.Identity == d.Identity() {
+				h.closeSupersededBudgetsForDesired(d, now)
+			}
+		}
+	}
+	needsRefresh := false
+	for _, dep := range out.PlatformDependencies {
+		var g PublicEntryGrant
+		if h.s.TenantGet(owner, "platform-entries", dep.ID, &g) != nil {
+			return false
+		}
+		if g.Revoked || g.RouteID != dep.RouteID || g.CredentialVersion != dep.CredentialVersion || g.PublishedRouteID == "" {
+			return false
+		}
+		resolved, err := h.probeEffectivePublishedGrant(g)
+		if err != nil {
+			return false
+		}
+		if connectionDigest(resolved) != dep.ConnectionDigest {
+			var fp domain.ForwardingPath
+			if h.s.Get("forwarding-paths", dep.RouteID, &fp) != nil {
+				return false
+			}
+			needsRefresh = true
+			if connectionDigest(g.Connection) != connectionDigest(resolved) {
+				tenantKind := store.TenantKind(owner, "platform-entries")
+				versionKind := store.TenantKind(owner, "entry-versions")
+				var exactRaw json.RawMessage
+				if h.s.Get(tenantKind, g.ID, &exactRaw) == nil {
+					updated := g
+					updated.Connection = resolved
+					compares := []store.RecordCompare{{Kind: tenantKind, ID: g.ID, Expected: exactRaw}}
+					writes := []store.RecordWrite{{Kind: tenantKind, ID: g.ID, Value: updated}}
+					verID := g.ID + ":" + g.CredentialVersion
+					var exactVerRaw json.RawMessage
+					if h.s.Get(versionKind, verID, &exactVerRaw) == nil {
+						compares = append(compares, store.RecordCompare{Kind: versionKind, ID: verID, Expected: exactVerRaw})
+						writes = append(writes, store.RecordWrite{Kind: versionKind, ID: verID, Value: connectionDigest(resolved)})
+					}
+					_ = h.s.CompareAndPutRecords(compares, writes)
+				}
+			}
+		}
+	}
+	if !needsRefresh {
+		return false
+	}
+	inputs := newTemplateInputs(h.s)
+	prepared, err := h.prepareOutput(owner, *out, inputs)
+	if err != nil {
+		return false
+	}
+	refreshed := prepared.output
+	refreshed.Attribution = out.Attribution
+	refreshed.Token = out.Token
+	refreshed.TokenDigest = out.TokenDigest
+	refreshed.DeviceLimit = out.DeviceLimit
+	refreshed.CreationReviewDigest = ""
+	if stampPublishedOutput(&refreshed) != nil {
+		return false
+	}
+	if h.s.CompareInputsAndPutWithToken(
+		store.TenantKind(owner, "outputs"),
+		out.ID,
+		*out,
+		refreshed,
+		"feeds",
+		out.TokenDigest,
+		refreshed.TokenDigest,
+		owner+"/"+out.ID,
+		inputs.compares(),
+		inputs.sets,
+	) != nil {
+		return false
+	}
+	*out = refreshed
+	return true
 }

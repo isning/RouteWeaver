@@ -68,7 +68,9 @@ it("explains an empty endpoint list through the chain configurations that consum
     screen.getByRole("heading", { name: "连接端点", level: 1 }),
   ).toBeTruthy();
   expect(
-    screen.getByText("维护连接端点，供链路配置引用。"),
+    screen.getByText(
+      "添加第三方代理或隧道目标（SOCKS5 / HTTP / VLESS / Shadowsocks / WireGuard / OpenVPN 等），供「线路」作为出口目标或分流去向统一复用。",
+    ),
   ).toBeTruthy();
   expect(screen.getByRole("heading", { name: "暂无连接端点" })).toBeTruthy();
   expect(

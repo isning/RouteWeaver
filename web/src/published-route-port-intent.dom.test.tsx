@@ -35,7 +35,7 @@ const instance = {
   hostId: "host",
   name: "Office core",
   adapterId: "routeweaver/managed-xray",
-  version: "26.3.27-rw1",
+  version: "26.10.31-rw1",
 };
 const listener = {
   id: "entry",
@@ -165,7 +165,7 @@ async function openPortEditor(extra?: Parameters<typeof mockInventory>[0]) {
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: /^更多操作 / }));
   await user.click(await screen.findByRole("menuitem", { name: "编辑" }));
-  const editor = within(await screen.findByRole("dialog", { name: "编辑 Office line" }));
+  const editor = within(await screen.findByRole("region", { name: "编辑 Office line" }));
   return { requests, user, editor, port: editor.getByRole("spinbutton", { name: "对外端口" }) };
 }
 it.each(["", "0", "-1", "65536", "443.5", "443.000000000000000001", "65534.999999999999999999", "1e", "-", "0x1bb", " 443 "])("retains invalid public-route client port %s and blocks preview", async raw => {

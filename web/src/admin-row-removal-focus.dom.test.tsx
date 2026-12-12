@@ -133,8 +133,8 @@ for (const mode of ["other-control", "other-control-then-body", "navigation", "n
       // Cached row edits are fenced during reconciliation; independent creation
       // remains the valid newer task whose focus this lifecycle must preserve.
       await opened.user.click(screen.getByRole("button", { name: v.page === "nodes" ? "添加端点" : "新建链路配置" }));
-      await screen.findByRole("dialog");
-      await waitFor(() => expect(document.activeElement?.closest('[role="dialog"]')).toBeTruthy());
+      const taskPage = await screen.findByRole("region", { name: v.page === "nodes" ? "添加端点" : "新建链路配置" });
+      await waitFor(() => expect(taskPage.contains(document.activeElement)).toBe(true));
       owner = document.activeElement!;
     } else {
       const newer = screen.getByRole("button", { name: "Independent newer control" });

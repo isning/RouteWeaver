@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"routeweaver/internal/notifications"
+	"slices"
 	"testing"
 	"time"
 )
@@ -78,5 +79,101 @@ func TestBoundedWorkerSlowEmailDoesNotStarveInboxOrWebhook(t *testing.T) {
 	}
 	if calls["email"] != 1 || calls["webhook"] != 1 {
 		t.Fatalf("partial progress or unexpired lease replayed: %+v", calls)
+	}
+}
+
+func TestBotProviderNotificationsUseDurableWorkerQueue(t *testing.T) {
+	for _, channel := range []string{"discord", "telegram"} {
+		t.Run(channel, func(t *testing.T) {
+			testBotProviderNotifications(t, channel)
+		})
+	}
+}
+
+func testBotProviderNotifications(t *testing.T, channel string) {
+	t.Helper()
+	db := repo(t)
+	endpoint := "https://discord.com/api/webhooks/123/fixture-only"
+	token := "123:fixture-only"
+	configure := func(settings notifications.Settings, automatic bool) notifications.SettingsInput {
+		input := notifications.SettingsInput{Settings: settings}
+		if channel == "discord" {
+			input.DiscordOverride = &notifications.DiscordSettings{Enabled: true, Automatic: automatic}
+			input.DiscordWebhookURL = &endpoint
+		} else {
+			input.TelegramOverride = &notifications.TelegramSettings{Enabled: true, Automatic: automatic, ChatID: "-100123"}
+			input.TelegramBotToken = &token
+		}
+		return input
+	}
+	var kinds []string
+	worker := notifications.New(db, clockDelivery(func(_ context.Context, actualChannel string, event notifications.Event, settings notifications.Settings, secrets notifications.Secrets) error {
+		configured := settings.Discord.Automatic && secrets.DiscordWebhookURL == endpoint
+		if channel == "telegram" {
+			configured = settings.Telegram.Automatic && settings.Telegram.ChatID == "-100123" && secrets.TelegramBotToken == token
+		}
+		if actualChannel != channel || !event.AdminOnly || !configured {
+			t.Fatal("worker received incorrect channel configuration or audience")
+		}
+		kinds = append(kinds, event.Kind)
+		return nil
+	}))
+	producer := notifications.New(db, nil)
+	settings, err := producer.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.InApp = false
+	settings.ExpiryHours = []int{24}
+	if _, err := producer.SaveSettings(configure(settings.Settings, true)); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	expires := now.Add(time.Hour)
+	provider := notifications.ProviderSnapshot{
+		ID: "provider", CycleID: "cycle", TotalBytes: 1000, RemainingBytes: 90,
+		ObservedAt: now, ExpiresAt: &expires, Source: "provider_statement",
+	}
+	for range 2 {
+		if err := producer.EvaluateProvider(provider, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	admin := notifications.Recipient{ID: "operator", Role: "admin", Enabled: true}
+	if err := worker.DispatchBounded(context.Background(), []notifications.Recipient{admin}, now, 1000); err != nil {
+		t.Fatal(err)
+	}
+	outbox, err := producer.Outbox()
+	if err != nil || len(outbox) != 2 {
+		t.Fatalf("expected exactly two outbox records: %d, %v", len(outbox), err)
+	}
+	for _, item := range outbox {
+		if item.Status != "accepted" || item.Channel != channel || item.Attempts != 1 {
+			t.Fatalf("unexpected bot delivery status: %+v", item)
+		}
+	}
+	if !slices.Contains(kinds, "provider-quota") || !slices.Contains(kinds, "provider-expiry") {
+		t.Fatalf("missing provider events: %v", kinds)
+	}
+	provider.CycleID = "next-cycle"
+	if err := producer.EvaluateProvider(provider, now); err != nil {
+		t.Fatal(err)
+	}
+	settings, err = producer.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := producer.SaveSettings(configure(settings.Settings, false)); err != nil {
+		t.Fatal(err)
+	}
+	if err := worker.DispatchBounded(context.Background(), []notifications.Recipient{admin}, now, 1000); err != nil {
+		t.Fatal(err)
+	}
+	outbox, err = producer.Outbox()
+	if err != nil || len(outbox) != 3 || len(kinds) != 2 ||
+		!slices.ContainsFunc(outbox, func(item notifications.OutboxItem) bool {
+			return item.Channel == channel && item.Status == "cancelled" && item.Attempts == 0
+		}) {
+		t.Fatalf("queued reminder was not cancelled after authorization changed: %d records, %d sends, %v", len(outbox), len(kinds), err)
 	}
 }

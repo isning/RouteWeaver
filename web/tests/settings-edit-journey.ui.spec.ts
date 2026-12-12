@@ -2,11 +2,12 @@ import { writeFile } from "node:fs/promises";
 import type { Locator, Page, TestInfo } from "@playwright/test";
 import { expect, test } from "./isolated-control-plane-fixture";
 import { demoPassword, requireLoopback, signInAPI } from "./account-security-backend";
-import { originPath, originState, sameEffective } from "./settings-origin-backend";
+import { originPath, originState } from "./settings-origin-backend";
 import { settledTask } from "./ui-settled-task";
 
 // Every accepted read/write uses a fresh normal CLI and its real authenticated
-// HTTP API. The only fault aborts an origin GET. Reserved .example addresses are
+// HTTP API. Injected failures abort a template save and its first recovery read.
+// Reserved .example addresses are
 // saved as inert strings: no verification probe, DNS, TLS or external operation.
 // Security is a local form-dismissal check, never MFA setup/enable or a real account.
 test.use({ serviceWorkers: "block", trace: "off", screenshot: "off", video: "off" });
@@ -118,16 +119,8 @@ async function capture(page: Page, surface: Locator, info: TestInfo, name: strin
   }
 }
 
-// Native Tab may scroll the sequential short-height task. Never place focus on
-// the target or move its scroll position to make a keyboard assertion pass.
-async function tabTo(page: Page, target: Locator) {
-  for (let index = 0; index < 16; index++) {
-    if (await target.evaluate((element) => element === document.activeElement)) return;
-    await page.keyboard.press("Tab");
-  }
-  await expect(target).toBeFocused();
-}
-
+// Native Tab owns keyboard focus. Position the submit button before activation
+// so a fixed header cannot cover it in the short viewport.
 for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844 }, { width: 320, height: 360 }]) {
   test(`real settings edit, read recovery, security return and reviewed completion at ${viewport.width}x${viewport.height}`, async ({ page, baseURL }, info) => {
     requireLoopback(baseURL);
@@ -140,6 +133,7 @@ for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844
     const writes: string[] = [];
     const forbidden: string[] = [];
     let abortOriginRead = false;
+    let abortOriginSave = false;
     let abortedReads = 0;
     await page.route("**/*", async (route) => {
       const request = route.request();
@@ -150,11 +144,13 @@ for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844
       }
       if (!["GET", "HEAD", "OPTIONS"].includes(request.method())) {
         const operation = `${request.method()} ${url.pathname}`;
-        if (!["PUT /api/settings", `PUT ${originPath}`, `POST ${originPath}/activate`].includes(operation)) {
+        if (!["PUT /api/settings", `PUT ${originPath}`].includes(operation)) {
           forbidden.push(operation);
           return route.abort();
         }
         writes.push(operation);
+        if (abortOriginSave && operation === `PUT ${originPath}`)
+          return route.abort("failed");
       }
       if (abortOriginRead && url.pathname === originPath && request.method() === "GET") {
         abortedReads++;
@@ -174,11 +170,11 @@ for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844
     const security = page.getByRole("tab", { name: "账号安全", exact: true });
     const platform = page.getByRole("form", { name: "平台基本设置", exact: true });
     const edit = platform.getByRole("button", { name: "编辑平台名称", exact: true });
-    const domain = page.getByLabel("订阅域名草稿", { exact: true });
-    const originRegion = page.getByRole("region", { name: "订阅域名设置", exact: true });
+    const domain = page.getByLabel("订阅链接模板", { exact: true });
+    const originRegion = page.getByRole("region", { name: "订阅链接设置", exact: true });
     const suffix = `${viewport.width}x${viewport.height}`;
     const draftName = "协作平台验收";
-    const draftOrigin = "https://settings-draft.example";
+    const draftOrigin = "https://settings-draft.example/feed/{token}";
     await expect(domain).toBeVisible();
     await edit.click();
     const name = platform.getByRole("textbox", { name: "平台名称", exact: true });
@@ -190,6 +186,9 @@ for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844
       await name.fill("");
       await page.keyboard.press("Tab");
       await expect(saveName).toBeFocused();
+      await saveName.evaluate(button =>
+        button.scrollIntoView({ block: "center", behavior: "instant" }),
+      );
       await visibleControl(saveName);
       await page.keyboard.press("Enter");
       const recoveryFailures: unknown[] = [];
@@ -268,6 +267,7 @@ for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844
     await expect(name).toHaveValue(initialSettings.name);
     await expect(name).toBeFocused();
     await expect(nameError).toHaveCount(0);
+    await settledTask(platform);
     await rejectEmptyName("empty-name-reopened");
     await page.keyboard.type(draftName);
     await expect(nameError).toHaveCount(0);
@@ -285,8 +285,7 @@ for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844
     expect(await originState(page.request)).toEqual(initialOrigin);
     await capture(page, platform, info, `name-saved-${suffix}`);
 
-    const saveDraft = page.getByRole("button", { name: "保存域名草稿", exact: true });
-    const enableDraft = page.getByRole("button", { name: "启用已保存草稿", exact: true });
+    const saveDraft = page.getByRole("button", { name: "保存模板", exact: true });
     const submitDraft = async () => {
       const response = page.waitForResponse((value) =>
         new URL(value.url()).pathname === originPath && value.request().method() === "PUT");
@@ -295,84 +294,44 @@ for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844
       expect(result.status()).toBe(200);
       return result.json();
     };
-    const staged = await submitDraft();
-    sameEffective(staged, initialOrigin);
-    expect(staged.draftOrigin).toBe(draftOrigin);
-    await expect(page.getByText("尚未验证草稿", { exact: true })).toBeVisible();
-    await expect(enableDraft).toBeDisabled();
-    await enableDraft.scrollIntoViewIfNeeded();
-    await capture(page, originRegion, info, `saved-not-active-${suffix}`);
+    const savedTemplate = await submitDraft();
+    expect(savedTemplate.linkTemplate).toBe(draftOrigin);
+    expect(savedTemplate.effectiveRevision).toBe(savedTemplate.configuredRevision);
+    expect(savedTemplate.tokensUnchanged).toBe(true);
+    await expect(originRegion.getByText("订阅链接模板已保存", { exact: true })).toBeVisible();
+    await capture(page, originRegion, info, `template-saved-${suffix}`);
 
-    // Abort only background GETs, never synthesize a successful API response.
-    const retainedOrigin = "https://retained-settings.example";
+    // A missing save receipt requires an explicit read before retrying.
+    const retainedOrigin = "https://retained-settings.example/feed/{token}";
     await domain.fill(retainedOrigin);
-    abortOriginRead = true;
-    await page.getByRole("button", { name: "刷新状态", exact: true }).click();
+    abortOriginSave = true;
+    await saveDraft.click();
     const retry = originRegion.getByRole("button", { name: "重新读取设置", exact: true });
     await expect(retry).toBeVisible();
-    await expect(domain).toHaveValue(retainedOrigin);
-    await expect(domain).toBeDisabled();
     await expect(saveDraft).toBeDisabled();
-    await expect(enableDraft).toBeDisabled();
-    expect(abortedReads).toBeGreaterThan(0);
-    expect(await originState(page.request)).toEqual(staged);
-    await retry.scrollIntoViewIfNeeded();
+    abortOriginSave = false;
+    abortOriginRead = true;
+    await retry.click();
+    await expect.poll(() => abortedReads).toBeGreaterThan(0);
+    await expect(originRegion.getByRole("alert")).toBeVisible();
+    await expect(domain).toHaveValue(retainedOrigin);
+    await expect(saveDraft).toBeDisabled();
+    expect(await originState(page.request)).toEqual(savedTemplate);
     await capture(page, originRegion, info, `read-failure-${suffix}`);
     abortOriginRead = false;
     await retry.click();
-    await expect(domain).toBeEnabled();
-    await expect(domain).toHaveValue(retainedOrigin);
     await expect(retry).toHaveCount(0);
+    await expect(domain).toHaveValue(retainedOrigin);
+    await expect(saveDraft).toBeEnabled();
 
-    // Default-origin activation is the only safe local activation. The custom
-    // draft was never probed; it is replaced with the existing default address.
     await domain.fill("");
-    const pending = await submitDraft();
-    sameEffective(pending, initialOrigin);
-    await expect(enableDraft).toBeEnabled();
-    await enableDraft.click();
-    const review = page.getByRole("dialog", { name: "启用订阅地址", exact: true });
-    await expect(review).toBeVisible();
-    await expect(review).toContainText("保留当前订阅令牌");
-    await expect(review).toContainText("不会自动跳转");
-    const consent = review.getByRole("checkbox", { name: "我已确认域名配置与旧链接的访问安排", exact: true });
-    const activate = review.getByRole("button", { name: "确认启用", exact: true });
-    const cancelActivation = review.getByRole("button", { name: "取消", exact: true });
-    await expect(activate).toBeDisabled();
-    await capture(page, review, info, `activation-identity-${suffix}`, [cancelActivation, activate]);
-    await tabTo(page, consent);
-    await visibleControl(consent);
-    await page.keyboard.press("Space");
-    await expect(consent).toBeChecked();
-    await capture(page, review, info, `activation-consent-${suffix}`, [consent, cancelActivation, activate]);
-    await page.keyboard.press("Escape");
-    await expect(review).toBeHidden();
-    await expect(enableDraft).toBeFocused();
-    expect(await originState(page.request)).toEqual(pending);
-    expect(writes.filter((operation) => operation.endsWith("/activate"))).toEqual([]);
-
-    await enableDraft.press("Enter");
-    await expect(review).toBeVisible();
-    await expect(consent).not.toBeChecked();
-    await tabTo(page, consent);
-    await page.keyboard.press("Space");
-    await tabTo(page, activate);
-    await visibleControl(activate);
-    await capture(page, review, info, `activation-decision-${suffix}`, [cancelActivation, activate]);
-    const activated = page.waitForResponse((response) =>
-      new URL(response.url()).pathname === `${originPath}/activate` && response.request().method() === "POST");
-    await page.keyboard.press("Enter");
-    expect((await activated).status()).toBe(200);
-    await expect(review).toBeHidden();
-    await expect(enableDraft).toBeDisabled();
-    const effective = await originState(page.request);
-    expect(effective.effectiveRevision).toBe(pending.configuredRevision);
-    expect(effective.effectiveOrigin).toBe("");
+    const effective = await submitDraft();
+    expect(effective.linkTemplate ?? "").toBe("");
+    expect(effective.effectiveRevision).toBe(effective.configuredRevision);
     expect(effective.currentLinkExample).toBe(initialOrigin.currentLinkExample);
     expect(effective.tokensUnchanged).toBe(true);
-    await expect(originRegion.getByText("待启用", { exact: true })).toHaveCount(0);
-    await enableDraft.scrollIntoViewIfNeeded();
-    await capture(page, originRegion, info, `activation-complete-${suffix}`);
+    await expect(saveDraft).toBeDisabled();
+    await capture(page, originRegion, info, `default-template-restored-${suffix}`);
 
     await page.goBack();
     await expect(page.getByRole("heading", { name: "变更记录", exact: true })).toBeVisible();
@@ -381,7 +340,6 @@ for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844
     await expect(page.getByRole("heading", { name: "平台设置", exact: true })).toBeVisible();
     await expect(platform).toContainText(draftName);
     await expect(domain).toHaveValue("");
-    await expect(enableDraft).toBeDisabled();
     await security.click();
     await expect(password).toHaveValue("");
     const sessionResponse = await page.request.get("/api/auth/me");
@@ -389,7 +347,7 @@ for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844
     expect((await sessionResponse.json()).user.mfaEnabled).toBe(false);
     expect(forbidden).toEqual([]);
     expect(writes).toEqual([
-      "PUT /api/settings", `PUT ${originPath}`, `PUT ${originPath}`, `POST ${originPath}/activate`,
+      "PUT /api/settings", `PUT ${originPath}`, `PUT ${originPath}`, `PUT ${originPath}`,
     ]);
     const proof = {
       viewport, writes, abortedReads, forbidden,
@@ -399,7 +357,7 @@ for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844
       securityPasswordClearedOnReturn: true, mfaEnabled: false,
       draftsPreservedAcrossTabsAndCancelledBack: true,
       readFailureRetainedUnsavedDomain: true,
-      activationCancelHadNoWrite: true, activationReopenRequiredFreshConsent: true,
+      templateSavedImmediately: true, defaultTemplateRestored: true,
       persistedDefaultOrigin: effective.effectiveOrigin,
       configuredRevision: effective.configuredRevision,
       effectiveRevision: effective.effectiveRevision,

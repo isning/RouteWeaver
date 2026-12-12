@@ -44,6 +44,7 @@ async function setup(page: Page, longName = false) {
       : {}),
   }));
   const fixtures: Record<string, unknown> = {
+    "/branding": { name: "RouteWeaver", timezone: "UTC+8", registration: "invite" },
     "/auth/me": {
       user: { id: "list-review-admin", name: "列表审查", role: "admin" },
       csrfToken: "local-read-only-fixture",

@@ -89,15 +89,17 @@ const route = {
   diagnostics: [],
 };
 function setup(
-  adapterId = "routeweaver/sing-box",
-  version = "1.14.3",
+  adapterId = "routeweaver/managed-sing-box",
+  version = "1.14.4-rw1",
   renderPage = true,
+  authentication: "principals" | "none" = "principals",
 ) {
   const instance = { id: "core", hostId: "host", adapterId, version };
   const listener = {
     id: "entry",
     name: "Office entry",
     instanceId: "core",
+    ...(authentication === "principals" ? { authentication } : {}),
     connection: { protocol: "vless", host: "0.0.0.0", port: 443 },
   };
   const deployment = {
@@ -146,10 +148,10 @@ function setup(
   if (renderPage) mount(<PublishedRoutesPage />);
 }
 it("explains unsupported public entry before assignment while preserving legacy route editing", async () => {
-  setup();
+  setup("routeweaver/managed-sing-box", "1.14.4-rw1", true, "none");
   await userEvent.click(await screen.findByRole("button", { name: /^更多操作 / }));
   await userEvent.click(await screen.findByRole("menuitem", { name: "编辑" }));
-  const drawer = await screen.findByRole("dialog", { name: "编辑 Office" });
+  const drawer = await screen.findByRole("region", { name: "编辑 Office" });
   expect(
     within(drawer).getByLabelText("公开线路转发路径").textContent,
   ).toContain("Office entry");
@@ -198,7 +200,7 @@ it("explains unsupported public entry before assignment while preserving legacy 
 it.each(["later", "continue", "close", "mask"])(
   "offers exact deployment continuation and safely dismisses success via %s",
   async (dismiss) => {
-    setup("routeweaver/managed-xray", "26.3.27-rw1");
+    setup("routeweaver/managed-xray", "26.10.31-rw1");
     await userEvent.click(
       await screen.findByRole("button", { name: "配置用户入口" }),
     );
@@ -263,7 +265,7 @@ it.each(["later", "continue", "close", "mask"])(
 it("opens the exact deployment detail from the public-route continuation link", async () => {
   const { default: Workspace } = await import("./App");
   location.hash = "routes?deployment=deploy-office";
-  setup("routeweaver/managed-xray", "26.3.27-rw1", false);
+  setup("routeweaver/managed-xray", "26.10.31-rw1", false);
   const fetchInventory = globalThis.fetch;
   vi.stubGlobal(
     "fetch",
@@ -292,7 +294,7 @@ it("opens the exact deployment detail from the public-route continuation link", 
 });
 
 it("refreshes available users when assignment is reopened without waiting for the shared cache window", async () => {
-  setup("routeweaver/managed-xray", "26.3.27-rw1");
+  setup("routeweaver/managed-xray", "26.10.31-rw1");
   let name = "Alice";
   const inventoryFetch = globalThis.fetch;
   vi.stubGlobal(
@@ -347,7 +349,7 @@ it.each(["direct", "back", "forward"])(
     } else {
       history.replaceState(null, "", original);
     }
-    setup("routeweaver/managed-xray", "26.3.27-rw1", false);
+    setup("routeweaver/managed-xray", "26.10.31-rw1", false);
     const fetchInventory = globalThis.fetch;
     vi.stubGlobal(
       "fetch",
@@ -364,7 +366,7 @@ it.each(["direct", "back", "forward"])(
     await userEvent.click(
       await screen.findByRole("button", { name: "新建转发路径" }),
     );
-    const editor = await screen.findByRole("dialog", { name: "新建转发路径" });
+    const editor = await screen.findByRole("region", { name: "新建转发路径" });
     const name = within(editor).getByRole("textbox", { name: "转发路径名称" });
     await userEvent.type(name, "Unsaved route");
     const acceptedProof = history.state.routeweaverEntry;
@@ -402,7 +404,7 @@ it.each(["direct", "back", "forward"])(
       ).toBeNull(),
     );
     expect(location.hash).toBe(original);
-    expect(screen.getByRole("dialog", { name: "新建转发路径" })).toBe(editor);
+    expect(screen.getByRole("region", { name: "新建转发路径" })).toBe(editor);
     expect((name as HTMLInputElement).value).toBe("Unsaved route");
     expect(history.state.routeweaverEntry).toBeTruthy();
     expect(history.state.routeweaverEntry).not.toBe(acceptedProof);
@@ -425,7 +427,7 @@ it.each(["direct", "back", "forward"])(
       await screen.findByRole("button", { name: "放弃修改" }),
     );
     await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "新建转发路径" })).toBeNull(),
+      expect(screen.queryByRole("region", { name: "新建转发路径" })).toBeNull(),
     );
     expect(
       screen.queryByRole("dialog", { name: "Office transfer" }),
@@ -450,7 +452,7 @@ it.each(["direct", "back", "forward"])(
           screen.queryByRole("dialog", { name: "Office transfer" }),
         ).toBeNull(),
       );
-      expect(screen.queryByRole("dialog", { name: "新建转发路径" })).toBeNull();
+      expect(screen.queryByRole("region", { name: "新建转发路径" })).toBeNull();
       expect(
         screen.queryByRole("alertdialog", { name: "放弃未保存的修改？" }),
       ).toBeNull();
@@ -470,7 +472,7 @@ it("honors one global discard for a true-unknown same-page deployment", async ()
   const original = "#routes?line=public&user=user";
   const destination = "#routes?deployment=deploy-office&line=public&user=user";
   history.replaceState(null, "", original);
-  setup("routeweaver/managed-xray", "26.3.27-rw1", false);
+  setup("routeweaver/managed-xray", "26.10.31-rw1", false);
   const fetchInventory = globalThis.fetch;
   vi.stubGlobal(
     "fetch",
@@ -487,7 +489,7 @@ it("honors one global discard for a true-unknown same-page deployment", async ()
   await userEvent.click(
     await screen.findByRole("button", { name: "新建转发路径" }),
   );
-  const editor = await screen.findByRole("dialog", { name: "新建转发路径" });
+  const editor = await screen.findByRole("region", { name: "新建转发路径" });
   await userEvent.type(
     within(editor).getByRole("textbox", { name: "转发路径名称" }),
     "Discard only after confirmation",
@@ -516,7 +518,7 @@ it("honors one global discard for a true-unknown same-page deployment", async ()
   expect(
     await screen.findByRole("dialog", { name: "Office transfer" }),
   ).toBeTruthy();
-  expect(screen.queryByRole("dialog", { name: "新建转发路径" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "新建转发路径" })).toBeNull();
   expect(
     screen.queryByRole("alertdialog", { name: "放弃未保存的修改？" }),
   ).toBeNull();
@@ -531,7 +533,7 @@ it.each(["completed", "pending"])(
   async (stage) => {
     const { ServerRoutesPage } = await import("./ServerRoutes");
     location.hash = "routes?deployment=deploy-office";
-    setup("routeweaver/managed-xray", "26.3.27-rw1", false);
+    setup("routeweaver/managed-xray", "26.10.31-rw1", false);
     const fetchInventory = globalThis.fetch;
     let completeFirst!: (value: Response) => void;
     const firstCheck = new Promise<Response>((resolve) => {
@@ -616,31 +618,24 @@ it.each(["completed", "pending"])(
 it.each([false, true])(
   "offers a usable public-route next step when a transfer path exists: %s",
   async (hasPath) => {
-    const { default: Workspace } = await import("./App");
-    location.hash = "published-routes";
-    setup("routeweaver/managed-xray", "26.3.27-rw1", false);
+    setup("routeweaver/managed-xray", "26.10.31-rw1", false);
     const inventoryFetch = globalThis.fetch;
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url, init) => {
         const path = String(url);
-        if (path.endsWith("/auth/me"))
-          return json({
-            user: { id: "admin", name: "Admin", role: "admin" },
-            csrfToken: "test",
-          });
         if (path.endsWith("/published-routes")) return json([]);
         if (!hasPath && path.endsWith("/server-deployments")) return json([]);
         return inventoryFetch(url, init);
       }),
     );
-    mount(<Workspace />);
+    mount(<PublishedRoutesPage />);
     if (hasPath) {
       await userEvent.click(
         await screen.findByRole("button", { name: "配置公开线路" }),
       );
       expect(
-        await screen.findByRole("dialog", { name: "配置公开线路" }),
+        await screen.findByRole("region", { name: "配置公开线路" }),
       ).toBeTruthy();
     } else {
       const action = await screen.findByRole("link", {
@@ -649,21 +644,12 @@ it.each([false, true])(
       expect(action.getAttribute("href")).toBe("#routes");
       expect(screen.getByText("需先建立服务器转发路径。")).toBeTruthy();
       expect(screen.queryByRole("button", { name: "配置公开线路" })).toBeNull();
-      action.focus();
-      await userEvent.keyboard("{Enter}");
-      await userEvent.click(
-        (await screen.findAllByRole("button", { name: "新建转发路径" }))[0],
-      );
-      expect(
-        await screen.findByRole("dialog", { name: "新建转发路径" }),
-      ).toBeTruthy();
-      expect(screen.queryByRole("dialog", { name: "配置公开线路" })).toBeNull();
     }
   },
 );
 
 it("keeps public-route creation disabled until infrastructure is known, including failure and retry", async () => {
-  setup("routeweaver/managed-xray", "26.3.27-rw1", false);
+  setup("routeweaver/managed-xray", "26.10.31-rw1", false);
   const inventoryFetch = globalThis.fetch;
   let finish: (response: Response) => void = () => {};
   let recovering = false;
@@ -682,7 +668,7 @@ it("keeps public-route creation disabled until infrastructure is known, includin
   expect(screen.queryByText("暂无线路")).toBeNull();
   expect(screen.queryByRole("link", { name: "创建转发路径" })).toBeNull();
   await userEvent.click(action);
-  expect(screen.queryByRole("dialog", { name: "配置公开线路" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "配置公开线路" })).toBeNull();
   await act(async () => finish(new Response(JSON.stringify({message: "Infrastructure unavailable"}), {
     status: 503, headers: {"Content-Type": "application/json"},
   })));
@@ -707,7 +693,7 @@ it.each([
 ])(
   "offers authorization recovery for %s without granting access",
   async (error, explanation) => {
-    setup("routeweaver/managed-xray", "26.3.27-rw1");
+    setup("routeweaver/managed-xray", "26.10.31-rw1");
     const fetchInventory = globalThis.fetch;
     vi.stubGlobal(
       "fetch",
@@ -756,7 +742,7 @@ it.each([
 );
 
 it("keeps a user-entry request open until its outcome is known", async () => {
-  setup("routeweaver/managed-xray", "26.3.27-rw1");
+  setup("routeweaver/managed-xray", "26.10.31-rw1");
   const inventoryFetch = globalThis.fetch;
   let finish!: (value: Response) => void;
   const pending = new Promise<Response>((resolve) => {
@@ -821,7 +807,7 @@ it("keeps a user-entry request open until its outcome is known", async () => {
 });
 
 it("offers user setup instead of an empty assignable-user picker", async () => {
-  setup("routeweaver/managed-xray", "26.3.27-rw1");
+  setup("routeweaver/managed-xray", "26.10.31-rw1");
   const inventoryFetch = globalThis.fetch;
   vi.stubGlobal(
     "fetch",
@@ -864,7 +850,7 @@ it.each([
 ] as const)(
   "authorizes the entire %s save completion against its original view after %s",
   async (kind, action) => {
-    setup("routeweaver/managed-xray", "26.3.27-rw1", false);
+    setup("routeweaver/managed-xray", "26.10.31-rw1", false);
     const originalFetch = globalThis.fetch;
     const deployment = (
       await (await originalFetch("/api/server-deployments")).json()
@@ -932,7 +918,7 @@ it.each([
         name: kind === "public" ? "编辑线路" : "编辑转发路径",
       }),
     );
-    const editor = await screen.findByRole("dialog", { name: `编辑 ${title}` });
+    const editor = await screen.findByRole("region", { name: `编辑 ${title}` });
     if (kind === "public") {
       await userEvent.click(
         within(editor).getByRole("button", { name: "检查公开线路" }),
@@ -943,7 +929,7 @@ it.each([
     if (action === "same-target") {
       currentDetail = `${detail}&user=user`;
       await act(async () => controller.navigate(currentDetail));
-      expect(screen.getByRole("dialog", { name: `编辑 ${title}` })).toBe(
+      expect(screen.getByRole("region", { name: `编辑 ${title}` })).toBe(
         editor,
       );
     }
@@ -960,14 +946,14 @@ it.each([
       await act(async () => history.back());
       await waitFor(() => expect(location.hash).toBe(base));
       await act(async () => {});
-      editorBeforeCompletion = screen.queryByRole("dialog", {
+      editorBeforeCompletion = screen.queryByRole("region", {
         name: `编辑 ${title}`,
       });
     }
     if (action === "pending-return") {
       currentDetail = `${detail}&user=user`;
       await act(async () => controller.navigate(currentDetail));
-      expect(screen.getByRole("dialog", { name: `编辑 ${title}` })).toBe(
+      expect(screen.getByRole("region", { name: `编辑 ${title}` })).toBe(
         editor,
       );
     }
@@ -982,7 +968,7 @@ it.each([
       expect(screen.queryByRole("dialog", { name: title })).toBeNull();
       expect(editorBeforeCompletion).toBeNull();
       expect(
-        screen.queryByRole("dialog", { name: `编辑 ${title}` }),
+        screen.queryByRole("region", { name: `编辑 ${title}` }),
       ).toBeNull();
       expect(
         screen.queryByText(
@@ -993,7 +979,7 @@ it.each([
       if (action === "pending-return") {
         // A mounted editor can receive new props while its mutation is pending.
         // The old completion must not borrow the new view's valid callback.
-        expect(screen.getByRole("dialog", { name: `编辑 ${title}` })).toBe(
+        expect(screen.getByRole("region", { name: `编辑 ${title}` })).toBe(
           editor,
         );
         expect(screen.queryByRole("dialog", { name: title })).toBeNull();
@@ -1025,7 +1011,7 @@ it.each([
 );
 
 it.each(["public", "server"] as const)("keeps the %s route Close control after twice canceling dirty dismissal", async (kind) => {
-  setup("routeweaver/managed-xray", "26.3.27-rw1", false);
+  setup("routeweaver/managed-xray", "26.10.31-rw1", false);
   const originalFetch = fetch;
   const deployment = (await (await originalFetch("/api/server-deployments")).json())[0];
   const writes: string[] = [];
@@ -1041,7 +1027,7 @@ it.each(["public", "server"] as const)("keeps the %s route Close control after t
   } else {
     await userEvent.click(await screen.findByRole("button", { name: "编辑转发路径 Office transfer" }));
   }
-  const dialog = await screen.findByRole("dialog", { name: kind === "public" ? "编辑 Office" : "编辑 Office transfer" });
+  const dialog = await screen.findByRole("region", { name: kind === "public" ? "编辑 Office" : "编辑 Office transfer" });
   const name = within(dialog).getByLabelText(kind === "public" ? "线路名称" : "转发路径名称");
   fireEvent.change(name, { target: { value: "Retained route" } });
   const close = within(dialog).getByRole("button", { name: "关闭" });
@@ -1057,7 +1043,7 @@ it.each(["public", "server"] as const)("keeps the %s route Close control after t
 });
 
 it("retains the checked public-route draft after failed save and twice canceled discard before exact retry", async () => {
-  setup("routeweaver/managed-xray", "26.3.27-rw1", false);
+  setup("routeweaver/managed-xray", "26.10.31-rw1", false);
   const originalFetch = fetch;
   const writes: unknown[] = [];
   let authoritativeRoute = route;
@@ -1080,7 +1066,7 @@ it("retains the checked public-route draft after failed save and twice canceled 
   const opener = await screen.findByRole("button", { name: /^更多操作 / });
   await userEvent.click(opener);
   await userEvent.click(await screen.findByRole("menuitem", { name: "编辑" }));
-  const dialog = await screen.findByRole("dialog", { name: "编辑 Office" });
+  const dialog = await screen.findByRole("region", { name: "编辑 Office" });
   const name = within(dialog).getByLabelText("线路名称") as HTMLInputElement;
   fireEvent.change(name, { target: { value: "Retained public route" } });
   await userEvent.click(within(dialog).getByRole("button", { name: "检查公开线路" }));
@@ -1088,7 +1074,7 @@ it("retains the checked public-route draft after failed save and twice canceled 
   await userEvent.click(within(dialog).getByRole("button", { name: "保存公开线路" }));
   await waitFor(() => expect(writes).toHaveLength(1));
   await userEvent.keyboard("{Escape}");
-  expect(screen.getByRole("dialog", { name: "编辑 Office" })).toBe(dialog);
+  expect(screen.getByRole("region", { name: "编辑 Office" })).toBe(dialog);
   expect(within(dialog).queryByRole("button", { name: "关闭" })).toBeNull();
   await act(async () => release(new Response(JSON.stringify({ message: "Public route save unavailable" }), { status: 503, headers: { "Content-Type": "application/json" } })));
   await within(dialog).findByText("Public route save unavailable");
@@ -1110,4 +1096,110 @@ it("retains the checked public-route draft after failed save and twice canceled 
   const detail = await screen.findByRole("dialog", { name: "Retained public route" });
   await waitFor(() => expect(detail.contains(document.activeElement)).toBe(true));
   expect(location.hash).toBe("#published-routes?line=public");
+});
+
+it.each([false, true])("prepares multiple user entries and directs the operator to apply the draft (multiple listeners: %s)", async (multipleListeners) => {
+  setup("routeweaver/managed-xray", "26.10.31-rw1", false);
+  const inventoryFetch = globalThis.fetch;
+  const requests: unknown[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url, init) => {
+    const path = String(url);
+    if (path.endsWith("/state")) {
+      return json({ users: [{ id: "user", name: "Alice" }, { id: "bob", name: "Bob" }] });
+    }
+    if (path.endsWith("/principals/batch")) {
+      expect(init?.method).toBe("POST");
+      requests.push(JSON.parse(String(init?.body)));
+      return json({ entries: Array.from({ length: multipleListeners ? 4 : 2 }, (_, i) => ({ entryId: `grant-${i}` })) });
+    }
+    if (multipleListeners && path.endsWith("/published-routes")) {
+      return json([route, { ...route, id: "second", name: "Second line", endpointIds: ["second-listener"] }]);
+    }
+    if (multipleListeners && path.endsWith("/server-deployments")) {
+      const response = await inventoryFetch(url, init);
+      const [deployment] = await response.json();
+      const [program] = deployment.ir.programs;
+      deployment.ir.programs.push({ ...program, listener: { ...program.listener, id: "second-listener" } });
+      return json([deployment]);
+    }
+    return inventoryFetch(url, init);
+  }));
+  mount(<PublishedRoutesPage />);
+  const user = userEvent.setup();
+  await user.click(await within((await screen.findAllByRole("row", { name: /Office/ }))[0]).findByRole("button", { name: "配置用户入口" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "配置「Office」的用户入口" }));
+  await user.click(await dialog.findByRole("button", { name: "批量创建入口" }));
+  await user.click(dialog.getByRole("combobox", { name: "用户" }));
+  await user.click(screen.getByRole("button", { name: "选中显示项" }));
+  await user.keyboard("{Escape}");
+  if (multipleListeners) {
+    await user.click(dialog.getByRole("combobox", { name: "其他线路" }));
+    await user.click(screen.getByRole("option", { name: /Second line/ }));
+    await user.keyboard("{Escape}");
+  }
+  await user.click(dialog.getByRole("button", { name: "创建所选用户入口" }));
+  expect(await dialog.findByText(`已创建 ${multipleListeners ? 4 : 2} 个用户入口`)).toBeTruthy();
+  expect(dialog.getByRole("link", { name: "检查并应用「Office transfer」" })).toBeTruthy();
+  expect(requests).toEqual([{ accountIds: ["user", "bob"], ...(multipleListeners ? { routeIds: ["second"] } : {}), requestId: expect.stringMatching(/^credential_/) }]);
+});
+
+it.each([false, true])("reviews and revokes only selected entries (multiple listeners: %s)", async (multipleListeners) => {
+  setup("routeweaver/managed-xray", "26.10.31-rw1", false);
+  const inventoryFetch = globalThis.fetch;
+  const requests: unknown[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url, init) => {
+    const path = String(url);
+    if (path.endsWith("/users/user/entries")) {
+      const entry = { routeId: "public", publishedRouteId: "public", credentialVersion: "v1", staticPrincipal: true };
+      return json([
+        { ...entry, id: "one", name: "First" },
+        { ...entry, id: "two", name: "Second", ...(multipleListeners ? { routeId: "second", publishedRouteId: "second" } : {}) },
+        { ...entry, id: "elsewhere", name: "Other line", publishedRouteId: "other" },
+        { ...entry, id: "metered", name: "Metered", independentlyMetered: true },
+      ]);
+    }
+    if (path.endsWith("/principals/revoke-batch")) {
+      expect(init?.method).toBe("POST");
+      requests.push(JSON.parse(String(init?.body)));
+      return json({ count: 2, deploymentIds: ["deploy-office"] });
+    }
+    if (multipleListeners && path.endsWith("/published-routes")) {
+      return json([route, { ...route, id: "second", name: "Second line", endpointIds: ["second-listener"] }]);
+    }
+    if (multipleListeners && path.endsWith("/server-deployments")) {
+      const [deployment] = await (await inventoryFetch(url, init)).json();
+      const [program] = deployment.ir.programs;
+      deployment.ir.programs.push({ ...program, listener: { ...program.listener, id: "second-listener" } });
+      return json([deployment]);
+    }
+    return inventoryFetch(url, init);
+  }));
+  mount(<PublishedRoutesPage />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Office" }));
+  await user.click(await screen.findByRole("button", { name: "批量撤销入口" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "批量撤销「Office」的用户入口" }));
+  await user.click(dialog.getByRole("combobox", { name: "查找入口的用户" }));
+  await user.click(screen.getByRole("option", { name: "Alice" }));
+  await user.keyboard("{Escape}");
+  if (multipleListeners) {
+    await user.click(dialog.getByRole("combobox", { name: "同时查找其他线路" }));
+    await user.click(screen.getByRole("option", { name: "Second line" }));
+    await user.keyboard("{Escape}");
+  }
+  await user.click(await dialog.findByRole("combobox", { name: "待撤销入口" }));
+  expect(screen.queryByRole("option", { name: /Other line|Metered/ })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "选中显示项" }));
+  await user.keyboard("{Escape}");
+  await user.click(dialog.getByRole("button", { name: "撤销所选入口" }));
+  const review = within(await screen.findByRole("alertdialog", { name: "撤销 2 个用户入口？" }));
+  expect(review.getByText(/应用更新后的配置后失效/)).toBeTruthy();
+  expect(requests).toEqual([]);
+  await user.click(review.getByRole("button", { name: "撤销入口" }));
+  expect(await dialog.findByText("已停止 2 个入口的订阅交付")).toBeTruthy();
+  expect(dialog.getByRole("link", { name: "检查并应用路径配置" })).toBeTruthy();
+  expect(requests).toEqual([{ entries: [
+    { accountId: "user", entryId: "one", credentialVersion: "v1" },
+    { accountId: "user", entryId: "two", credentialVersion: "v1", ...(multipleListeners ? { routeId: "second" } : {}) },
+  ] }]);
 });

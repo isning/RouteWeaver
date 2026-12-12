@@ -140,6 +140,8 @@ it("keeps extra source scope and unsupported target revisions in the advanced ed
   p.sourceIds!.push("additional-source");
   expect(basicSelection(p)).toBeNull();
   p.sourceIds!.pop();
+  p.target = { adapterId: "xray", version: "26.3.27" };
+  expect(basicSelection(p)?.adapterId).toBe("xray@26.3.27");
   p.target.version = "older-custom-target";
   expect(basicSelection(p)).toBeNull();
 });

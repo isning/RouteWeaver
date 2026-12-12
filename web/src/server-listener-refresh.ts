@@ -104,6 +104,17 @@ export function planListenerRefresh(
   if (realityChanged) changes.push({ label: "REALITY 服务端参数已变更" });
   if (old.certificateId !== current.certificateId)
     changes.push({ label: "平台证书已变更" });
+  const certProviderChanged =
+    old.tlsCertificateProvider !== current.tlsCertificateProvider ||
+    !sameSnapshot(old.tlsCertificateProviderConfig, current.tlsCertificateProviderConfig);
+  if (certProviderChanged)
+    changes.push({ label: "TLS 动态证书提供方已变更" });
+  if (old.tlsKernelTx !== current.tlsKernelTx || old.tlsKernelRx !== current.tlsKernelRx)
+    changes.push({ label: "TLS 内核加速已变更" });
+  if (!sameSnapshot(old.tlsClientPublicKeySha256, current.tlsClientPublicKeySha256))
+    changes.push({ label: "TLS 客户端公钥固定已变更" });
+  if (!sameSnapshot(old.shadowsocks, current.shadowsocks))
+    changes.push({ label: "Shadowsocks 高级监听设置已变更" });
   if (!sameSnapshot(old.connection.tls, current.connection.tls))
     changes.push({ label: "TLS 连接设置已变更" });
   if (!sameSnapshot(old.connection.transport, current.connection.transport))
@@ -143,7 +154,7 @@ export function planListenerRefresh(
       ...draft.ir,
       programs: draft.ir.programs.map((p, i) =>
         i === index
-          ? { ...p, listener: current, ...(old.certificateId !== current.certificateId || realityChanged ? { tls: undefined } : {}) }
+          ? { ...p, listener: current, ...(old.certificateId !== current.certificateId || certProviderChanged || realityChanged ? { tls: undefined } : {}) }
           : legacy && i === index - 1
             ? { ...p, egress: [{ ...target }] }
             : p,

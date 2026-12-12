@@ -35,8 +35,8 @@ func RetargetManagedExit(ir ServerDeploymentIR, route PublishedRoute, target Ser
 	if ir.SchemaVersion != "1.0" || route.DeploymentID != ir.ID || len(route.EndpointIDs) != 2 || route.EndpointIDs[0] != route.Path.Entry || route.EndpointIDs[1] != route.Path.Exit || !ValidID(connectorID) || !ValidID(revision) || target.Listener.ID == route.Path.Exit || target.Listener.ID == route.Path.Entry {
 		return refuse()
 	}
-	if target.Listener.Authentication == "principals" || len(target.Principals) > 0 || len(target.Rules) > 0 || len(target.Egress) > 0 || len(target.Connectors) > 0 || (target.DefaultAction.Kind != "" && target.DefaultAction.Kind != "direct") || target.DefaultAction.Ref != "" {
-		return result, fmt.Errorf("replacement requires a credential-bearing direct terminal endpoint")
+	if len(target.Principals) > 0 || len(target.Rules) > 0 || len(target.Egress) > 0 || len(target.Connectors) > 0 || (target.DefaultAction.Kind != "" && target.DefaultAction.Kind != "direct") || target.DefaultAction.Ref != "" {
+		return result, fmt.Errorf("replacement requires an otherwise empty direct terminal endpoint")
 	}
 	// Clone only supported typed intent; strict decoding belongs to the adapter.
 	raw, err := json.Marshal(ir)
@@ -61,7 +61,7 @@ func RetargetManagedExit(ir ServerDeploymentIR, route PublishedRoute, target Ser
 		return refuse()
 	}
 	p := &result.IR.Programs[index]
-	if p.Instance.AdapterID != "routeweaver/managed-xray" || len(p.Rules) > 0 {
+	if !IsManagedServerAdapter(p.Instance.AdapterID) || len(p.Rules) > 0 {
 		return refuse()
 	}
 	if len(p.Egress) > 0 {
@@ -75,18 +75,18 @@ func RetargetManagedExit(ir ServerDeploymentIR, route PublishedRoute, target Ser
 		}
 		result.LegacyNormalized = true
 	}
-	var old ActionRef
+	oldRefs := map[string]bool{}
 	users := map[string]bool{}
 	for _, principal := range p.Principals {
 		if principal.RouteID == route.ID {
-			if old.Kind != "" && old != principal.Action {
+			if principal.Action.Kind != "forward" || principal.Action.Ref == "" {
 				return refuse()
 			}
-			old = principal.Action
+			oldRefs[principal.Action.Ref] = true
 			users[principal.AccountID] = true
 		}
 	}
-	if old.Kind != "forward" {
+	if len(oldRefs) == 0 {
 		return refuse()
 	}
 	previous := ""
@@ -97,19 +97,22 @@ func RetargetManagedExit(ir ServerDeploymentIR, route PublishedRoute, target Ser
 				matches++
 			}
 		}
-		if matches != 1 || id == old.Ref {
+		if matches != 1 || oldRefs[id] {
 			return refuse()
 		}
 		previous = id
 	}
-	oldFound := 0
+	oldFound := map[string]bool{}
 	selected := ""
 	for _, c := range p.Connectors {
 		if c.ID == connectorID {
 			return result, fmt.Errorf("replacement connector identity already exists")
 		}
-		if c.ID == old.Ref && c.Via == previous {
-			oldFound++
+		if oldRefs[c.ID] && c.Via == previous {
+			if oldFound[c.ID] {
+				return refuse()
+			}
+			oldFound[c.ID] = true
 		}
 		if c.Via == previous && reflect.DeepEqual(c.Connection, dial) {
 			if selected != "" {
@@ -118,7 +121,7 @@ func RetargetManagedExit(ir ServerDeploymentIR, route PublishedRoute, target Ser
 			selected = c.ID
 		}
 	}
-	if oldFound != 1 {
+	if len(oldFound) != len(oldRefs) {
 		return refuse()
 	}
 	if selected == "" {

@@ -1,19 +1,24 @@
 package httpapi
 
 import (
+	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/go-chi/chi/v5"
 	"net/http"
+	"net/url"
 	"routeweaver/internal/auth"
 	"routeweaver/internal/domain"
 	"routeweaver/internal/render"
 	"routeweaver/internal/resources"
 	"routeweaver/internal/store"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -25,25 +30,70 @@ type EntryDependency struct {
 	ConnectionDigest  string `json:"connectionDigest"`
 }
 type Output struct {
-	Attribution          *outputAttribution               `json:"attribution,omitempty"`
-	SemanticSnapshot     *render.SemanticSnapshot         `json:"semanticSnapshot,omitempty"`
-	RoutingIntent        *FrozenRoutingIntent             `json:"routingIntent,omitempty"`
-	RoutingSummary       *RoutingSummary                  `json:"routingSummary,omitempty"`
-	CreationReviewDigest string                           `json:"creationReviewDigest,omitempty"`
-	ResourceFiles        []resources.RuleFile             `json:"resourceFiles,omitempty"`
-	NameAllocations      map[string]domain.NameAllocation `json:"nameAllocations,omitempty"`
-	PlatformDependencies []EntryDependency                `json:"platformDependencies,omitempty"`
-	ID                   string                           `json:"id"`
-	Name                 string                           `json:"name"`
-	ProfileID            string                           `json:"profileId"`
-	Target               render.Target                    `json:"target"`
-	Mode                 render.OutputMode                `json:"mode"`
-	Status               string                           `json:"status"`
-	PublishedAt          *time.Time                       `json:"publishedAt,omitempty"`
-	Revision             string                           `json:"revision,omitempty"`
-	Token                string                           `json:"token,omitempty"`
-	TokenDigest          string                           `json:"tokenDigest,omitempty"`
-	Artifacts            []domain.Artifact                `json:"artifacts,omitempty"`
+	SingBoxAlternative     string                           `json:"singBoxAlternative,omitempty"`
+	MihomoAlternative      string                           `json:"mihomoAlternative,omitempty"`
+	XrayFullConfig         string                           `json:"xrayFullConfig,omitempty"`
+	XrayNodeConfigs        string                           `json:"xrayNodeConfigs,omitempty"`
+	ShareLinks             string                           `json:"shareLinks,omitempty"`
+	ShadowrocketShareLinks string                           `json:"shadowrocketShareLinks,omitempty"`
+	Attribution            *outputAttribution               `json:"attribution,omitempty"`
+	SemanticSnapshot       *render.SemanticSnapshot         `json:"semanticSnapshot,omitempty"`
+	RoutingIntent          *FrozenRoutingIntent             `json:"routingIntent,omitempty"`
+	RoutingSummary         *RoutingSummary                  `json:"routingSummary,omitempty"`
+	CreationReviewDigest   string                           `json:"creationReviewDigest,omitempty"`
+	ResourceFiles          []resources.RuleFile             `json:"resourceFiles,omitempty"`
+	NameAllocations        map[string]domain.NameAllocation `json:"nameAllocations,omitempty"`
+	PlatformDependencies   []EntryDependency                `json:"platformDependencies,omitempty"`
+	ID                     string                           `json:"id"`
+	Name                   string                           `json:"name"`
+	ProfileID              string                           `json:"profileId"`
+	Target                 render.Target                    `json:"target"`
+	Mode                   render.OutputMode                `json:"mode"`
+	Status                 string                           `json:"status"`
+	PublishedAt            *time.Time                       `json:"publishedAt,omitempty"`
+	Revision               string                           `json:"revision,omitempty"`
+	Token                  string                           `json:"token,omitempty"`
+	TokenDigest            string                           `json:"tokenDigest,omitempty"`
+	Artifacts              []domain.Artifact                `json:"artifacts,omitempty"`
+	DeviceLimit            int                              `json:"deviceLimit,omitempty"`
+}
+
+type subscriptionDeviceSet struct {
+	Devices []subscriptionDeviceRecord `json:"devices,omitempty"`
+}
+
+// subscriptionDeviceRecord stores only a one-way fingerprint of a client-provided
+// subscription device ID. Raw IDs are never persisted or returned by the API;
+// the fingerprint is internal storage data and is projected out of API views.
+type subscriptionDeviceRecord struct {
+	ID          string    `json:"id"`
+	Fingerprint string    `json:"fingerprint"`
+	FirstSeen   time.Time `json:"firstSeen"`
+	LastSeen    time.Time `json:"lastSeen"`
+	UserAgent   string    `json:"userAgent,omitempty"`
+	OS          string    `json:"os,omitempty"`
+	OSVersion   string    `json:"osVersion,omitempty"`
+	Model       string    `json:"model,omitempty"`
+}
+
+func (o Output) hasXrayConfig() bool {
+	return o.xrayConfig() != ""
+}
+
+func (o Output) xrayConfig() string {
+	var config string
+	switch o.Mode {
+	case render.NodesOnly:
+		config = o.XrayNodeConfigs
+	case render.FullConfig:
+		config = o.XrayFullConfig
+	default:
+		return ""
+	}
+	if config == "" && o.Target.AdapterID == "xray" && len(o.Artifacts) == 1 {
+		return o.Artifacts[0].Content
+	}
+	return config
 }
 
 func (h *server) outputView(owner string, o Output) map[string]any {
@@ -61,6 +111,7 @@ func (h *server) outputView(owner string, o Output) map[string]any {
 	}
 	view["accessRevision"] = h.outputAccessRevision(owner, o)
 	view["delivery"] = "feed"
+	view["deviceLimit"] = o.DeviceLimit
 	view["downloadPath"] = "/api/me/outputs/" + o.ID + "/bundle"
 	if len(o.ResourceFiles) > 0 {
 		view["delivery"] = "bundle"
@@ -70,6 +121,10 @@ func (h *server) outputView(owner string, o Output) map[string]any {
 func (h *server) registerOutputs(r chi.Router) {
 	r.Post("/outputs/independent", h.reserveAttributedOutput)
 	h.registerAttributedOutputLifecycle(r)
+	r.Put("/outputs/{id}/device-limit", h.setOutputDeviceLimit)
+	r.Get("/outputs/{id}/devices", h.listOutputDevices)
+	r.Delete("/outputs/{id}/devices", h.clearOutputDevices)
+	r.Delete("/outputs/{id}/devices/{deviceId}", h.removeOutputDevice)
 	r.Get("/output-usage", h.myOutputUsage)
 	r.Get("/subscription-fetches", h.subscriptionFetches)
 	r.Put("/subscription-fetches/tracking", h.setSubscriptionFetchTracking)
@@ -109,6 +164,9 @@ func (h *server) registerOutputs(r chi.Router) {
 			return
 		}
 		state, err := h.outputAccessReadiness(current(r).Account.ID, v)
+		if errors.Is(err, errOutputAccessUnavailable) && h.reconcileForwardingPathOutputIfEligible(current(r).Account.ID, &v) {
+			state, err = h.outputAccessReadiness(current(r).Account.ID, v)
+		}
 		if err != nil {
 			if errors.Is(err, errOutputAccessUnknown) {
 				fail(w, 503, "Subscription availability could not be checked. Please try again.")
@@ -122,6 +180,12 @@ func (h *server) registerOutputs(r chi.Router) {
 			writeJSON(w, 409, map[string]string{"code": string(state), "detail": "The current platform entry has not been confirmed available. Check again before getting this subscription."})
 			return
 		case outputRepublishRequired:
+			if h.reconcileForwardingPathOutputIfEligible(current(r).Account.ID, &v) {
+				if nextState, nextErr := h.outputAccessReadiness(current(r).Account.ID, v); nextErr == nil && nextState == outputAccessReady {
+					h.writeOutputAccess(w, v)
+					return
+				}
+			}
 			writeJSON(w, 409, map[string]string{"code": string(state), "detail": "This subscription uses an older platform credential. Review and update this subscription."})
 			return
 		}
@@ -176,7 +240,10 @@ func (h *server) registerOutputs(r chi.Router) {
 			storeError(w, err)
 			return
 		}
-		if platformOnlyProfile(creationProfile) {
+		if required, err := h.requiresIndependentMetering(owner, creationProfile, inputs, time.Now().UTC()); err != nil {
+			storeError(w, err)
+			return
+		} else if required {
 			fail(w, 422, errIndependentMeteringRequired.Error())
 			return
 		}
@@ -295,6 +362,38 @@ func (h *server) registerOutputs(r chi.Router) {
 		}
 		writeJSON(w, 200, h.outputView(current(r).Account.ID, v))
 	})
+	r.Delete("/outputs/{id}", func(w http.ResponseWriter, r *http.Request) {
+		owner, id := current(r).Account.ID, chi.URLParam(r, "id")
+		var v Output
+		if e := h.s.TenantGet(owner, "outputs", id, &v); e != nil {
+			storeError(w, e)
+			return
+		}
+		if !h.checkOutputAccessRevision(w, r, owner, v) {
+			return
+		}
+		if v.Attribution != nil {
+			var intent attributedOutputIntent
+			if err := h.s.TenantGet(owner, "output-attribution-intents", id, &intent); err == nil && intent.State != "cancelled" {
+				fail(w, 409, "independent subscription has active runtime credentials; stop and release its independent credentials first")
+				return
+			} else if err != nil && !errors.Is(err, store.ErrNotFound) {
+				storeError(w, err)
+				return
+			}
+		}
+		optionalDeletes := []store.RecordDelete{
+			{Kind: store.TenantKind(owner, "output-devices"), ID: v.ID},
+		}
+		if v.Attribution != nil {
+			optionalDeletes = append(optionalDeletes, store.RecordDelete{Kind: store.TenantKind(owner, "output-attribution-intents"), ID: v.ID})
+		}
+		if e := h.s.CompareAndRemoveWithToken(store.TenantKind(owner, "outputs"), v.ID, v, "feeds", v.TokenDigest, optionalDeletes); e != nil {
+			outputAccessMutationError(w, e)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"ok": true, "id": v.ID})
+	})
 }
 func (h *server) publish(owner string, v *Output) error {
 	prepared, e := h.prepareOutput(owner, *v, newTemplateInputs(h.s))
@@ -329,7 +428,102 @@ func (h *server) rotate(owner string, v *Output, expected *Output) error {
 	}
 	return h.s.CompareAndPutWithToken(store.TenantKind(owner, "outputs"), v.ID, previous, v, "feeds", old, v.TokenDigest, owner+"/"+v.ID)
 }
+
+type feedRepresentation uint8
+
+const (
+	feedNegotiated feedRepresentation = iota
+	feedConfiguration
+	feedMetadata
+	feedShareLinks
+	feedBase64Links
+	feedShadowrocketBase64Links
+	feedXrayConfig
+	feedMihomoAlternative
+	feedSingBoxAlternative
+	feedHappLinks
+)
+
 func (h *server) feed(w http.ResponseWriter, r *http.Request) {
+	h.deliverFeed(w, r, feedNegotiated)
+}
+
+func (h *server) feedConfig(w http.ResponseWriter, r *http.Request) {
+	h.deliverFeed(w, r, feedConfiguration)
+}
+
+func (h *server) feedInfo(w http.ResponseWriter, r *http.Request) {
+	h.deliverFeed(w, r, feedMetadata)
+}
+
+func (h *server) feedLinks(w http.ResponseWriter, r *http.Request) {
+	h.deliverFeed(w, r, feedShareLinks)
+}
+
+func (h *server) feedEncodedLinks(w http.ResponseWriter, r *http.Request) {
+	h.deliverFeed(w, r, feedBase64Links)
+}
+
+func (h *server) feedXray(w http.ResponseWriter, r *http.Request) {
+	h.deliverFeed(w, r, feedXrayConfig)
+}
+
+func (h *server) feedMihomo(w http.ResponseWriter, r *http.Request) {
+	h.deliverFeed(w, r, feedMihomoAlternative)
+}
+
+func (h *server) feedSingBox(w http.ResponseWriter, r *http.Request) {
+	h.deliverFeed(w, r, feedSingBoxAlternative)
+}
+
+func (h *server) feedHapp(w http.ResponseWriter, r *http.Request) {
+	h.deliverFeed(w, r, feedHappLinks)
+}
+
+func subscriptionUserinfo(overview Overview, upload, download int64, directionsKnown bool) string {
+	expires := int64(0)
+	if overview.Entitlement.ExpiresAt != nil {
+		expires = overview.Entitlement.ExpiresAt.Unix()
+	}
+	if directionsKnown {
+		return fmt.Sprintf("upload=%d; download=%d; total=%d; expire=%d", upload, download, overview.QuotaBytes, expires)
+	}
+	return fmt.Sprintf("total=%d; expire=%d", overview.QuotaBytes, expires)
+}
+
+func (h *server) deliverFeed(w http.ResponseWriter, r *http.Request, representation feedRepresentation) {
+	if representation == feedNegotiated {
+		query, err := url.ParseQuery(r.URL.RawQuery)
+		if err != nil {
+			fail(w, http.StatusBadRequest, "invalid subscription format")
+			return
+		}
+		if formats, exists := query["format"]; exists {
+			if len(formats) != 1 {
+				fail(w, http.StatusBadRequest, "subscription format must be specified once")
+				return
+			}
+			switch formats[0] {
+			case "config":
+				representation = feedConfiguration
+			case "links", "plain":
+				representation = feedShareLinks
+			case "base64":
+				representation = feedBase64Links
+			case "happ":
+				representation = feedHappLinks
+			case "json", "sing-box":
+				representation = feedSingBoxAlternative
+			case "clash", "mihomo":
+				representation = feedMihomoAlternative
+			case "xray":
+				representation = feedXrayConfig
+			default:
+				fail(w, http.StatusBadRequest, "unsupported subscription format")
+				return
+			}
+		}
+	}
 	token := chi.URLParam(r, "token")
 	if len(token) != 43 {
 		fail(w, 404, "subscription unavailable")
@@ -352,28 +546,412 @@ func (h *server) feed(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	overview, e := h.authorizeOutputDelivery(parts[0], v)
+	if e != nil && h.reconcileForwardingPathOutputIfEligible(parts[0], &v) {
+		overview, e = h.authorizeOutputDelivery(parts[0], v)
+	}
 	if e != nil {
 		fail(w, 403, e.Error())
 		return
+	}
+	if representation == feedXrayConfig && !v.hasXrayConfig() {
+		fail(w, 404, "subscription Xray JSON unavailable")
+		return
+	}
+	if (representation == feedMihomoAlternative && v.Target.AdapterID == "mihomo") ||
+		(representation == feedSingBoxAlternative && v.Target.AdapterID == "sing-box") {
+		representation = feedConfiguration
+	}
+	if representation == feedMihomoAlternative && v.MihomoAlternative == "" ||
+		representation == feedSingBoxAlternative && v.SingBoxAlternative == "" {
+		fail(w, 404, "alternate subscription format unavailable")
+		return
+	}
+	delivery, _, err := h.readSubscriptionDelivery()
+	if err != nil {
+		fail(w, 500, "cannot read subscription delivery settings")
+		return
+	}
+	if representation == feedMetadata {
+		if !delivery.BuiltInProfilePage {
+			fail(w, 404, "subscription information unavailable")
+			return
+		}
+		w.Header().Set("X-Robots-Tag", "noindex, nofollow")
+		writeJSON(w, 200, h.newSubscriptionPageInfo(v, overview, delivery))
+		return
+	}
+	pageURL := delivery.ProfilePageURL
+	negotiated := representation == feedNegotiated
+	var localTemplate string
+	if delivery.BuiltInProfilePage {
+		if representation == feedNegotiated {
+			w.Header().Add("Vary", "Accept")
+		}
+		origin, _, err := h.readSubscriptionOrigin()
+		if err != nil {
+			fail(w, 500, "cannot read subscription link settings")
+			return
+		}
+		baseURL := origin.EffectiveOrigin
+		if baseURL == "" {
+			baseURL = h.defaultSubscriptionOrigin()
+		}
+		pageURL = subscriptionTemplateURL(origin.LinkTemplate, baseURL, token, "")
+		localTemplate = origin.LinkTemplate
+	}
+	negotiatedXray := false
+	hasLinks := v.Mode == render.NodesOnly && v.ShareLinks != ""
+	if representation == feedNegotiated && len(v.ResourceFiles) == 0 && hasLinks {
+		addVaryHeader(w.Header(), "User-Agent")
+	}
+	if representation == feedNegotiated && len(v.ResourceFiles) == 0 && hasLinks && subscriptionClientMatches(r.UserAgent(), "Happ") {
+		representation = feedHappLinks
+	} else if representation == feedNegotiated && delivery.DetectClientFormat && len(v.ResourceFiles) == 0 {
+		hasXray := v.hasXrayConfig() && delivery.XrayClientPattern != ""
+		hasMihomo := v.MihomoAlternative != ""
+		hasSingBox := v.SingBoxAlternative != ""
+		if hasLinks || hasXray || hasMihomo || hasSingBox {
+			addVaryHeader(w.Header(), "User-Agent")
+		}
+		agent := r.UserAgent()
+		if hasXray && matchesSubscriptionClientPattern(delivery.XrayClientPattern, agent) {
+			representation = feedXrayConfig
+			negotiatedXray = true
+		} else if (v.Target.AdapterID == "mihomo" || hasMihomo) && matchesSubscriptionClientPattern(delivery.MihomoClientPattern, agent) {
+			representation = feedConfiguration
+			if v.Target.AdapterID != "mihomo" {
+				representation = feedMihomoAlternative
+			}
+		} else if (v.Target.AdapterID == "sing-box" || hasSingBox) && matchesSubscriptionClientPattern(delivery.SingBoxClientPattern, agent) {
+			representation = feedConfiguration
+			if v.Target.AdapterID != "sing-box" {
+				representation = feedSingBoxAlternative
+			}
+		} else if hasLinks && matchesSubscriptionClientPattern(delivery.RawLinksClientPattern, agent) {
+			representation = feedShareLinks
+		} else if hasLinks && matchesSubscriptionClientPattern(delivery.Base64ClientPattern, agent) {
+			representation = feedBase64Links
+		} else if hasLinks && nekoBoxPreferredSubscriptionClient(agent, "(Prefer share links Format)") {
+			representation = feedShareLinks
+		} else if hasLinks && subscriptionClientMatches(agent, "Shadowrocket") && v.ShadowrocketShareLinks != "" {
+			representation = feedShadowrocketBase64Links
+		} else if hasSingBox && nekoBoxPreferredSubscriptionClient(agent, "(Prefer sing-box Format)") {
+			representation = feedSingBoxAlternative
+		} else if hasMihomo && mihomoSubscriptionClient(agent) {
+			representation = feedMihomoAlternative
+		} else if hasSingBox && singBoxSubscriptionClient(agent) {
+			representation = feedSingBoxAlternative
+		} else if hasLinks && shareLinkSubscriptionClient(agent) {
+			representation = feedBase64Links
+		}
+	}
+	share := representation == feedShareLinks || representation == feedBase64Links || representation == feedShadowrocketBase64Links || representation == feedHappLinks
+	configMediaType := "application/json"
+	if share {
+		configMediaType = "text/plain"
+	}
+	if negotiated && delivery.BuiltInProfilePage && acceptsSubscriptionPage(r.Header.Values("Accept"), configMediaType) {
+		if matched, _ := r.Context().Value(customSubscriptionFeedKey{}).(bool); !matched && localTemplate != "" {
+			localTemplate = ""
+			pageURL = subscriptionTemplateURL("", "", token, "")
+		}
+		serveSubscriptionPage(w, v, h.newSubscriptionPageInfo(v, overview, delivery), pageURL, r.Method == http.MethodHead, func(format string) string {
+			if localTemplate != "" {
+				u, err := url.Parse(subscriptionTemplateURL(localTemplate, "", token, format))
+				if err == nil && !strings.HasPrefix(u.EscapedPath(), "//") {
+					return u.RequestURI()
+				}
+			}
+			return subscriptionTemplateURL("", "", token, format)
+		})
+		return
+	}
+	if share && (v.Mode != render.NodesOnly || v.ShareLinks == "") {
+		fail(w, 404, "subscription share links unavailable")
+		return
+	}
+	happContent := ""
+	if representation == feedHappLinks {
+		var err error
+		happContent, err = happSubscription(v.ShareLinks)
+		if err != nil {
+			fail(w, http.StatusConflict, err.Error())
+			return
+		}
 	}
 	if len(v.ResourceFiles) > 0 {
 		fail(w, 409, "this output includes local rule files; download its configuration and file bundle")
 		return
 	}
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Content-Disposition", `attachment; filename="routeweaver.json"`)
-	w.Header().Set("Profile-Update-Interval", "6")
-	if overview != nil {
-		userinfo := fmt.Sprintf("upload=0; download=%d; total=%d", overview.Usage.WeightedBytes, overview.QuotaBytes)
-		if overview.Entitlement.ExpiresAt != nil {
-			userinfo += fmt.Sprintf("; expire=%d", overview.Entitlement.ExpiresAt.Unix())
+	if !h.registerSubscriptionDevice(w, r, parts[0], &v, digest) {
+		return
+	}
+	contentType, filename, content := configMediaType+"; charset=utf-8", "routeweaver.json", v.Artifacts[0].Content
+	if share {
+		filename, content = "routeweaver-links.txt", v.ShareLinks
+		if representation == feedShadowrocketBase64Links {
+			filename, content = "routeweaver-shadowrocket-links-base64.txt", v.ShadowrocketShareLinks
+			if r.Method != http.MethodHead {
+				content = base64.StdEncoding.EncodeToString([]byte(content))
+			}
+		} else if representation == feedBase64Links {
+			filename = "routeweaver-links-base64.txt"
+			if r.Method != http.MethodHead {
+				content = base64.StdEncoding.EncodeToString([]byte(content))
+			}
+		} else if representation == feedHappLinks {
+			filename, content = "routeweaver-happ.txt", happContent
+			if r.Method == http.MethodHead {
+				content = ""
+			} else {
+				content = base64.StdEncoding.EncodeToString([]byte(content))
+			}
 		}
-		w.Header().Set("Subscription-Userinfo", userinfo)
+	} else if representation == feedMihomoAlternative {
+		filename, content = "mihomo.json", v.MihomoAlternative
+		if v.Mode == render.NodesOnly {
+			filename = "mihomo-nodes.json"
+		}
+	} else if representation == feedSingBoxAlternative {
+		filename, content = "sing-box.json", v.SingBoxAlternative
+		if v.Mode == render.NodesOnly {
+			filename = "sing-box-nodes.json"
+		}
+	} else if representation == feedXrayConfig {
+		content = v.xrayConfig()
+		if v.Mode == render.NodesOnly {
+			filename = "xray-nodes.json"
+		} else {
+			filename = "xray.json"
+			if negotiatedXray {
+				content = "[" + content + "]"
+			}
+		}
+	} else {
+		switch v.Artifacts[0].Path {
+		case "mihomo.json", "mihomo-nodes.json", "sing-box.json", "sing-box-nodes.json", "xray-nodes.json", "xray.json":
+			filename = v.Artifacts[0].Path
+		}
+	}
+	body := []byte(content)
+	if delivery.GzipCompression {
+		addVaryHeader(w.Header(), "Accept-Encoding")
+		gzipAccepted, identityAccepted := acceptedSubscriptionEncodings(r.Header.Values("Accept-Encoding"))
+		if !gzipAccepted && !identityAccepted {
+			fail(w, http.StatusNotAcceptable, "no acceptable subscription encoding")
+			return
+		}
+		if gzipAccepted {
+			w.Header().Set("Content-Encoding", "gzip")
+			if r.Method != http.MethodHead {
+				var compressed bytes.Buffer
+				writer := gzip.NewWriter(&compressed)
+				if _, err := writer.Write(body); err != nil {
+					_ = writer.Close()
+					fail(w, http.StatusInternalServerError, "cannot compress subscription")
+					return
+				}
+				if err := writer.Close(); err != nil {
+					fail(w, http.StatusInternalServerError, "cannot compress subscription")
+					return
+				}
+				body = compressed.Bytes()
+			}
+		}
+	}
+	for name, value := range delivery.ResponseHeaders {
+		w.Header().Set(name, value)
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
+	if title := delivery.displayTitle(v.Name); title != "" && len(title) <= maxSubscriptionMessageBytes {
+		w.Header().Set("Profile-Title", "base64:"+base64.StdEncoding.EncodeToString([]byte(title)))
+	}
+	if delivery.Announcement != "" {
+		w.Header().Set("Announce", "base64:"+base64.StdEncoding.EncodeToString([]byte(delivery.Announcement)))
+	}
+	w.Header().Set("Profile-Update-Interval", strconv.FormatInt(int64(delivery.RefreshHours), 10))
+	if delivery.SupportURL != "" {
+		w.Header().Set("Support-Url", delivery.SupportURL)
+	}
+	if strings.HasPrefix(pageURL, "https://") || strings.HasPrefix(pageURL, "http://") {
+		w.Header().Set("Profile-Web-Page-Url", pageURL)
+	}
+	if overview != nil {
+		upload, download, directionsKnown, usageErr := h.s.UsageDirections(r.Context(), overview.User.ID, overview.Cycle.Start, time.Now().Add(time.Nanosecond))
+		if usageErr != nil {
+			fail(w, http.StatusInternalServerError, "cannot read subscription usage")
+			return
+		}
+		w.Header().Set("Subscription-Userinfo", subscriptionUserinfo(*overview, upload, download, directionsKnown))
 	}
 	w.WriteHeader(200)
-	if n, err := w.Write([]byte(v.Artifacts[0].Content)); err == nil && n == len(v.Artifacts[0].Content) {
+	if r.Method == http.MethodHead {
+		return
+	}
+	if n, err := w.Write(body); err == nil && n == len(body) {
 		h.recordSubscriptionFetch(r, parts[0], v.ID, "feed")
 	}
+}
+
+func acceptedSubscriptionEncodings(values []string) (gzipAccepted, identityAccepted bool) {
+	qualityByCoding := make(map[string]float64, 4)
+	for _, line := range values {
+		for _, item := range strings.Split(line, ",") {
+			parts := strings.Split(item, ";")
+			coding := strings.ToLower(strings.TrimSpace(parts[0]))
+			if coding == "" {
+				continue
+			}
+			quality := 1.0
+			for _, parameter := range parts[1:] {
+				key, value, ok := strings.Cut(strings.TrimSpace(parameter), "=")
+				if ok && strings.EqualFold(strings.TrimSpace(key), "q") {
+					parsed, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+					if err != nil || parsed < 0 || parsed > 1 {
+						quality = 0
+					} else {
+						quality = parsed
+					}
+					break
+				}
+			}
+			if current, exists := qualityByCoding[coding]; !exists || quality > current {
+				qualityByCoding[coding] = quality
+			}
+		}
+	}
+	if quality, explicit := qualityByCoding["gzip"]; explicit {
+		gzipAccepted = quality > 0
+	} else {
+		gzipAccepted = qualityByCoding["*"] > 0
+	}
+	if quality, explicit := qualityByCoding["identity"]; explicit {
+		identityAccepted = quality > 0
+	} else {
+		wildcard, declared := qualityByCoding["*"]
+		identityAccepted = !declared || wildcard > 0
+	}
+	return gzipAccepted, identityAccepted
+}
+
+func addVaryHeader(header http.Header, name string) {
+	for _, value := range header.Values("Vary") {
+		for _, token := range strings.Split(value, ",") {
+			if strings.EqualFold(strings.TrimSpace(token), name) {
+				return
+			}
+		}
+	}
+	header.Add("Vary", name)
+}
+
+// happSubscription follows Happ's line-oriented subscription format. HTTP proxy
+// URIs cannot be represented, so reject the whole feed instead of silently
+// removing nodes. Happ expects socks:// where our canonical link uses socks5://.
+func happSubscription(links string) (string, error) {
+	lines := strings.Split(links, "\n")
+	result := make([]string, 0, len(lines))
+	for _, raw := range lines {
+		line := strings.TrimSpace(raw)
+		if line == "" {
+			continue
+		}
+		scheme, rest, ok := strings.Cut(line, "://")
+		if !ok {
+			return "", errors.New("Happ subscription contains an unsupported node link")
+		}
+		switch strings.ToLower(scheme) {
+		case "http", "https":
+			return "", errors.New("Happ does not support HTTP proxy nodes")
+		case "socks5":
+			line = "socks://" + rest
+		case "vless", "vmess", "trojan", "ss", "hysteria2", "hy2", "socks":
+		default:
+			return "", errors.New("Happ subscription contains an unsupported node type")
+		}
+		result = append(result, line)
+	}
+	if len(result) == 0 {
+		return "", errors.New("Happ subscription has no supported nodes")
+	}
+	return strings.Join(result, "\n"), nil
+}
+
+func subscriptionClientMatches(agent, name string) bool {
+	product, version, ok := strings.Cut(strings.TrimSpace(agent), "/")
+	if !ok || !strings.EqualFold(product, name) {
+		return false
+	}
+	version = strings.TrimPrefix(strings.ToLower(version), "v")
+	return len(version) > 0 && version[0] >= '0' && version[0] <= '9'
+}
+
+func mihomoSubscriptionClient(agent string) bool {
+	return nekoBoxClashMetaSubscriptionClient(agent) ||
+		strings.EqualFold(strings.TrimSpace(agent), "clash.meta") ||
+		subscriptionClientMatches(agent, "clash.meta") ||
+		subscriptionClientMatches(agent, "clash-verge") ||
+		strings.EqualFold(strings.TrimSpace(agent), "stash") ||
+		subscriptionClientMatches(agent, "stash") ||
+		subscriptionClientMatches(agent, "mihomo") ||
+		subscriptionClientMatches(agent, "FlClash")
+}
+
+func shareLinkSubscriptionClient(agent string) bool {
+	return subscriptionClientMatches(agent, "v2rayN") ||
+		subscriptionClientMatches(agent, "v2rayNG") ||
+		subscriptionClientMatches(agent, "Nekoray") ||
+		subscriptionClientMatches(agent, "Streisand")
+}
+
+func nekoBoxClashMetaSubscriptionClient(agent string) bool {
+	return nekoBoxPreferredSubscriptionClient(agent, "(Prefer ClashMeta Format)")
+}
+
+func nekoBoxPreferredSubscriptionClient(agent, expectedPreference string) bool {
+	identity, preference, ok := strings.Cut(strings.TrimSpace(agent), " ")
+	if !ok || !strings.EqualFold(preference, expectedPreference) {
+		return false
+	}
+	parts := strings.Split(identity, "/")
+	if len(parts) != 3 || !strings.EqualFold(parts[0], "NekoBox") ||
+		!(strings.EqualFold(parts[1], "Android") || strings.EqualFold(parts[1], "PC")) {
+		return false
+	}
+	version := parts[2]
+	if version == "" || version[0] < '0' || version[0] > '9' {
+		return false
+	}
+	for _, r := range version {
+		if (r < '0' || r > '9') && r != '.' {
+			return false
+		}
+	}
+	return true
+}
+
+func singBoxSubscriptionClient(agent string) bool {
+	agent = strings.TrimSpace(agent)
+	if strings.EqualFold(agent, "HiddifyNext") || subscriptionClientMatches(agent, "HiddifyNext") ||
+		subscriptionClientMatches(agent, "sing-box") || subscriptionClientMatches(agent, "SFA") ||
+		subscriptionClientMatches(agent, "SFI") || subscriptionClientMatches(agent, "SFM") ||
+		subscriptionClientMatches(agent, "SFT") {
+		return true
+	}
+	// The official desktop apps identify themselves as `SFL (sing-box ...` or
+	// `SFW (sing-box ...`; the app version is omitted from this prefix.
+	for _, name := range []string{"SFL", "SFW"} {
+		prefix := name + " (sing-box "
+		if len(agent) > len(prefix) && strings.EqualFold(agent[:len(prefix)], prefix) {
+			version := agent[len(prefix)]
+			if version >= '0' && version <= '9' {
+				return true
+			}
+		}
+	}
+	name, version, ok := strings.Cut(agent, " ")
+	return ok && strings.EqualFold(name, "sing-box") && len(version) > 0 && version[0] >= '0' && version[0] <= '9'
 }
 
 func connectionDigest(v domain.Connection) string {

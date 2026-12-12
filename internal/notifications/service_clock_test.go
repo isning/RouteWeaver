@@ -58,6 +58,17 @@ func TestBatchClaimsFreshLeaseAfterSlowEarlierSend(t *testing.T) {
 }
 
 func TestRetryDelayStartsAfterTransportFailure(t *testing.T) {
+	for _, rateLimited := range []bool{false, true} {
+		name := "default backoff"
+		if rateLimited {
+			name = "provider cooldown"
+		}
+		t.Run(name, func(t *testing.T) { testRetryDelay(t, rateLimited) })
+	}
+}
+
+func testRetryDelay(t *testing.T, rateLimited bool) {
+	t.Helper()
 	db := repo(t)
 	now := time.Date(2026, 10, 19, 12, 0, 0, 0, time.UTC)
 	calls := 0
@@ -65,6 +76,9 @@ func TestRetryDelayStartsAfterTransportFailure(t *testing.T) {
 		calls++
 		if calls == 1 {
 			now = now.Add(20 * time.Second)
+			if rateLimited {
+				return notifications.RateLimitedForTest(2 * time.Minute)
+			}
 			return errors.New("synthetic rejected send")
 		}
 		return nil
@@ -87,10 +101,13 @@ func TestRetryDelayStartsAfterTransportFailure(t *testing.T) {
 		t.Fatalf("outbox: %v %v", out, err)
 	}
 	want := time.Date(2026, 10, 19, 12, 1, 20, 0, time.UTC)
+	if rateLimited {
+		want = want.Add(time.Minute)
+	}
 	if !out[0].NextAttemptAt.Equal(want) {
 		t.Errorf("retry due = %v, want %v", out[0].NextAttemptAt, want)
 	}
-	now = time.Date(2026, 10, 19, 12, 1, 0, 0, time.UTC)
+	now = want.Add(-time.Second)
 	dispatch()
 	if calls != 1 {
 		t.Errorf("retry ran before full post-failure delay: %d sends", calls)
@@ -145,5 +162,73 @@ func TestQueuedExpiryRecheckedAfterEarlierSend(t *testing.T) {
 	}
 	if calls != 1 || counts["accepted"] != 1 || counts["cancelled"] != 1 {
 		t.Fatalf("expired queued event sent: sends=%d statuses=%v", calls, counts)
+	}
+}
+
+func TestProviderCooldownDefersOtherMessagesOnSameChannel(t *testing.T) {
+	db := repo(t)
+	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	calls := 0
+	transport := clockDelivery(func(context.Context, string, notifications.Event, notifications.Settings, notifications.Secrets) error {
+		calls++
+		if calls == 1 {
+			return notifications.RateLimitedForTest(2 * time.Minute)
+		}
+		return nil
+	})
+	n := notifications.New(db, transport)
+	settings, err := n.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	endpoint := "https://discord.com/api/webhooks/123/fixture-only"
+	if _, err := n.SaveSettings(notifications.SettingsInput{
+		Settings: settings.Settings, DiscordOverride: &notifications.DiscordSettings{Enabled: true},
+		DiscordWebhookURL: &endpoint,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	admin := notifications.Recipient{ID: "operator", Role: "admin", Enabled: true}
+	for _, channel := range []string{"discord", "discord", "in-app"} {
+		if _, err := n.Test(channel, admin, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dispatch := func() {
+		t.Helper()
+		worker := notifications.New(db, transport)
+		if err := notifications.DispatchWithClockForTest(worker, context.Background(), []notifications.Recipient{admin}, func() time.Time { return now }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dispatch()
+	state, err := db.ReadNotifications()
+	until := now.Add(2 * time.Minute)
+	if err != nil || calls != 1 || !state.ChannelCooldowns["discord"].Equal(until) {
+		t.Fatalf("same-channel cooldown not persisted: %d sends, %v", calls, err)
+	}
+	outbox, err := n.Outbox()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range outbox {
+		if item.Channel == "discord" && (!item.NextAttemptAt.Equal(until) ||
+			item.ChannelCooldownUntil == nil || !item.ChannelCooldownUntil.Equal(until)) {
+			t.Fatalf("outbox omitted the effective channel deadline: %+v", item)
+		}
+	}
+	inbox, err := n.Inbox(admin, now)
+	if err != nil || len(inbox) != 1 {
+		t.Fatalf("cooldown blocked the inbox: %d items, %v", len(inbox), err)
+	}
+	now = until.Add(-time.Second)
+	dispatch()
+	if calls != 1 {
+		t.Fatalf("attempted delivery before provider cooldown ended: %d", calls)
+	}
+	now = until
+	dispatch()
+	if calls != 3 {
+		t.Fatalf("pending messages did not resume after cooldown: %d", calls)
 	}
 }

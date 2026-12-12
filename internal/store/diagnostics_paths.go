@@ -7,6 +7,7 @@ import (
 	"routeweaver/internal/diagnostics"
 	"routeweaver/internal/domain"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -53,15 +54,22 @@ func diagnosticConnector(m domain.PublishedManifest, route domain.PublishedRoute
 	if domain.HasExternalHops(route) {
 		return "", diagnostics.ErrScope
 	}
-	if m.Identity.AdapterID != "routeweaver/managed-xray" || m.Program.Listener.ID != route.Path.Entry {
+	if !domain.IsManagedServerAdapter(m.Identity.AdapterID) || m.Program.Listener.ID != route.Path.Entry {
 		return "", diagnostics.ErrScope
 	}
 	var action domain.ActionRef
 	found := false
+	transitActions := []domain.ActionRef{}
 	for _, p := range m.Program.Principals {
 		if p.RouteID == route.ID {
 			if found && p.Action != action {
-				return "", diagnostics.ErrScope
+				if action.Kind != "forward" || !strings.HasPrefix(action.Ref, "transit_") || p.Action.Kind != "forward" || !strings.HasPrefix(p.Action.Ref, "transit_") {
+					return "", diagnostics.ErrScope
+				}
+				transitActions = append(transitActions, action, p.Action)
+			}
+			if p.Action.Kind == "forward" && strings.HasPrefix(p.Action.Ref, "transit_") {
+				transitActions = append(transitActions, p.Action)
 			}
 			action = p.Action
 			found = true
@@ -75,6 +83,29 @@ func diagnosticConnector(m domain.PublishedManifest, route domain.PublishedRoute
 	}
 	if action.Kind != "forward" || action.Ref == "" || len(route.EndpointIDs) < 2 {
 		return "", diagnostics.ErrScope
+	}
+	if len(transitActions) > 0 {
+		if len(route.EndpointIDs) != 2 {
+			return "", diagnostics.ErrScope
+		}
+		seen := map[string]bool{}
+		for _, candidate := range transitActions {
+			if candidate.Kind != "forward" || !strings.HasPrefix(candidate.Ref, "transit_") {
+				return "", diagnostics.ErrScope
+			}
+			seen[candidate.Ref] = true
+		}
+		connectors := make([]string, 0, len(seen))
+		for _, connector := range m.Program.Connectors {
+			if seen[connector.ID] {
+				connectors = append(connectors, connector.ID)
+			}
+		}
+		if len(connectors) != len(seen) || len(connectors) == 0 {
+			return "", diagnostics.ErrScope
+		}
+		sort.Strings(connectors)
+		return connectors[0], nil
 	}
 	// Immutable legacy single-egress publications render exactly egress-1.
 	// Multi-egress/ambiguous legacy graphs are not an accepted published path.
@@ -111,11 +142,13 @@ func (s *Store) diagnosticPathsTx(tx *sql.Tx, now time.Time) ([]diagnostics.Avai
 		if e != nil {
 			continue
 		}
-		id := m.Program.Listener.ID
-		if _, exists := manifests[id]; exists {
-			ambiguous[id] = true
+		for _, view := range m.ListenerManifests() {
+			id := view.Program.Listener.ID
+			if _, exists := manifests[id]; exists {
+				ambiguous[id] = true
+			}
+			manifests[id] = view
 		}
-		manifests[id] = m
 	}
 	out := []diagnostics.AvailablePath{}
 	for _, m := range manifests {

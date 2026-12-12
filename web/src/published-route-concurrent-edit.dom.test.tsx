@@ -22,7 +22,7 @@ const latest: PublishedRoute = {
   ...original, revisionToken: "revision-two", name: "Latest office line", deploymentId: "other-path",
   endpointIds: ["other-entry", "other-exit"], publicHost: "latest.example", publicPort: 9443,
 };
-const instance = { id: "core", hostId: "host", name: "Core", adapterId: "routeweaver/managed-xray", version: "26.3.27-rw1" };
+const instance = { id: "core", hostId: "host", name: "Core", adapterId: "routeweaver/managed-xray", version: "26.10.31-rw1" };
 const endpoints = ["entry", "exit", "other-entry", "other-exit"].map(id => ({
   id, name: id, instanceId: "core", authentication: "principals",
   connection: { protocol: "vless", host: "0.0.0.0", port: 443 },
@@ -64,7 +64,7 @@ async function conflict(options?: Parameters<typeof setup>[0]) {
   const context = setup(options);
   await context.user.click(await screen.findByRole("button", { name: /^更多操作 / }));
   await context.user.click(await screen.findByRole("menuitem", { name: "编辑" }));
-  const element = await screen.findByRole("dialog", { name: "编辑 Office line" });
+  const element = await screen.findByRole("region", { name: "编辑 Office line" });
   const editor = within(element);
   fireEvent.change(editor.getByRole("textbox", { name: "线路名称" }), { target: { value: "My office line" } });
   await context.user.click(editor.getByRole("button", { name: "检查公开线路" }));
@@ -198,7 +198,7 @@ it.each([
 it("does not turn a colliding new identity into an update", async () => {
   const context = setup({ extra: call => call.path.endsWith("/published-routes") && call.method === "POST" ? json({ error: "Existing identity" }, 409) : undefined });
   await context.user.click(await screen.findByRole("button", { name: "配置公开线路" }));
-  const editor = within(await screen.findByRole("dialog", { name: "配置公开线路" }));
+  const editor = within(await screen.findByRole("region", { name: "配置公开线路" }));
   fireEvent.change(editor.getByRole("textbox", { name: "线路名称" }), { target: { value: "My new line" } });
   await context.user.click(editor.getByRole("combobox", { name: "服务器转发路径" }));
   await context.user.click(await screen.findByRole("option", { name: "path" }));
@@ -317,7 +317,7 @@ it.each(["success", "TLS refusal"] as const)("rejects a standalone inspection %s
   } });
   await context.user.click(await screen.findByRole("button", { name: /^更多操作 / }));
   await context.user.click(await screen.findByRole("menuitem", { name: "编辑" }));
-  const editor = within(await screen.findByRole("dialog", { name: "编辑 Office line" }));
+  const editor = within(await screen.findByRole("region", { name: "编辑 Office line" }));
   const inspect = editor.getByRole("button", { name: "检查公开线路" });
   await context.user.click(inspect);
   await waitFor(() => expect(inspections).toBe(1));
@@ -362,7 +362,7 @@ async function uncertainCreation(read: (saved: PublishedRoute) => Response | Pro
     if (saved && call.path === `/api/published-routes/${saved.id}/resolve`) return read(saved);
   } });
   await context.user.click(await screen.findByRole("button", { name: "配置公开线路" }));
-  const editor = within(await screen.findByRole("dialog", { name: "配置公开线路" }));
+  const editor = within(await screen.findByRole("region", { name: "配置公开线路" }));
   fireEvent.change(editor.getByRole("textbox", { name: "线路名称" }), { target: { value: "New office line" } });
   await context.user.click(editor.getByRole("combobox", { name: "服务器转发路径" }));
   await context.user.click(await screen.findByRole("option", { name: "path" }));
@@ -437,9 +437,9 @@ it("retains the exact uncertain creation through local close and reopen and igno
   const context = await uncertainCreation(saved => ++reads === 1 ? held : json(saved));
   await context.user.click(context.editor.getByRole("button", { name: "核对保存结果" }));
   await context.user.click(context.editor.getByRole("button", { name: "稍后核对" }));
-  await waitFor(() => expect(screen.queryByRole("dialog", { name: "配置公开线路" })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("region", { name: "配置公开线路" })).toBeNull());
   await context.user.click(screen.getByRole("button", { name: "核对保存结果" }));
-  const editor = within(await screen.findByRole("dialog", { name: "配置公开线路" }));
+  const editor = within(await screen.findByRole("region", { name: "配置公开线路" }));
   await act(async () => finish(json(context.saved())));
   expect(screen.queryByRole("dialog", { name: "New office line" })).toBeNull();
   expect((editor.getByRole("textbox", { name: "线路名称" }) as HTMLInputElement).value).toBe("New office line");
@@ -461,10 +461,10 @@ it("requires explicit confirmation to end a differing creation recovery without 
   await context.user.click(context.editor.getByRole("button", { name: "结束本次核对…" }));
   confirm = within(await screen.findByRole("alertdialog"));
   await context.user.click(confirm.getByRole("button", { name: "结束核对并返回" }));
-  await waitFor(() => expect(screen.queryByRole("dialog", { name: "配置公开线路" })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("region", { name: "配置公开线路" })).toBeNull());
   expect(screen.queryByText(/的保存结果尚未确认/)).toBeNull();
   await context.user.click(screen.getByRole("button", { name: "配置公开线路" }));
-  const fresh = within(await screen.findByRole("dialog", { name: "配置公开线路" }));
+  const fresh = within(await screen.findByRole("region", { name: "配置公开线路" }));
   expect((fresh.getByRole("textbox", { name: "线路名称" }) as HTMLInputElement).value).toBe("");
   expect(context.posts()).toBe(1);
   expect(context.calls.filter(call => call.method === "PUT" || call.method === "DELETE")).toHaveLength(0);
@@ -529,9 +529,9 @@ it("retires the save-ready preview during unknown creation, reopen and explicit 
   };
   assertRecovery(context.editor);
   await context.user.click(context.editor.getByRole("button", { name: "稍后核对" }));
-  await waitFor(() => expect(screen.queryByRole("dialog", { name: "配置公开线路" })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("region", { name: "配置公开线路" })).toBeNull());
   await context.user.click(screen.getByRole("button", { name: "核对保存结果" }));
-  const reopened = within(await screen.findByRole("dialog", { name: "配置公开线路" }));
+  const reopened = within(await screen.findByRole("region", { name: "配置公开线路" }));
   assertRecovery(reopened);
   await context.user.click(reopened.getByRole("button", { name: "核对保存结果" }));
   await context.user.click(await reopened.findByRole("button", { name: "重试保存同一线路" }));

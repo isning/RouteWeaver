@@ -14,6 +14,7 @@ const session = (id: string) => ({
   user: { id, name: `Account ${id}`, role: "user" }, csrfToken: `csrf-${id}`,
 });
 const clients: QueryClient[] = [];
+const writesForLogin = (count: number) => count > 1;
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((done) => { resolve = done; });
@@ -243,38 +244,43 @@ it.each([400, 401, 403, 404, 413, 429])("retains password/TOTP inputs after defi
   await fill();
   const read = vi.fn(async () => json(session("must-not-adopt")));
   flow.setMe(read);
-  flow.setLogin(async () => json({ error: "Credentials rejected" }, status));
-  await userEvent.click(screen.getByText("使用二次验证码"));
-  fireEvent.change(screen.getByLabelText("验证码"), { target: { value: "123456" } });
+  flow.setLogin(async () => writesForLogin(flow.writes.length)
+    ? json({ error: "Credentials rejected" }, status)
+    : json({ mfaRequired: true }));
   await userEvent.click(screen.getByRole("button", { name: "进入工作空间" }));
+  await screen.findByLabelText("验证码");
+  fireEvent.change(screen.getByLabelText("验证码"), { target: { value: "123456" } });
+  await userEvent.click(screen.getByRole("button", { name: "验证并登录" }));
   await screen.findByText("Credentials rejected");
   expect(read).not.toHaveBeenCalled();
   expect((screen.getByLabelText("账号") as HTMLInputElement).value).toBe("invited.user");
   expect((screen.getByLabelText("密码") as HTMLInputElement).value).toBe("synthetic-password");
   expect((screen.getByLabelText("验证码") as HTMLInputElement).value).toBe("123456");
-  expect(flow.writes).toHaveLength(1);
+  expect(flow.writes).toHaveLength(2);
 });
 
 it("preserves login inputs when session reconciliation fails and reconnects with reads only", async () => {
   history.replaceState(null, "", "/#collections");
   const flow = mount(async () => { throw new Error("unexpected invite"); });
   flow.setLogin(async () => {
+    if (!writesForLogin(flow.writes.length)) return json({ mfaRequired: true });
     flow.setMe(async () => json({ error: "temporarily unavailable" }, 503));
     throw new TypeError("login response lost");
   });
   await fill();
-  await userEvent.click(screen.getByText("使用二次验证码"));
-  fireEvent.change(screen.getByLabelText("验证码"), { target: { value: "123456" } });
   await userEvent.click(screen.getByRole("button", { name: "进入工作空间" }));
+  await screen.findByLabelText("验证码");
+  fireEvent.change(screen.getByLabelText("验证码"), { target: { value: "123456" } });
+  await userEvent.click(screen.getByRole("button", { name: "验证并登录" }));
   await screen.findByText("暂时无法确认登录状态");
   expect(screen.queryByRole("button", { name: "进入工作空间" })).toBeNull();
   expect((screen.getByLabelText("密码") as HTMLInputElement).value).toBe("synthetic-password");
   expect((screen.getByLabelText("验证码") as HTMLInputElement).value).toBe("123456");
   flow.setMe(async () => json({ error: "authentication required" }, 401));
   await userEvent.click(screen.getByRole("button", { name: "重新连接" }));
-  await screen.findByRole("button", { name: "进入工作空间" });
+  await screen.findByRole("button", { name: "验证并登录" });
   expect((screen.getByLabelText("账号") as HTMLInputElement).value).toBe("invited.user");
   expect((screen.getByLabelText("密码") as HTMLInputElement).value).toBe("synthetic-password");
   expect((screen.getByLabelText("验证码") as HTMLInputElement).value).toBe("123456");
-  expect(flow.writes).toHaveLength(1);
+  expect(flow.writes).toHaveLength(2);
 });

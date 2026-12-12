@@ -1,4 +1,5 @@
-import { clientTargets as targets, clientTarget, clientTargetValue } from "./client-targets";
+import { ProfilePublicationDialog } from "./SubscriptionPublicationChooser";
+import { publicationClientTargets as targets, clientTarget, clientTargetValue } from "./client-targets";
 import { NativeConfigPreview } from "./ui-patterns/native-config-preview";
 import { ScrollableTabsList } from "@/ui-patterns/scrollable-tabs-list";
 import { DraftIntegerInput, exactDraftInteger } from "./draft-integer";
@@ -30,15 +31,19 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Notice } from "@/ui-patterns/notice";
 import { MultiChoice, ChoiceSelect } from "@/ui-patterns/choice-select";
+import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { ActionButton } from "@/ui-patterns/actions";
-import { useConfirm } from "@/ui-patterns/confirmations";
+import { useConfirm, type ConfirmationHandle } from "@/ui-patterns/confirmations";
 import { toast } from "sonner";
 import {
   ArrowDown,
+  ArrowLeft,
   ArrowUp,
   Check,
+  ChevronDown,
   Code,
+  Link2,
   Trash2,
   Eye,
   MoreVertical,
@@ -119,7 +124,7 @@ import {
   redact,
   stableNodeLabel,
 } from "./model";
-import { CodePreview, ErrorNotice, PageHeader, Section } from "./components";
+import { CodePreview, ErrorNotice, InlineEmpty, PageHeader, Section } from "./components";
 import { SourceImportTask, canResumeSourceReview } from "./SourceImportTask";
 import { useEffectiveProfileInputs } from "./profile-inputs";
 import {
@@ -128,17 +133,14 @@ import {
   sourceSelectionLabel,
 } from "./SourceSelectionIssues";
 import { FilterFields } from "./Pipeline";
-import {
-  AccessSubscription,
-  ProfilePublicationDialog,
-  SubscriptionsPage,
-} from "./Subscriptions";
+import { AccessSubscription } from "./SubscriptionAccess";
+import { SubscriptionsPage } from "./Subscriptions";
 import { NativeOverrideEditor, NativeOverrideResult } from "./NativeOverride";
-function hasDynamicConditions(dynamic: Group["dynamic"]) {
-  return Object.values(dynamic || {}).some((condition) =>
-    Array.isArray(condition) ? condition.length > 0 : !!condition,
-  );
-}
+import { RuntimeEditor, exactRuntimePort, readableRuntimeDNS } from "./ProfileRuntimeEditor";
+import { ActionReferenceDetails, filterActionOption, renderActionOption, type ActionOption } from "./ProfileActionReferences";
+import { GroupEditor, hasDynamicConditions } from "./ProfileGroupEditor";
+import { ProfileGroupManager } from "./ProfileGroupManager";
+import { ProfileRulePipeline } from "./ProfileRulePipeline";
 function automaticMemberSummary(group: Group, sources: Source[]) {
   const filter = group.dynamic;
   if (filter == null) return "仅固定成员";
@@ -153,72 +155,6 @@ function automaticMemberSummary(group: Group, sources: Source[]) {
     filter.tags?.length ? `标签：${filter.tags.join("、")}` : "",
   ].filter(Boolean);
   return `按条件自动加入${criteria.length ? `（${criteria.join("；")}）` : "（其他筛选条件）"}`;
-}
-type ActionOption = {
-  value: string;
-  label: string;
-  detail?: string;
-  entryID?: string;
-  referenceID?: string;
-  "aria-label"?: string;
-};
-function filterActionOption(input: string, option?: ActionOption) {
-  return `${option?.label || ""} ${option?.detail || ""} ${option?.entryID || ""} ${option?.referenceID || ""}`
-    .toLowerCase()
-    .includes(input.toLowerCase());
-}
-function renderActionOption({ data }: { data: ActionOption }) {
-  return data.referenceID || data.detail ? (
-    <>
-      {data.label}
-      {data.detail && (
-        <div className="profile-choice-detail text-xs text-muted-foreground">
-          {data.detail}
-        </div>
-      )}
-      {data.referenceID && (
-        <div>
-          <code>{data.referenceID}</code>
-        </div>
-      )}
-    </>
-  ) : (
-    data.label
-  );
-}
-function ActionReferenceDetails({
-  controlID,
-  location,
-  references,
-  actions,
-}: {
-  controlID: string;
-  location: string;
-  references: ActionRef[];
-  actions: ActionOption[];
-}) {
-  const options = actions.filter(
-    (option) =>
-      option.referenceID &&
-      references.some((reference) => actionValue(reference) === option.value),
-  );
-  if (!options.length) return null;
-  return (
-    <details
-      id={`${controlID}-references`}
-      className="profile-linked-details profile-reference-details min-w-0 text-sm wrap-anywhere [&>summary]:cursor-pointer [&>p]:mt-2 [&>ul]:mt-2"
-      aria-label={`${location}的引用详情`}
-    >
-      <summary className="min-h-11 py-3">引用详情</summary>
-      <ul>
-        {options.map((option) => (
-          <li key={option.value}>
-            <Metadata><MetadataItem>{option.label}</MetadataItem><code>{option.referenceID}</code></Metadata>
-          </li>
-        ))}
-      </ul>
-    </details>
-  );
 }
 
 // Legacy imports use the same workspace, not a separate publication lifecycle.
@@ -578,13 +514,13 @@ export function ProfileEditor({
       revealGroup(invalidGroup.id);
       setTab("groups");
       setGroupIntervalFocus((previous) => ({ id: invalidGroup.id, request: previous.request + 1 }));
-      setError(new Error("请完成测试间隔输入，使用大于零的整数秒数。"));
+      setError(new Error("请填写测速间隔，需输入大于 0 的整数秒数。"));
       return false;
     }
     if (invalidRuntimeKey) {
       setTab("runtime");
       setRuntimeNumericFocus(invalidRuntimeKey);
-      setError(new Error("请完成端口输入，范围为 1–65535 的整数。"));
+      setError(new Error("请填写有效端口号，范围 1–65535。"));
       return false;
     }
     const result = toPersistableProfile(draft);
@@ -603,8 +539,8 @@ export function ProfileEditor({
     return false;
   };
   const payload = (): Profile => {
-    if (invalidGroup) throw new Error("请完成测试间隔输入，使用大于零的整数秒数。");
-    if (invalidRuntimeKey) throw new Error("请完成端口输入，范围为 1–65535 的整数。");
+    if (invalidGroup) throw new Error("测试间隔请填写大于 0 的整数（秒）。");
+    if (invalidRuntimeKey) throw new Error("端口请填写 1–65535 之间的整数。");
     const result = toPersistableProfile(draft);
     if (!result.ok) throw new Error(result.issues[0].message);
     // Existing request normalization: the editable profile name owns ir.name.
@@ -676,11 +612,19 @@ export function ProfileEditor({
       setErrorRevision(revision.current);
     },
   });
+  const localDiscardReview = useRef<ConfirmationHandle | null>(null);
+  const closeLocalDiscardReview = () => {
+    const review = localDiscardReview.current;
+    localDiscardReview.current = null;
+    review?.close();
+  };
+  useLayoutEffect(() => () => closeLocalDiscardReview(), []);
   useUnsavedChanges(
     changed || codeDirty || !!groupTask || save.isPending,
     save.isPending
       ? "草稿正在保存，离开不会取消已发送的请求。请返回后核对保存结果。"
       : undefined,
+    closeLocalDiscardReview,
   );
   const inspect = useMutation({
     mutationFn: async (_version: number) =>
@@ -733,14 +677,20 @@ export function ProfileEditor({
       setCodeOpen(false);
     };
     if (!codeDirty) return discard();
-    confirm({
+    if (localDiscardReview.current) return;
+    let handle: ConfirmationHandle | null = null;
+    handle = confirm({
       title: "放弃尚未应用的 JSON 修改？",
       description: "仅放弃 JSON 文本修改，保留之前的配置草稿。",
       confirmLabel: "放弃 JSON 修改",
       cancelLabel: "继续编辑",
       destructive: true,
       onConfirm: discard,
+      onClosed: () => {
+        if (localDiscardReview.current === handle) localDiscardReview.current = null;
+      },
     });
+    localDiscardReview.current = handle;
   };
   const close = () => {
     if (submitting.current || save.isPending) return;
@@ -749,9 +699,11 @@ export function ProfileEditor({
       return;
     }
     if (!changed && !codeDirty) return onClose();
+    if (localDiscardReview.current) return;
     const origin = location.hash;
     let confirmed = false;
-    return confirm({
+    let handle: ConfirmationHandle | null = null;
+    handle = confirm({
       title: "放弃未保存的修改？",
       description: "当前编辑尚未保存。你可以继续编辑，或放弃这次修改。",
       confirmLabel: "放弃修改",
@@ -761,11 +713,14 @@ export function ProfileEditor({
         confirmed = replaceView(origin);
       },
       onClosed: () => {
+        if (localDiscardReview.current === handle) localDiscardReview.current = null;
         // Release the confirmation's focus scope before replacing the editor.
         // A departed view/session cannot complete this deferred dismissal.
         if (confirmed) replaceView(origin, onClose);
       },
     });
+    localDiscardReview.current = handle;
+    return handle;
   };
   const actions: ActionOption[] = [
     { value: "direct", label: "直连" },
@@ -877,6 +832,30 @@ export function ProfileEditor({
     }
     option["aria-label"] = `${option.label}，引用 ${option.referenceID}`;
   });
+  const ruleActions: ActionOption[] = [
+    ...actions,
+    {
+      value: "hijack-dns",
+      label: "接管 DNS 请求",
+      detail: draft.target.adapterId === "sing-box" ? "交由 sing-box DNS 模块处理" : "仅支持 sing-box",
+      disabled: draft.target.adapterId !== "sing-box",
+    },
+  ];
+  const actionDisplayLabel = (reference: ActionRef) => {
+    const value = actionValue(reference);
+    const available = actions.find((option) => option.value === value);
+    if (available) return available.label;
+    const references = [
+      ...draft.ir.groups.flatMap((group) => group.members),
+      ...draft.ir.rules.flatMap((rule) => rule.action ? [rule.action] : []),
+      draft.ir.defaultAction,
+    ];
+    const uniqueMissing = [...new Set(references
+      .filter((item) => item.kind === "endpoint" || item.kind === "group")
+      .map(actionValue))];
+    const ordinal = uniqueMissing.indexOf(value) + 1;
+    return `${reference.kind === "endpoint" ? "连接" : "策略组"}${unresolvedLabel}${ordinal > 1 ? ` ${ordinal}` : ""}`;
+  };
   const missingControls = missingOccurrences.filter(
     (issue, index, all) =>
       all.findIndex(
@@ -1001,185 +980,124 @@ export function ProfileEditor({
         referenceID: member.ref,
       });
   }
+  const hasChosenConnections =
+    selectedSourceIds.length > 0 ||
+    !!draft.collectionId ||
+    (draft.platformEntryIds?.length ?? 0) > 0 ||
+    draft.ir.endpoints.length > 0;
+  const unusedConnectionsWithDirectDefault =
+    !nativeOverride &&
+    draft.mode !== "nodes-only" &&
+    boundOutput?.mode !== "nodes-only" &&
+    !draft.ir.rules.length &&
+    draft.ir.defaultAction.kind === "direct" &&
+    (endpoints.length > 0 ||
+      (draft.platformEntryIds?.length ?? 0) > 0 ||
+      hasChosenConnections);
+  const singleSourceName =
+    inputMode === "sources" && selectedSourceIds.length === 1
+      ? sources.data?.find((item) => item.id === selectedSourceIds[0])?.name ||
+        savedSourceNames.get(selectedSourceIds[0]) ||
+        ""
+      : "";
+  const nameSuggestions = [
+    ...new Set(
+      [
+        selectedCollection?.name ? `${selectedCollection.name} 分流` : "",
+        singleSourceName ? `${singleSourceName} 分流` : "",
+        "日常使用",
+        "工作分流",
+      ].filter(Boolean),
+    ),
+  ].slice(0, 3);
+  const applyDefaultProxyGroup = () => {
+    const existing = draft.ir.groups.find(
+      (group) =>
+        group.kind === "manual" &&
+        group.dynamic != null &&
+        !hasDynamicConditions(group.dynamic),
+    );
+    const group =
+      existing || {
+        id: newID("group"),
+        name: "节点选择",
+        kind: "manual" as const,
+        members: [],
+        dynamic: {},
+      };
+    updateIR({
+      groups: existing ? draft.ir.groups : [...draft.ir.groups, group],
+      defaultAction: { kind: "group", ref: group.id },
+    });
+  };
   const editorTabs = [
     {
       key: "rules",
       label: "分流规则",
       children: (
         <>
-          <Section>
-            <div className="profile-rules-toolbar mb-4 flex flex-wrap items-center justify-end gap-2">
-              {!!draft.ir.rules.length && <p className="mr-auto text-sm text-muted-foreground">按顺序匹配，首个命中生效。</p>}
-              <ActionButton
-                leadingIcon={<Plus aria-hidden="true" />}
-                onClick={() =>
-                  updateIR({
-                    rules: [
-                      ...draft.ir.rules,
-                      {
-                        id: newID("rule"),
-                        match: { op: "domain-suffix", value: "" },
-                        action: null,
-                      },
-                    ],
-                  })
-                }
-                variant="outline"
-              >
-                添加规则
-              </ActionButton>
-              <ActionButton
-                onClick={() =>
-                  updateIR({
-                    rules: [
-                      ...draft.ir.rules,
-                      {
-                        id: newID("rule"),
-                        match: { op: "resource", value: "" },
-                        action: null,
-                      },
-                    ],
-                  })
-                }
-                variant="outline"
-              >
-                按规则文件分流
-              </ActionButton>
-            </div>
-            {!!draft.ir.rules.length && <div className="@container/rules mb-4 overflow-hidden rounded-lg border">
-              <div aria-hidden="true" className="hidden grid-cols-[32px_minmax(0,1.6fr)_minmax(0,1fr)_136px] gap-4 bg-muted/50 px-4 py-2 text-xs font-medium text-muted-foreground @min-[800px]/rules:grid">
-                <span>#</span><span>匹配条件</span><span>流量去向</span><span className="text-right">操作</span>
-              </div>
-            {draft.ir.rules.map((rule, index) => (
-              <div
-                className="rule-card grid gap-4 border-t p-4 first:border-t-0 @min-[800px]/rules:grid-cols-[32px_minmax(0,1.6fr)_minmax(0,1fr)_136px] @min-[800px]/rules:items-start"
-                key={rule.id}
-              >
-                <span aria-hidden="true" className="hidden min-h-11 items-center font-medium tabular-nums text-muted-foreground @min-[800px]/rules:flex">{index + 1}</span>
-                <div className="step-top flex items-center justify-end gap-0.5 @min-[800px]/rules:order-last">
-                  <span aria-hidden="true" className="step-index mr-auto flex size-6 items-center justify-center rounded-full bg-muted text-xs font-medium @min-[800px]/rules:hidden">
-                    {index + 1}
-                  </span>
-                  <strong className="sr-only">规则 {index + 1} 匹配条件</strong>
-                  <ActionButton
-                    aria-label={`上移规则 ${index + 1}`}
-                    leadingIcon={<ArrowUp aria-hidden="true" />}
-                    disabled={index === 0}
-                    onClick={() =>
-                      updateIR({
-                        rules: moveItem(draft.ir.rules, index, index - 1),
-                      })
-                    }
-                    variant="ghost"
-                    size="sm"
-                  />
-                  <ActionButton
-                    aria-label={`下移规则 ${index + 1}`}
-                    leadingIcon={<ArrowDown aria-hidden="true" />}
-                    disabled={index === draft.ir.rules.length - 1}
-                    onClick={() =>
-                      updateIR({
-                        rules: moveItem(draft.ir.rules, index, index + 1),
-                      })
-                    }
-                    variant="ghost"
-                    size="sm"
-                  />
-                  <ActionButton
-                    aria-label={`删除规则 ${index + 1}`}
-                    leadingIcon={<Trash2 aria-hidden="true" />}
-                    onClick={() =>
-                      updateIR({
-                        rules: draft.ir.rules.filter((_, i) => i !== index),
-                      })
-                    }
-                    variant="ghost"
-                    size="sm"
-                  />
-                </div>
-                <div className="min-w-0 [&>.match-editor]:space-y-2 [&>.match-editor>.match-add]:mt-0 @min-[800px]/rules:[&>.match-editor>.match-scalar-line]:grid @min-[800px]/rules:[&>.match-editor>.match-scalar-line]:grid-cols-[clamp(112px,12.7cqw,140px)_88px_minmax(0,1fr)_44px]">
-                <MatchEditor
-                  value={rule.match}
-                  resources={resources.data || []}
-                  onChange={(match, selectedResource) =>
-                    updateIR({
-                      rules: draft.ir.rules.map((r, i) =>
-                        i === index ? { ...r, match } : r,
-                      ),
-                      ...(selectedResource &&
-                      !draft.ir.resources.some(
-                        (resource) => resource.id === selectedResource.id,
-                      )
-                        ? {
-                            resources: [
-                              ...draft.ir.resources,
-                              ruleResourceReference(selectedResource),
-                            ],
-                          }
-                        : {}),
-                    })
-                  }
-                />
-                </div>
-                <div className="min-w-0">
-                <label
-                  className="rule-action grid min-w-0 gap-2 text-sm font-medium"
-                  id={actionControlID({
+          <Section variant="plain">
+            <ProfileRulePipeline
+              rules={draft.ir.rules}
+              defaultAction={draft.ir.defaultAction}
+              defaultActionLabel={actionDisplayLabel(draft.ir.defaultAction)}
+              resources={resources.data || []}
+              profileResources={draft.ir.resources}
+              targetAdapterID={draft.target.adapterId}
+              tunEnabled={!!draft.ir.runtime.tun?.enabled}
+              sniffEnabled={!!draft.ir.runtime.sniff}
+              ruleActionOptions={ruleActions.map((option) => ({
+                ...option,
+                description: option.referenceID || option.detail,
+              }))}
+              actionValue={actionValue}
+              parseAction={parseAction}
+              actionDisplayLabel={actionDisplayLabel}
+              actionControlID={actionControlID}
+              destinationErrors={destinationErrors}
+              retainedActionValues={new Set(retainedOptions.map((option) => option.value))}
+              newID={newID}
+              onEnableSniff={
+                draft.ir.runtime.sniff
+                  ? undefined
+                  : () => updateIR({ runtime: { ...draft.ir.runtime, sniff: true } })
+              }
+              onUpdateRules={(nextRules, addedResources) => {
+                const newResourceRefs = (addedResources || [])
+                  .filter(
+                    (res) =>
+                      !draft.ir.resources.some((existing) => existing.id === res.id),
+                  )
+                  .map((res) => ruleResourceReference(res));
+                updateIR({
+                  rules: nextRules,
+                  ...(newResourceRefs.length
+                    ? { resources: [...draft.ir.resources, ...newResourceRefs] }
+                    : {}),
+                });
+              }}
+              onSelectRuleAction={(index, action) => {
+                update({
+                  ...includeChosenEntries([action]),
+                  ir: {
+                    ...draft.ir,
+                    rules: draft.ir.rules.map((r, i) =>
+                      i === index ? { ...r, action } : r,
+                    ),
+                  },
+                });
+              }}
+              onOpenGroupTask={(rule, index) =>
+                openGroupTask(
+                  {
                     kind: "rule",
                     id: rule.id,
-                  })}
-                >
-                  <span className="@min-[800px]/rules:sr-only">流量去向</span>
-                  <ChoiceSelect
-                    aria-label={`规则 ${index + 1} 的流量去向`}
-                    aria-invalid={
-                      rule.action === null && destinationErrors.has(rule.id)
-                    }
-                    placeholder="选择去向"
-                    aria-describedby={
-                      rule.action === null && destinationErrors.has(rule.id)
-                        ? `${actionControlID({ kind: "rule", id: rule.id })}-required`
-                        : rule.action !== null &&
-                            retainedOptions.some(
-                              (option) =>
-                                option.value === actionValue(rule.action!),
-                            )
-                          ? `${actionControlID({ kind: "rule", id: rule.id })}-references`
-                          : undefined
-                    }
-                    value={
-                      rule.action === null
-                        ? undefined
-                        : actionValue(rule.action)
-                    }
-                    searchable
-                    options={actions.map((option) => ({
-                      ...option,
-                      description: option.referenceID || option.detail,
-                    }))}
-                    onValueChange={(value) => {
-                      if (value === undefined) return;
-                      const action = parseAction(value);
-                      update({
-                        ...includeChosenEntries([action]),
-                        ir: {
-                          ...draft.ir,
-                          rules: draft.ir.rules.map((r, i) =>
-                            i === index ? { ...r, action } : r,
-                          ),
-                        },
-                      });
-                    }}
-                  />
-                </label>
-                {rule.action === null && destinationErrors.has(rule.id) && (
-                  <span
-                    className="profile-field-error text-sm text-destructive"
-                    id={`${actionControlID({ kind: "rule", id: rule.id })}-required`}
-                  >
-                    请选择此规则的流量去向
-                  </span>
-                )}
+                    expected: rule.action,
+                  },
+                  `规则 ${index + 1}${rule.match.value ? ` 匹配 ${rule.match.op === "resource" ? draft.ir.resources.find((resource) => resource.id === rule.match.value)?.name || resources.data?.find((resource) => resource.id === rule.match.value)?.name || "规则文件暂不可用" : rule.match.value}` : ""}`,
+                )
+              }
+              renderActionDetails={(rule, index) => (
                 <ActionReferenceDetails
                   controlID={actionControlID({
                     kind: "rule",
@@ -1189,33 +1107,9 @@ export function ProfileEditor({
                   references={rule.action === null ? [] : [rule.action]}
                   actions={actions}
                 />
-                <ActionButton
-                  className="profile-candidate-action mt-2 flex max-w-full flex-wrap items-center gap-2 whitespace-normal"
-                  aria-label={`规则 ${index + 1}：使用多个候选连接…`}
-                  onClick={() =>
-                    openGroupTask(
-                      {
-                        kind: "rule",
-                        id: rule.id,
-                        expected: rule.action,
-                      },
-                      `规则 ${index + 1}${rule.match.value ? ` 匹配 ${rule.match.op === "resource" ? draft.ir.resources.find((resource) => resource.id === rule.match.value)?.name || resources.data?.find((resource) => resource.id === rule.match.value)?.name || "规则文件暂不可用" : rule.match.value}` : ""}`,
-                    )
-                  }
-                  variant="outline"
-                >
-                  使用多个候选连接…
-                </ActionButton>
-                </div>
-              </div>
-            ))}
-            </div>}
-            {!draft.ir.rules.length && (
-              <div className="inline-empty rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
-                尚未添加规则。完整配置使用上方选择的默认流量行为。
-              </div>
-            )}
-            <details className="profile-resource-references space-y-3 border-t pt-3 text-sm [&>summary]:min-h-11 [&>summary]:cursor-pointer [&>summary]:rounded-sm [&>summary]:py-3 [&>summary]:outline-none [&>summary]:focus-visible:ring-2 [&>summary]:focus-visible:ring-ring">
+              )}
+            />
+            <details className="profile-resource-references space-y-3 border-t pt-3 text-sm [&>summary]:min-h-11 sm:[&>summary]:min-h-9 [&>summary]:cursor-pointer [&>summary]:rounded-sm [&>summary]:py-3 [&>summary]:outline-none [&>summary]:focus-visible:ring-2 [&>summary]:focus-visible:ring-ring">
               <summary>已引用的规则文件（{draft.ir.resources.length}）</summary>
               <label className="standalone-label grid min-w-0 gap-2 text-sm font-medium">
                 引用的规则文件
@@ -1237,6 +1131,430 @@ export function ProfileEditor({
                   }
                 />
               </label>
+              {draft.ir.resources
+                .filter((resource) => resource.location === "local" && !!resource.acceptedVersion)
+                .map((resource) => {
+                  const latest = resources.data?.find((item) => item.id === resource.id);
+                  const policy = resource.updatePolicy === "follow" ? "follow" : "pinned";
+                  return (
+                    <label className="standalone-label grid min-w-0 gap-2 text-sm font-medium" key={`resource-policy-${resource.id}`}>
+                      {resource.name || resource.id} 版本策略
+                      <ChoiceSelect
+                        aria-label={`${resource.name || resource.id} 版本策略`}
+                        value={policy}
+                        options={[
+                          { value: "pinned", label: "固定当前已接纳版本" },
+                          { value: "follow", label: "跟随最新已接纳版本" },
+                        ]}
+                        onValueChange={(selected) => {
+                          if (selected !== "pinned" && selected !== "follow") return;
+                          const source = latest || resource;
+                          updateIR({
+                            resources: draft.ir.resources.map((item) => item.id === resource.id
+                              ? { ...ruleResourceReference(source), updatePolicy: selected }
+                              : item),
+                          });
+                        }}
+                      />
+                    </label>
+                  );
+                })}
+              {draft.ir.resources.filter((resource) => resource.location === "remote").map((resource) => {
+                const value = resource.downloadVia
+                  ? resource.downloadVia.kind === "direct"
+                    ? "direct"
+                    : `${resource.downloadVia.kind}:${resource.downloadVia.ref}`
+                  : "direct";
+                const http = resource.downloadHTTP || {};
+                const updateHTTP = (patch: NonNullable<RuleResource["downloadHTTP"]>) => {
+                  const next = { ...http, ...patch };
+                  const empty = Object.values(next).every((value) =>
+                    value == null || value === false || value === "" || value === 0 ||
+                    Array.isArray(value) && value.length === 0,
+                  );
+                  updateIR({
+                    resources: draft.ir.resources.map((item) => item.id === resource.id
+                      ? { ...item, downloadHTTP: empty ? undefined : next }
+                      : item),
+                  });
+                };
+                const updateTLS = (patch: Partial<NonNullable<NonNullable<RuleResource["downloadHTTP"]>["tls"]>>) => {
+                  const next = { ...(http.tls || {}), ...patch };
+                  const empty = Object.values(next).every((value) =>
+                    value == null || value === false || value === "" || Array.isArray(value) && value.length === 0,
+                  );
+                  updateHTTP({ tls: empty ? undefined : next });
+                };
+                const updateECH = (patch: Partial<NonNullable<NonNullable<NonNullable<RuleResource["downloadHTTP"]>["tls"]>["ech"]>>) => {
+                  const next = { ...(http.tls?.ech || {}), ...patch };
+                  if (!next.config && !next.configPath) {
+                    updateTLS({ ech: undefined });
+                    return;
+                  }
+                  const update: Partial<NonNullable<NonNullable<RuleResource["downloadHTTP"]>["tls"]>> = { ech: next };
+                  if (http.tls?.minVersion && http.tls.minVersion !== "1.3") update.minVersion = "1.3";
+                  if (http.tls?.maxVersion && http.tls.maxVersion !== "1.3") update.maxVersion = "1.3";
+                  updateTLS(update);
+                };
+                const tlsVersions = http.tls?.ech ? ["1.3"] : ["1.0", "1.1", "1.2", "1.3"];
+                const updateHeader = (previousName: string, nextName: string, values: string[]) => {
+                  const headers = { ...(http.headers || {}) };
+                  if (previousName !== nextName) delete headers[previousName];
+                  headers[nextName] = values;
+                  updateHTTP({ headers });
+                };
+                const addHeader = () => {
+                  const headers = { ...(http.headers || {}) };
+                  let index = Object.keys(headers).length + 1;
+                  let name = `X-Custom-Header-${index}`;
+                  while (Object.keys(headers).some((existing) => existing.toLowerCase() === name.toLowerCase())) {
+                    name = `X-Custom-Header-${++index}`;
+                  }
+                  updateHTTP({ headers: { ...headers, [name]: [""] } });
+                };
+                return (
+                  <div className="grid min-w-0 gap-3" key={`download-via-${resource.id}`}>
+                    <label className="standalone-label grid min-w-0 gap-2 text-sm font-medium">
+                      {resource.name || resource.id} 下载连接
+                      <ChoiceSelect
+                        aria-label={`${resource.name || resource.id} 下载连接`}
+                        value={value}
+                        options={actions
+                          .filter((action) => action.value !== "reject")
+                          .map((action) => ({ value: action.value, label: action.label }))}
+                        onValueChange={(selected) => {
+                          const [kind, ...parts] = (selected || "direct").split(":");
+                          const downloadVia = kind === "direct"
+                            ? { kind: "direct" as const }
+                            : { kind: kind as "endpoint" | "group", ref: parts.join(":") };
+                          updateIR({
+                            resources: draft.ir.resources.map((item) => item.id === resource.id
+                              ? { ...item, downloadVia: selected === "direct" || !selected ? undefined : downloadVia }
+                              : item),
+                          });
+                        }}
+                      />
+                    </label>
+                    {draft.target.adapterId === "sing-box" && (
+                      <details className="rounded-lg border p-3">
+                        <summary className="min-h-11 sm:min-h-9 cursor-pointer py-3 font-medium">下载连接设置</summary>
+                        <div className="grid min-w-0 gap-3 pt-3 sm:grid-cols-2">
+                          <label className="grid min-w-0 gap-2 text-sm font-medium">
+                            下载网络实现
+                            <ChoiceSelect
+                              aria-label={`${resource.name || resource.id} 下载网络实现`}
+                              value={http.engine || "go"}
+                              options={[
+                                { value: "go", label: "Go（跨平台）" },
+                                { value: "apple", label: "Apple 系统原生实现" },
+                              ]}
+                              onValueChange={(selected) => {
+                                if (selected === "go" || selected === "apple") {
+                                  updateHTTP({ engine: selected === "go" ? undefined : selected });
+                                }
+                              }}
+                            />
+                            <span className="text-xs font-normal text-muted-foreground">仅在 macOS、iOS 等 Apple 设备上生效</span>
+                          </label>
+                          <section className="grid min-w-0 gap-3 rounded-lg border p-3 sm:col-span-2" aria-label={`${resource.name || resource.id} 自定义请求头`}>
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <h4 className="text-sm font-medium">自定义请求头</h4>
+                              <ActionButton type="button" variant="outline" onClick={addHeader}>添加请求头</ActionButton>
+                            </div>
+                            {Object.entries(http.headers || {}).map(([name, values], index) => (
+                              <div className="grid min-w-0 gap-2 sm:grid-cols-2" key={`${resource.id}-download-header-${index}`}>
+                                <label className="grid min-w-0 gap-2 text-sm font-medium">
+                                  请求头名称
+                                  <Input aria-label={`${resource.name || resource.id} 请求头名称 ${index + 1}`} value={name} onChange={(event) => updateHeader(name, event.target.value, values)} />
+                                </label>
+                                <label className="grid min-w-0 gap-2 text-sm font-medium">
+                                  请求头值
+                                  <Textarea aria-label={`${resource.name || resource.id} 请求头值 ${index + 1}`} rows={2} value={values.join("\n")} onChange={(event) => updateHeader(name, name, event.target.value.split("\n"))} />
+                                </label>
+                                <ActionButton type="button" variant="ghost" className="justify-self-start sm:col-span-2" onClick={() => {
+                                  const headers = { ...(http.headers || {}) };
+                                  delete headers[name];
+                                  updateHTTP({ headers: Object.keys(headers).length ? headers : undefined });
+                                }}>移除请求头</ActionButton>
+                              </div>
+                            ))}
+                          </section>
+                          {resource.url?.toLowerCase().startsWith("https://") && (
+                            <section className="grid min-w-0 gap-3 rounded-lg border p-3 sm:col-span-2" aria-label={`${resource.name || resource.id} HTTPS 设置`}>
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <h4 className="text-sm font-medium">HTTPS 与 TLS</h4>
+                                <label className="flex min-h-11 sm:min-h-9 items-center gap-2 text-sm">
+                                  <Checkbox
+                                    aria-label={`${resource.name || resource.id} 自定义 TLS 设置`}
+                                    checked={!!http.tls}
+                                    onCheckedChange={(checked) => {
+                                      if (checked) {
+                                        let serverName = "";
+                                        try { serverName = new URL(resource.url || "").hostname; } catch { /* URL validation reports malformed input. */ }
+                                        updateHTTP({ tls: { serverName: serverName || undefined } });
+                                      } else updateHTTP({ tls: undefined });
+                                    }}
+                                  />
+                                  自定义 TLS 参数
+                                </label>
+                              </div>
+                              {http.tls && <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+                                {http.engine === "apple" && (http.tls.disableSNI || http.tls.clientCertificate || http.tls.clientCertificatePath || http.tls.ech) && <p className="text-sm text-destructive sm:col-span-2">Apple 系统原生实现不支持禁用 SNI、双向 TLS 客户端证书或 ECH。清除不支持的设置后才能保存。</p>}
+                                <label className="grid min-w-0 gap-2 text-sm font-medium">
+                                  TLS 服务器名称（SNI）
+                                <Input aria-label={`${resource.name || resource.id} 下载 TLS 服务器名称`} value={http.tls.serverName || ""} onChange={(event) => updateTLS({ serverName: event.target.value || undefined })} />
+                                </label>
+                                <label className="grid min-w-0 gap-2 text-sm font-medium">
+                                  ALPN（逗号分隔）
+                                  <Input aria-label={`${resource.name || resource.id} 下载 TLS ALPN`} value={(http.tls.alpn || []).join(", ")} placeholder="例如 h2, http/1.1" onChange={(event) => updateTLS({ alpn: event.target.value.split(",").map((value) => value.trim()).filter(Boolean) })} />
+                                </label>
+                                {http.engine !== "apple" ? <label className="grid min-w-0 gap-2 text-sm font-medium">
+                                  uTLS 指纹
+                                  <ChoiceSelect
+                                    aria-label={`${resource.name || resource.id} 下载 uTLS 指纹`}
+                                    value={http.tls.utlsFingerprint || "default"}
+                                    options={[{ value: "default", label: "核心默认" }, ...["chrome", "chrome_psk", "chrome_psk_shuffle", "chrome_padding_psk_shuffle", "chrome_pq", "chrome_pq_psk", "firefox", "edge", "safari", "ios", "android", "360", "qq", "random", "randomized"].map((value) => ({ value, label: value }))]}
+                                    onValueChange={(value) => updateTLS({ utlsFingerprint: value === "default" ? undefined : value })}
+                                  />
+                                  <span className="text-xs font-normal text-muted-foreground">选择 ClientHello 模拟指纹；不等同于真实浏览器，也不能保证规避识别。</span>
+                                </label> : (http.tls.utlsFingerprint ? <p className="text-sm text-destructive sm:col-span-2">Apple 系统原生实现不支持 uTLS 指纹，请切换到 Go 实现或清除该选项。</p> : null)}
+                                <label className="grid min-w-0 gap-2 text-sm font-medium">
+                                  最低 TLS 版本
+                                  <ChoiceSelect aria-label={`${resource.name || resource.id} 下载最低 TLS 版本`} value={http.tls.minVersion || "default"} options={[{ value: "default", label: "核心默认" }, ...tlsVersions.map((value) => ({ value, label: `TLS ${value}` }))]} onValueChange={(value) => updateTLS({ minVersion: value === "default" ? undefined : value as "1.0" | "1.1" | "1.2" | "1.3" })} />
+                                </label>
+                                <label className="grid min-w-0 gap-2 text-sm font-medium">
+                                  最高 TLS 版本
+                                  <ChoiceSelect aria-label={`${resource.name || resource.id} 下载最高 TLS 版本`} value={http.tls.maxVersion || "default"} options={[{ value: "default", label: "核心默认" }, ...tlsVersions.map((value) => ({ value, label: `TLS ${value}` }))]} onValueChange={(value) => updateTLS({ maxVersion: value === "default" ? undefined : value as "1.0" | "1.1" | "1.2" | "1.3" })} />
+                                </label>
+                                <label className="grid min-w-0 gap-2 text-sm font-medium sm:col-span-2">
+                                  自定义受信任证书（PEM）
+                                  <Textarea aria-label={`${resource.name || resource.id} 下载 TLS 受信任证书`} rows={5} value={http.tls.certificate || ""} placeholder="-----BEGIN CERTIFICATE-----" onChange={(event) => updateTLS({ certificate: event.target.value || undefined, certificatePath: undefined, certificatePublicKeySha256: undefined })} />
+                                </label>
+                                <label className="grid min-w-0 gap-2 text-sm font-medium">
+                                  证书文件路径
+                                  <Input aria-label={`${resource.name || resource.id} 下载 TLS 证书路径`} value={http.tls.certificatePath || ""} placeholder="留空时使用系统信任库" onChange={(event) => updateTLS({ certificatePath: event.target.value || undefined, certificate: undefined, certificatePublicKeySha256: undefined })} />
+                                  <span className="text-xs font-normal text-muted-foreground">请填写客户端设备上的本地证书路径（文件须已存在于客户端设备）</span>
+                                </label>
+                                <label className="grid min-w-0 gap-2 text-sm font-medium">
+                                  证书公钥 SHA-256 pin（Base64，逗号分隔）
+                                  <Input aria-label={`${resource.name || resource.id} 下载 TLS 证书公钥 pin`} value={(http.tls.certificatePublicKeySha256 || []).join(", ")} placeholder="Base64 编码的 SHA-256" onChange={(event) => updateTLS({ certificatePublicKeySha256: event.target.value.split(",").map((value) => value.trim()).filter(Boolean), certificate: undefined, certificatePath: undefined })} />
+                                </label>
+                                <section className="grid min-w-0 gap-3 rounded-lg border p-3 sm:col-span-2" aria-label={`${resource.name || resource.id} TLS 客户端证书`}>
+                                  <div>
+                                    <h5 className="text-sm font-medium">客户端证书（双向 TLS）</h5>
+                                    <p className="text-xs text-muted-foreground">证书和私钥将保存在此分流配置中，并随生成的客户端配置一并导出</p>
+                                  </div>
+                                  <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+                                    <label className="grid min-w-0 gap-2 text-sm font-medium">
+                                      客户端证书链（PEM）
+                                      <Textarea aria-label={`${resource.name || resource.id} TLS 客户端证书`} rows={4} value={http.tls.clientCertificate || ""} placeholder="-----BEGIN CERTIFICATE-----" onChange={(event) => updateTLS({ clientCertificate: event.target.value || undefined, clientCertificatePath: undefined, clientKeyPath: undefined })} />
+                                    </label>
+                                    <label className="grid min-w-0 gap-2 text-sm font-medium">
+                                      客户端私钥（PEM）
+                                      <Textarea aria-label={`${resource.name || resource.id} TLS 客户端私钥`} rows={4} value={http.tls.clientKey || ""} placeholder="-----BEGIN PRIVATE KEY-----" onChange={(event) => updateTLS({ clientKey: event.target.value || undefined, clientCertificatePath: undefined, clientKeyPath: undefined })} />
+                                    </label>
+                                    <label className="grid min-w-0 gap-2 text-sm font-medium">
+                                      客户端证书文件路径
+                                      <Input aria-label={`${resource.name || resource.id} TLS 客户端证书路径`} value={http.tls.clientCertificatePath || ""} onChange={(event) => updateTLS({ clientCertificatePath: event.target.value || undefined, clientCertificate: undefined, clientKey: undefined })} />
+                                    </label>
+                                    <label className="grid min-w-0 gap-2 text-sm font-medium">
+                                      客户端私钥文件路径
+                                      <Input aria-label={`${resource.name || resource.id} TLS 客户端私钥路径`} value={http.tls.clientKeyPath || ""} onChange={(event) => updateTLS({ clientKeyPath: event.target.value || undefined, clientCertificate: undefined, clientKey: undefined })} />
+                                    </label>
+                                  </div>
+                                </section>
+                                <section className="grid min-w-0 gap-3 rounded-lg border p-3 sm:col-span-2" aria-label={`${resource.name || resource.id} ECH 设置`}>
+                                  <div>
+                                    <h5 className="text-sm font-medium">ECH（加密 ClientHello）</h5>
+                                    <p className="text-xs text-muted-foreground">填写服务端提供的公共 ECH CONFIGS，不要填写私钥 ECH KEYS</p>
+                                  </div>
+                                  <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+                                    <label className="grid min-w-0 gap-2 text-sm font-medium sm:col-span-2">
+                                      公共 ECH 配置（Base64）
+                                      <Textarea aria-label={`${resource.name || resource.id} 下载 ECH 公共配置`} rows={3} value={http.tls.ech?.config || ""} onChange={(event) => updateECH({ config: event.target.value || undefined, configPath: undefined })} />
+                                    </label>
+                                    <label className="grid min-w-0 gap-2 text-sm font-medium">
+                                      ECH 配置文件路径
+                                      <Input aria-label={`${resource.name || resource.id} 下载 ECH 配置路径`} value={http.tls.ech?.configPath || ""} onChange={(event) => updateECH({ configPath: event.target.value || undefined, config: undefined })} />
+                                    </label>
+                                    <label className="grid min-w-0 gap-2 text-sm font-medium">
+                                      ECH 配置查询域名
+                                      <Input aria-label={`${resource.name || resource.id} 下载 ECH 查询域名`} value={http.tls.ech?.queryServerName || ""} placeholder="使用核心默认值" disabled={!http.tls.ech?.config && !http.tls.ech?.configPath} onChange={(event) => updateECH({ queryServerName: event.target.value || undefined })} />
+                                    </label>
+                                  </div>
+                                </section>
+                                <label className="flex min-h-11 sm:min-h-9 items-center gap-2 text-sm sm:col-span-2">
+                                  <Checkbox aria-label={`${resource.name || resource.id} 禁用 TLS SNI`} checked={!!http.tls.disableSNI} onCheckedChange={(checked) => updateTLS({ disableSNI: checked === true })} />
+                                  不发送 SNI
+                                </label>
+                                <label className="grid gap-1 text-sm sm:col-span-2">
+                                  <span className="flex min-h-11 sm:min-h-9 items-center gap-2">
+                                    <Checkbox aria-label={`${resource.name || resource.id} 跳过 TLS 证书验证`} checked={!!http.tls.insecureSkipVerify} onCheckedChange={(checked) => updateTLS({ insecureSkipVerify: checked === true })} />
+                                    跳过证书验证
+                                  </span>
+                                  {http.tls.insecureSkipVerify && <span className="text-xs font-normal text-destructive">将不验证服务器证书，可能连接到伪装的服务器。</span>}
+                                </label>
+                              </div>}
+                            </section>
+                          )}
+                          <label className="grid min-w-0 gap-2 text-sm font-medium">
+                            HTTP 版本
+                            <ChoiceSelect
+                              aria-label={`${resource.name || resource.id} 下载 HTTP 版本`}
+                              value={http.version ? String(http.version) : "auto"}
+                              options={[
+                                { value: "auto", label: "自动协商（HTTP/2，必要时回退）" },
+                                { value: "1", label: "HTTP/1.1" },
+                                { value: "2", label: "HTTP/2" },
+                                { value: "3", label: "HTTP/3" },
+                              ]}
+                              onValueChange={(selected) => updateHTTP(selected === "auto"
+                                ? { version: undefined, disableVersionFallback: false }
+                                : { version: Number(selected) as 1 | 2 | 3 })}
+                            />
+                          </label>
+                          <label className="flex min-h-11 sm:min-h-9 items-center gap-2 text-sm">
+                            <Checkbox
+                              aria-label={`${resource.name || resource.id} 禁止 HTTP 版本回退`}
+                              checked={!!http.disableVersionFallback}
+                              disabled={!http.version}
+                              onCheckedChange={(checked) => updateHTTP({ disableVersionFallback: checked === true })}
+                            />
+                            禁止回退到较低 HTTP 版本
+                          </label>
+                          <label className="grid min-w-0 gap-2 text-sm font-medium">
+                            绑定网卡
+                            <Input aria-label={`${resource.name || resource.id} 下载绑定网卡`} value={http.bindInterface || ""} onChange={(event) => updateHTTP({ bindInterface: event.target.value || undefined })} />
+                          </label>
+                          <label className="grid min-w-0 gap-2 text-sm font-medium">
+                            网络命名空间
+                            <Input aria-label={`${resource.name || resource.id} 下载网络命名空间`} value={http.networkNamespace || ""} placeholder="名称或路径" onChange={(event) => updateHTTP({ networkNamespace: event.target.value || undefined })} />
+                            <span className="text-xs font-normal text-muted-foreground">仅 Linux；使用目标设备上已存在的命名空间名称或路径</span>
+                          </label>
+                          <label className="grid min-w-0 gap-2 text-sm font-medium">
+                            平台保护接口路径
+                            <Input aria-label={`${resource.name || resource.id} 下载平台保护接口路径`} value={http.protectPath || ""} placeholder="平台未提供时留空" onChange={(event) => updateHTTP({ protectPath: event.target.value || undefined })} />
+                            <span className="text-xs font-normal text-muted-foreground">仅供支持系统套接字保护接口的特定图形客户端使用，常规使用请留空</span>
+                          </label>
+                          <label className="grid min-w-0 gap-2 text-sm font-medium">
+                            绑定 IPv4 地址
+                            <Input aria-label={`${resource.name || resource.id} 下载 IPv4 地址`} value={http.ipv4BindAddress || ""} placeholder="留空使用系统选择" onChange={(event) => updateHTTP({ ipv4BindAddress: event.target.value || undefined })} />
+                          </label>
+                          <label className="grid min-w-0 gap-2 text-sm font-medium">
+                            绑定 IPv6 地址
+                            <Input aria-label={`${resource.name || resource.id} 下载 IPv6 地址`} value={http.ipv6BindAddress || ""} placeholder="留空使用系统选择" onChange={(event) => updateHTTP({ ipv6BindAddress: event.target.value || undefined })} />
+                          </label>
+                          <label className="grid min-w-0 gap-2 text-sm font-medium">
+                            路由标记
+                            <Input aria-label={`${resource.name || resource.id} 下载路由标记`} type="number" min={0} max={4294967295} value={http.routingMark ?? ""} onChange={(event) => updateHTTP({ routingMark: event.target.value === "" ? undefined : Number(event.target.value) })} />
+                          </label>
+                          <label className="grid min-w-0 gap-2 text-sm font-medium">
+                            连接超时（秒）
+                            <Input aria-label={`${resource.name || resource.id} 下载连接超时`} type="number" min={1} max={300} value={http.connectTimeoutSeconds ?? ""} placeholder="使用核心默认值" onChange={(event) => updateHTTP({ connectTimeoutSeconds: event.target.value === "" ? undefined : Number(event.target.value) })} />
+                          </label>
+                          <label className="flex min-h-11 sm:min-h-9 items-center gap-2 text-sm">
+                            <Checkbox
+                              aria-label={`${resource.name || resource.id} 启用下载 TCP Fast Open`}
+                              checked={!!http.tcpFastOpen}
+                              onCheckedChange={(checked) => updateHTTP({ tcpFastOpen: checked === true })}
+                            />
+                            下载连接启用 TCP Fast Open
+                          </label>
+                          {http.version !== 1 && (
+                            <section className="grid min-w-0 gap-3 rounded-lg border p-3 sm:col-span-2" aria-label={`${resource.name || resource.id} HTTP/2 参数`}>
+                              <h4 className="text-sm font-medium">HTTP/2 流控与保活</h4>
+                              <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+                                <label className="grid min-w-0 gap-2 text-sm font-medium">空闲超时（秒）
+                                  <Input aria-label={`${resource.name || resource.id} HTTP 空闲超时`} type="number" min={1} max={86400} value={http.idleTimeoutSeconds ?? ""} onChange={(event) => updateHTTP({ idleTimeoutSeconds: event.target.value === "" ? undefined : Number(event.target.value) })} />
+                                </label>
+                                <label className="grid min-w-0 gap-2 text-sm font-medium">保活间隔（秒）
+                                  <Input aria-label={`${resource.name || resource.id} HTTP 保活间隔`} type="number" min={1} max={86400} value={http.keepAlivePeriodSeconds ?? ""} onChange={(event) => updateHTTP({ keepAlivePeriodSeconds: event.target.value === "" ? undefined : Number(event.target.value) })} />
+                                </label>
+                                <label className="grid min-w-0 gap-2 text-sm font-medium">单流接收窗口（字节）
+                                  <Input aria-label={`${resource.name || resource.id} HTTP 单流接收窗口`} type="number" min={1} max={4294967295} value={http.streamReceiveWindowBytes ?? ""} onChange={(event) => updateHTTP({ streamReceiveWindowBytes: event.target.value === "" ? undefined : Number(event.target.value) })} />
+                                </label>
+                                <label className="grid min-w-0 gap-2 text-sm font-medium">连接接收窗口（字节）
+                                  <Input aria-label={`${resource.name || resource.id} HTTP 连接接收窗口`} type="number" min={1} max={4294967295} value={http.connectionReceiveWindowBytes ?? ""} onChange={(event) => updateHTTP({ connectionReceiveWindowBytes: event.target.value === "" ? undefined : Number(event.target.value) })} />
+                                </label>
+                                <label className="grid min-w-0 gap-2 text-sm font-medium">最大并发流
+                                  <Input aria-label={`${resource.name || resource.id} HTTP 最大并发流`} type="number" min={1} max={2147483647} value={http.maxConcurrentStreams ?? ""} onChange={(event) => updateHTTP({ maxConcurrentStreams: event.target.value === "" ? undefined : Number(event.target.value) })} />
+                                </label>
+                              </div>
+                            </section>
+                          )}
+                          {http.version === 3 && (
+                            <section className="grid min-w-0 gap-3 rounded-lg border p-3 sm:col-span-2" aria-label={`${resource.name || resource.id} QUIC 参数`}>
+                              <h4 className="text-sm font-medium">HTTP/3 与 QUIC</h4>
+                              <label className="grid min-w-0 gap-2 text-sm font-medium">初始数据包大小（字节）
+                                <Input aria-label={`${resource.name || resource.id} QUIC 初始数据包大小`} type="number" min={1200} max={65527} value={http.initialPacketSize ?? ""} onChange={(event) => updateHTTP({ initialPacketSize: event.target.value === "" ? undefined : Number(event.target.value) })} />
+                              </label>
+                              <label className="flex min-h-11 sm:min-h-9 items-center gap-2 text-sm">
+                                <Checkbox aria-label={`${resource.name || resource.id} 禁用 QUIC 路径 MTU 发现`} checked={!!http.disablePathMtuDiscovery} onCheckedChange={(checked) => updateHTTP({ disablePathMtuDiscovery: checked === true })} />
+                                禁用路径 MTU 发现
+                              </label>
+                            </section>
+                          )}
+                          <section className="grid min-w-0 gap-3 rounded-lg border p-3 sm:col-span-2" aria-label={`${resource.name || resource.id} 拨号参数`}>
+                            <h4 className="text-sm font-medium">拨号参数</h4>
+                            <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+                              <label className="flex min-h-11 sm:min-h-9 items-center gap-2 text-sm">
+                                <Checkbox aria-label={`${resource.name || resource.id} 绑定地址不指定端口`} checked={!!http.bindAddressNoPort} onCheckedChange={(checked) => updateHTTP({ bindAddressNoPort: checked === true })} />
+                                绑定地址不指定端口
+                              </label>
+                              <label className="flex min-h-11 sm:min-h-9 items-center gap-2 text-sm">
+                                <Checkbox aria-label={`${resource.name || resource.id} 复用本地地址`} checked={!!http.reuseAddress} onCheckedChange={(checked) => updateHTTP({ reuseAddress: checked === true })} />
+                                复用本地地址
+                              </label>
+                              <label className="flex min-h-11 sm:min-h-9 items-center gap-2 text-sm">
+                                <Checkbox aria-label={`${resource.name || resource.id} 启用 TCP Multipath`} checked={!!http.tcpMultiPath} onCheckedChange={(checked) => updateHTTP({ tcpMultiPath: checked === true })} />
+                                启用 TCP Multipath
+                              </label>
+                              <label className="flex min-h-11 sm:min-h-9 items-center gap-2 text-sm">
+                                <Checkbox aria-label={`${resource.name || resource.id} 禁用 TCP 保活`} checked={!!http.disableTcpKeepAlive} onCheckedChange={(checked) => updateHTTP({ disableTcpKeepAlive: checked === true, tcpKeepAliveSeconds: checked ? undefined : http.tcpKeepAliveSeconds, tcpKeepAliveIntervalSeconds: checked ? undefined : http.tcpKeepAliveIntervalSeconds })} />
+                                禁用 TCP 保活
+                              </label>
+                              {!http.disableTcpKeepAlive && <>
+                                <label className="grid min-w-0 gap-2 text-sm font-medium">TCP 保活时间（秒）
+                                  <Input aria-label={`${resource.name || resource.id} TCP 保活时间`} type="number" min={1} max={86400} value={http.tcpKeepAliveSeconds ?? ""} onChange={(event) => updateHTTP({ tcpKeepAliveSeconds: event.target.value === "" ? undefined : Number(event.target.value) })} />
+                                </label>
+                                <label className="grid min-w-0 gap-2 text-sm font-medium">TCP 保活间隔（秒）
+                                  <Input aria-label={`${resource.name || resource.id} TCP 保活间隔`} type="number" min={1} max={86400} value={http.tcpKeepAliveIntervalSeconds ?? ""} onChange={(event) => updateHTTP({ tcpKeepAliveIntervalSeconds: event.target.value === "" ? undefined : Number(event.target.value) })} />
+                                </label>
+                              </>}
+                              {http.version === 3 && <label className="flex min-h-11 sm:min-h-9 items-center gap-2 text-sm">
+                                <Checkbox aria-label={`${resource.name || resource.id} 启用 UDP 分片`} checked={!!http.udpFragment} onCheckedChange={(checked) => updateHTTP({ udpFragment: checked === true })} />
+                                启用 UDP 分片
+                              </label>}
+                              <label className="grid min-w-0 gap-2 text-sm font-medium">网络策略
+                                <ChoiceSelect aria-label={`${resource.name || resource.id} 下载网络策略`} value={http.networkStrategy || "default"} options={[{ value: "default", label: "默认" }, { value: "fallback", label: "回退网络" }, { value: "hybrid", label: "混合网络" }]} onValueChange={(value) => updateHTTP(value === "default" ? { networkStrategy: undefined, fallbackNetworkType: undefined, fallbackDelaySeconds: undefined } : { networkStrategy: value as "fallback" | "hybrid" })} />
+                              </label>
+                              {(http.networkStrategy && http.networkStrategy !== "default" || http.networkType?.length || http.fallbackNetworkType?.length) ? <p className="text-xs text-muted-foreground sm:col-span-2">仅适用于启用自动接口检测的 Android 和 Apple 图形客户端</p> : null}
+                              <label className="grid min-w-0 gap-2 text-sm font-medium">网络类型
+                                <MultiChoice aria-label={`${resource.name || resource.id} 下载网络类型`} value={http.networkType || []} options={["cellular", "ethernet", "other", "wifi"].map((value) => ({ value, label: ({ cellular: "蜂窝网络", ethernet: "以太网", other: "其他", wifi: "Wi-Fi" } as Record<string, string>)[value] }))} onValueChange={(value) => updateHTTP({ networkType: value.length ? value : undefined })} />
+                              </label>
+                              {(http.networkStrategy === "fallback" || http.networkStrategy === "hybrid") && <>
+                                <label className="grid min-w-0 gap-2 text-sm font-medium">备用网络类型
+                                  <MultiChoice aria-label={`${resource.name || resource.id} 备用下载网络类型`} value={http.fallbackNetworkType || []} options={["cellular", "ethernet", "other", "wifi"].map((value) => ({ value, label: ({ cellular: "蜂窝网络", ethernet: "以太网", other: "其他", wifi: "Wi-Fi" } as Record<string, string>)[value] }))} onValueChange={(value) => updateHTTP({ fallbackNetworkType: value.length ? value : undefined })} />
+                                </label>
+                                <label className="grid min-w-0 gap-2 text-sm font-medium">备用网络等待时间（秒）
+                                  <Input aria-label={`${resource.name || resource.id} 备用网络等待时间`} type="number" min={1} max={86400} value={http.fallbackDelaySeconds ?? ""} onChange={(event) => updateHTTP({ fallbackDelaySeconds: event.target.value === "" ? undefined : Number(event.target.value) })} />
+                                </label>
+                              </>}
+                              <label className="grid min-w-0 gap-2 text-sm font-medium">域名解析器
+                                <ChoiceSelect aria-label={`${resource.name || resource.id} 下载域名解析器`} value={http.domainResolver || (draft.ir.runtime.dns ? "" : "rw-system-dns")} options={[
+                                  { value: "", label: "默认解析器" },
+                                  ...(!draft.ir.runtime.dns ? [{ value: "rw-system-dns", label: "系统 DNS" }] : []),
+                                  ...(draft.ir.runtime.dns?.servers || []).map((server) => ({ value: server.id, label: server.id })),
+                                ]} onValueChange={(value) => updateHTTP({ domainResolver: value || undefined })} />
+                              </label>
+                            </div>
+                          </section>
+                        </div>
+                      </details>
+                    )}
+                  </div>
+                );
+              })}
             </details>
             {draft.ir.resources
               .filter(
@@ -1286,170 +1604,191 @@ export function ProfileEditor({
       key: "groups",
       label: "策略组",
       children: (
-        <Section>
-          <div
-            className={
-              draft.ir.groups.length
-                ? "profile-group-toolbar flex flex-wrap items-center gap-2"
-                : "profile-group-empty space-y-3 rounded-lg border border-dashed p-4"
+        <Section variant="plain">
+          <ProfileGroupManager
+            groups={draft.ir.groups}
+            expandedGroups={expandedGroups}
+            actions={actions}
+            sources={sources.data || []}
+            automaticSummary={(group) =>
+              automaticMemberSummary(group, sources.data || [])
             }
-          >
-            {!draft.ir.groups.length && <p>需要自动优选、故障切换或多个候选连接时，再添加策略组。</p>}
-            <ActionButton
-              leadingIcon={<Plus aria-hidden="true" />}
-              onClick={() => {
-                const id = newID("group");
-                revealGroup(id);
-                updateIR({
-                  groups: [
-                    ...draft.ir.groups,
-                    {
-                      id,
-                      name: "新策略组",
-                      kind: "manual",
-                      members: [],
+            getGroupUses={(groupID) =>
+              groupUses(draft.ir, groupID).map((use) => ({
+                key: actionLocationKey(use.location),
+                label: use.label,
+              }))
+            }
+            onToggleGroup={(groupID, open) =>
+              setExpandedGroups((ids) =>
+                open
+                  ? ids.includes(groupID)
+                    ? ids
+                    : [...ids, groupID]
+                  : ids.filter((id) => id !== groupID),
+              )
+            }
+            onSetExpandedGroups={setExpandedGroups}
+            onAddGroup={() => {
+              const id = newID("group");
+              revealGroup(id);
+              updateIR({
+                groups: [
+                  ...draft.ir.groups,
+                  {
+                    id,
+                    name: "新策略组",
+                    kind: "manual",
+                    members: [],
+                  },
+                ],
+              });
+            }}
+            renderGroupEditor={(group, index, collapse) => (
+              <GroupEditor
+                embedded
+                value={group}
+                onCollapse={collapse}
+                onMoveUp={
+                  index > 0
+                    ? () =>
+                        updateIR({
+                          groups: moveItem(draft.ir.groups, index, index - 1),
+                        })
+                    : undefined
+                }
+                onMoveDown={
+                  index < draft.ir.groups.length - 1
+                    ? () =>
+                        updateIR({
+                          groups: moveItem(draft.ir.groups, index, index + 1),
+                        })
+                    : undefined
+                }
+                onIntervalFocused={() =>
+                  setGroupIntervalFocus((previous) => ({ ...previous, id: "" }))
+                }
+                intervalRaw={groupIntervalDrafts[group.id]}
+                onIntervalReset={() =>
+                  setGroupIntervalDrafts((previous) => {
+                    const next = { ...previous };
+                    delete next[group.id];
+                    return next;
+                  })
+                }
+                intervalFocus={
+                  groupIntervalFocus.id === group.id
+                    ? groupIntervalFocus.request
+                    : 0
+                }
+                onIntervalInput={(raw) => {
+                  setGroupIntervalDrafts((previous) => ({
+                    ...previous,
+                    [group.id]: raw,
+                  }));
+                  update({});
+                }}
+                targetAdapterID={draft.target.adapterId}
+                actionControlID={actionControlID({
+                  kind: "group",
+                  id: group.id,
+                })}
+                actions={actions}
+                sources={sources.data || []}
+                usage={
+                  <div
+                    className="profile-group-uses flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-3 text-xs"
+                    aria-label="策略组用途"
+                  >
+                    <span className="mr-1 font-medium text-muted-foreground">
+                      引用位置
+                    </span>
+                    {groupUses(draft.ir, group.id).length ? (
+                      groupUses(draft.ir, group.id).map((use) => (
+                        <ActionButton
+                          key={actionLocationKey(use.location)}
+                          className="h-6 min-h-6 min-w-0 rounded-md bg-background px-2 text-xs font-normal text-muted-foreground whitespace-nowrap hover:text-foreground"
+                          onClick={() => {
+                            setPendingRepair(null);
+                            if (use.location.kind !== "default")
+                              setTab(
+                                use.location.kind === "rule"
+                                  ? "rules"
+                                  : "groups",
+                              );
+                            if (use.location.kind === "group")
+                              revealGroup(use.location.id);
+                            setUseFocus(use.location);
+                          }}
+                          variant="outline"
+                          size="sm"
+                        >
+                          {use.label}
+                        </ActionButton>
+                      ))
+                    ) : (
+                      <span className="text-muted-foreground/75">
+                        尚未被默认去向、规则或其他组引用
+                      </span>
+                    )}
+                  </div>
+                }
+                onChange={(value, chosenMembers) =>
+                  update({
+                    ...(chosenMembers
+                      ? includeChosenEntries(chosenMembers)
+                      : {}),
+                    ir: {
+                      ...draft.ir,
+                      groups: draft.ir.groups.map((g, i) =>
+                        i === index ? value : g,
+                      ),
                     },
-                  ],
-                });
-              }}
-              variant="outline"
-            >
-              添加策略组
-            </ActionButton>
-          </div>
-          {draft.ir.groups.map((group, index) => (
-            <details
-              key={group.id}
-              className="rounded-lg border p-4"
-              open={expandedGroups.includes(group.id)}
-              onToggle={(event) => {
-                const open = event.currentTarget.open;
-                setExpandedGroups((ids) => open
-                  ? ids.includes(group.id) ? ids : [...ids, group.id]
-                  : ids.filter((id) => id !== group.id));
-              }}
-            >
-              <summary className="min-w-0 cursor-pointer rounded-sm [overflow-wrap:anywhere] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                <span className="font-medium">{group.name || "未命名策略组"}</span>
-                <span className="mt-2 block text-sm text-muted-foreground">
-                  {({ manual: "手动选择", "url-test": "延迟优选", fallback: "故障切换", "load-balance": "负载均衡" } as Record<string, string>)[group.kind] || group.kind}
-                  {`，${group.members.length} 个固定候选`}
-                </span>
-                <span className="mt-1 block break-words text-sm text-muted-foreground">
-                  {automaticMemberSummary(group, sources.data || [])}
-                </span>
-                <span className="mt-1 block break-words text-sm">
-                  {group.members.slice(0, 3).map((member) => actions.find((action) => action.value === actionValue(member))?.label || "候选连接暂不可用").join("、") || "尚未选择固定候选"}
-                  {group.members.length > 3 ? ` 等 ${group.members.length} 个` : ""}
-                </span>
-                <span className="mt-1 block text-sm text-muted-foreground">
-                  {groupUses(draft.ir, group.id).map((use) => use.label).join("；") || "尚未用于流量分配"}
-                </span>
-              </summary>
-              <div className="mt-4">
-            <GroupEditor
-              value={group}
-              onIntervalFocused={() => setGroupIntervalFocus((previous) => ({ ...previous, id: "" }))}
-              intervalRaw={groupIntervalDrafts[group.id]}
-              onIntervalReset={() => setGroupIntervalDrafts((previous) => {
-                const next = { ...previous };
-                delete next[group.id];
-                return next;
-              })}
-              intervalFocus={groupIntervalFocus.id === group.id ? groupIntervalFocus.request : 0}
-              onIntervalInput={(raw) => {
-                setGroupIntervalDrafts((previous) => ({ ...previous, [group.id]: raw }));
-                update({});
-              }}
-              actionControlID={actionControlID({
-                kind: "group",
-                id: group.id,
-              })}
-              actions={actions}
-              sources={sources.data || []}
-              usage={
-                <div
-                  className="profile-group-uses space-y-2 text-sm"
-                  aria-label="策略组用途"
-                >
-                  {groupUses(draft.ir, group.id).length ? (
-                    groupUses(draft.ir, group.id).map((use) => (
-                      <ActionButton
-                        key={actionLocationKey(use.location)}
-                        onClick={() => {
-                          setPendingRepair(null);
-                          if (use.location.kind !== "default")
-                            setTab(
-                              use.location.kind === "rule" ? "rules" : "groups",
-                            );
-                          if (use.location.kind === "group") revealGroup(use.location.id);
-                          setUseFocus(use.location);
-                        }}
-                        variant="link"
-                      >
-                        {use.label}
-                      </ActionButton>
-                    ))
-                  ) : (
-                    <span>尚未被默认去向、规则或其他组引用</span>
-                  )}
-                </div>
-              }
-              onChange={(value, chosenMembers) =>
-                update({
-                  ...(chosenMembers ? includeChosenEntries(chosenMembers) : {}),
-                  ir: {
-                    ...draft.ir,
-                    groups: draft.ir.groups.map((g, i) =>
-                      i === index ? value : g,
+                  })
+                }
+                onRemove={() => {
+                  const uses = groupUses(draft.ir, group.id);
+                  const remove = () =>
+                    updateIR({
+                      groups: draft.ir.groups.filter(
+                        (item) => item.id !== group.id,
+                      ),
+                    });
+                  if (!uses.length) return remove();
+                  const openedAt = revision.current;
+                  confirm({
+                    title: `移除策略组「${group.name}」？`,
+                    description: (
+                      <>
+                        <ul>
+                          {uses.map((use) => (
+                            <li key={actionLocationKey(use.location)}>
+                              {use.label}
+                            </li>
+                          ))}
+                        </ul>
+                        <p>
+                          这些引用将变为不可用，需要明确选择新的流量去向后才能发布。
+                        </p>
+                      </>
                     ),
-                  },
-                })
-              }
-              onRemove={() => {
-                const uses = groupUses(draft.ir, group.id);
-                const remove = () =>
-                  updateIR({
-                    groups: draft.ir.groups.filter(
-                      (item) => item.id !== group.id,
-                    ),
+                    confirmLabel: "移除策略组",
+                    cancelLabel: "保留策略组",
+                    destructive: true,
+                    onConfirm: () => {
+                      if (openedAt !== revision.current) {
+                        message.warning(
+                          "配置已改变，请重新查看策略组用途后移除。",
+                        );
+                        return;
+                      }
+                      remove();
+                    },
                   });
-                if (!uses.length) return remove();
-                const openedAt = revision.current;
-                confirm({
-                  title: `移除策略组「${group.name}」？`,
-                  description: (
-                    <>
-                      <ul>
-                        {uses.map((use) => (
-                          <li key={actionLocationKey(use.location)}>
-                            {use.label}
-                          </li>
-                        ))}
-                      </ul>
-                      <p>
-                        这些引用将变为不可用，需要明确选择新的流量去向后才能发布。
-                      </p>
-                    </>
-                  ),
-                  confirmLabel: "移除策略组",
-                  cancelLabel: "保留策略组",
-                  destructive: true,
-                  onConfirm: () => {
-                    if (openedAt !== revision.current) {
-                      message.warning(
-                        "配置已改变，请重新查看策略组用途后移除。",
-                      );
-                      return;
-                    }
-                    remove();
-                  },
-                });
-              }}
-            />
-              </div>
-            </details>
-          ))}
+                }}
+              />
+            )}
+          />
         </Section>
       ),
     },
@@ -1459,9 +1798,10 @@ export function ProfileEditor({
       children: (
         <Section
           title="检查配置草稿"
-          description="技术预览用于检查当前草稿；保存与发布需单独操作。正式发布会按所选客户端订阅重新检查。"
+          description="仅预览当前草稿生成的配置，不会自动保存或发布；正式发布时将按各订阅所选的客户端再次校验。"
         >
-          <label className="standalone-label profile-diagnostic-target grid min-w-0 gap-2 text-sm font-medium">
+          <div className="flex min-w-0 flex-wrap items-end gap-3">
+          <label className="standalone-label profile-diagnostic-target grid min-w-0 max-w-sm flex-1 basis-64 gap-2 text-sm font-medium">
             预览客户端
             <ChoiceSelect
               aria-label="预览客户端"
@@ -1474,9 +1814,6 @@ export function ProfileEditor({
                 });
               }}
             />
-            <small>
-              用于此处预览、原生覆盖绑定和新订阅的默认客户端。已有订阅保留各自的客户端与输出方式。
-            </small>
           </label>
           <ActionButton
             leadingIcon={<Eye aria-hidden="true" />}
@@ -1491,6 +1828,10 @@ export function ProfileEditor({
           >
             预览配置
           </ActionButton>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            用于此处预览、原生覆盖绑定及新建订阅时的默认客户端；已有订阅保留各自的客户端与配置模式。
+          </p>
         </Section>
       ),
     },
@@ -1501,6 +1842,7 @@ export function ProfileEditor({
         <Section title="客户端运行设置">
           <RuntimeEditor
             value={draft.ir}
+            targetAdapterID={draft.target.adapterId}
             onChange={updateIR}
             numericResetKey={runtimeNumericLifetime}
             numericIDPrefix={`${editorID}-runtime-`}
@@ -1542,9 +1884,6 @@ export function ProfileEditor({
                         {draft.target.adapterId} {draft.target.version}
                       </strong>
                     </div>
-                    <p className="muted text-sm text-muted-foreground">
-                      查看并编辑完整配置意图。
-                    </p>
                     <ActionButton
                       leadingIcon={<Code aria-hidden="true" />}
                       onClick={() => {
@@ -1584,31 +1923,134 @@ export function ProfileEditor({
   ];
   return (
     <div
-      className={`profile-intent-editor mx-auto w-full min-w-0 space-y-6 ${contentWidth.workspace} [&_[data-slot=input]]:h-auto [&_[data-slot=input]]:min-h-11 [&_input]:scroll-mt-32 [&_textarea]:scroll-mt-32 [&_[role=combobox]]:scroll-mt-32`}
+      className={`profile-intent-editor mx-auto w-full min-w-0 space-y-6 ${contentWidth.workspace} [&_[data-slot=input]]:h-auto [&_[data-slot=input]]:min-h-11 sm:[&_[data-slot=input]]:min-h-9 [&_input]:scroll-mt-32 [&_textarea]:scroll-mt-32 [&_[role=combobox]]:scroll-mt-32`}
       inert={!!sourceTask}
     >
-      <div className="profile-editor-heading flex flex-wrap items-end justify-between gap-4">
-        <PageHeader
-          title={persisted ? draft.name : "新建分流配置"}
-          back={close}
-          backDisabled={save.isPending}
-        />
-      </div>
-      {isNew && <nav aria-label="创建订阅步骤" className="grid grid-cols-3 gap-2 rounded-xl bg-muted/30 p-2">
-        {["添加代理", "设置分流", "检查配置"].map((label, index) => <button key={label} type="button" aria-current={setupStep === index + 1 ? "step" : undefined} onClick={() => { setSetupStep(index + 1); if (index === 2) setTab("inspection"); else if (index === 1) setTab("rules"); }} className={`flex min-w-0 items-center justify-center gap-2 rounded-lg px-2 py-3 text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none ${setupStep === index + 1 ? "bg-background font-medium shadow-sm" : "text-muted-foreground hover:text-foreground"}`}><span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center rounded-full border text-xs">{index + 1}</span>{label}</button>)}
-      </nav>}
-      <div
-        className="profile-publish-action bg-background py-1"
-        role="group"
-        aria-label="保存与检查配置"
-      >
-        <div className="flex flex-wrap items-center justify-end gap-3">
+      {/* Compact Unified Workspace Header Bar */}
+      <header className="profile-editor-heading flex flex-col gap-3 border-b pb-4 lg:flex-row lg:items-center lg:justify-between">
+        <div
+          className="profile-state-strip flex min-w-0 flex-1 flex-wrap items-center gap-3"
+          inert={save.isPending}
+        >
+          <ActionButton
+            leadingIcon={<ArrowLeft aria-hidden="true" />}
+            disabled={save.isPending}
+            onClick={close}
+            variant="ghost"
+            className="-ml-2 shrink-0 whitespace-nowrap"
+          >
+            返回
+          </ActionButton>
+          <h1 className="sr-only">{persisted ? draft.name : "新建分流配置"}</h1>
+          <div className="min-w-0 flex-1 sm:max-w-xs space-y-1.5">
+            <label className="profile-name-field flex min-w-0 items-center gap-2 text-sm font-medium">
+              <span className="sr-only">配置名称</span>
+              <Input
+                className="font-medium"
+                value={draft.name}
+                placeholder="输入配置名称（例如：日常使用）"
+                aria-label="配置名称"
+                aria-describedby={!draft.name.trim() ? `${editorID}-name-guidance` : undefined}
+                autoFocus={focusNameOnOpen}
+                onChange={(event) => update({ name: event.target.value })}
+              />
+            </label>
+            {!draft.name.trim() && (
+              <span id={`${editorID}-name-guidance`} className="block text-xs font-normal text-muted-foreground">
+                填写配置名称后可保存或检查。
+              </span>
+            )}
+            {!draft.name.trim() && nameSuggestions.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5" aria-label="配置名称建议">
+                <span className="text-xs text-muted-foreground">快捷填入：</span>
+                {nameSuggestions.map((suggestion) => (
+                  <button
+                    key={suggestion}
+                    type="button"
+                    onClick={() => update({ name: suggestion })}
+                    className="rounded-md border bg-muted/40 px-2 py-0.5 text-xs text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    {suggestion}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          <div hidden={isNew} className="profile-state relative shrink-0">
+            <details className="profile-linked-details group text-sm">
+              <summary className="inline-flex h-9 cursor-pointer list-none items-center gap-1.5 rounded-md border bg-card px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+                <Link2 aria-hidden="true" className="size-3.5 shrink-0" />
+                <span>
+                  {outputs.isPending
+                    ? outputs.isPaused
+                      ? "等待核对关联订阅…"
+                      : "正在核对此配置的订阅…"
+                    : outputs.isError
+                      ? "关联订阅暂无法核对"
+                      : `关联订阅（${linkedOutputs.length}）`}
+                </span>
+                <ChevronDown
+                  aria-hidden="true"
+                  className="size-3.5 shrink-0 transition-transform group-open:rotate-180"
+                />
+              </summary>
+              <div className="absolute left-0 z-20 mt-2 w-72 rounded-lg border bg-popover p-3 text-popover-foreground shadow-md sm:left-auto sm:right-0">
+                {!outputs.isPending &&
+                  !outputs.isError &&
+                  (linkedOutputs.length ? (
+                    <ul className="space-y-2">
+                      {linkedOutputs.map((item) => (
+                        <li
+                          key={item.id}
+                          className="flex items-center justify-between gap-2 rounded-lg border bg-muted/30 px-2.5 py-2"
+                        >
+                          <span className="min-w-0 truncate text-xs font-medium text-foreground">
+                            {item.name}
+                          </span>
+                          <span className="flex shrink-0 items-center gap-1">
+                            <Badge variant="outline" className="h-5 px-1.5 py-0 font-mono text-[10px]">
+                              {item.target.adapterId}
+                            </Badge>
+                            <Badge variant="secondary" className="h-5 px-1.5 py-0 text-[10px] font-normal">
+                              {item.mode === "nodes-only" ? "纯节点" : "完整配置"}
+                            </Badge>
+                            {item.status === "revoked" && (
+                              <Badge variant="destructive" className="h-5 px-1.5 py-0 text-[10px]">
+                                已撤销
+                              </Badge>
+                            )}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="text-xs text-muted-foreground">暂无关联订阅</p>
+                  ))}
+              </div>
+            </details>
+          </div>
+        </div>
+        <div
+          className="profile-publish-action flex shrink-0 flex-wrap items-center justify-end gap-2.5"
+          role="group"
+          aria-label="保存与检查配置"
+        >
           <span
-            className="profile-save-state mr-auto text-sm text-muted-foreground"
+            className="profile-save-state inline-flex items-center gap-1.5 rounded-md bg-muted/60 px-2.5 py-1 text-xs font-medium text-muted-foreground"
             role="status"
             aria-live="polite"
             aria-atomic="true"
           >
+            <span
+              aria-hidden="true"
+              className={`size-1.5 rounded-full ${
+                save.isPending
+                  ? "bg-warning animate-pulse"
+                  : !persisted || changed || codeDirty
+                    ? "bg-warning"
+                    : "bg-success"
+              }`}
+            />
             {save.isPending
               ? "正在保存草稿，请等待结果。"
               : saved && !codeDirty
@@ -1619,135 +2061,109 @@ export function ProfileEditor({
                   ? "草稿尚未保存"
                   : "已保存草稿"}
           </span>
-          <div className={"flex flex-wrap items-center gap-2"}>
-            <ActionButton
-              leadingIcon={<SaveOutlined aria-hidden="true" />}
-              aria-label="保存草稿"
-              aria-busy={save.isPending}
-              onClick={async () => {
-                if (submitting.current || sourceOwner.current || draftConflict)
-                  return;
-                setError(null);
-                if (!checkDestinations()) return;
-                submitting.current = true;
-                try {
-                  await save.mutateAsync();
-                } catch {
-                  /* The mutation reports the failure and retains the draft. */
-                } finally {
-                  submitting.current = false;
-                }
-              }}
-              disabled={
-                !draft.name.trim() ||
-                codeDirty ||
-                save.isPending ||
-                draftConflict ||
-                !!sourceTask ||
-                unavailableSources.length > 0
+          {/* Keep commands in their own node: a live status sibling must not
+              make modal isolation hide each command individually. */}
+          <div className="flex flex-wrap items-center justify-end gap-2.5">
+          <ActionButton
+            className="whitespace-nowrap"
+            leadingIcon={<SaveOutlined aria-hidden="true" />}
+            aria-label="保存草稿"
+            aria-busy={save.isPending}
+            onClick={async () => {
+              if (submitting.current || sourceOwner.current || draftConflict)
+                return;
+              setError(null);
+              if (!checkDestinations()) return;
+              submitting.current = true;
+              try {
+                await save.mutateAsync();
+              } catch {
+                /* The mutation reports the failure and retains the draft. */
+              } finally {
+                submitting.current = false;
               }
-              variant="outline"
-              pending={!!save.isPending}
-            >
-              保存草稿
-            </ActionButton>
-            {isNew && setupStep < 3 && <ActionButton disabled={save.isPending || !!sourceTask} onClick={() => { setSetupStep(setupStep + 1); setTab(setupStep === 1 ? "rules" : "inspection"); }}>下一步：{setupStep === 1 ? "设置分流" : "检查配置"}</ActionButton>}
+            }}
+            disabled={
+              !draft.name.trim() ||
+              codeDirty ||
+              save.isPending ||
+              draftConflict ||
+              !!sourceTask ||
+              unavailableSources.length > 0
+            }
+            variant="outline"
+            pending={!!save.isPending}
+          >
+            保存草稿
+          </ActionButton>
+          {isNew && setupStep < 3 && (
             <ActionButton
-              hidden={isNew && setupStep < 3}
-              aria-label={!persisted || changed ? "保存并检查" : "检查发布"}
-              aria-busy={save.isPending}
-              disabled={
-                !draft.name.trim() ||
-                codeDirty ||
-                save.isPending ||
-                draftConflict ||
-                !!sourceTask ||
-                unavailableSources.length > 0
-              }
-              onClick={async () => {
-                if (submitting.current || sourceOwner.current || draftConflict)
-                  return;
-                setError(null);
-                if (!checkDestinations()) return;
-                submitting.current = true;
-                const handoffRevision = revision.current;
-                const handoffOrigin = location.hash;
-                try {
-                  if (!persisted || changed) await save.mutateAsync();
-                  if (revision.current !== handoffRevision) return;
-                  replaceView(handoffOrigin, () => {
-                    setPublicationProfile(payload());
-                    setRepairingReview(false);
-                    setReviewRevision(handoffRevision);
-                    setReviewOpen(true);
-                  });
-                } catch {
-                  /* The mutation keeps the editable draft and reports the failure. */
-                } finally {
-                  submitting.current = false;
-                }
+              className="whitespace-nowrap"
+              disabled={save.isPending || !!sourceTask}
+              onClick={() => {
+                setSetupStep(setupStep + 1);
+                setTab(setupStep === 1 ? "rules" : "inspection");
               }}
-              variant="default"
-              pending={!!save.isPending}
             >
-              {!persisted || changed ? "保存并检查" : "检查发布"}
+              下一步：{setupStep === 1 ? "设置分流" : "检查配置"}
             </ActionButton>
+          )}
+          <ActionButton
+            className="whitespace-nowrap"
+            hidden={isNew && setupStep < 3}
+            aria-label={!persisted || changed ? "保存并检查" : "检查发布"}
+            aria-busy={save.isPending}
+            disabled={
+              !draft.name.trim() ||
+              codeDirty ||
+              save.isPending ||
+              draftConflict ||
+              !!sourceTask ||
+              unavailableSources.length > 0
+            }
+            onClick={async () => {
+              if (submitting.current || sourceOwner.current || draftConflict)
+                return;
+              setError(null);
+              if (!checkDestinations()) return;
+              submitting.current = true;
+              const handoffRevision = revision.current;
+              const handoffOrigin = location.hash;
+              try {
+                if (!persisted || changed) await save.mutateAsync();
+                if (revision.current !== handoffRevision) return;
+                replaceView(handoffOrigin, () => {
+                  setPublicationProfile(payload());
+                  setRepairingReview(false);
+                  setReviewRevision(handoffRevision);
+                  setReviewOpen(true);
+                });
+              } catch {
+                /* The mutation keeps the editable draft and reports the failure. */
+              } finally {
+                submitting.current = false;
+              }
+            }}
+            variant="default"
+            pending={!!save.isPending}
+          >
+            {!persisted || changed ? "保存并检查" : "检查发布"}
+          </ActionButton>
           </div>
         </div>
-      </div>
-      <div
-        className="profile-state-strip flex flex-wrap items-end gap-4"
-        inert={save.isPending}
-      >
-        <label className="profile-name-field grid min-w-0 flex-1 gap-2 text-sm font-medium">
-          配置名称
-          <Input
-            value={draft.name}
-            placeholder="例如：日常使用"
-            aria-label="配置名称"
-            aria-describedby={!draft.name.trim() ? `${editorID}-name-guidance` : undefined}
-            autoFocus={focusNameOnOpen}
-            onChange={(event) => update({ name: event.target.value })}
-          />
-          {!draft.name.trim() && (
-            <span id={`${editorID}-name-guidance`} className="text-sm font-normal text-muted-foreground">
-              填写配置名称后可保存或检查。
-            </span>
-          )}
-        </label>
-        <div hidden={isNew} className="profile-state grid gap-2 text-xs text-muted-foreground">
-          <details className="profile-linked-details text-sm [&>summary]:cursor-pointer [&>p]:mt-2 [&>ul]:mt-2">
-            <summary>
-              {outputs.isPending
-                ? outputs.isPaused
-                  ? "等待核对关联订阅…"
-                  : "正在核对此配置的订阅…"
-                : outputs.isError
-                  ? "关联订阅暂无法核对"
-                  : `关联订阅（${linkedOutputs.length}）`}
-            </summary>
-            {!outputs.isPending &&
-              !outputs.isError &&
-              (linkedOutputs.length ? (
-                <ul>
-                  {linkedOutputs.map((item) => (
-                    <li key={item.id}>
-                      <span className="block font-medium">{item.name}</span>{" "}
-                      <Metadata className="text-muted-foreground">
-                        <MetadataItem>{item.target.adapterId}</MetadataItem>
-                        <MetadataItem>{item.mode === "nodes-only" ? "纯节点" : "完整配置"}</MetadataItem>
-                        {item.status === "revoked" && <MetadataItem>已撤销</MetadataItem>}
-                      </Metadata>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p>暂无关联订阅</p>
-              ))}
-            {boundOutput && <p>从「{boundOutput.name}」打开</p>}
-          </details>
-        </div>
-      </div>
+      </header>
+      {isNew && <nav aria-label="创建订阅步骤" className="flex flex-wrap items-center gap-x-1 gap-y-2">
+        {["添加代理", "设置分流", "检查配置"].map((label, index) => {
+          const current = setupStep === index + 1;
+          const done = setupStep > index + 1;
+          return <div key={label} className="flex min-w-0 items-center gap-1">
+            {index > 0 && <span aria-hidden="true" className={`h-px w-6 sm:w-10 ${done || current ? "bg-primary/60" : "bg-border"}`} />}
+            <button type="button" aria-current={current ? "step" : undefined} onClick={() => { setSetupStep(index + 1); if (index === 2) setTab("inspection"); else if (index === 1) setTab("rules"); }} className={`flex min-h-11 sm:min-h-9 min-w-0 items-center gap-2 rounded-md px-2 text-sm outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50 motion-reduce:transition-none ${current ? "font-medium text-foreground" : done ? "text-foreground/80 hover:text-foreground" : "text-muted-foreground hover:text-foreground"}`}>
+              <span aria-hidden="true" className={`flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-medium tabular-nums ${current ? "bg-primary text-primary-foreground" : done ? "bg-primary/10 text-primary" : "border bg-card"}`}>{index + 1}</span>{label}
+            </button>
+          </div>;
+        })}
+      </nav>}
       {draftConflict && (
         <ProfileDraftConflict profileID={draft.id} onClose={onClose} />
       )}
@@ -1768,65 +2184,69 @@ export function ProfileEditor({
         <div className="profile-editor space-y-6">
           <section
             hidden={isNew && setupStep === 3}
-            className="surface profile-intent-task @container/profile-task scroll-mt-32 rounded-lg border bg-card p-5 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="surface profile-intent-task @container/profile-task scroll-mt-32 rounded-lg border bg-card p-4 outline-none focus-visible:ring-2 focus-visible:ring-ring"
             aria-label="连接与流量"
             id={`${editorID}-connections`}
             tabIndex={-1}
           >
-            <div className={`profile-intent-grid grid gap-6 ${isNew ? "" : "@min-[44rem]/profile-task:grid-cols-2"} [&>div]:min-w-0 [&_h2]:mb-4 [&_h2]:font-semibold`}>
-              <div hidden={isNew && setupStep !== 2} className="profile-traffic-task space-y-4 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-right-1 motion-safe:duration-200">
-                <h2>默认流量去向</h2>
-                <label
-                  className="standalone-label default-route grid min-w-0 gap-2 text-sm font-medium"
-                  id={actionControlID({ kind: "default" })}
-                >
-                  {draft.ir.rules.length ? "未匹配规则的流量" : "所有流量"}
-                  <ChoiceSelect
-                    aria-label="默认流量行为"
-                    aria-describedby={
-                      actions.some(
-                        (option) =>
-                          option.referenceID &&
-                          option.value === actionValue(draft.ir.defaultAction),
+            <div className={`profile-intent-grid grid gap-4 ${isNew ? "" : "@min-[44rem]/profile-task:grid-cols-2"} [&>div]:min-w-0`}>
+              <div hidden={isNew && setupStep !== 2} className="profile-traffic-task space-y-2.5 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-right-1 motion-safe:duration-200">
+                <h2 className="text-sm font-semibold text-foreground">默认流量去向</h2>
+                <div className="flex flex-wrap items-end gap-2">
+                  <label
+                    className="standalone-label default-route grid min-w-[200px] flex-1 gap-1.5 text-xs font-medium text-muted-foreground"
+                    id={actionControlID({ kind: "default" })}
+                  >
+                    {draft.ir.rules.length ? "未匹配规则的流量" : "所有流量"}
+                    <ChoiceSelect
+                      aria-label="默认流量行为"
+                      className="[&>span]:truncate [&>span]:whitespace-nowrap"
+                      aria-describedby={
+                        actions.some(
+                          (option) =>
+                            option.referenceID &&
+                            option.value === actionValue(draft.ir.defaultAction),
+                        )
+                          ? `${actionControlID({ kind: "default" })}-references`
+                          : undefined
+                      }
+                      value={actionValue(draft.ir.defaultAction)}
+                      selectedLabel={actionDisplayLabel(draft.ir.defaultAction)}
+                      searchable
+                      options={actions.map((option) => ({
+                        ...option,
+                        description: option.referenceID || option.detail,
+                      }))}
+                      onValueChange={(value) => {
+                        if (value === undefined) return;
+                        const action = parseAction(value);
+                        update({
+                          ir: { ...draft.ir, defaultAction: action },
+                          ...includeChosenEntries([action]),
+                        });
+                      }}
+                    />
+                  </label>
+                  <ActionButton
+                    className="profile-candidate-action shrink-0 whitespace-nowrap"
+                    aria-label="默认流量：使用多个候选连接…"
+                    onClick={() =>
+                      openGroupTask(
+                        { kind: "default", expected: draft.ir.defaultAction },
+                        draft.ir.rules.length ? "未匹配规则的流量" : "所有流量",
                       )
-                        ? `${actionControlID({ kind: "default" })}-references`
-                        : undefined
                     }
-                    value={actionValue(draft.ir.defaultAction)}
-                    searchable
-                    options={actions.map((option) => ({
-                      ...option,
-                      description: option.referenceID || option.detail,
-                    }))}
-                    onValueChange={(value) => {
-                      if (value === undefined) return;
-                      const action = parseAction(value);
-                      update({
-                        ir: { ...draft.ir, defaultAction: action },
-                        ...includeChosenEntries([action]),
-                      });
-                    }}
-                  />
-                </label>
+                    variant="outline"
+                  >
+                    使用多个候选连接…
+                  </ActionButton>
+                </div>
                 <ActionReferenceDetails
                   controlID={actionControlID({ kind: "default" })}
                   location="默认去向"
                   references={[draft.ir.defaultAction]}
                   actions={actions}
                 />
-                <ActionButton
-                  className="profile-candidate-action flex flex-wrap items-center gap-2"
-                  aria-label="默认流量：使用多个候选连接…"
-                  onClick={() =>
-                    openGroupTask(
-                      { kind: "default", expected: draft.ir.defaultAction },
-                      draft.ir.rules.length ? "未匹配规则的流量" : "所有流量",
-                    )
-                  }
-                  variant="outline"
-                >
-                  使用多个候选连接…
-                </ActionButton>
                 {/* Keep the announcer mounted; an empty consequence has no visual card. */}
                 <div
                   className="profile-traffic-outcome space-y-2 rounded-lg bg-muted p-4 text-sm empty:sr-only"
@@ -1836,7 +2256,20 @@ export function ProfileEditor({
                     !draft.ir.rules.length &&
                     draft.ir.defaultAction.kind === "direct" &&
                     (endpoints.length > 0 || selectedEntries.length > 0) && (
-                      <p>已导入的连接尚未用于分流。</p>
+                      <>
+                        <p>已导入的连接尚未用于分流。</p>
+                        {draft.mode !== "nodes-only" && boundOutput?.mode !== "nodes-only" && (
+                          <ActionButton
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="max-w-full whitespace-normal py-2 text-center"
+                            onClick={applyDefaultProxyGroup}
+                          >
+                            一键创建「节点选择」组并设为默认去向
+                          </ActionButton>
+                        )}
+                      </>
                     )}
                   {nativeOverride && (
                     <p>
@@ -1851,10 +2284,17 @@ export function ProfileEditor({
                   )}
                 </div>
               </div>
-              <div hidden={isNew && setupStep !== 1} className={`profile-input-task space-y-4 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-right-1 motion-safe:duration-200 ${isNew ? "" : "@min-[44rem]/profile-task:border-l @min-[44rem]/profile-task:pl-6"}`}>
-                <div className="profile-source-summary flex flex-wrap items-center justify-between gap-3 [&>h2]:mb-0 [&>span]:w-full">
-                  <h2>代理连接</h2>
+              <div hidden={isNew && setupStep !== 1} className={`profile-input-task space-y-2.5 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-right-1 motion-safe:duration-200 ${isNew ? "" : "@min-[44rem]/profile-task:border-l @min-[44rem]/profile-task:pl-5"}`}>
+                <div className="profile-source-summary flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-sm font-semibold text-foreground">代理连接</h2>
+                    <span className="profile-source-identity inline-flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                      {sourceSummary}
+                    </span>
+                  </div>
                   <ActionButton
+                    className="h-8 min-h-8 whitespace-nowrap text-xs"
+                    size="sm"
                     ref={sourceDisclosure}
                     aria-label={sourceExpanded ? "收起来源设置" : sourceDisclosureLabel}
                     aria-expanded={sourceExpanded}
@@ -1871,12 +2311,9 @@ export function ProfileEditor({
                   >
                     {sourceExpanded ? "收起来源设置" : sourceDisclosureLabel}
                   </ActionButton>
-                  <span className="profile-source-identity flex flex-wrap items-center gap-2">
-                    {sourceSummary}
-                  </span>
                 </div>
                 <div
-                  className="profile-input-result grid gap-2 rounded-lg bg-muted/50 p-3 text-sm text-muted-foreground"
+                  className="profile-input-result flex flex-wrap items-center gap-x-3 gap-y-1 text-sm tabular-nums text-muted-foreground [&_strong]:font-medium [&_strong]:text-foreground"
                   aria-live="polite"
                 >
                   {effectiveInputs.status === "pending" ? (
@@ -1906,10 +2343,7 @@ export function ProfileEditor({
                     <strong>平台入口暂无法核对</strong>
                   ) : (
                     selectedEntries.length > 0 && (
-                      <>
-                        <strong>平台入口：{selectedEntries.length} 个</strong>
-                        <span>平台入口凭据在发布时解析。</span>
-                      </>
+                      <strong>平台入口：{selectedEntries.length} 个</strong>
                     )
                   ))}
                   {missingEntryCount > 0 && (
@@ -1919,7 +2353,7 @@ export function ProfileEditor({
                   )}
                   {effectiveInputs.status === "empty" &&
                     effectiveInputs.mode !== "manual" && (
-                      <span>自己的连接处理后为空，已有路由引用仍保留。</span>
+                      <span>筛选处理后没有可用节点；原有的分流去向引用已保留。</span>
                     )}
                 </div>
                 <div
@@ -2037,9 +2471,10 @@ export function ProfileEditor({
                   )}
                   {!!entryOptions.length && (
                     <label className="standalone-label grid min-w-0 gap-2 text-sm font-medium">
-                      平台分配的入口
+                      平台线路
                       <MultiChoice
                         aria-label="使用的平台入口"
+                        placeholder="选择要加入此配置的平台线路"
                         value={draft.platformEntryIds || []}
                         searchable
                         onValueChange={(platformEntryIds) =>
@@ -2054,48 +2489,65 @@ export function ProfileEditor({
                     </label>
                   )}
 
-                  <Accordion type="multiple">
-                    {[
-                      {
-                        key: "nodes",
-                        label: "查看有效连接明细",
-                        children: (
-                          <DataTable
-                            rowKey="id"
-                            rows={endpoints}
-                            columns={[
-                              { title: "名称", accessor: "name" },
-                              { title: "地区", accessor: "region" },
-                              {
-                                title: "协议",
-                                render: (_, node) => node.connection.protocol,
-                              },
-                            ]}
-                            pageSize={8}
-                            compact
-                          />
-                        ),
-                      },
-                    ].map((section) => (
-                      <AccordionItem
-                        key={section.key}
-                        value={String(section.key)}
-                        disabled={
-                          "collapsible" in section &&
-                          section.collapsible === "disabled"
-                        }
-                      >
-                        <AccordionTrigger>{section.label}</AccordionTrigger>
-                        <AccordionContent
-                          forceMount
-                          className="data-[state=closed]:hidden"
+                  {endpoints.length > 0 && (
+                    <Accordion type="multiple">
+                      {[
+                        {
+                          key: "nodes",
+                          label: `已导入的外部节点（${endpoints.length}）`,
+                          children: (
+                            <DataTable
+                              rowKey="id"
+                              rows={endpoints}
+                              columns={[
+                                { title: "名称", accessor: "name" },
+                                { title: "地区", accessor: "region" },
+                                {
+                                  title: "协议",
+                                  render: (_, node) => node.connection.protocol,
+                                },
+                              ]}
+                              pageSize={8}
+                              compact
+                            />
+                          ),
+                        },
+                      ].map((section) => (
+                        <AccordionItem
+                          key={section.key}
+                          value={String(section.key)}
+                          disabled={
+                            "collapsible" in section &&
+                            section.collapsible === "disabled"
+                          }
                         >
-                          {section.children}
-                        </AccordionContent>
-                      </AccordionItem>
-                    ))}
-                  </Accordion>
+                          <AccordionTrigger>{section.label}</AccordionTrigger>
+                          <AccordionContent
+                            forceMount
+                            className="data-[state=closed]:hidden"
+                          >
+                            {section.children}
+                          </AccordionContent>
+                        </AccordionItem>
+                      ))}
+                    </Accordion>
+                  )}
                 </div>
+                {isNew && setupStep === 1 && hasChosenConnections && (
+                  <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-4">
+                    <ActionButton
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setSetupStep(3);
+                        setTab("inspection");
+                      }}
+                    >
+                      跳过分流，直接检查配置
+                    </ActionButton>
+                  </div>
+                )}
               </div>
             </div>
             <SourceSelectionIssues
@@ -2317,17 +2769,36 @@ export function ProfileEditor({
                 }
               >
                 {
-                  "原文和原绑定已保留；到运行设置中检查，不能按当前草稿客户端直接发布。"
+                  "原文与原客户端绑定已保留；请前往「运行设置」调整，当前无法直接按新客户端发布。"
                 }
               </Notice>
             )}
             {nativeOverride && draft.mode === "nodes-only" && (
-              <Notice tone="warning" title="原生覆盖不能用于纯节点默认输出">
+              <Notice tone="warning" title="纯节点模式不支持原生覆盖">
                 {"原文仍保留。请在运行设置中选择完整配置，或明确移除覆盖。"}
               </Notice>
             )}
           </section>
-          {isNew && setupStep === 3 && <section aria-label="配置摘要" className="space-y-4 rounded-xl border bg-card p-5">
+          {isNew && setupStep === 3 && unusedConnectionsWithDirectDefault && (
+            <Notice
+              tone="warning"
+              title="已选代理连接尚未用于分流"
+              action={
+                <ActionButton
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="max-w-full whitespace-normal py-2 text-center"
+                  onClick={applyDefaultProxyGroup}
+                >
+                  一键设为「节点选择」默认去向
+                </ActionButton>
+              }
+            >
+              当前默认流量去向仍为「直连」。若要让流量走代理，可一键创建含全部连接的「节点选择」策略组。
+            </Notice>
+          )}
+          {isNew && setupStep === 3 && <section aria-label="配置摘要" className="space-y-4 rounded-lg border bg-card p-5">
             <h2 className="font-semibold">发布前确认</h2>
             <dl className="grid gap-4 text-sm sm:grid-cols-3">
               <div><dt className="text-muted-foreground">配置名称</dt><dd className="mt-1 font-medium wrap-anywhere">{draft.name || "尚未命名"}</dd></div>
@@ -2342,10 +2813,12 @@ export function ProfileEditor({
               onValueChange={(key) => {
                 setPendingRepair(null);
                 setTab(key);
+                if (isNew) setSetupStep(key === "inspection" ? 3 : 2);
               }}
             >
               {
-                <ScrollableTabsList aria-label="配置内容">
+                <div className="border-b">
+                <ScrollableTabsList aria-label="配置内容" variant="line" className="gap-5 px-0">
                   {editorTabs.map((section) => (
                     <TabsTrigger
                       key={section.key}
@@ -2357,6 +2830,7 @@ export function ProfileEditor({
                     </TabsTrigger>
                   ))}
                 </ScrollableTabsList>
+                </div>
               }
               {editorTabs.map((section) => (
                 <TabsContent key={section.key} value={String(section.key)}
@@ -2403,7 +2877,7 @@ export function ProfileEditor({
               onClick={() => {
                 if (!groupTask || groupTaskOwner.current !== groupTask) return;
                 if (groupTask.group.kind !== "manual" && newGroupInterval !== undefined && newGroupInterval !== "" && exactDraftInteger(newGroupInterval) === undefined) {
-                  setGroupTaskError("请完成测试间隔输入，使用大于零的整数秒数。");
+                  setGroupTaskError("测试间隔请填写大于 0 的整数（秒）。");
                   setGroupIntervalFocus((previous) => ({ id: groupTask.group.id, request: previous.request + 1 }));
                   return;
                 }
@@ -2465,6 +2939,7 @@ export function ProfileEditor({
               onIntervalReset={() => setNewGroupInterval(undefined)}
               onIntervalInput={setNewGroupInterval}
               intervalFocus={groupIntervalFocus.id === groupTask.group.id ? groupIntervalFocus.request : 0}
+              targetAdapterID={draft.target.adapterId}
               actionControlID={`${editorID}-new-group`}
               actions={groupTaskActions}
               sources={sources.data || []}
@@ -2635,1163 +3110,3 @@ export function ProfileEditor({
     </div>
   );
 }
-function GroupEditor({
-  onIntervalFocused,
-  onIntervalReset,
-  intervalRaw,
-  onIntervalInput,
-  intervalFocus,
-  value,
-  onChange,
-  onRemove,
-  actions,
-  sources,
-  actionControlID,
-  usage,
-}: {
-  onIntervalFocused: () => void;
-  onIntervalReset: () => void;
-  intervalRaw?: string;
-  onIntervalInput: (raw: string) => void;
-  intervalFocus: number;
-  value: Group;
-  actionControlID: string;
-  onChange: (g: Group, chosenMembers?: ActionRef[]) => void;
-  onRemove?: () => void;
-  actions: ActionOption[];
-  sources: Source[];
-  usage?: ReactNode;
-}) {
-  const [testSections, setTestSections] = useState<string[]>([]);
-  useLayoutEffect(() => {
-    if (intervalFocus) setTestSections((previous) => previous.includes("policy") ? previous : [...previous, "policy"]);
-  }, [intervalFocus]);
-  const dynamicEnabled = value.dynamic != null;
-  const hasConditions = hasDynamicConditions(value.dynamic);
-  const updateDynamic = (dynamic: NonNullable<Group["dynamic"]>) =>
-    onChange({
-      ...value,
-      dynamic: Object.fromEntries(
-        Object.entries(dynamic).filter(([, condition]) =>
-          Array.isArray(condition)
-            ? condition.length > 0
-            : condition !== undefined && condition !== "",
-        ),
-      ),
-    });
-  return (
-    <div
-      className="group-card mb-4 space-y-4 rounded-lg border p-4"
-      role="group"
-      aria-label={`策略组「${value.name || "未命名"}」`}
-    >
-      <div className="form-grid grid gap-4 sm:grid-cols-2 [&>label]:grid [&>label]:gap-2 [&>label]:text-sm">
-        <label>
-          策略组名称
-          <Input
-            value={value.name}
-            className="scroll-mb-1"
-            aria-label="策略组名称"
-            onChange={(e) => onChange({ ...value, name: e.target.value })}
-          />
-        </label>
-        <label>
-          选择策略
-          <ChoiceSelect
-            value={value.kind}
-            options={[
-              { value: "manual", label: "手动选择" },
-              { value: "url-test", label: "延迟优选" },
-              { value: "fallback", label: "故障切换" },
-              { value: "load-balance", label: "负载均衡" },
-            ]}
-            onValueChange={(kind) => {
-              if (kind === undefined) return;
-              if (kind === "manual") onIntervalReset();
-              return onChange({
-                ...value,
-                kind,
-                testUrl:
-                  kind === "manual"
-                    ? undefined
-                    : value.testUrl || "https://www.gstatic.com/generate_204",
-                intervalSeconds:
-                  kind === "manual" ? undefined : value.intervalSeconds || 300,
-                strategy:
-                  kind === "load-balance"
-                    ? value.strategy || "consistent-hashing"
-                    : undefined,
-                toleranceMs:
-                  kind === "url-test" ? (value.toleranceMs ?? 50) : undefined,
-              });
-            }}
-          />
-        </label>
-      </div>
-      {usage}
-      <label
-        className="standalone-label grid min-w-0 gap-2 text-sm font-medium"
-        id={actionControlID}
-      >
-        固定成员
-        <MultiChoice
-          aria-label={`策略组「${value.name}」的固定成员`}
-          aria-describedby={
-            actions.some(
-              (option) =>
-                option.referenceID &&
-                value.members.some(
-                  (reference) => actionValue(reference) === option.value,
-                ),
-            )
-              ? `${actionControlID}-references`
-              : undefined
-          }
-          value={value.members.map(actionValue)}
-          onValueChange={(members) => {
-            const chosen = members.map(parseAction);
-            onChange({ ...value, members: chosen }, chosen);
-          }}
-          searchable
-          placeholder="选择节点或其他策略组"
-          options={actions
-            .filter((a) => a.value !== `group:${value.id}`)
-            .map((option) => ({
-              ...option,
-              description: option.referenceID || option.detail,
-            }))}
-        />
-      </label>
-      <ActionReferenceDetails
-        controlID={actionControlID}
-        location={`策略组「${value.name}」成员`}
-        references={value.members}
-        actions={actions}
-      />
-      <div className="group-automatic-members space-y-3 rounded-lg bg-muted/50 p-4">
-        <div className="group-automatic-heading flex flex-wrap justify-between gap-2">
-          <label htmlFor={`${actionControlID}-automatic`}>自动加入连接</label>
-          <Switch
-            id={`${actionControlID}-automatic`}
-            aria-label="自动加入连接"
-            aria-describedby={`${actionControlID}-automatic-state${hasConditions ? ` ${actionControlID}-automatic-clear` : ""}`}
-            checked={dynamicEnabled}
-            onCheckedChange={(enabled) =>
-              onChange({ ...value, dynamic: enabled ? {} : undefined })
-            }
-          />
-        </div>
-        <div
-          id={`${actionControlID}-automatic-state`}
-          className="group-automatic-state text-sm text-muted-foreground"
-          aria-live="polite"
-        >
-          {!dynamicEnabled
-            ? "仅固定成员"
-            : hasConditions
-              ? "按条件自动加入"
-              : "当前配置中的全部连接"}
-        </div>
-        {hasConditions && (
-          <small id={`${actionControlID}-automatic-clear`}>
-            关闭将清除筛选条件
-          </small>
-        )}
-        {dynamicEnabled && (
-          <Accordion type="multiple">
-            {[
-              {
-                key: "dynamic",
-                label: "筛选条件",
-                children: (
-                  <>
-                    <FilterFields
-                      value={value.dynamic || {}}
-                      onChange={updateDynamic}
-                    />
-                    <label className="standalone-label grid min-w-0 gap-2 text-sm font-medium">
-                      限定来源
-                      <ChoiceSelect
-                        clearable
-                        value={value.dynamic?.sourceId}
-                        aria-label="限定来源"
-                        placeholder="不限来源"
-                        options={sources.map((s) => ({
-                          value: s.id,
-                          label: s.name,
-                        }))}
-                        onValueChange={(sourceId) =>
-                          updateDynamic({ ...value.dynamic, sourceId })
-                        }
-                      />
-                    </label>
-                  </>
-                ),
-              },
-            ].map((section) => (
-              <AccordionItem
-                key={section.key}
-                value={String(section.key)}
-                disabled={
-                  "collapsible" in section && section.collapsible === "disabled"
-                }
-              >
-                <AccordionTrigger>{section.label}</AccordionTrigger>
-                <AccordionContent
-                  forceMount
-                  className="data-[state=closed]:hidden"
-                >
-                  {section.children}
-                </AccordionContent>
-              </AccordionItem>
-            ))}
-          </Accordion>
-        )}
-      </div>
-      {value.kind !== "manual" && (
-        <Accordion type="multiple" value={testSections} onValueChange={setTestSections}>
-          {[
-            {
-              key: "policy",
-              label: "策略参数",
-              children: (
-                <>
-                  <div className="form-grid grid gap-4 sm:grid-cols-2 [&>label]:grid [&>label]:gap-2 [&>label]:text-sm">
-                    <label>
-                      测试地址
-                      <Input
-                        value={value.testUrl}
-                        placeholder="https://www.gstatic.com/generate_204"
-                        onChange={(e) =>
-                          onChange({ ...value, testUrl: e.target.value })
-                        }
-                      />
-                    </label>
-                    <label>
-                      测试间隔（秒）
-                      <DraftIntegerInput
-                        value={value.intervalSeconds}
-                        raw={intervalRaw}
-                        focusRequest={intervalFocus}
-                        onFocusHandled={onIntervalFocused}
-                        onInput={(raw) => {
-                          onIntervalInput(raw);
-                          const interval = raw === "" ? 300 : exactDraftInteger(raw);
-                          if (interval !== undefined) onChange({ ...value, intervalSeconds: interval });
-                        }}
-                      />
-                    </label>
-                  </div>
-                  {value.kind === "load-balance" && (
-                    <label className="standalone-label grid min-w-0 gap-2 text-sm font-medium">
-                      均衡方式
-                      <ChoiceSelect
-                        value={value.strategy || "consistent-hashing"}
-                        options={[
-                          { value: "consistent-hashing", label: "一致性哈希" },
-                          { value: "round-robin", label: "轮询" },
-                        ]}
-                        onValueChange={(strategy) => {
-                          if (strategy === undefined) return;
-                          return onChange({ ...value, strategy });
-                        }}
-                      />
-                    </label>
-                  )}
-                </>
-              ),
-            },
-          ].map((section) => (
-            <AccordionItem
-              key={section.key}
-              value={String(section.key)}
-              disabled={
-                "collapsible" in section && section.collapsible === "disabled"
-              }
-            >
-              <AccordionTrigger>{section.label}</AccordionTrigger>
-              <AccordionContent
-                forceMount
-                className="data-[state=closed]:hidden"
-              >
-                {section.children}
-              </AccordionContent>
-            </AccordionItem>
-          ))}
-        </Accordion>
-      )}
-      {onRemove && (
-        <ActionButton
-          className="remove-inline"
-          onClick={onRemove}
-          leadingIcon={<Trash2 aria-hidden="true" />}
-          variant="destructive"
-          size="sm"
-        >
-          移除策略组
-        </ActionButton>
-      )}
-    </div>
-  );
-}
-function MatchEditor({
-  value,
-  onChange,
-  resources,
-  nested = false,
-  depth = 0,
-  onRemove,
-}: {
-  value: MatchExpression;
-  onChange: (m: MatchExpression, selectedResource?: RuleResource) => void;
-  resources: RuleResource[];
-  nested?: boolean;
-  depth?: number;
-  onRemove?: () => void;
-}) {
-  const confirm = useConfirm();
-  const [menuOpen, setMenuOpen] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
-  const latest = useRef({ value, onChange });
-  const pending = useRef<{
-    value: MatchExpression;
-    destroy: () => void;
-  } | null>(null);
-  const focusFrame = useRef<number | null>(null);
-  useLayoutEffect(() => {
-    latest.current = { value, onChange };
-    if (pending.current && pending.current.value !== value) {
-      pending.current.destroy();
-      pending.current = null;
-    }
-  });
-  useLayoutEffect(
-    () => () => {
-      pending.current?.destroy();
-      pending.current = null;
-      if (focusFrame.current !== null) cancelAnimationFrame(focusFrame.current);
-    },
-    [],
-  );
-  const focusValue = (last = false) => {
-    if (focusFrame.current !== null) cancelAnimationFrame(focusFrame.current);
-    focusFrame.current = requestAnimationFrame(() => {
-      const fields = root.current?.querySelectorAll<HTMLElement>(
-        '[aria-label="规则匹配值"], [aria-label="匹配规则文件"]',
-      );
-      const field = fields?.[last ? fields.length - 1 : 0];
-      (
-        field ||
-        root.current?.querySelector<HTMLElement>('[aria-label="条件操作"]')
-      )?.focus();
-    });
-  };
-  const confirmReplacement = (next: MatchExpression, description: string) => {
-    if (pending.current) return;
-    const captured = value;
-    const active = document.activeElement as HTMLElement | null;
-    const trigger =
-      active?.getAttribute("role") === "combobox"
-        ? active
-        : active?.closest('[data-slot="popover-content"]')
-          ? root.current?.querySelector<HTMLElement>(
-              '[aria-label="规则匹配方式"]',
-            )
-          : root.current?.querySelector<HTMLElement>('[aria-label="条件操作"]');
-    let confirmed = false;
-    const dialog = confirm({
-      title: "替换当前匹配条件？",
-      description: description,
-      confirmLabel: "替换条件",
-      cancelLabel: "保留原条件",
-      destructive: true,
-      onConfirm: () => {
-        if (
-          !pending.current ||
-          pending.current.value !== captured ||
-          latest.current.value !== captured
-        )
-          return;
-        confirmed = true;
-        pending.current = null;
-        latest.current.onChange(next);
-      },
-      onCancel: () => {
-        pending.current = null;
-      },
-      onClosed: () => {
-        if (!root.current) return;
-        if (confirmed) focusValue();
-        else if (latest.current.value === captured && trigger?.isConnected)
-          trigger.focus();
-      },
-    });
-    pending.current = { value: captured, destroy: dialog.close };
-  };
-  // Raw JSON is retained in the draft. Only interpret shapes the form can
-  // actually represent; use the same depth bound as domain validation.
-  const readable =
-    !!value &&
-    typeof value === "object" &&
-    !Array.isArray(value) &&
-    typeof value.op === "string" &&
-    depth <= 128;
-  const operator = readable ? value.op : "";
-  const boolean = ["and", "or", "not"].includes(operator);
-  const readableChildren =
-    Array.isArray(value?.children) &&
-    value.children.every(
-      (child) =>
-        !!child &&
-        typeof child === "object" &&
-        !Array.isArray(child) &&
-        typeof child.op === "string",
-    );
-  const composite =
-    boolean &&
-    readableChildren &&
-    (operator !== "not" || value.children!.length === 1) &&
-    (value.value === undefined || value.value === "");
-  const group = composite && (operator === "and" || operator === "or");
-  const leafOptions = [
-    { value: "domain", label: "完整域名" },
-    { value: "domain-suffix", label: "域名后缀" },
-    { value: "ip-cidr", label: "IP 网段" },
-    { value: "resource", label: "规则文件" },
-  ];
-  const knownLeaf =
-    readable &&
-    leafOptions.some((option) => option.value === operator) &&
-    (value.value === undefined || typeof value.value === "string");
-  // A scalar polarity control is only a view of a lossless NOT wrapper.
-  // Opaque wrappers and structural children keep the explicit tree view.
-  const scalarShape = (candidate: MatchExpression) =>
-    !!candidate &&
-    typeof candidate === "object" &&
-    !Array.isArray(candidate) &&
-    leafOptions.some((option) => option.value === candidate.op) &&
-    (candidate.value === undefined || typeof candidate.value === "string") &&
-    (candidate.children === undefined ||
-      (Array.isArray(candidate.children) && candidate.children.length === 0));
-  const projectedNegative =
-    composite &&
-    operator === "not" &&
-    depth < 128 &&
-    Object.keys(value).every((key) => key === "op" || key === "children") &&
-    scalarShape(value.children![0]);
-  const scalar = knownLeaf
-    ? value
-    : projectedNegative
-      ? value.children![0]
-      : null;
-  const scalarPolarity = !!scalar && scalarShape(scalar);
-  const updateScalar = (
-    next: MatchExpression,
-    selectedResource?: RuleResource,
-  ) =>
-    onChange(
-      projectedNegative ? { ...value, children: [next] } : next,
-      selectedResource,
-    );
-  const add = () => {
-    const blank = { op: "domain-suffix", value: "" };
-    onChange(
-      group
-        ? { ...value, children: [...(value.children || []), blank] }
-        : { op: "and", children: [value, blank] },
-    );
-    focusValue(true);
-  };
-  const replace = (op: string) => {
-    const blank = { op, value: "" };
-    const next = projectedNegative ? { ...value, children: [blank] } : blank;
-    const emptyLeaf =
-      !!scalar &&
-      !scalar.value &&
-      Object.keys(scalar).every((key) => key === "op" || key === "value");
-    if (emptyLeaf) {
-      onChange(next);
-      focusValue();
-    } else {
-      const label = leafOptions.find((option) => option.value === op)!.label;
-      confirmReplacement(
-        next,
-        projectedNegative
-          ? `当前不匹配的内容将替换为“${label}”的空条件，保留不匹配关系。`
-          : `当前条件及其子条件将被替换为“${label}”的空条件。`,
-      );
-    }
-  };
-  const unwrap = () => {
-    const child = value.children![0];
-    if (Object.keys(value).some((key) => key !== "op" && key !== "children")) {
-      confirmReplacement(
-        child,
-        "取消不匹配将保留内部条件，并移除外层条件及其附加字段。",
-      );
-    } else {
-      onChange(child);
-      focusValue();
-    }
-  };
-  const menu = [
-    ...(readable && nested && !group
-      ? [{ key: "add", label: "添加条件", onClick: add }]
-      : []),
-    ...(readable && !scalarPolarity
-      ? [
-          {
-            key: "negate",
-            label: composite ? "不匹配此组" : "不匹配此条件",
-            onClick: () => {
-              onChange({ op: "not", children: [value] });
-              focusValue();
-            },
-          },
-        ]
-      : []),
-    ...(composite && operator === "not" && !projectedNegative
-      ? [{ key: "unwrap", label: "取消不匹配", onClick: unwrap }]
-      : []),
-    {
-      key: "replace",
-      label: "替换为",
-      children: leafOptions.map((option) => ({
-        key: option.value,
-        label: option.label,
-        onClick: () => replace(option.value),
-      })),
-    },
-    ...(onRemove
-      ? [
-          {
-            key: "remove",
-            label: "移除匹配条件",
-            danger: true,
-            onClick: onRemove,
-          },
-        ]
-      : []),
-  ];
-  return (
-    <div
-      ref={root}
-      className={`match-editor space-y-3 ${composite ? "composite" : ""}`}
-    >
-      <div
-        className={`match-line flex flex-wrap items-center gap-2 ${scalar ? "match-leaf-line" : ""} ${scalarPolarity ? "match-scalar-line" : ""}`}
-      >
-        {composite && operator === "not" && !projectedNegative ? (
-          <strong className="match-relation text-xs font-medium text-muted-foreground">
-            不匹配以下条件
-          </strong>
-        ) : group || scalar ? (
-          <ChoiceSelect
-            aria-label="规则匹配方式"
-            value={scalar?.op || value.op}
-            options={
-              group
-                ? [
-                    { value: "and", label: "全部满足（AND）" },
-                    { value: "or", label: "任一满足（OR）" },
-                  ]
-                : leafOptions
-            }
-            onValueChange={(op) => {
-              if (op === undefined) return;
-              if (group) onChange({ ...value, op });
-              else if (
-                scalar &&
-                ["domain", "domain-suffix"].includes(scalar.op) &&
-                ["domain", "domain-suffix"].includes(op)
-              )
-                updateScalar({ ...scalar, op });
-              else replace(op);
-            }}
-          />
-        ) : (
-          <span className="match-relation text-xs font-medium text-muted-foreground">
-            {readable &&
-            !boolean &&
-            !leafOptions.some((option) => option.value === operator)
-              ? `未支持的匹配方式：${operator}`
-              : "条件结构暂不支持，原内容已保留"}
-          </span>
-        )}
-        {scalarPolarity && (
-          <ChoiceSelect
-            className="match-polarity text-xs font-medium"
-            aria-label="条件匹配关系"
-            value={projectedNegative ? "negative" : "positive"}
-            options={[
-              { value: "positive", label: "匹配" },
-              { value: "negative", label: "不匹配" },
-            ]}
-            onValueChange={(polarity) => {
-              if (polarity === undefined) return;
-              return onChange(
-                polarity === "negative"
-                  ? { op: "not", children: [scalar!] }
-                  : scalar!,
-              );
-            }}
-          />
-        )}
-        {scalar &&
-          (scalar.op === "resource" ? (
-            <ChoiceSelect
-              className="match-value wrap-anywhere font-mono text-xs"
-              value={scalar.value}
-              aria-label="匹配规则文件"
-              options={resources
-                .map((r) => ({
-                  value: r.id,
-                  label: (
-                    <span className="block min-w-0 space-y-1">
-                      <span className="block">{r.name || r.id}</span>{" "}
-                      <Metadata className="text-xs text-muted-foreground">
-                        <MetadataItem>{r.acceptedVersion ? "已接纳文件" : "远程引用"}</MetadataItem>
-                        <MetadataItem>{r.format}</MetadataItem>
-                        {r.acceptedVersion && r.location === "local" && <MetadataItem>随完整配置打包</MetadataItem>}
-                        {r.acceptedVersion && r.refreshStatus === "failed" && <MetadataItem>刷新失败</MetadataItem>}
-                      </Metadata>
-                    </span>
-                  ),
-                  searchText: `${r.name || r.id} ${r.format}`,
-                }))}
-              onValueChange={(v) => {
-                if (v === undefined) return;
-                return updateScalar(
-                  { ...scalar, value: v },
-                  resources.find((resource) => resource.id === v),
-                );
-              }}
-            />
-          ) : (
-            <Input
-              className="match-value wrap-anywhere font-mono text-xs"
-              value={scalar.value}
-              aria-label="规则匹配值"
-              placeholder={
-                scalar.op === "ip-cidr" ? "192.168.0.0/16" : "example.com"
-              }
-              onChange={(e) =>
-                updateScalar({ ...scalar, value: e.target.value })
-              }
-            />
-          ))}
-        <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
-          <DropdownMenuTrigger asChild>
-            <ActionButton
-              className="match-actions flex flex-wrap gap-2"
-              aria-label="条件操作"
-              leadingIcon={<MoreVertical aria-hidden="true" />}
-              variant="ghost"
-            />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent
-            align="end"
-            onCloseAutoFocus={(event) => {
-              if (
-                document.activeElement?.closest(
-                  '[role="dialog"],[role="alertdialog"]',
-                )
-              )
-                event.preventDefault();
-            }}
-          >
-            <MatchActionItems items={menu} close={() => setMenuOpen(false)} />
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
-      {scalar?.op === "resource" &&
-        resources.some(
-          (resource) =>
-            resource.id === scalar.value &&
-            resource.location === "local" &&
-            !!resource.acceptedVersion,
-        ) && (
-          <p className="profile-resource-delivery space-y-2">
-            用于完整配置时，需下载配置与规则文件包。
-          </p>
-        )}
-      {composite && !projectedNegative && (
-        <div className="match-children ml-3 space-y-3 border-l pl-3">
-          {value.children?.map((child, index) => (
-            <div className="match-child space-y-2" key={index}>
-              <MatchEditor
-                value={child}
-                resources={resources}
-                nested
-                depth={depth + 1}
-                onChange={(next, selectedResource) =>
-                  onChange(
-                    {
-                      ...value,
-                      children: value.children!.map((c, i) =>
-                        i === index ? next : c,
-                      ),
-                    },
-                    selectedResource,
-                  )
-                }
-                onRemove={
-                  value.children!.length > 1
-                    ? () =>
-                        onChange({
-                          ...value,
-                          children: value.children!.filter(
-                            (_, i) => i !== index,
-                          ),
-                        })
-                    : undefined
-                }
-              />
-            </div>
-          ))}
-        </div>
-      )}
-      {readable && (group || !nested) && (
-        <ActionButton
-          className="match-add mt-3"
-          leadingIcon={<Plus aria-hidden="true" />}
-          onClick={add}
-          variant="outline"
-          size="sm"
-        >
-          添加条件
-        </ActionButton>
-      )}
-    </div>
-  );
-}
-/** Runtime capabilities share a row rhythm; optional parameters belong to that row. */
-function RuntimeSetting({
-  title,
-  description,
-  label,
-  checked,
-  onCheckedChange,
-  children,
-}: {
-  title: string;
-  description: string;
-  label: string;
-  checked: boolean;
-  onCheckedChange: (checked: boolean) => void;
-  children?: ReactNode;
-}) {
-  const descriptionID = useId();
-  return (
-    <div className="runtime-setting-row min-w-0 p-4">
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0 space-y-1">
-          <h3 className="text-sm font-medium leading-6">{title}</h3>
-          <p
-            id={descriptionID}
-            className="text-sm leading-relaxed text-muted-foreground"
-          >
-            {description}
-          </p>
-        </div>
-        <Switch
-          className="mt-1 shrink-0"
-          aria-label={label}
-          aria-describedby={descriptionID}
-          checked={checked}
-          onCheckedChange={onCheckedChange}
-        />
-      </div>
-      {children && (
-        <div className="runtime-setting-fields mt-4 min-w-0 space-y-4 border-t pt-4">
-          {children}
-        </div>
-      )}
-    </div>
-  );
-}
-// Check the decimal spelling before Number can round away fractional intent.
-// Bounded input and exponent work prevent oversized text from growing integers.
-function exactRuntimePort(raw: string): number | undefined {
-  if (raw.length > 256) return undefined;
-  const match = /^\+?(?:(\d+)(?:\.(\d*))?|\.(\d+))(?:[eE]([+-]?\d{1,3}))?$/.exec(raw);
-  if (!match || match[0] !== raw) return undefined;
-  const fraction = match[2] ?? match[3] ?? "";
-  let digits = ((match[1] || "0") + fraction).replace(/^0+/, "") || "0";
-  const shift = Number(match[4] || "0") - fraction.length;
-  if (shift < 0) {
-    const removed = -shift;
-    if (removed >= digits.length || !/^0*$/.test(digits.slice(-removed))) return undefined;
-    digits = digits.slice(0, -removed);
-  } else {
-    if (digits.length + shift > 5) return undefined;
-    digits += "0".repeat(shift);
-  }
-  if (digits.length > 5) return undefined;
-  const port = Number(digits);
-  return port >= 1 && port <= 65535 ? port : undefined;
-}
-function readableRuntimeDNS(dns: ProfileIR["runtime"]["dns"]): boolean {
-  return !!dns &&
-    typeof dns === "object" &&
-    !Array.isArray(dns) &&
-    Array.isArray(dns.servers) &&
-    (dns.final === undefined || typeof dns.final === "string") &&
-    dns.servers.every((server) =>
-      !!server &&
-      typeof server === "object" &&
-      !Array.isArray(server) &&
-      typeof server.id === "string" &&
-      server.id.length > 0 &&
-      typeof server.type === "string" &&
-      typeof server.address === "string" &&
-      (server.port === undefined || typeof server.port === "number"),
-    );
-}
-function RuntimeEditor({
-  value,
-  onChange,
-  onRepairDNS,
-  numericIDPrefix,
-  numericResetKey,
-  numericErrors,
-  onNumericEdit,
-}: {
-  value: Pick<ProfileIR, "runtime">;
-  onChange: (value: Pick<ProfileIR, "runtime">) => void;
-  onRepairDNS: () => void;
-  numericIDPrefix: string;
-  numericResetKey: number;
-  numericErrors: Record<string, boolean>;
-  onNumericEdit: (key: string, raw: string) => void;
-}) {
-  const runtime = value.runtime;
-  const defaultDNS = useRef<HTMLButtonElement>(null);
-  const dnsIssueID = useId();
-  // JSON drafts may violate the static IR type. Interpret only representable
-  // shapes; never filter bad rows, coerce values, or replace the saved intent.
-  const dns = runtime.dns;
-  const readableDNS = readableRuntimeDNS(dns);
-  const missingDefaultDNS =
-    readableDNS &&
-    (!dns!.final || !dns!.servers.some((server) => server.id === dns!.final));
-  const update = (patch: Partial<ProfileIR["runtime"]>) =>
-    onChange({ runtime: { ...runtime, ...patch } });
-  return (
-    <>
-      <label className="standalone-label grid min-w-0 gap-2 text-sm font-medium">
-        本地混合代理端口
-        <NumericInput
-          value={runtime.mixedPort}
-          min={1}
-          max={65535}
-          resetKey={numericResetKey}
-          id={`${numericIDPrefix}mixed-port`}
-          aria-invalid={numericErrors["mixed-port"] || undefined}
-          onInputText={(raw) => {
-            onNumericEdit("mixed-port", raw);
-            const mixedPort = exactRuntimePort(raw);
-            if (mixedPort !== undefined) update({ mixedPort });
-          }}
-        />
-      </label>
-      <div
-        role="group"
-        aria-label="客户端网络能力"
-        className="runtime-settings-group divide-y rounded-lg border"
-      >
-        <RuntimeSetting
-          title="DNS 解析"
-          description="为客户端设置独立的 DNS 服务器。"
-          checked={runtime.dns !== undefined}
-          label="启用 DNS"
-          onCheckedChange={(enabled) => {
-            const id = newID("dns");
-            update({
-              dns: enabled
-                ? {
-                    servers: [
-                      {
-                        id,
-                        type: "tls",
-                        address: "1.1.1.1",
-                        port: 853,
-                      },
-                    ],
-                    final: id,
-                  }
-                : undefined,
-            });
-          }}
-        >
-          {runtime.dns !== undefined && !readableDNS && (
-            <Notice
-              tone="warning"
-              title="DNS 结构无法读取"
-              action={
-                <ActionButton variant="outline" onClick={onRepairDNS}>
-                  修复 DNS JSON
-                </ActionButton>
-              }
-            >
-              原始内容保留在当前草稿中，请在配置意图 JSON 中修复后再保存。
-            </Notice>
-          )}
-          {readableDNS && runtime.dns && (
-            <>
-              {runtime.dns.servers.map((server, index) => (
-                <div
-                  className="dns-row grid gap-4 rounded-lg border p-4 sm:grid-cols-2"
-                  key={server.id}
-                >
-                  <label className="grid min-w-0 gap-2 text-sm font-medium">
-                    传输协议
-                    <ChoiceSelect
-                      aria-label={`DNS 传输协议 ${index + 1}`}
-                      value={server.type}
-                      options={["udp", "tcp", "tls"].map((value) => ({
-                        value,
-                        label: value.toUpperCase(),
-                      }))}
-                      onValueChange={(type) => {
-                        if (type === undefined) return;
-                        return update({
-                          dns: {
-                            ...runtime.dns!,
-                            servers: runtime.dns!.servers.map((s, i) =>
-                              i === index ? { ...s, type } : s,
-                            ),
-                          },
-                        });
-                      }}
-                    />
-                  </label>
-                  <label className="grid min-w-0 gap-2 text-sm font-medium">
-                    服务器地址
-                    <Input
-                      value={server.address}
-                      aria-label={`DNS 服务器 ${index + 1}`}
-                      placeholder="1.1.1.1"
-                      onChange={(e) =>
-                        update({
-                          dns: {
-                            ...runtime.dns!,
-                            servers: runtime.dns!.servers.map((s, i) =>
-                              i === index
-                                ? { ...s, address: e.target.value }
-                                : s,
-                            ),
-                          },
-                        })
-                      }
-                    />
-                  </label>
-                  <label className="grid min-w-0 gap-2 text-sm font-medium">
-                    端口
-                    <NumericInput
-                      aria-label={`DNS 端口 ${index + 1}`}
-                      value={server.port}
-                      min={1}
-                      max={65535}
-                      resetKey={numericResetKey}
-                      id={`${numericIDPrefix}dns-${server.id}`}
-                      aria-invalid={numericErrors[`dns-${server.id}`] || undefined}
-                      onInputText={(raw) => {
-                        onNumericEdit(`dns-${server.id}`, raw);
-                        const port = exactRuntimePort(raw);
-                        if (port === undefined) return;
-                        update({
-                          dns: {
-                            ...runtime.dns!,
-                            servers: runtime.dns!.servers.map((s, i) =>
-                              i === index ? { ...s, port } : s,
-                            ),
-                          },
-                        });
-                      }}
-                    />
-                  </label>
-                  <ActionButton
-                    className="justify-self-end self-end"
-                    aria-label={`删除 DNS ${index + 1}`}
-                    leadingIcon={<Trash2 aria-hidden="true" />}
-                    onClick={() =>
-                      update({
-                        dns: {
-                          ...runtime.dns!,
-                          servers: runtime.dns!.servers.filter(
-                            (_, i) => i !== index,
-                          ),
-                        },
-                      })
-                    }
-                    variant="ghost"
-                  />
-                </div>
-              ))}
-              <ActionButton
-                leadingIcon={<Plus aria-hidden="true" />}
-                onClick={() =>
-                  update({
-                    dns: {
-                      ...runtime.dns!,
-                      servers: [
-                        ...runtime.dns!.servers,
-                        {
-                          id: newID("dns"),
-                          type: "tls",
-                          address: "",
-                          port: 853,
-                        },
-                      ],
-                    },
-                  })
-                }
-                variant="outline"
-                size="sm"
-              >
-                添加 DNS
-              </ActionButton>
-              <label className="standalone-label grid min-w-0 gap-2 text-sm font-medium">
-                默认 DNS
-                <ChoiceSelect
-                  ref={defaultDNS}
-                  aria-label="默认 DNS"
-                  aria-invalid={missingDefaultDNS || undefined}
-                  aria-describedby={missingDefaultDNS ? dnsIssueID : undefined}
-                  selectedLabel={missingDefaultDNS
-                    ? runtime.dns.final
-                      ? `已缺失：${runtime.dns.final}`
-                      : "尚未选择默认 DNS"
-                    : undefined}
-                  value={runtime.dns.final}
-                  options={runtime.dns.servers.map((s) => ({
-                    value: s.id,
-                    label: s.address || "未填写地址",
-                  }))}
-                  onValueChange={(final) => {
-                    if (final === undefined) return;
-                    return update({ dns: { ...runtime.dns!, final } });
-                  }}
-                />
-              </label>
-              {missingDefaultDNS && (
-                <Notice
-                  id={dnsIssueID}
-                  tone="warning"
-                  title="默认 DNS 不可用"
-                  action={
-                    <ActionButton
-                      variant="outline"
-                      onClick={() => defaultDNS.current?.focus()}
-                    >
-                      重新选择默认 DNS
-                    </ActionButton>
-                  }
-                >
-                  {runtime.dns.servers.length
-                    ? "请选择现有服务器。可先保存草稿，检查通过后才能发布。"
-                    : "请先添加 DNS 服务器，再选择默认 DNS。可先保存草稿，检查通过后才能发布。"}
-                </Notice>
-              )}
-            </>
-          )}
-        </RuntimeSetting>
-        <RuntimeSetting
-          title="流量嗅探"
-          description="识别流量中的域名，辅助分流匹配。"
-          label="启用流量嗅探"
-          checked={!!runtime.sniff}
-          onCheckedChange={(sniff) => update({ sniff })}
-        />
-        <RuntimeSetting
-          title="TUN 虚拟网卡"
-          description="生成 TUN 配置，客户端仍需获得设备系统权限。"
-          label="启用 TUN"
-          checked={!!runtime.tun?.enabled}
-          onCheckedChange={(enabled) =>
-            update({
-              tun: {
-                addresses: ["172.19.0.1/30"],
-                autoRoute: true,
-                ...runtime.tun,
-                enabled,
-              },
-            })
-          }
-        >
-          {runtime.tun?.enabled && (
-            <>
-              <label className="standalone-label grid min-w-0 gap-2 text-sm font-medium">
-                网卡地址
-                <MultiChoice
-                  value={runtime.tun.addresses}
-                  onValueChange={(addresses) =>
-                    update({ tun: { ...runtime.tun!, addresses } })
-                  }
-                  creatable
-                  options={[]}
-                />
-              </label>
-              <Label className="inline-flex items-center gap-2 text-sm">
-                <Checkbox
-                  checked={runtime.tun.autoRoute}
-                  onCheckedChange={(checked) =>
-                    ((e) =>
-                      update({
-                        tun: { ...runtime.tun!, autoRoute: e.target.checked },
-                      }))({ target: { checked: checked === true } })
-                  }
-                />
-                自动配置路由
-              </Label>
-            </>
-          )}
-        </RuntimeSetting>
-      </div>
-    </>
-  );
-}
-
-interface MatchCommand {
-  key: string;
-  label: ReactNode;
-  children?: MatchCommand[];
-  danger?: boolean;
-  onClick?: () => void;
-}
-function MatchActionItems({
-  items,
-  close,
-}: {
-  items: MatchCommand[];
-  close: () => void;
-}) {
-  return (
-    <>
-      {items.map((item) =>
-        item.children ? (
-          <DropdownMenuSub key={item.key}>
-            <DropdownMenuSubTrigger>{item.label}</DropdownMenuSubTrigger>
-            <DropdownMenuSubContent>
-              <MatchActionItems items={item.children} close={close} />
-            </DropdownMenuSubContent>
-          </DropdownMenuSub>
-        ) : (
-          <DropdownMenuItem
-            key={item.key}
-            variant={item.danger ? "destructive" : "default"}
-            onSelect={() => {
-              close();
-              queueMicrotask(() => item.onClick?.());
-            }}
-          >
-            {item.label}
-          </DropdownMenuItem>
-        ),
-      )}
-    </>
-  );
-}
-
-

@@ -6,6 +6,7 @@ import { requireLoopback } from "./account-security-backend";
 import { sourceRowAction } from "./source-row-actions";
 import { settledTask } from "./ui-settled-task";
 import {
+  configureManualTextReview,
   sourcePublicationFixture,
   sourcePublicationInput,
   sourcePublicationNames as names,
@@ -174,24 +175,23 @@ for (const width of [1440, 390])
       });
       await expect(importing).toBeVisible();
       await importing.getByLabel("来源名称").fill(names.source);
-      await importing
-        .getByRole("combobox", { name: "更新应用方式", exact: true })
-        .click();
-      await page.getByRole("option", { name: "手动应用", exact: true }).click();
-      await importing
-        .getByLabel("节点链接或配置内容")
-        .fill(sourcePublicationInput("before"));
+      const initialInput = sourcePublicationInput("before");
+      await importing.getByLabel("节点链接或配置内容").fill(initialInput);
+      await expect(importing.getByRole("switch", { name: "自动应用更新" })).toHaveCount(0);
       const imported = responseFor(page, "/api/me/sources");
       await importing
         .getByRole("button", { name: "导入来源", exact: true })
         .click();
       const importResponse = await imported;
       expect(importResponse.status()).toBe(200);
-      const original = (await importResponse.json()) as JourneySource;
+      const importedSource = (await importResponse.json()) as JourneySource;
+      expect(importedSource.applyMode).toBe("auto");
+      const original = await configureManualTextReview(page.request, headers, importedSource, initialInput);
       expect(original.applyMode).toBe("manual");
       expect(original.candidate).toBeUndefined();
       await expect(importing).toHaveCount(0);
       const f = await sourcePublicationFixture(page.request, headers, original);
+      await page.reload();
       await (await sourceRowAction(page, "编辑", names.source)).click();
       const content = page.getByLabel("节点链接或配置内容");
       await expect(content).toBeEditable();

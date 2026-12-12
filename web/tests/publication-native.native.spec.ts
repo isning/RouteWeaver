@@ -40,7 +40,7 @@ test("same browser publication is observed by the owned native instance and stop
     ).toBeVisible();
     await expect(
       detail.getByText(
-        "MANAGED_PRINCIPALS_REQUIRED: authenticated VLESS principals required",
+        "MANAGED_PRINCIPALS_REQUIRED: authenticated Xray principals required",
         { exact: true },
       ),
     ).toBeVisible();
@@ -66,7 +66,7 @@ test("same browser publication is observed by the owned native instance and stop
       .check();
     await review
       .getByRole("checkbox", {
-        name: "已确认目标实例可执行当前额度策略",
+        name: "确认按已入账用量同步额度停用",
         exact: true,
       })
       .check();
@@ -97,17 +97,16 @@ test("same browser publication is observed by the owned native instance and stop
     expect(queued.desired.operationId).toBe(accepted.operationId);
     expect(queued.desired.revisionId).toBe(accepted.revisionId);
     await page.goto("/#servers");
-    await page.getByRole("tab", { name: /^核心实例 / }).click();
-    await page
-      .getByRole("row")
-      .filter({ hasText: instance.name })
-      .getByRole("button", { name: "查看状态", exact: true })
-      .click();
-    await expect(page.getByRole("tab", { name: "核心与监听", exact: true })).toHaveAttribute("aria-selected", "true");
+    await page.getByRole("button", { name: host.name, exact: true }).click();
+    const server = page.getByRole("region", { name: host.name, exact: true });
+    await server.getByRole("tab", { name: "核心与监听", exact: true }).click();
+    await expect(server.getByRole("tab", { name: "核心与监听", exact: true })).toHaveAttribute("aria-selected", "true");
+    await server.getByRole("button", { name: "管理核心", exact: true }).click();
     const status = page.getByRole("region", {
       name: `${host.name}的${instance.name}`,
       exact: true,
     });
+    await expect(status.getByRole("tab", { name: "监听与运行", exact: true })).toHaveAttribute("aria-selected", "true");
     await expect(
       status.getByText("等待实例接收", { exact: true }),
     ).toBeVisible();

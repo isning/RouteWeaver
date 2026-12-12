@@ -17,11 +17,9 @@ import type { ReactNode } from "react";
 import { BackupSettings } from "./Backup";
 import { ServersPage } from "./Infrastructure";
 import { ProfileEditor } from "./Profiles";
-import {
-  SubscriptionsPage,
-  UpdateOutput,
-  ProfilePublicationDialog,
-} from "./Subscriptions";
+import { UpdateOutput } from "./SubscriptionAccess";
+import { SubscriptionsPage } from "./Subscriptions";
+import { ProfilePublicationDialog } from "./SubscriptionPublicationChooser";
 import { RateSettings } from "./Rates";
 import { ServerRoutesPage } from "./ServerRoutes";
 import { emptyProfile } from "./model";
@@ -100,6 +98,8 @@ beforeEach(() => {
         writes.push(`${init.method} ${input}`);
         throw new Error("No task submission is allowed in this boundary test");
       }
+      if (path === "/api/hosts")
+        return json([{ id: "matrix-host", name: "Matrix host", address: "host.example.test" }]);
       if (path === "/api/me/profiles") return json([profile]);
       if (path === "/api/me/outputs") return json([output]);
       if (path === "/api/me/overview") return json({ routes: [] });
@@ -183,7 +183,7 @@ it("keeps the blank new-server editor boundaries without saving inventory", asyn
   await userEvent.click(
     (await screen.findAllByRole("button", { name: "添加服务器" }))[0],
   );
-  await boundary("添加服务器", /^保\s*存$/);
+  await boundary("添加服务器", /保存并继续/);
 });
 it("keeps the contextual group dialog boundaries without editing or creating a group", async () => {
   mount(<ProfileEditor initial={profile} isNew={false} onClose={() => {}} />);

@@ -1,6 +1,7 @@
 import { ActionButton } from "@/ui-patterns/actions";
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState } from "react";
+import { supportsMultipleListeners } from "./infrastructure-model";
 import { moveItem } from "./model";
 import { ServerEndpointSelect } from "./ServerEndpointSelect";
 import type { Infrastructure, ServerProgram } from "./types";
@@ -102,10 +103,13 @@ export function ServerPathWorkspace({
     if (!changed && pendingFocus.current === owner) pendingFocus.current = null;
     if (changed && task === addTask.current) setAdding(false);
   };
+  const conflicts = (program: ServerProgram, endpoint: Infrastructure["endpoints"][number]) =>
+    program.listener.id === endpoint.id ||
+    (program.instance.id === endpoint.instanceId && !supportsMultipleListeners(program.instance));
   const unusedIds = inventory.endpoints.filter((endpoint) =>
-    !programs.some((program) => program.instance.id === endpoint.instanceId),
+    !programs.some((program) => conflicts(program, endpoint)),
   ).map((endpoint) => endpoint.id);
-  const unavailableReason = "不可选端点的核心已在路径中使用；请选择其他核心的端点。";
+  const unavailableReason = "此端点已在路径中，或其核心仅支持一个监听端点";
 
   return (
     <div ref={workspace} className="ordered-path min-w-0 space-y-3 [overflow-wrap:anywhere]">
@@ -113,7 +117,7 @@ export function ServerPathWorkspace({
       {changing && <p role="status" className="text-sm text-muted-foreground">正在读取所选监听配置…</p>}
       <ol aria-label="代理链" className="space-y-3">
         {programs.map((program, index) => (
-          <li key={program.listener.id} className="hop-row min-w-0 space-y-3 rounded-xl border bg-card p-4 sm:p-5">
+          <li key={program.listener.id} className="hop-row min-w-0 space-y-3 rounded-lg border bg-card p-4 sm:p-5">
             <h3 className="text-sm font-semibold">第 {index + 1} 跳</h3>
             <ServerEndpointSelect
               onSelectionChange={invalidateSelection}
@@ -129,7 +133,7 @@ export function ServerPathWorkspace({
               displayCurrentSnapshot
               allowedIds={inventory.endpoints.filter((endpoint) =>
                 endpoint.id === program.listener.id || !programs.some((other, otherIndex) =>
-                  otherIndex !== index && other.instance.id === endpoint.instanceId),
+                  otherIndex !== index && conflicts(other, endpoint)),
               ).map((endpoint) => endpoint.id)}
               onPendingChange={(pending) => onPendingChange(program.listener.id, pending)}
               onChange={(endpointId) => void changePath(
@@ -158,7 +162,7 @@ export function ServerPathWorkspace({
           </li>
         ))}
         {(!path.length || adding) && (
-          <li key={addKey} ref={addPicker} id={`${id}-add-hop`} className="min-w-0 space-y-3 rounded-xl border border-dashed p-4 sm:p-5">
+          <li key={addKey} ref={addPicker} id={`${id}-add-hop`} className="min-w-0 space-y-3 rounded-lg border border-dashed p-4 sm:p-5">
             <h3 className="text-sm font-semibold">第 {path.length + 1} 跳</h3>
             <ServerEndpointSelect
               onSelectionChange={invalidateSelection}

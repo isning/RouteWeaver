@@ -387,6 +387,9 @@ it("keeps incomplete numeric input pending through blur and Enter, including hid
     screen.getByRole("button", { name: "高级：账号流量周期" }),
   );
   await screen.findByLabelText("每月几号");
+  expect(
+    screen.getByText("若开通时间早于周期起点，实际服务与流量额度将从周期起点开始生效；修改周期规则可能会改变下次重置日期，提交前请在影响预览中核对。"),
+  ).toBeTruthy();
   owner.assertActive();
   change("每月几号", "-");
   expect(
@@ -434,7 +437,7 @@ it("discloses absent-row calendar adoption despite unchanged effective values an
   expect(review.queryByText("新建个人授权设置")).toBeNull();
   expect(
     review.getByText(
-      "保存后将使用此账号周期；之后加入用户组时，继续沿用此周期。",
+      "保存后该账号将固定按此周期重置流量；后续即使加入其他用户组，也不会改变这一重置周期。",
     ),
   ).toBeTruthy();
   expect(writes).toHaveLength(1);

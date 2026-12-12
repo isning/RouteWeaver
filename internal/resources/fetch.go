@@ -59,6 +59,24 @@ func New(opts Options) *Fetcher {
 // Fetch never returns transport errors containing the source URL: subscription
 // URLs often contain bearer secrets. The caller owns tenant-private storage.
 func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (Result, error) {
+	return f.FetchWithUserAgent(ctx, rawURL, "")
+}
+
+const defaultUserAgent = "RouteWeaver/1"
+
+func ValidUserAgent(value string) bool {
+	return len(value) <= 512 && strings.IndexFunc(value, func(r rune) bool {
+		return r < 0x20 || r > 0x7e
+	}) < 0
+}
+
+func (f *Fetcher) FetchWithUserAgent(ctx context.Context, rawURL, userAgent string) (Result, error) {
+	if !ValidUserAgent(userAgent) {
+		return Result{}, errors.New("invalid subscription User-Agent")
+	}
+	if userAgent == "" {
+		userAgent = defaultUserAgent
+	}
 	u, err := f.parseURL(rawURL)
 	if err != nil {
 		return Result{}, err
@@ -80,13 +98,19 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (Result, error) {
 		req.Header.Del("Referer")
 		req.Header.Del("Authorization")
 		req.Header.Del("Cookie")
+		// Only the configured origin receives the custom value.
+		if !strings.EqualFold(req.URL.Host, u.Host) || req.URL.Scheme != u.Scheme {
+			req.Header.Set("User-Agent", defaultUserAgent)
+		} else {
+			req.Header.Set("User-Agent", userAgent)
+		}
 		return nil
 	}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return Result{}, ErrURL
 	}
-	req.Header.Set("User-Agent", "RouteWeaver/1")
+	req.Header.Set("User-Agent", userAgent)
 	response, err := client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {

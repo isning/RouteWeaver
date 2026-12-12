@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { touchTargetMinimum } from "./target-size";
 import { openWorkspace } from "./ui-session";
 import { emptyProfile } from "../src/model";
 const jobs = new Map<Page, () => Promise<void>>();
@@ -94,7 +95,7 @@ test("an existing failed first import is selected explicitly and corrected in th
   await page.goto("/#collections");
   await page
     .getByRole("button", {
-      name: "Original selection collection 2 个来源 1 个聚合步骤 编辑集合",
+      name: "Original selection collection 编辑集合",
       exact: true,
     })
     .click();
@@ -128,8 +129,8 @@ test("an existing failed first import is selected explicitly and corrected in th
     if (width <= 390) {
       for (const button of await issues.getByRole("button").all()) {
         const box = await button.boundingBox();
-        expect(box!.height).toBeGreaterThanOrEqual(44);
-        expect(box!.width).toBeGreaterThanOrEqual(44);
+        expect(box!.height).toBeGreaterThanOrEqual(touchTargetMinimum(page));
+        expect(box!.width).toBeGreaterThanOrEqual(touchTargetMinimum(page));
       }
     }
     await page

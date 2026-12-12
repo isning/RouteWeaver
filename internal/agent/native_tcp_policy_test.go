@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"routeweaver/internal/domain"
 	"strings"
 	"testing"
 	"time"
@@ -11,8 +12,8 @@ import (
 
 func TestNativeActivationRejectsExplicitUnsupportedMPTCP(t *testing.T) {
 	for _, target := range []struct{ id, version, versionOutput, key string }{
-		{"routeweaver/xray", "26.3.27", "Xray 26.3.27", "tcpMptcp"},
-		{"routeweaver/sing-box", "1.14.3", "1.14.3", "tcp_multi_path"},
+		{ManagedXrayID, ManagedXrayVersion, "RouteWeaver managed-xray " + ManagedXrayVersion + " Xray 26.10.31", "tcpMptcp"},
+		{ManagedSingBoxID, ManagedSingBoxVersion, "RouteWeaver managed-sing-box " + ManagedSingBoxVersion + " sing-box 1.14.4", "tcp_multi_path"},
 	} {
 		t.Run(target.id, func(t *testing.T) {
 			for _, config := range []string{
@@ -46,13 +47,16 @@ func TestNativeTCPPolicyDoesNotInterpretCredentialStringsAsOptions(t *testing.T)
 		`{"inbounds":[{"streamSettings":{"sockopt":{"tcpMptcp":false}}}]}`,
 		`{"inbounds":[{"settings":{"password":"{\"tcpMptcp\":true}","users":["tcpMptcp",true]}}]}`,
 	} {
-		checker, err := NewNativeChecker("routeweaver/xray", "26.3.27", fakeCore(t, `echo 'Xray 26.3.27'`), time.Second)
+		checker, err := NewManagedXrayChecker(fakeCore(t, "echo 'RouteWeaver managed-xray "+ManagedXrayVersion+" Xray 26.10.31'"), time.Second)
 		if err != nil {
 			t.Fatal(err)
 		}
 		r := openTest(t, t.TempDir(), checker)
-		d := nativeDesired(t, "routeweaver/xray", "26.3.27")
-		d.Artifacts[0].Content = config
+		d := nativeDesired(t, ManagedXrayID, ManagedXrayVersion)
+		d.Artifacts = []domain.Artifact{
+			{Path: d.EntryFile, Content: config},
+			{Path: "entry-policy.json", Content: `{"schemaVersion":1,"adapterId":"` + ManagedXrayID + `","runtimeVersion":"` + ManagedXrayVersion + `","coreVersion":"26.10.31","bindings":[{"subjectId":"s1","accountId":"a1","routeId":"r1","entryId":"e1","inboundTag":"entry","credentialVersion":"v1","policyRevision":"p1","cycleId":"c1"}]}`},
+		}
 		d.Digest, _ = ArtifactDigest(d.Artifacts)
 		state, err := r.Submit(context.Background(), d)
 		if !errors.Is(err, ErrUnsupportedActivation) || !state.NativeChecked {

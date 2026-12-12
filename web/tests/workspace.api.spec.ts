@@ -245,8 +245,8 @@ test("rejected profile publication leaves its existing feed retrievable", async 
     data: { username: "routeweaver", password: "local-demo-password" },
   });
   expect(auth.status()).toBe(200);
-  const { csrfToken } = await auth.json();
-  const headers = { "X-CSRF-Token": csrfToken };
+  const session = await auth.json();
+  const headers = { "X-CSRF-Token": session.csrfToken };
   const id = `draft_${Date.now().toString(36)}`;
   const base = {
     id,
@@ -312,8 +312,8 @@ test("managed inventory compiles a real multi-instance server path without prete
     data: { username: "routeweaver", password: "local-demo-password" },
   });
   expect(auth.status()).toBe(200);
-  const { csrfToken } = await auth.json();
-  const headers = { "X-CSRF-Token": csrfToken };
+  const session = await auth.json();
+  const headers = { "X-CSRF-Token": session.csrfToken };
   const suffix = Date.now().toString(36);
   const hosts = [
     { id: `h_fra_${suffix}`, name: "FRA", address: "fra.example.com" },
@@ -326,8 +326,8 @@ test("managed inventory compiles a real multi-instance server path without prete
   const instances = hosts.map((host, i) => ({
     id: `core_${i}_${suffix}`,
     hostId: host.id,
-    adapterId: i ? "routeweaver/xray" : "routeweaver/sing-box",
-    version: i ? "26.3.27" : "1.14.3",
+    adapterId: i ? "routeweaver/managed-xray" : "routeweaver/managed-sing-box",
+    version: i ? "26.10.31-rw1" : "1.14.4-rw1",
   }));
   for (const instance of instances)
     expect(
@@ -339,12 +339,11 @@ test("managed inventory compiles a real multi-instance server path without prete
     id: `endpoint_${i}_${suffix}`,
     instanceId: instance.id,
     name: i ? "UK exit" : "FRA entry",
+    authentication: "principals",
     connection: {
       host: "0.0.0.0",
       port: 1080 + i,
       protocol: "socks",
-      username: "local-test",
-      password: "local-only-fixture",
     },
   }));
   for (const endpoint of endpoints)
@@ -381,7 +380,54 @@ test("managed inventory compiles a real multi-instance server path without prete
     data: deployment,
   });
   expect(savedDeployment.ok()).toBeTruthy();
-  const openedDeployment = await savedDeployment.json();
+  const routeId = `ws_route_${suffix}`;
+  const planId = `ws_plan_${suffix}`;
+  const cycle = {
+    mode: "none",
+    timezone: "UTC+8",
+    anchor: new Date().toISOString(),
+  };
+  const savedRoute = await request.post("/api/published-routes", {
+    headers,
+    data: {
+      id: routeId,
+      name: "FRA → UK public",
+      deploymentId: deployment.id,
+      endpointIds: [endpoints[0].id, endpoints[1].id],
+      publicHost: "127.0.0.1",
+      publicPort: 1080,
+    },
+  });
+  expect(savedRoute.ok(), await savedRoute.text()).toBeTruthy();
+  const savedPlan = await request.post("/api/services", {
+    headers,
+    data: {
+      id: planId,
+      name: "Workspace test plan",
+      routeIds: [routeId],
+      quotaBytes: 0,
+      cycle,
+    },
+  });
+  expect(savedPlan.ok(), await savedPlan.text()).toBeTruthy();
+  const entitled = await request.put(
+    `/api/users/${session.user.id}/entitlement`,
+    { headers, data: { serviceId: planId, cycle } },
+  );
+  expect(entitled.ok(), await entitled.text()).toBeTruthy();
+  const principal = await request.post(
+    `/api/published-routes/${routeId}/principals`,
+    {
+      headers,
+      data: { accountId: session.user.id, credentialVersion: "ws-v1" },
+    },
+  );
+  expect(principal.ok(), await principal.text()).toBeTruthy();
+  const refreshedDeployment = await request.get(
+    `/api/server-deployments/${deployment.id}`,
+  );
+  expect(refreshedDeployment.ok(), await refreshedDeployment.text()).toBeTruthy();
+  const openedDeployment = await refreshedDeployment.json();
   const validate = await request.post(
     `/api/server-deployments/${deployment.id}/validate`,
     {
@@ -391,9 +437,9 @@ test("managed inventory compiles a real multi-instance server path without prete
   );
   expect(validate.ok(), await validate.text()).toBeTruthy();
   const body = await validate.json();
-  expect(body.valid).toBe(true);
+  expect(body.valid, JSON.stringify(body.diagnostics)).toBe(true);
   expect(body.nativeChecked).toBe(false);
-  expect(body.artifacts).toHaveLength(2);
+  expect(body.artifacts).toHaveLength(4);
   expect(body.artifacts[0].content).toContain("uk.example.com");
   const state = await request.get(
     `/api/agent/instances/${instances[0].id}/state`,
@@ -434,8 +480,8 @@ test("explicit reveal editing preserves a synthetic credential across source and
     data: { username: "routeweaver", password: "local-demo-password" },
   });
   expect(auth.status()).toBe(200);
-  const { csrfToken } = await auth.json();
-  const headers = { "X-CSRF-Token": csrfToken };
+  const session = await auth.json();
+  const headers = { "X-CSRF-Token": session.csrfToken };
   const suffix = Date.now().toString(36);
   const secret = "only-a-local-test-fixture";
   const sourceId = `secret_source_${suffix}`;

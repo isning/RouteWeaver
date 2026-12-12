@@ -17,9 +17,10 @@ import {
 } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
 import { usePortalHost } from "./portal-host";
-import { X } from "lucide-react";
+import { ArrowLeft, X } from "lucide-react";
 import {
   useCallback,
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -101,6 +102,38 @@ function eligibleTaskReturnFocus(target: HTMLElement | null | undefined): target
     target.matches(":disabled,[aria-disabled='true']")) return false;
   const style = getComputedStyle(target);
   return style.display !== "none" && style.visibility !== "hidden";
+}
+
+function hiddenTaskReturnFocus(
+  target: HTMLElement | null | undefined,
+): target is HTMLElement {
+  if (!target?.isConnected || target.matches(":disabled,[aria-disabled='true']")) {
+    return false;
+  }
+  return !eligibleTaskReturnFocus(target);
+}
+
+function ensureReturnFocusInView(target: HTMLElement) {
+  const rect = target.getBoundingClientRect();
+  // The standard focus ring extends 3px beyond the control. Leave
+  // an extra pixel for fractional layout/browser scroll rounding.
+  const clearance = 4;
+  if (
+    rect.width > 0 &&
+    rect.height > 0 &&
+    (rect.left < clearance ||
+      rect.top < clearance ||
+      rect.right > window.innerWidth - clearance ||
+      rect.bottom > window.innerHeight - clearance)
+  ) {
+    // Nearest alignment can retain a fractional edge clip. Center
+    // only an unsafe opener, without motion or an independent timer.
+    target.scrollIntoView?.({
+      block: "center",
+      inline: "center",
+      behavior: "instant",
+    });
+  }
 }
 
 /** Triggerless task dialogs capture an eligible opener; Radix owns the focus scope. */
@@ -217,26 +250,7 @@ export function useTaskOverlayFocus(
               target.isConnected &&
               document.activeElement === target
             ) {
-              const rect = target.getBoundingClientRect();
-              // The standard focus ring extends 3px beyond the control. Leave
-              // an extra pixel for fractional layout/browser scroll rounding.
-              const clearance = 4;
-              if (
-                rect.width > 0 &&
-                rect.height > 0 &&
-                (rect.left < clearance ||
-                  rect.top < clearance ||
-                  rect.right > window.innerWidth - clearance ||
-                  rect.bottom > window.innerHeight - clearance)
-              ) {
-                // Nearest alignment can retain a fractional edge clip. Center
-                // only an unsafe opener, without motion or an independent timer.
-                target.scrollIntoView?.({
-                  block: "center",
-                  inline: "center",
-                  behavior: "instant",
-                });
-              }
+              ensureReturnFocusInView(target);
             }
           }
         }
@@ -405,7 +419,7 @@ export function TaskDialog({
             type="button"
             variant="ghost"
             size="icon"
-            className="absolute right-3 top-3 min-h-11 min-w-11"
+            className="absolute right-3 top-3 min-h-11 sm:min-h-9 min-w-11 sm:min-w-9"
             aria-label="关闭"
             onClick={() => onOpenChange(false)}
           >
@@ -426,7 +440,7 @@ export function TaskDialog({
         {footer != null && (
           <DialogFooter
             data-task-overlay-footer
-            className="mx-0 mb-0 shrink-0 border-t px-4 py-3 sm:px-6 [&_button:not([role=checkbox]):not([role=switch]):not([role=radio])]:min-h-11"
+            className="mx-0 mb-0 shrink-0 border-t px-4 py-3 sm:px-6 [&_button:not([role=checkbox]):not([role=switch]):not([role=radio])]:min-h-11 sm:[&_button:not([role=checkbox]):not([role=switch]):not([role=radio])]:min-h-9"
           >
             {footer}
           </DialogFooter>
@@ -517,7 +531,7 @@ export function TaskSheet({
             type="button"
             variant="ghost"
             size="icon"
-            className="absolute right-3 top-3 min-h-11 min-w-11"
+            className="absolute right-3 top-3 min-h-11 sm:min-h-9 min-w-11 sm:min-w-9"
             aria-label="关闭"
             onClick={() => onOpenChange(false)}
           >
@@ -538,12 +552,346 @@ export function TaskSheet({
         {footer != null && (
           <SheetFooter
             data-task-overlay-footer
-            className="shrink-0 border-t px-4 py-3 sm:px-6 [&_button:not([role=checkbox]):not([role=switch]):not([role=radio])]:min-h-11"
+            className="shrink-0 border-t bg-muted/40 px-4 py-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-end sm:px-6 [&_button:not([role=checkbox]):not([role=switch]):not([role=radio])]:min-h-11 sm:[&_button:not([role=checkbox]):not([role=switch]):not([role=radio])]:min-h-9"
           >
             {footer}
           </SheetFooter>
         )}
       </SheetContent>
     </Sheet>
+  );
+}
+
+const pageSizes = {
+  sm: "max-w-2xl",
+  md: "max-w-4xl",
+  lg: "max-w-5xl",
+  xl: "max-w-[96rem]",
+};
+
+export function TaskPage({
+  open,
+  onOpenChange,
+  title,
+  description,
+  children,
+  footer,
+  pending = false,
+  size = "lg",
+  backLabel = "返回",
+  keepMounted = false,
+  bodySurface = "card",
+  className,
+  contentProps,
+  contentRef,
+  bodyProps,
+  ...focus
+}: TaskOverlayProps & { backLabel?: string; keepMounted?: boolean; bodySurface?: "card" | "plain" }) {
+  const titleId = useId();
+  const descriptionId = useId();
+  const sectionRef = useRef<HTMLDivElement | null>(null);
+  const lastSectionNodeRef = useRef<HTMLDivElement | null>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+  const mountedRef = useRef(false);
+  const wasOpenRef = useRef(false);
+  const openingFocusActiveRef = useRef(false);
+  const returnFocusPendingRef = useRef(false);
+  const pendingTimerRef = useRef<number | null>(null);
+  const previouslyOpenRenderRef = useRef(false);
+  if (open && !previouslyOpenRenderRef.current) {
+    openerRef.current =
+      focus.returnFocus === undefined
+        ? captureTaskReturnFocus()
+        : focus.returnFocus;
+  }
+  previouslyOpenRenderRef.current = open;
+  const latest = useRef({ ...focus, onOpenChange, open });
+  latest.current = { ...focus, onOpenChange, open };
+
+  const tryRestoreFocus = (
+    captured: HTMLElement | null,
+    closingScope: HTMLElement | null,
+    allowPending: boolean,
+  ): "restored" | "declined" | "pending" => {
+    const { returnFocusDestination, returnFocusFallback } = latest.current;
+    let target: HTMLElement | null = null;
+    if (returnFocusDestination) {
+      target = returnFocusDestination();
+      if (!target) return "declined";
+    } else if (eligibleTaskReturnFocus(captured)) {
+      target = captured;
+    } else if (allowPending && hiddenTaskReturnFocus(captured)) {
+      // Trigger may stay hidden inside the parent view until onClosed clears pageEditorOpen.
+      return "pending";
+    } else {
+      target = returnFocusFallback?.() ?? null;
+    }
+    const current = document.activeElement;
+    const activeDialog =
+      current instanceof HTMLElement
+        ? current.closest("[role='dialog'],[role='alertdialog']")
+        : null;
+    const releasedFocus =
+      !current ||
+      current === document.body ||
+      current === target ||
+      !current.isConnected ||
+      !!closingScope?.contains(current);
+    if (!releasedFocus || (activeDialog && activeDialog.isConnected)) {
+      return "declined";
+    }
+    if (target?.isConnected && eligibleTaskReturnFocus(target)) {
+      target.focus({ preventScroll: true });
+      if (
+        (!mountedRef.current || !latest.current.open) &&
+        target.isConnected &&
+        document.activeElement === target
+      ) {
+        ensureReturnFocusInView(target);
+      }
+      return "restored";
+    }
+    if (allowPending && hiddenTaskReturnFocus(target)) {
+      return "pending";
+    }
+    return "declined";
+  };
+
+  const focusInitial = () => {
+    const initial =
+      latest.current.initialFocus?.() ??
+      sectionRef.current
+        ?.querySelector<HTMLElement>("[data-task-overlay-body]")
+        ?.querySelector<HTMLElement>(
+          "input:not([disabled]):not([type=hidden]), textarea:not([disabled]), select:not([disabled]), button:not([disabled]), [role=combobox]:not([aria-disabled=true])",
+        ) ??
+      sectionRef.current?.querySelector<HTMLElement>(
+        "button:not([disabled])",
+      );
+    if (
+      initial?.isConnected &&
+      !initial.matches(":disabled,[aria-disabled='true']")
+    ) {
+      initial.focus({ preventScroll: true });
+    }
+  };
+
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (pendingTimerRef.current !== null) {
+        window.clearTimeout(pendingTimerRef.current);
+        pendingTimerRef.current = null;
+      }
+      const shouldCallOnClosed = wasOpenRef.current;
+      const needsFocus = wasOpenRef.current || returnFocusPendingRef.current;
+      wasOpenRef.current = false;
+      returnFocusPendingRef.current = false;
+      if (needsFocus) {
+        const captured = openerRef.current;
+        const closingScope = lastSectionNodeRef.current;
+        queueMicrotask(() => {
+          if (mountedRef.current) return;
+          if (shouldCallOnClosed) latest.current.onClosed?.();
+          const outcome = tryRestoreFocus(captured, closingScope, true);
+          if (outcome === "pending") {
+            const schedule =
+              typeof window.requestAnimationFrame === "function"
+                ? window.requestAnimationFrame.bind(window)
+                : (cb: FrameRequestCallback) => window.setTimeout(() => cb(0), 0);
+            schedule(() => {
+              if (!mountedRef.current) tryRestoreFocus(captured, closingScope, false);
+            });
+          }
+        });
+      }
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (open && !wasOpenRef.current) {
+      if (pendingTimerRef.current !== null) {
+        window.clearTimeout(pendingTimerRef.current);
+        pendingTimerRef.current = null;
+      }
+      wasOpenRef.current = true;
+      openingFocusActiveRef.current = true;
+      returnFocusPendingRef.current = false;
+      if (
+        typeof window !== "undefined" &&
+        typeof navigator !== "undefined" &&
+        !navigator.userAgent.includes("jsdom")
+      ) {
+        window.scrollTo?.({ top: 0 });
+      }
+      focusInitial();
+      return;
+    }
+    if (!open && wasOpenRef.current) {
+      wasOpenRef.current = false;
+      openingFocusActiveRef.current = false;
+      returnFocusPendingRef.current = true;
+      const captured = openerRef.current;
+      const closingScope = lastSectionNodeRef.current;
+      queueMicrotask(() => {
+        if (latest.current.open) {
+          returnFocusPendingRef.current = false;
+          return;
+        }
+        const outcome = tryRestoreFocus(captured, closingScope, true);
+        if (outcome !== "pending") {
+          returnFocusPendingRef.current = false;
+        }
+        latest.current.onClosed?.();
+        if (mountedRef.current && returnFocusPendingRef.current) {
+          const retry = (remaining: number) => {
+            pendingTimerRef.current = window.setTimeout(() => {
+              pendingTimerRef.current = null;
+              if (!mountedRef.current || !returnFocusPendingRef.current || latest.current.open) {
+                return;
+              }
+              const nextOutcome = tryRestoreFocus(captured, closingScope, remaining > 0);
+              if (nextOutcome === "pending" && remaining > 0) {
+                retry(remaining - 1);
+                return;
+              }
+              returnFocusPendingRef.current = false;
+            }, 0);
+          };
+          retry(2);
+        }
+      });
+    }
+  }, [open]);
+
+  useLayoutEffect(() => {
+    if (!open || !openingFocusActiveRef.current) return;
+    const current = document.activeElement;
+    if (!current || current === document.body) {
+      focusInitial();
+    } else if (!sectionRef.current?.contains(current)) {
+      openingFocusActiveRef.current = false;
+    }
+  });
+
+  useEffect(() => {
+    if (!open) {
+      openingFocusActiveRef.current = false;
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      openingFocusActiveRef.current = false;
+    }, 0);
+    queueMicrotask(() => {
+      if (mountedRef.current && latest.current.open) latest.current.onReady?.();
+    });
+    return () => window.clearTimeout(timer);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || pending) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (
+        document.querySelector(
+          '[role="dialog"],[role="alertdialog"],[role="listbox"],[role="menu"]',
+        )
+      ) {
+        return;
+      }
+      event.preventDefault();
+      latest.current.onOpenChange(false);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [open, pending]);
+
+  if (!open && !keepMounted) return null;
+
+  return (
+    <section
+      {...contentProps}
+      ref={(node) => {
+        sectionRef.current = node as HTMLDivElement | null;
+        if (node) lastSectionNodeRef.current = node as HTMLDivElement;
+        if (typeof contentRef === "function") contentRef(node as HTMLDivElement | null);
+        else if (contentRef) {
+          (contentRef as { current: HTMLDivElement | null }).current = node as HTMLDivElement | null;
+        }
+      }}
+      aria-labelledby={titleId}
+      aria-describedby={description ? descriptionId : undefined}
+      aria-busy={pending || undefined}
+      data-task-overlay="page"
+      data-state={open ? "open" : "closed"}
+      hidden={!open}
+      className={cn(
+        "mx-auto w-full min-w-0 space-y-5",
+        pageSizes[size],
+        className,
+        contentProps?.className,
+      )}
+    >
+      <header data-task-overlay-header className="space-y-3 border-b pb-4">
+        {!pending && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="-ml-2 h-8 px-2 text-xs text-muted-foreground hover:text-foreground"
+            aria-label="关闭"
+            onClick={() => onOpenChange(false)}
+          >
+            <ArrowLeft className="size-3.5" aria-hidden="true" />
+            {backLabel}
+          </Button>
+        )}
+        <div className="space-y-1">
+          <h1
+            id={titleId}
+            className="text-xl font-semibold tracking-tight [overflow-wrap:anywhere] sm:text-2xl"
+          >
+            {title}
+          </h1>
+          {description && (
+            <p
+              id={descriptionId}
+              className="max-w-prose text-sm leading-relaxed text-muted-foreground [overflow-wrap:anywhere]"
+            >
+              {description}
+            </p>
+          )}
+        </div>
+      </header>
+      <div
+        {...bodyProps}
+        data-task-overlay-body
+        data-slot={bodySurface === "card" ? "card" : undefined}
+        className={cn(
+          bodySurface === "plain"
+            ? "min-w-0"
+            : "min-w-0 rounded-lg border bg-card p-5 sm:p-6",
+          // One panel: the footer is the card's own action strip, not a second card.
+          bodySurface !== "plain" && footer != null && "mb-0! rounded-b-none",
+          bodyProps?.className,
+        )}
+      >
+        {children}
+      </div>
+      {footer != null && (
+        <footer
+          data-task-overlay-footer
+          className={cn(
+            "flex flex-wrap items-center justify-end gap-2 px-5 py-3.5 [&_button:not([role=checkbox]):not([role=switch]):not([role=radio])]:min-h-11 sm:[&_button:not([role=checkbox]):not([role=switch]):not([role=radio])]:min-h-9",
+            bodySurface !== "plain"
+              ? "rounded-b-lg border border-t-0 bg-muted/40"
+              : "rounded-lg border bg-card",
+          )}
+        >
+          {footer}
+        </footer>
+      )}
+    </section>
   );
 }

@@ -1,4 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
+import { touchTargetMinimum } from "./target-size";
 import { test, expect } from "./isolated-control-plane-fixture";
 import { requireLoopback } from "./account-security-backend";
 import { headers, read, signIn } from "./uiux-inventory-helper";
@@ -12,7 +13,7 @@ async function choose(page: Page, control: Locator, query: string) {
   await page.keyboard.press("Enter");
   const search = page.getByRole("combobox", { name: "搜索选项", exact: true });
   await search.fill(query);
-  await expect(page.getByRole("option")).toHaveCount(1);
+  await expect(page.getByRole("listbox", { name: "候选项" }).getByRole("option")).toHaveCount(1);
   await search.press("Enter");
   await expect(page.getByRole("listbox", { includeHidden: true })).toHaveCount(0);
 }
@@ -36,12 +37,13 @@ for (const width of [1440, 390, 320]) {
     const programs = [];
     for (const [index, id] of ["a", "b"].entries()) {
       const instance = { id: `${id}-core`, hostId: id,
-        adapterId: index === 0 ? "routeweaver/managed-xray" : "routeweaver/xray",
-        version: index === 0 ? "26.3.27-rw1" : "26.10.31" };
+        adapterId: "routeweaver/managed-xray",
+        version: "26.10.31-rw1" };
       const listener = { id, instanceId: instance.id, name: `${id} 监听`,
+        ...(index === 0 ? { authentication: "principals" } : {}),
         connection: index === 0
-          ? { protocol: "vless", host: "127.0.0.1", port: 23080, uuid: "00000000-0000-4000-8000-000000000099" }
-          : { protocol: "socks", host: "127.0.0.1", port: 23080 + index, username: "fixture", password: "synthetic-only" } };
+          ? { protocol: "vless", host: "127.0.0.1", port: 23080 }
+          : { protocol: "socks", host: "127.0.0.1", port: 23080 + index } };
       for (const [path, data] of [
         ["/hosts", { id, name: `${id} 服务器`, address: "127.0.0.1" }],
         ["/core-instances", instance], ["/managed-endpoints", listener],
@@ -74,7 +76,7 @@ for (const width of [1440, 390, 320]) {
     });
     await page.goto("/#routes");
     await page.getByRole("button", { name: "编辑转发路径 混合代理链", exact: true }).click();
-    const editor = page.getByRole("dialog", { name: "编辑 混合代理链", exact: true });
+    const editor = page.getByRole("region", { name: "编辑 混合代理链", exact: true });
     const summary = editor.getByRole("region", { name: "路径摘要", exact: true });
     const save = editor.getByRole("button", { name: "保存草稿", exact: true });
     await expect(summary).toContainText("a 监听 → b 监听 → 目标");
@@ -106,14 +108,8 @@ for (const width of [1440, 390, 320]) {
     await hopAction(editor, 2, "下移第 2 跳");
     await expect(summary).toContainText("a 监听 → proxy-x → proxy-y → b 监听 → 目标");
     await configure(editor, 2);
-    const readOnly = editor.getByRole("button", { name: "第 2 跳连接参数只读原因", exact: true });
-    await expect(editor.getByRole("button", { name: "编辑第 2 跳外部代理连接参数", exact: true })).toHaveCount(0);
-    await expect(editor.getByText("此监听关联用户入口或托管计量，连接器仅供查看。", { exact: true })).toHaveCount(0);
-    await readOnly.click();
-    await expect(page.getByText("此监听关联用户入口或托管计量，连接器仅供查看。", { exact: true })).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(readOnly).toBeFocused();
-    await expect(editor.getByText("此监听关联用户入口或托管计量，连接器仅供查看。", { exact: true })).toHaveCount(0);
+    await expect(editor.getByRole("button", { name: "第 2 跳连接参数只读原因", exact: true })).toHaveCount(0);
+    await expect(editor.getByRole("button", { name: "编辑第 2 跳外部代理连接参数", exact: true })).toBeVisible();
     await editor.getByRole("button", { name: "添加下一跳", exact: true }).click();
     await choose(page, editor.getByRole("combobox", { name: "第 5 跳类型", exact: true }), "外部代理");
     await choose(page, editor.getByRole("combobox", { name: "第 5 跳外部代理", exact: true }), "proxy-z");
@@ -153,8 +149,8 @@ for (const width of [1440, 390, 320]) {
       expect(bounds!.height).toBeLessThanOrEqual(100);
       for (const control of await row.getByRole("button").all()) {
         const target = await control.boundingBox();
-        expect(target!.width).toBeGreaterThanOrEqual(44);
-        expect(target!.height).toBeGreaterThanOrEqual(44);
+        expect(target!.width).toBeGreaterThanOrEqual(touchTargetMinimum(page));
+        expect(target!.height).toBeGreaterThanOrEqual(touchTargetMinimum(page));
       }
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
@@ -182,7 +178,7 @@ for (const width of [1440, 390, 320]) {
     // independent-user offering, without flattening it to managed listeners.
     await page.goto("/#published-routes");
     await page.locator(".page-heading").getByRole("button", { name: "配置公开线路", exact: true }).click();
-    const line = page.getByRole("dialog", { name: "配置公开线路", exact: true });
+    const line = page.getByRole("region", { name: "配置公开线路", exact: true });
     await line.getByLabel("线路名称", { exact: true }).fill("完整混合线路");
     await choose(page, line.getByRole("combobox", { name: "服务器转发路径", exact: true }), "混合代理链");
     await expect(line.getByLabel("公开线路转发路径", { exact: true })).toContainText("a 监听 → 外部代理 proxy-x → 外部代理 proxy-y → b 监听 → 外部代理 proxy-z");

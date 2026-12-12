@@ -32,7 +32,18 @@ func TestCompletedProtocolSourcePublication(t *testing.T) {
 					node["udp-relay-mode"] = "native"
 				}
 				data, _ := json.Marshal(map[string]any{"proxies": []any{node}})
-				source := map[string]any{"id": "protocol-source", "name": "Private source", "kind": "text", "format": "mihomo", "content": string(data), "enabled": true}
+				sourceFormat := "mihomo"
+				gecko := protocol == "hysteria2" && adapter == "sing-box"
+				if gecko {
+					sourceFormat = "sing-box"
+					data = []byte(`{"outbounds":[{"type":"hysteria2","tag":"Private node","server":"proxy.example","server_port":443,"password":"synthetic-main","tls":{"enabled":true,"server_name":"proxy.example"},"obfs":{"type":"gecko","password":"synthetic-obfs","min_packet_size":600,"max_packet_size":1100},"server_ports":["443:443","10000:20000"],"hop_interval":"30s","up_mbps":100}]}`)
+				}
+				tuicStream := protocol == "tuic" && adapter == "sing-box"
+				if tuicStream {
+					sourceFormat = "sing-box"
+					data = []byte(`{"outbounds":[{"type":"tuic","tag":"Private node","server":"proxy.example","server_port":443,"uuid":"00000000-0000-4000-8000-000000000001","password":"synthetic-main","tls":{"enabled":true,"server_name":"proxy.example"},"congestion_control":"bbr","udp_over_stream":true,"network":["udp"],"zero_rtt_handshake":true,"initial_packet_size":1280,"disable_path_mtu_discovery":true,"heartbeat":"3s"}]}`)
+				}
+				source := map[string]any{"id": "protocol-source", "name": "Private source", "kind": "text", "format": sourceFormat, "content": string(data), "enabled": true}
 				code, _, raw := req(t, owner.c, "POST", srv.URL+"/api/me/sources", owner.csrf, source)
 				var accepted httpapi.Source
 				if code != 200 || json.Unmarshal([]byte(raw), &accepted) != nil || accepted.Snapshot == nil || len(accepted.Snapshot.Endpoints) != 1 {
@@ -48,7 +59,7 @@ func TestCompletedProtocolSourcePublication(t *testing.T) {
 				}
 				version := render.MihomoVersion
 				if adapter == "sing-box" {
-					version = render.StockSingBoxVersion
+					version = render.ClientSingBoxVersion
 				}
 				profile := httpapi.Profile{ID: "protocol-profile", Name: "Protocol profile", Target: render.Target{AdapterID: adapter, Version: version}, Mode: render.FullConfig, SourceIDs: []string{"protocol-source"}, IR: domain.ClientProfileIR{SchemaVersion: "1.0", DefaultAction: domain.ActionRef{Kind: "endpoint", Ref: id}}}
 				code, _, raw = req(t, owner.c, "POST", srv.URL+"/api/me/profiles", owner.csrf, profile)
@@ -82,8 +93,14 @@ func TestCompletedProtocolSourcePublication(t *testing.T) {
 				if protocol == "hysteria2" && (c.Hysteria2 == nil || c.Hysteria2.Obfs == nil || c.Hysteria2.Obfs.Password != "synthetic-obfs" || c.Hysteria2.UpMbps != 100 || len(c.Hysteria2.ServerPorts) != 2) {
 					t.Fatal("published HY2 parameters lost")
 				}
+				if gecko && (c.Hysteria2.Obfs.Type != "gecko" || c.Hysteria2.Obfs.MinPacketSize != 600 || c.Hysteria2.Obfs.MaxPacketSize != 1100) {
+					t.Fatal("published Gecko packet sizes changed")
+				}
 				if protocol == "tuic" && (c.UUID != "00000000-0000-4000-8000-000000000001" || c.TUIC == nil || c.TUIC.CongestionControl != "bbr") {
 					t.Fatal("published TUIC parameters lost")
+				}
+				if tuicStream && (!c.TUIC.UDPOverStream || c.TUIC.Network != "udp" || !c.TUIC.ZeroRTTHandshake || c.TUIC.Heartbeat != "3s" || c.TUIC.UDPRelayMode != "" || c.TUIC.InitialPacketSize != 1280 || !c.TUIC.DisablePathMTUDiscovery) {
+					t.Fatal("published TUIC stream or heartbeat settings changed")
 				}
 			})
 		}

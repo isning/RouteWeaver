@@ -19,7 +19,7 @@ import (
 // latter's clearServiceThrottle helper must not conceal a request/receipt timing
 // mismatch. This remains real loopback traffic with synthetic fixture authority.
 func TestNativeDelayedHeartbeatAcknowledgementPreservesExistingFlow(t *testing.T) {
-	testNativeContinuousManagedServiceWithHeartbeatDelay(t, false, false, 500*time.Millisecond)
+	testNativeContinuousManagedServiceWithHeartbeatDelay(t, false, false, 500*time.Millisecond, false)
 }
 
 type heartbeatPolicySnapshot struct {

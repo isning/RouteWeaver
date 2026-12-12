@@ -33,10 +33,11 @@ export async function structuredPublicationFixture(
   const target = (adapterId: string) => {
     const supported = capabilities.filter((capability) => capability.adapterId === adapterId);
     expect(supported).toHaveLength(1);
-    expect(supported[0].versions).toHaveLength(1);
+    const version = adapterId === "sing-box" ? "1.14.4" : "1.19.32";
+    expect(supported[0].versions).toContain(version);
     if (adapterId === "mihomo") expect(supported[0].runtime).not.toContain("tun");
     else expect(supported[0].runtime).toContain("tun");
-    return { adapterId, version: supported[0].versions[0] };
+    return { adapterId, version };
   };
   const profile = emptyProfile();
   profile.id = profile.ir.id = "structured-publication-profile";

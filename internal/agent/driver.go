@@ -65,7 +65,7 @@ func RunDriver(parent context.Context, r *Reconciler, tr ControlPlaneTransport, 
 	scope := r.scope()
 	managed := false
 	for _, descriptor := range r.registry.Descriptors() {
-		managed = managed || descriptor.ID == ManagedXrayID
+		managed = managed || IsManagedAdapter(descriptor.ID)
 	}
 	if managed {
 		authority, ok := tr.(entrypolicy.Admission)
@@ -167,7 +167,7 @@ func RunDriver(parent context.Context, r *Reconciler, tr ControlPlaneTransport, 
 			}
 			if managed {
 				state := r.State()
-				live := state.Observed != nil && state.Observed.AdapterID == ManagedXrayID
+				live := state.Observed != nil && IsManagedAdapter(state.Observed.AdapterID)
 				if err := CollectManagedCounters(ctx, r.Root(), meter, live); err != nil {
 					// Parent cancellation interrupts live collection normally. The
 					// fresh shutdown collection below must still succeed on its own.

@@ -31,27 +31,29 @@ type SourceApplyEvent struct {
 }
 
 type Source struct {
-	RefreshIntervalSeconds int                    `json:"refreshIntervalSeconds,omitempty"`
-	ApplyMode              string                 `json:"applyMode"`
-	ApplyHistory           []SourceApplyEvent     `json:"applyHistory,omitempty"`
-	Revision               string                 `json:"revision,omitempty"`
-	Candidate              *SourceCandidate       `json:"candidate,omitempty"`
-	CheckedAt              *time.Time             `json:"checkedAt,omitempty"`
-	RefreshStatus          string                 `json:"refreshStatus,omitempty"`
-	ID                     string                 `json:"id"`
-	Name                   string                 `json:"name"`
-	OwnerID                string                 `json:"ownerId,omitempty"`
-	Kind                   string                 `json:"kind"`
-	Content                string                 `json:"content,omitempty"`
-	URL                    string                 `json:"url,omitempty"`
-	Format                 string                 `json:"format,omitempty"`
-	Enabled                bool                   `json:"enabled"`
-	AcceptPartial          bool                   `json:"acceptPartial,omitempty"`
-	Diagnostics            []importer.Diagnostic  `json:"diagnostics,omitempty"`
-	Snapshot               *domain.SourceSnapshot `json:"snapshot,omitempty"`
-	LastError              string                 `json:"lastError,omitempty"`
-	LastErrorCode          string                 `json:"lastErrorCode,omitempty"`
-	UpdatedAt              time.Time              `json:"updatedAt"`
+	UserAgent                string                      `json:"userAgent,omitempty"`
+	RefreshIntervalSeconds   int                         `json:"refreshIntervalSeconds,omitempty"`
+	ApplyMode                string                      `json:"applyMode"`
+	ApplyHistory             []SourceApplyEvent          `json:"applyHistory,omitempty"`
+	Revision                 string                      `json:"revision,omitempty"`
+	Candidate                *SourceCandidate            `json:"candidate,omitempty"`
+	CheckedAt                *time.Time                  `json:"checkedAt,omitempty"`
+	RefreshStatus            string                      `json:"refreshStatus,omitempty"`
+	ID                       string                      `json:"id"`
+	Name                     string                      `json:"name"`
+	OwnerID                  string                      `json:"ownerId,omitempty"`
+	Kind                     string                      `json:"kind"`
+	Content                  string                      `json:"content,omitempty"`
+	URL                      string                      `json:"url,omitempty"`
+	Format                   string                      `json:"format,omitempty"`
+	Enabled                  bool                        `json:"enabled"`
+	AcceptPartial            bool                        `json:"acceptPartial,omitempty"`
+	Diagnostics              []importer.Diagnostic       `json:"diagnostics,omitempty"`
+	Snapshot                 *domain.SourceSnapshot      `json:"snapshot,omitempty"`
+	pendingIdentityConflicts []importer.IdentityConflict `json:"-"`
+	LastError                string                      `json:"lastError,omitempty"`
+	LastErrorCode            string                      `json:"lastErrorCode,omitempty"`
+	UpdatedAt                time.Time                   `json:"updatedAt"`
 }
 type Profile struct {
 	PlatformEntryIDs []string               `json:"platformEntryIds,omitempty"`
@@ -69,6 +71,7 @@ type Profile struct {
 
 func (h *server) registerTenant(r chi.Router) {
 	r.Route("/me", func(r chi.Router) {
+		r.Get("/profiles/{id}/openvpn-endpoints/{endpointID}/download", h.downloadMyOpenVPNProfile)
 		r.Get("/insights", h.myInsights)
 		r.Get("/actions", h.myActions)
 		r.Get("/overview", func(w http.ResponseWriter, r *http.Request) {
@@ -106,7 +109,7 @@ func (h *server) registerTenant(r chi.Router) {
 		r.Get("/capabilities", func(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 200, render.DefaultClients().Capabilities())
 		})
-		for _, kind := range []string{"sources", "profiles"} {
+		for _, kind := range []string{"sources", "profiles", wireGuardClientKind} {
 			kind := kind
 			r.Get("/"+kind+"/{id}/reveal", func(w http.ResponseWriter, r *http.Request) {
 				var v json.RawMessage
@@ -131,7 +134,7 @@ func (h *server) registerTenant(r chi.Router) {
 				}
 			})
 		}
-		for _, kind := range []string{"sources", "collections", "profiles", "resources"} {
+		for _, kind := range []string{"sources", "collections", "profiles", "resources", wireGuardClientKind} {
 			kind := kind
 			r.Get("/"+kind, func(w http.ResponseWriter, r *http.Request) { h.listTenant(w, r, kind) })
 			r.Get("/"+kind+"/{id}", func(w http.ResponseWriter, r *http.Request) {
@@ -143,6 +146,10 @@ func (h *server) registerTenant(r chi.Router) {
 				writeJSON(w, 200, h.tenantRecordView(current(r).Account.ID, kind, v, false))
 			})
 			r.Delete("/"+kind+"/{id}", func(w http.ResponseWriter, r *http.Request) {
+				if kind == wireGuardClientKind {
+					h.removeWireGuardClient(w, r)
+					return
+				}
 				if e := h.deleteTenant(current(r).Account.ID, kind, chi.URLParam(r, "id")); e != nil {
 					fail(w, 409, e.Error())
 					return
@@ -156,6 +163,7 @@ func (h *server) registerTenant(r chi.Router) {
 		r.Post("/sources/{id}/apply", h.decideSourceCandidate)
 		r.Get("/sources/{id}/candidate", h.sourceCandidate)
 		r.Get("/sources/{id}/candidate/reveal", h.sourceCandidate)
+		r.Get("/sources/{id}/snapshot/reveal", h.revealSourceSnapshot)
 		r.Post("/sources/{id}/candidate/accept", h.decideSourceCandidate)
 		r.Post("/sources/{id}/candidate/reject", h.decideSourceCandidate)
 		r.Get("/collections/{id}/dependencies", h.collectionDependencies)
@@ -164,6 +172,7 @@ func (h *server) registerTenant(r chi.Router) {
 		r.Post("/collections/preview", h.previewCollection)
 		r.Post("/collections/{id}/preview", h.previewCollection)
 		r.Post("/profiles", h.saveProfile)
+		r.Post("/profiles/import/{format}", h.previewNativeProfileImport)
 		r.Put("/profiles/{id}", h.saveProfile)
 		r.Post("/profiles/preview", h.previewProfile)
 		r.Post("/profiles/{id}/preview", h.previewProfile)
@@ -172,6 +181,9 @@ func (h *server) registerTenant(r chi.Router) {
 		r.Post("/resources/{id}/refresh", h.refreshRuleResource)
 		r.Post("/resources", h.saveResource)
 		r.Put("/resources/{id}", h.saveResource)
+		r.Post("/"+wireGuardClientKind, h.saveWireGuardClient)
+		r.Put("/"+wireGuardClientKind+"/{id}", h.saveWireGuardClient)
+		r.Get("/"+wireGuardClientKind+"/{id}/download", h.downloadWireGuardClient)
 		h.registerOutputs(r)
 	})
 }
@@ -290,9 +302,6 @@ func (h *server) previewCollection(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, result)
 }
-func (h *server) materializeProfile(owner string, p *Profile) error {
-	return h.materializeProfileWithReader(owner, p, h.s)
-}
 func (h *server) materializeProfileWithReader(owner string, p *Profile, reader tenantRecordReader) error {
 	if e := ensureID(&p.ID); e != nil {
 		return e
@@ -384,8 +393,8 @@ func (h *server) materializeProfileWithReader(owner string, p *Profile, reader t
 	}
 	return nil
 }
-func (h *server) resolveProfile(owner string, p *Profile) error {
-	if e := h.materializeProfile(owner, p); e != nil {
+func (h *server) resolveProfile(owner string, p *Profile, inputs tenantRecordReader) error {
+	if e := h.materializeProfileWithReader(owner, p, inputs); e != nil {
 		return e
 	}
 	return domain.ValidateClientProfile(p.IR)
@@ -417,7 +426,7 @@ func (h *server) saveProfile(w http.ResponseWriter, r *http.Request) {
 	}
 	p.Status = "draft"
 	p.Diagnostics = []string{}
-	if _, e := render.DefaultClients().Render(p.IR, p.Target, p.Mode); e != nil {
+	if _, e := renderProfileDraft(owner, p, inputs); e != nil {
 		p.Diagnostics = append(p.Diagnostics, e.Error())
 	}
 	p.UpdatedAt = time.Now().UTC()
@@ -480,7 +489,7 @@ func (h *server) previewProfile(w http.ResponseWriter, r *http.Request) {
 	} else if !decode(w, r, &p) {
 		return
 	}
-	if e := h.resolveProfile(owner, &p); e != nil {
+	if e := h.resolveProfile(owner, &p, inputs); e != nil {
 		var missing *domain.MissingActionReferenceError
 		if errors.As(e, &missing) {
 			failProfileValidation(w, 400, e)
@@ -489,13 +498,28 @@ func (h *server) previewProfile(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	v, e := render.DefaultClients().Render(p.IR, p.Target, p.Mode)
+	v, e := renderProfileDraft(owner, p, inputs)
 	if e != nil {
 		failProfileValidation(w, 422, e)
 		return
 	}
 	writeProfilePreview(w, v, outputID, previewScope, "", nil)
 }
+func renderProfileDraft(owner string, p Profile, inputs tenantRecordReader) (render.ClientResult, error) {
+	ir := p.IR
+	if p.Target.AdapterID == "xray" && p.Mode == render.FullConfig && len(ir.Resources) != 0 {
+		if err := domain.ValidateClientProfile(ir); err != nil {
+			return render.ClientResult{}, err
+		}
+		var err error
+		ir, err = inlineXrayRuleFiles(owner, ir, inputs)
+		if err != nil {
+			return render.ClientResult{}, err
+		}
+	}
+	return render.DefaultClients().Render(ir, p.Target, p.Mode)
+}
+
 func (h *server) saveResource(w http.ResponseWriter, r *http.Request) {
 	var v domain.RuleResource
 	if !decode(w, r, &v) {

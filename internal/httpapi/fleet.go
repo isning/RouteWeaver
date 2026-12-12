@@ -15,11 +15,23 @@ import (
 	"routeweaver/internal/store"
 )
 
+const (
+	fleetBatchesPath = "/admin/fleet-batches"
+	fleetPreviewPath = fleetBatchesPath + "/preview"
+	fleetBatchPath   = fleetBatchesPath + "/{id}"
+	fleetExecutePath = fleetBatchPath + "/execute"
+	fleetRetryPath   = fleetBatchPath + "/retry"
+)
+
+type fleetBatchCreateRequest struct {
+	fleet.Input
+	ID                  json.RawMessage `json:"id,omitempty"`
+	ExpectedFingerprint string          `json:"expectedFingerprint"`
+	LeaseSeconds        int             `json:"leaseSeconds" minimum:"30" maximum:"3600"`
+}
+
 func (h *server) registerFleetAdmin(r chi.Router) {
-	r.Get("/admin/core-releases", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, 200, controlprotocol.InstallableCoreReleases())
-	})
-	r.Post("/admin/fleet-batches/preview", func(w http.ResponseWriter, r *http.Request) {
+	r.Post(fleetPreviewPath, func(w http.ResponseWriter, r *http.Request) {
 		var in fleet.Input
 		if !decode(w, r, &in) {
 			return
@@ -36,13 +48,8 @@ func (h *server) registerFleetAdmin(r chi.Router) {
 		}
 		writeJSON(w, 200, p.Plan)
 	})
-	r.Post("/admin/fleet-batches", func(w http.ResponseWriter, r *http.Request) {
-		var in struct {
-			fleet.Input
-			ID                  json.RawMessage `json:"id"`
-			ExpectedFingerprint string          `json:"expectedFingerprint"`
-			LeaseSeconds        int             `json:"leaseSeconds"`
-		}
+	r.Post(fleetBatchesPath, func(w http.ResponseWriter, r *http.Request) {
+		var in fleetBatchCreateRequest
 		if !decode(w, r, &in) {
 			return
 		}
@@ -84,7 +91,7 @@ func (h *server) registerFleetAdmin(r chi.Router) {
 			}
 			id = "batch_" + token
 		}
-		record := fleetRecord{Transitions: p.Transitions, Batch: fleet.Batch{ID: id, Plan: p.Plan, ActorID: current(r).Account.ID, CreatedAt: time.Now().UTC(), LeaseSeconds: in.LeaseSeconds, Status: "planned"}, Deployment: p.Deployment, Baselines: map[string]*controlprotocol.Identity{}, Enrollments: p.Enrollments, AuthorizationHash: p.AuthorizationHash, ContinuousAuthorityHash: p.ContinuousAuthorityHash, Requests: map[string]string{}}
+		record := fleetRecord{Batch: fleet.Batch{ID: id, Plan: p.Plan, ActorID: current(r).Account.ID, CreatedAt: time.Now().UTC(), LeaseSeconds: in.LeaseSeconds, Status: "planned"}, Deployment: p.Deployment, Baselines: map[string]*controlprotocol.Identity{}, Enrollments: p.Enrollments, AuthorizationHash: p.AuthorizationHash, ContinuousAuthorityHash: p.ContinuousAuthorityHash, Requests: map[string]string{}}
 		for id, d := range p.Baselines {
 			identity := d.Identity()
 			record.Baselines[id] = &identity
@@ -103,7 +110,7 @@ func (h *server) registerFleetAdmin(r chi.Router) {
 		}
 		writeJSON(w, 201, record.Batch)
 	})
-	r.Get("/admin/fleet-batches", func(w http.ResponseWriter, r *http.Request) {
+	r.Get(fleetBatchesPath, func(w http.ResponseWriter, r *http.Request) {
 		records, e := h.s.List("fleet-batches")
 		if e != nil {
 			storeError(w, e)
@@ -126,7 +133,7 @@ func (h *server) registerFleetAdmin(r chi.Router) {
 		sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
 		writeJSON(w, 200, out)
 	})
-	r.Get("/admin/fleet-batches/{id}", func(w http.ResponseWriter, r *http.Request) {
+	r.Get(fleetBatchPath, func(w http.ResponseWriter, r *http.Request) {
 		var record fleetRecord
 		if e := h.s.Get("fleet-batches", chi.URLParam(r, "id"), &record); e != nil {
 			storeError(w, e)
@@ -139,8 +146,8 @@ func (h *server) registerFleetAdmin(r chi.Router) {
 		}
 		writeJSON(w, 200, batch)
 	})
-	r.Post("/admin/fleet-batches/{id}/execute", h.executeFleet(false))
-	r.Post("/admin/fleet-batches/{id}/retry", h.executeFleet(true))
+	r.Post(fleetExecutePath, h.executeFleet(false))
+	r.Post(fleetRetryPath, h.executeFleet(true))
 }
 func (h *server) fleetView(record fleetRecord) (fleet.Batch, error) {
 	// Work on a deep copy: an observational GET cannot change the stored plan.

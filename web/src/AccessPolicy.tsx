@@ -1,3 +1,5 @@
+import { RotateCw } from "lucide-react";
+import { Users } from "lucide-react";
 import { ResourceToolbar, SearchField, ToolbarFilter } from "@/ui-patterns/resource-toolbar";
 import { ChoiceSelect } from "@/ui-patterns/choice-select";
 import { Metadata } from "@/ui-patterns/metadata";
@@ -26,7 +28,7 @@ import { APIError, list, post } from "./api";
 import { bytesLabel, bitrateLabel, dateLabel } from "./model";
 import { EmptyState, ErrorNotice, KeyValue, QueryState, Section, type ErrorNoticeFocusHandle, } from "./components";
 import type { Service, UserRecord } from "./types";
-import { policyDifferenceFields, policySource, policyStatus, type EffectivePolicy, type NamedRecord, type PolicyChange, type PolicyEditPrecondition, type PolicyPreview, type ServicePolicyResource, type GroupPolicyResource, type EntitlementPolicyResource, type PolicySummaryField, type UserGroup, } from "./access-policy-model";
+import { policyDifferenceFields, policySource, policyStatusLabel, type EffectivePolicy, type NamedRecord, type PolicyChange, type PolicyEditPrecondition, type PolicyPreview, type ServicePolicyResource, type GroupPolicyResource, type EntitlementPolicyResource, type PolicySummaryField, type UserGroup, } from "./access-policy-model";
 type PolicyDisplayField = {
     key: PolicySummaryField;
     label: string;
@@ -86,7 +88,7 @@ function policyDisplayFields(policy: EffectivePolicy, services: NamedRecord[], r
         {
             key: "status",
             label: "状态",
-            value: policyStatus[policy.status] || policy.status,
+            value: policyStatusLabel(policy.status),
             statusColor: policy.status === "active" ? "green" : "orange",
         },
         ...values.map(([label, value, key]) => ({
@@ -118,8 +120,14 @@ function policyDisplayFields(policy: EffectivePolicy, services: NamedRecord[], r
 function PolicyFieldValue({ field }: {
     field: PolicyDisplayField;
 }) {
-    if (field.key === "status")
-        return <Badge variant="secondary">{field.value}</Badge>;
+    if (field.key === "status") {
+        const toneClass = field.statusColor === "green"
+            ? "border-success/25 bg-success/10 text-success"
+            : field.statusColor === "orange"
+                ? "border-warning/30 bg-warning/10 text-warning"
+                : undefined;
+        return <Badge variant="secondary" className={toneClass}>{field.value}</Badge>;
+    }
     return (<>
       <span>{field.value}</span>
       {field.detail && field.detail !== field.value && (<small className="muted block text-sm text-muted-foreground" >
@@ -537,7 +545,7 @@ export function usePolicyChange({ mode, retainedDrafts, users, services, routes,
             </p>)}
           {review.preview.resource?.target.kind === "service" && <ServicePolicyComparison resource={review.preview.resource as ServicePolicyResource}/>}
           {review.preview.resource?.target.kind === "group" && <GroupPolicyComparison resource={review.preview.resource as GroupPolicyResource}/>}
-          {review.preview.resource?.target.kind === "entitlement" && review.preview.resource.before === null && <p>保存后将使用此账号周期；之后加入用户组时，继续沿用此周期。</p>}
+          {review.preview.resource?.target.kind === "entitlement" && review.preview.resource.before === null && <p>保存后该账号将固定按此周期重置流量；后续即使加入其他用户组，也不会改变这一重置周期。</p>}
           {review.preview.resource && <h3 className={review.preview.resource.target.kind === "entitlement" ? "text-base font-medium" : "border-t pt-5 text-base font-medium"}>现有账号影响</h3>}
           {review.preview.blockers?.length > 0 && (<Notice tone="error" title="暂时无法更新授权">{<ul className="list-disc space-y-2 pl-5">
                   {review.preview.blockers.map((b, i) => (<li key={i}>{b}</li>))}
@@ -553,7 +561,7 @@ export function usePolicyChange({ mode, retainedDrafts, users, services, routes,
               </label>
               <ul className="policy-review-users divide-y rounded-lg border">{review.preview.affected.slice((reviewPage - 1) * 5, reviewPage * 5).map(effect => <li key={effect.userId} className="p-4"><PolicyComparison effect={effect} userName={accountLabel(effect.userId)} showUserId={(accountIdentities.get(accountLabel(effect.userId))?.size ?? 0) > 1} services={services} routes={routes} showFull={showFull}/></li>)}</ul>
               {review.preview.affected.length > 5 && <PageNavigation page={reviewPage} pageSize={5} total={review.preview.affected.length} onPageChange={setReviewPage}/>}
-              <p className="muted text-sm text-muted-foreground">切换方案或续期后，保留已有用量。</p>
+              <p className="muted text-sm text-muted-foreground">切换服务方案或延长有效期不会清零本周期已用流量，已产生的用量会继续计入当前周期额度。</p>
             </>)}
           {review.preview.resource?.target.kind === "entitlement" && <Accordion type="multiple">
             <AccordionItem value="personal-settings">
@@ -568,8 +576,8 @@ export function usePolicyChange({ mode, retainedDrafts, users, services, routes,
                     key: "rules",
                     label: "\u6388\u6743\u89C4\u5219",
                     children: (<>
-                    <p>多个用户组按优先级选用一份方案额度，个人覆盖优先。</p>
-                    {review.preview.affected.length === 0 && (<p>切换方案或续期后，保留已有用量。</p>)}
+                    <p>用户同时属于多个用户组时，仅套用优先级最高一组的方案与额度（多组不叠加）；个人单独指定的设置优先于用户组。</p>
+                    {review.preview.affected.length === 0 && (<p>切换服务方案或延长有效期不会清零本周期已用流量，已产生的用量会继续计入当前周期额度。</p>)}
                   </>),
                 },
             ]).map(section => <AccordionItem key={section.key} value={String(section.key)}><AccordionTrigger>{section.label}</AccordionTrigger><AccordionContent className="space-y-3">{section.children}</AccordionContent></AccordionItem>)}</Accordion>
@@ -650,9 +658,9 @@ export function UserGroups({ users, services, routes, }: {
         setSearch(""); setServiceFilter(null); setPage(1); searchInput.current?.focus();
     };
     const inventoryKnown = query.data !== undefined;
-    return (<Section variant="plain" title="用户组" description="以组分配服务方案；个人指定方案优先，多组按优先级选定一个方案及其额度。" extra={<div className="flex flex-wrap gap-2">
+    return (<Section variant="plain" title="用户组" description="用户加入多个用户组时，仅生效优先级最高一组的方案与额度（不叠加）；已指定个人方案的账号以个人设置为准。" extra={<div className="flex flex-wrap gap-2">
         {inventoryKnown && <ActionButton className="scroll-m-1" onClick={() => void query.refetch({ cancelRefetch: false })}
-          pending={query.isFetching || query.isPaused} keepFocusableWhilePending variant="outline">刷新用户组</ActionButton>}
+          pending={query.isFetching || query.isPaused} keepFocusableWhilePending variant="outline" aria-label="刷新用户组" title="刷新用户组" leadingIcon={<RotateCw aria-hidden="true" />} />}
         <ActionButton onClick={() => setEditing({ initial: null })} variant="outline">
           新建用户组
         </ActionButton></div>}>
@@ -690,7 +698,13 @@ export function UserGroups({ users, services, routes, }: {
                     </ActionButton>
                   </TableRowActions>),
                 },
-            ]} minWidth={560}/></>) : query.isSuccess && query.fetchStatus === "idle" ? (<EmptyState title="暂无用户组" />) : null}
+            ]} minWidth={560}/></>) : query.isSuccess && query.fetchStatus === "idle" ? (
+              <EmptyState
+                icon={<Users aria-hidden="true" />}
+                title="暂无用户组"
+                description="将账号归入用户组并绑定服务方案，可按组批量分配线路与额度。"
+              />
+            ) : null}
       </QueryState>
       {editing && (<GroupPolicyEditor returnFocusFallback={() => searchInput.current} key={editing.initial?.id || "create"} initial={editing.initial} users={users} services={services} routes={routes} onClose={() => setEditing(null)}/>)}
     </Section>);

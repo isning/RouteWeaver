@@ -13,7 +13,7 @@ const ids = ["entry", "relay", "exit", "fourth", "spare"];
 const inventory: Infrastructure = {
   hosts: ids.map((id) => ({ id, name: `${id} server`, address: `${id}.example.test` })),
   instances: ids.map((id) => ({
-    id: `${id}-core`, hostId: id, adapterId: "routeweaver/xray", version: "26.10.31",
+    id: `${id}-core`, hostId: id, adapterId: "routeweaver/managed-xray", version: "26.10.31-rw1",
   })),
   endpoints: ids.map((id) => ({
     id, name: `${id} endpoint`, instanceId: `${id}-core`,

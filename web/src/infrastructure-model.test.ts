@@ -4,6 +4,7 @@ import {
   compilePath,
   phaseLabel,
   normalizeDeployment,
+  refreshDraftCoreSettings,
 } from "./infrastructure-model";
 import type {
   CoreInstance,
@@ -20,14 +21,14 @@ const inventory: Infrastructure = {
     {
       id: "f-core",
       hostId: "fra",
-      adapterId: "routeweaver/sing-box",
-      version: "1.14.3",
+      adapterId: "routeweaver/managed-sing-box",
+      version: "1.14.4-rw1",
     },
     {
       id: "u-core",
       hostId: "uk",
-      adapterId: "routeweaver/xray",
-      version: "26.3.27",
+      adapterId: "routeweaver/managed-xray",
+      version: "26.10.31-rw1",
     },
   ],
   endpoints: [
@@ -137,7 +138,7 @@ describe("existing unsupported endpoint metadata allowance", () => {
     id: "managed",
     hostId: "host",
     adapterId: "routeweaver/managed-xray",
-    version: "26.3.27-rw1",
+    version: "26.10.31-rw1",
   };
   const endpoint: ManagedEndpoint = {
     id: "legacy",
@@ -180,7 +181,7 @@ describe("existing unsupported endpoint metadata allowance", () => {
     expect(isUnchangedEndpointDraft(original, draft, instance)).toBe(false);
   });
   it.each([
-    { ...instance, adapterId: "routeweaver/xray" },
+    { ...instance, adapterId: "routeweaver/managed-sing-box" },
     { ...instance, version: "future" },
     { ...instance, hostId: "different-host" },
     undefined,
@@ -208,4 +209,25 @@ it("keeps endpoint review metadata out of compiled and normalized server intent"
     normalizeDeployment(result).ir.programs[0].listener.revisionToken,
   ).toBeUndefined();
   expect(endpoints[0].revisionToken).toBe("inventory-review-only");
+});
+
+
+it("updates shared core settings on every matching listener in an existing draft", () => {
+  const base = compilePath(draft, ["entry"], inventory);
+  const first = base.ir.programs[0];
+  const second = { ...first, listener: { ...first.listener, id: "second" } };
+  const original = { ...base, ir: { ...base.ir, programs: [first, second] } };
+  const ntp = { server: "time.example.invalid", port: 123 };
+  const cache = { mode: "enabled", storeDNS: true } as const;
+  const core = { ...first.instance, ntp, cache };
+  const current = { ...inventory, instances: [core, inventory.instances[1]] };
+  const updated = refreshDraftCoreSettings(original, current);
+
+  expect(updated.ir.programs.map(program => program.instance)).toEqual([core, core]);
+  expect(updated.ir.programs[0].listener).toBe(first.listener);
+  expect(updated.ir.programs[1].listener).toBe(second.listener);
+  expect(first.instance.ntp).toBeUndefined();
+  expect(refreshDraftCoreSettings(updated, current)).toBe(updated);
+  expect(refreshDraftCoreSettings(original, { ...current, instances: [{ ...core, version: "1.14.4-rw2" }] })).toBe(original);
+  expect(refreshDraftCoreSettings(updated, inventory).ir.programs.map(program => program.instance)).toEqual([first.instance, first.instance]);
 });

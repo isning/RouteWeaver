@@ -38,6 +38,7 @@ function mountRead(hash: string, endpoint: string, result: unknown, role = "admi
       if (state.reads === 1) return new Promise<Response>((resolve) => { release = resolve; });
       return json(state.result, state.status);
     }
+    if (url.startsWith("/api/me/insights?")) return json(responses["/api/me/insights"]);
     if (Object.hasOwn(responses, url)) return json(responses[url]);
     state.unexpected.push(url); throw new Error(`Unexpected secondary read ${url}`);
   }));
@@ -109,7 +110,8 @@ it.each(["user", "admin"])("keeps %s overview usage unknown until its own read s
   await within(main).findByText("所选列表暂不可用");
   expect(within(main).getByText("尚无客户端订阅")).toBeTruthy();
   expect(within(main).queryByText("不限额")).toBeNull();
-  await userEvent.click(within(main).getByRole("button", { name: "重试" }));
+  const usageError = (await within(main).findByText("所选列表暂不可用")).closest<HTMLElement>('[role="alert"]')!;
+  await userEvent.click(within(usageError).getByRole("button", { name: "重试" }));
   await within(main).findByRole("heading", { name: "本周期剩余额度" });
   expect(within(main).getByText("平台服务已暂停")).toBeTruthy();
   expect(within(main).getByText("尚无客户端订阅")).toBeTruthy();

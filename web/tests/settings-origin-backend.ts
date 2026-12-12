@@ -3,6 +3,7 @@ import { expect, type APIRequestContext } from "@playwright/test";
 export const originPath = "/api/admin/subscription-origin";
 export interface OriginState {
   revision: number;
+  linkTemplate?: string;
   configuredRevision: number;
   draftOrigin: string;
   effectiveRevision: number;

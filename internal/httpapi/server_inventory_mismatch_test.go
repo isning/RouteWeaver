@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"routeweaver/internal/domain"
 	"routeweaver/internal/httpapi"
+	"routeweaver/internal/render"
 	"strings"
 	"testing"
 )
@@ -12,7 +13,7 @@ func TestServerInventoryMismatchHasSafeScopedRecoveryIdentity(t *testing.T) {
 	s, srv := makeServer(t)
 	admin := operatorClient()
 	tenant := inviteClient(t, s, srv, "inventory-drift-reader")
-	instance := domain.CoreInstance{ID: "drift-core", HostID: "drift-host", Name: "FRA core", AdapterID: "routeweaver/xray", Version: "26.3.27"}
+	instance := domain.CoreInstance{ID: "drift-core", HostID: "drift-host", Name: "FRA core", AdapterID: render.ServerAdapterManagedXray, Version: render.ManagedXrayVersion}
 	listener := domain.ManagedEndpoint{ID: "drift-listener", InstanceID: instance.ID, Name: "FRA listener", Connection: domain.Connection{Protocol: "socks", Host: "0.0.0.0", Port: 1080, Username: "fixture-user", Password: "fixture-password"}}
 	deployment := httpapi.ServerDeployment{ID: "drift-draft", Name: "Saved draft", IR: domain.ServerDeploymentIR{ID: "drift-draft", SchemaVersion: "1.0", TopologyRevision: "fixture-1", Programs: []domain.ServerProgram{{Instance: instance, Listener: listener}}}}
 	for kind, value := range map[string]any{"core-instances": instance, "managed-endpoints": listener, "server-deployments": deployment} {

@@ -3,12 +3,43 @@ package httpapi_test
 import (
 	"encoding/json"
 	"os"
+	"routeweaver/internal/domain"
+	"routeweaver/internal/render"
 	"routeweaver/internal/reuse"
+	"strings"
 	"testing"
 )
 
 func TestRegionServiceTemplatePublishesThroughValidatedCatalog(t *testing.T) {
-	raw, err := os.ReadFile("../../templates/region-service-routing.json")
+	for _, path := range []string{"../../templates/region-service-routing.json", "../../templates/global-mihomo-routing.json"} {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var input struct {
+			Kind string     `json:"kind"`
+			Spec reuse.Spec `json:"spec"`
+		}
+		if err = json.Unmarshal(raw, &input); err != nil {
+			t.Fatal(err)
+		}
+		if err = reuse.Validate(input.Kind, input.Spec); err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		_, srv := makeServer(t)
+		var payload map[string]any
+		if err = json.Unmarshal(raw, &payload); err != nil {
+			t.Fatal(err)
+		}
+		status, _, body := adminTemplateRequest(t, srv, payload)
+		if status != 201 {
+			t.Fatalf("%s publish failed: %d %s", path, status, body)
+		}
+	}
+}
+
+func TestGlobalMihomoTemplateEmptyFallbackAndNoResolveInvariants(t *testing.T) {
+	raw, err := os.ReadFile("../../templates/global-mihomo-routing.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -16,19 +47,63 @@ func TestRegionServiceTemplatePublishesThroughValidatedCatalog(t *testing.T) {
 		Kind string     `json:"kind"`
 		Spec reuse.Spec `json:"spec"`
 	}
-	if err = json.Unmarshal(raw, &input); err != nil {
+	if err := json.Unmarshal(raw, &input); err != nil {
 		t.Fatal(err)
 	}
-	if err = reuse.Validate(input.Kind, input.Spec); err != nil {
+	ipSlots := map[string]bool{"private-ip": true, "netflix-ip": true, "telegram-ip": true, "google-ip": true, "cn-ip": true}
+	local := domain.ClientProfileIR{
+		SchemaVersion: "1.0",
+		ID:            "prof-test",
+		Name:          "Test",
+		OwnerID:       "alice",
+		Revision:      "1",
+		Endpoints: []domain.ClientEndpoint{
+			{ID: "ep-us", Name: "US 1 VLESS WS (CF)", OwnerID: "alice", Origin: "platform-entry", Connection: domain.Connection{Protocol: "vless", Host: "p-us-cf.isning.moe", Port: 443, UUID: "00000000-0000-4000-8000-000000000001", TLS: &domain.TLSOptions{Enabled: true, ServerName: "p-us-cf.isning.moe", ALPN: []string{"http/1.1"}}, Transport: &domain.TransportOptions{Type: "ws", Path: "/wss", Host: "p-us-cf.isning.moe"}}},
+			{ID: "ep-uk", Name: "UK GTT VLESS Reality", OwnerID: "alice", Origin: "platform-entry", Connection: domain.Connection{Protocol: "socks", Host: "192.0.2.2", Port: 1080}},
+			{ID: "ep-de", Name: "DE FRA 1 Hysteria2", OwnerID: "alice", Origin: "platform-entry", Connection: domain.Connection{Protocol: "socks", Host: "192.0.2.3", Port: 1080}},
+		},
+	}
+	bindings := reuse.Bindings{Resources: map[string]string{}}
+	for _, slot := range input.Spec.ResourceSlots {
+		resID := "rs-" + slot.ID
+		bindings.Resources[slot.ID] = resID
+		beh := "domain"
+		if ipSlots[slot.ID] {
+			beh = "ipcidr"
+		}
+		local.Resources = append(local.Resources, domain.RuleResource{
+			ID:              resID,
+			Name:            slot.Name,
+			OwnerID:         "alice",
+			Visibility:      "public",
+			Revision:        "1",
+			Digest:          "sha256:" + strings.Repeat("a", 64),
+			Format:          "mrs",
+			Behavior:        beh,
+			Location:        "remote",
+			URL:             "https://example.com/" + resID + ".mrs",
+			UpdatePolicy:    "follow",
+			IntervalSeconds: 86400,
+		})
+	}
+	inst, err := input.Spec.Instantiate(local, bindings)
+	if err != nil {
 		t.Fatal(err)
 	}
-	_, srv := makeServer(t)
-	var payload map[string]any
-	if err = json.Unmarshal(raw, &payload); err != nil {
+	if err := domain.ValidateClientProfile(inst); err != nil {
 		t.Fatal(err)
 	}
-	status, _, body := adminTemplateRequest(t, srv, payload)
-	if status != 201 {
-		t.Fatalf("publish failed: %d %s", status, body)
+	res, err := render.DefaultClients().Render(inst, render.Target{AdapterID: "mihomo", Version: render.MihomoVersion}, render.FullConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := res.Artifacts[0].Content
+	for _, ipID := range []string{"rs-private-ip,DIRECT,no-resolve", "rs-netflix-ip,🎬 Netflix,no-resolve", "rs-telegram-ip,💬 Telegram,no-resolve", "rs-google-ip,🔎 Google,no-resolve", "rs-cn-ip,DIRECT,no-resolve"} {
+		if !strings.Contains(content, ipID) {
+			t.Fatalf("expected %q in rendered Mihomo config", ipID)
+		}
+	}
+	if strings.Contains(content, "rs-openai,🤖 OpenAI,no-resolve") {
+		t.Fatal("domain rule-set unexpectedly received no-resolve")
 	}
 }

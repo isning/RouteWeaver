@@ -5,16 +5,16 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"github.com/go-chi/chi/v5"
 	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
 	"routeweaver/internal/auth"
 	"routeweaver/internal/controlprotocol"
 	"routeweaver/internal/domain"
 	"routeweaver/internal/store"
-	"strconv"
-	"strings"
-	"time"
-	"unicode"
 )
 
 type Enrollment struct {
@@ -105,9 +105,8 @@ func (h *server) registerAgent(r chi.Router) {
 		if !decode(w, r, &state) {
 			return
 		}
-		if state.ErrorDetail != "" && (!controlprotocol.AllowsInstallErrorDetail(state.Code) ||
-			len([]rune(state.ErrorDetail)) > controlprotocol.MaxInstallErrorDetail || strings.IndexFunc(state.ErrorDetail, unicode.IsControl) >= 0) {
-			fail(w, 400, "invalid installation error detail")
+		if state.ErrorDetail != "" {
+			fail(w, 400, "unexpected error detail")
 			return
 		}
 		if state.Desired == nil || state.Desired.Scope != enrollment.Scope || state.Observed != nil && state.Observed.Scope != enrollment.Scope || state.LastKnownValid != nil && state.LastKnownValid.Scope != enrollment.Scope {
@@ -146,7 +145,7 @@ func (h *server) registerAgent(r chi.Router) {
 		if !decode(w, r, &batch) {
 			return
 		}
-		if batch.Scope != enrollment.Scope || batch.Sequence == 0 || (len(batch.Samples) == 0 && batch.TerminalEvidence == nil) || len(batch.Samples) > 1000 || len(batch.StreamEpoch) > 128 || strings.ContainsAny(batch.StreamEpoch, ":/\\") || batch.StreamEpoch == "" {
+		if batch.Scope != enrollment.Scope || batch.Sequence == 0 || batch.StreamEpoch == store.SingBoxNativeCounterStream || batch.StreamEpoch == store.XrayNativeCounterStream || (len(batch.Samples) == 0 && batch.TerminalEvidence == nil) || len(batch.Samples) > 1000 || len(batch.StreamEpoch) > 128 || strings.ContainsAny(batch.StreamEpoch, ":/\\") || batch.StreamEpoch == "" {
 			fail(w, 400, "invalid meter envelope")
 			return
 		}
@@ -161,7 +160,7 @@ func (h *server) registerAgent(r chi.Router) {
 		}
 		counterBatch := store.CounterBatch{InstanceID: batch.Scope.InstanceID, EnrollmentEpoch: batch.Scope.EnrollmentEpoch, StreamEpoch: batch.StreamEpoch, Sequence: batch.Sequence, Digest: batch.Digest, TerminalEvidence: batch.TerminalEvidence}
 		for _, sample := range batch.Samples {
-			counterBatch.Samples = append(counterBatch.Samples, store.CounterSample{LedgerMode: sample.LedgerMode, SampleID: sample.SampleID, CounterEpoch: sample.CounterEpoch, SubjectID: sample.SubjectID, RouteID: sample.RouteID, PolicyRevision: sample.PolicyRevision, CycleID: sample.CycleID, MeasurementLayer: sample.MeasurementLayer, CumulativeBytes: sample.CumulativeBytes, ObservedAt: sample.ObservedAt})
+			counterBatch.Samples = append(counterBatch.Samples, store.CounterSample{LedgerMode: sample.LedgerMode, SampleID: sample.SampleID, CounterEpoch: sample.CounterEpoch, SubjectID: sample.SubjectID, RouteID: sample.RouteID, PolicyRevision: sample.PolicyRevision, CycleID: sample.CycleID, MeasurementLayer: sample.MeasurementLayer, CumulativeBytes: sample.CumulativeBytes, UploadBytes: sample.UploadBytes, DownloadBytes: sample.DownloadBytes, DirectionsKnown: sample.DirectionsKnown, ObservedAt: sample.ObservedAt})
 		}
 		if e := h.s.AcceptCounterBatch(counterBatch, batch); e != nil {
 			fail(w, 409, e.Error())
@@ -175,6 +174,20 @@ func (h *server) registerAgent(r chi.Router) {
 		writeJSON(w, 200, receipt)
 	})
 }
+
+const agentInstanceStatePath = "/agent/instances/{instanceId}/state"
+
+type agentInstanceStateView struct {
+	InstanceID            string                      `json:"instanceId"`
+	Phase                 string                      `json:"phase"`
+	Accounting            string                      `json:"accounting"`
+	Desired               *controlprotocol.Identity   `json:"desired,omitempty"`
+	State                 *controlprotocol.State      `json:"state,omitempty"`
+	ServiceIntent         *serviceIntentStatusView    `json:"serviceIntent,omitempty"`
+	MaterializedListeners []compiledListenerDebugView `json:"materializedListeners,omitempty"`
+	MaterializedOutbounds []materializedOutboundView  `json:"materializedOutbounds,omitempty"`
+}
+
 func (h *server) registerAgentAdmin(r chi.Router) {
 	h.registerHostAgentAdmin(r)
 	h.registerDiagnosticAdmin(r)
@@ -304,7 +317,7 @@ func (h *server) registerAgentAdmin(r chi.Router) {
 		}
 		writeJSON(w, 201, map[string]any{"scope": v.Scope, "token": token, "expiresAt": v.ExpiresAt})
 	})
-	r.Get("/agent/instances/{instanceId}/state", func(w http.ResponseWriter, r *http.Request) {
+	r.Get(agentInstanceStatePath, func(w http.ResponseWriter, r *http.Request) {
 		id := chi.URLParam(r, "instanceId")
 		var desired controlprotocol.Desired
 		var state controlprotocol.State
@@ -318,24 +331,30 @@ func (h *server) registerAgentAdmin(r chi.Router) {
 			fail(w, http.StatusInternalServerError, "无法读取 Agent 的核心状态上报")
 			return
 		}
-		out := map[string]any{"instanceId": id, "phase": "unregistered", "accounting": "verified-bindings-required; accepted-batches-accounted-atomically"}
+		out := agentInstanceStateView{InstanceID: id, Phase: "unregistered", Accounting: "verified-bindings-required; accepted-batches-accounted-atomically"}
 		if de == nil {
-			out["desired"] = desired.Identity()
-			out["phase"] = "queued"
+			identity := desired.Identity()
+			out.Desired = &identity
+			out.Phase = "queued"
 		}
 		if se == nil {
-			out["state"] = state
+			out.State = &state
 			if de == nil && state.Desired != nil && state.Desired.Generation == desired.Generation {
-				out["phase"] = state.Phase
+				out.Phase = state.Phase
 			} else {
-				out["phase"] = "pending-new-generation"
+				out.Phase = "pending-new-generation"
 			}
 		}
 		if view, e := h.serviceIntentView(id, desired.Identity()); e == nil && view != nil {
-			out["serviceIntent"] = view
+			out.ServiceIntent = view
 		} else if e != nil {
 			storeError(w, e)
 			return
+		}
+		if compiled, err := h.compileInstanceDeployment(id); err == nil {
+			listeners, outbounds, _ := buildMaterializedInstanceViews(compiled)
+			out.MaterializedListeners = listeners
+			out.MaterializedOutbounds = outbounds
 		}
 		writeJSON(w, 200, out)
 	})

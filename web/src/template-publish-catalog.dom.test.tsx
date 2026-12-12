@@ -101,7 +101,7 @@ it("recovers a failed extraction-source catalog in the publishing dialog without
   await userEvent.click(
     await screen.findByRole("button", { name: "发布模板" }),
   );
-  const dialog = await screen.findByRole("dialog", { name: "发布共享模板" });
+  const dialog = await screen.findByRole("region", { name: "发布共享模板" });
   fireEvent.change(within(dialog).getByRole("textbox", { name: "模板名称" }), {
     target: { value: "Unpublished name" },
   });
@@ -139,7 +139,7 @@ async function openSource(kind: "collection" | "profile" = "collection") {
   await userEvent.click(
     await screen.findByRole("button", { name: "发布模板" }),
   );
-  const dialog = await screen.findByRole("dialog", { name: "发布共享模板" });
+  const dialog = await screen.findByRole("region", { name: "发布共享模板" });
   fireEvent.change(within(dialog).getByRole("textbox", { name: "模板名称" }), {
     target: { value: "Reviewed draft" },
   });

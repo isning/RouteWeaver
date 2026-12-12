@@ -23,8 +23,10 @@ const rate = (value: number | null | undefined) => value == null ? "暂时无法
 /** Keep one contextual next action beside the explanation on wide screens,
  * and in reading order beneath it on narrow screens. */
 export function ServerSetupTip({ title, children, action }: { title: string; children: ReactNode; action: ReactNode }) {
-  return <Alert role="status" aria-label="服务器配置提示" className="flex items-start gap-3 p-4">
-    <Info aria-hidden="true" className="size-4 shrink-0" />
+  return <Alert role="status" aria-label="服务器配置提示" className="flex items-start gap-3.5 rounded-lg border bg-card p-4">
+    <span aria-hidden="true" className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary/[0.08] text-primary">
+      <Info aria-hidden="true" className="size-4" />
+    </span>
     <div className="flex min-w-0 flex-1 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-5">
       <div className="min-w-0 space-y-1">
         <AlertTitle>{title}</AlertTitle>
@@ -92,9 +94,12 @@ export function CoreStatusSummary({ instanceId }: { instanceId: string }) {
 }
 
 function Metric({ label, value, icon, children }: { label: string; value: ReactNode; icon: ReactNode; children?: ReactNode }) {
-  return <div role="group" aria-label={label} className="min-w-0 space-y-2 rounded-lg border bg-background p-4 [overflow-wrap:anywhere]">
-    <p className="flex items-center gap-2 text-sm text-muted-foreground"><span aria-hidden="true" className="[&>svg]:size-4">{icon}</span>{label}</p>
-    <p className="break-words text-xl font-semibold tabular-nums tracking-tight">{value}</p>
+  return <div role="group" aria-label={label} className="min-w-0 space-y-2 rounded-lg border bg-card p-4 shadow-none [overflow-wrap:anywhere]">
+    <div className="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
+      <span>{label}</span>
+      <span aria-hidden="true" className="shrink-0 text-muted-foreground [&>svg]:size-4">{icon}</span>
+    </div>
+    <p className="break-words text-2xl font-semibold tabular-nums tracking-tight">{value}</p>
     {children && <div className="space-y-1 text-xs text-muted-foreground">{children}</div>}
   </div>;
 }
@@ -120,6 +125,7 @@ export function ServerResourceOverview({ host, onOpenResources }: { host: HostRe
     </Notice>}
     <Section
       title="资源与流量"
+      variant="plain"
       description={sample ? `${stale ? "较早的数据" : "数据更新时间"} ${dateLabel(sample.observedAt)}` : undefined}
       extra={<>
         <ActionButton variant="ghost" size="sm" leadingIcon={<RotateCw aria-hidden="true" />} aria-label="刷新资源概览" pending={query.isFetching} keepFocusableWhilePending onClick={() => query.refetch()} />
@@ -127,14 +133,14 @@ export function ServerResourceOverview({ host, onOpenResources }: { host: HostRe
       </>}
     >
         {query.isError && <Notice tone="warning" role="status">{data ? "资源刷新失败，以下保留上次读取的数据。" : "无法读取资源数据，请重试。"}</Notice>}
-        {!query.isPending && !query.isError && !data && <p role="status" className="text-sm text-muted-foreground">资源数据尚未确定，请刷新重试。</p>}
-        {query.isPaused && <p role="status" className="text-sm text-muted-foreground">等待网络连接{data ? "，以下为上次读取的数据。" : "。"}</p>}
-        {query.isPending && !query.isPaused && <p role="status" className="text-sm text-muted-foreground">正在读取资源数据…</p>}
-        {!query.isPending && !query.isError && data && !sample && <div className="space-y-1 py-2">
+        {!query.isPending && !query.isError && !data && <p role="status" className="rounded-lg border bg-card px-4 py-3.5 text-sm text-muted-foreground">资源数据尚未确定，请刷新重试。</p>}
+        {query.isPaused && <p role="status" className="rounded-lg border bg-card px-4 py-3.5 text-sm text-muted-foreground">等待网络连接{data ? "，以下为上次读取的数据。" : "。"}</p>}
+        {query.isPending && !query.isPaused && <p role="status" className="rounded-lg border bg-card px-4 py-3.5 text-sm text-muted-foreground">正在读取资源数据…</p>}
+        {!query.isPending && !query.isError && data && !sample && <div className="space-y-1 rounded-lg border bg-card px-4 py-3.5">
           <p className="text-sm font-medium">{data?.config.observerKind === "host-agent" || data?.config.observerInstanceId ? "尚未收到服务器资源数据" : "尚未设置服务器资源监控"}</p>
-          <p className="text-sm text-muted-foreground">{data?.config.observerKind === "host-agent" || data?.config.observerInstanceId ? "收到数据后，这里会显示 CPU、内存和网卡流量。若长时间没有数据，请检查监控设置和服务器连接。" : "接入服务器 Agent 后，这里会显示资源数据。"}</p>
+          <p className="text-sm text-muted-foreground">{data?.config.observerKind === "host-agent" || data?.config.observerInstanceId ? "请检查服务器 Agent 连接与采集设置。" : "请先接入服务器 Agent。"}</p>
         </div>}
-        {(sample || plan) && <div className="grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {(sample || plan) && <div className="grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
           {sample && <>
             <Metric icon={<Cpu />} label="CPU 使用率" value={sample.cpuPercent == null ? "暂时无法计算" : Number.isFinite(sample.cpuPercent) && sample.cpuPercent >= 0 && sample.cpuPercent <= 100 ? `${sample.cpuPercent.toFixed(1)}%` : "未确定"}>
               {sample.cpuPercent == null && <p>需要连续两次有效数据才能计算。</p>}
@@ -143,7 +149,7 @@ export function ServerResourceOverview({ host, onOpenResources }: { host: HostRe
             <Metric icon={<MemoryStick />} label="已用内存" value={bytes(sample.metrics.memoryTotalBytes - sample.metrics.memoryAvailableBytes)}><p>总内存 {bytes(sample.metrics.memoryTotalBytes)}</p><p>可用 {bytes(sample.metrics.memoryAvailableBytes)}</p></Metric>
             {!!data?.config.billedInterfaces?.length && <Metric icon={<ArrowDownUp />} label="计费网卡流量" value={rate(sample.receiveBytesPerSecond)}>
               {(sample.receiveBytesPerSecond == null || sample.transmitBytesPerSecond == null) && <p>需要连续两次有效数据才能计算网速。</p>}
-              <p>接收 / 秒</p><p className="font-medium text-foreground">发送 {rate(sample.transmitBytesPerSecond)}</p>
+              <p>当前接收速率</p><p className="font-medium text-foreground">发送 {rate(sample.transmitBytesPerSecond)}</p>
               <p>{data?.config.billedInterfaces?.length ? data.config.billedInterfaces.join("、") : "尚未选择计费网卡"}</p>
             </Metric>}
           </>}
@@ -163,7 +169,9 @@ export function ServerResourceOverview({ host, onOpenResources }: { host: HostRe
           <ActionButton variant="ghost" size="sm" onClick={onOpenResources}>核对供应商用量</ActionButton>
         </div>}
     </Section>
-    {data && <ResourceHistory key={host.id} nodeId={host.id} latest={sample} />}
+    {data && Boolean(sample || data.config.observerKind === "host-agent" || data.config.observerInstanceId) && (
+      <ResourceHistory key={host.id} nodeId={host.id} latest={sample} />
+    )}
     {data && <ProviderCycleSummary data={data} />}
     {data && <ProviderForecast data={data} readFailed={query.isError || query.isPaused} />}
   </section>;
@@ -221,9 +229,9 @@ export function ProviderForecast({ data, readFailed = false }: { data: NodeObser
     <CardContent className="px-5 sm:px-6 space-y-2 text-sm">
       <p className="font-medium">{heading}</p>
       {(!usable || f.status === "unavailable") && <p className="text-muted-foreground">{readFailed ? "资源读取失败，暂不展示先前预测。" : boundaryExpired ? "预测时间或周期已到，请刷新并核对实际用量。" : stale ? "最近用量未更新，暂不预测。" : reasons[f?.reason || ""] || "需要有效周期额度和连续、已核对的用量记录。"}</p>}
-      {usable && f.basisStart && f.basisEnd && <p className="text-xs text-muted-foreground">依据 {dateLabel(f.basisStart)} 至 {dateLabel(f.basisEnd)} 的所选网卡 IN+OUT 增量{f.averageBytesPerSecond != null && Number.isFinite(f.averageBytesPerSecond) ? `，平均 ${f.averageBytesPerSecond > 0 && f.averageBytesPerSecond < 1 ? "<1 B/s" : rate(f.averageBytesPerSecond)}` : ""}。</p>}
+      {usable && f.basisStart && f.basisEnd && <p className="text-xs text-muted-foreground">基于 {dateLabel(f.basisStart)} 至 {dateLabel(f.basisEnd)} 计费网卡的双向流量增量{f.averageBytesPerSecond != null && Number.isFinite(f.averageBytesPerSecond) ? `，平均 ${f.averageBytesPerSecond > 0 && f.averageBytesPerSecond < 1 ? "<1 B/s" : rate(f.averageBytesPerSecond)}` : ""}。</p>}
       {usable && f.horizon && <p className="text-xs text-muted-foreground">仅推算至 {dateLabel(f.horizon)}。</p>}
-      <p className="text-xs text-muted-foreground">假设之后保持核对以来的平均用量，不代表供应商账单或保证；短时突发可能提前耗尽。此预测不会自动停机。</p>
+      <p className="text-xs text-muted-foreground">按上次核对以来的平均流速线性推算，不等同于供应商实际账单；若出现突发高流量可能提前耗尽。此预测不会自动停机。</p>
     </CardContent>
   </Card>;
 }

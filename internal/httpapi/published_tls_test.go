@@ -1,7 +1,8 @@
 package httpapi_test
 
 import (
-	"crypto/ed25519"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -20,22 +21,34 @@ import (
 // and hostname/certificate validation remains enabled on the actual wire.
 func publishedSyntheticTLS(t *testing.T) (*domain.ServerTLSOptions, *tls.Config) {
 	t.Helper()
-	caPublic, caKey, err := ed25519.GenerateKey(rand.Reader)
+	material, client, _ := publishedSyntheticTLSWithCA(t)
+	return material, client
+}
+
+func publishedSyntheticTLSWithCA(t *testing.T) (*domain.ServerTLSOptions, *tls.Config, string) {
+	t.Helper()
+	now := time.Now()
+	return publishedSyntheticTLSWithValidity(t, now.Add(-time.Minute), now.Add(time.Hour))
+}
+
+func publishedSyntheticTLSWithValidity(t *testing.T, validFrom, expiresAt time.Time) (*domain.ServerTLSOptions, *tls.Config, string) {
+	t.Helper()
+	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now()
 	ca := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "Synthetic route test CA"}, NotBefore: now.Add(-time.Minute), NotAfter: now.Add(time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
-	caDER, err := x509.CreateCertificate(rand.Reader, ca, ca, caPublic, caKey)
+	caDER, err := x509.CreateCertificate(rand.Reader, ca, ca, &caKey.PublicKey, caKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	public, key, err := ed25519.GenerateKey(rand.Reader)
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	leaf := &x509.Certificate{SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "tls-entry.example"}, DNSNames: []string{"tls-entry.example"}, NotBefore: now.Add(-time.Minute), NotAfter: now.Add(time.Hour), KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
-	leafDER, err := x509.CreateCertificate(rand.Reader, leaf, ca, public, caKey)
+	leaf := &x509.Certificate{SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "tls-entry.example"}, DNSNames: []string{"tls-entry.example"}, NotBefore: validFrom, NotAfter: expiresAt, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+	leafDER, err := x509.CreateCertificate(rand.Reader, leaf, ca, &key.PublicKey, caKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,15 +57,19 @@ func publishedSyntheticTLS(t *testing.T) (*domain.ServerTLSOptions, *tls.Config)
 		t.Fatal(err)
 	}
 	roots := x509.NewCertPool()
-	if !roots.AppendCertsFromPEM(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER})) {
+	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER})
+	if !roots.AppendCertsFromPEM(caPEM) {
 		t.Fatal("synthetic CA parse failed")
 	}
 	material := &domain.ServerTLSOptions{CertificatePath: "tls/entry.pem", KeyPath: "tls/entry-key.pem", CertificatePEM: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leafDER})), PrivateKeyPEM: string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}))}
-	return material, &tls.Config{RootCAs: roots, ServerName: "tls-entry.example", MinVersion: tls.VersionTLS13}
+	return material, &tls.Config{RootCAs: roots, ServerName: "tls-entry.example", MinVersion: tls.VersionTLS13}, string(caPEM)
 }
 func dialPublishedEntry(port int, config *tls.Config) (net.Conn, error) {
+	return dialPublishedAddress(fmt.Sprintf("127.0.0.1:%d", port), config)
+}
+
+func dialPublishedAddress(address string, config *tls.Config) (net.Conn, error) {
 	dialer := &net.Dialer{Timeout: time.Second}
-	address := fmt.Sprintf("127.0.0.1:%d", port)
 	if config != nil {
 		return tls.DialWithDialer(dialer, "tcp", address, config)
 	}

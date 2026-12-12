@@ -31,7 +31,7 @@ func (r *Reconciler) diagnosticControl(ctx context.Context, j diagnostics.Job) (
 	expected := Identity{Scope: Scope{NodeID: p.NodeID, InstanceID: p.InstanceID, EnrollmentEpoch: p.EnrollmentEpoch}, AdapterID: p.AdapterID, CoreVersion: p.CoreVersion, Generation: p.Generation, RevisionID: p.RevisionID, OperationID: p.OperationID, Digest: p.Digest}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.closed || r.disk.State.RecoveryRequired || r.disk.LastValid == nil || r.disk.LastValid.Identity() != expected || expected.AdapterID != ManagedXrayID || j.Scope != r.disk.Scope {
+	if r.closed || r.disk.State.RecoveryRequired || r.disk.LastValid == nil || r.disk.LastValid.Identity() != expected || !IsManagedAdapter(expected.AdapterID) || j.Scope != r.disk.Scope {
 		return nil, diagnostics.ErrScope
 	}
 	if leaseDecision(r.effectivePolicy().Lease, r.options.Now(), r.disk.LastWallTime, r.options.MaxLease) != "allowed" {

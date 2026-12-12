@@ -1,4 +1,5 @@
 import { sourceRowAction } from "./source-row-actions";
+import { touchTargetMinimum } from "./target-size";
 import { createHash } from "node:crypto";
 import {
   expect,
@@ -476,7 +477,7 @@ test("update-check copy and neutral detail remain readable at desktop and 390px 
       expect(box).not.toBeNull();
       expect(box!.x).toBeGreaterThanOrEqual(0);
       expect(box!.x + box!.width).toBeLessThanOrEqual(width);
-      expect(box!.height).toBeGreaterThanOrEqual(44);
+      expect(box!.height).toBeGreaterThanOrEqual(touchTargetMinimum(page));
       expect(
         await batch.evaluate((node) => node.scrollWidth <= node.clientWidth),
       ).toBe(true);

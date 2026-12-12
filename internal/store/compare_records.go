@@ -6,14 +6,17 @@ import (
 	"encoding/json"
 	"reflect"
 	"sort"
+	"strconv"
+	"time"
 )
 
 // RecordCompare fences an input of a related-record transaction. Expected nil
 // means the record must not exist. JSON numbers retain their full precision.
 type RecordCompare struct {
-	Kind     string
-	ID       string
-	Expected any
+	Kind                             string
+	ID                               string
+	Expected                         any
+	AllowObservationHeartbeatAdvance bool
 }
 
 // RecordSetCompare fences membership as well as existing values: a newly added
@@ -128,8 +131,86 @@ func (s *Store) compareRecordsTx(tx *sql.Tx, compares []RecordCompare, sets []Re
 			return e
 		}
 		if !reflect.DeepEqual(actual, want) {
+			if c.Kind == "agent-observations" && c.AllowObservationHeartbeatAdvance && sameObservationHeartbeatAdvance(actual, want) {
+				continue
+			}
 			return ErrConflict
 		}
 	}
 	return nil
+}
+
+func sameObservationHeartbeatAdvance(actual, want any) bool {
+	aMap, okA := actual.(map[string]any)
+	wMap, okW := want.(map[string]any)
+	if !okA || !okW {
+		return false
+	}
+	aSeq, okAS := parseUintField(aMap["reportSequence"])
+	wSeq, okWS := parseUintField(wMap["reportSequence"])
+	if !okAS || !okWS || aSeq < wSeq {
+		return false
+	}
+	aCopy := make(map[string]any, len(aMap))
+	for k, v := range aMap {
+		if k != "reportSequence" {
+			aCopy[k] = v
+		}
+	}
+	wCopy := make(map[string]any, len(wMap))
+	for k, v := range wMap {
+		if k != "reportSequence" {
+			wCopy[k] = v
+		}
+	}
+	if aObs, ok := aCopy["observed"].(map[string]any); ok {
+		wObs, okW := wCopy["observed"].(map[string]any)
+		if !okW {
+			return false
+		}
+		aTimeStr, _ := aObs["observedAt"].(string)
+		wTimeStr, _ := wObs["observedAt"].(string)
+		if aTimeStr != "" && wTimeStr != "" {
+			aTime, errA := time.Parse(time.RFC3339Nano, aTimeStr)
+			wTime, errW := time.Parse(time.RFC3339Nano, wTimeStr)
+			if errA != nil || errW != nil || aTime.Before(wTime) {
+				return false
+			}
+		} else if aTimeStr != wTimeStr {
+			return false
+		}
+		aObsCopy := make(map[string]any, len(aObs))
+		for k, v := range aObs {
+			if k != "observedAt" {
+				aObsCopy[k] = v
+			}
+		}
+		wObsCopy := make(map[string]any, len(wObs))
+		for k, v := range wObs {
+			if k != "observedAt" {
+				wObsCopy[k] = v
+			}
+		}
+		aCopy["observed"] = aObsCopy
+		wCopy["observed"] = wObsCopy
+	}
+	return reflect.DeepEqual(aCopy, wCopy)
+}
+
+func parseUintField(v any) (uint64, bool) {
+	switch x := v.(type) {
+	case nil:
+		return 0, true
+	case string:
+		if x == "" {
+			return 0, true
+		}
+		u, err := strconv.ParseUint(x, 10, 64)
+		return u, err == nil
+	case json.Number:
+		u, err := strconv.ParseUint(x.String(), 10, 64)
+		return u, err == nil
+	default:
+		return 0, false
+	}
 }

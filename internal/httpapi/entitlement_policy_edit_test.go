@@ -66,6 +66,35 @@ func TestEntitlementEditHTTPRejectsStaleOpeningAndKeepsLegacyConsumerShape(t *te
 	}
 }
 
+func TestEntitlementCycleEditWithUsageHistoryReturnsReviewBlocker(t *testing.T) {
+	s, srv := makeServer(t)
+	admin := operatorClient()
+	if err := s.PutUser(domain.User{ID: "subject", Name: "Subject", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	entitlement := service.Entitlement{UserID: "subject", Cycle: service.CyclePolicy{Mode: "monthly", Day: 1, Anchor: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), Timezone: "UTC+8"}}
+	if err := s.PutEntitlement(entitlement); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordUsage("subject", "known-usage", 7); err != nil {
+		t.Fatal(err)
+	}
+	opened := readEntitlementEditContext(t, admin, srv.URL, "subject")
+	opened.Record.Entitlement.Cycle.Anchor = opened.Record.Entitlement.Cycle.Anchor.AddDate(0, 0, 1)
+	code, _, raw := req(t, admin, "POST", srv.URL+"/api/access-policy/preview", "", map[string]any{"change": opened.Record, "precondition": opened.Precondition})
+	var preview service.PolicyPreview
+	if code != http.StatusOK || json.Unmarshal([]byte(raw), &preview) != nil || len(preview.Blockers) != 1 || preview.Blockers[0] != "该账号已有用量或重置记录，不能更改周期起点或重置规则，避免历史用量被重新归类" {
+		t.Fatalf("cycle history blocker not returned for review: %d %s", code, raw)
+	}
+	if code, _, raw = req(t, admin, "POST", srv.URL+"/api/access-policy/apply", "", map[string]any{"change": opened.Record, "revision": preview.Revision}); code == http.StatusOK {
+		t.Fatalf("blocked calendar change applied: %d %s", code, raw)
+	}
+	current := readEntitlementEditContext(t, admin, srv.URL, "subject")
+	if !current.Record.Entitlement.Cycle.Anchor.Equal(entitlement.Cycle.Anchor) {
+		t.Fatalf("blocked preview changed saved calendar: %+v", current.Record.Entitlement.Cycle)
+	}
+}
+
 func TestEntitlementEditHTTPAbsenceAndEnvelopeCannotDowngrade(t *testing.T) {
 	s, srv := makeServer(t)
 	admin := operatorClient()

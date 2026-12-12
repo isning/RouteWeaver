@@ -66,8 +66,8 @@ it("groups a collection's edit and secondary delete actions inside its table row
   )));
   mount();
   const card = await screen.findByRole("row", { name: /Shared collection/ });
-  const edit = within(card).getByRole("button", { name: "编辑集合 Shared collection" });
-  const remove = within(card).getByRole("button", { name: "删除集合 Shared collection" });
+  const edit = within(card).getByRole("button", { name: "Shared collection 编辑集合" });
+  const remove = within(card).getByRole("button", { name: "Shared collection 删除集合" });
   expect(edit.contains(remove)).toBe(false);
   expect(within(card).getByText(collection.name, { selector: ".font-medium" })).toBeTruthy();
   expect(remove.textContent).toBe("删除");
@@ -108,7 +108,7 @@ it("does not enable collection deletion before an authoritative dependency read 
   );
   mount();
   const opener = await screen.findByRole("button", {
-    name: "删除集合 Shared collection",
+    name: "Shared collection 删除集合",
   });
   await userEvent.click(opener);
   const dialog = await screen.findByRole("dialog", {
@@ -164,7 +164,7 @@ it("cancels collection deletion twice safely, then preserves failed deletion con
   );
   mount();
   const opener = await screen.findByRole("button", {
-    name: "删除集合 Shared collection",
+    name: "Shared collection 删除集合",
   });
   for (let attempt = 0; attempt < 2; attempt++) {
     await userEvent.click(opener);
@@ -244,7 +244,7 @@ it("keeps the selected collection after a newly added dependency rejects deletio
   );
   mount();
   const opener = await screen.findByRole("button", {
-    name: "删除集合 Shared collection",
+    name: "Shared collection 删除集合",
   });
   await userEvent.click(opener);
   const dialog = await screen.findByRole("dialog", {
@@ -278,7 +278,7 @@ it("filters collection rows and restores the list without writes", async () => {
  const search=screen.getByRole("textbox",{name:"搜索节点集合"});
  await user.type(search,"missing");
  expect(screen.getByText("没有匹配的节点集合")).toBeTruthy();
- expect(screen.queryByRole("button",{name:"删除集合 Shared collection"})).toBeNull();
+ expect(screen.queryByRole("button",{name:"Shared collection 删除集合"})).toBeNull();
  await user.click(screen.getByRole("button",{name:"清除搜索"}));
  expect(document.activeElement).toBe(search);
  expect(screen.getByRole("row",{name:/Shared collection/})).toBeTruthy();

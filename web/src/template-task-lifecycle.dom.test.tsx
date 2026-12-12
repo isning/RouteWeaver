@@ -147,9 +147,9 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 async function openTemplate(name = "Template Alpha") {
-  const article = (await screen.findByText(name)).closest("article")!;
+  const row = await screen.findByRole("row", { name: new RegExp(name) });
   await userEvent.click(
-    within(article).getByRole("button", { name: "查看并使用" }),
+    within(row).getByRole("button", { name: /查看并使用/ }),
   );
   return screen.findByRole("dialog", { name });
 }
@@ -349,7 +349,7 @@ it("retains an unpublished template draft on canceled discard, and discards only
   await userEvent.click(
     await screen.findByRole("button", { name: "发布模板" }),
   );
-  const dialog = await screen.findByRole("dialog", { name: "发布共享模板" });
+  const dialog = await screen.findByRole("region", { name: "发布共享模板" });
   fireEvent.change(within(dialog).getByRole("textbox", { name: "模板名称" }), {
     target: { value: "My reusable template" },
   });
@@ -384,7 +384,7 @@ it("retains an unpublished template draft on canceled discard, and discards only
     within(confirm).getByRole("button", { name: "放弃修改" }),
   );
   await waitFor(() =>
-    expect(screen.queryByRole("dialog", { name: "发布共享模板" })).toBeNull(),
+    expect(screen.queryByRole("region", { name: "发布共享模板" })).toBeNull(),
   );
   expect(writes).toEqual([]);
 });
@@ -404,7 +404,7 @@ it("locks a reviewed shared-template publication and retains the draft on failur
   await userEvent.click(
     await screen.findByRole("button", { name: "发布模板" }),
   );
-  const dialog = await screen.findByRole("dialog", { name: "发布共享模板" });
+  const dialog = await screen.findByRole("region", { name: "发布共享模板" });
   fireEvent.change(within(dialog).getByRole("textbox", { name: "模板名称" }), {
     target: { value: "Reusable plan" },
   });
@@ -464,7 +464,7 @@ it("locks a reviewed shared-template publication and retains the draft on failur
     spec: { steps: [] },
   });
   fireEvent.keyDown(dialog, { key: "Escape", code: "Escape" });
-  expect(screen.getByRole("dialog", { name: "发布共享模板" })).toBeTruthy();
+  expect(screen.getByRole("region", { name: "发布共享模板" })).toBeTruthy();
   await act(async () => {
     release(json({ error: "Publication unavailable" }, 503));
     await pending;
@@ -537,7 +537,7 @@ it.each(["select", "publish"] as const)("restores template %s Close focus after 
     await chooseTarget(dialog);
   } else {
     await userEvent.click(await screen.findByRole("button", { name: "发布模板" }));
-    dialog = await screen.findByRole("dialog", { name: "发布共享模板" });
+    dialog = await screen.findByRole("region", { name: "发布共享模板" });
     fireEvent.change(within(dialog).getByRole("textbox", { name: "模板名称" }), { target: { value: "Retained template" } });
   }
   const close = within(dialog).getByRole("button", { name: "关闭" });
@@ -575,7 +575,7 @@ it("keeps template update Close focus after twice canceling an unapplied version
 
 async function openExtractionDraft() {
   await userEvent.click(await screen.findByRole("button", { name: "发布模板" }));
-  const dialog = await screen.findByRole("dialog", { name: "发布共享模板" });
+  const dialog = await screen.findByRole("region", { name: "发布共享模板" });
   fireEvent.change(within(dialog).getByRole("textbox", { name: "模板名称" }), { target: { value: "Synthetic reusable plan" } });
   await userEvent.click(within(dialog).getByRole("combobox", { name: "从自己的已保存配置提取" }));
   await userEvent.click(await screen.findByText("My collection"));
@@ -657,7 +657,7 @@ it("preserves an unavailable publication target and draft instead of silently cr
   const { client, writes } = mount(async url => url.endsWith("/sanitize")
     ? json({ spec: { steps: [] } }) : json({}), true);
   await userEvent.click(await screen.findByRole("button", { name: "发布模板" }));
-  const dialog = await screen.findByRole("dialog", { name: "发布共享模板" });
+  const dialog = await screen.findByRole("region", { name: "发布共享模板" });
   await userEvent.click(within(dialog).getByRole("combobox", { name: "发布位置" }));
   await userEvent.click(await screen.findByRole("option", { name: /Template Alpha/ }));
   await userEvent.click(within(dialog).getByRole("combobox", { name: "从自己的已保存配置提取" }));
@@ -688,7 +688,7 @@ it("blocks publication during failed catalog verification without discarding the
   const { client, writes } = mount(async url => url.endsWith("/sanitize")
     ? json({ spec: { steps: [] } }) : json({}), true);
   await userEvent.click(await screen.findByRole("button", { name: "发布模板" }));
-  const dialog = await screen.findByRole("dialog", { name: "发布共享模板" });
+  const dialog = await screen.findByRole("region", { name: "发布共享模板" });
   await userEvent.click(within(dialog).getByRole("combobox", { name: "发布位置" }));
   await userEvent.click(await screen.findByRole("option", { name: /Template Alpha/ }));
   await userEvent.click(within(dialog).getByRole("combobox", { name: "从自己的已保存配置提取" }));

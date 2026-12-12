@@ -61,6 +61,17 @@ func TestEntitlementEditRejectsOpeningDraftAndPreservesCalendarExpiryAndUsage(t 
 		t.Fatal(err)
 	}
 	b.Record.Entitlement.Cycle.Day = 15
+	calendarPreview, err := s.PreviewPolicyEdit(*b.Record, b.Precondition, now)
+	if err != nil || len(calendarPreview.Blockers) != 1 || calendarPreview.Blockers[0] != "该账号已有用量或重置记录，不能更改周期起点或重置规则，避免历史用量被重新归类" {
+		t.Fatalf("accounting calendar edit should be blocked with a concrete reason: %+v %v", calendarPreview, err)
+	}
+	if _, err := s.ApplyPolicyChange(*b.Record, calendarPreview.Revision, now); err == nil {
+		t.Fatal("reviewed calendar change rewrote the accounting history")
+	}
+	b, err = s.EntitlementPolicyEditContext("subject", now)
+	if err != nil {
+		t.Fatal(err)
+	}
 	expiry := now.AddDate(2, 0, 0)
 	b.Record.Entitlement.ExpiresAt = &expiry
 	applyEntitlementEdit(t, s, *b.Record, b.Precondition, now)
@@ -70,12 +81,12 @@ func TestEntitlementEditRejectsOpeningDraftAndPreservesCalendarExpiryAndUsage(t 
 		t.Fatalf("stale full entitlement got a ticket: %+v %v", preview, err)
 	}
 	fresh, err := s.EntitlementPolicyEditContext("subject", now)
-	if err != nil || fresh.Record.Entitlement.Cycle.Day != 15 || !fresh.Record.Entitlement.ExpiresAt.Equal(expiry) || fresh.Effective == nil || fresh.Effective.Entitlement.Cycle.Day != 15 {
+	if err != nil || fresh.Record.Entitlement.Cycle.Day != 1 || !fresh.Record.Entitlement.ExpiresAt.Equal(expiry) || fresh.Effective == nil || fresh.Effective.Entitlement.Cycle.Day != 1 {
 		t.Fatalf("concurrent values lost or incoherent context: %+v %v", fresh, err)
 	}
 	fresh.Record.Entitlement.QuotaOverride = &quota
 	preview := applyEntitlementEdit(t, s, *fresh.Record, fresh.Precondition, now)
-	if preview.Guard != "opened-record" || preview.Resource == nil || preview.Resource.Target != (service.PolicyResourceTarget{Kind: "entitlement", ID: "subject"}) || preview.Resource.Before.Entitlement.Cycle.Day != 15 || preview.Resource.After.Entitlement.Cycle.Day != 15 || *preview.Resource.After.Entitlement.QuotaOverride != 100 {
+	if preview.Guard != "opened-record" || preview.Resource == nil || preview.Resource.Target != (service.PolicyResourceTarget{Kind: "entitlement", ID: "subject"}) || preview.Resource.Before.Entitlement.Cycle.Day != 1 || preview.Resource.After.Entitlement.Cycle.Day != 1 || *preview.Resource.After.Entitlement.QuotaOverride != 100 {
 		t.Fatalf("resource review lost authoritative calendar: %+v", preview)
 	}
 	for kind, before := range beforeRows {
@@ -83,6 +94,25 @@ func TestEntitlementEditRejectsOpeningDraftAndPreservesCalendarExpiryAndUsage(t 
 		if err != nil || !reflect.DeepEqual(after, before) {
 			t.Fatalf("entitlement edit changed raw %s rows: %s %v", kind, after, err)
 		}
+	}
+}
+
+func TestEntitlementCycleCalendarCannotChangeAfterManualResetHistory(t *testing.T) {
+	s, entitlement, now := entitlementEditFixture(t, true)
+	if err := s.RecordUsage("subject", "before-reset", 7); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ManualReset("subject", "user requested quota reset", now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	changed := entitlement
+	changed.Cycle.Anchor = changed.Cycle.Anchor.AddDate(0, 0, 1)
+	if err := s.PutEntitlement(changed); err == nil {
+		t.Fatal("cycle anchor changed after a manual reset")
+	}
+	var saved service.Entitlement
+	if err := s.Get("entitlements", "subject", &saved); err != nil || !saved.Cycle.Anchor.Equal(entitlement.Cycle.Anchor) {
+		t.Fatalf("rejected anchor update changed stored authorization: %+v %v", saved, err)
 	}
 }
 

@@ -11,7 +11,7 @@ import (
 // duplicate members: upstream Go structs may merge repeated nested objects, so
 // decoding into a map and inspecting only its final value would be unsafe.
 func rejectNativeMPTCP(d Desired) error {
-	if d.AdapterID != "routeweaver/xray" && d.AdapterID != "routeweaver/sing-box" && d.AdapterID != "routeweaver/managed-xray" {
+	if !IsManagedAdapter(d.AdapterID) {
 		return nil
 	}
 	for _, artifact := range d.Artifacts {

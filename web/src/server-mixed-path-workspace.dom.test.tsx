@@ -10,7 +10,7 @@ import type { Infrastructure, ServerDeployment } from "./types";
 afterEach(cleanup);
 const inventory: Infrastructure = {
   hosts: ["a", "b", "c"].map((id) => ({ id, name: `${id} server`, address: `${id}.example.test` })),
-  instances: ["a", "b", "c"].map((id) => ({ id: `${id}-core`, hostId: id, adapterId: "routeweaver/xray", version: "26.10.31" })),
+  instances: ["a", "b", "c"].map((id) => ({ id: `${id}-core`, hostId: id, adapterId: "routeweaver/managed-xray", version: "26.10.31-rw1" })),
   endpoints: ["a", "b", "c"].map((id) => ({ id, name: `${id} listener`, instanceId: `${id}-core`, connection: { protocol: "socks", host: "0.0.0.0", port: 1080 } })),
   deployments: [], links: [],
 };
@@ -216,7 +216,7 @@ it("shows the managed-entry credential edit restriction without opening a mislea
   const edit = vi.fn();
   const initial = structuredClone(mixed([managed("a"), external("x")]));
   initial.ir.programs[0].instance.adapterId = "routeweaver/managed-xray";
-  initial.ir.programs[0].instance.version = "26.3.27-rw1";
+  initial.ir.programs[0].instance.version = "26.10.31-rw1";
   initial.ir.programs[0].listener.connection = { protocol: "vless", host: "127.0.0.1", port: 443 };
   const ownedInventory = { ...inventory,
     instances: inventory.instances.map(instance => instance.id === "a-core" ? initial.ir.programs[0].instance : instance),
@@ -224,20 +224,20 @@ it("shows the managed-entry credential edit restriction without opening a mislea
   };
   const state = readOrderedServerPath(initial, ownedInventory);
   if (!state.editable) throw new Error(state.reason);
-  render(<ServerMixedPathWorkspace programs={initial.ir.programs} inventory={ownedInventory} schemaVersion="1.0"
+  render(<ServerMixedPathWorkspace programs={initial.ir.programs} inventory={ownedInventory} schemaVersion="2.0"
     hops={state.hops} connectorChoices={state.connectorChoices} onEditConnector={edit}
     changeReason={next => orderedPathChangeReason(initial, next, ownedInventory)}
     onChangePath={async () => false} onPendingChange={() => {}} onSelectionChange={() => {}} />);
-  expect(screen.queryByText("此监听关联用户入口或托管计量，连接器仅供查看。")).toBeNull();
+  expect(screen.queryByText("此配置版本请使用完整 JSON 编辑。")).toBeNull();
   expect(screen.queryByRole("button", { name: "编辑第 2 跳外部代理连接参数" })).toBeNull();
   await configure(user, 2);
   const button = screen.getByRole("button", { name: "第 2 跳连接参数只读原因" });
   await user.click(button);
   expect(screen.getByRole("dialog", { name: "第 2 跳连接参数只读原因" })).toBeTruthy();
-  expect(screen.getByText("此监听关联用户入口或托管计量，连接器仅供查看。")).toBeTruthy();
+  expect(screen.getByText("此配置版本请使用完整 JSON 编辑。")).toBeTruthy();
   await user.keyboard("{Escape}");
   expect(document.activeElement).toBe(button);
-  expect(screen.queryByText("此监听关联用户入口或托管计量，连接器仅供查看。")).toBeNull();
+  expect(screen.queryByText("此配置版本请使用完整 JSON 编辑。")).toBeNull();
   expect(edit).not.toHaveBeenCalled();
   expect(summary().textContent).toContain("a listener → x → 目标");
 });
@@ -323,8 +323,8 @@ it("offers a first-listener recovery direction when no endpoints are registered"
 it("reorders and removes supported AnyTLS relays while blocking reverse forwarding", async () => {
   const user = userEvent.setup();
   const selectedInventory = structuredClone(inventory);
-  selectedInventory.instances[0].adapterId = "routeweaver/sing-box";
-  selectedInventory.instances[0].version = "1.14.4";
+  selectedInventory.instances[0].adapterId = "routeweaver/managed-sing-box";
+  selectedInventory.instances[0].version = "1.14.4-rw1";
   const initial = structuredClone(source);
   const program = initial.ir.programs[0]; program.instance = selectedInventory.instances[0];
   const trojan = { protocol: "trojan", host: "private.example", port: 443, password: "private-password", tls: { enabled: true } };

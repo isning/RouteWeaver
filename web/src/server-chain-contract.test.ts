@@ -9,8 +9,8 @@ const inventory: Infrastructure = {
   instances: ["fra", "uk"].map((id) => ({
     id: `${id}-core`,
     hostId: id,
-    adapterId: "routeweaver/xray",
-    version: "26.3.27",
+    adapterId: "routeweaver/managed-xray",
+    version: "26.10.31-rw1",
   })),
   endpoints: ["fra", "uk"].map((id) => ({
     id: `${id}-listener`,

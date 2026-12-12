@@ -41,6 +41,7 @@ func (h *server) registerAccessPolicyAdmin(r chi.Router) {
 		writeJSON(w, 200, context)
 	})
 	r.Get("/users/{id}/admission-status", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
 		status, e := h.s.AdmissionStatus(chi.URLParam(r, "id"), time.Now().UTC())
 		if e != nil {
 			storeError(w, e)
@@ -50,6 +51,7 @@ func (h *server) registerAccessPolicyAdmin(r chi.Router) {
 	})
 	r.Get("/user-groups", func(w http.ResponseWriter, r *http.Request) { h.listGlobal(w, "user-groups") })
 	r.Get("/users/{id}/effective-policy", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
 		policy, e := h.s.EffectivePolicy(chi.URLParam(r, "id"), time.Now().UTC())
 		if e != nil {
 			storeError(w, e)

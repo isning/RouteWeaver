@@ -1,5 +1,6 @@
-import { Tabs } from "@/components/ui/tabs";
-import { PlatformSettingsTabList } from "./platform-settings-navigation";
+import { Tabs, TabsTrigger } from "@/components/ui/tabs";
+import { platformSettingsPageClass, PlatformSettingsTabList } from "./platform-settings-navigation";
+import { ScrollableTabsList } from "./scrollable-tabs-list";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { WorkspaceFrame } from "./workspace-frame";
@@ -11,13 +12,47 @@ export type LoadingLayout =
   | "field"
   | "subscriptions"
   | "summary";
+const pageTitles: Record<string, string> = {
+  overview: "概览",
+  subscriptions: "我的订阅",
+  profiles: "我的订阅",
+  outputs: "我的订阅",
+  sources: "订阅来源",
+  collections: "节点集合",
+  resources: "规则资源",
+  templates: "模板与预设",
+  inbox: "消息",
+  "account-security": "账号安全",
+  "published-routes": "线路",
+  routes: "转发路径",
+  servers: "服务器",
+  fleet: "执行任务",
+  users: "用户",
+  services: "服务方案",
+  activity: "变更记录",
+  settings: "平台设置",
+  nodes: "连接端点",
+  "legacy-routes": "链路配置",
+  notifications: "公告与通知",
+};
+function StaticPageTitle({ page }: { page: string }) {
+  const title = pageTitles[page];
+  if (!title) return null;
+  return (
+    <header aria-hidden="true" className="page-heading flex w-full flex-wrap items-center justify-between gap-4">
+      <div className="min-w-0 flex-1 basis-48 space-y-1.5">
+        <p className="text-xl font-semibold tracking-tight [overflow-wrap:anywhere] sm:text-2xl">{title}</p>
+      </div>
+    </header>
+  );
+}
 /** Placeholders describe layout, never counts, health, or successful reads. */
 function ContentSkeleton({ layout }: { layout: LoadingLayout }) {
   if (layout === "settings")
     return (
       <div className="settings-skeleton space-y-6">
         {[0, 1].map((group) => (
-          <div key={group} className="@container/settings overflow-hidden rounded-xl border bg-card">
+          <div key={group} className="@container/settings overflow-hidden rounded-lg border bg-card">
             <div className="px-5 py-5 sm:px-6"><Skeleton className="h-6 w-24" /></div>
             <div className="divide-y border-t">
               {[0, 1].map((row) => (
@@ -46,7 +81,7 @@ function ContentSkeleton({ layout }: { layout: LoadingLayout }) {
     );
   if (layout === "form")
     return (
-      <div className="max-w-3xl space-y-6 rounded-xl border bg-card p-4 sm:p-6">
+      <div className="max-w-3xl space-y-6 rounded-lg border bg-card p-4 sm:p-6 [[data-slot=card]_&]:rounded-none [[data-slot=card]_&]:border-0 [[data-slot=card]_&]:bg-transparent [[data-slot=card-content]_&]:p-0">
         <div className="space-y-2">
           <Skeleton className="h-5 w-36" />
           <Skeleton className="h-4 w-3/4" />
@@ -64,7 +99,7 @@ function ContentSkeleton({ layout }: { layout: LoadingLayout }) {
     );
   if (layout === "summary")
     return (
-      <div className="space-y-4 rounded-xl border bg-card p-4">
+      <div className="space-y-4 rounded-lg border bg-card p-4 [[data-slot=card]_&]:rounded-none [[data-slot=card]_&]:border-0 [[data-slot=card]_&]:bg-transparent [[data-slot=card-content]_&]:p-0">
         <Skeleton className="h-5 w-32" />
         <div className="flex flex-wrap items-end justify-between gap-4">
           <Skeleton className="h-8 w-32" />
@@ -76,7 +111,7 @@ function ContentSkeleton({ layout }: { layout: LoadingLayout }) {
     );
   if (layout === "subscriptions")
     return (
-      <div className="overflow-hidden rounded-xl border bg-card">
+      <div className="overflow-hidden rounded-lg border bg-card">
         <div className="flex items-center justify-between gap-4 border-b p-4 sm:px-5">
           <div className="min-w-0 flex-1 space-y-2">
             <Skeleton className="h-5 w-40 max-w-full" />
@@ -105,7 +140,7 @@ function ContentSkeleton({ layout }: { layout: LoadingLayout }) {
     return (
       <div className="grid gap-4 lg:grid-cols-2">
         {[0, 1].map((card) => (
-          <div key={card} className="space-y-5 rounded-xl border bg-card p-4">
+          <div key={card} className="space-y-5 rounded-lg border bg-card p-4">
             <div className="flex items-center gap-3">
               <Skeleton className="size-9 shrink-0" />
               <Skeleton className="h-5 w-40" />
@@ -121,7 +156,7 @@ function ContentSkeleton({ layout }: { layout: LoadingLayout }) {
       </div>
     );
   return (
-    <div className="overflow-hidden rounded-lg border bg-card">
+    <div className="overflow-hidden rounded-lg border bg-card [[data-slot=card]_&]:rounded-none [[data-slot=card]_&]:border-0 [[data-slot=card]_&]:bg-transparent">
       <div className="flex h-10 items-center gap-6 border-b bg-muted/40 px-4">
         <Skeleton className="h-3 w-32" />
         <Skeleton className="ml-auto h-3 w-24" />
@@ -180,19 +215,23 @@ export function PageSkeleton({ page }: { page: string }) {
           ? "cards"
           : "table";
   if (page === "account-security") {
-    return <div role="status" aria-label="正在打开页面" aria-busy="true" className="mx-auto w-full min-w-0 max-w-4xl space-y-6">
-      <span className="sr-only">正在打开页面</span>
-      <Skeleton aria-hidden="true" className="h-8 w-40" />
-      <div aria-hidden="true"><ContentSkeleton layout="settings" /></div>
-    </div>;
+    return (
+      <div role="status" aria-label="正在打开页面" aria-busy="true" className="mx-auto w-full min-w-0 max-w-[96rem] space-y-6">
+        <span className="sr-only">正在打开页面</span>
+        <StaticPageTitle page={page} />
+        <div aria-hidden="true" className="max-w-4xl"><ContentSkeleton layout="settings" /></div>
+      </div>
+    );
   }
   if (page === "settings") {
-    return <div role="status" aria-label="正在打开页面" aria-busy="true" className="mx-auto w-full min-w-0 max-w-4xl space-y-6">
-      <span className="sr-only">正在打开页面</span>
-      <Skeleton aria-hidden="true" className="h-8 w-40" />
-      <Tabs defaultValue="basic"><PlatformSettingsTabList disabled /></Tabs>
-      <div aria-hidden="true"><ContentSkeleton layout="settings" /></div>
-    </div>;
+    return (
+      <div role="status" aria-label="正在打开页面" aria-busy="true" className={platformSettingsPageClass}>
+        <span className="sr-only">正在打开页面</span>
+        <StaticPageTitle page={page} />
+        <Tabs defaultValue="basic"><PlatformSettingsTabList disabled /></Tabs>
+        <div aria-hidden="true" className="max-w-4xl"><ContentSkeleton layout="settings" /></div>
+      </div>
+    );
   }
   if (["subscriptions", "profiles", "outputs"].includes(page)) {
     return (
@@ -202,22 +241,7 @@ export function PageSkeleton({ page }: { page: string }) {
           contained={page === "profiles" || page === "outputs"}
           contentKind="list"
           contextKind="data"
-          header={
-            <div
-              aria-hidden="true"
-              className="flex items-center justify-between gap-4"
-            >
-              <Skeleton className="h-7 w-40 sm:h-8" />
-              <Skeleton className="h-11 w-28" />
-            </div>
-          }
-          context={
-            <div aria-hidden="true">
-              <ContentSkeleton
-                layout="summary"
-              />
-            </div>
-          }
+          header={<StaticPageTitle page={page} />}
         >
           <div aria-hidden="true">
             <ContentSkeleton layout={layout} />
@@ -234,14 +258,30 @@ export function PageSkeleton({ page }: { page: string }) {
       className="space-y-6"
     >
       <span className="sr-only">正在打开页面</span>
-      <div aria-hidden="true" className="space-y-6">
-        <div className="flex min-h-9 items-center justify-between gap-4">
-          <Skeleton className="h-8 w-40" />
-          <Skeleton className="h-9 w-28" />
+      <StaticPageTitle page={page} />
+      {page === "servers" && (
+        <div aria-hidden="true" className="border-b">
+          <Tabs defaultValue="hosts" className="w-full gap-6">
+            <ScrollableTabsList variant="line" className="gap-5 px-0">
+              <TabsTrigger value="hosts" disabled>服务器</TabsTrigger>
+              <TabsTrigger value="core-instances" disabled>核心实例</TabsTrigger>
+              <TabsTrigger value="managed-endpoints" disabled>监听端点</TabsTrigger>
+            </ScrollableTabsList>
+          </Tabs>
         </div>
-        {layout !== "form" && <Skeleton className="h-9 w-full sm:w-80" />}
+      )}
+      {page === "templates" && (
+        <div aria-hidden="true" className="border-b">
+          <Tabs defaultValue="library" className="w-full gap-5">
+            <ScrollableTabsList variant="line" className="gap-5 px-0">
+              <TabsTrigger value="library" disabled>模板库</TabsTrigger>
+              <TabsTrigger value="mine" disabled>我的引用</TabsTrigger>
+            </ScrollableTabsList>
+          </Tabs>
+        </div>
+      )}
+      <div aria-hidden="true">
         <ContentSkeleton layout={layout} />
-        {layout === "subscriptions" && <ContentSkeleton layout="summary" />}
       </div>
     </div>
   );

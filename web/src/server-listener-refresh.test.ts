@@ -14,8 +14,8 @@ function fixture() {
       id: `${id}-core`,
       hostId: id,
       name: `${id} core`,
-      adapterId: "routeweaver/xray",
-      version: "26.3.27",
+      adapterId: "routeweaver/managed-xray",
+      version: "26.10.31-rw1",
     })),
     endpoints: ["fra", "uk"].map((id) => ({
       id: `${id}-listener`,
@@ -145,7 +145,7 @@ it("blocks instance name/runtime/owner, protocol and authentication-model migrat
   for (const patch of [
     { name: "Renamed" },
     { hostId: "fra" },
-    { adapterId: "routeweaver/sing-box" },
+    { adapterId: "routeweaver/managed-sing-box" },
     { version: "other" },
   ]) {
     const changed = structuredClone(inventory);

@@ -18,6 +18,20 @@ function matchLabel(
       return `域名后缀 ${expression.value}`;
     case "ip-cidr":
       return `IP 网段 ${expression.value}`;
+    case "ip-version":
+      return `目标 IPv${expression.value}`;
+    case "source-ip-cidr":
+      return `来源 IP 网段 ${expression.value}`;
+    case "destination-port":
+      return `目标端口 ${expression.value}`;
+    case "source-port":
+      return `来源端口 ${expression.value}`;
+    case "application-protocol":
+      return `识别到的协议 ${expression.value?.toUpperCase()}`;
+    case "network":
+      return `传输协议 ${expression.value?.toUpperCase()}`;
+    case "network-icmp":
+      return "ICMP 网络";
     case "resource":
       return `规则文件「${resources?.find((item) => item.id === expression.value)?.label || "未提供名称"}」`;
     case "not":
@@ -97,7 +111,7 @@ function FrozenRoutingIntentView({
       )}
       {(summary?.advanced || hasGroup || rules.length > 1) && (
         <details className="routing-intent-overview muted text-sm text-muted-foreground">
-          <summary className="w-fit min-h-11 cursor-pointer rounded-sm py-3 outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <summary className="w-fit min-h-11 sm:min-h-9 cursor-pointer rounded-sm py-3 outline-none focus-visible:ring-2 focus-visible:ring-ring">
             {decisionReview ? "配置数量与说明" : "配置概览"}
           </summary>
           {rules.length > 1 && <p>按顺序匹配，首个匹配的规则决定去向。</p>}
@@ -190,7 +204,7 @@ function TargetIdentityDetails({
     return null;
   return (
     <details className="routing-target-identities flex flex-wrap gap-2">
-      <summary className="w-fit min-h-11 cursor-pointer rounded-sm py-3 outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      <summary className="w-fit min-h-11 sm:min-h-9 cursor-pointer rounded-sm py-3 outline-none focus-visible:ring-2 focus-visible:ring-ring">
         查看去向标识
       </summary>
       <dl className="routing-summary space-y-3 rounded-lg border bg-muted/30 p-4 text-sm">
@@ -286,7 +300,7 @@ function FrozenRoutingChanges({
         >
           {compactUnchanged ? (
             <details>
-              <summary className="w-fit min-h-11 cursor-pointer rounded-sm py-3 outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              <summary className="w-fit min-h-11 sm:min-h-9 cursor-pointer rounded-sm py-3 outline-none focus-visible:ring-2 focus-visible:ring-ring">
                 分流规则和默认去向未变化
               </summary>
               <FrozenRoutingIntentView
@@ -408,7 +422,7 @@ function FrozenRoutingChanges({
                 />
                 {conditionChanged && oldMatch === nextMatch && (
                   <details className="routing-target-identities flex flex-wrap gap-2">
-                    <summary className="w-fit min-h-11 cursor-pointer rounded-sm py-3 outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                    <summary className="w-fit min-h-11 sm:min-h-9 cursor-pointer rounded-sm py-3 outline-none focus-visible:ring-2 focus-visible:ring-ring">
                       查看匹配条件标识
                     </summary>
                     <dl className="routing-summary space-y-3 rounded-lg border bg-muted/30 p-4 text-sm">
@@ -497,7 +511,7 @@ function FrozenRoutingChanges({
       )}
       {hasChanges && (candidate.ruleCount || 0) > 1 && (
         <details>
-          <summary className="w-fit min-h-11 cursor-pointer rounded-sm py-3 outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <summary className="w-fit min-h-11 sm:min-h-9 cursor-pointer rounded-sm py-3 outline-none focus-visible:ring-2 focus-visible:ring-ring">
             查看{labels.after}规则明细
           </summary>
           <FrozenRoutingIntentView
@@ -594,7 +608,7 @@ function defaultActionLabel(action: AdvancedSummary["defaultAction"]) {
 function AdvancedSummaryNotes({ hasGroup }: { hasGroup: boolean }) {
   return (
     <details className="muted text-sm text-muted-foreground">
-      <summary className="w-fit min-h-11 cursor-pointer rounded-sm py-3 outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      <summary className="w-fit min-h-11 sm:min-h-9 cursor-pointer rounded-sm py-3 outline-none focus-visible:ring-2 focus-visible:ring-ring">
         摘要说明
       </summary>
       <p className="muted text-sm text-muted-foreground">

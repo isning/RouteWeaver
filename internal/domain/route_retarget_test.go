@@ -64,3 +64,31 @@ func TestRetargetManagedExitPreservesLegacyFallbackAndOtherPrincipals(t *testing
 		t.Fatal("mixed path was flattened by the managed-only exit operation")
 	}
 }
+
+func TestRetargetManagedExitAcceptsDistinctPerUserTransitActions(t *testing.T) {
+	old := domain.Connection{Protocol: "vless", Host: "192.0.2.2", Port: 443}
+	next := domain.Connection{Protocol: "vless", Host: "192.0.2.3", Port: 443}
+	entry := domain.ManagedEndpoint{ID: "entry", InstanceID: "entry-core", Authentication: "principals", Connection: domain.Connection{Protocol: "vless", Host: "127.0.0.1", Port: 443}}
+	oldEndpoint := domain.ManagedEndpoint{ID: "old", InstanceID: "old-core", Authentication: "principals", Connection: old}
+	target := domain.ServerProgram{Instance: domain.CoreInstance{ID: "next-core", AdapterID: "routeweaver/managed-xray", Version: "26.10.31-rw1"}, Listener: domain.ManagedEndpoint{ID: "next", InstanceID: "next-core", Authentication: "principals", Connection: next}, DefaultAction: domain.ActionRef{Kind: "direct"}}
+	ir := domain.ServerDeploymentIR{SchemaVersion: "1.0", ID: "deployment", TopologyRevision: "old", Programs: []domain.ServerProgram{
+		{Instance: domain.CoreInstance{ID: "entry-core", AdapterID: "routeweaver/managed-xray"}, Listener: entry, DefaultAction: domain.ActionRef{Kind: "direct"}, Connectors: []domain.ServerConnector{
+			{ID: "transit-alice", Connection: domain.Connection{Protocol: "vless", Host: old.Host, Port: old.Port, UUID: "11111111-1111-4111-8111-111111111111"}},
+			{ID: "transit-bob", Connection: domain.Connection{Protocol: "vless", Host: old.Host, Port: old.Port, UUID: "22222222-2222-4222-8222-222222222222"}},
+		}, Principals: []domain.ServerPrincipal{
+			{SubjectID: "alice", AccountID: "alice", RouteID: "route", CredentialVersion: "v1", Action: domain.ActionRef{Kind: "forward", Ref: "transit-alice"}},
+			{SubjectID: "bob", AccountID: "bob", RouteID: "route", CredentialVersion: "v1", Action: domain.ActionRef{Kind: "forward", Ref: "transit-bob"}},
+		}},
+		{Instance: domain.CoreInstance{ID: "old-core", AdapterID: "routeweaver/managed-xray", Version: "26.10.31-rw1"}, Listener: oldEndpoint, Principals: []domain.ServerPrincipal{{SubjectID: "alice", AccountID: "alice", RouteID: "route", CredentialVersion: "v1", Credential: domain.PrincipalCredential{UUID: "11111111-1111-4111-8111-111111111111"}, Action: domain.ActionRef{Kind: "direct"}}, {SubjectID: "bob", AccountID: "bob", RouteID: "route", CredentialVersion: "v1", Credential: domain.PrincipalCredential{UUID: "22222222-2222-4222-8222-222222222222"}, Action: domain.ActionRef{Kind: "direct"}}}},
+	}}
+	route := domain.PublishedRoute{ID: "route", DeploymentID: "deployment", EndpointIDs: []string{"entry", "old"}, Path: domain.RoutePath{Entry: "entry", Exit: "old"}}
+	got, err := domain.RetargetManagedExit(ir, route, target, next, "next-base", "next-revision")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, principal := range got.IR.Programs[0].Principals {
+		if principal.RouteID == route.ID && principal.Action != (domain.ActionRef{Kind: "forward", Ref: "next-base"}) {
+			t.Fatalf("principal action not moved to new base connector: %#v", principal)
+		}
+	}
+}

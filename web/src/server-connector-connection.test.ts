@@ -114,3 +114,60 @@ it("preserves the selected XHTTP mode when changing transport", () => {
  expect(result.error).toBeUndefined();
  expect(result.connection?.transport).toEqual({type:"xhttp",path:"/proxy",mode:"packet-up"});
 });
+
+
+it("preserves and strips sing-box TLS advanced options and HTTP transport timeouts across protocol and transport switches", () => {
+  const original: Connection = {
+    protocol: "vless",
+    host: "edge.example",
+    port: 443,
+    uuid: "00000000-0000-4000-8000-000000000001",
+    tls: {
+      enabled: true,
+      serverName: "edge.example",
+      fragment: true,
+      fragmentFallbackDelay: "300ms",
+      recordFragment: true,
+      kernelTx: true,
+      kernelRx: true,
+      spoof: "decoy.example",
+      spoofMethod: "wrong-sequence",
+    },
+    transport: {
+      type: "http",
+      path: "/rpc",
+      httpIdleTimeoutSeconds: 30,
+      httpPingTimeoutSeconds: 10,
+    },
+  };
+  const preserved = prepareConnectorConnection(original, { ...original, host: "next.example" });
+  expect(preserved.error).toBeUndefined();
+  expect(preserved.removedFields).toEqual([]);
+  expect(preserved.connection?.tls).toEqual(original.tls);
+  expect(preserved.connection?.transport).toEqual(original.transport);
+
+  const toQUIC = prepareConnectorConnection(original, { ...original, transport: { ...original.transport!, type: "quic" } });
+  expect(toQUIC.error).toBeUndefined();
+  expect(toQUIC.connection?.transport).toEqual({ type: "quic" });
+  expect(toQUIC.connection?.tls).toEqual({ enabled: true, serverName: "edge.example" });
+  expect(toQUIC.removedFields).toEqual(expect.arrayContaining([
+    "HTTP 空闲超时",
+    "HTTP 探测超时",
+    "TLS 分片",
+    "TLS 伪装域名",
+  ]));
+
+  const toNaive = prepareConnectorConnection(original, { ...original, protocol: "naive", username: "u", password: "p" });
+  expect(toNaive.error).toBeUndefined();
+  expect(toNaive.connection?.tls).toEqual({ enabled: true, serverName: "edge.example" });
+  expect(toNaive.removedFields).toEqual(expect.arrayContaining(["TLS 分片", "kTLS TX", "TLS 伪装域名"]));
+
+  const toReality = prepareConnectorConnection(original, {
+    ...original,
+    tls: { ...original.tls!, reality: { publicKey: "synthetic-public", shortId: "aa" } },
+  });
+  expect(toReality.error).toBeUndefined();
+  expect(toReality.connection?.tls?.spoof).toBeUndefined();
+  expect(toReality.connection?.tls?.spoofMethod).toBeUndefined();
+  expect(toReality.removedFields).toEqual(["TLS 伪装域名", "TLS 伪装模式"]);
+});

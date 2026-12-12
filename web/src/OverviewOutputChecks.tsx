@@ -149,7 +149,7 @@ export function OverviewOutputChecks({
   return (
     <section
       aria-labelledby="overview-output-checks"
-      className="rounded-xl border bg-card text-card-foreground"
+      className="rounded-lg border bg-card text-card-foreground"
     >
       <h2
         id="overview-output-checks"

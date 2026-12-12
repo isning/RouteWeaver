@@ -52,7 +52,7 @@ const hasInvalidEnabledOverride = (values: Record<string, any>) => overrideField
     values[`${field.key}Enabled`] && (!Number.isSafeInteger(values[field.key]) || values[field.key] < 0));
 // Only edited decimal text is checked here. Stored values must never be
 // reconstructed from the rounded GiB/Mbps display when another field changes.
-function exactEditedInteger(text: string, scale: number): number | undefined {
+export function exactEditedInteger(text: string, scale: number): number | undefined {
     // A paste-size resource guard, not a quota/rate maximum. Keep oversized
     // edits pending rather than spending unbounded work on BigInt parsing.
     if (text.length > 4096)
@@ -122,7 +122,7 @@ export function UserPolicyEditor(props: EditorProps) {
         return <TaskSheet returnFocus={returnFocus} title={`${props.user.name} 的服务授权`} open onOpenChange={open => {
                 if (!open)
                     (props.onClose)();
-            }} size="lg" bodyProps={{ className: "space-y-6" }}>
+            }} size="xl" bodyProps={{ className: "space-y-6" }}>
     <QueryState loading={!error} error={error} retry={() => setAttempt((value) => value + 1)}><></></QueryState>
   </TaskSheet>;
     return <UserPolicyForm key={props.user.id} {...props} returnFocus={returnFocus} initial={context} drawer/>;
@@ -301,9 +301,6 @@ function UserPolicyFields({ user, context, services, serviceCatalog, routes, dis
     const content = (<>
       {retained.length > 0 && <Accordion type="multiple">{(retained.map((copy, index) => ({ key: String(index), label: `保留的草稿 ${index + 1}（未保存）`, children: <RetainedEntitlementDraft copy={copy}/> }))).map(section => <AccordionItem key={section.key} value={String(section.key)}><AccordionTrigger>{section.label}</AccordionTrigger><AccordionContent className="space-y-4">{section.children}</AccordionContent></AccordionItem>)}</Accordion>}
       <Section title="当前生效授权" variant="plain" className="rounded-lg border bg-muted/30 p-4">
-        <p className="muted text-sm text-muted-foreground">
-          这是已保存的授权。下方修改后，先预览影响，再确认应用。
-        </p>
         <PolicySummary policy={snapshot} services={services} routes={displayRoutes} visibleFields={[
             "status",
             "service",
@@ -368,7 +365,7 @@ function UserPolicyFields({ user, context, services, serviceCatalog, routes, dis
                 {serviceCatalog && !serviceCatalog.pending && !serviceCatalog.paused && !serviceCatalog.error && getFieldValue("serviceId") && !services.some((service) => service.id === getFieldValue("serviceId")) && (
                   <div className="space-y-2"><p className="text-sm text-muted-foreground">所选服务方案已不在当前清单中，原选择已保留。</p><ActionButton variant="outline" onClick={serviceCatalog.retry}>重新加载服务方案</ActionButton></div>
                 )}</>) : (<p className="muted text-sm text-muted-foreground">
-                  使用最高优先级用户组的方案；没有用户组时，使用账号设置与直接授权。
+                  默认按优先级最高的所属用户组生效；未加入任何用户组时，仅使用下方个人设置与单独分配的线路。
                 </p>)}
           </AppField>
           <AppField name="routeMode" label="线路授权方式" trigger="onValueChange">
@@ -379,7 +376,7 @@ function UserPolicyFields({ user, context, services, serviceCatalog, routes, dis
     ]).map(option => <label key={option.value} className="flex items-center gap-2 text-sm"><RadioGroupItem value={option.value}/>{option.label}</label>)}</RadioGroup>
           </AppField>
           <AppField noStyle shouldUpdate={(a, b) => a.routeMode !== b.routeMode}>
-            {({ getFieldValue }) => getFieldValue("routeMode") === "custom" ? (<AppField name="routeIdsOverride" label="个人授权线路" description="仅允许所选线路，替换方案与直接授权的线路。" rules={[
+            {({ getFieldValue }) => getFieldValue("routeMode") === "custom" ? (<AppField name="routeIdsOverride" label="个人授权线路" description="仅允许访问此处勾选的线路，不再叠加服务方案或线路页单独分配的线路。" rules={[
                 {
                     required: true,
                     type: "array",
@@ -392,7 +389,7 @@ function UserPolicyFields({ user, context, services, serviceCatalog, routes, dis
                 label: r.name,
             }))}/>
                 </AppField>) : getFieldValue("routeMode") === "deny" ? (<Notice tone="warning" title="应用后，该用户将无法使用任何线路。"/>) : (<p className="muted text-sm text-muted-foreground">
-                  沿用当前方案与直接授权的线路；最终可用线路会显示在影响预览中。
+                  合并使用当前服务方案包含的线路，以及在线路页单独分配给该用户的线路。
                 </p>)}
           </AppField>
         </Section>
@@ -400,7 +397,7 @@ function UserPolicyFields({ user, context, services, serviceCatalog, routes, dis
           <div className="form-grid grid gap-5 sm:grid-cols-2">
             <AppField name="startsAt" label="开通时间" required={!implicitStart} description={implicitStart
             ? "留空保留现有开通时间。"
-            : "选择日期和时间；保留其他授权设置。"} rules={[
+            : undefined} rules={[
             {
                 validator: (_, value) => (implicitStart && !value) ||
                     (typeof value === "string" && isPolicyTimestamp(value))
@@ -418,7 +415,7 @@ function UserPolicyFields({ user, context, services, serviceCatalog, routes, dis
             <Switch />
           </AppField>
           <p className="muted text-sm text-muted-foreground">
-            续期后保留已有用量；切换方案或用户组时，账号继续沿用已有周期。
+            延长有效期不会清零本周期已用流量；后续切换服务方案或用户组时，流量重置周期也保持不变。
           </p>
         </Section>
         <Accordion type="multiple" value={editSections} onValueChange={setEditSections}>{([
@@ -427,8 +424,7 @@ function UserPolicyFields({ user, context, services, serviceCatalog, routes, dis
                 label: "\u4E2A\u4EBA\u989D\u5EA6\u4E0E\u9650\u5236",
                 children: (<>
                   <p className="muted text-sm text-muted-foreground">
-                    开启后以个人设置替换继承值。关闭恢复继承；数字 0
-                    表示明确不限制。
+                    勾选后以个人数值覆盖服务方案的默认限制（填 0 表示不限制）；取消勾选则恢复使用方案默认值。
                   </p>
                   {overrideFields.map(field => (<div key={field.key} className="space-y-3 rounded-lg border p-4">
                       <AppField name={`${field.key}Enabled`} label={`覆盖${field.label}`} trigger="onCheckedChange" valuePropName="checked">
@@ -441,10 +437,10 @@ function UserPolicyFields({ user, context, services, serviceCatalog, routes, dis
                       </AppField>
                       {unfinishedNotice(field.key)}
                     </div>))}
-                  <p className="muted text-sm text-muted-foreground">
-                    在线 IP
-                    跨入口去重；并发逻辑流跨入口累加，并不是设备数量。每个逻辑入口的速率由上下行与所有流共用。
-                  </p>
+                  <div className="muted space-y-1 text-sm leading-relaxed text-muted-foreground">
+                    <p>在线 IP 按全部入口去重统计不同公网 IP；并发连接统计同时建立的代理会话总数，单台设备打开网页时也可能发起多条连接，因此不等同于设备台数。</p>
+                    <p>入口限速针对单个线路入口单独生效，该入口上的上传、下载及全部并发连接共享这一速率上限。</p>
+                  </div>
                 </>),
             },
             {
@@ -454,7 +450,7 @@ function UserPolicyFields({ user, context, services, serviceCatalog, routes, dis
                   <CycleFields modeDisabled={Object.hasOwn(unfinished, "cycle.day") || Object.hasOwn(unfinished, "cycle.days")} numericControls={{ day: { onInput: text => inputNumber("cycle.day", text), resetKey: numberKeys["cycle.day"] }, days: { onInput: text => inputNumber("cycle.days", text), resetKey: numberKeys["cycle.days"] } }}/>
                   {unfinishedNotice("cycle.day")}{unfinishedNotice("cycle.days")}
                   <p className="muted text-sm text-muted-foreground">
-                    周期变更可能改变后续重置日期，请在影响预览中核对。
+                    若开通时间早于周期起点，实际服务与流量额度将从周期起点开始生效；修改周期规则可能会改变下次重置日期，提交前请在影响预览中核对。
                   </p>
                 </>),
             },
@@ -478,8 +474,12 @@ function UserPolicyFields({ user, context, services, serviceCatalog, routes, dis
     return drawer ? <TaskSheet returnFocus={returnFocus} title={`${user.name} 的服务授权`} open onOpenChange={open => {
             if (!open)
                 (policy.requestClose)();
-        }} pending={!(!policy.closingBlocked)} size="lg" bodyProps={{ className: "space-y-6" }}>
-    {content}<AdmissionStatus user={user}/>{usageReset && <UsageReset task={usageReset} blocked={policy.closingBlocked}/>}
+        }} pending={!(!policy.closingBlocked)} size="xl" bodyProps={{ className: "space-y-6" }}>
+    {content}
+    <div className="space-y-6 border-t pt-6">
+      <AdmissionStatus user={user}/>
+      {usageReset && <UsageReset task={usageReset} blocked={policy.closingBlocked}/>}
+    </div>
   </TaskSheet> : content;
 }
 function RetainedEntitlementDraft({ copy }: {
@@ -495,7 +495,7 @@ function RetainedEntitlementDraft({ copy }: {
     }
     for (const [key, label] of [["mode", "流量重置规则"], ["day", "每月几号"], ["days", "每周期天数"], ["anchor", "周期起点"], ["timezone", "周期时区"]])
         rows.push([label, values.cycle?.[key]]);
-    return <section aria-label="保留的个人授权草稿" className="space-y-4 text-sm [overflow-wrap:anywhere]"><p>未保存的表单设置；未启用的输入也保留在此，不会自动合并。</p><dl className="divide-y">{rows.map(([label, value]) => <div key={label} className="grid gap-1 py-3 sm:grid-cols-2 sm:gap-4"><dt className="text-muted-foreground">{label}</dt><dd>{value === undefined ? "未设置" : value === "" ? "留空" : JSON.stringify(value)}</dd></div>)}</dl>
+    return <section aria-label="保留的个人授权草稿" className="space-y-4 text-sm [overflow-wrap:anywhere]"><p>以下内容为上次未保存的草稿（包含未勾选生效的输入），仅供核对，不会自动覆盖或合并到当前生效设置。</p><dl className="divide-y">{rows.map(([label, value]) => <div key={label} className="grid gap-1 py-3 sm:grid-cols-2 sm:gap-4"><dt className="text-muted-foreground">{label}</dt><dd>{value === undefined ? "未设置" : value === "" ? "留空" : JSON.stringify(value)}</dd></div>)}</dl>
     <details><summary>当时打开的个人设置</summary><pre className="mt-3 max-h-80 overflow-auto rounded-md bg-muted p-3 text-xs">{JSON.stringify(copy.context.record, null, 2)}</pre></details>
   </section>;
 }
@@ -552,7 +552,7 @@ function useUsageResetTask(user: UserRecord) {
         const release = () => { if (task.decision === decision) task.decision = null; };
         const decision = confirm({
             title: `重置「${user.name}」的本周期用量？`,
-            description: "本周期已用额度会清零，历史与自动重置日期保留。",
+            description: "本周期已用流量将清零并重新累计，历史用量记录与自动重置周期保持不变。",
             confirmLabel: "确认重置", cancelLabel: "取消", destructive: true,
             onCancel: release,
             contentProps: { ref: element => { if (element) decisionContent = element; } },
@@ -680,11 +680,15 @@ function AdmissionStatus({ user }: {
                 latestExpiry: string;
             }[];
         }>(`/users/${user.id}/admission-status`),
+        // Admission reservations expire within 30 seconds. Keep this detail
+        // current while the user editor is open; the query unmounts with it.
+        refetchInterval: 15_000,
+        refetchIntervalInBackground: false,
     });
     return (<Accordion type="multiple">{([
             {
                 key: "online",
-                label: "\u5F53\u524D\u5728\u7EBF IP \u4E0E\u5E76\u53D1\u6D41",
+                label: "当前在线 IP 与并发连接",
                 children: (<>
               <ActionButton onClick={() => query.refetch()} pending={query.isFetching} variant="outline">
                 刷新在线情况
@@ -694,24 +698,26 @@ function AdmissionStatus({ user }: {
                     <div className="space-y-1 text-sm text-muted-foreground">
                       <p>截至 {dateLabel(query.data.asOf)}</p>
                       <p>
-                        按有效接入租约统计；断开但尚未回报的流最多保留{" "}
+                        按节点上报的活跃连接统计；已断开但核心尚未回报的连接最多保留{" "}
                         {query.data.maxLeaseSeconds} 秒。
                       </p>
                     </div>
                     <KeyValue label="在线 IP">
                       {query.data.onlineIps.length ? query.data.onlineIps.join("\u3001") : "\u65E0\u6709\u6548\u5728\u7EBF IP"}
                     </KeyValue>
-                    <KeyValue label="并发逻辑流">
+                    <KeyValue label="并发连接数">
                       {query.data.activeStreams} 条
                     </KeyValue>
-                    <DataTable rowKey={r => `${r.instanceId}-${r.entryId}`} rows={query.data.entries} columns={[
-                            { title: "\u903B\u8F91\u5165\u53E3", accessor: "entryId" },
-                            { title: "\u5E76\u53D1\u6D41", accessor: "activeStreams" },
-                            {
-                                title: "\u63A5\u5165\u6709\u6548\u81F3",
-                                render: (_, r) => dateLabel(r.latestExpiry),
-                            },
-                        ]} pageSize={0} compact/>
+                    {query.data.entries.length > 0 && (
+                      <DataTable rowKey={r => `${r.instanceId}-${r.entryId}`} rows={query.data.entries} columns={[
+                              { title: "\u903B\u8F91\u5165\u53E3", accessor: "entryId" },
+                              { title: "并发连接", accessor: "activeStreams" },
+                              {
+                                  title: "\u63A5\u5165\u6709\u6548\u81F3",
+                                  render: (_, r) => dateLabel(r.latestExpiry),
+                              },
+                          ]} pageSize={0} compact/>
+                    )}
                   </>)}
               </QueryState>
             </>),

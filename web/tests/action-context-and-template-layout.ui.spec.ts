@@ -5,6 +5,7 @@ import { test, expect, type Locator, type Page } from "@playwright/test";
 test.use({ trace: "off", screenshot: "off", video: "off" });
 const names = ["日常连接订阅", "备用连接 · 长期维护的欧洲与亚太跨区域订阅来源"];
 const fixtures: Record<string, unknown> = {
+  "/branding": { name: "RouteWeaver", timezone: "UTC+8", registration: "invite" },
   "/auth/me": {
     user: { id: "review-admin", name: "审查管理员", role: "admin" },
     csrfToken: "local-ui-fixture",
@@ -21,7 +22,14 @@ const fixtures: Record<string, unknown> = {
     revisions: [],
     capabilities: [],
   },
-  "/services": [],
+  "/services": [
+    {
+      id: "svc-1",
+      name: "日常标准方案",
+      quotaBytes: 107374182400,
+      routeIds: [],
+    },
+  ],
   "/settings": {},
   "/published-routes": [],
   "/rates": [],
@@ -195,39 +203,17 @@ for (const width of [1440, 390])
     await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
     const unexpected = await setup(page);
     await page.goto("/#templates");
-    const short = page.getByRole("article").filter({
-      has: page.getByRole("heading", { name: "工作与浏览分流", exact: true }),
-    });
-    const long = page.getByRole("article").filter({
-      has: page.getByRole("heading", {
-        name: "按地区整理并去除重复节点",
-        exact: true,
-      }),
-    });
-    await expect(long).toBeVisible();
-    const a = await short
-      .getByRole("button", { name: "查看并使用" })
-      .boundingBox();
-    const b = await long
-      .getByRole("button", { name: "查看并使用" })
-      .boundingBox();
-    if (width === 1440) expect(Math.abs(a!.y - b!.y)).toBeLessThanOrEqual(1);
-    else expect(b!.y).toBeGreaterThan(a!.y + a!.height);
-    for (const card of [short, long]) {
-      const title = card.getByRole("heading");
-      expect(
-        await title.evaluate(
-          (el) =>
-            el.scrollHeight <= el.clientHeight + 1 &&
-            el.scrollWidth <= el.clientWidth + 1,
-        ),
-      ).toBe(true);
-      await card
-        .getByRole("button", { name: "查看并使用" })
-        .scrollIntoViewIfNeeded();
-      await expect(
-        card.getByRole("button", { name: "查看并使用" }),
-      ).toBeInViewport();
+    const table = page.getByRole("tabpanel", { name: "模板库" }).getByRole("table");
+    const rows = ["工作与浏览分流", "按地区整理并去除重复节点"].map(name => ({
+      name,
+      row: table.getByRole("row").filter({ has: page.getByRole("cell", { name, exact: true }) }),
+    }));
+    for (const { name, row } of rows) {
+      await expect(row.getByRole("cell", { name, exact: true })).toBeVisible();
+      const action = row.getByRole("group", { name: `${name} 的操作` })
+        .getByRole("button", { name: "查看并使用" });
+      await action.scrollIntoViewIfNeeded();
+      await expect(action).toBeInViewport();
     }
     await page.screenshot({
       path: info.outputPath(`template-library-${width}.png`),

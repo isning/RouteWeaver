@@ -1,9 +1,15 @@
 package httpapi_test
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/json"
+	"encoding/pem"
 	"reflect"
 	"strings"
 	"testing"
+
+	"golang.org/x/crypto/ssh"
 )
 
 func TestSourceAliasedSettingsRejectAtomicallyAndPermitExplicitCorrection(t *testing.T) {
@@ -82,5 +88,81 @@ func TestSourceAliasedSettingsRejectAtomicallyAndPermitExplicitCorrection(t *tes
 				t.Fatal("corrected accepted connection lost credentials or TLS")
 			}
 		})
+	}
+}
+
+func TestSourceSSHPrivateKeyFileReferenceReportsSafeCorrection(t *testing.T) {
+	s, srv := makeServer(t)
+	owner := inviteClient(t, s, srv, "ssh-key-source-owner")
+	const privatePath = "/fixture/private-key"
+	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostKey, err := ssh.NewPublicKey(publicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	node := map[string]any{
+		"type": "ssh", "tag": "SSH", "server": "proxy.example.test",
+		"host_key": strings.TrimSpace(string(ssh.MarshalAuthorizedKey(hostKey))), "private_key_path": privatePath,
+	}
+	content := func() string {
+		t.Helper()
+		data, err := json.Marshal(map[string]any{"outbounds": []any{node}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	input := map[string]any{
+		"id": "ssh-key-source", "name": "SSH source", "kind": "text", "format": "sing-box",
+		"enabled": true, "content": content(),
+	}
+	path := srv.URL + "/api/me/sources"
+	code, response, raw := req(t, owner.c, "POST", path, owner.csrf, input)
+	source, _ := response["source"].(map[string]any)
+	if code != 422 || source["lastErrorCode"] != "source_ssh_private_key_path" || source["snapshot"] != nil ||
+		strings.Contains(raw, privatePath) {
+		t.Fatalf("unexpected result for an SSH key reference: HTTP %d, code %v", code, source["lastErrorCode"])
+	}
+
+	block, err := ssh.MarshalPrivateKey(privateKey, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inlineKey := string(pem.EncodeToMemory(block))
+	delete(node, "private_key_path")
+	node["private_key"] = inlineKey
+	input["content"], input["revision"] = content(), source["revision"]
+	path += "/ssh-key-source"
+	code, accepted, raw := req(t, owner.c, "PUT", path, owner.csrf, input)
+	if code != 200 || accepted["refreshStatus"] != "accepted" || accepted["snapshot"] == nil {
+		t.Fatalf("corrected SSH source was not accepted: HTTP %d", code)
+	}
+	assertRedacted := func(body string) {
+		t.Helper()
+		if strings.Contains(body, "BEGIN OPENSSH PRIVATE KEY") || strings.Contains(body, privatePath) {
+			t.Fatal("ordinary source response exposed SSH private material")
+		}
+	}
+	assertRedacted(raw)
+	code, _, raw = req(t, owner.c, "GET", path, "", nil)
+	if code != 200 {
+		t.Fatalf("source summary returned HTTP %d", code)
+	}
+	assertRedacted(raw)
+
+	code, revealed, _ := req(t, owner.c, "GET", path+"/reveal", "", nil)
+	if code != 200 {
+		t.Fatalf("owner credential reveal returned HTTP %d", code)
+	}
+	endpoints := revealed["snapshot"].(map[string]any)["endpoints"].([]any)
+	if len(endpoints) != 1 {
+		t.Fatalf("expected one accepted SSH endpoint, got %d", len(endpoints))
+	}
+	connection := endpoints[0].(map[string]any)["connection"].(map[string]any)
+	if connection["sshPrivateKey"] != inlineKey {
+		t.Fatal("accepted source changed the selected SSH private key")
 	}
 }

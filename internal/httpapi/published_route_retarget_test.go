@@ -15,6 +15,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"reflect"
+	"routeweaver/internal/auth"
 	"routeweaver/internal/controlprotocol"
 	"routeweaver/internal/domain"
 	"routeweaver/internal/httpapi"
@@ -29,15 +30,11 @@ import (
 func newRetargetFixture(t *testing.T) (*store.Store, *httptest.Server, httpapi.ServerDeployment, domain.ManagedEndpoint, domain.ManagedEndpoint) {
 	s, srv := makeServer(t)
 	entry := domain.ManagedEndpoint{ID: "fra", Name: "FRA", InstanceID: "fra-core", Authentication: "principals", Connection: domain.Connection{Protocol: "vless", Host: "0.0.0.0", Port: 1080}}
-	old := domain.ManagedEndpoint{ID: "uk", Name: "Old UK", InstanceID: "uk-core", Connection: domain.Connection{Protocol: "vless", Host: "10.0.0.2", Port: 1080, UUID: "11111111-1111-4111-8111-111111111111"}}
-	next := domain.ManagedEndpoint{ID: "new-uk", Name: "New UK", InstanceID: "new-core", Connection: domain.Connection{Protocol: "vless", Host: "10.0.0.3", Port: 1080, UUID: "22222222-2222-4222-8222-222222222222"}}
+	old := domain.ManagedEndpoint{ID: "uk", Name: "Old UK", InstanceID: "uk-core", Authentication: "principals", Connection: domain.Connection{Protocol: "vless", Host: "10.0.0.2", Port: 1080}}
+	next := domain.ManagedEndpoint{ID: "new-uk", Name: "New UK", InstanceID: "new-core", Authentication: "principals", Connection: domain.Connection{Protocol: "vless", Host: "10.0.0.3", Port: 1080}}
 	programs := []domain.ServerProgram{}
 	for i, e := range []domain.ManagedEndpoint{entry, old, next} {
-		instance := domain.CoreInstance{ID: e.InstanceID, HostID: e.ID + "-host", AdapterID: render.ServerAdapterXray, Version: render.XrayVersion}
-		if i == 0 {
-			instance.AdapterID = render.ServerAdapterManagedXray
-			instance.Version = render.ManagedXrayVersion
-		}
+		instance := domain.CoreInstance{ID: e.InstanceID, HostID: e.ID + "-host", AdapterID: render.ServerAdapterManagedXray, Version: render.ManagedXrayVersion}
 		if err := s.Put("hosts", instance.HostID, domain.Host{ID: instance.HostID, Name: e.Name, Address: e.Connection.Host}); err != nil {
 			t.Fatal(err)
 		}
@@ -51,8 +48,15 @@ func newRetargetFixture(t *testing.T) (*store.Store, *httptest.Server, httpapi.S
 			programs = append(programs, domain.ServerProgram{Instance: instance, Listener: e})
 		}
 	}
-	programs[0].Egress = []domain.Connection{old.Connection}
-	programs[0].Principals = []domain.ServerPrincipal{{SubjectID: "subject", AccountID: "alice", RouteID: "route", CredentialVersion: "v1", Credential: domain.PrincipalCredential{UUID: "33333333-3333-4333-8333-333333333333"}, Action: domain.ActionRef{Kind: "forward", Ref: "egress-1"}, PolicyRevision: "meter-original", CycleID: "cycle"}}
+	transitCredential := domain.PrincipalCredential{UUID: "22222222-2222-4222-8222-222222222222"}
+	oldTransitID := "transit_" + auth.Digest("subject\x00uk")[:32]
+	oldTransit := old.Connection
+	oldTransit.UUID = transitCredential.UUID
+	principal := domain.ServerPrincipal{SubjectID: "subject", AccountID: "alice", RouteID: "route", CredentialVersion: "v1", Credential: domain.PrincipalCredential{UUID: "33333333-3333-4333-8333-333333333333"}, Action: domain.ActionRef{Kind: "forward", Ref: oldTransitID}, PolicyRevision: "meter-original", CycleID: "cycle"}
+	programs[0].DefaultAction = domain.ActionRef{Kind: "direct"}
+	programs[0].Connectors = []domain.ServerConnector{{ID: oldTransitID, Connection: oldTransit}}
+	programs[0].Principals = []domain.ServerPrincipal{principal}
+	programs[1].Principals = []domain.ServerPrincipal{{SubjectID: principal.SubjectID, AccountID: principal.AccountID, RouteID: principal.RouteID, CredentialVersion: principal.CredentialVersion, PolicyRevision: principal.PolicyRevision, CycleID: principal.CycleID, TransitRelay: true, Credential: transitCredential, Action: domain.ActionRef{Kind: "direct"}}}
 	deployment := httpapi.ServerDeployment{ID: "deployment", Name: "FRA UK", Status: "draft", IR: domain.ServerDeploymentIR{SchemaVersion: "1.0", ID: "deployment", TopologyRevision: "original", Programs: programs}}
 	if err := s.Put("server-deployments", deployment.ID, deployment); err != nil {
 		t.Fatal(err)
@@ -61,18 +65,22 @@ func newRetargetFixture(t *testing.T) (*store.Store, *httptest.Server, httpapi.S
 	if err := s.Put("published-routes", route.ID, route); err != nil {
 		t.Fatal(err)
 	}
+	grant := httpapi.PublicEntryGrant{ID: "entry", UserID: "alice", RouteID: route.ID, PublishedRouteID: route.ID, SubjectID: "subject", DeploymentID: deployment.ID, Name: route.Name, CredentialVersion: "v1", Connection: domain.Connection{Protocol: "vless", Host: route.PublicHost, Port: route.PublicPort, UUID: "33333333-3333-4333-8333-333333333333"}, RouteAction: principal.Action, TransitCredentials: []httpapi.TransitCredentialBinding{{EndpointID: old.ID, Credential: transitCredential, Action: domain.ActionRef{Kind: "direct"}}}}
+	if err := s.TenantPut("alice", "platform-entries", grant.ID, grant); err != nil {
+		t.Fatal(err)
+	}
 	return s, srv, deployment, old, next
 }
 
 func TestManagedRouteRetargetAddsInventoryExitPreservesFallbackAndReplaysReceipt(t *testing.T) {
-	s, srv, deployment, old, next := newRetargetFixture(t)
+	s, srv, deployment, _, next := newRetargetFixture(t)
 	_ = s
 	programs := deployment.IR.Programs
 	_, rv, _ := req(t, operatorClient(), "GET", srv.URL+"/api/published-routes/route/resolve", "", nil)
 	_, dv, _ := req(t, operatorClient(), "GET", srv.URL+"/api/server-deployments/deployment", "", nil)
 	input := map[string]any{"replacementEndpointId": "new-uk", "expectedRouteRevision": rv["revisionToken"], "expectedDeploymentRevision": dv["revisionToken"]}
 	code, preview, raw := req(t, operatorClient(), "POST", srv.URL+"/api/published-routes/route/retarget/preview", "", input)
-	if code != 200 || preview["addedProgram"] != true || preview["legacyNormalized"] != true {
+	if code != 200 || preview["addedProgram"] != true || preview["legacyNormalized"] != false || preview["oldProgramRetained"] != false {
 		t.Fatalf("preview %d %s", code, raw)
 	}
 	if strings.Contains(raw, "33333333") || strings.Contains(raw, "22222222") || strings.Contains(raw, "connectors") {
@@ -129,13 +137,44 @@ func TestManagedRouteRetargetAddsInventoryExitPreservesFallbackAndReplaysReceipt
 	_, _, afterRaw := req(t, operatorClient(), "GET", srv.URL+"/api/server-deployments/"+deployment.ID+"/reveal", "", nil)
 	json.Unmarshal([]byte(afterRaw), &after)
 	p := after.IR.Programs[0]
-	if len(after.IR.Programs) != 3 || len(p.Connectors) != 2 || p.DefaultAction != (domain.ActionRef{Kind: "forward", Ref: "egress-1"}) || !reflect.DeepEqual(p.Connectors[0].Connection, old.Connection) || !reflect.DeepEqual(p.Connectors[1].Connection, next.Connection) {
+	if len(after.IR.Programs) != 2 || len(p.Connectors) != 2 || p.DefaultAction != (domain.ActionRef{Kind: "direct"}) || p.Connectors[0].Connection.Host != next.Connection.Host || p.Connectors[1].Connection.Host != next.Connection.Host {
 		t.Fatal("real forwarding/default incorrect")
 	}
 	principal := p.Principals[0]
 	principal.Action = programs[0].Principals[0].Action
 	if !reflect.DeepEqual(principal, programs[0].Principals[0]) {
 		t.Fatal("principal accounting or credential changed")
+	}
+	var grant httpapi.PublicEntryGrant
+	if err := s.TenantGet("alice", "platform-entries", "entry", &grant); err != nil {
+		t.Fatal(err)
+	}
+	if len(grant.TransitCredentials) != 1 || grant.TransitCredentials[0].EndpointID != next.ID || grant.TransitCredentials[0].Credential.UUID == "" || grant.TransitCredentials[0].Credential.UUID == "22222222-2222-4222-8222-222222222222" {
+		t.Fatalf("transit grant was not atomically replaced: %#v", grant.TransitCredentials)
+	}
+	if len(after.IR.Programs[1].Principals) != 1 || after.IR.Programs[1].Listener.ID != next.ID || after.IR.Programs[1].Principals[0].Credential.UUID != grant.TransitCredentials[0].Credential.UUID {
+		t.Fatalf("old transit principal remained or new principal differs from the saved grant: programs=%d new=%#v grant=%#v", len(after.IR.Programs), after.IR.Programs[1].Principals, grant.TransitCredentials)
+	}
+	expectedTransitBinding, err := store.EntryAdmissionBindingRecord(store.EntryAdmissionBinding{
+		ID:                principal.SubjectID,
+		InstanceID:        next.InstanceID,
+		EntryID:           next.ID,
+		SubjectID:         principal.SubjectID,
+		UserID:            principal.AccountID,
+		RouteID:           "route",
+		GrantID:           grant.ID,
+		CredentialVersion: grant.CredentialVersion,
+		TransitRelay:      true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var savedTransitBinding store.EntryAdmissionBinding
+	if err := s.Get(expectedTransitBinding.Kind, expectedTransitBinding.ID, &savedTransitBinding); err != nil {
+		t.Fatalf("retarget did not persist transit admission binding: %v", err)
+	}
+	if !savedTransitBinding.TransitRelay || savedTransitBinding.InstanceID != next.InstanceID || savedTransitBinding.EntryID != next.ID {
+		t.Fatalf("unexpected transit admission binding after retarget: %+v", savedTransitBinding)
 	}
 	// A previously opened editor cannot overwrite the coherent mutation.
 	body, _ := json.Marshal(deployment)
@@ -176,8 +215,7 @@ func TestManagedRouteRetargetRejectsUnsupportedTargetsWithoutPrivateErrors(t *te
 			input := map[string]any{}
 			switch kind {
 			case "principal-transit":
-				next.Authentication = "principals"
-				next.Connection.UUID = ""
+				next.Connection.Protocol = "vmess"
 				s.Put("managed-endpoints", next.ID, next)
 			case "tls-unpaired-path":
 				next.Connection.TLS = &domain.TLSOptions{Enabled: true, ServerName: "target.example.invalid"}
@@ -224,7 +262,7 @@ func TestManagedRouteRetargetRejectsUnsupportedTargetsWithoutPrivateErrors(t *te
 }
 
 func TestManagedRouteRetargetRejectsNewDependencyAndInventoryDriftAfterReview(t *testing.T) {
-	for _, kind := range []string{"new-route", "target-drift"} {
+	for _, kind := range []string{"new-route", "target-drift", "tenant-grant-drift"} {
 		t.Run(kind, func(t *testing.T) {
 			s, srv, _, _, next := newRetargetFixture(t)
 			input := retargetInput(t, srv)
@@ -237,8 +275,19 @@ func TestManagedRouteRetargetRejectsNewDependencyAndInventoryDriftAfterReview(t 
 			if kind == "new-route" {
 				s.Put("published-routes", "new-related", domain.PublishedRoute{ID: "new-related", Name: "Additional route", DeploymentID: "deployment", EndpointIDs: []string{"fra", "uk"}, Path: domain.RoutePath{ID: "new-related", Entry: "fra", Exit: "uk"}, PublicHost: "10.0.0.1", PublicPort: 1080})
 			} else {
-				next.Connection.Port = 1081
-				s.Put("managed-endpoints", next.ID, next)
+				if kind == "target-drift" {
+					next.Connection.Port = 1081
+					s.Put("managed-endpoints", next.ID, next)
+				} else {
+					var grant httpapi.PublicEntryGrant
+					if err := s.TenantGet("alice", "platform-entries", "entry", &grant); err != nil {
+						t.Fatal(err)
+					}
+					grant.TransitCredentials[0].Credential.UUID = "44444444-4444-4444-8444-444444444444"
+					if err := s.TenantPut("alice", "platform-entries", "entry", grant); err != nil {
+						t.Fatal(err)
+					}
+				}
 			}
 			_, _, before := req(t, operatorClient(), "GET", srv.URL+"/api/server-deployments/deployment/reveal", "", nil)
 			code, _, raw = req(t, operatorClient(), "POST", srv.URL+"/api/published-routes/route/retarget", "", input)
@@ -527,7 +576,9 @@ func TestManagedRouteRetargetShowsSameModeSecurityChanges(t *testing.T) {
 	s, srv, deployment, old, next := newRetargetFixture(t)
 	old.Connection.TLS = &domain.TLSOptions{Enabled: true, ServerName: "old.example.invalid", ALPN: []string{"h2"}}
 	next.Connection.TLS = &domain.TLSOptions{Enabled: true, ServerName: "new.example.invalid", ALPN: []string{"http/1.1"}}
-	deployment.IR.Programs[0].Egress[0] = old.Connection
+	oldDial := old.Connection
+	oldDial.UUID = "22222222-2222-4222-8222-222222222222"
+	deployment.IR.Programs[0].Connectors[0].Connection = oldDial
 	deployment.IR.Programs[1].Listener = old
 	deployment.IR.Programs[1].TLS = &domain.ServerTLSOptions{CertificatePath: "tls/old-cert.pem", KeyPath: "tls/old-key.pem"}
 	for _, record := range []struct {
@@ -666,7 +717,7 @@ func TestManagedRouteRetargetLostRejectionResponseIsDurableAndNeverLaterSaves(t 
 	_, _, raw = req(t, operatorClient(), "GET", srv.URL+"/api/server-deployments/deployment/reveal", "", nil)
 	var saved httpapi.ServerDeployment
 	json.Unmarshal([]byte(raw), &saved)
-	if len(saved.IR.Programs) != 2 || saved.IR.Programs[0].Principals[0].Action.Ref != "egress-1" {
+	if len(saved.IR.Programs) != 2 || saved.IR.Programs[0].Principals[0].Action.Ref != "transit_"+auth.Digest("subject\x00uk")[:32] {
 		t.Fatal("rejected receipt allowed a later draft write")
 	}
 }

@@ -48,19 +48,26 @@ func (h *server) preparePublishedManifest(proof *preparedFleet, deployment Serve
 		for _, p := range deployment.IR.Programs {
 			if p.Listener.ID == route.Path.Entry {
 				for _, principal := range p.Principals {
-					if principal.RouteID == route.ID && principal.Action != action {
+					if principal.RouteID == route.ID && !PublishedPathPrincipalActionMatches(deployment.IR, route, action, principal) {
 						return domain.PublishedManifest{}, publicationDomainError("A published principal differs from its route; correct the route and review again.", "published principal action differs from selected path")
 					}
 				}
 			}
 		}
 	}
+	var programs []domain.ServerProgram
 	for _, program := range deployment.IR.Programs {
 		if program.Instance.ID == desired.InstanceID {
-			identity := domain.DeploymentIdentity{NodeID: desired.NodeID, InstanceID: desired.InstanceID, EnrollmentEpoch: desired.EnrollmentEpoch, AdapterID: desired.AdapterID, CoreVersion: desired.CoreVersion, Generation: desired.Generation, RevisionID: desired.RevisionID, OperationID: desired.OperationID, Digest: desired.Digest}
-			manifest := domain.PublishedManifest{PolicyExpiresAt: desired.Lease.ExpiresAt, DeploymentID: deployment.ID, Fingerprint: serverFingerprint(deployment.IR), Identity: identity, Program: program, Routes: routes}
-			return manifest, nil
+			programs = append(programs, program)
 		}
+	}
+	if len(programs) > 0 {
+		identity := domain.DeploymentIdentity{NodeID: desired.NodeID, InstanceID: desired.InstanceID, EnrollmentEpoch: desired.EnrollmentEpoch, AdapterID: desired.AdapterID, CoreVersion: desired.CoreVersion, Generation: desired.Generation, RevisionID: desired.RevisionID, OperationID: desired.OperationID, Digest: desired.Digest}
+		manifest := domain.PublishedManifest{PolicyExpiresAt: desired.Lease.ExpiresAt, DeploymentID: deployment.ID, Fingerprint: serverFingerprint(deployment.IR), Identity: identity, Program: programs[0], Routes: routes}
+		if len(programs) > 1 {
+			manifest.Programs = programs
+		}
+		return manifest, nil
 	}
 	return domain.PublishedManifest{}, publicationDomainError("The target is absent from the deployment; reload and review again.", "desired target missing from deployment")
 }
@@ -125,7 +132,11 @@ func probeAppliedPublishedManifestWithReader(reader publishedProofReader, now fu
 		// Transit manifests also contain this route and need not own its entry.
 		// The frozen route's own identities must nevertheless be consistent;
 		// corruption is not evidence that an otherwise valid path is pending.
-		if route.DeploymentID != manifest.DeploymentID || len(route.EndpointIDs) == 0 || route.Path.Entry != route.EndpointIDs[0] || route.Path.Exit != route.EndpointIDs[len(route.EndpointIDs)-1] {
+		ownerMatch := route.DeploymentID == manifest.DeploymentID
+		if len(manifest.PathRevisions) > 0 {
+			ownerMatch = manifest.PathRevisions[route.ID] != ""
+		}
+		if !ownerMatch || len(route.EndpointIDs) == 0 || route.Path.Entry != route.EndpointIDs[0] || route.Path.Exit != route.EndpointIDs[len(route.EndpointIDs)-1] {
 			return manifest, time.Time{}, fmt.Errorf("published route manifest identity is inconsistent")
 		}
 		if _, err := domain.ResolvePublishedRouteHops(route); err != nil {
@@ -221,12 +232,14 @@ func probeAppliedPublishedPathBundleUsing(reader publishedProofReader, now func(
 		}
 		manifest, deadline, e := probeAppliedPublishedManifestWithReader(reader, now, routeID, state.Observed.InstanceID)
 		if e == nil {
-			id := manifest.Program.Listener.ID
-			if _, exists := manifests[id]; exists {
-				ambiguous[id] = true
+			for _, view := range manifest.ListenerManifests() {
+				id := view.Program.Listener.ID
+				if _, exists := manifests[id]; exists {
+					ambiguous[id] = true
+				}
+				manifests[id] = view
+				deadlines[id] = deadline
 			}
-			manifests[id] = manifest
-			deadlines[id] = deadline
 		} else if !errors.Is(e, errPublishedProofUnconfirmed) && unexpected == nil {
 			unexpected = e
 		}
@@ -247,7 +260,12 @@ func probeAppliedPublishedPathBundleUsing(reader publishedProofReader, now func(
 			identities := make([]domain.DeploymentIdentity, 0, len(route.EndpointIDs))
 			for _, id := range route.EndpointIDs {
 				hop, ok := manifests[id]
-				if !ok || ambiguous[id] || hop.DeploymentID != manifest.DeploymentID || hop.Fingerprint != manifest.Fingerprint {
+				sameRelease := ok && !ambiguous[id] && hop.DeploymentID == manifest.DeploymentID && hop.Fingerprint == manifest.Fingerprint
+				if ok && !ambiguous[id] && len(manifest.PathRevisions) > 0 {
+					rev := manifest.PathRevisions[route.ID]
+					sameRelease = rev != "" && hop.PathRevisions[route.ID] == rev
+				}
+				if !sameRelease {
 					complete = false
 					break
 				}
@@ -294,14 +312,18 @@ func (h *server) probeEffectivePublishedGrant(grant PublicEntryGrant) (domain.Co
 }
 
 func connectionForPublishedGrant(grant PublicEntryGrant, manifest domain.PublishedManifest) (domain.Connection, error) {
-	if manifest.DeploymentID != grant.DeploymentID {
+	if len(manifest.PathRevisions) > 0 {
+		if manifest.PathRevisions[grant.RouteID] == "" {
+			return domain.Connection{}, fmt.Errorf("entry route is not in applied manifest")
+		}
+	} else if manifest.DeploymentID != grant.DeploymentID {
 		return domain.Connection{}, fmt.Errorf("entry belongs to a different deployment")
 	}
 	connection, _, e := domain.ResolvePublishedPrincipal(manifest, grant.SubjectID, grant.UserID, grant.RouteID, grant.CredentialVersion)
 	if e != nil {
 		return domain.Connection{}, e
 	}
-	if connectionDigest(connection) != connectionDigest(grant.Connection) {
+	if len(manifest.PathRevisions) == 0 && connectionDigest(connection) != connectionDigest(grant.Connection) {
 		return domain.Connection{}, fmt.Errorf("grant does not match immutable applied credential")
 	}
 	return connection, nil

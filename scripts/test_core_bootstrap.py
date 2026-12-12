@@ -36,20 +36,17 @@ class CoreBootstrapTests(unittest.TestCase):
         (self.root / "scripts").mkdir()
         for name in ("bootstrap-cores.py", "native-cores.sh"):
             shutil.copyfile(ROOT / "scripts" / name, self.root / "scripts" / name)
-        self.stock = self.root / "bin/stock-cores"
         self.compatibility = self.root / "bin/cores"
-        self.stock.mkdir(parents=True)
         self.compatibility.mkdir(parents=True)
         self.payload = b"synthetic native fixture; never execute\n"
         self.archive = zip_bytes(self.payload)
-        self.release = {"id": "xray-26.10.29-linux-amd64", "version": "26.10.29",
-                        "platform": "linux-amd64", "url": "https://invalid.example/never-fetch",
+        self.release = {"id": "xray", "version": "26.3.27",
+                        "url": "https://invalid.example/never-fetch",
                         "archiveFormat": "zip", "executablePath": "xray",
                         "archiveSHA256": digest(self.archive), "executableSHA256": digest(self.payload)}
-        self.write_stock([self.release])
+        self.write_compat([self.release])
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("ROUTEWEAVER_")}
-        self.env.update(ROUTEWEAVER_CORE_BIN_DIR=str(self.compatibility),
-                        ROUTEWEAVER_STOCK_CORE_BIN_DIR=str(self.stock))
+        self.env.update(ROUTEWEAVER_CORE_BIN_DIR=str(self.compatibility))
         # Any unexpected network invocation fails locally, without contacting a service.
         fakebin = self.root / "fakebin"
         fakebin.mkdir()
@@ -58,44 +55,49 @@ class CoreBootstrapTests(unittest.TestCase):
         curl.chmod(0o755)
         self.env["PATH"] = str(fakebin) + os.pathsep + self.env["PATH"]
 
-    def write_stock(self, releases):
-        (self.root / "scripts/stock-core-lock.json").write_text(json.dumps({"releases": releases}))
+    def write_compat(self, cores):
+        (self.root / "scripts/core-lock.json").write_text(json.dumps({"cores": cores}))
 
     def cached_archive(self, release=None, data=None):
         release = release or self.release
-        path = self.stock / (release["id"] + ".download")
+        path = self.compatibility / (release["id"] + ".download")
         path.write_bytes(self.archive if data is None else data)
         return path
 
-    def bootstrap(self, kind="stock"):
+    def bootstrap(self, kind="compatibility"):
         args = [] if kind is None else ["--kind", kind]
         return subprocess.run([sys.executable, str(self.root / "scripts/bootstrap-cores.py"), *args],
                               env=self.env, capture_output=True, text=True, timeout=5)
 
-    def good_compatibility(self):
+    def good_compatibility(self, include_archive=True):
         entries = []
-        for name in ("mihomo", "sing-box", "xray"):
+        for name, ver in (("mihomo", "1.19.32"), ("sing-box", "1.14.3"), ("sing-box-1.14.4", "1.14.4"), ("xray", "26.3.27"), ("xray-26.10.31", "26.10.31")):
             path = self.compatibility / name
             path.write_bytes(self.payload)
             path.chmod(0o755)
-            entries.append({"id": name, "version": "fixture", "executableSHA256": digest(self.payload)})
-        (self.root / "scripts/core-lock.json").write_text(json.dumps({"cores": entries}))
+            entry = {"id": name, "version": ver, "executableSHA256": digest(self.payload)}
+            if include_archive:
+                (self.compatibility / (name + ".download")).write_bytes(self.archive)
+                entry["archiveSHA256"] = digest(self.archive)
+            entries.append(entry)
+        self.write_compat(entries)
         go = self.root / "scripts/go.sh"
         go.write_text("#!/bin/sh\necho GO_MUST_NOT_RUN >&2\nexit 93\n")
         go.chmod(0o755)
 
-    def test_harness_missing_requested_stock_fails_before_go(self):
+    def test_harness_missing_requested_core_fails_before_go(self):
         self.good_compatibility()
+        (self.compatibility / "xray").unlink()
         result = subprocess.run(["bash", str(self.root / "scripts/native-cores.sh"), "parsers"],
                                 env=self.env, capture_output=True, text=True, timeout=5)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Required stock executable", result.stderr)
+        self.assertIn("Required native executable", result.stderr)
         self.assertNotIn("GO_MUST_NOT_RUN", result.stderr)
 
-    def test_harness_checks_stock_executable_and_archive_before_go(self):
+    def test_harness_checks_executable_and_archive_before_go(self):
         self.good_compatibility()
-        executable = self.stock / self.release["id"]
-        archive = self.stock / (self.release["id"] + ".download")
+        executable = self.compatibility / "xray-26.10.31"
+        archive = self.compatibility / "xray-26.10.31.download"
         for state in ("missing-archive", "corrupt-archive", "corrupt-executable", "symlink-executable"):
             with self.subTest(state=state):
                 executable.write_bytes(self.payload)
@@ -113,43 +115,37 @@ class CoreBootstrapTests(unittest.TestCase):
                 result = subprocess.run(["bash", str(self.root / "scripts/native-cores.sh"), "parsers"],
                                         env=self.env, capture_output=True, text=True, timeout=5)
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn("stock", result.stderr.lower())
+                self.assertIn("native", result.stderr.lower())
                 self.assertNotIn("GO_MUST_NOT_RUN", result.stderr)
-                executable.unlink()
+                executable.unlink(missing_ok=True)
                 archive.unlink(missing_ok=True)
 
-    def test_harness_requires_positive_stock_parser_and_recovery_results(self):
+    def test_harness_requires_positive_parser_results(self):
         self.good_compatibility()
-        path = self.stock / self.release["id"]
-        path.write_bytes(self.payload)
-        path.chmod(0o755)
-        self.cached_archive()
-        # The pre-existing parser gate passes, but new stock coverage is absent.
+        # The pre-existing parser gate passes, but VLESSTransportMatrix is absent.
         previous = {
             "render": ["TestNativeTrojanConfigurationMatrix", "TestNativeVMessConfigurationMatrix",
                        "TestNativeClientNodesOnlyConsumption", "TestNativeClientFixtures",
-                       "TestNativeMultiPrincipalVLESSFixtures", "TestNativeVLESSClientFixtures", "TestNativeServerFixtures"],
-            "agent": ["TestNativeCoreInstallerPreparesImmutableOfficialExecutables", "TestNativeInstallDesiredPreservesActiveRuntimeAndLease",
-                      "TestNativeInstallDoesNotEraseAcceptedRevocation", "TestNativeInstallDownloadCannotDelayActiveLeaseExpiry",
-                      "TestNativePinnedBinariesWhenExplicitlyAvailable"],
+                       "TestNativeMultiPrincipalVLESSFixtures", "TestNativeVLESSClientFixtures", "TestNativeServerFixtures",
+                       "TestNativeMultiPrincipalPasswordFixtures", "TestNativeHysteria2Configuration", "TestNativeTUICConfiguration",
+                       "TestNativeCompletedProtocolOptions", "TestNativeServerListenerNetworkOptions", "TestNativeAnyTLSConfiguration",
+                       "TestNativeAnyTLSViaSOCKSConfiguration", "TestNativeAnyTLSViaTrojanConfiguration", "TestNativeAnyTLSViaTwoTrojanConfiguration",
+                       "TestNativeAnyTLSViaVLESSConfiguration", "TestNativeRemoteRuleResourceDownloadRoute", "TestNativeMixedConnectorChain"],
+            "agent": ["TestNativePinnedBinariesWhenExplicitlyAvailable"],
             "httpapi": ["TestNativeOwnedRuleFileBundles", "TestNativeTemplateFollowedProfileUpdate", "TestNativeOverridePublishedArtifactsPassPinnedNativeParsers"],
             "integration": ["TestImportedProcessedVLESSPassesBothNativeClients"],
         }
         events = [json.dumps({"Package": "routeweaver/internal/" + package, "Test": test, "Action": "pass"})
                   for package, names in previous.items() for test in names]
         (self.root / "scripts/go.sh").write_text("#!/bin/sh\ncat <<'EVENTS'\n" + "\n".join(events) + "\nEVENTS\n")
+        (self.root / "scripts/go.sh").chmod(0o755)
         result = subprocess.run(["bash", str(self.root / "scripts/native-cores.sh"), "parsers"],
                                 env=self.env, capture_output=True, text=True, timeout=5)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("TestNativeVLESSStockTransportMatrix", result.stderr)
-        self.assertIn("TestNativeStockRetiredReceiptsRecoverWithoutDownload", result.stderr)
+        self.assertIn("TestNativeVLESSTransportMatrix", result.stderr)
 
-    def test_xray_runtime_requires_positive_stock_upgrade_result(self):
+    def test_xray_runtime_requires_positive_managed_results(self):
         self.good_compatibility()
-        path = self.stock / self.release["id"]
-        path.write_bytes(self.payload)
-        path.chmod(0o755)
-        self.cached_archive()
         self.env["ROUTEWEAVER_NATIVE_PROCESS_TESTS"] = "xray"
         previous = {
             "agent": ["TestNativeSupervisorLifecycleAndRestart/xray", "TestNativeXrayTwoHopLoopbackRoundtrip"],
@@ -160,38 +156,44 @@ class CoreBootstrapTests(unittest.TestCase):
         events = [json.dumps({"Package": "routeweaver/internal/" + package, "Test": test, "Action": "pass"})
                   for package, names in previous.items() for test in names]
         (self.root / "scripts/go.sh").write_text("#!/bin/sh\ncat <<'EVENTS'\n" + "\n".join(events) + "\nEVENTS\n")
+        (self.root / "scripts/go.sh").chmod(0o755)
         result = subprocess.run(["bash", str(self.root / "scripts/native-cores.sh"), "runtime"],
                                 env=self.env, capture_output=True, text=True, timeout=5)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("TestNativeStockXrayUpgradeKeepsExactRuntimeAndLease", result.stderr)
-        self.assertIn("TestNativeStockXraySecurityDefaults", result.stderr)
+        self.assertIn("TestNativePublishedManagedXrayBatchRevocation", result.stderr)
+        env = dict(self.env, ROUTEWEAVER_NATIVE_PROCESS_TESTS="xray,sing-box")
+        result = subprocess.run(["bash", str(self.root / "scripts/native-cores.sh"), "runtime"],
+                                env=env, capture_output=True, text=True, timeout=5)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("TestNativeCopiedMultiListenerDeployment/sing-box/system_services", result.stderr)
 
-    def test_singbox_runtime_requires_both_upgrade_outcomes(self):
+    def test_singbox_runtime_requires_managed_singbox_and_socks4_outcomes(self):
         self.good_compatibility()
-        path = self.stock / self.release["id"]
-        path.write_bytes(self.payload)
-        path.chmod(0o755)
-        self.cached_archive()
         self.env["ROUTEWEAVER_NATIVE_PROCESS_TESTS"] = "sing-box"
-        base = "TestNativeStockSingBoxUpgradeKeepsExactRuntimeAndLease"
-        outcomes = [base + "/failed-new=false", base + "/failed-new=true"]
-        for absent, skip in ((outcomes[0], False), (outcomes[1], False),
-                             (outcomes[0], True), (outcomes[1], True), (None, False)):
+        events = [
+            {"Package": "routeweaver/internal/agent", "Test": "TestNativeSupervisorLifecycleAndRestart/sing-box", "Action": "pass"},
+            {"Package": "routeweaver/internal/integration", "Test": "TestNativeMixedConnectorChainLoopback/sing-box", "Action": "pass"},
+            {"Package": "routeweaver/internal/integration", "Test": "TestNativeTUICStreamRelayLoopback", "Action": "pass"},
+            {"Package": "routeweaver/internal/integration", "Test": "TestNativeTUICStreamRelayLoopback/roundtrip-and-stop", "Action": "pass"},
+            {"Package": "routeweaver/internal/integration", "Test": "TestNativeHysteria2Loopback", "Action": "pass"},
+            {"Package": "routeweaver/internal/integration", "Test": "TestNativeAnyTLSLoopback", "Action": "pass"},
+            {"Package": "routeweaver/internal/integration", "Test": "TestNativeAnyTLSViaSOCKSLoopback", "Action": "pass"},
+            {"Package": "routeweaver/internal/httpapi", "Test": "TestNativeSingBoxFleetMultiListenerLifecycle", "Action": "pass"},
+            {"Package": "routeweaver/internal/integration", "Test": "TestNativeServerRoutesByAuthenticatedPrincipal/sing-box", "Action": "pass"},
+        ]
+        for suffix in ("", "/sing-box", "/sing-box/direct", "/sing-box/system_services"):
+            events.append({"Package": "routeweaver/internal/httpapi", "Test": "TestNativeCopiedMultiListenerDeployment" + suffix, "Action": "pass"})
+        socks4_base = {"Package": "routeweaver/internal/render", "Test": "TestNativeSingBoxSOCKS4ShareLinkRoundTrip", "Action": "pass"}
+        for absent, skip in (("/1.14.3/socks4", False), ("/1.14.3/socks4a", True), (None, False)):
             with self.subTest(absent=absent, skip=skip):
-                names = ["TestNativeSupervisorLifecycleAndRestart/sing-box", base] + outcomes
-                events = [{"Package": "routeweaver/internal/agent", "Test": name,
-                           "Action": "skip" if name == absent and skip else "pass"}
-                          for name in names if name != absent or skip]
-                events.append({"Package": "routeweaver/internal/integration",
-                               "Test": "TestNativeMixedConnectorChainLoopback/sing-box", "Action": "pass"})
-                events.append({"Package": "routeweaver/internal/integration",
-                               "Test": "TestNativeHysteria2Loopback", "Action": "pass"})
-                events.append({"Package": "routeweaver/internal/integration",
-                               "Test": "TestNativeAnyTLSLoopback", "Action": "pass"})
-                events.append({"Package": "routeweaver/internal/integration", "Test": "TestNativeAnyTLSViaSOCKSLoopback", "Action": "pass"})
-                (self.root / "scripts/go.sh").write_text(
-                    "#!/bin/sh\ncat <<'EVENTS'\n" +
-                    "\n".join(json.dumps(event) for event in events) + "\nEVENTS\n")
+                cur = list(events) + [socks4_base]
+                for sub in ("/1.14.3/socks4", "/1.14.3/socks4a"):
+                    if sub != absent:
+                        cur.append({"Package": "routeweaver/internal/render", "Test": "TestNativeSingBoxSOCKS4ShareLinkRoundTrip" + sub, "Action": "pass"})
+                    elif skip:
+                        cur.append({"Package": "routeweaver/internal/render", "Test": "TestNativeSingBoxSOCKS4ShareLinkRoundTrip" + sub, "Action": "skip"})
+                (self.root / "scripts/go.sh").write_text("#!/bin/sh\ncat <<'EVENTS'\n" + "\n".join(json.dumps(e) for e in cur) + "\nEVENTS\n")
+                (self.root / "scripts/go.sh").chmod(0o755)
                 result = subprocess.run(["bash", str(self.root / "scripts/native-cores.sh"), "runtime"],
                                         env=self.env, capture_output=True, text=True, timeout=5)
                 if absent:
@@ -200,61 +202,45 @@ class CoreBootstrapTests(unittest.TestCase):
                 else:
                     self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_default_bootstrap_materializes_all_groups_without_overwriting_compatibility(self):
+    def test_default_bootstrap_materializes_all_compatibility_pins_without_overwriting(self):
         compat = []
-        for name in ("mihomo", "sing-box", "xray"):
+        for name, ver in (("mihomo", "1.19.32"), ("sing-box", "1.14.3"), ("sing-box-1.14.4", "1.14.4"), ("xray", "26.3.27"), ("xray-26.10.31", "26.10.31")):
             if name == "mihomo":
                 archive = gzip.compress(self.payload)
-            elif name == "sing-box":
+            elif name.startswith("sing-box"):
                 output = io.BytesIO()
                 with tarfile.open(fileobj=output, mode="w:gz") as tar:
-                    member = tarfile.TarInfo("sing-box-fixture-linux-amd64/sing-box")
+                    member = tarfile.TarInfo(f"sing-box-{ver}-linux-amd64/sing-box")
                     member.size = len(self.payload)
                     tar.addfile(member, io.BytesIO(self.payload))
                 archive = output.getvalue()
             else:
                 archive = self.archive
-            compat.append({"id": name, "version": "fixture", "url": "https://invalid.example/never-fetch",
+            compat.append({"id": name, "version": ver, "url": "https://invalid.example/never-fetch",
                            "archiveSHA256": digest(archive), "executableSHA256": digest(self.payload)})
             (self.compatibility / (name + ".download")).write_bytes(archive)
-        (self.root / "scripts/core-lock.json").write_text(json.dumps({"cores": compat}))
-        stock = [{**self.release, "id": name} for name in
-                 ("xray-old-linux-amd64", "xray-current-linux-amd64", "sing-box-old-linux-amd64", "sing-box-current-linux-amd64")]
-        self.write_stock(stock)
-        for release in stock:
-            self.cached_archive(release)
+        self.write_compat(compat)
         first = self.bootstrap(kind=None)
         self.assertEqual(first.returncode, 0, first.stderr)
-        all_paths = [self.compatibility / x["id"] for x in compat] + [self.stock / x["id"] for x in stock]
+        all_paths = [self.compatibility / x["id"] for x in compat]
         before = {p: (p.read_bytes(), p.stat().st_ino, p.stat().st_mtime_ns) for p in all_paths}
-        self.assertEqual(len(before), 7)
+        self.assertEqual(len(before), 5)
         second = self.bootstrap(kind=None)
         self.assertEqual(second.returncode, 0, second.stderr)
         self.assertEqual(before, {p: (p.read_bytes(), p.stat().st_ino, p.stat().st_mtime_ns) for p in all_paths})
         self.assertNotIn("unexpected download", first.stderr + second.stderr)
 
-    def test_withdrawn_fixture_metadata_never_downloaded(self):
-        current = {**self.release, "id": "xray-26.10.31-linux-amd64", "version": "26.10.31"}
-        self.cached_archive(current)
-        (self.root / "scripts/stock-core-lock.json").write_text(json.dumps({
-            "releases": [self.release, current], "unavailableFixtureReleaseIDs": [self.release["id"]]}))
-        result = self.bootstrap()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Withdrawn upstream fixture", result.stdout)
-        self.assertFalse((self.stock / self.release["id"]).exists())
-        self.assertTrue((self.stock / current["id"]).exists())
-        self.assertNotIn("unexpected download", result.stderr)
-
     def test_verified_versions_have_distinct_cache_identities_and_reuse_bytes(self):
-        older = {**self.release, "id": "xray-26.3.27-linux-amd64", "version": "26.3.27"}
-        self.write_stock([older, self.release])
-        for release in (older, self.release):
+        older = {**self.release, "id": "xray", "version": "26.3.27"}
+        current = {**self.release, "id": "xray-26.10.31", "version": "26.10.31"}
+        self.write_compat([older, current])
+        for release in (older, current):
             self.cached_archive(release)
         first = self.bootstrap()
         self.assertEqual(first.returncode, 0, first.stderr)
         before = {}
-        for release in (older, self.release):
-            path = self.stock / release["id"]
+        for release in (older, current):
+            path = self.compatibility / release["id"]
             self.assertEqual(path.read_bytes(), self.payload)
             self.assertTrue(os.access(path, os.X_OK))
             before[path] = (path.stat().st_ino, path.stat().st_mtime_ns)
@@ -270,19 +256,19 @@ class CoreBootstrapTests(unittest.TestCase):
         self.assertIn("Archive checksum mismatch", result.stderr)
         self.assertNotIn("BadZipFile", result.stderr)
         self.assertEqual(archive.read_bytes(), b"not even a valid ZIP")
-        self.assertFalse((self.stock / self.release["id"]).exists())
+        self.assertFalse((self.compatibility / self.release["id"]).exists())
 
     def test_executable_digest_mismatch_never_publishes(self):
-        self.write_stock([{**self.release, "executableSHA256": "0" * 64}])
+        self.write_compat([{**self.release, "executableSHA256": "0" * 64}])
         self.cached_archive()
         result = self.bootstrap()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Executable checksum mismatch", result.stderr)
-        self.assertFalse((self.stock / self.release["id"]).exists())
+        self.assertFalse((self.compatibility / self.release["id"]).exists())
 
     def test_existing_corruption_is_not_overwritten(self):
         self.cached_archive()
-        executable = self.stock / self.release["id"]
+        executable = self.compatibility / self.release["id"]
         executable.write_bytes(b"corrupted existing bytes")
         result = self.bootstrap()
         self.assertNotEqual(result.returncode, 0)
@@ -293,7 +279,7 @@ class CoreBootstrapTests(unittest.TestCase):
         for suffix in ("", ".download"):
             for kind in ("symlink", "directory", "fifo"):
                 with self.subTest(suffix=suffix, kind=kind):
-                    path = self.stock / (self.release["id"] + suffix)
+                    path = self.compatibility / (self.release["id"] + suffix)
                     target = self.root / "outside"
                     target.write_bytes(self.payload if not suffix else self.archive)
                     if kind == "symlink":
@@ -325,12 +311,12 @@ class CoreBootstrapTests(unittest.TestCase):
             member.linkname = "real-core"
             tar.addfile(member)
         archive = data.getvalue()
-        self.write_stock([{**self.release, "archiveFormat": "tar.gz", "executablePath": "sing-box/sing-box", "archiveSHA256": digest(archive)}])
-        self.cached_archive(data=archive)
+        self.write_compat([{**self.release, "id": "sing-box", "archiveFormat": "tar.gz", "executablePath": "sing-box/sing-box", "archiveSHA256": digest(archive)}])
+        self.cached_archive({**self.release, "id": "sing-box"}, data=archive)
         result = self.bootstrap()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("regular archive member", result.stderr)
-        self.assertFalse((self.stock / self.release["id"]).exists())
+        self.assertFalse((self.compatibility / "sing-box").exists())
 
     def test_zip_symlink_member_is_not_published_as_executable(self):
         data = io.BytesIO()
@@ -340,12 +326,12 @@ class CoreBootstrapTests(unittest.TestCase):
             member.external_attr = (stat.S_IFLNK | 0o777) << 16
             archive.writestr(member, self.payload)
         archive = data.getvalue()
-        self.write_stock([{**self.release, "archiveSHA256": digest(archive)}])
+        self.write_compat([{**self.release, "archiveSHA256": digest(archive)}])
         self.cached_archive(data=archive)
         result = self.bootstrap()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("regular archive member", result.stderr)
-        self.assertFalse((self.stock / self.release["id"]).exists())
+        self.assertFalse((self.compatibility / self.release["id"]).exists())
 
 
 if __name__ == "__main__":

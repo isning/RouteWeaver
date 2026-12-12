@@ -171,7 +171,7 @@ function DecisionDialog({
         data-task-overlay="confirmation"
         aria-busy={pending || undefined}
         className={cn(
-          "max-h-[calc(100dvh-2rem)] overflow-y-auto motion-reduce:animate-none",
+          "max-h-[calc(100dvh-2rem)] overflow-y-auto p-5 sm:max-w-md motion-reduce:animate-none",
           options.className,
           options.contentProps?.className,
         )}
@@ -179,9 +179,12 @@ function DecisionDialog({
           if (running.current) event.preventDefault();
         }}
       >
-        <AlertDialogHeader className="min-w-0 place-items-start text-left">
+        <AlertDialogHeader className="min-w-0 place-items-start gap-2 text-left">
           <AlertDialogTitle className="leading-snug [overflow-wrap:anywhere]">{options.title}</AlertDialogTitle>
-          <AlertDialogDescription className="min-w-0 text-pretty [overflow-wrap:anywhere]" asChild>
+          <AlertDialogDescription
+            className="min-w-0 space-y-2 leading-relaxed text-pretty [overflow-wrap:anywhere] [&_p]:leading-relaxed [&_ul]:list-disc [&_ul]:space-y-1.5 [&_ul]:pl-4"
+            asChild
+          >
             <div>{options.description}</div>
           </AlertDialogDescription>
         </AlertDialogHeader>
@@ -191,7 +194,7 @@ function DecisionDialog({
             <AlertDescription className="min-w-0 [overflow-wrap:anywhere]">{error}</AlertDescription>
           </Alert>
         )}
-        <AlertDialogFooter className="[&_button:not([role=checkbox]):not([role=switch]):not([role=radio])]:min-h-11 sm:[&_button:not([role=checkbox]):not([role=switch]):not([role=radio])]:min-h-9">
+        <AlertDialogFooter className="-mx-5 -mb-5 px-5 py-4 bg-muted/40 [&_button:not([role=checkbox]):not([role=switch]):not([role=radio])]:min-h-11 sm:[&_button:not([role=checkbox]):not([role=switch]):not([role=radio])]:min-h-9">
           <AlertDialogCancel
             ref={cancel}
             disabled={pending}
@@ -205,6 +208,10 @@ function DecisionDialog({
           <Button
             type="button"
             variant={options.destructive ? "destructive" : "default"}
+            className={cn(
+              options.destructive &&
+                "bg-destructive text-white hover:bg-[color-mix(in_oklch,var(--destructive),black_12%)] dark:bg-destructive/90 dark:text-white dark:hover:bg-destructive",
+            )}
             disabled={pending}
             aria-busy={pending || undefined}
             aria-label={options.confirmLabel}

@@ -130,7 +130,7 @@ it("keeps the app footer legible on its page background", () => {
     contrast(token("muted-foreground"), token("background")),
   ).toBeGreaterThanOrEqual(4.5);
   const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
-  expect(app).toMatch(/<footer[^>]+className="[^"]*text-xs/);
+  expect(app).toMatch(/<small className="text-xs text-muted-foreground">/);
 });
 it("keeps destructive descriptions readable at the actual official 90% text opacity", () =>
   expect(

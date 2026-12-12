@@ -16,7 +16,7 @@ import {
 } from "@tanstack/react-query";
 import { ProfileEditor } from "./Profiles";
 import { emptyProfile } from "./model";
-import type { Output, Profile } from "./types";
+import type { Output, Profile, RuleResource } from "./types";
 
 const clients: QueryClient[] = [];
 const json = (data: unknown, status = 200) =>
@@ -74,6 +74,7 @@ function mount(
     input?: () => Promise<Response>;
     output?: Output;
     outputs?: Output[];
+    resources?: RuleResource[];
     cachedEntries?: boolean;
     staleTime?: number;
   } = {},
@@ -127,7 +128,9 @@ function mount(
                   snapshot: { endpoints: [] },
                 },
               ]
-            : [],
+            : path.endsWith("/resources") && options.resources
+              ? options.resources
+              : [],
       );
     }),
   );
@@ -240,6 +243,136 @@ it.each([7890, 8080])("discards old numeric edits only when JSON is explicitly a
   await waitFor(() => expect(writes).toHaveLength(1));
   expect(writes[0].body.ir.runtime.mixedPort).toBe(mixedPort);
   expect(writes[0].body.ir.runtime.dns?.servers[0]).toEqual({ id: "reused-dns", type: "udp", address: "1.1.1.1", port: 853 });
+});
+
+it("saves a domain-specific DNS resolver rule from the runtime editor", async () => {
+  const profile = { ...emptyProfile(), id: "dns-domain-rules", name: "DNS domain rules" };
+  profile.ir.runtime.dns = {
+    servers: [
+      { id: "default-dns", type: "udp", address: "1.1.1.1" },
+      { id: "private-dns", type: "udp", address: "192.0.2.53" },
+    ],
+    final: "default-dns",
+  };
+  const { writes } = mount(profile);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("tab", { name: "运行设置" }));
+  await user.click(screen.getByRole("button", { name: "添加规则" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "DNS 匹配域名 1" }), { target: { value: "corp.example" } });
+  await user.click(screen.getByRole("combobox", { name: "DNS 规则解析器 1" }));
+  await user.click(await screen.findByRole("option", { name: "192.0.2.53" }));
+  await user.click(screen.getByRole("button", { name: "保存草稿" }));
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0].body.ir.runtime.dns?.rules).toEqual([{ match: "domain-suffix", domain: "corp.example", server: "private-dns" }]);
+});
+
+it("saves a static A and AAAA DNS answer from the runtime editor", async () => {
+  const profile = { ...emptyProfile(), id: "dns-static-answer", name: "Static DNS answer" };
+  profile.target = { adapterId: "sing-box", version: "1.14.4" };
+  profile.ir.runtime.dns = {
+    servers: [{ id: "default-dns", type: "udp", address: "1.1.1.1" }],
+    final: "default-dns",
+  };
+  const { writes } = mount(profile);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("tab", { name: "运行设置" }));
+  await user.click(screen.getByRole("button", { name: "添加规则" }));
+  await user.click(screen.getByRole("combobox", { name: "DNS 处理方式 1" }));
+  await user.click(await screen.findByRole("option", { name: "返回固定 IP" }));
+  fireEvent.change(await screen.findByRole("textbox", { name: "DNS 匹配域名 1" }), { target: { value: "service.example" } });
+  fireEvent.change(await screen.findByRole("textbox", { name: "DNS 固定 IP 1" }), { target: { value: "192.0.2.10, 2001:db8::10" } });
+  await user.click(screen.getByRole("button", { name: "保存草稿" }));
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0].body.ir.runtime.dns?.rules).toEqual([
+    { match: "domain", domain: "service.example", addresses: ["192.0.2.10", "2001:db8::10"] },
+  ]);
+});
+
+it("saves a bounded DNS regex resolver rule for sing-box", async () => {
+  const profile = { ...emptyProfile(), id: "dns-regex-rules", name: "DNS regex rules" };
+  profile.target = { adapterId: "sing-box", version: "1.14.4" };
+  profile.ir.runtime.dns = {
+    servers: [
+      { id: "default-dns", type: "udp", address: "1.1.1.1" },
+      { id: "private-dns", type: "udp", address: "192.0.2.53" },
+    ],
+    final: "default-dns",
+  };
+  const { writes } = mount(profile);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("tab", { name: "运行设置" }));
+  await user.click(screen.getByRole("button", { name: "添加规则" }));
+  await user.click(screen.getByRole("combobox", { name: "DNS 匹配方式 1" }));
+  await user.click(await screen.findByRole("option", { name: "域名正则表达式（Xray / sing-box）" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "DNS 匹配域名 1" }), {
+    target: { value: "^([a-z0-9-]+\\.)?internal\\.example$" },
+  });
+  await user.click(screen.getByRole("combobox", { name: "DNS 规则解析器 1" }));
+  await user.click(await screen.findByRole("option", { name: "192.0.2.53" }));
+  await user.click(screen.getByRole("button", { name: "保存草稿" }));
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0].body.ir.runtime.dns?.rules).toEqual([
+    { match: "domain-regex", domain: "^([a-z0-9-]+\\.)?internal\\.example$", server: "private-dns" },
+  ]);
+});
+
+it("sets the proxy route used to download a remote rule file", async () => {
+  const profile = { ...emptyProfile(), id: "rule-download-route", name: "Rule download route" };
+  profile.target = { adapterId: "sing-box", version: "1.14.4" };
+  profile.ir.endpoints = [{
+    id: "route-proxy", name: "Rule proxy", ownerId: profile.ir.ownerId, origin: "imported",
+    connection: { protocol: "socks", host: "192.0.2.20", port: 1080 },
+  }];
+  const resource: RuleResource = {
+    id: "remote-rules", name: "Remote rules", revision: "1", digest: `sha256:${"0".repeat(64)}`,
+    format: "sing-box-source", formatVersion: 5, location: "remote", url: "https://rules.example/rules.json",
+    updatePolicy: "follow", intervalSeconds: 3600,
+  };
+  profile.ir.resources = [{ ...resource }];
+  const { writes } = mount(profile, undefined, { resources: [resource] });
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("tab", { name: "分流规则" }));
+  await user.click(screen.getByRole("combobox", { name: "Remote rules 下载连接" }));
+  await user.click(await screen.findByRole("option", { name: "Rule proxy" }));
+  await user.click(screen.getByText("下载连接设置"));
+  await user.click(screen.getByRole("combobox", { name: "Remote rules 下载网络实现" }));
+  await user.click(await screen.findByRole("option", { name: "Apple 系统原生实现" }));
+  await user.click(screen.getByRole("combobox", { name: "Remote rules 下载 HTTP 版本" }));
+  await user.click(await screen.findByRole("option", { name: "HTTP/3" }));
+  await user.click(screen.getByRole("checkbox", { name: "Remote rules 自定义 TLS 设置" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Remote rules 下载 TLS ALPN" }), { target: { value: "h2, http/1.1" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Remote rules 下载 TLS 证书路径" }), { target: { value: "/etc/routeweaver/rules-ca.pem" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Remote rules 下载 TLS 证书公钥 pin" }), { target: { value: `${"A".repeat(43)}=` } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Remote rules TLS 客户端证书路径" }), { target: { value: "/etc/routeweaver/client.pem" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Remote rules TLS 客户端私钥路径" }), { target: { value: "/etc/routeweaver/client-key.pem" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Remote rules 下载 ECH 公共配置" }), { target: { value: "AAX+DQABAQ==" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Remote rules 下载 ECH 查询域名" }), { target: { value: "cover.example" } });
+  await user.click(screen.getByRole("combobox", { name: "Remote rules 下载最低 TLS 版本" }));
+  await user.click(await screen.findByRole("option", { name: "TLS 1.3" }));
+  await user.click(screen.getByRole("button", { name: "添加请求头" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Remote rules 请求头名称 1" }), { target: { value: "Authorization" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Remote rules 请求头值 1" }), { target: { value: "Bearer fixture-token" } });
+  await user.click(screen.getByRole("button", { name: "添加请求头" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Remote rules 请求头名称 2" }), { target: { value: "X-Rule-Channel" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Remote rules 请求头值 2" }), { target: { value: "stable\nmirror" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Remote rules 下载绑定网卡" }), { target: { value: "eth0" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Remote rules 下载网络命名空间" }), { target: { value: "/run/netns/rules" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Remote rules 下载平台保护接口路径" }), { target: { value: "/run/client/protect.sock" } });
+  fireEvent.change(screen.getByRole("spinbutton", { name: "Remote rules 下载连接超时" }), { target: { value: "12" } });
+  fireEvent.change(screen.getByRole("spinbutton", { name: "Remote rules HTTP 单流接收窗口" }), { target: { value: "1048576" } });
+  fireEvent.change(screen.getByRole("spinbutton", { name: "Remote rules QUIC 初始数据包大小" }), { target: { value: "1350" } });
+  await user.click(screen.getByRole("checkbox", { name: "Remote rules 启用下载 TCP Fast Open" }));
+  await user.click(screen.getByRole("checkbox", { name: "Remote rules 禁用 QUIC 路径 MTU 发现" }));
+  await user.click(screen.getByRole("button", { name: "保存草稿" }));
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0].body.ir.resources[0].downloadVia).toEqual({ kind: "endpoint", ref: "route-proxy" });
+  expect(writes[0].body.ir.resources[0].downloadHTTP).toEqual({
+    engine: "apple",
+    version: 3, bindInterface: "eth0", networkNamespace: "/run/netns/rules", protectPath: "/run/client/protect.sock", connectTimeoutSeconds: 12, tcpFastOpen: true,
+    headers: { Authorization: ["Bearer fixture-token"], "X-Rule-Channel": ["stable", "mirror"] },
+    tls: { serverName: "rules.example", alpn: ["h2", "http/1.1"], minVersion: "1.3", certificatePublicKeySha256: [`${"A".repeat(43)}=`], clientCertificatePath: "/etc/routeweaver/client.pem", clientKeyPath: "/etc/routeweaver/client-key.pem", ech: { config: "AAX+DQABAQ==", queryServerName: "cover.example" } },
+    streamReceiveWindowBytes: 1048576, initialPacketSize: 1350, disablePathMtuDiscovery: true,
+  });
 });
 
 it.each([

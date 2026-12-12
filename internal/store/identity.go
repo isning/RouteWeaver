@@ -118,7 +118,7 @@ func (s *Store) createAccount(a Account, invite *Invite) error {
 	}
 	return tx.Commit()
 }
-func (s *Store) CreateInvite(name, role string, expires time.Time) (Invite, string, error) {
+func prepareInvite(name, role string, expires time.Time) (Invite, string, error) {
 	if name == "" || (role != "user" && role != "admin") || !expires.After(time.Now()) {
 		return Invite{}, "", fmt.Errorf("name, valid role and future expiry required")
 	}
@@ -131,11 +131,58 @@ func (s *Store) CreateInvite(name, role string, expires time.Time) (Invite, stri
 		return Invite{}, "", e
 	}
 	v := Invite{ID: id, Name: name, Role: role, Digest: auth.Digest(token), ExpiresAt: expires}
-	if e = s.Put("invites", v.Digest, v); e != nil {
-		return Invite{}, "", e
+	return v, token, nil
+}
+
+func (s *Store) CreateInvite(name, role string, expires time.Time) (Invite, string, error) {
+	v, token, err := prepareInvite(name, role, expires)
+	if err != nil {
+		return Invite{}, "", err
+	}
+	if err = s.Put("invites", v.Digest, v); err != nil {
+		return Invite{}, "", err
 	}
 	return v, token, nil
 }
+
+type InviteReceipt struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	Role      string    `json:"role"`
+	Token     string    `json:"token"`
+	ExpiresAt time.Time `json:"expiresAt"`
+}
+
+const MaxInviteBatch = 100
+
+// CreateInviteBatch writes every invitation and its audit entry together.
+func (s *Store) CreateInviteBatch(actor string, names []string, role string, expires time.Time) ([]InviteReceipt, error) {
+	if actor == "" || len(names) < 1 || len(names) > MaxInviteBatch {
+		return nil, fmt.Errorf("invalid invitation batch")
+	}
+	receipts := make([]InviteReceipt, 0, len(names))
+	compares := make([]RecordCompare, 0, 2*len(names))
+	writes := make([]RecordWrite, 0, 2*len(names))
+	now := time.Now().UTC()
+	for _, name := range names {
+		invite, token, err := prepareInvite(name, role, expires)
+		if err != nil {
+			return nil, err
+		}
+		auditID := "invite-" + invite.ID
+		compares = append(compares, RecordCompare{Kind: "invites", ID: invite.Digest}, RecordCompare{Kind: "audit", ID: auditID})
+		writes = append(writes,
+			RecordWrite{Kind: "invites", ID: invite.Digest, Value: invite},
+			RecordWrite{Kind: "audit", ID: auditID, Value: AuditEvent{auditID, actor, "invite.created", invite.ID, now}},
+		)
+		receipts = append(receipts, InviteReceipt{ID: invite.ID, Name: invite.Name, Role: invite.Role, Token: token, ExpiresAt: invite.ExpiresAt})
+	}
+	if err := s.CompareAndPutRecords(compares, writes); err != nil {
+		return nil, err
+	}
+	return receipts, nil
+}
+
 func (s *Store) AcceptInvite(token, username, password string) (Account, error) {
 	if !usernamePattern.MatchString(username) {
 		return Account{}, fmt.Errorf("invalid username")

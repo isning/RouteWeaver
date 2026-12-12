@@ -128,7 +128,7 @@ it("compares saved and confirmed snapshot paths rather than mutable inventory", 
 });
 
 it("creates a public VLESS entry with its complete real AnyTLS relay path", async () => {
-  const instance = { id: "core", hostId: "host", adapterId: "routeweaver/sing-box", version: "1.14.4" };
+  const instance = { id: "core", hostId: "host", adapterId: "routeweaver/managed-sing-box", version: "1.14.4-rw1" };
   const listener = { id: "entry", name: "Entry", instanceId: "core", connection: { protocol: "vless", host: "0.0.0.0", port: 443, uuid: "00000000-0000-4000-8000-000000000001", tls: { enabled: true } } };
   const deployment = { id: "path", name: "AnyTLS path", status: "draft", diagnostics: [], ir: { id: "path", schemaVersion: "1.0", topologyRevision: "r1", programs: [{ instance, listener, rules: [], resources: [], egress: [], defaultAction: { kind: "forward", ref: "exit" }, connectors: [
     { id: "relay", connection: { protocol: "socks", host: "private.example", port: 1080 } },
@@ -148,7 +148,7 @@ it("creates a public VLESS entry with its complete real AnyTLS relay path", asyn
   render(<QueryClientProvider client={client}><UIProviders><PublishedRoutesPage /></UIProviders></QueryClientProvider>);
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "配置公开线路" }));
-  const editor = within(await screen.findByRole("dialog", { name: "配置公开线路" }));
+  const editor = within(await screen.findByRole("region", { name: "配置公开线路" }));
   fireEvent.change(editor.getByRole("textbox", { name: "线路名称" }), { target: { value: "My AnyTLS route" } });
   await user.click(editor.getByRole("combobox", { name: "服务器转发路径" }));
   await user.click(await screen.findByRole("option", { name: "AnyTLS path" }));

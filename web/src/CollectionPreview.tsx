@@ -5,6 +5,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
 import { DataTable } from "./DataTable";
+import { EmptyState } from "./components";
 import type { Collection, Preview, Source } from "./types";
 import { processingStepLabel } from "./Pipeline";
 function stageLabel(
@@ -97,6 +98,14 @@ export function CollectionPreview({
     }
   });
   const table = (nodes: Preview["endpoints"], showSummary = true) => {
+    if (!nodes?.length && !searchTerm) {
+      return (
+        <EmptyState
+          title="暂无连接"
+          description="所选来源尚无节点，或已被当前处理步骤全部过滤。"
+        />
+      );
+    }
     const rows = (nodes || []).filter(matchesSearch);
     return (
     <DataTable
@@ -104,7 +113,7 @@ export function CollectionPreview({
       page={page}
       onPageChange={setPage}
       rows={rows}
-      empty={searchTerm ? "没有匹配的连接" : "暂无连接"}
+      empty={<EmptyState title="没有匹配的连接" />}
       summary={searchTerm ? <ItemCount scope="loaded" total={nodes?.length || 0} matched={rows.length} unit="个连接" /> : showSummary ? undefined : null}
       columns={[
         { title: "名称", accessor: "name" },

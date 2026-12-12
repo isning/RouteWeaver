@@ -57,11 +57,12 @@ afterEach(() => {
 it("preserves changed rates when Escape is canceled, guards navigation, and discards only explicitly", async () => {
   mount();
   const user = userEvent.setup();
-  expect(screen.getByText("整条线路统一计算一次倍率。历史账期沿用当时的倍率。")).toBeTruthy();
+  expect(screen.getByText("无论直连还是经过中转节点转发，每条线路只按一个总倍率折算额度，途经节点不会重复计费。")).toBeTruthy();
+  expect(screen.getByText("新倍率仅对生效时间之后的流量生效，此前已记账的用量不会重新计算。")).toBeTruthy();
   const opener = screen.getByRole("button", { name: "调整倍率" });
   await user.click(opener);
   const dialog = screen.getByRole("dialog", { name: "调整线路扣量倍率" });
-  expect(within(dialog).getByText("每次保存创建独立倍率版本，保存后锁定；历史记录沿用原版本。")).toBeTruthy();
+  expect(within(dialog).getByText("保存后会新增一条按时间生效的倍率记录且不可直接修改；如需再次调整，请新建一条更晚生效的记录，已记账流量不受影响。")).toBeTruthy();
   fireEvent.change(within(dialog).getByLabelText("整条线路倍率（×）"), {
     target: { value: "2.5" },
   });

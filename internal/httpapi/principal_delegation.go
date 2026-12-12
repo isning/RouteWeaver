@@ -44,8 +44,13 @@ func principalIndependentFingerprint(ir domain.ServerDeploymentIR) string {
 	return serverFingerprint(copy)
 }
 func deploymentInstanceIDs(ir domain.ServerDeploymentIR) []string {
+	seen := make(map[string]bool, len(ir.Programs))
 	ids := make([]string, 0, len(ir.Programs))
 	for _, p := range ir.Programs {
+		if seen[p.Instance.ID] {
+			continue
+		}
+		seen[p.Instance.ID] = true
 		ids = append(ids, p.Instance.ID)
 	}
 	sort.Strings(ids)
@@ -170,11 +175,11 @@ func (h *server) savePrincipalDelegation(w http.ResponseWriter, r *http.Request)
 			}
 			supported := false
 			for _, p := range deployment.IR.Programs {
-				if p.Listener.ID == route.Path.Entry && p.Instance.AdapterID == render.ServerAdapterManagedXray && p.Instance.Version == render.ManagedXrayVersion && p.Listener.Authentication == "principals" {
+				if p.Listener.ID == route.Path.Entry && render.IsManagedServerTarget(p.Instance.AdapterID, p.Instance.Version) && p.Listener.Authentication == "principals" {
 					supported = true
 				}
 			}
-			if route.DeploymentID != id || !supported {
+			if h.routeServerDeploymentID(&proof, route) != id || !supported {
 				fail(w, 422, "self-service requires an existing managed principal entry in this deployment")
 				return
 			}

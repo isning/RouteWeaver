@@ -92,7 +92,7 @@ it.each(["retained", "removed", "outside-current-search"] as const)(
     await user.click(opener);
     const field = await screen.findByRole("textbox", { name: "服务方案名称" });
     expect(field).toHaveProperty("value", "Plan 10");
-    const dialog = screen.getByRole("dialog", { name: "编辑 Plan 10" });
+    const dialog = screen.getByRole("region", { name: "编辑 Plan 10" });
     await user.click(field);
     const refreshed = mode === "removed" ? task.services.filter(plan => plan.id !== "plan-10") : mode === "outside-current-search" ? task.services.map(plan => plan.id === "plan-10" ? { ...plan, name: "Renamed offering" } : plan) : task.services;
     await act(async () => settle(json(refreshed)));
@@ -100,7 +100,7 @@ it.each(["retained", "removed", "outside-current-search"] as const)(
     expect(document.activeElement).toBe(field);
     expect(field).toHaveProperty("value", "Plan 10");
     await user.click(within(dialog).getByRole("button", { name: "取消" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("region", { name: "编辑 Plan 10" })).toBeNull());
     const search = screen.getByRole("textbox", { name: "搜索服务方案" });
     expect(screen.getByText("第 2 / 3 页")).toBeTruthy();
     expect(task.writes).toEqual([]);
@@ -137,7 +137,7 @@ it.each(["loading", "failed"] as const)("service: returns an unavailable row's %
   const settleInventory = task.hold(), settleContext = task.holdContext();
   await user.click(screen.getByRole("button", { name: "刷新服务方案" }));
   await user.click(within(screen.getByRole("group", { name: "Plan 10 的操作" })).getByRole("button", { name: "编辑" }));
-  const dialog = await screen.findByRole("dialog", { name: "编辑 Plan 10" });
+  const dialog = await screen.findByRole("region", { name: "编辑 Plan 10" });
   expect(within(dialog).queryByRole("textbox", { name: "服务方案名称" })).toBeNull();
   await act(async () => settleInventory(json(task.services.filter(plan => plan.id !== "plan-10"))));
   await waitFor(() => expect(screen.queryByText("正在刷新服务方案…")).toBeNull());
@@ -146,11 +146,11 @@ it.each(["loading", "failed"] as const)("service: returns an unavailable row's %
     await within(dialog).findByText("Opening context unavailable");
   }
   await user.click(within(dialog).getByRole("button", { name: "关闭" }));
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("region", { name: "编辑 Plan 10" })).toBeNull());
   await waitFor(() => expect(document.activeElement).toBe(search));
   if (phase === "loading") {
     await act(async () => settleContext(json(serviceEditFixture(task.services[10]).context())));
-    expect(screen.queryByRole("dialog")).toBeNull(); expect(document.activeElement).toBe(search);
+    expect(screen.queryByRole("region", { name: "编辑 Plan 10" })).toBeNull(); expect(document.activeElement).toBe(search);
   }
   expect(search).toHaveProperty("value", "Plan"); expect(screen.getByText("第 2 / 3 页")).toBeTruthy();
   expect(task.writes).toEqual([]); expect(task.unexpected).toEqual([]);
@@ -168,7 +168,7 @@ it("service: preserves the newer draft and cancelled-discard owner before an exp
   await act(async () => settle(json(task.services.map(plan => plan.id === "plan-10" ? { ...plan, name: "Renamed offering" } : plan))));
   await waitFor(() => expect(screen.queryByText("正在刷新服务方案…")).toBeNull());
   expect(field).toHaveProperty("value", "My retained draft"); expect(document.activeElement).toBe(field);
-  const cancel = within(screen.getByRole("dialog")).getByRole("button", { name: "取消" });
+  const cancel = within(screen.getByRole("region", { name: "编辑 Plan 10" })).getByRole("button", { name: "取消" });
   await user.click(cancel);
   const confirmation = await screen.findByRole("alertdialog");
   await user.click(within(confirmation).getByRole("button", { name: "继续编辑" }));
@@ -176,7 +176,7 @@ it("service: preserves the newer draft and cancelled-discard owner before an exp
   await waitFor(() => expect(document.activeElement).toBe(cancel));
   expect(field).toHaveProperty("value", "My retained draft");
   await user.click(cancel); await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "放弃修改" }));
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("region", { name: "编辑 Plan 10" })).toBeNull());
   await waitFor(() => expect(document.activeElement).toBe(search));
   expect(search).toHaveProperty("value", "Plan"); expect(screen.getByText("第 2 / 3 页")).toBeTruthy();
   expect(task.writes).toEqual([]); expect(task.unexpected).toEqual([]);

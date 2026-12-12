@@ -17,6 +17,7 @@ import { APIError, post, request } from "./api";
 import { diagnosticText } from "./model";
 import { useUnsavedChanges } from "./navigation";
 import type { Source, SourceApplicationResult, SourceChange } from "./types";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
   sourceAcceptanceReceipt,
   sourceChangeFields,
@@ -33,11 +34,19 @@ const kinds: Record<string, string> = {
 const extractionLimits = [
   {
     code: "connection-extraction",
-    text: "已跳过分流、DNS、分组等其他配置。",
+    text: "完整配置中的其他设置不会随节点导入。",
   },
   {
     code: "non-connection-outbound",
     text: "已跳过内置直连、拦截和策略分组，仅提取连接选项。",
+  },
+  {
+    code: "non-connection-endpoint",
+    text: "已跳过不支持的端点类型，仅提取可作为连接选项的条目。",
+  },
+  {
+    code: "non-connection-xray-outbound",
+    text: "已跳过 Xray 直连、拦截或其他非代理出站，仅提取可作为连接选项的条目。",
   },
 ];
 function ImportDiagnostics({
@@ -75,9 +84,17 @@ function ImportDiagnostics({
                 const indexes = group.items.flatMap(
                   (item) => indexOf(item) ?? [],
                 );
+                const sections = [...new Set(group.items.flatMap((item) =>
+                  typeof item === "object" && Array.isArray(item.sections)
+                    ? item.sections.filter((section): section is string => typeof section === "string")
+                    : [],
+                ))];
                 return (
                   <li key={group.code}>
                     <span>{group.text}</span>
+                    {sections.length > 0 && (
+                      <div>未迁移：{sections.join("、")}</div>
+                    )}
                     {group.items.length > 1 && (
                       <span>（{group.items.length} 条提示）</span>
                     )}
@@ -186,6 +203,7 @@ function SourceReviewSession({
   const client = useQueryClient();
   const message = toast;
   const [source, setSource] = useState(initial);
+  const [identityMapping, setIdentityMapping] = useState<Record<string, string>>({});
   const [needsVerification, setNeedsVerification] = useState(
     !!recovery || !initial.candidate,
   );
@@ -249,6 +267,9 @@ function SourceReviewSession({
           {
             candidateId: reviewed.candidate!.id,
             sourceRevision: reviewed.revision,
+            ...(action === "accept" && Object.keys(identityMapping).length
+              ? { identityMapping: Object.fromEntries(Object.entries(identityMapping).map(([incoming, previous]) => [incoming, previous === "new" ? "" : previous])) }
+              : {}),
           },
         ),
       );
@@ -346,6 +367,13 @@ function SourceReviewSession({
   const busy = decision.isPending || inspect.isPending;
   useUnsavedChanges(busy);
   const candidate = source.candidate;
+  const conflicts = candidate?.identityConflicts ?? [];
+  const identityMappingComplete = conflicts.every((conflict) =>
+    conflict.incoming.every((entry) => !!identityMapping[entry.id]),
+  ) && (() => {
+    const previousIDs = Object.values(identityMapping).filter((value) => value !== "new");
+    return new Set(previousIDs).size === previousIDs.length;
+  })();
   const firstImport = !source.snapshot;
   const canUseCurrent =
     source.enabled && !!source.snapshot && !candidate && !needsVerification;
@@ -394,7 +422,7 @@ function SourceReviewSession({
       open
       footer={
         <div
-          className="form-footer mt-6 flex flex-wrap items-center justify-end gap-2"
+          className="form-footer flex flex-wrap items-center justify-end gap-2"
           onKeyDownCapture={(event) => {
             if (event.repeat && (event.key === "Enter" || event.key === " "))
               event.preventDefault();
@@ -404,27 +432,27 @@ function SourceReviewSession({
             <>
               <ActionButton
                 key="reject-candidate"
-                aria-label={firstImport ? "忽略本次更新" : "忽略本次更新"}
+                aria-label="忽略本次更新"
                 disabled={busy || needsVerification || needsRefresh}
                 onClick={(event) => decide("reject", event.detail)}
                 variant="outline"
               >
-                {firstImport ? "忽略本次更新" : "忽略本次更新"}
+                忽略本次更新
               </ActionButton>
               <ActionButton
                 key="accept-candidate"
-                aria-label={firstImport ? "应用更新" : "应用更新"}
+                aria-label="应用更新"
                 aria-busy={
                   decision.isPending && decision.variables === "accept"
                 }
-                disabled={busy || needsVerification || needsRefresh}
+                disabled={busy || needsVerification || needsRefresh || !identityMappingComplete}
                 onClick={(event) => decide("accept", event.detail)}
                 variant="default"
                 pending={
                   !!(decision.isPending && decision.variables === "accept")
                 }
               >
-                {firstImport ? "应用更新" : "应用更新"}
+                应用更新
               </ActionButton>
             </>
           ) : (
@@ -484,8 +512,8 @@ function SourceReviewSession({
           <span>
             {candidate
               ? firstImport
-                ? `${candidate.diff.afterCount} 个待导入选项`
-                : `${candidate.diff.beforeCount} 个选项 → ${candidate.diff.afterCount} 个选项`
+                ? `${candidate.diff.afterCount} 个待导入节点`
+                : `${candidate.diff.beforeCount} 个节点 → ${candidate.diff.afterCount} 个节点`
               : source.snapshot
                 ? `${source.snapshot.endpoints.length} 个当前节点`
                 : "尚无可用节点"}
@@ -565,16 +593,36 @@ function SourceReviewSession({
       )}
       {!source.enabled && (
         <Notice tone="warning" title="来源已暂停">
-          {"启用来源后才能使用其中的连接选项。"}
+          {"启用来源后，其中同步的节点才会恢复可用。"}
         </Notice>
       )}
       {candidate && (
         <>
+          {conflicts.length > 0 && (
+            <section aria-label="确认节点对应关系" className="my-6 space-y-4 rounded-lg border p-4">
+              <div>
+                <h3 className="font-medium">确认节点对应关系</h3>
+                <p className="mt-1 text-sm text-muted-foreground">部分节点的连接信息同时发生变化，无法自动判断是否为原节点。请逐项选择对应的原节点，或将其作为新节点导入。</p>
+              </div>
+              {conflicts.flatMap((conflict) => conflict.incoming.map((entry) => (
+                <label key={entry.id} className="grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(12rem,1fr)] sm:items-center">
+                  <span className="min-w-0 truncate text-sm">{entry.name || "未命名节点"}</span>
+                  <Select value={identityMapping[entry.id] ?? ""} onValueChange={(value) => setIdentityMapping((current) => ({ ...current, [entry.id]: value }))}>
+                    <SelectTrigger aria-label={`选择「${entry.name || "未命名节点"}」对应的原节点`}><SelectValue placeholder="选择原节点" /></SelectTrigger>
+                    <SelectContent>
+                      {conflict.previous.map((previous) => <SelectItem key={previous.id} value={previous.id}>{previous.name || "未命名节点"}</SelectItem>)}
+                      <SelectItem value="new">作为新节点</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </label>
+              )))}
+            </section>
+          )}
           {candidate.diff.afterCount === 0 && (
             <Notice tone="warning" title="此来源现在不含连接选项">
               {firstImport
-                ? "没有可导入的连接选项。"
-                : "应用后将移除这个来源的全部选项。依赖它们的选择需要重新调整。"}
+                ? "未解析出可导入的节点。"
+                : "确认后将清空此来源下的全部节点，引用这些节点的分流策略需重新指定。"}
             </Notice>
           )}
           <Changes title="移除" items={candidate.diff.removed} />
@@ -589,13 +637,13 @@ function SourceReviewSession({
           />
           {candidate.diff.reordered && (
             <p className="muted text-sm text-muted-foreground">
-              来源中的选项顺序发生了变化。
+              来源中的节点顺序已调整。
             </p>
           )}
           <ImportDiagnostics diagnostics={candidate.diagnostics} />
           {candidate.affected.length > 0 && (
             <section className="source-change-section my-6 space-y-3 [&>h3]:text-sm [&>h3]:font-medium">
-              <h3>相关选择</h3>
+              <h3>受影响的配置引用</h3>
               <ul className="source-change-list divide-y overflow-hidden rounded-lg border [&>li]:flex [&>li]:flex-wrap [&>li]:items-center [&>li]:justify-between [&>li]:gap-2 [&>li]:px-4 [&>li]:py-3 [&>li]:wrap-anywhere">
                 {candidate.affected.map((item, index) => (
                   <li key={`${item.kind}-${item.id}-${index}`}>

@@ -2,12 +2,15 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/danielgtaylor/huma/v2"
 	"net/http"
 	"routeweaver/internal/domain"
 	"routeweaver/internal/render"
 	"routeweaver/internal/store"
+	"sort"
 	"strings"
 )
 
@@ -93,10 +96,17 @@ type RouteOutput struct{ Body domain.Route }
 
 func registerCRUD(api huma.API, s *store.Store, registry *render.Registry) {
 	putNode := func(v domain.Node) (*NodeOutput, error) {
+		if v.Outbound != nil {
+			var existing domain.Node
+			if err := s.Get("nodes", v.ID, &existing); err == nil {
+				v = preserveNodeOutboundSecrets(existing, v)
+			}
+		}
 		if e := s.PutNode(v); e != nil {
 			return nil, huma.Error400BadRequest(e.Error())
 		}
 		v.Status = "unregistered"
+		v = redactNodeRecord(v)
 		return &NodeOutput{Body: v}, nil
 	}
 	putUser := func(v domain.User) (*UserOutput, error) {
@@ -124,6 +134,51 @@ func registerCRUD(api huma.API, s *store.Store, registry *render.Registry) {
 		}
 		return &RouteOutput{Body: v}, nil
 	}
+	huma.Get(api, "/nodes", func(ctx context.Context, in *struct{}) (*struct{ Body []any }, error) {
+		raws, err := s.List("nodes")
+		if err != nil {
+			return nil, huma.Error500InternalServerError("cannot list nodes")
+		}
+		nodes := make([]domain.Node, 0, len(raws))
+		for _, raw := range raws {
+			var n domain.Node
+			if json.Unmarshal(raw, &n) == nil && n.ID != "" {
+				nodes = append(nodes, n)
+			}
+		}
+		sort.Slice(nodes, func(i, j int) bool {
+			if nodes[i].Name != nodes[j].Name {
+				return nodes[i].Name < nodes[j].Name
+			}
+			return nodes[i].ID < nodes[j].ID
+		})
+		out := make([]any, 0, len(nodes))
+		for _, n := range nodes {
+			out = append(out, redactNodeView(n))
+		}
+		return &struct{ Body []any }{Body: out}, nil
+	})
+	huma.Get(api, "/nodes/{id}/reveal", func(ctx context.Context, in *IDInput) (*struct {
+		CacheControl string `header:"Cache-Control"`
+		Body         domain.Node
+	}, error) {
+		var n domain.Node
+		if err := s.Get("nodes", in.ID, &n); err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return nil, huma.Error404NotFound("not found")
+			}
+			return nil, huma.Error500InternalServerError("cannot load node")
+		}
+		if actor, ok := ctx.Value(principalKey{}).(principal); ok {
+			if err := s.Audit(actor.Account.ID, "inventory.secret-revealed", "nodes/"+in.ID); err != nil {
+				return nil, huma.Error503ServiceUnavailable("required audit unavailable")
+			}
+		}
+		return &struct {
+			CacheControl string `header:"Cache-Control"`
+			Body         domain.Node
+		}{CacheControl: "no-store", Body: n}, nil
+	})
 	huma.Post(api, "/nodes", func(ctx context.Context, in *NodeInput) (*NodeOutput, error) {
 		if in.invalidCreationPrecondition {
 			return nil, nodeCreationFailure(http.StatusBadRequest, "NODE_CREATION_PRECONDITION_INVALID", "node creation requires a single If-None-Match: * precondition")
@@ -141,6 +196,7 @@ func registerCRUD(api huma.API, s *store.Store, registry *render.Registry) {
 		if err != nil {
 			return nil, huma.Error500InternalServerError("cannot create node")
 		}
+		v = redactNodeRecord(v)
 		return &NodeOutput{Body: v}, nil
 	})
 	huma.Put(api, "/nodes/{id}", func(ctx context.Context, in *NodeUpdate) (*NodeOutput, error) {
@@ -182,7 +238,28 @@ func registerCRUD(api huma.API, s *store.Store, registry *render.Registry) {
 		return putRoute(in.Body)
 	})
 	for _, kind := range []string{"nodes", "users", "routes"} {
+		kind := kind
 		huma.Delete(api, "/"+kind+"/{id}", func(ctx context.Context, in *IDInput) (*MessageOutput, error) {
+			if kind == "nodes" {
+				if pathRaws, err := s.List("forwarding-paths"); err == nil {
+					for _, raw := range pathRaws {
+						var fp domain.ForwardingPath
+						if json.Unmarshal(raw, &fp) != nil {
+							continue
+						}
+						for _, hop := range fp.Hops {
+							if hop.ConnectorID == in.ID || hop.DefaultAction.Ref == in.ID {
+								return nil, huma.Error409Conflict(fmt.Sprintf("此连接端点正被线路「%s」使用，请先从线路移除后再删除", fp.Name))
+							}
+							for _, rule := range hop.Rules {
+								if rule.Action.Ref == in.ID {
+									return nil, huma.Error409Conflict(fmt.Sprintf("此连接端点正被线路「%s」的分流规则使用，请先移除后再删除", fp.Name))
+								}
+							}
+						}
+					}
+				}
+			}
 			if e := s.Delete(kind, in.ID); e != nil {
 				if e == store.ErrNotFound {
 					return nil, huma.Error404NotFound("not found")

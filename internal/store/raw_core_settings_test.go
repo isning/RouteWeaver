@@ -16,7 +16,7 @@ func TestRawCoreSettingsDefaultCASClearAndABA(t *testing.T) {
 	if e != nil || p.Enabled || p.Revision != "" {
 		t.Fatalf("default %+v %v", p, e)
 	}
-	r := diagnostics.RawCoreReport{PolicyRevision: "unknown", Scope: domain.InstanceScope{NodeID: "node", InstanceID: "one", EnrollmentEpoch: "epoch"}, Session: "session", Sequence: 1, Events: []diagnostics.RawCoreEvent{{AdapterID: "routeweaver/xray", Version: "v", Stream: "stderr", Text: "sensitive", ObservedAt: now}}}
+	r := diagnostics.RawCoreReport{PolicyRevision: "unknown", Scope: domain.InstanceScope{NodeID: "node", InstanceID: "one", EnrollmentEpoch: "epoch"}, Session: "session", Sequence: 1, Events: []diagnostics.RawCoreEvent{{AdapterID: "routeweaver/managed-xray", Version: "26.10.31-rw1", Stream: "stderr", Text: "sensitive", ObservedAt: now}}}
 	s.Put("instance-enrollments", "one", map[string]any{"scope": r.Scope, "expiresAt": now.Add(10 * 24 * time.Hour)})
 	r.Digest = diagnostics.RawCoreReportDigest(r)
 	if _, e = s.AcceptRawCoreLogs(r, now); !errors.Is(e, diagnostics.ErrRawCoreConflict) {
@@ -82,7 +82,7 @@ func TestRawCoreSettingsConcurrentDisableNeverRevivesBody(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	r := diagnostics.RawCoreReport{PolicyRevision: p.Revision, Scope: domain.InstanceScope{NodeID: "node", InstanceID: "one", EnrollmentEpoch: "epoch"}, Session: "session", Sequence: 1, Events: []diagnostics.RawCoreEvent{{AdapterID: "routeweaver/xray", Version: "v", Stream: "stderr", Text: "sensitive", ObservedAt: now}}}
+	r := diagnostics.RawCoreReport{PolicyRevision: p.Revision, Scope: domain.InstanceScope{NodeID: "node", InstanceID: "one", EnrollmentEpoch: "epoch"}, Session: "session", Sequence: 1, Events: []diagnostics.RawCoreEvent{{AdapterID: "routeweaver/managed-xray", Version: "26.10.31-rw1", Stream: "stderr", Text: "sensitive", ObservedAt: now}}}
 	r.Digest = diagnostics.RawCoreReportDigest(r)
 	var wg sync.WaitGroup
 	wg.Add(2)

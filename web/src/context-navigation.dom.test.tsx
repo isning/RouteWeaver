@@ -90,7 +90,7 @@ it.each(["loaded", "failed"] as const)(
     client.clear();
   },
 );
-it("keeps section navigation scoped to each mounted backup task and never submits it", async () => {
+it("keeps backup sections inside each task and does not submit on mount", async () => {
   const fetcher = vi.fn();
   vi.stubGlobal("fetch", fetcher);
   const client = new QueryClient();
@@ -103,17 +103,11 @@ it("keeps section navigation scoped to each mounted backup task and never submit
     </QueryClientProvider>,
   );
   const tasks = screen.getAllByRole("region", { name: "备份与恢复" });
-  const second = within(tasks[1]);
-  const index = second.getByRole("navigation", { name: "本页备份任务" });
-  const link = within(index).getByRole("button", { name: "前往恢复备份" });
-  link.focus();
-  await userEvent.keyboard("{Enter}");
-  expect(document.activeElement).toBe(
-    second.getByRole("region", { name: "恢复备份设置" }),
-  );
-  expect(document.activeElement).not.toBe(
-    within(tasks[0]).getByRole("region", { name: "恢复备份设置" }),
-  );
-  expect(fetcher).not.toHaveBeenCalled();
+  expect(tasks).toHaveLength(2);
+  for (const task of tasks) {
+    expect(within(task).getByRole("region", { name: "完整加密备份设置" })).toBeTruthy();
+    expect(within(task).getByRole("region", { name: "恢复备份设置" })).toBeTruthy();
+  }
+  expect(fetcher.mock.calls.every((call) => !(call[1] as RequestInit | undefined)?.method || (call[1] as RequestInit).method === "GET")).toBe(true);
   client.clear();
 });

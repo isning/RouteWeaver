@@ -33,6 +33,7 @@ const messages = new Map<string, string>([
     "source_content_too_large",
     "订阅内容过大，无法导入。请减少内容后重新导入。",
   ],
+  ["source_ssh_private_key_path", "SSH 节点引用了私钥文件。请在配置中使用内联私钥后重新导入。"],
   ["source_parse_failed", "订阅内容未能导入。请检查格式和连接设置后重试。"],
   ["source_import_incomplete", "订阅未能完整导入。请检查内容后重试。"],
 ]);

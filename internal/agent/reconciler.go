@@ -5,20 +5,17 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
-	"unicode"
 
 	"routeweaver/internal/controlprotocol"
 	"routeweaver/internal/domain"
 )
 
 type Options struct {
-	CoreInstaller     *CoreInstaller
-	InstallSupervisor *SupervisorOptions
-	MaxLease          time.Duration
-	Now               func() time.Time
+	MaxLease         time.Duration
+	Now              func() time.Time
+	OnTelemetryError func(error)
 }
 type Reconciler struct {
 	mu       sync.Mutex
@@ -38,10 +35,6 @@ func Open(root string, scope Scope, registry *Registry, options Options) (*Recon
 	}
 	if registry == nil || options.MaxLease <= 0 {
 		return nil, errors.New("registry and explicit lease maximum required")
-	}
-	if options.InstallSupervisor != nil {
-		supervisor := *options.InstallSupervisor
-		options.InstallSupervisor = &supervisor
 	}
 	if options.Now == nil {
 		options.Now = time.Now
@@ -77,7 +70,7 @@ func Open(root string, scope Scope, registry *Registry, options Options) (*Recon
 		}
 		if r.disk.Payload != nil {
 			d := r.disk.Payload
-			if r.disk.LatestPolicy == nil && d.Action != "install" {
+			if r.disk.LatestPolicy == nil {
 				lease := d.Lease
 				r.disk.LatestPolicy = &lease
 				if lease.IssuedAt.After(r.disk.PolicyIssuedHighWater) {
@@ -116,10 +109,6 @@ func Open(root string, scope Scope, registry *Registry, options Options) (*Recon
 			return nil, errors.New("journal missing fenced payload")
 		}
 	}
-	if err = r.loadInstalledAdapters(); err != nil {
-		r.Close()
-		return nil, err
-	}
 	return r, nil
 }
 func (r *Reconciler) Root() string { return r.root }
@@ -134,13 +123,7 @@ func (r *Reconciler) Close() error {
 }
 func (r *Reconciler) State() State { r.mu.Lock(); defer r.mu.Unlock(); return copyState(r.disk.State) }
 func copyState(s State) State {
-	if !controlprotocol.AllowsInstallErrorDetail(s.Code) {
-		s.ErrorDetail = ""
-	}
-	if s.Installation != nil {
-		installation := *s.Installation
-		s.Installation = &installation
-	}
+	s.ErrorDetail = ""
 	if s.Desired != nil {
 		v := *s.Desired
 		s.Desired = &v
@@ -154,6 +137,9 @@ func copyState(s State) State {
 		s.LastKnownValid = &v
 	}
 	return s
+}
+func (r *Reconciler) adapterForDesiredLocked(d Desired) (Adapter, error) {
+	return r.registry.Get(d.AdapterID, d.CoreVersion)
 }
 func (r *Reconciler) persist() error {
 	if err := writeJSON(filepath.Join(r.root, "state.json"), r.disk); err != nil {
@@ -169,19 +155,6 @@ func (r *Reconciler) fail(phase, code string, err error) (State, error) {
 	r.disk.State.Phase = phase
 	r.disk.State.Code = code
 	r.disk.State.ErrorDetail = ""
-	if err != nil && controlprotocol.AllowsInstallErrorDetail(code) {
-		detail := strings.TrimSpace(strings.Map(func(r rune) rune {
-			if unicode.IsControl(r) {
-				return ' '
-			}
-			return r
-		}, err.Error()))
-		runes := []rune(detail)
-		if len(runes) > controlprotocol.MaxInstallErrorDetail {
-			runes = runes[:controlprotocol.MaxInstallErrorDetail]
-		}
-		r.disk.State.ErrorDetail = string(runes)
-	}
 	if e := r.persist(); e != nil {
 		return r.out(e)
 	}
@@ -211,29 +184,16 @@ func (r *Reconciler) Submit(ctx context.Context, d Desired) (State, error) {
 	}
 	// Copy caller-owned slices before retention and hashing.
 	d.Artifacts = append([]domain.Artifact(nil), d.Artifacts...)
-	if d.Transition != nil {
-		transition := *d.Transition
-		d.Transition = &transition
-	}
 	if err := validateDesired(d, r.disk.Scope); err != nil {
 		return r.out(err)
 	}
-	if d.Lease.AccessAllowed && d.Action != "stop" && controlprotocol.CoreActivationWithdrawn(d.AdapterID, d.CoreVersion) {
-		return r.out(controlprotocol.ErrCoreReleaseRetired)
+	target := d
+	if d.Action == "stop" && r.disk.LastValid != nil {
+		target = *r.disk.LastValid
 	}
-	var a Adapter
-	var err error
-	if d.CoreReleaseID == "" {
-		targetID, targetVersion := d.AdapterID, d.CoreVersion
-		if d.Action == "stop" && r.disk.LastValid != nil {
-			targetID, targetVersion = r.disk.LastValid.AdapterID, r.disk.LastValid.CoreVersion
-		}
-		a, err = r.registry.Get(targetID, targetVersion)
-		if err != nil {
-			return r.out(err)
-		}
-	} else if r.options.CoreInstaller == nil {
-		return r.out(errors.New("core installation is not enabled on this agent; configure a private official release store"))
+	a, err := r.adapterForDesiredLocked(target)
+	if err != nil {
+		return r.out(err)
 	}
 	if d.Generation < r.disk.State.HighestAccepted {
 		return r.out(ErrStaleGeneration)
@@ -244,17 +204,14 @@ func (r *Reconciler) Submit(ctx context.Context, d Desired) (State, error) {
 		return r.out(ErrGenerationConflict)
 	}
 	if r.disk.State.RecoveryRequired {
-		if _, err = r.recoverLocked(ctx); err != nil && !((errors.Is(err, ErrLeaseBlocked) || errors.Is(err, controlprotocol.ErrCoreReleaseRetired)) && !r.disk.State.RecoveryRequired && !same) {
+		if _, err = r.recoverLocked(ctx); err != nil && !(errors.Is(err, ErrLeaseBlocked) && !r.disk.State.RecoveryRequired && !same) {
 			return r.out(err)
 		}
 	}
 	if same {
 		switch r.disk.State.Phase {
-		case ObservedConformant, ValidationFailed, ApplyFailed, Blocked, NativeValidated, "stopped", "installed":
+		case ObservedConformant, ValidationFailed, ApplyFailed, Blocked, NativeValidated, "stopped":
 			// A retry returns the durable result, never a new native mutation.
-			if d.Action == "install" && r.disk.State.Phase == "installed" {
-				return r.out(nil)
-			}
 			if err = r.gate(r.effectivePolicy()); err != nil {
 				return r.restrictLocked(ctx)
 			}
@@ -282,15 +239,10 @@ func (r *Reconciler) Submit(ctx context.Context, d Desired) (State, error) {
 		r.disk.State.ErrorDetail = ""
 		r.disk.State.NativeChecked = false
 		r.disk.Payload = &d
-		if d.Action != "install" {
-			lease := d.Lease
-			r.disk.LatestPolicy = &lease
-			if lease.IssuedAt.After(r.disk.PolicyIssuedHighWater) {
-				r.disk.PolicyIssuedHighWater = lease.IssuedAt
-			}
-		}
-		if d.Action == "install" {
-			r.disk.State.Installation = nil
+		lease := d.Lease
+		r.disk.LatestPolicy = &lease
+		if lease.IssuedAt.After(r.disk.PolicyIssuedHighWater) {
+			r.disk.PolicyIssuedHighWater = lease.IssuedAt
 		}
 		r.disk.RequestDigest = requestDigest(d)
 		r.disk.Stage = ""
@@ -299,29 +251,11 @@ func (r *Reconciler) Submit(ctx context.Context, d Desired) (State, error) {
 			return r.out(err)
 		}
 	}
-	if d.Action != "install" {
-		if err = r.gate(d); err != nil {
-			return r.restrictLocked(ctx)
-		}
+	if err = r.gate(d); err != nil {
+		return r.restrictLocked(ctx)
 	}
 	if err = ctx.Err(); err != nil {
 		return r.fail(Blocked, "cancelled_before_activation", err)
-	}
-	var installation *controlprotocol.CoreInstallation
-	if d.CoreReleaseID != "" {
-		var installed InstalledCore
-		installed, err = r.prepareCoreLocked(ctx, d.CoreReleaseID)
-		if err != nil {
-			if r.disk.State.RecoveryRequired {
-				return r.fail(Unknown, "core_install_policy_restriction_unknown", err)
-			}
-			return r.fail(Blocked, "core_installation_failed", err)
-		}
-		a, err = r.installedAdapterLocked(installed, d.Action != "install")
-		if err != nil {
-			return r.fail(Blocked, "installed_adapter_unavailable", err)
-		}
-		installation = &controlprotocol.CoreInstallation{ReleaseID: installed.Release.ID, AdapterID: installed.Release.AdapterID, Version: installed.Release.Version, Platform: installed.Release.Platform, ExecutableSHA256: installed.Release.ExecutableSHA256}
 	}
 	stage, err := stageFiles(r.root, d)
 	if err != nil {
@@ -341,15 +275,6 @@ func (r *Reconciler) Submit(ctx context.Context, d Desired) (State, error) {
 	if err = r.persist(); err != nil {
 		return r.out(err)
 	}
-	if installation != nil {
-		r.disk.State.Installation = installation
-	}
-	if d.Action == "install" {
-		r.disk.State.Phase = "installed"
-		r.disk.State.Code = "artifact_installed"
-		r.disk.State.RecoveryRequired = false
-		return r.out(r.persist())
-	}
 	if !a.Descriptor().CanActivate {
 		return r.fail(Blocked, "activation_unverified", ErrUnsupportedActivation)
 	}
@@ -367,13 +292,16 @@ func (r *Reconciler) Submit(ctx context.Context, d Desired) (State, error) {
 			return r.fail(ValidationFailed, "validated_activation_inputs_changed", err)
 		}
 	}
+	if err = r.gate(d); err != nil {
+		return r.restrictLocked(ctx)
+	}
 	r.disk.State.Phase = Applying
 	r.disk.State.RecoveryRequired = true
 	if err = r.persist(); err != nil {
 		return r.out(err)
 	}
-	if d.Transition != nil {
-		if err = r.stopTransitionSourceLocked(ctx, d); err != nil {
+	if r.disk.LastValid != nil && (d.AdapterID != r.disk.LastValid.AdapterID || d.CoreVersion != r.disk.LastValid.CoreVersion) {
+		if err = r.stopTransitionSourceLocked(ctx); err != nil {
 			return r.fail(Unknown, "transition_source_stop_unconfirmed", err)
 		}
 	}
@@ -411,14 +339,11 @@ func (r *Reconciler) recoverLocked(ctx context.Context) (State, error) {
 		return r.out(nil)
 	}
 	d := *r.disk.Payload
-	if d.Action == "install" {
-		return r.recoverInstallationLocked(ctx)
-	}
-	targetID, targetVersion := d.AdapterID, d.CoreVersion
+	target := d
 	if d.Action == "stop" && r.disk.LastValid != nil {
-		targetID, targetVersion = r.disk.LastValid.AdapterID, r.disk.LastValid.CoreVersion
+		target = *r.disk.LastValid
 	}
-	a, err := r.registry.Get(targetID, targetVersion)
+	a, err := r.adapterForDesiredLocked(target)
 	if err != nil {
 		// Preparation may fail before an adapter exists. Re-observe the exact
 		// last valid owner only when no candidate stage could have activated.
@@ -430,11 +355,6 @@ func (r *Reconciler) recoverLocked(ctx context.Context) (State, error) {
 	if !a.Descriptor().CanActivate {
 		// Validation-only adapters have never been allowed to mutate a runtime.
 		r.disk.State.RecoveryRequired = false
-		if d.Action == "upgrade" && r.disk.State.Phase != ObservedConformant {
-			if _, err := controlprotocol.FindInstallableCoreRelease(d.CoreReleaseID); err != nil {
-				return r.fail(Blocked, "core_release_retired", err)
-			}
-		}
 		return r.out(r.persist())
 	}
 	_, obs, err := r.observeRuntimeLocked(ctx, d)
@@ -482,11 +402,6 @@ func (r *Reconciler) recoverLocked(ctx context.Context) (State, error) {
 		if err = r.gate(r.effectivePolicy()); err != nil {
 			return r.restrictLocked(ctx)
 		}
-		if d.Action == "upgrade" {
-			if _, err := controlprotocol.FindInstallableCoreRelease(d.CoreReleaseID); err != nil {
-				return r.fail(Blocked, "core_release_retired", err)
-			}
-		}
 		return r.out(r.persist())
 	}
 	r.disk.State.RecoveryRequired = true
@@ -506,12 +421,6 @@ func (r *Reconciler) CheckAccess() (State, error) {
 		return r.fail(Blocked, "no_last_known_valid_policy", ErrLeaseBlocked)
 	}
 	if err := r.gate(r.effectivePolicy()); err != nil {
-		if r.completedInstallation() {
-			if err = r.persist(); err != nil {
-				return r.out(err)
-			}
-			return r.out(ErrLeaseBlocked)
-		}
 		return r.fail(Blocked, "policy_lease_blocked", err)
 	}
 	return r.out(r.persist())
@@ -533,9 +442,6 @@ func (r *Reconciler) EnforcePolicy(ctx context.Context) (State, error) {
 	if r.closed {
 		return r.out(errors.New("agent is closed"))
 	}
-	if r.disk.LastValid == nil && r.disk.Payload != nil && r.disk.Payload.Action == "install" {
-		return r.out(nil)
-	}
 	if r.disk.LastValid == nil && r.disk.Payload == nil {
 		return r.fail(Blocked, "no_last_known_valid_policy", ErrLeaseBlocked)
 	}
@@ -553,9 +459,6 @@ func (r *Reconciler) effectivePolicy() Desired {
 		d.Lease = *r.disk.LatestPolicy
 		return d
 	}
-	if r.disk.Payload != nil && r.disk.Payload.Action == "install" && r.disk.LastValid != nil {
-		return r.refreshedPolicy(*r.disk.LastValid)
-	}
 	if r.disk.Payload != nil && leaseDecision(r.refreshedPolicy(*r.disk.Payload).Lease, r.options.Now(), r.disk.LastWallTime, r.options.MaxLease) != "allowed" {
 		return r.refreshedPolicy(*r.disk.Payload)
 	}
@@ -564,11 +467,46 @@ func (r *Reconciler) effectivePolicy() Desired {
 	}
 	return r.refreshedPolicy(*r.disk.Payload)
 }
+
+func (r *Reconciler) awaitPreparationLocked(ctx context.Context, work func(context.Context) error) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- work(ctx) }()
+	ticker := time.NewTicker(25 * time.Millisecond)
+	defer ticker.Stop()
+	restricted := false
+	enforce := func() error {
+		if !restricted && r.disk.LastValid != nil && r.gate(r.effectivePolicy()) != nil {
+			_, err := r.restrictLocked(ctx)
+			if !errors.Is(err, ErrLeaseBlocked) {
+				return err
+			}
+			restricted = true
+		}
+		return nil
+	}
+	for {
+		select {
+		case err := <-done:
+			if policyErr := enforce(); policyErr != nil {
+				return policyErr
+			}
+			return err
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+			if err := enforce(); err != nil {
+				return err
+			}
+		}
+	}
+}
+
 func (r *Reconciler) restrictLocked(ctx context.Context) (State, error) {
 	if r.disk.LastValid == nil && r.disk.Payload == nil {
 		return r.fail(Blocked, "policy_lease_blocked", ErrLeaseBlocked)
 	}
-	installed := r.completedInstallation()
 	a, observed, err := r.observeRuntimeLocked(ctx, *r.disk.Payload)
 	if err != nil {
 		r.disk.State.RecoveryRequired = true
@@ -596,14 +534,6 @@ func (r *Reconciler) restrictLocked(ctx context.Context) (State, error) {
 	}
 	r.disk.State.Observed = nil
 	r.disk.State.RecoveryRequired = false
-	if installed {
-		// Artifact preparation is independent of runtime authorization. Keep
-		// its confirmed result while reporting denied access and no process.
-		if err = r.persist(); err != nil {
-			return r.out(err)
-		}
-		return r.out(ErrLeaseBlocked)
-	}
 	return r.fail(Blocked, "policy_restricted", ErrLeaseBlocked)
 }
 
@@ -619,10 +549,6 @@ func (r *Reconciler) StopOwned(ctx context.Context) (State, error) {
 		return r.out(nil)
 	}
 	d := *r.disk.Payload
-	installed := r.completedInstallation()
-	if d.Action == "install" && r.disk.LastValid == nil {
-		return r.out(nil)
-	}
 	a, observed, err := r.observeRuntimeLocked(ctx, d)
 	if err != nil {
 		r.disk.State.RecoveryRequired = true
@@ -648,10 +574,6 @@ func (r *Reconciler) StopOwned(ctx context.Context) (State, error) {
 	r.disk.State.Observed = nil
 	r.disk.State.Phase = "stopped"
 	r.disk.State.Code = "local_session_stopped"
-	if installed {
-		r.disk.State.Phase = "installed"
-		r.disk.State.Code = "artifact_installed"
-	}
 	r.disk.State.RecoveryRequired = false
 	return r.out(r.persist())
 }

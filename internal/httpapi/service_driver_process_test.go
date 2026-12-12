@@ -76,6 +76,10 @@ func TestContinuousServiceDriverRenewsWithoutRestartAndRecoversKnownDeath(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
+	spool, err := agent.OpenMeterSpool(filepath.Join(t.TempDir(), "meters"), d.Scope, "service-driver-test")
+	if err != nil {
+		t.Fatal(err)
+	}
 	transport, err := agent.NewHTTPTransport(agent.HTTPTransportOptions{BaseURL: f.srv.URL, Scope: d.Scope, Token: token, RequestTimeout: time.Second, MaxAttempts: 1, Backoff: time.Millisecond, AllowLoopbackHTTP: true})
 	if err != nil {
 		t.Fatal(err)
@@ -84,7 +88,7 @@ func TestContinuousServiceDriverRenewsWithoutRestartAndRecoversKnownDeath(t *tes
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		_, err := agent.RunDriver(ctx, reconciler, transport, nil, agent.DriverOptions{Continuous: true, PollInterval: 20 * time.Millisecond, LeaseInterval: 20 * time.Millisecond})
+		_, err := agent.RunDriver(ctx, reconciler, transport, spool, agent.DriverOptions{Continuous: true, PollInterval: 20 * time.Millisecond, LeaseInterval: 20 * time.Millisecond})
 		done <- err
 	}()
 	t.Cleanup(func() {
@@ -97,6 +101,7 @@ func TestContinuousServiceDriverRenewsWithoutRestartAndRecoversKnownDeath(t *tes
 		case <-time.After(6 * time.Second):
 			t.Error("driver shutdown timeout")
 		}
+		spool.Close()
 		reconciler.Close()
 	})
 	deadline := time.Now().Add(4 * time.Second)

@@ -98,17 +98,17 @@ func TestManagedRejectsAmbiguousOrUnsupportedDetourGraphs(t *testing.T) {
 		"non-proxy target": func(o []any) {
 			o[2].(map[string]any)["protocol"] = "blackhole"
 		},
-		"Vision": func(o []any) {
-			o[0].(map[string]any)["settings"].(map[string]any)["vnext"].([]any)[0].(map[string]any)["users"].([]any)[0].(map[string]any)["flow"] = "xtls-rprx-vision"
+		"reverse outbound": func(o []any) {
+			o[0].(map[string]any)["settings"].(map[string]any)["vnext"].([]any)[0].(map[string]any)["users"].([]any)[0].(map[string]any)["reverse"] = map[string]any{"tag": "rvs"}
 		},
 		"unsupported transport": func(o []any) {
-			o[0].(map[string]any)["streamSettings"].(map[string]any)["network"] = "ws"
+			o[0].(map[string]any)["streamSettings"].(map[string]any)["network"] = "hysteria"
 		},
 		"unsupported security": func(o []any) {
-			o[0].(map[string]any)["streamSettings"].(map[string]any)["security"] = "reality"
+			o[0].(map[string]any)["streamSettings"].(map[string]any)["security"] = "xtls"
 		},
-		"transport mask": func(o []any) {
-			o[0].(map[string]any)["streamSettings"].(map[string]any)["finalmask"] = map[string]any{}
+		"unsupported mask": func(o []any) {
+			o[0].(map[string]any)["streamSettings"].(map[string]any)["finalmask"] = map[string]any{"udp": []any{map[string]any{"type": "xdns", "settings": map[string]any{"domain": "example.invalid"}}}}
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

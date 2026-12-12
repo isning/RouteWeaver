@@ -41,11 +41,12 @@ func TestHysteria2DirectSingBoxClientRoundtrip(t *testing.T) {
 	}
 }
 func TestHysteria2ServerDirectAndTargetBoundaries(t *testing.T) {
-	ir := serverIR(render.ServerAdapterSingBox, render.StockSingBoxVersion)
+	ir := serverIR(render.ServerAdapterManagedSingBox, render.ManagedSingBoxVersion)
 	p := &ir.Programs[0]
 	p.Egress = nil
 	p.Listener.Connection = hysteria2Connection()
 	p.Listener.Connection.Host = "127.0.0.1"
+	setTestListenerPrincipal(p, domain.PrincipalCredential{Password: "synthetic-hy2-password"})
 	cert, key := serverCertificate(t)
 	p.TLS = &domain.ServerTLSOptions{CertificatePath: "tls/cert.pem", KeyPath: "tls/key.pem", CertificatePEM: cert, PrivateKeyPEM: key}
 	got, err := render.DefaultServers().Render(ir)
@@ -55,13 +56,13 @@ func TestHysteria2ServerDirectAndTargetBoundaries(t *testing.T) {
 	if !strings.Contains(got[0].Content, `"type": "hysteria2"`) || !strings.Contains(got[0].Content, `"password": "synthetic-hy2-password"`) || strings.Contains(got[0].Content, `"uuid"`) {
 		t.Fatal("invalid HY2 listener")
 	}
-	p.Instance.AdapterID = render.ServerAdapterXray
-	p.Instance.Version = render.StockXrayVersion
+	p.Instance.AdapterID = render.ServerAdapterManagedXray
+	p.Instance.Version = render.ManagedXrayVersion
 	if _, err = render.DefaultServers().Render(ir); err == nil {
 		t.Fatal("Xray accepted HY2")
 	}
-	p.Instance.AdapterID = render.ServerAdapterSingBox
-	p.Instance.Version = render.StockSingBoxVersion
+	p.Instance.AdapterID = render.ServerAdapterManagedSingBox
+	p.Instance.Version = render.ManagedSingBoxVersion
 	p.Connectors = []domain.ServerConnector{{ID: "hy2", Connection: hysteria2Connection()}, {ID: "tcp", Connection: domain.Connection{Protocol: "socks", Host: "proxy.example", Port: 1080}}}
 	p.DefaultAction = domain.ActionRef{Kind: "forward", Ref: "hy2"}
 	for _, edge := range []int{0, 1} {

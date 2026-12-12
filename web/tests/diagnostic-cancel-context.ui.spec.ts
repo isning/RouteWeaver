@@ -21,6 +21,7 @@ for (const width of [320, 390, 1440]) {
       methods: ["download"],
     };
     const fixtures: Record<string, unknown> = {
+      "/api/branding": { name: "RouteWeaver", timezone: "UTC+8", registration: "invite" },
       "/api/auth/me": {
         user: { id: "admin", name: "Admin", role: "admin" },
         csrfToken: "synthetic",
@@ -33,14 +34,15 @@ for (const width of [320, 390, 1440]) {
           id: "core",
           hostId: "host",
           name: "Tokyo core",
-          adapterId: "routeweaver/xray",
-          version: "26.10.31",
+          adapterId: "routeweaver/managed-xray",
+          version: "26.10.31-rw1",
         },
       ],
       "/api/agent/instances/core/state": {
         instanceId: "core",
         phase: "unregistered",
       },
+      "/api/agent/hosts/host/state": { nodeId: "host", phase: "unregistered" },
       "/api/managed-endpoints": [],
       "/api/links": [],
       "/api/server-deployments": [],

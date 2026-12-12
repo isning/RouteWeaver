@@ -70,7 +70,7 @@ Illustrative structural instance, not executable core configuration. All referen
     {
       "instanceId": "core_fra_a",
       "nodeId": "node_fra",
-      "adapterId": "routeweaver/xray",
+      "adapterId": "routeweaver/managed-xray",
       "coreVersionRef": "target_xray_exact_build",
       "program": {
         "managedInterfaceRefs": ["iface_fra_entry_r4"],
@@ -91,7 +91,7 @@ Illustrative structural instance, not executable core configuration. All referen
     {
       "instanceId": "core_uk_b",
       "nodeId": "node_uk",
-      "adapterId": "routeweaver/sing-box",
+      "adapterId": "routeweaver/managed-sing-box",
       "coreVersionRef": "target_singbox_exact_build",
       "program": {
         "managedInterfaceRefs": ["iface_uk_transit_r2"],

@@ -113,3 +113,65 @@ func (s *Store) ResolveAdmissionBudget(instance string, in AdmissionBudgetResolu
 	}
 	return tx.Commit()
 }
+
+// CloseSupersededInstanceBudgets finalizes expired, unclosed connection
+// admission budgets on instance that were issued strictly before activatedAt
+// (the confirmed activation timestamp of the current ObservedConformant
+// runtime operation, proving the prior runtime process has terminated).
+func (s *Store) CloseSupersededInstanceBudgets(instance string, activatedAt, now time.Time) error {
+	if instance == "" || activatedAt.IsZero() || now.Before(activatedAt) {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, e := s.db.Begin()
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	if _, e = tx.Exec(`UPDATE counters SET value=value WHERE kind='admission-lock'`); e != nil {
+		return e
+	}
+	rawLeases, e := s.listTx(tx, "entry-admission-leases")
+	if e != nil {
+		return e
+	}
+	changed := false
+	for _, r := range rawLeases {
+		var lease admissionLease
+		if json.Unmarshal(r, &lease) != nil {
+			continue
+		}
+		if lease.Scope.InstanceID != instance {
+			continue
+		}
+		var b admissionBudget
+		if err := s.getTx(tx, "admission-budgets", lease.ID, &b); err != nil || b.Closed {
+			continue
+		}
+		if !b.IssuedAt.Before(activatedAt) || now.Before(b.ExpiresAt) {
+			continue
+		}
+		req := AdmissionRequest{
+			AdmittedBytes:   b.SettledRaw,
+			UploadBytes:     b.SettledUpload,
+			DownloadBytes:   b.SettledDownload,
+			DirectionsKnown: b.DirectionsKnown,
+			Final:           true,
+		}
+		if err := s.settleAdmissionBudgetWithSource(tx, &b, req, now, "generation-superseded"); err != nil {
+			continue
+		}
+		if lease.ExpiresAt.After(now) {
+			lease.ExpiresAt = now
+			if err := s.putTx(tx, "entry-admission-leases", lease.ID, lease); err != nil {
+				return err
+			}
+		}
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	return tx.Commit()
+}

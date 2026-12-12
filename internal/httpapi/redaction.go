@@ -27,7 +27,7 @@ func redactTree(tree any) {
 	case map[string]any:
 		for k, value := range v {
 			key := strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(k, "_", ""), "-", ""))
-			secret := key == "obfspassword" || key == "password" || key == "pass" || key == "user" || key == "passwd" || key == "username" || key == "uuid" || key == "privatekey" || key == "shortid" || key == "shortids" || key == "headers"
+			secret := key == "token" || key == "psk" || key == "userkey" || key == "obfspassword" || key == "password" || key == "pass" || key == "user" || key == "passwd" || key == "username" || key == "uuid" || key == "privatekey" || key == "secretkey" || key == "secret" || key == "presharedkey" || key == "authkey" || key == "authstr" || key == "privatekeypassphrase" || key == "sshprivatekey" || key == "sshprivatekeypassphrase" || key == "shortid" || key == "shortids" || key == "headers" || key == "extraheaders" || key == "naiveheaders" || key == "apitoken" || key == "origincakey" || key == "accountkey" || key == "mackey" || key == "accesskeysecret" || key == "securitytoken" || key == "zonetoken"
 			if key == "id" {
 				s, _ := value.(string)
 				secret = credentialUUID.MatchString(s)
@@ -63,19 +63,66 @@ func redactEndpoint(e domain.ClientEndpoint) domain.ClientEndpoint {
 	json.Unmarshal(b, &out)
 	out.Connection.Username = ""
 	out.Connection.Password = ""
+	if out.Connection.Snell != nil {
+		out.Connection.Snell.UserKey = ""
+	}
+	if out.Connection.ShadowTLS != nil {
+		out.Connection.ShadowTLS.Password = ""
+	}
+	out.Connection.NaiveHeaders = nil
+	out.Connection.SSHPrivateKey = ""
+	out.Connection.SSHPrivateKeyPassphrase = ""
 	if h := out.Connection.Hysteria2; h != nil && h.Obfs != nil {
 		h.Obfs.Password = ""
 	}
+	if h := out.Connection.Hysteria; h != nil {
+		h.Obfs = ""
+	}
 	out.Connection.UUID = ""
+	if out.WireGuard != nil {
+		out.WireGuard.PrivateKey = ""
+		for i := range out.WireGuard.Peers {
+			out.WireGuard.Peers[i].PreSharedKey = ""
+		}
+	}
 	if out.Connection.Transport != nil {
 		out.Connection.Transport.Headers = nil
+		out.Connection.Transport.TCPHTTPResponseHeaders = nil
+		out.Connection.Transport.TCPHTTPRequestHeaderValues = nil
+		out.Connection.Transport.TCPHTTPResponseHeaderValues = nil
 		out.Connection.Transport.Path = redactURL(out.Connection.Transport.Path)
 		out.Connection.Transport.ServiceName = redactURL(out.Connection.Transport.ServiceName)
 		out.Connection.Transport.Authority = redactURL(out.Connection.Transport.Authority)
 		out.Connection.Transport.Host = redactURL(out.Connection.Transport.Host)
+		if out.Connection.Transport.FinalMask != nil {
+			if raw, err := json.Marshal(out.Connection.Transport.FinalMask); err == nil {
+				var tree any
+				if json.Unmarshal(raw, &tree) == nil {
+					redactTree(tree)
+					if raw, err = json.Marshal(tree); err == nil {
+						var safe domain.FinalMaskOptions
+						if json.Unmarshal(raw, &safe) == nil {
+							out.Connection.Transport.FinalMask = &safe
+						}
+					}
+				}
+			}
+		}
 	}
 	if out.Connection.TLS != nil && out.Connection.TLS.Reality != nil {
 		out.Connection.TLS.Reality.ShortID = ""
+	}
+	if out.OpenVPN != nil {
+		out.OpenVPN.StaticKey = nil
+		out.OpenVPN.StaticKeyPath = ""
+		if out.OpenVPN.TLS != nil {
+			out.OpenVPN.TLS.ClientKey = nil
+			out.OpenVPN.TLS.ClientKeyPath = ""
+			if out.OpenVPN.TLS.ControlWrap != nil {
+				out.OpenVPN.TLS.ControlWrap.Key = nil
+				out.OpenVPN.TLS.ControlWrap.KeyPath = ""
+			}
+		}
 	}
 	return out
 }

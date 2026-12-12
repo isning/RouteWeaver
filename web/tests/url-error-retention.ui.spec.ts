@@ -3,7 +3,7 @@ import { openWorkspace } from "./ui-session";
 
 // Real URL safe-fetch denial only. No route interception, remote fetch,
 // success replay, source-kind substitution or acceptance claim.
-test("URL safe-fetch denial retains masked input and the rich parent draft", async ({
+test("URL safe-fetch denial retains the entered link and the rich parent draft", async ({
   page,
 }, info) => {
   await openWorkspace(page);
@@ -100,7 +100,7 @@ test("URL safe-fetch denial retains masked input and the rich parent draft", asy
     await page.goto("/#collections");
     await page
       .getByRole("button", {
-        name: `${originalName} 2 个来源 1 个聚合步骤 编辑集合`,
+        name: `${originalName} 编辑集合`,
         exact: true,
       })
       .click();
@@ -115,12 +115,8 @@ test("URL safe-fetch denial retains masked input and the rich parent draft", asy
       name: "添加订阅来源",
       exact: true,
     });
-    await editor.getByRole("radio", { name: "订阅 URL", exact: true }).check();
     await editor.getByLabel("来源名称").fill(sourceName);
-    await editor.getByLabel("订阅地址", { exact: true }).fill(syntheticURL);
-    await expect(
-      editor.getByLabel("订阅地址", { exact: true }),
-    ).toHaveAttribute("type", "password");
+    await editor.getByLabel("节点链接或配置内容", { exact: true }).fill(syntheticURL);
     await expect(
       editor.getByText(
         "订阅信息由平台解析并加密保存，仅供你的账号使用。",
@@ -151,12 +147,9 @@ test("URL safe-fetch denial retains masked input and the rich parent draft", asy
       editor.getByText("输入已保存，导入未完成", { exact: true }),
     ).toBeVisible();
     await expect(editor.getByLabel("来源名称")).toHaveValue(sourceName);
-    await expect(editor.getByLabel("订阅地址", { exact: true })).toHaveValue(
+    await expect(editor.getByLabel("节点链接或配置内容", { exact: true })).toHaveValue(
       syntheticURL,
     );
-    await expect(
-      editor.getByLabel("订阅地址", { exact: true }),
-    ).toHaveAttribute("type", "password");
     expect(await editor.innerText()).not.toContain("synthetic-only");
     await expect(
       editor.getByText(
@@ -218,12 +211,9 @@ test("URL safe-fetch denial retains masked input and the rich parent draft", asy
     expect(revealed.revision).toBe(retained.revision);
     expect(revealed.url).toBe(syntheticURL);
     editor = page.getByRole("dialog", { name: "编辑来源", exact: true });
-    await expect(editor.getByLabel("订阅地址", { exact: true })).toHaveValue(
+    await expect(editor.getByLabel("节点链接或配置内容", { exact: true })).toHaveValue(
       syntheticURL,
     );
-    await expect(
-      editor.getByLabel("订阅地址", { exact: true }),
-    ).toHaveAttribute("type", "password");
     await expect(editor.getByLabel("来源名称")).toHaveValue(sourceName);
     await editor.getByRole("button", { name: /^取\s*消$/ }).click();
     await expect(

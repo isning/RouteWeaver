@@ -10,10 +10,12 @@ for (const width of [390, 1440]) {
     const origin = new URL(baseURL).origin;
     const inventoryPaths = ["/api/state", "/api/services", "/api/published-routes"];
     const fixtures: Record<string, unknown> = {
+      "/api/branding": { name: "RouteWeaver", timezone: "UTC+8", registration: "invite" },
       "/api/auth/me": { user: { id: "reviewer", name: "审查管理员", role: "admin" }, csrfToken: "synthetic-only" },
       "/api/state": { users: [{ id: "reader", name: "协作测试用户", enabled: true, quotaBytes: 0, usedBytes: 0 }], nodes: [], routes: [], revisions: [], capabilities: [] },
       "/api/services": [], "/api/published-routes": [], "/api/user-groups": [], "/api/rates": [], "/api/audit": [],
       "/api/settings": { name: "测试控制平台", registration: "invite", timezone: "UTC+8" },
+      "/api/admin/subscription-delivery": { refreshHours: 6, revision: 1 },
       "/api/admin/subscription-origin": { revision: 1, configuredRevision: 1, draftOrigin: "", effectiveRevision: 1,
         effectiveOrigin: "", defaultOrigin: "https://example.invalid", currentLinkExample: "https://example.invalid/feed/{existing-token}",
         proposedLinkExample: "https://example.invalid/feed/{existing-token}", verificationStatus: "not-required", tokensUnchanged: true },

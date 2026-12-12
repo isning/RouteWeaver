@@ -187,7 +187,7 @@ export function ChoiceSelect<V extends Value = string>({
           disabled={disabled}
           ref={triggerRef}
           className={cn(
-            "h-auto min-h-11 w-full justify-between whitespace-normal font-normal",
+            "h-auto min-h-11 sm:min-h-9 w-full justify-between whitespace-normal font-normal hover:bg-card dark:hover:bg-input/50",
             className,
           )}
           {...aria}
@@ -210,7 +210,7 @@ export function ChoiceSelect<V extends Value = string>({
       </PopoverTrigger>
       <PopoverContent
         ref={contentRef}
-        className="w-(--radix-popover-trigger-width) p-0"
+        className="flex max-h-(--radix-popover-content-available-height) min-w-[max(14rem,var(--radix-popover-trigger-width))] w-max max-w-[min(calc(100vw-2rem),max(26rem,var(--radix-popover-trigger-width)))] overflow-hidden p-0"
         align="start"
         aria-hidden={!open || undefined}
         inert={!open}
@@ -249,6 +249,7 @@ export function ChoiceSelect<V extends Value = string>({
         }}
       >
         <Command
+          className="min-h-0"
           label="搜索选项"
           shouldFilter={false}
           value={!hasSearch ? activeValue ?? "" : undefined}
@@ -356,6 +357,8 @@ export function MultiChoice<V extends Value = string>({
   searchable = true,
   clearable,
   creatable = false,
+  bulkActions = false,
+  hideSelectedTags = false,
   className,
   ref,
   onOpenChange,
@@ -365,6 +368,8 @@ export function MultiChoice<V extends Value = string>({
   value?: V[] | null;
   onValueChange?: (value: V[]) => void;
   creatable?: boolean;
+  bulkActions?: boolean;
+  hideSelectedTags?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -376,6 +381,11 @@ export function MultiChoice<V extends Value = string>({
   const value = providedValue ?? [];
   const choices = flat(options);
   const { visible, total } = boundedOptions(options, query);
+  const visibleValues = bulkActions
+    ? new Set(flat(visible).filter((option) => !option.disabled).map((option) => option.value))
+    : new Set<V>();
+  const selectedValues = new Set(value);
+  const addableValues = [...visibleValues].filter((id) => !selectedValues.has(id));
   const changeOpen = (next: boolean) => {
     reopeningRetainedContent.current =
       next && !open && !!contentRef.current?.isConnected;
@@ -422,7 +432,7 @@ export function MultiChoice<V extends Value = string>({
             aria-expanded={open}
             disabled={disabled}
             ref={triggerRef}
-            className="h-auto min-h-11 w-full justify-between whitespace-normal font-normal"
+            className="h-auto min-h-11 sm:min-h-9 w-full justify-between whitespace-normal font-normal hover:bg-card dark:hover:bg-input/50"
             {...aria}
           >
             <span className="min-w-0 whitespace-normal text-left wrap-anywhere text-muted-foreground">
@@ -436,7 +446,7 @@ export function MultiChoice<V extends Value = string>({
         </PopoverTrigger>
         <PopoverContent
           ref={contentRef}
-          className="w-(--radix-popover-trigger-width) p-0"
+          className="flex max-h-(--radix-popover-content-available-height) min-w-[max(16rem,var(--radix-popover-trigger-width))] w-max max-w-[min(calc(100vw-2rem),max(26rem,var(--radix-popover-trigger-width)))] overflow-hidden p-0"
           align="start"
           aria-hidden={!open || undefined}
           inert={!open}
@@ -463,7 +473,7 @@ export function MultiChoice<V extends Value = string>({
               triggerRef.current.focus();
           }}
         >
-          <Command label="搜索选项" shouldFilter={false}>
+          <Command className="min-h-0" label="搜索选项" shouldFilter={false}>
             {(searchable || creatable || choices.length > 40) && (
               <CommandInput
                 ref={inputRef}
@@ -472,6 +482,20 @@ export function MultiChoice<V extends Value = string>({
                 onValueChange={setQuery}
                 placeholder={creatable ? "搜索或输入新值…" : "搜索选项…"}
               />
+            )}
+            {bulkActions && (
+              <div className="flex flex-wrap gap-1 border-b px-2 py-1">
+                <Button type="button" size="sm" variant="ghost"
+                  disabled={disabled || !addableValues.length}
+                  onClick={() => onValueChange?.([...value, ...addableValues])}>
+                  选中显示项
+                </Button>
+                <Button type="button" size="sm" variant="ghost"
+                  disabled={disabled || !value.some((id) => visibleValues.has(id))}
+                  onClick={() => onValueChange?.(value.filter((id) => !visibleValues.has(id)))}>
+                  取消显示项
+                </Button>
+              </div>
             )}
             <CommandList aria-label="候选项">
               <CommandEmpty>没有匹配的选项</CommandEmpty>
@@ -541,7 +565,7 @@ export function MultiChoice<V extends Value = string>({
           </Command>
         </PopoverContent>
       </Popover>
-      {value.length > 0 && (
+      {!hideSelectedTags && value.length > 0 && (
         <div className="flex flex-wrap gap-1.5" aria-label="已选项目">
           {value.map((v, index) => {
             const occurrence = selectedOccurrences.get(v) ?? 0;

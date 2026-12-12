@@ -23,14 +23,14 @@ it.each([null, undefined])("retains the legacy first-hop task for an empty %s pr
   expect(screen.getByRole("list", { name: "代理链" })).toBeTruthy();
   expect(screen.getByRole("combobox", { name: "第 1 跳服务器" })).toBeTruthy();
   expect(screen.getByRole("region", { name: "路径摘要" }).textContent).toContain("客户端 → 选择第一跳 → 目标");
-  expect(screen.queryByText("此配置包含独立转发或用户策略，请在转发设置中编辑，避免改写其他去向。")).toBeNull();
+  expect(screen.queryByText("这些监听各自设置了去向或用户入口，不能按代理链整体修改，请逐个监听编辑。")).toBeNull();
 });
 
 
 it("keeps the original chain when a selected listener has moved to a different core before reveal", async () => {
   const inventory: Infrastructure = {
     hosts: ["a", "b", "c"].map(id => ({ id, name: `${id} server`, address: `${id}.example.test` })),
-    instances: ["a", "b", "c"].map(id => ({ id: `${id}-core`, hostId: id, adapterId: "routeweaver/xray", version: "26.10.31" })),
+    instances: ["a", "b", "c"].map(id => ({ id: `${id}-core`, hostId: id, adapterId: "routeweaver/managed-xray", version: "26.10.31-rw1" })),
     endpoints: ["a", "b", "c"].map(id => ({ id, name: `${id} listener`, instanceId: `${id}-core`, connection: { protocol: "socks", host: "127.0.0.1", port: 1080 } })),
     deployments: [], links: [],
   };
@@ -74,7 +74,7 @@ it("keeps the original chain when a selected listener has moved to a different c
 function mixedFixture() {
   const inventory: Infrastructure = {
     hosts: ["a", "b"].map(id => ({ id, name: `${id} server`, address: `${id}.example.test` })),
-    instances: ["a", "b"].map(id => ({ id: `${id}-core`, hostId: id, adapterId: "routeweaver/xray", version: "26.10.31" })),
+    instances: ["a", "b"].map(id => ({ id: `${id}-core`, hostId: id, adapterId: "routeweaver/managed-xray", version: "26.10.31-rw1" })),
     endpoints: ["a", "b"].map(id => ({ id, name: `${id} listener`, instanceId: `${id}-core`, connection: { protocol: "socks", host: "127.0.0.1", port: 1080 } })),
     deployments: [], links: [],
   };
@@ -97,7 +97,7 @@ it("retains the path-level explanation when a supported policy form can repair a
   const { initial, inventory } = mixedFixture();
   initial.ir.programs[0].defaultAction = { kind: "forward", ref: "missing" };
   mountEditor(initial, inventory);
-  expect(screen.getByText("此配置包含独立转发或用户策略，请在转发设置中编辑，避免改写其他去向。")).toBeTruthy();
+  expect(screen.getByText("这些监听各自设置了去向或用户入口，不能按代理链整体修改，请逐个监听编辑。")).toBeTruthy();
   expect(screen.queryByRole("list", { name: "代理链" })).toBeNull();
   const repair = screen.getByRole("combobox", { name: "a listener 默认去向" });
   expect(repair.hasAttribute("disabled")).toBe(false);
@@ -202,7 +202,7 @@ it("keeps unsaved path edits when footer cancellation is declined", async () => 
   vi.stubGlobal("fetch", fetch);
   mountEditor(initial, inventory);
   const user = userEvent.setup();
-  const editor = screen.getByRole("dialog", { name: "编辑 Mixed path" });
+  const editor = screen.getByRole("region", { name: "编辑 Mixed path" });
   const path = within(editor).getByRole("region", { name: "路径编排" });
   expect(within(path).getByRole("list", { name: "代理链" })).toBeTruthy();
   const name = within(editor).getByRole("textbox", { name: "转发路径名称" });

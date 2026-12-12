@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -18,7 +19,7 @@ func (s *Service) Settings() (SettingsView, error) {
 	return settingsView(st), nil
 }
 func settingsView(st State) SettingsView {
-	return SettingsView{Settings: st.Settings, SMTPPasswordSet: st.Secrets.SMTPPassword != "", WebhookSecretSet: st.Secrets.WebhookSecret != ""}
+	return SettingsView{Settings: st.Settings, SMTPPasswordSet: st.Secrets.SMTPPassword != "", WebhookSecretSet: st.Secrets.WebhookSecret != "", DiscordWebhookSet: st.Secrets.DiscordWebhookURL != "", TelegramBotTokenSet: st.Secrets.TelegramBotToken != ""}
 }
 func (s *Service) SaveSettings(in SettingsInput) (SettingsView, error) {
 	var out SettingsView
@@ -26,12 +27,29 @@ func (s *Service) SaveSettings(in SettingsInput) (SettingsView, error) {
 		if in.Revision != st.Settings.Revision {
 			return ErrConflict
 		}
+		if in.DiscordOverride != nil {
+			in.Settings.Discord = *in.DiscordOverride
+		} else {
+			in.Settings.Discord = st.Settings.Discord
+		}
+		if in.TelegramOverride != nil {
+			in.Settings.Telegram = *in.TelegramOverride
+			in.Settings.Telegram.ChatID = strings.TrimSpace(in.Settings.Telegram.ChatID)
+		} else {
+			in.Settings.Telegram = st.Settings.Telegram
+		}
 		secret := st.Secrets
+		if in.TelegramBotToken != nil {
+			secret.TelegramBotToken = strings.TrimSpace(*in.TelegramBotToken)
+		}
 		if in.SMTPPassword != nil {
 			secret.SMTPPassword = *in.SMTPPassword
 		}
 		if in.WebhookSecret != nil {
 			secret.WebhookSecret = *in.WebhookSecret
+		}
+		if in.DiscordWebhookURL != nil {
+			secret.DiscordWebhookURL = strings.TrimSpace(*in.DiscordWebhookURL)
 		}
 		if e := validateSettings(in.Settings, secret); e != nil {
 			return e
@@ -96,6 +114,12 @@ func reminderChannels(st *State, operator bool) []string {
 	}
 	if operator && st.Settings.Webhook.Enabled && st.Settings.Webhook.Automatic {
 		channels = append(channels, "webhook")
+	}
+	if operator && st.Settings.Discord.Enabled && st.Settings.Discord.Automatic {
+		channels = append(channels, "discord")
+	}
+	if operator && st.Settings.Telegram.Enabled && st.Settings.Telegram.Automatic {
+		channels = append(channels, "telegram")
 	}
 	return channels
 }
@@ -203,6 +227,54 @@ func (s *Service) EvaluateProviderContext(ctx context.Context, p ProviderSnapsho
 	}
 	return s.update(Scope{Context: ctx, Announcements: false, SelectEventIDs: selectNotificationEvents(change)}, change)
 }
+
+func (s *Service) DailyReportDue(ctx context.Context, now time.Time) (bool, error) {
+	now = now.UTC()
+	id := key("daily-report", now.Format(time.DateOnly))
+	state, err := s.read(Scope{Context: ctx, EventIDs: []string{id}})
+	if err != nil {
+		return false, err
+	}
+	hour := state.Settings.DailyReportUTCHour
+	_, exists := state.Events[id]
+	return hour != nil && now.Hour() >= *hour && !exists && len(reminderChannels(&state, true)) != 0, nil
+}
+
+type InventoryCounts struct {
+	Hosts, Cores, Listeners, Users, DisabledUsers, Deployments, PublishedRoutes int
+	BackupStatus                                                                string
+}
+
+// EvaluateDailyReport queues at most one operator digest per UTC day.
+func (s *Service) EvaluateDailyReport(ctx context.Context, now time.Time, inventory InventoryCounts) error {
+	now = now.UTC()
+	change := func(st *State) error {
+		hour := st.Settings.DailyReportUTCHour
+		if hour == nil || now.Hour() < *hour {
+			return nil
+		}
+		channels := reminderChannels(st, true)
+		if len(channels) == 0 {
+			return nil
+		}
+		day := now.Format(time.DateOnly)
+		expires := now.AddDate(0, 0, 7)
+		body := fmt.Sprintf("%s UTC\nRegistered servers: %d\nRegistered cores: %d\nRegistered listeners: %d\nRegistered users: %d\nDisabled users: %d\nSaved deployments: %d\nPublished routes: %d",
+			day, inventory.Hosts, inventory.Cores, inventory.Listeners, inventory.Users, inventory.DisabledUsers, inventory.Deployments, inventory.PublishedRoutes)
+		if inventory.BackupStatus != "" {
+			body += "\n" + inventory.BackupStatus
+		}
+		enqueue(st, Event{
+			EventID: key("daily-report", day), Kind: "daily-report", AdminOnly: true,
+			Title:     "RouteWeaver daily inventory report",
+			Body:      body,
+			CreatedAt: now, ExpiresAt: &expires,
+		}, channels, false)
+		return nil
+	}
+	return s.update(Scope{Context: ctx, SelectEventIDs: selectNotificationEvents(change)}, change)
+}
+
 func visible(st State, e Event, r Recipient, now time.Time) bool {
 	if !r.Enabled || e.AdminOnly && r.Role != "admin" || !e.AdminOnly && e.RecipientID != r.ID {
 		return false
@@ -268,7 +340,15 @@ func (s *Service) Outbox() ([]OutboxItem, error) {
 	out := []OutboxItem{}
 	for _, d := range st.Deliveries {
 		event := st.Events[d.EventID]
-		out = append(out, OutboxItem{EventID: d.EventID, Channel: d.Channel, Status: d.Status, Attempts: d.Attempts, NextAttemptAt: d.NextAttemptAt, LastError: d.LastError, CreatedAt: d.CreatedAt, Kind: event.Kind, Title: event.Title})
+		item := OutboxItem{EventID: d.EventID, Channel: d.Channel, Status: d.Status, Attempts: d.Attempts, NextAttemptAt: d.NextAttemptAt, LastError: d.LastError, CreatedAt: d.CreatedAt, Kind: event.Kind, Title: event.Title}
+		if d.Status == "queued" || d.Status == "retrying" {
+			until := st.ChannelCooldowns[d.Channel]
+			if !until.IsZero() && !until.Before(item.NextAttemptAt) {
+				item.NextAttemptAt = until
+				item.ChannelCooldownUntil = &until
+			}
+		}
+		out = append(out, item)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].CreatedAt.Equal(out[j].CreatedAt) {
@@ -305,10 +385,10 @@ func (s *Service) TestWithSettingsRevision(channel string, r Recipient, now time
 		if channel != "in-app" && expected != nil && *expected != st.Settings.Revision {
 			return ErrConflict
 		}
-		if channel != "in-app" && channel != "email" && channel != "webhook" {
+		if channel != "in-app" && channel != "email" && channel != "webhook" && channel != "discord" && channel != "telegram" {
 			return fmt.Errorf("unsupported channel")
 		}
-		if channel == "email" && !st.Settings.Email.Enabled || channel == "webhook" && !st.Settings.Webhook.Enabled {
+		if channel == "email" && !st.Settings.Email.Enabled || channel == "webhook" && !st.Settings.Webhook.Enabled || channel == "discord" && !st.Settings.Discord.Enabled || channel == "telegram" && !st.Settings.Telegram.Enabled {
 			return fmt.Errorf("channel must be configured and enabled before an explicit test")
 		}
 		enqueue(st, Event{EventID: id, Kind: "test", RecipientID: r.ID, Title: "RouteWeaver notification test", Body: "This is an explicitly requested notification-channel test.", CreatedAt: now}, []string{channel}, true)
@@ -337,10 +417,6 @@ func (s *Service) DispatchBounded(ctx context.Context, recipients []Recipient, n
 	defer cancel()
 	started := time.Now()
 	deadline, _ := ctx.Deadline()
-	perChannel := time.Until(deadline) / 3
-	if perChannel <= 0 {
-		return context.DeadlineExceeded
-	}
 	external := maxRounds / 10
 	if external < 1 {
 		external = 1
@@ -348,7 +424,13 @@ func (s *Service) DispatchBounded(ctx context.Context, recipients []Recipient, n
 	channels := []struct {
 		name   string
 		rounds int
-	}{{"in-app", maxRounds - 2*external}, {"email", external}, {"webhook", external}}
+	}{{"in-app", 0}, {"email", external}, {"webhook", external}, {"discord", external}, {"telegram", external}}
+	channels = channels[:min(maxRounds, len(channels))]
+	channels[0].rounds = maxRounds - (len(channels)-1)*external
+	perChannel := time.Until(deadline) / time.Duration(len(channels))
+	if perChannel <= 0 {
+		return context.DeadlineExceeded
+	}
 	var failures []error
 	for _, channel := range channels {
 		if err := ctx.Err(); err != nil {
@@ -414,7 +496,7 @@ func (s *Service) dispatchWithClockBudget(ctx context.Context, recipients []Reci
 					continue
 				}
 				now := clock()
-				if d.Status == "sending" && now.Before(d.LeaseUntil) || now.Before(d.NextAttemptAt) {
+				if d.Status == "sending" && now.Before(d.LeaseUntil) || now.Before(d.NextAttemptAt) || now.Before(st.ChannelCooldowns[d.Channel]) {
 					continue
 				}
 				ev, ok := st.Events[d.EventID]
@@ -425,7 +507,10 @@ func (s *Service) dispatchWithClockBudget(ctx context.Context, recipients []Reci
 						break
 					}
 				}
-				if !ok || !allowed {
+				// Keep available reports readable for seven days, but do not deliver
+				// an old inventory snapshot after the next UTC day starts.
+				staleReport := ev.Kind == "daily-report" && now.UTC().Truncate(24*time.Hour).After(ev.CreatedAt.UTC().Truncate(24*time.Hour))
+				if !ok || !allowed || staleReport {
 					d.Status = "cancelled"
 					d.LastError = "recipient or validity is no longer eligible"
 					st.Deliveries[k] = d
@@ -433,7 +518,7 @@ func (s *Service) dispatchWithClockBudget(ctx context.Context, recipients []Reci
 					continue
 				}
 				if d.Channel != "in-app" {
-					enabled := d.Channel == "email" && st.Settings.Email.Enabled && (d.Explicit || st.Settings.Email.Automatic) || d.Channel == "webhook" && st.Settings.Webhook.Enabled && (d.Explicit || st.Settings.Webhook.Automatic)
+					enabled := d.Channel == "email" && st.Settings.Email.Enabled && (d.Explicit || st.Settings.Email.Automatic) || d.Channel == "webhook" && st.Settings.Webhook.Enabled && (d.Explicit || st.Settings.Webhook.Automatic) || d.Channel == "discord" && st.Settings.Discord.Enabled && (d.Explicit || st.Settings.Discord.Automatic) || d.Channel == "telegram" && st.Settings.Telegram.Enabled && (d.Explicit || st.Settings.Telegram.Automatic)
 					if !enabled || d.SettingsRevision != st.Settings.Revision {
 						d.Status = "cancelled"
 						d.LastError = "channel settings or authorization changed; create a new explicit test"
@@ -501,7 +586,21 @@ func (s *Service) dispatchWithClockBudget(ctx context.Context, recipients []Reci
 				// bounded, actionable classification, never raw transport strings.
 				d.LastError = "channel delivery failed; verify destination, credentials and TLS, then test again"
 				d.Status = "retrying"
-				d.NextAttemptAt = clock().Add(time.Duration(1<<uint(d.Attempts-1)) * time.Minute)
+				now := clock()
+				delay := time.Duration(1<<uint(d.Attempts-1)) * time.Minute
+				var limit rateLimited
+				if errors.As(sendErr, &limit) {
+					delay = max(delay, limit.wait)
+					until := now.Add(delay)
+					if until.After(st.ChannelCooldowns[d.Channel]) {
+						if st.ChannelCooldowns == nil {
+							st.ChannelCooldowns = make(map[string]time.Time)
+						}
+						st.ChannelCooldowns[d.Channel] = until
+					}
+					d.LastError = "channel rate limited delivery; automatic retry is delayed"
+				}
+				d.NextAttemptAt = now.Add(delay)
 				if d.Attempts >= MaxAttempts {
 					d.Status = "failed"
 				}

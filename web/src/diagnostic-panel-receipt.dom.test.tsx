@@ -10,7 +10,7 @@ import type { DiagnosticJob } from "./diagnostics-model";
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
 const host = { id: "host", name: "Tokyo", address: "example.test" };
 const target = { id: "target", nodeId: "host", name: "Owned target", url: "https://example.test/probe", methods: ["connectivity" as const] };
-const instance = { id: "core", hostId: "host", name: "Core", adapterId: "routeweaver/xray", version: "26.10.31" };
+const instance = { id: "core", hostId: "host", name: "Core", adapterId: "routeweaver/managed-xray", version: "26.10.31-rw1" };
 let client: QueryClient;
 afterEach(() => { cleanup(); client?.clear(); sessionStorage.clear(); vi.unstubAllGlobals(); });
 function fixture(reconcile = false, reconciledStatus = "succeeded", initialListHangs = false) {
@@ -56,16 +56,26 @@ async function submit() {
   await userEvent.click(screen.getByRole("button", { name: "提交测试" }));
   return within(await screen.findByRole("dialog", { name: "测试详情" }));
 }
-it("keeps the accepted receipt through delayed and failed list refresh, then reads the matching result without resubmitting", async () => {
+it("automatically refreshes an accepted receipt after a failed list refresh without resubmitting", async () => {
   const f = fixture();
   const details = await submit();
   expect(await details.findByText("等待节点执行")).toBeTruthy();
   expect(details.getByText("Owned target")).toBeTruthy();
   expect(details.getByText("正在核对最新测试状态。以下保留上次确认的记录。")).toBeTruthy();
-  f.fail();
-  expect(await details.findByText("测试状态刷新失败，以下保留上次确认的记录。")).toBeTruthy();
-  await userEvent.click(details.getByRole("button", { name: "刷新结果" }));
-  expect(await details.findByText("测试完成")).toBeTruthy();
+  vi.useFakeTimers();
+  try {
+    await act(async () => {
+      f.fail();
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(details.getByText("测试状态刷新失败，以下保留上次确认的记录。")).toBeTruthy();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5100);
+    });
+    expect(details.getByText("测试完成")).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
   expect(details.queryByRole("button", { name: "取消测试" })).toBeNull();
   expect(f.writes).toEqual(["/api/admin/diagnostic-jobs"]);
 });

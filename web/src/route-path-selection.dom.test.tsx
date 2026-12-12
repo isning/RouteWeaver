@@ -8,7 +8,7 @@ import { RoutePathSelectionEditor } from "./RoutePathSelectionEditor";
 import type { PublishedRoute } from "./PublishedRoutes";
 const json = (value: unknown, status=200) => new Response(JSON.stringify(value), {status,headers:{"Content-Type":"application/json"}});
 const route: PublishedRoute = {id:"line",name:"Line",deploymentId:"path",endpointIds:["entry"],hops:[{kind:"managed",endpointId:"entry"},{kind:"connector",connectorId:"a"}],publicHost:"127.0.0.1",publicPort:443,revisionToken:"route-r1",status:"draft",diagnostics:[]};
-const instance={id:"core",hostId:"host",adapterId:"routeweaver/managed-xray",version:"26.3.27-rw1",name:"Core"};
+const instance={id:"core",hostId:"host",adapterId:"routeweaver/managed-xray",version:"26.10.31-rw1",name:"Core"};
 const listener={id:"entry",instanceId:"core",name:"Entry",connection:{protocol:"vless",host:"0.0.0.0",port:443}};
 const deployment={id:"path",name:"Path",revisionToken:"dep-r1",ir:{schemaVersion:"1.0",id:"path",programs:[{instance,listener,egress:[],rules:[],resources:[],defaultAction:{kind:"forward",ref:"b"},connectors:[{id:"a",connection:{protocol:"socks",host:"secret-a.example",port:1080,password:"hidden-secret"}},{id:"b",via:"a",connection:{protocol:"socks",host:"secret-b.example",port:1080}}]}]}};
 const candidate={id:route.id,name:route.name,deploymentId:route.deploymentId,endpointIds:route.endpointIds,hops:[...route.hops!,{kind:"connector",connectorId:"b"}],publicHost:route.publicHost,publicPort:route.publicPort};

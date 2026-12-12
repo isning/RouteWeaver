@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { touchTargetMinimum } from "./target-size";
 import { settledTask } from "./ui-settled-task";
 
 // Actual production task, strict read-only loopback fixtures. No preview, batch
@@ -18,10 +19,11 @@ for (const width of [390, 1440]) {
       id: "core",
       name: "办公核心",
       hostId: "host",
-      adapterId: "routeweaver/xray",
-      version: "26.3.27",
+      adapterId: "routeweaver/managed-xray",
+      version: "26.10.31-rw1",
     };
     const fixtures: Record<string, unknown> = {
+      "/api/branding": { name: "RouteWeaver", timezone: "UTC+8", registration: "invite" },
       "/api/auth/me": {
         user: { id: "reviewer", name: "审查管理员", role: "admin" },
         csrfToken: "unused-read-only-fixture",
@@ -158,7 +160,7 @@ for (const width of [390, 1440]) {
         // 36px desktop actions (confirmations.tsx). Verify both that contract
         // and actual pointer reachability, not just an arbitrary rectangle.
         expect(bounds.height).toBeGreaterThanOrEqual(width < 640 ? 44 : 36);
-        expect(bounds.width).toBeGreaterThanOrEqual(44);
+        expect(bounds.width).toBeGreaterThanOrEqual(touchTargetMinimum(page));
         await action.click({ trial: true });
         expect(await action.evaluate((element) => {
           const box = element.getBoundingClientRect();

@@ -6,7 +6,7 @@ import { Metadata } from "./ui-patterns/metadata";
 import type { DataTableProps, DataTableHandle } from "./DataTable";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { TaskSheet, TaskDialog } from "@/ui-patterns/task-overlays";
+import { TaskDialog, TaskPage, TaskSheet } from "@/ui-patterns/task-overlays";
 import {
   Accordion,
   AccordionItem,
@@ -371,6 +371,7 @@ export function TemplatesPage({ admin = false }: { admin?: boolean }) {
     queryKey: ["collections"],
     queryFn: () => list<Collection>("/me/collections"),
   });
+  const [activeTab, setActiveTab] = useState("library");
   const [selected, setSelected] = useState<Template | null>(null);
   const [publishing, setPublishing] = useState(false);
   const [checking, setChecking] = useState<Binding | null>(null);
@@ -610,8 +611,16 @@ export function TemplatesPage({ admin = false }: { admin?: boolean }) {
           {!query.data?.length ? (
             <Section variant="plain">
               <EmptyState
+                icon={<BookOpen aria-hidden="true" />}
                 title="暂无可用模板"
-                description="管理员发布后可用。"
+                description={
+                  admin
+                    ? "发布可复用的客户端分流配置模板与节点处理预设，供成员直接选用。"
+                    : "选用平台发布的客户端分流配置模板与节点处理预设，快速构建规则与筛选步骤。"
+                }
+                points={[
+                  "基于模板创建仅生成独立草稿，不会修改已有的订阅来源、凭据或订阅链接",
+                ]}
               />
             </Section>
           ) : (
@@ -627,12 +636,23 @@ export function TemplatesPage({ admin = false }: { admin?: boolean }) {
                 count={{total:query.data.length,unit:"个模板",filtered:!!catalogTerm || kindFilter!=="all"}}
                 empty={<EmptyState title="没有匹配的模板" action={<ActionButton variant="outline" onClick={clearCatalog}>清除筛选</ActionButton>} />}
                 columns={[
-                  {title:"模板",render:(_,t)=><span className="font-medium wrap-anywhere">{t.name}</span>},
+                  {
+                    title: "模板",
+                    render: (_, t) => (
+                      <button
+                        type="button"
+                        className="table-name inline-flex min-w-0 items-center gap-2 rounded-sm text-left text-sm font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring wrap-anywhere"
+                        onClick={() => setSelected(t)}
+                      >
+                        {t.name}
+                      </button>
+                    ),
+                  },
                   {title:"类型",render:(_,t)=>kindLabel(t.kind)},
                   {title:"内容",render:(_,t)=>t.kind==="processing-preset" ? `${t.spec.steps?.length || 0} 个步骤` : <span className="flex flex-wrap gap-x-3 gap-y-1"><span>{t.spec.groups?.length || 0} 个策略组</span><span>{t.spec.rules?.length || 0} 条规则</span></span>},
                   {title:"版本",render:(_,t)=><Badge variant="secondary">v{t.version}</Badge>},
                   {title:"发布时间",render:(_,t)=>dateLabel(t.publishedAt)},
-                  {title:"操作",render:(_,t)=><TableRowActions name={t.name}><ActionButton variant="ghost" onClick={()=>setSelected(t)}>查看并使用</ActionButton></TableRowActions>},
+                  {title:"操作",align:"right",render:(_,t)=><TableRowActions name={t.name}><ActionButton variant="ghost" onClick={()=>setSelected(t)}>查看并使用</ActionButton></TableRowActions>},
                 ]}
               />
             </div>
@@ -654,8 +674,19 @@ export function TemplatesPage({ admin = false }: { admin?: boolean }) {
           <Section variant="plain">
             {!bindings.data?.length ? (
               <EmptyState
+                icon={<BookOpen aria-hidden="true" />}
                 title="暂无模板引用"
-                description="从模板库选择模板并应用。"
+                description="基于模板创建分流配置或节点集合后，可在此查看版本变化并同步更新。"
+                action={
+                  query.data?.length ? (
+                    <ActionButton
+                      variant="outline"
+                      onClick={() => setActiveTab("library")}
+                    >
+                      浏览模板库
+                    </ActionButton>
+                  ) : undefined
+                }
               />
             ) : (
               <>
@@ -751,6 +782,7 @@ export function TemplatesPage({ admin = false }: { admin?: boolean }) {
   ];
   return (
     <>
+      <div hidden={publishing} aria-hidden={publishing || undefined} className="min-w-0 space-y-6">
       <PageHeader
         title="模板与预设"
         action={
@@ -758,16 +790,16 @@ export function TemplatesPage({ admin = false }: { admin?: boolean }) {
             <ActionButton
               leadingIcon={<Plus aria-hidden="true" />}
               onClick={() => setPublishing(true)}
-              variant="outline"
+              variant="default"
             >
               发布模板
             </ActionButton>
           ) : undefined
         }
       />
-      <Tabs className="gap-6" defaultValue={String(catalogTabs[0]?.key ?? "")}>
-        {
-          <ScrollableTabsList>
+      <Tabs className="gap-5" value={activeTab} onValueChange={setActiveTab}>
+        <div className="border-b">
+          <ScrollableTabsList variant="line" className="gap-5 px-0">
             {catalogTabs.map((section) => (
               <TabsTrigger
                 key={section.key}
@@ -778,7 +810,7 @@ export function TemplatesPage({ admin = false }: { admin?: boolean }) {
               </TabsTrigger>
             ))}
           </ScrollableTabsList>
-        }
+        </div>
         {catalogTabs.map((section) => (
           <TabsContent
             className="mt-0"
@@ -798,6 +830,7 @@ export function TemplatesPage({ admin = false }: { admin?: boolean }) {
           onClose={() => setSelected(null)}
         />
       )}
+      </div>
       {publishing && (
         <PublishTemplate
           templates={query}
@@ -953,7 +986,7 @@ export function TemplatesPage({ admin = false }: { admin?: boolean }) {
                       : "当前引用无需更新"
                 }
               >
-                {"更新只修改草稿。检查配置后再单独发布订阅。"}
+                {"应用更新只会修改配置草稿，不会直接改动已发布的订阅；请先检查配置无误，再单独发布订阅。"}
               </Notice>
               {preview.diagnostics.length > 0 && (
                 <ul
@@ -1506,7 +1539,7 @@ function SelectTemplate({
           </div>
           <p className="muted text-sm text-muted-foreground">
             {mode === "copy"
-              ? "创建独立副本，后续由你单独维护。"
+              ? "仅复制当前版本内容，后续模板更新不影响此草稿。"
               : mode === "pinned"
                 ? "固定使用所选版本，后续由你决定是否更换版本。"
                 : "有新版本时先查看差异与兼容性，再决定是否更新。"}
@@ -1588,9 +1621,11 @@ function SelectTemplate({
             </label>
           ))}
           <Notice tone="info" title="只更新选中的草稿">
-            {
-              "保留来源与凭据。首次选择或更换另一模板会采用它的结构与默认设置；同一模板的版本更新会保留可合并的本地修改。发布订阅仍需单独确认。"
-            }
+            <p>你已添加的订阅来源与连接凭据会原样保留，线上订阅在单独确认发布前不会改变：</p>
+            <ul>
+              <li>首次应用或切换为其他模板时，将采用新模板的分流结构与默认设置。</li>
+              <li>跟进同一模板的新版本时，会尽量保留你可合并的本地自定义修改。</li>
+            </ul>
           </Notice>
         </div>
       </>
@@ -1619,7 +1654,7 @@ function SelectTemplate({
               return;
             submitting.current = true;
             const submit = submitButton.current;
-            const dialog = submit?.closest('[role="dialog"]');
+            const dialog = submit?.closest('[role="dialog"],[data-task-overlay="page"]');
             if (submit && dialog?.contains(document.activeElement))
               submit.focus();
             select.mutate({
@@ -1769,7 +1804,7 @@ function PublishTemplate({
     );
   };
   return (
-    <TaskDialog
+    <TaskPage
       title="发布共享模板"
       open={open}
       footer={null}
@@ -2037,7 +2072,7 @@ function PublishTemplate({
             setSpecError(null);
             submitting.current = true;
             const submit = submitButton.current;
-            const dialog = submit?.closest('[role="dialog"]');
+            const dialog = submit?.closest('[role="dialog"],[data-task-overlay="page"]');
             if (submit && dialog?.contains(document.activeElement))
               submit.focus();
             publish.mutate({
@@ -2054,6 +2089,6 @@ function PublishTemplate({
           发布 v{nextVersion}
         </ActionButton>
       </div>
-    </TaskDialog>
+    </TaskPage>
   );
 }

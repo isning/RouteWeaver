@@ -14,8 +14,10 @@ it("finds local test history without writes and retains details when a status up
     target: { ...target, name: `Target ${i}` }, kind: "connectivity", pathMode: "node_direct",
     maxBytes: 0, timeoutSeconds: 10, requestedAt: "2026-11-17T00:00:00Z", expiresAt: "2026-11-17T00:02:00Z",
     direction: "node_to_target", estimatedMaxBytes: 0, costBasis: "application_payload",
+    result: undefined as {status: string; code: string; action: string; httpStatus: number; durationMs: number} | undefined,
     status: i < 7 ? "succeeded" : i === 11 ? "future-state" : "failed",
   }));
+  jobs[0].result = { status: "succeeded", code: "completed", action: "", httpStatus: 200, durationMs: 42 };
   const unexpected: string[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const data: Record<string, unknown> = {
@@ -28,6 +30,7 @@ it("finds local test history without writes and retains details when a status up
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><UIProviders><DiagnosticsPanel host={{ id: "host", name: "Host", address: "example.test" }} instances={[]} /></UIProviders></QueryClientProvider>);
   await screen.findByText("Target 0");
+  expect(screen.getByText("42 ms")).toBeTruthy();
   await userEvent.click(screen.getByRole("button", { name: "下一页" }));
   const tools = screen.getByRole("search", { name: "查找测试记录" });
   await userEvent.click(within(tools).getByRole("combobox", { name: "筛选测试状态" }));
@@ -38,15 +41,31 @@ it("finds local test history without writes and retains details when a status up
   expect(screen.getAllByRole("button", { name: "查看测试结果" })).toHaveLength(1);
   await userEvent.click(screen.getByRole("button", { name: "查看测试结果" }));
   const details = within(screen.getByRole("dialog", { name: "测试详情" }));
+  expect(details.getByText("请求耗时")).toBeTruthy();
+  expect(details.getByText("42 ms")).toBeTruthy();
   jobs[0].status = "failed";
+  jobs[0].result = { status: "failed", code: "http_rejected", action: "目标拒绝了请求", httpStatus: 503, durationMs: 65 };
   await userEvent.click(details.getByRole("button", { name: "刷新结果" }));
   await details.findByText("测试失败");
+  expect(details.getByText("目标拒绝了请求")).toBeTruthy();
+  expect(details.getByText("http_rejected")).toBeTruthy();
+  expect(details.getByText("HTTP 503")).toBeTruthy();
+  expect(details.queryByText("请求耗时")).toBeNull();
   expect(details.getByText("Target 0")).toBeTruthy();
   await userEvent.click(details.getByRole("button", { name: "关闭" }));
   await waitFor(() => expect(document.activeElement).toBe(search));
   expect(screen.getByText("没有匹配的测试记录")).toBeTruthy();
   await userEvent.click(screen.getByRole("button", { name: "清除筛选" }));
   expect(document.activeElement).toBe(search);
+  expect(screen.getByText("HTTP 503")).toBeTruthy();
+  expect(screen.queryByText("65 ms")).toBeNull();
+  for (const term of ["HTTP 503", "http_rejected"]) {
+    await userEvent.clear(search);
+    await userEvent.type(search, term);
+    expect(screen.getByText("Target 0")).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "查看测试结果" })).toHaveLength(1);
+  }
+  await userEvent.clear(search);
   await userEvent.click(within(tools).getByRole("combobox", { name: "筛选测试状态" }));
   await userEvent.click(screen.getByRole("option", { name: "future-state" }));
   expect(screen.getByText("Target 11")).toBeTruthy();

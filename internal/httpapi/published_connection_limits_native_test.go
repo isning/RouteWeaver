@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"crypto/tls"
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
@@ -154,14 +155,27 @@ func awaitPublishedStreams(t *testing.T, admin *http.Client, base, user string, 
 	}
 }
 func openPublishedStream(entry, target int, uuid, payload string) (net.Conn, error) {
-	c, e := dialPublishedEntry(entry, nil)
+	return openPublishedStreamWithTLS(entry, target, uuid, payload, nil)
+}
+
+func openPublishedStreamWithTLS(entry, target int, uuid, payload string, config *tls.Config) (net.Conn, error) {
+	return openPublishedStreamAt(fmt.Sprintf("127.0.0.1:%d", entry), target, uuid, payload, config)
+}
+
+func openPublishedStreamAt(address string, target int, uuid, payload string, config *tls.Config) (net.Conn, error) {
+	return openPublishedStreamTo(address, target, []byte{1, 127, 0, 0, 1}, uuid, payload, config)
+}
+
+func openPublishedStreamTo(address string, target int, targetAddress []byte, uuid, payload string, config *tls.Config) (net.Conn, error) {
+	c, e := dialPublishedAddress(address, config)
 	if e != nil {
 		return nil, e
 	}
 	c.SetDeadline(time.Now().Add(2 * time.Second))
 	credential, _ := hex.DecodeString(strings.ReplaceAll(uuid, "-", ""))
 	header := append([]byte{0}, credential...)
-	header = append(header, 0, 1, byte(target>>8), byte(target), 1, 127, 0, 0, 1)
+	header = append(header, 0, 1, byte(target>>8), byte(target))
+	header = append(header, targetAddress...)
 	header = append(header, []byte(payload)...)
 	if _, e = c.Write(header); e != nil {
 		c.Close()

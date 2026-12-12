@@ -29,14 +29,43 @@ func QueuePrincipalMigrationForTest(t *testing.T, s *store.Store, owner string, 
 	fresh.SubjectID = "new-output-subject"
 	fresh.CredentialVersion = "new-output-v1"
 	fresh.Credential = domain.PrincipalCredential{UUID: "22222222-2222-4222-8222-222222222222"}
-	candidate.IR.Programs[0].Principals = append(candidate.IR.Programs[0].Principals, fresh)
 	var route domain.PublishedRoute
 	s.Get("published-routes", fresh.RouteID, &route)
-	conn, err := domain.PublicPrincipalConnection(route, candidate.IR.Programs[0].Listener, fresh)
+	endpoints := make([]domain.ManagedEndpoint, 0, len(route.EndpointIDs))
+	for _, endpointID := range route.EndpointIDs {
+		for _, program := range candidate.IR.Programs {
+			if program.Listener.ID == endpointID {
+				endpoints = append(endpoints, program.Listener)
+				break
+			}
+		}
+	}
+	entryIndex := -1
+	for i := range candidate.IR.Programs {
+		if candidate.IR.Programs[i].Listener.ID == route.Path.Entry {
+			entryIndex = i
+		}
+	}
+	if entryIndex < 0 || len(endpoints) != len(route.EndpointIDs) {
+		t.Fatal("migration test route listeners missing")
+	}
+	var transit []TransitCredentialBinding
+	if len(endpoints) > 1 {
+		baseAction, err := h.publishedPathAction(candidate.IR, route, endpoints)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fresh.Action, transit, _, err = h.provisionPublishedTransit(&candidate.IR, route, endpoints, fresh, baseAction)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	candidate.IR.Programs[entryIndex].Principals = append(candidate.IR.Programs[entryIndex].Principals, fresh)
+	conn, err := domain.PublicPrincipalConnectionForPrograms(route, candidate.IR.Programs[entryIndex].Listener, candidate.IR.Programs, fresh)
 	if err != nil {
 		t.Fatal(err)
 	}
-	grant := PublicEntryGrant{ID: "new-output-grant", UserID: owner, RouteID: route.ID, PublishedRouteID: route.ID, SubjectID: fresh.SubjectID, DeploymentID: before.ID, CredentialVersion: fresh.CredentialVersion, Connection: conn, OutputID: "new-output", OutputRevision: "output-v1"}
+	grant := PublicEntryGrant{ID: "new-output-grant", UserID: owner, RouteID: route.ID, PublishedRouteID: route.ID, SubjectID: fresh.SubjectID, DeploymentID: before.ID, CredentialVersion: fresh.CredentialVersion, Connection: conn, RouteAction: fresh.Action, TransitCredentials: transit, OutputID: "new-output", OutputRevision: "output-v1"}
 	if err = s.TenantPut(owner, "output-attribution-intents", "new-output", map[string]string{"revision": "output-v1", "state": "reserved"}); err != nil {
 		t.Fatal(err)
 	}

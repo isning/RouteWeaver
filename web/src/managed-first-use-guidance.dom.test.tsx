@@ -8,7 +8,7 @@ import { ownedClickScenario } from "./test-support/owned-click-scenario";
 import type { ServerDeployment, Validation } from "./types";
 
 const missingPrincipals =
-  "MANAGED_PRINCIPALS_REQUIRED: authenticated VLESS principals required";
+  "MANAGED_PRINCIPALS_REQUIRED: authenticated VLESS or Trojan TCP/TLS principals required";
 const clients: QueryClient[] = [];
 
 beforeEach(() => {
@@ -53,7 +53,7 @@ function setup({
           hostId: "first-host",
           name: "首次配置受管核心",
           adapterId: "routeweaver/managed-xray",
-          version: "26.3.27-rw1",
+          version: "26.10.31-rw1",
         },
         listener: {
           id: "first-listener",
@@ -183,7 +183,7 @@ const unknownCases: {
   { name: "a similar code prefix", diagnostics: ["MANAGED_PRINCIPALS_REQUIRED_NEW: authenticated VLESS principals required"] },
   { name: "a different message for the same code", diagnostics: ["MANAGED_PRINCIPALS_REQUIRED: additional configuration required"] },
   { name: "an embedded known diagnostic", diagnostics: [`upstream validation failed: ${missingPrincipals}`] },
-  { name: "a non-VLESS listener", change: (draft) => { draft.ir.programs[0].listener.connection.protocol = "socks"; } },
+  { name: "an unsupported listener protocol", change: (draft) => { draft.ir.programs[0].listener.connection.protocol = "hysteria2"; } },
   { name: "a different adapter", change: (draft) => { draft.ir.programs[0].instance.adapterId = "routeweaver/xray"; } },
   { name: "an unrecognized managed version", change: (draft) => { draft.ir.programs[0].instance.version = "future-version"; } },
   { name: "a non-principal listener", change: (draft) => { delete draft.ir.programs[0].listener.authentication; } },

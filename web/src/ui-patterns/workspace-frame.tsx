@@ -143,7 +143,7 @@ export function WorkspaceFrame({
         <div
           className={cn(
             "workspace-header min-w-0",
-            !contained && "px-4 pt-6 pb-5 sm:px-6",
+            !contained && "px-4 pt-4 pb-6 sm:px-6 sm:pt-6",
           )}
         >
           <PageContent kind={contentKind} fluid={!!nestedContext}>

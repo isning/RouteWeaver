@@ -109,6 +109,7 @@ async function fixture(
     capabilities: [],
   });
   const reads: Record<string, unknown> = {
+    "/api/branding": { name: "RouteWeaver", registration: "invite", timezone: "UTC+8" },
     "/api/auth/me": {
       user: {
         id: "synthetic-endpoint-admin",
@@ -137,7 +138,7 @@ async function fixture(
       return reject();
     if (!url.pathname.startsWith("/api/")) {
       const staticPath =
-        ["/", "/favicon.ico", "/@vite/client", "/@react-refresh"].includes(
+        ["/", "/favicon.ico", "/theme-init.js", "/icons/app-192.png", "/@vite/client", "/@react-refresh"].includes(
           url.pathname,
         ) ||
         /^\/(?:src|node_modules|assets)\/[^?#]+\.(?:[cm]?[jt]sx?|css|woff2?|ttf|svg)$/.test(
@@ -498,8 +499,8 @@ for (const journey of [
     });
     const http = await fixture(page, baseURL, journey.scenario),
       failures: unknown[] = [];
-    const editor = page.getByRole("dialog", { name: "添加端点", exact: true });
-    const mountedEditor = page.getByRole("dialog", {
+    const editor = page.getByRole("region", { name: "添加端点", exact: true });
+    const mountedEditor = page.getByRole("region", {
       name: "添加端点",
       exact: true,
       includeHidden: true,

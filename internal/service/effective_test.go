@@ -67,3 +67,22 @@ func TestEffectiveAccessSameServiceTiesDoNotStackAndOverridesCanDenyAll(t *testi
 		}
 	}
 }
+
+func TestEntitlementDoesNotServeBeforeItsCycleAnchor(t *testing.T) {
+	start := time.Date(2026, 11, 1, 0, 0, 0, 0, service.DefaultLocation)
+	anchor := start.Add(48 * time.Hour)
+	for _, mode := range []string{"monthly", "anniversary", "fixed-days", "none"} {
+		t.Run(mode, func(t *testing.T) {
+			policy := service.CyclePolicy{Mode: mode, Day: anchor.Day(), Days: 30, Anchor: anchor, Timezone: "UTC+8"}
+			in := service.PolicyInput{UserID: "account", Enabled: true, QuotaBytes: 100, Entitlement: service.Entitlement{UserID: "account", StartsAt: start, Cycle: policy}, DirectRouteIDs: []string{"route"}}
+			before := service.ResolvePolicy(in, anchor.Add(-time.Nanosecond))
+			if before.Status != "not-started" || before.AllowsRoute("route") || before.QuotaBytes != 0 {
+				t.Fatalf("service or quota was available before cycle anchor: %+v", before)
+			}
+			atAnchor := service.ResolvePolicy(in, anchor)
+			if atAnchor.Status != "active" || !atAnchor.AllowsRoute("route") || atAnchor.QuotaBytes != 100 {
+				t.Fatalf("service and quota did not start at cycle anchor: %+v", atAnchor)
+			}
+		})
+	}
+}

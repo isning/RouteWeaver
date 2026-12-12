@@ -70,7 +70,7 @@ function setup(
   const instance = {
     id: "core",
     hostId: "host",
-    adapterId: "routeweaver/xray",
+    adapterId: "routeweaver/managed-xray",
     version: "26.9.28",
   };
   const listener = {
@@ -169,7 +169,7 @@ it("guides a saved TLS-invalid draft to repair and keeps the exact diagnostic av
   owner.assertActive();
   await user.click(within(detail).getByRole("button", { name: "编辑并修复" }));
   owner.assertActive();
-  const editor = await screen.findByRole("dialog", {
+  const editor = await screen.findByRole("region", {
     name: "编辑 Office path",
   });
   owner.assertActive();
@@ -221,7 +221,7 @@ it("makes a fresh validation failure actionable without offering application con
   owner.assertActive();
   await user.click(within(review).getByRole("button", { name: "编辑并修复" }));
   owner.assertActive();
-  const editor = await screen.findByRole("dialog", {
+  const editor = await screen.findByRole("region", {
     name: "编辑 Office path",
   });
   owner.assertActive();
@@ -288,7 +288,7 @@ it("lets a successful server recheck clear stale diagnostics while preserving ap
   owner.assertActive();
   await user.click(
     within(review).getByRole("checkbox", {
-      name: "已确认目标实例可执行当前额度策略",
+      name: "确认按已入账用量同步额度停用",
     }),
   );
   owner.assertActive();
@@ -333,7 +333,7 @@ async function consentToPublication(owner: ScenarioOwner) {
   owner.assertActive();
   await user.click(
     within(review).getByRole("checkbox", {
-      name: "已确认目标实例可执行当前额度策略",
+      name: "确认按已入账用量同步额度停用",
     }),
   );
   owner.assertActive();
@@ -492,7 +492,7 @@ it("makes an adopted current receipt secondary and requires fresh review, withou
   expect(
     (
       within(review).getByRole("checkbox", {
-        name: "已确认目标实例可执行当前额度策略",
+        name: "确认按已入账用量同步额度停用",
       }) as HTMLInputElement
     ).getAttribute("aria-checked"),
   ).toBe("false");

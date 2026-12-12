@@ -61,7 +61,7 @@ function setup(withSession = false, lookupGate?: Promise<unknown>) {
   const instance = {
     id: "core",
     hostId: "host",
-    adapterId: "routeweaver/xray",
+    adapterId: "routeweaver/managed-xray",
     version: "26.9.28",
   };
   const listener = {
@@ -254,7 +254,7 @@ it("requires explicit reload and fresh consent when the saved path changes after
   );
   await user.click(
     within(review).getByRole("checkbox", {
-      name: "已确认目标实例可执行当前额度策略",
+      name: "确认按已入账用量同步额度停用",
     }),
   );
   await user.click(within(review).getByRole("button", { name: /^返\s*回$/ }));
@@ -302,7 +302,7 @@ it("requires explicit reload and fresh consent when the saved path changes after
   );
   await user.click(
     within(review).getByRole("checkbox", {
-      name: "已确认目标实例可执行当前额度策略",
+      name: "确认按已入账用量同步额度停用",
     }),
   );
   await user.click(apply);
@@ -391,7 +391,7 @@ it("does not attach a late check to a newly saved revision of the same path", as
   await user.click(
     within(detail).getByRole("button", { name: "编辑转发路径" }),
   );
-  const editor = await screen.findByRole("dialog", {
+  const editor = await screen.findByRole("region", {
     name: "编辑 Office path",
   });
   await user.clear(

@@ -6,6 +6,9 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"net/http"
+	"strings"
+
+	"routeweaver/internal/render"
 )
 
 func (h *server) generateRealityKeys(w http.ResponseWriter, _ *http.Request) {
@@ -25,4 +28,20 @@ func (h *server) generateRealityKeys(w http.ResponseWriter, _ *http.Request) {
 		"publicKey":  base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes()),
 		"shortId":    hex.EncodeToString(shortID[:]),
 	})
+}
+
+func (h *server) generateListenerECHKeys(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		PublicName string `json:"publicName"`
+	}
+	if !decode(w, r, &input) {
+		return
+	}
+	key, config, err := render.GenerateListenerECHPair(strings.ToLower(strings.TrimSpace(input.PublicName)))
+	if err != nil {
+		fail(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]string{"privateKey": key, "publicConfig": config})
 }

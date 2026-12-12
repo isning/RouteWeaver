@@ -88,7 +88,7 @@ func TestManagedNativeBrokerEOFStopsActivePayloadAndPersistsFinalJournal(t *test
 	})
 	port := freeLoopbackPort(t)
 	native := fmt.Sprintf(`{"log":{"loglevel":"none"},"inbounds":[{"tag":"entry","listen":"127.0.0.1","port":%d,"protocol":"vless","settings":{"decryption":"none","clients":[{"id":"00112233-4455-6677-8899-aabbccddeeff","email":"subject"}]},"streamSettings":{"network":"tcp","security":"none"}}],"outbounds":[{"tag":"direct","protocol":"freedom"}]}`, port)
-	policy := entrypolicy.Descriptor{SchemaVersion: 1, AdapterID: ManagedXrayID, RuntimeVersion: ManagedXrayVersion, CoreVersion: "26.3.27", DestinationPolicy: entrypolicy.DestinationPolicy{AllowCIDRs: []string{"127.0.0.1/32"}}, Bindings: []entrypolicy.Binding{{SubjectID: "subject", AccountID: "account", RouteID: "route", EntryID: "entry", InboundTag: "entry", CredentialVersion: "credential", PolicyRevision: "policy", CycleID: "cycle"}}}
+	policy := entrypolicy.Descriptor{SchemaVersion: 1, AdapterID: ManagedXrayID, RuntimeVersion: ManagedXrayVersion, CoreVersion: "26.10.31", DestinationPolicy: entrypolicy.DestinationPolicy{AllowCIDRs: []string{"127.0.0.1/32"}}, Bindings: []entrypolicy.Binding{{SubjectID: "subject", AccountID: "account", RouteID: "route", EntryID: "entry", InboundTag: "entry", CredentialVersion: "credential", PolicyRevision: "policy", CycleID: "cycle"}}}
 	policyBytes, err := json.Marshal(policy)
 	if err != nil {
 		t.Fatal(err)

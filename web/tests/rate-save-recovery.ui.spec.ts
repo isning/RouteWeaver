@@ -17,7 +17,7 @@ const routeName = "合成办公线路：研发团队日常协作";
 const failure = "倍率记录暂时无法刷新";
 const mismatch = "保存结果无法核对，请检查倍率记录，避免重复保存。";
 const consequence =
-  "每次保存创建独立倍率版本，保存后锁定；历史记录沿用原版本。";
+  "保存后会新增一条按时间生效的倍率记录且不可直接修改；如需再次调整，请新建一条更晚生效的记录，已记账流量不受影响。";
 type Rate = {
   id: string;
   routeId: string;
@@ -37,6 +37,7 @@ async function installFixture(
     throw new Error("Synthetic rate recovery requires a loopback origin");
   const origin = new URL(baseURL).origin;
   const fixtures: Record<string, unknown> = {
+    "/api/branding": { name: "RouteWeaver" },
     "/api/auth/me": {
       user: { id: "synthetic-rate-admin", name: "合成管理员", role: "admin" },
       csrfToken: "synthetic-rate-recovery",

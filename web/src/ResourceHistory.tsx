@@ -207,7 +207,7 @@ export function ResourceHistory({ nodeId, latest }: { nodeId: string; latest?: N
       {query.isPending && <p role="status" className="text-sm text-muted-foreground">{query.isPaused ? "等待网络连接" : "正在读取趋势…"}</p>}
       {!query.isPending && !query.isError && (!data || !validWindow) && <p role="status" className="text-sm text-muted-foreground">趋势数据尚未确定，请重试。</p>}
       {data && !data.available && <p role="status" className="text-sm text-muted-foreground">历史存储容量已满，当前资源数据仍可查看。</p>}
-      {data?.available && validWindow && !points.length && <p role="status" className="text-sm text-muted-foreground">最近 {windowLabel}没有历史数据。收到新的资源上报后开始记录。</p>}
+      {data?.available && validWindow && !points.length && <p role="status" className="text-sm text-muted-foreground">最近 {windowLabel}没有历史数据。</p>}
       {data && validWindow && !!points.length && <>
         {stale && <p role="status" className="text-xs text-muted-foreground">最后采样 {dateLabel(last!.observedAt)}，较早的数据不代表当前状态。</p>}
         <div className="grid min-w-0 gap-6 lg:grid-cols-2">
@@ -218,7 +218,7 @@ export function ResourceHistory({ nodeId, latest }: { nodeId: string; latest?: N
         <section aria-label="网卡流量" className="space-y-4 border-t pt-4">
           <h3 className="text-sm font-semibold">网卡流量</h3>
           {interfaces.length ? <div className="grid min-w-0 gap-4 lg:grid-cols-2">
-            {interfaces.map(name => <div key={name} className="min-w-0 rounded-lg border p-3">
+            {interfaces.map(name => <div key={name} className="min-w-0">
               <Series key={`${nodeId}:${range}:${name}`} title={name}
                 points={points.map(point => {
                   const rates = Object.hasOwn(point.interfaceRates ?? {}, name) ? point.interfaceRates?.[name] : undefined;
@@ -226,7 +226,7 @@ export function ResourceHistory({ nodeId, latest }: { nodeId: string; latest?: N
                 })}
                 start={start} end={end} interval={data.intervalSeconds} windowLabel={windowLabel} format={formatRate} fields={trafficFields} />
             </div>)}
-          </div> : <p className="text-sm text-muted-foreground">收到新的网卡采样后，将按接口显示接收与发送速率</p>}
+          </div> : <p className="text-sm text-muted-foreground">当前采样不含分网卡速率数据。</p>}
         </section>
         <Collapsible open={tableOpen} onOpenChange={setTableOpen} className="min-w-0 space-y-2">
           <CollapsibleTrigger asChild><Button variant="outline" size="sm">{tableOpen ? "收起" : "查看"}采样数据（{points.length} 条）</Button></CollapsibleTrigger>
@@ -236,7 +236,7 @@ export function ResourceHistory({ nodeId, latest }: { nodeId: string; latest?: N
                 <TableHeader><TableRow>
                   <TableHead scope="col">采样时间（UTC+8）</TableHead>
                   <TableHead scope="col" className="text-right">CPU</TableHead><TableHead scope="col" className="text-right">内存使用率</TableHead>
-                  <TableHead scope="col" className="text-right">接收（B/s）</TableHead><TableHead scope="col" className="text-right">发送（B/s）</TableHead>
+                  <TableHead scope="col" className="text-right">已用内存</TableHead><TableHead scope="col" className="text-right">总内存</TableHead>
                 </TableRow></TableHeader>
                 <TableBody>{points.map((point, index) => <TableRow key={`${point.observedAt}-${index}`}>
                   <TableCell><time dateTime={point.observedAt}>{dateLabel(point.observedAt)}</time></TableCell>

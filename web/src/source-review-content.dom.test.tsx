@@ -28,8 +28,8 @@ const source: Source = {
     diagnostics: [
       {
         code: "connection-extraction",
-        message:
-          "Only connection options are imported; routing, DNS, groups, providers and other full-configuration settings are not migrated.",
+        message: "Only connection options are imported; full-configuration settings are not migrated.",
+        sections: ["DNS", "路由"],
       },
       {
         code: "non-connection-outbound",
@@ -42,6 +42,18 @@ const source: Source = {
         message:
           "A policy or built-in outbound was not imported as a connection option.",
         ...{ index: 3 },
+      },
+      {
+        code: "non-connection-endpoint",
+        message:
+          "A sing-box endpoint was not imported as a connection option; this endpoint type is not supported by the source importer.",
+        ...{ index: 4 },
+      },
+      {
+        code: "non-connection-xray-outbound",
+        message:
+          "An Xray direct, block or unsupported outbound was not imported as a connection option.",
+        ...{ index: 5 },
       },
       { code: "future-check", message: "Review this newly supported setting" },
       "Another import warning",
@@ -98,13 +110,26 @@ it("groups only known extraction limits, keeps repeated omissions and other warn
   expect(within(dialog).getAllByText("仅导入连接选项")).toHaveLength(1);
   expect(within(dialog).getAllByRole("alert")).toHaveLength(3);
   expect(
-    within(dialog).getByText("已跳过分流、DNS、分组等其他配置。"),
+    within(dialog).getByText("完整配置中的其他设置不会随节点导入。"),
   ).toBeTruthy();
+  expect(within(dialog).getByText("未迁移：DNS、路由")).toBeTruthy();
   expect(
     within(dialog).getByText("已跳过内置直连、拦截和策略分组，仅提取连接选项。"),
   ).toBeTruthy();
+  expect(
+    within(dialog).getByText(
+      "已跳过不支持的端点类型，仅提取可作为连接选项的条目。",
+    ),
+  ).toBeTruthy();
   expect(within(dialog).getByText("（2 条提示）")).toBeTruthy();
   expect(within(dialog).getByText("原始条目：第 2、3 项")).toBeTruthy();
+  expect(within(dialog).getByText("原始条目：第 4 项")).toBeTruthy();
+  expect(
+    within(dialog).getByText(
+      "已跳过 Xray 直连、拦截或其他非代理出站，仅提取可作为连接选项的条目。",
+    ),
+  ).toBeTruthy();
+  expect(within(dialog).getByText("原始条目：第 5 项")).toBeTruthy();
   expect(within(dialog).getAllByText("导入需注意")).toHaveLength(2);
   expect(
     within(dialog).getByText("Review this newly supported setting"),

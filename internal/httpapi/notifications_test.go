@@ -160,3 +160,58 @@ func TestNotificationHTTPRejectsStaleReviewedExternalSettings(t *testing.T) {
 		t.Fatalf("in-app test unexpectedly blocked: %d %s", code, raw)
 	}
 }
+
+func TestDiscordNotificationSettingsAreWriteOnlyAndRevisionBound(t *testing.T) {
+	_, srv := makeServer(t)
+	settingsPath := srv.URL + "/api/admin/notification-settings"
+	code, raw := adminNotificationRequest(t, settingsPath, "GET", nil)
+	var current notifications.SettingsView
+	if code != 200 || json.Unmarshal(raw, &current) != nil {
+		t.Fatalf("read notification settings: %d", code)
+	}
+	fixtureURL := "https://discord.com/api/webhooks/123/fixture-only"
+	input := notifications.SettingsInput{
+		Settings: current.Settings, DiscordOverride: &notifications.DiscordSettings{Enabled: true},
+		DiscordWebhookURL: &fixtureURL,
+	}
+	code, raw = adminNotificationRequest(t, settingsPath, "PUT", input)
+	if code != 200 || bytes.Contains(raw, []byte(fixtureURL)) || json.Unmarshal(raw, &current) != nil ||
+		!current.DiscordWebhookSet || !current.Discord.Enabled {
+		t.Fatalf("save Discord settings: %d", code)
+	}
+	code, raw = adminNotificationRequest(t, settingsPath, "PUT", notifications.SettingsInput{Settings: current.Settings})
+	if code != 200 || bytes.Contains(raw, []byte(fixtureURL)) || json.Unmarshal(raw, &current) != nil ||
+		!current.DiscordWebhookSet || !current.Discord.Enabled {
+		t.Fatalf("unrelated settings update changed Discord configuration: %d", code)
+	}
+	code, _ = adminNotificationRequest(t, srv.URL+"/api/admin/notifications/test", "POST",
+		map[string]any{"channel": "discord", "expectedSettingsRevision": current.Revision - 1})
+	if code != 409 {
+		t.Fatalf("stale Discord test did not fail before transport: %d", code)
+	}
+}
+
+func TestTelegramNotificationSettingsHideBotToken(t *testing.T) {
+	_, srv := makeServer(t)
+	path := srv.URL + "/api/admin/notification-settings"
+	code, raw := adminNotificationRequest(t, path, "GET", nil)
+	var settings notifications.SettingsView
+	if code != 200 || json.Unmarshal(raw, &settings) != nil {
+		t.Fatalf("load settings: %d", code)
+	}
+	token := "123:fixture-only"
+	input := notifications.SettingsInput{
+		Settings: settings.Settings, TelegramBotToken: &token,
+		TelegramOverride: &notifications.TelegramSettings{Enabled: true, ChatID: "-100123"},
+	}
+	code, raw = adminNotificationRequest(t, path, "PUT", input)
+	if code != 200 || bytes.Contains(raw, []byte(token)) || json.Unmarshal(raw, &settings) != nil ||
+		!settings.TelegramBotTokenSet || settings.Telegram.ChatID != "-100123" {
+		t.Fatalf("save Telegram settings: %d", code)
+	}
+	code, _ = adminNotificationRequest(t, srv.URL+"/api/admin/notifications/test", "POST",
+		map[string]any{"channel": "telegram", "expectedSettingsRevision": settings.Revision - 1})
+	if code != 409 {
+		t.Fatalf("stale Telegram test did not fail before transport: %d", code)
+	}
+}

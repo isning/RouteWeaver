@@ -196,7 +196,7 @@ export function SessionBoundary({
             <LoadingState layout="form" label="正在确认登录状态" />
           )}
           {snapshot.phase === "offline" && (
-            <div className="space-y-4 rounded-xl border bg-card p-6 text-card-foreground">
+            <div className="space-y-4 rounded-lg border bg-card p-6 text-card-foreground">
               <Notice tone="error" title="暂时无法确认登录状态">
                 {snapshot.error?.message}
               </Notice>

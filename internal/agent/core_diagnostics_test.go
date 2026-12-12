@@ -37,7 +37,7 @@ func TestCoreDiagnosticsCaptureIsBoundedPrivateAndReplayedAfterRestart(t *testin
 	if e != nil {
 		t.Fatal(e)
 	}
-	writer := w.NewWriter("routeweaver/xray", "26.3.27")
+	writer := w.NewWriter(agent.ManagedXrayID, agent.ManagedXrayVersion)
 	io.WriteString(writer, certificateFailure[:50])
 	io.WriteString(writer, certificateFailure[50:]+"\n")
 	io.WriteString(writer, "from tcp:PRIVATE:12 accepted tcp:SECRET:443\n")
@@ -73,7 +73,7 @@ func TestCoreDiagnosticsCaptureIsBoundedPrivateAndReplayedAfterRestart(t *testin
 	if r.reports[1].Digest != original.Digest || r.reports[1].Sequence != original.Sequence {
 		t.Fatal("pending retry changed")
 	}
-	unsupported := w.NewWriter("routeweaver/managed-xray", "26.2.6")
+	unsupported := w.NewWriter(agent.ManagedXrayID, "26.2.6")
 	io.WriteString(unsupported, certificateFailure+"\n")
 	unsupported.Close()
 	if e = w.Flush(context.Background(), r); e != nil {
@@ -86,7 +86,7 @@ func TestCoreDiagnosticsCaptureIsBoundedPrivateAndReplayedAfterRestart(t *testin
 func TestCoreDiagnosticsNativeValidationCapturesCategoryNotRawError(t *testing.T) {
 	root := t.TempDir()
 	binary := filepath.Join(root, "core")
-	script := "#!/bin/sh\nif [ \"$1\" = version ]; then echo 'Xray 26.3.27'; exit 0; fi\nprintf '%s\\n' '" + certificateFailure + "'\nexit 1\n"
+	script := "#!/bin/sh\nif [ \"$1\" = version ]; then echo 'RouteWeaver managed-xray " + agent.ManagedXrayVersion + " Xray 26.10.31'; exit 0; fi\nprintf '%s\\n' '" + certificateFailure + "'\nexit 1\n"
 	if e := os.WriteFile(binary, []byte(script), 0700); e != nil {
 		t.Fatal(e)
 	}
@@ -96,7 +96,7 @@ func TestCoreDiagnosticsNativeValidationCapturesCategoryNotRawError(t *testing.T
 		t.Fatal(e)
 	}
 	defer w.Close()
-	checker, e := agent.NewNativeChecker("routeweaver/xray", "26.3.27", binary, time.Second)
+	checker, e := agent.NewManagedXrayChecker(binary, time.Second)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -104,7 +104,14 @@ func TestCoreDiagnosticsNativeValidationCapturesCategoryNotRawError(t *testing.T
 	if e != nil {
 		t.Fatal(e)
 	}
-	d := agent.Desired{Scope: scope, AdapterID: "routeweaver/xray", CoreVersion: "26.3.27", EntryFile: "config.json", Artifacts: []domain.Artifact{{Path: "config.json", Content: "{}"}}}
+	policyJSON := `{"schemaVersion":1,"adapterId":"` + agent.ManagedXrayID + `","runtimeVersion":"` + agent.ManagedXrayVersion + `","coreVersion":"26.10.31","bindings":[{"subjectId":"s1","accountId":"a1","routeId":"r1","entryId":"e1","inboundTag":"entry","credentialVersion":"v1","policyRevision":"p1","cycleId":"c1"}]}`
+	if e = os.WriteFile(filepath.Join(root, "config.json"), []byte("{}"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.WriteFile(filepath.Join(root, "entry-policy.json"), []byte(policyJSON), 0600); e != nil {
+		t.Fatal(e)
+	}
+	d := agent.Desired{Scope: scope, AdapterID: agent.ManagedXrayID, CoreVersion: agent.ManagedXrayVersion, EntryFile: "config.json", Artifacts: []domain.Artifact{{Path: "config.json", Content: "{}"}, {Path: "entry-policy.json", Content: policyJSON}}}
 	if e = supervisor.Validate(context.Background(), agent.Staged{Desired: d, Directory: root, Root: root}); e == nil {
 		t.Fatal("bad check succeeded")
 	}
@@ -126,7 +133,7 @@ func TestCoreDiagnosticsFloodDoesNotGrowPendingOrBlockWriters(t *testing.T) {
 	}
 	defer w.Close()
 	for n := 0; n < 400; n++ {
-		writer := w.NewWriter("routeweaver/xray", "26.3.27")
+		writer := w.NewWriter(agent.ManagedXrayID, agent.ManagedXrayVersion)
 		io.WriteString(writer, certificateFailure+"\n")
 		writer.Close()
 	}

@@ -98,11 +98,11 @@ func (p CyclePolicy) Window(now time.Time) (CycleWindow, error) {
 	now = now.In(DefaultLocation)
 	a := p.Anchor.In(DefaultLocation)
 	w := CycleWindow{Start: a, Timezone: "UTC+8"}
-	if p.Mode == "none" {
-		return w, nil
-	}
 	if now.Before(a) {
 		w.NextReset = &a
+		return w, nil
+	}
+	if p.Mode == "none" {
 		return w, nil
 	}
 	if p.Mode == "fixed-days" {

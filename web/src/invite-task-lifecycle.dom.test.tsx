@@ -31,7 +31,7 @@ function mount() {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url, init) => {
-      if (url === "/api/invites" && init?.method === "POST") {
+      if ((url === "/api/invites" || url === "/api/invites/batch") && init?.method === "POST") {
         requests.push(JSON.parse(String(init.body)));
         return new Promise<Response>((resolve) => responses.push(resolve));
       }
@@ -369,3 +369,29 @@ it.each(["1e", "72.00000000000000001", "169", "0", " "])(
     expect(state.requests).toEqual([]);
   },
 );
+
+it("generates distinct invitation links for a batch", async () => {
+  const state = mount();
+  const dialog = await open();
+  const user = userEvent.setup();
+  await user.click(within(dialog).getByRole("switch", { name: "批量邀请" }));
+  await user.type(within(dialog).getByRole("textbox", { name: "受邀人名单" }), "Alice{enter}Bob");
+  await user.click(within(dialog).getByRole("button", { name: "生成邀请" }));
+  await waitFor(() => expect(state.requests).toEqual([{ names: ["Alice", "Bob"], role: "user", expiresInHours: 72 }]));
+  const expiresAt = "2030-01-02T00:00:00Z";
+  await act(async () => state.responses[0](json({ invitations: [
+    { id: "a", token: "synthetic-a", name: "Alice", role: "user", expiresAt },
+    { id: "b", token: "synthetic-b", name: "Bob", role: "user", expiresAt },
+  ] }, 201)));
+  expect(await within(dialog).findByRole("textbox", { name: "Alice" })).toHaveProperty("value", expect.stringContaining("synthetic-a"));
+  expect(within(dialog).getByRole("textbox", { name: "Bob" })).toHaveProperty("value", expect.stringContaining("synthetic-b"));
+  const clipboard = vi.fn().mockRejectedValueOnce(new Error("clipboard denied")).mockResolvedValueOnce(undefined);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: clipboard } });
+  const button = within(dialog).getByRole("button", { name: "复制全部邀请链接" });
+  await user.click(button);
+  expect(await within(dialog).findByRole("alert")).toHaveProperty("textContent", "复制失败，请重试或逐条复制");
+  await user.click(button);
+  expect(await within(dialog).findByRole("status")).toHaveProperty("textContent", "已复制全部邀请链接");
+  expect(clipboard).toHaveBeenLastCalledWith(`Alice\n${location.origin}/?invite=synthetic-a\n\nBob\n${location.origin}/?invite=synthetic-b`);
+  expect(state.requests).toHaveLength(1);
+});

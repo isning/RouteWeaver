@@ -108,7 +108,7 @@ func (h *server) resolveAttributedComparisonEntry(owner, id string, output Outpu
 			return domain.ClientEndpoint{}, unavailable
 		}
 		if identity.InstanceID == bundle.Entry.Program.Instance.ID {
-			if instance.AdapterID != "routeweaver/managed-xray" || program.Listener.ID != bundle.Entry.Program.Listener.ID {
+			if !domain.IsManagedServerAdapter(instance.AdapterID) || program.Listener.ID != bundle.Entry.Program.Listener.ID {
 				return domain.ClientEndpoint{}, unavailable
 			}
 			entrySeen = true

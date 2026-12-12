@@ -193,6 +193,7 @@ async function fixture(page: Page, role: "user" | "admin", required = false) {
     throw new Error("Account security review requires loopback");
   const origin = new URL(baseURL).origin;
   const responses: Record<string, unknown> = {
+    "/api/branding": { name: "RouteWeaver", timezone: "UTC+8", registration: "invite" },
     "/api/auth/me": {
       user: {
         id: "viewer",
@@ -323,9 +324,17 @@ for (const size of [
       name: "停用账号",
       exact: true,
     });
-    const consequence = dialog.getByText(
-      "立即阻止登录和订阅链接交付，并退出目标账号的所有登录会话。托管入口将拒绝新连接与续期，已有连接可能在续期被拒绝或租约到期时结束。保留数据和服务授权配置；非托管节点上的已下载凭据仍需另行撤销。",
-      { exact: true },
+    const consequence = dialog
+      .getByText(
+        "立即阻止登录和订阅链接交付，并退出目标账号的所有登录会话。",
+        { exact: true },
+      )
+      .locator("..");
+    await expect(consequence).toContainText(
+      "托管入口将拒绝新连接与续期，已有连接可能在续期被拒绝或租约到期时结束。",
+    );
+    await expect(consequence).toContainText(
+      "保留数据和服务授权配置；非托管节点上的已下载凭据仍需另行撤销。",
     );
     const capture = async (phase: string, scope: string) => {
       await settledTask(dialog);

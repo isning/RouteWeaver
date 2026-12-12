@@ -7,7 +7,7 @@ async function editor(page: Page) {
     .getByRole("button", { name: "添加端点", exact: true })
     .first()
     .click();
-  return page.getByRole("dialog", { name: "添加端点", exact: true });
+  return page.getByRole("region", { name: "添加端点", exact: true });
 }
 
 test("retains hidden advanced fields while keeping long endpoint actions visible at desktop and mobile sizes", async ({
@@ -270,7 +270,7 @@ test("connection port preserves exact invalid intent, discard reset and numeric 
   await discard.getByRole("button", { name: "放弃修改", exact: true }).click();
   await expect(dialog).toBeHidden();
   await page.getByRole("button", { name: "添加端点", exact: true }).first().click();
-  dialog = page.getByRole("dialog", { name: "添加端点", exact: true });
+  dialog = page.getByRole("region", { name: "添加端点", exact: true });
   port = dialog.getByRole("spinbutton", { name: "端口", exact: true });
   await expect(port).toHaveValue("1080");
   await dialog.getByLabel("端点名称", { exact: true }).fill("port fixture");

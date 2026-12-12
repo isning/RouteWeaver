@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"sort"
 	"time"
@@ -75,6 +76,33 @@ func (h *server) registerAttributedOutputLifecycle(r chi.Router) {
 		}
 		in.State = "cancelling"
 		writeJSON(w, 202, attributionIntentView(in))
+	})
+	r.Delete("/outputs/independent/{id}", func(w http.ResponseWriter, r *http.Request) {
+		owner, id := current(r).Account.ID, chi.URLParam(r, "id")
+		var in attributedOutputIntent
+		var raw json.RawMessage
+		kind := store.TenantKind(owner, "output-attribution-intents")
+		if err := h.s.Get(kind, id, &raw); err != nil {
+			storeError(w, err)
+			return
+		}
+		if err := json.Unmarshal(raw, &in); err != nil {
+			storeError(w, err)
+			return
+		}
+		if in.State != "cancelled" {
+			fail(w, 409, "stop the independent subscription and wait for credential cleanup before removing its record")
+			return
+		}
+		compares := []store.RecordCompare{
+			{Kind: kind, ID: id, Expected: raw},
+			{Kind: store.TenantKind(owner, "outputs"), ID: id, Expected: nil},
+		}
+		if err := h.s.CompareSetsAndRemoveRecords([]store.RecordDelete{{Kind: kind, ID: id}}, compares, nil); err != nil {
+			storeError(w, err)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"ok": true, "id": id})
 	})
 }
 func (h *server) compensateAttributedOutput(in attributedOutputIntent, raw json.RawMessage) (attributedOutputIntent, error) {
@@ -157,6 +185,7 @@ func RunIndependentOutputProvisioning(ctx context.Context, s *store.Store, opts 
 			cursor = entry.Key
 			_, err := h.advanceAttributedOutput(entry.Owner, entry.OutputID)
 			if err != nil {
+				log.Printf("independent output %s/%s retry: %v", entry.Owner, entry.OutputID, err)
 				h.recordAttributedOutputRetry(entry.Owner, entry.OutputID, err)
 				continue
 			} // bounded retry; never log private artifacts

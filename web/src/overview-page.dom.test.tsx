@@ -408,7 +408,7 @@ it.each([
   ["paused", "平台服务已暂停"],
   ["disabled", "账号已停用"],
   ["expired", "已到期"],
-  ["not-started", "未到开通时间"],
+  ["not-started", "尚未生效"],
   ["ambiguous", "用户组方案冲突"],
   ["service-missing", "服务方案不存在"],
 ])(
@@ -579,7 +579,7 @@ it("aligns top subscriptions with proportional usage bars without treating them 
   });
   const table = screen.getByTestId("top-subscriptions-table");
   await within(table).findByText("4 KiB");
-  expect(screen.getByText("本周期用量与客户端最近一次拉取")).toBeTruthy();
+  expect(screen.queryByText("用量暂不可用，以下不按用量排序。")).toBeNull();
   const full = within(table).getByText("工作订阅").closest("tr")!;
   const half = within(table).getByText("半量订阅").closest("tr")!;
   expect((full.querySelector('[aria-hidden="true"] > div') as HTMLElement).style.width).toBe("100%");

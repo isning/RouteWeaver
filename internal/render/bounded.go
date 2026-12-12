@@ -36,7 +36,7 @@ type renderBudget struct{}
 func (r *ClientRegistry) RenderBounded(p domain.ClientProfileIR, target Target, mode OutputMode) (ClientResult, error) {
 	b := &renderBudget{}
 	switch r.adapters[target.AdapterID].(type) {
-	case MihomoClient, SingBoxClient:
+	case MihomoClient, SingBoxClient, XrayClient:
 	default:
 		return ClientResult{}, &RenderBudgetError{Stage: "adapter"}
 	}

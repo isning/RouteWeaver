@@ -4,27 +4,30 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"routeweaver/internal/domain"
+	"routeweaver/internal/entrypolicy"
 )
 
 func TestNativeSupervisorLifecycleAndRestart(t *testing.T) {
-	dir := os.Getenv("ROUTEWEAVER_STOCK_CORE_BIN_DIR")
-	if dir == "" {
-		t.Skip("explicit native binaries required")
-	}
-	for _, tc := range []struct{ id, version, binary, config string }{{"routeweaver/xray", "26.10.31", "xray", `{"inbounds":[],"outbounds":[{"protocol":"freedom","tag":"direct"}]}`}, {"routeweaver/sing-box", "1.14.4", "sing-box", `{"inbounds":[],"outbounds":[{"type":"direct","tag":"direct"}]}`}} {
-		t.Run(tc.binary, func(t *testing.T) {
-			if !strings.Contains(","+os.Getenv("ROUTEWEAVER_NATIVE_PROCESS_TESTS")+",", ","+tc.binary+",") {
-				t.Skip("native process family not explicitly enabled")
+	for _, tc := range []struct{ name, id, version, rawVersion, envVar string }{
+		{"xray", ManagedXrayID, ManagedXrayVersion, "26.10.31", "ROUTEWEAVER_MANAGED_XRAY_BIN"},
+		{"sing-box", ManagedSingBoxID, ManagedSingBoxVersion, "1.14.4", "ROUTEWEAVER_MANAGED_SINGBOX_BIN"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			binary := os.Getenv(tc.envVar)
+			if binary == "" || !strings.Contains(","+os.Getenv("ROUTEWEAVER_NATIVE_PROCESS_TESTS")+",", ","+tc.name+",") {
+				t.Skip("explicit managed native binary required")
 			}
-			checker, err := NewNativeChecker(tc.id, tc.version, filepath.Join(dir, tc.binary+"-"+tc.version+"-linux-amd64"), 5*time.Second)
+			checker, err := NewNativeChecker(tc.id, tc.version, binary, 5*time.Second)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -33,6 +36,11 @@ func TestNativeSupervisorLifecycleAndRestart(t *testing.T) {
 				t.Fatal(err)
 			}
 			root := t.TempDir()
+			broker, err := StartAdmissionBroker(root, brokerAuthority{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { broker.Close() })
 			r := openTest(t, root, a)
 			t.Cleanup(func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -41,8 +49,34 @@ func TestNativeSupervisorLifecycleAndRestart(t *testing.T) {
 					t.Error(err)
 				}
 			})
+			port := freeLoopbackPort(t)
+			var config string
+			if tc.id == ManagedXrayID {
+				config = fmt.Sprintf(`{"inbounds":[{"tag":"entry","listen":"127.0.0.1","port":%d,"protocol":"vless","settings":{"decryption":"none","clients":[{"id":"00112233-4455-6677-8899-aabbccddeeff","email":"subject"}]},"streamSettings":{"network":"tcp","security":"none"}}],"outbounds":[{"protocol":"freedom","tag":"direct"}]}`, port)
+			} else {
+				config = fmt.Sprintf(`{"inbounds":[{"type":"vless","tag":"entry","listen":"127.0.0.1","listen_port":%d,"users":[{"name":"subject","uuid":"00112233-4455-6677-8899-aabbccddeeff"}]}],"outbounds":[{"type":"direct","tag":"direct"}],"route":{"final":"direct"}}`, port)
+			}
+			policy := entrypolicy.Descriptor{
+				SchemaVersion:     entrypolicy.SchemaVersion,
+				AdapterID:         tc.id,
+				RuntimeVersion:    tc.version,
+				CoreVersion:       tc.rawVersion,
+				DestinationPolicy: entrypolicy.DestinationPolicy{AllowCIDRs: []string{"127.0.0.1/32"}},
+				Bindings: []entrypolicy.Binding{{
+					SubjectID: "subject", AccountID: "account", RouteID: "route",
+					EntryID: "entry", InboundTag: "entry", CredentialVersion: "v1",
+					PolicyRevision: "p1", CycleID: "c1",
+				}},
+			}
+			policyBytes, err := json.Marshal(policy)
+			if err != nil {
+				t.Fatal(err)
+			}
 			d := nativeDesired(t, tc.id, tc.version)
-			d.Artifacts[0].Content = tc.config
+			d.Artifacts = []domain.Artifact{
+				{Path: "config.json", Content: config},
+				{Path: "entry-policy.json", Content: string(policyBytes)},
+			}
 			d.Digest, _ = ArtifactDigest(d.Artifacts)
 			st, err := r.Submit(context.Background(), d)
 			if err != nil || st.Observed == nil || st.Observed.Evidence != "owned_process_liveness" || !st.NativeChecked {
@@ -102,7 +136,7 @@ func TestSupervisorWaitsForOwnedZombieReapingWithoutWeakeningGroupSafety(t *test
 			if err = writeJSON(processFile(root), processRecord{PID: leader.Process.Pid, StartTicks: start, Executable: executable, BootID: boot}); err != nil {
 				t.Fatal(err)
 			}
-			checker, err := NewNativeChecker("routeweaver/xray", "26.3.27", binary, time.Second)
+			checker, err := NewManagedXrayChecker(binary, time.Second)
 			if err != nil {
 				t.Fatal(err)
 			}

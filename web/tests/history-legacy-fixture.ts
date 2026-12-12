@@ -1,6 +1,7 @@
 export const historyLegacyName = "欧洲与亚太跨区域维护的历史链路配置";
 const name = historyLegacyName;
 export const historyLegacyFixtures: Record<string, unknown> = {
+  "/branding": { name: "RouteWeaver", timezone: "UTC+8", registration: "invite" },
   "/auth/me": {
     user: { id: "layout-admin", name: "Admin", role: "admin" },
     csrfToken: "fixture",

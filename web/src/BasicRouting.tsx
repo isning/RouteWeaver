@@ -16,6 +16,7 @@ import { RoutingReview } from "./RoutingSummary";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { APIError, list, post, request, saveRecord } from "./api";
+import { useOptionalSessionAccess } from "./SessionBoundary";
 import {
   ProfileDraftConflict,
   profileDraftChanged,
@@ -27,7 +28,7 @@ import {
   chatGPTDomains,
   type BasicSelection,
 } from "./basic-routing-model";
-import { clientTargets } from "./client-targets";
+import { clientTargetValue, publicationClientTargets } from "./client-targets";
 import {
   CodePreview,
   EmptyState,
@@ -83,7 +84,7 @@ export function BasicRouting(props: Props) {
           <PageHeader title="调整分流" back={props.onClose} />
           <Section title={initial.name}>
             <p>
-              这份配置包含自定义分组、规则、高级设置或独立的客户端版本。继续在完整编辑器中调整，保留原有配置。
+              这份配置包含自定义策略组、规则、高级设置或特定客户端版本，请在完整编辑器中继续调整，原有配置会完整保留。
             </p>
             <ActionButton
               onClick={() => props.onAdvanced(initial, false, false)}
@@ -118,14 +119,15 @@ function BasicRoutingEditor({
   initial: Profile;
   isNew: boolean;
 }) {
+  const isAdmin = useOptionalSessionAccess()?.snapshot.session?.user.role === "admin";
   const [selection, setSelection] = useState<BasicSelection>(() => ({
     ...(basicSelection(initial) || {
       name: initial.name,
-      adapterId: initial.target.adapterId,
+      adapterId: clientTargetValue(initial.target),
       chatEndpointId: "",
       defaultEndpointId: "",
     }),
-    ...(output ? { adapterId: output.target.adapterId } : {}),
+    ...(output ? { adapterId: clientTargetValue(output.target) } : {}),
   }));
   const [dirty, setDirty] = useState(false);
   const [preview, setPreview] = useState<Preview | null>(null);
@@ -306,7 +308,7 @@ function BasicRoutingEditor({
           (result.previewScope !== "new-output" ||
             result.outputId !== creation.id))
       )
-        throw new Error("这份配置未通过预览，请检查线路和客户端选择。");
+        throw new Error("配置检查未通过，请核对所选线路和客户端类型。");
       return { result, creation, atVersion, stamp };
     },
     onSuccess: ({ result, creation, atVersion, stamp }) => {
@@ -359,7 +361,7 @@ function BasicRoutingEditor({
             previewDigest: preview.previewDigest,
           });
         if (!reviewedCreation || !preview.previewDigest)
-          throw new Error("请先查看这份新订阅的输出预览。");
+          throw new Error("请先预览并确认订阅内容。");
         attempt = { ...reviewedCreation, previewDigest: preview.previewDigest };
       }
       try {
@@ -460,13 +462,17 @@ function BasicRoutingEditor({
           <Section>
             <EmptyState
               title="还没有可用线路"
-              description="可以联系管理员开通平台线路，或添加自己的机场后继续。"
+              description={
+                isAdmin
+                  ? "可先添加订阅来源，或前往「线路」配置并分配平台线路。"
+                  : "可先添加订阅来源；如需平台线路，请联系管理员开通。"
+              }
               action={
                 <ActionButton
                   onClick={() => leave(onSources)}
                   variant="default"
                 >
-                  添加我的机场
+                  添加订阅来源
                 </ActionButton>
               }
             />
@@ -476,7 +482,7 @@ function BasicRoutingEditor({
             <Section title={output ? "配置草稿" : "日常连接"}>
               {output && (
                 <p className="muted text-sm text-muted-foreground">
-                  这里编辑已保存的草稿；发布后才会更新客户端订阅。
+                  当前修改仅作用于配置草稿，确认发布后才会更新客户端订阅。
                 </p>
               )}
               {draftConflict && (
@@ -502,10 +508,7 @@ function BasicRoutingEditor({
                     aria-label="使用的客户端"
                     value={selection.adapterId}
                     disabled={locked || !!output}
-                    options={clientTargets.map((t) => ({
-                      value: t.value,
-                      label: t.value === "mihomo" ? "Mihomo" : "sing-box",
-                    }))}
+                    options={publicationClientTargets}
                     onValueChange={(adapterId) => {
                       if (adapterId === undefined) return;
                       return update({ adapterId });
@@ -648,13 +651,13 @@ function BasicRoutingEditor({
                 <dl className="grid gap-1 rounded-lg bg-muted/50 p-4 text-sm [&>dt]:text-muted-foreground [&>dd]:font-medium">
                   <dt>客户端</dt>
                   <dd>
-                    {selection.adapterId === "mihomo" ? "Mihomo" : "sing-box"}
+                    {publicationClientTargets.find((target) => target.value === selection.adapterId)?.label}
                   </dd>
                 </dl>
                 <p>
                   {output
                     ? "确认后更新当前订阅，沿用当前订阅链接。"
-                    : "确认后创建这份订阅，随后可以获取链接。"}
+                    : "将创建新的独立订阅链接，其他订阅不受影响。"}
                 </p>
                 <Accordion type="multiple">
                   {[
@@ -717,8 +720,7 @@ function BasicRoutingEditor({
       {pendingCreation && (
         <Section title="上次发布待确认">
           <p>
-            核对或重试均使用上次提交的「{pendingCreation.name}
-            」及其固定配置。
+            核对或重试仍使用上次提交的「{pendingCreation.name}」配置内容，不会重复创建。
           </p>
           <ErrorNotice error={recover.error} />
           <ActionButton

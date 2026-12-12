@@ -35,3 +35,31 @@ func TestTUICRequiresBothCredentialsAndOrdinaryTLS(t *testing.T) {
 		}
 	}
 }
+
+func TestAnyTLSListenerPaddingScheme(t *testing.T) {
+	endpoint := ManagedEndpoint{
+		Authentication:      "principals",
+		Connection:          Connection{Protocol: "anytls", Host: "127.0.0.1", Port: 443, TLS: &TLSOptions{Enabled: true}},
+		AnyTLSPaddingScheme: []string{"stop=3", "0=47-47", "1=101-101", "2=130-180,c,200-250"},
+	}
+	if err := ValidateManagedEndpoint(endpoint); err != nil {
+		t.Fatal(err)
+	}
+	for _, scheme := range [][]string{
+		{"0=47-47"},
+		{"stop=-1"},
+		{"stop=3", "0=47-47", "0=48-48"},
+		{"stop=3", "0=47"},
+		{"stop=3", "0=1-65536"},
+	} {
+		invalid := endpoint
+		invalid.AnyTLSPaddingScheme = scheme
+		if err := ValidateManagedEndpoint(invalid); err == nil {
+			t.Fatalf("accepted invalid padding scheme %q", scheme)
+		}
+	}
+	endpoint.Connection.Protocol = "trojan"
+	if err := ValidateManagedEndpoint(endpoint); err == nil {
+		t.Fatal("accepted AnyTLS padding scheme on a Trojan listener")
+	}
+}

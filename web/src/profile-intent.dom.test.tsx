@@ -261,6 +261,139 @@ it("uses the chosen existing subscription client even after changing the new-sub
   expect(writes.some((write) => write.path.includes("/publish"))).toBe(false);
 });
 
+it("edits the sing-box private source IP predicate without a fake value field", async () => {
+  const profile = fixture();
+  profile.target = { adapterId: "sing-box", version: "1.14.4" };
+  profile.ir.rules = [
+    {
+      id: "site",
+      match: { op: "domain", value: "chatgpt.com" },
+      action: { kind: "reject" },
+    },
+  ];
+  const { writes } = mount(profile);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("tab", { name: "分流规则" }));
+  await user.click(screen.getByRole("combobox", { name: "规则匹配方式" }));
+  await user.click(await screen.findByRole("option", { name: "来源 IP 为非公网地址" }));
+  const confirmation = await screen.findByRole("alertdialog", { name: "替换当前匹配条件？" });
+  await user.click(within(confirmation).getByRole("button", { name: "替换条件" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog", { name: "替换当前匹配条件？" })).toBeNull());
+  expect(screen.getByText("来源地址属于非公网 IP")).toBeTruthy();
+  expect(screen.queryByRole("textbox", { name: "规则匹配值" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "保存草稿" }));
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0].body.ir.rules[0].match).toEqual({ op: "source-ip-private" });
+});
+
+it("shows why a saved sing-box private IP rule cannot render for Xray", async () => {
+  const profile = fixture();
+  profile.target = { adapterId: "xray", version: "26.10.31" };
+  profile.ir.rules = [
+    {
+      id: "private",
+      match: { op: "destination-ip-private" },
+      action: { kind: "direct" },
+    },
+  ];
+  mount(profile);
+  await userEvent.setup().click(await screen.findByRole("tab", { name: "分流规则" }));
+  expect(screen.getByText("此条件仅支持 sing-box；当前目标无法按此条件生成配置")).toBeTruthy();
+});
+
+it("edits sing-box interface address matches and preserves the explicit interface", async () => {
+  const profile = fixture();
+  profile.target = { adapterId: "sing-box", version: "1.14.4" };
+  profile.ir.rules = [{ id: "interface", match: { op: "domain", value: "" }, action: { kind: "reject" } }];
+  const { writes } = mount(profile);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("tab", { name: "分流规则" }));
+  await user.click(screen.getByRole("combobox", { name: "规则匹配方式" }));
+  await user.click(await screen.findByRole("option", { name: "网卡地址" }));
+  const input = screen.getByRole("textbox", { name: "规则匹配值" });
+  await user.type(input, "en0=192.0.2.0/24");
+  await user.click(screen.getByRole("button", { name: "保存草稿" }));
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0].body.ir.rules[0].match).toEqual({ op: "interface-address", value: "en0=192.0.2.0/24" });
+});
+
+it("routes sing-box rules by the selected local ingress", async () => {
+  const profile = fixture();
+  profile.target = { adapterId: "sing-box", version: "1.14.4" };
+  profile.ir.rules = [{ id: "ingress", match: { op: "domain", value: "" }, action: { kind: "reject" } }];
+  const { writes } = mount(profile);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("tab", { name: "分流规则" }));
+  await user.click(screen.getByRole("combobox", { name: "规则匹配方式" }));
+  await user.click(await screen.findByRole("option", { name: "入口" }));
+  await user.click(screen.getByRole("combobox", { name: "规则匹配值" }));
+  await user.click(await screen.findByRole("option", { name: "本地代理端口" }));
+  await user.click(screen.getByRole("button", { name: "保存草稿" }));
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0].body.ir.rules[0].match).toEqual({ op: "inbound", value: "mixed" });
+});
+
+it("edits Xray HTTP request attribute conditions", async () => {
+  const profile = fixture();
+  profile.target = { adapterId: "xray", version: "26.10.31" };
+  profile.ir.rules = [{ id: "http-path", match: { op: "domain", value: "" }, action: { kind: "reject" } }];
+  const { writes } = mount(profile);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("tab", { name: "分流规则" }));
+  await user.click(screen.getByRole("combobox", { name: "规则匹配方式" }));
+  await user.click(await screen.findByRole("option", { name: "HTTP 请求属性" }));
+  await user.type(screen.getByRole("textbox", { name: "HTTP 属性名称" }), ":path");
+  await user.type(screen.getByRole("textbox", { name: "HTTP 属性包含文本" }), "/api/v1");
+  await user.click(screen.getByRole("button", { name: "保存草稿" }));
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0].body.ir.rules[0].match).toEqual({ op: "http-header", name: ":path", value: "/api/v1" });
+});
+
+it("shows the unsupported interface address condition on Xray", async () => {
+  const profile = fixture();
+  profile.target = { adapterId: "xray", version: "26.10.31" };
+  profile.ir.rules = [{ id: "interface", match: { op: "interface-address", value: "en0=192.0.2.0/24" }, action: { kind: "reject" } }];
+  mount(profile);
+  await userEvent.setup().click(await screen.findByRole("tab", { name: "分流规则" }));
+  expect(screen.getByText("此条件仅支持 sing-box；当前目标无法按网卡地址匹配")).toBeTruthy();
+});
+
+it("offers DNS interception only as a sing-box rule action", async () => {
+  const profile = fixture();
+  profile.target = { adapterId: "sing-box", version: "1.14.4" };
+  profile.ir.rules = [
+    {
+      id: "dns",
+      match: { op: "destination-port", value: "53" },
+      action: { kind: "direct" },
+    },
+  ];
+  const { writes } = mount(profile);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("tab", { name: "分流规则" }));
+  await user.click(screen.getByRole("combobox", { name: "规则 1 的流量去向" }));
+  await user.click(await screen.findByRole("option", { name: /接管 DNS 请求/ }));
+  await user.click(screen.getByRole("button", { name: "保存草稿" }));
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0].body.ir.rules[0].action).toEqual({ kind: "hijack-dns" });
+  expect(screen.getByRole("combobox", { name: "默认流量行为" })).toBeTruthy();
+});
+
+it("explains an existing DNS interception rule on Xray", async () => {
+  const profile = fixture();
+  profile.target = { adapterId: "xray", version: "26.10.31" };
+  profile.ir.rules = [
+    {
+      id: "dns",
+      match: { op: "destination-port", value: "53" },
+      action: { kind: "hijack-dns" },
+    },
+  ];
+  mount(profile);
+  await userEvent.setup().click(await screen.findByRole("tab", { name: "分流规则" }));
+  expect(screen.getByText("此动作仅支持 sing-box；当前目标不能接管 DNS 请求")).toBeTruthy();
+});
+
 it("keeps failed effective inputs and invalid routing references visible outside hidden tabs without discarding them", async () => {
   const profile = fixture();
   profile.ir.groups = [
@@ -406,6 +539,8 @@ it("keeps one completion group and safely cancels an explicit discard without sa
 it.each([
   ["domain", "domain-suffix", "域名后缀"],
   ["domain-suffix", "domain", "完整域名"],
+  ["domain", "domain-keyword", "域名包含关键字"],
+  ["domain-keyword", "domain-suffix", "域名后缀"],
 ])(
   "preserves the domain, destination and sibling order when changing %s to %s",
   async (from, to, label) => {
@@ -596,27 +731,36 @@ it("keeps a populated condition unchanged until replacement is confirmed and ret
   expect(screen.queryByText("放弃未保存的修改？")).toBeNull();
 });
 
-it("negates a complete nested group without changing its children or destination", async () => {
-  const profile = fixture();
-  profile.ir.rules = [
-    {
-      id: "nested",
-      match: {
-        op: "or",
+it.each([
+  {
+    name: "a nested domain group",
+    children: [
+      { op: "domain", value: "a.example" },
+      {
+        op: "and",
         children: [
-          { op: "domain", value: "a.example" },
-          {
-            op: "and",
-            children: [
-              { op: "domain-suffix", value: "b.example" },
-              { op: "ip-cidr", value: "192.0.2.0/24" },
-            ],
-          },
+          { op: "domain-suffix", value: "b.example" },
+          { op: "ip-cidr", value: "192.0.2.0/24" },
         ],
       },
-      action: { kind: "reject" },
-    },
-  ];
+    ],
+  },
+  {
+    name: "an Xray port union with an excluded range",
+    children: [
+      { op: "destination-port", value: "9011" },
+      { op: "not", children: [{ op: "destination-port", value: "9010-9012" }] },
+    ],
+  },
+])("negates $name without changing its children or destination", async ({ children }) => {
+  const profile = fixture();
+  profile.target = { adapterId: "xray", version: "26.10.31" };
+  const rule = {
+    id: "nested",
+    match: { op: "or", children },
+    action: { kind: "reject" },
+  };
+  profile.ir.rules = [rule];
   const { writes, editor } = mount(profile);
   const user = userEvent.setup();
   await user.click(await editor.findByRole("tab", { name: "分流规则" }));
@@ -625,28 +769,7 @@ it("negates a complete nested group without changing its children or destination
   await user.click(editor.getByRole("button", { name: "保存草稿" }));
   await waitFor(() => expect(writes).toHaveLength(1));
   expect(writes[0].body.ir.rules).toEqual([
-    {
-      id: "nested",
-      match: {
-        op: "not",
-        children: [
-          {
-            op: "or",
-            children: [
-              { op: "domain", value: "a.example" },
-              {
-                op: "and",
-                children: [
-                  { op: "domain-suffix", value: "b.example" },
-                  { op: "ip-cidr", value: "192.0.2.0/24" },
-                ],
-              },
-            ],
-          },
-        ],
-      },
-      action: { kind: "reject" },
-    },
+    { ...rule, match: { op: "not", children: [rule.match] } },
   ]);
 });
 
@@ -722,8 +845,22 @@ it("adds beside an already-negated nested group without stripping it", async () 
   ]);
 });
 
-it("confirms actual replacement, focuses the new field, and preserves the rule destination", async () => {
+it.each([
+  { label: "IP 网段", op: "ip-cidr", value: "192.0.2.0/24" },
+  { label: "GeoIP 分类", op: "geoip", value: "private" },
+  { label: "GeoSite 分类", op: "geosite", value: "google@cn" },
+  { label: "来源 IP 网段", op: "source-ip-cidr", value: "192.0.2.0/24" },
+  { label: "目标端口", op: "destination-port", value: "443,8000-8080" },
+  { label: "传输协议", op: "network", value: "udp" },
+  { label: "识别到的协议", op: "application-protocol", value: "tls" },
+  { label: "目标 IP 版本", op: "ip-version", value: "6" },
+])("replaces a condition with $label and keeps its destination", async ({ label, op, value }) => {
   const profile = fixture();
+  if (["application-protocol", "geoip", "geosite"].includes(op)) {
+    profile.target = { adapterId: "xray", version: "26.10.31" };
+  } else if (op === "ip-version") {
+    profile.target = { adapterId: "sing-box", version: "1.14.4" };
+  }
   profile.ir.rules = [
     {
       id: "site",
@@ -735,7 +872,7 @@ it("confirms actual replacement, focuses the new field, and preserves the rule d
   const user = userEvent.setup();
   await user.click(await screen.findByRole("tab", { name: "分流规则" }));
   await user.click(screen.getByRole("combobox", { name: "规则匹配方式" }));
-  await user.click(await screen.findByRole("option", { name: "IP 网段" }));
+  await user.click(await screen.findByRole("option", { name: label }));
   const confirmation = await screen.findByRole("alertdialog", {
     name: "替换当前匹配条件？",
   });
@@ -747,19 +884,73 @@ it("confirms actual replacement, focuses the new field, and preserves the rule d
       screen.queryByRole("alertdialog", { name: "替换当前匹配条件？" }),
     ).toBeNull(),
   );
-  const input = screen.getByRole("textbox", { name: "规则匹配值" });
-  await waitFor(() => expect(document.activeElement).toBe(input));
-  expect((input as HTMLInputElement).value).toBe("");
-  await user.type(input, "192.0.2.0/24");
+  if (op === "network" || op === "application-protocol" || op === "ip-version") {
+    await user.click(screen.getByRole("combobox", { name: "规则匹配值" }));
+    await user.click(await screen.findByRole("option", { name: op === "ip-version" ? `IPv${value}` : value.toUpperCase() }));
+  } else {
+    const input = screen.getByRole("textbox", { name: "规则匹配值" });
+    await waitFor(() => expect(document.activeElement).toBe(input));
+    expect((input as HTMLInputElement).value).toBe("");
+    await user.type(input, value);
+  }
+  if (op === "application-protocol") {
+    await user.click(screen.getByRole("button", { name: "启用流量嗅探" }));
+    expect(screen.queryByRole("button", { name: "启用流量嗅探" })).toBeNull();
+  }
   await user.click(screen.getByRole("button", { name: "保存草稿" }));
   await waitFor(() => expect(writes).toHaveLength(1));
+  if (op === "application-protocol") {
+    expect(writes[0].body.ir.runtime.sniff).toBe(true);
+  }
   expect(writes[0].body.ir.rules).toEqual([
     {
       id: "site",
-      match: { op: "ip-cidr", value: "192.0.2.0/24" },
+      match: { op, value },
       action: { kind: "reject" },
     },
   ]);
+});
+
+it("offers GeoIP and GeoSite to sing-box as downloaded rule-set files", async () => {
+  const profile = fixture();
+  profile.target = { adapterId: "sing-box", version: "1.14.4" };
+  profile.ir.rules = [{ id: "site", match: { op: "domain", value: "example.com" }, action: { kind: "reject" } }];
+  mount(profile);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("tab", { name: "分流规则" }));
+  await user.click(screen.getByRole("combobox", { name: "规则匹配方式" }));
+  const geoip = await screen.findByRole("option", { name: /GeoIP 分类/ });
+  expect(geoip.getAttribute("aria-disabled")).not.toBe("true");
+  expect(geoip.textContent).toContain("MetaCubeX SRS 规则集");
+  expect(screen.getByRole("option", { name: /GeoSite 分类/ }).getAttribute("aria-disabled")).not.toBe("true");
+});
+
+it("keeps imported sing-box ICMP rules visible and unavailable to other targets", async () => {
+  const profile = fixture();
+  profile.target = { adapterId: "sing-box", version: "1.14.4" };
+  profile.ir.rules = [{ id: "icmp", match: { op: "network-icmp" }, action: { kind: "reject" } }];
+  mount(profile);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("tab", { name: "分流规则" }));
+  expect((await screen.findAllByText("ICMP 网络")).length).toBeGreaterThan(0);
+  await user.click(screen.getByRole("combobox", { name: "规则匹配方式" }));
+  expect((await screen.findByRole("option", { name: /ICMP 网络/ })).getAttribute("aria-disabled")).toBe("false");
+});
+
+it("explains that Xray cannot negate a GeoSite category", async () => {
+  const profile = fixture();
+  profile.target = { adapterId: "xray", version: "26.10.31" };
+  profile.ir.rules = [{
+    id: "site",
+    match: { op: "not", children: [{ op: "geosite", value: "google" }] },
+    action: { kind: "reject" },
+  }];
+  mount(profile);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("tab", { name: "分流规则" }));
+  expect(screen.getByText(/Xray 不支持 GeoSite 取反/).textContent).toContain("Xray 不支持 GeoSite 取反");
+  await user.click(screen.getByRole("combobox", { name: "条件匹配关系" }));
+  expect((await screen.findByRole("option", { name: /不匹配/ })).getAttribute("aria-disabled")).toBe("true");
 });
 
 it("changes a canonical empty leaf without a discard prompt", async () => {
@@ -1559,7 +1750,6 @@ it.each([false, true])("scopes own connections and platform entries equally in t
   expect(own.tagName).toBe("STRONG");
   expect(platform.tagName).toBe("STRONG");
   expect(own.parentElement).toBe(platform.parentElement);
-  expect(screen.getByText("平台入口凭据在发布时解析。")).toBeTruthy();
   expect(screen.queryByText("0 个有效连接")).toBeNull();
 });
 
@@ -1643,4 +1833,43 @@ it("guides a new draft through connections, routing and review while retaining i
  await user.click(within(navigation).getByRole("button",{name:"添加代理"}));
  expect((screen.getByLabelText("配置名称") as HTMLInputElement).value).toBe("Personal routing");
  expect(writes.some(({path})=>path==="/api/me/profiles")).toBe(false);
+});
+
+it("keeps an existing sniff rule readable when the selected client does not support it", async () => {
+  const profile = fixture();
+  profile.target = { adapterId: "mihomo", version: "1.19.32" };
+  profile.ir.rules = [{ id: "tls", match: { op: "application-protocol", value: "tls" }, action: { kind: "reject" } }];
+  mount(profile);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("tab", { name: "分流规则" }));
+  expect(screen.getByText("此规则需要 Xray 或 sing-box，并启用流量嗅探")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "启用流量嗅探" })).toBeNull();
+  await user.click(screen.getByRole("combobox", { name: "规则匹配方式" }));
+  expect(screen.getByRole("option", { name: /识别到的协议/ }).getAttribute("aria-disabled")).toBe("true");
+});
+
+it("offers accepted classical files in an Xray draft and disables incompatible files", async () => {
+  const profile = fixture();
+  profile.target = { adapterId: "xray", version: "26.10.31" };
+  const file = {
+    id: "classical",
+    name: "域名列表",
+    format: "mihomo-text",
+    behavior: "classical",
+    location: "local",
+    acceptedVersion: "accepted",
+    updatePolicy: "pinned",
+    revision: "accepted",
+    digest: "digest",
+  };
+  profile.ir.resources = [file, { ...file, id: "binary", name: "二进制规则", format: "srs" }];
+  const { editor } = mount(profile);
+  const user = userEvent.setup();
+  await user.click(await editor.findByRole("tab", { name: "分流规则" }));
+  await user.click(editor.getByRole("button", { name: "按规则文件分流" }));
+  await user.click(editor.getByRole("combobox", { name: "匹配规则文件" }));
+  const incompatible = await screen.findByRole("option", { name: /二进制规则/ });
+  expect(incompatible.getAttribute("aria-disabled")).toBe("true");
+  await user.click(screen.getByRole("option", { name: /域名列表/ }));
+  expect(editor.getByRole("combobox", { name: "匹配规则文件" }).textContent).toContain("域名列表");
 });

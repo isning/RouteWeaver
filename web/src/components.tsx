@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, RotateCw, Inbox } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Copy, RotateCw, Inbox, Search } from "lucide-react";
 import {
   useId,
   useImperativeHandle,
@@ -16,14 +16,6 @@ import {
   CardTitle,
   CardDescription,
 } from "@/components/ui/card";
-import {
-  Empty,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-  EmptyDescription,
-  EmptyContent,
-} from "@/components/ui/empty";
 import { LoadingState, type LoadingLayout } from "@/ui-patterns/loading-state";
 import { Notice } from "@/ui-patterns/notice";
 import { cn } from "@/lib/utils";
@@ -81,7 +73,7 @@ export function Section({
   variant = "card",
 }: {
   title?: string;
-  description?: string;
+  description?: ReactNode;
   extra?: ReactNode;
   children: ReactNode;
   className?: string;
@@ -94,7 +86,7 @@ export function Section({
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0 flex-1 basis-48 space-y-1 [overflow-wrap:anywhere]">
               {title && <h2 className="text-base font-semibold tracking-tight">{title}</h2>}
-              {description && <p className="max-w-prose text-sm leading-relaxed text-muted-foreground">{description}</p>}
+              {description && <div className="max-w-prose space-y-1 text-sm leading-relaxed text-muted-foreground">{description}</div>}
             </div>
             {extra}
           </div>
@@ -108,7 +100,7 @@ export function Section({
         <CardHeader className="flex min-w-0 flex-wrap items-start justify-between gap-3 px-5 py-5 sm:px-6 [overflow-wrap:anywhere]">
           <div className="min-w-0 flex-1 basis-48 space-y-1">
             {title && <CardTitle className="font-semibold tracking-tight" role="heading" aria-level={2}>{title}</CardTitle>}
-            {description && <CardDescription className="max-w-prose leading-relaxed">{description}</CardDescription>}
+            {description && <CardDescription className="max-w-prose space-y-1 leading-relaxed">{description}</CardDescription>}
           </div>
           {extra && <div className="flex max-w-full flex-wrap items-center gap-2">{extra}</div>}
         </CardHeader>
@@ -130,28 +122,153 @@ export function QueryState({ loading, paused, loadingLayout = "summary", error, 
   if (loading) return <LoadingState layout={loadingLayout} />;
   return <>{children}</>;
 }
+export type EmptyStateHighlight = {
+  icon?: ReactNode;
+  title: string;
+  description?: string;
+  items?: string[];
+};
 export function EmptyState({
   title,
   description,
+  points,
+  highlights,
+  icon,
   action,
   className,
 }: {
   title: string;
   description?: string;
+  points?: string[];
+  highlights?: EmptyStateHighlight[];
+  icon?: ReactNode;
   action?: ReactNode;
   className?: string;
 }) {
+  const defaultIcon = /^没有(匹配|符合)/.test(title) ? (
+    <Search aria-hidden="true" />
+  ) : (
+    <Inbox aria-hidden="true" />
+  );
+  const hasGuide = Boolean(highlights?.length);
+  const hasBody = Boolean(description || points?.length || action);
   return (
-    <Empty className={cn("min-h-48 rounded-xl border border-solid bg-card px-5 py-10 [[data-slot=card]_&]:border-0 [[data-slot=card]_&]:bg-transparent [[data-slot=table-cell]_&]:min-h-40 [[data-slot=table-cell]_&]:border-0 [[data-slot=table-cell]_&]:bg-transparent", className)}>
-      <EmptyHeader>
-        <EmptyMedia variant="icon">
-          <Inbox aria-hidden="true" />
-        </EmptyMedia>
-        <EmptyTitle role="heading" aria-level={2}>{title}</EmptyTitle>
-        {description && <EmptyDescription>{description}</EmptyDescription>}
-      </EmptyHeader>
-      {action && <EmptyContent>{action}</EmptyContent>}
-    </Empty>
+    <div
+      data-slot="empty"
+      className={cn(
+        "rounded-lg border border-solid bg-card p-6 text-left [[data-slot=card]_&]:border-0 [[data-slot=card]_&]:bg-transparent [[data-slot=card]_&]:p-0",
+        !hasGuide &&
+          "[[data-slot=table-cell]_&]:mx-auto [[data-slot=table-cell]_&]:w-fit [[data-slot=table-cell]_&]:max-w-md [[data-slot=table-cell]_&]:border-0 [[data-slot=table-cell]_&]:bg-transparent [[data-slot=table-cell]_&]:px-4 [[data-slot=table-cell]_&]:py-6",
+        className,
+      )}
+    >
+      <div className={cn(hasGuide && "flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between")}>
+        <div className={cn("flex min-w-0 flex-1 gap-4", hasBody ? "items-start" : "items-center")}>
+          <span
+            aria-hidden="true"
+            className={cn(
+              "flex size-10 shrink-0 items-center justify-center rounded-md border bg-muted/50 text-muted-foreground [&_svg]:size-[18px]",
+              hasBody && "mt-0.5",
+            )}
+          >
+            {icon ?? defaultIcon}
+          </span>
+          <div data-slot="empty-header" className="min-w-0 flex-1 space-y-1">
+            <h2 data-slot="empty-title" className="text-[15px] font-semibold tracking-tight text-foreground [[data-slot=table-cell]_&]:text-sm">
+              {title}
+            </h2>
+            {description && (
+              <p data-slot="empty-description" className="max-w-2xl text-sm leading-relaxed text-muted-foreground">
+                {description}
+              </p>
+            )}
+            {points && points.length > 0 && (
+              <ul
+                data-slot="empty-points"
+                className="max-w-2xl list-disc space-y-1 pt-1.5 pl-4 text-sm leading-relaxed text-muted-foreground marker:text-muted-foreground/60"
+              >
+                {points.map((point) => (
+                  <li key={point}>{point}</li>
+                ))}
+              </ul>
+            )}
+            {!hasGuide && action && (
+              <div
+                data-slot="empty-content"
+                className="flex flex-wrap items-center gap-2 pt-2.5"
+              >
+                {action}
+              </div>
+            )}
+          </div>
+        </div>
+        {hasGuide && action && (
+          <div
+            data-slot="empty-content"
+            className="flex shrink-0 flex-wrap items-center gap-2 sm:pt-0.5"
+          >
+            {action}
+          </div>
+        )}
+      </div>
+      {hasGuide && highlights ? (
+        <div
+          data-slot="empty-guide"
+          className={cn(
+            "mt-5 grid gap-3 border-t border-border/60 pt-5",
+            highlights.length > 1 && "sm:grid-cols-2",
+          )}
+        >
+          {highlights.map((item) => (
+            <div key={item.title} className="rounded-md bg-muted/40 p-4">
+              <div className="flex items-center gap-2">
+                {item.icon && (
+                  <span
+                    aria-hidden="true"
+                    className="shrink-0 text-primary/80 [&_svg]:size-4"
+                  >
+                    {item.icon}
+                  </span>
+                )}
+                <h3 className="text-sm font-medium text-foreground">
+                  {item.title}
+                </h3>
+              </div>
+              {item.description && (
+                <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
+                  {item.description}
+                </p>
+              )}
+              {item.items && item.items.length > 0 && (
+                <ul className="mt-1.5 list-disc space-y-1 pl-4 text-sm leading-relaxed text-muted-foreground">
+                  {item.items.map((point) => (
+                    <li key={point}>{point}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+export function InlineEmpty({
+  children,
+  className,
+}: {
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <div
+      className={cn(
+        "inline-empty rounded-lg border border-dashed bg-muted/20 px-4 py-5 text-sm text-muted-foreground",
+        className,
+      )}
+    >
+      {children}
+    </div>
   );
 }
 export type ErrorNoticeFocusHandle = { focus: () => boolean };
@@ -239,6 +356,53 @@ export function ErrorNotice({
     </Notice>
   );
 }
+export type StatusTone = "success" | "warning" | "info" | "danger" | "neutral";
+const statusTone: Record<string, StatusTone> = {
+  success: "success",
+  warning: "warning",
+  processing: "info",
+  blue: "info",
+  error: "danger",
+  default: "neutral",
+};
+const statusBadgeVariant = {
+  success: "success",
+  warning: "warning",
+  info: "info",
+  danger: "destructive",
+  neutral: "outline",
+} as const;
+/** One status vocabulary: a restrained tint, a crisp border and a state dot. */
+export function StatusBadge({
+  tone = "neutral",
+  children,
+  className,
+}: {
+  tone?: StatusTone;
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <Badge
+      variant={statusBadgeVariant[tone]}
+      className={cn(
+        "gap-1.5",
+        tone === "neutral" && "text-muted-foreground",
+        tone === "danger" && "border-destructive/25",
+        className,
+      )}
+    >
+      <span
+        aria-hidden="true"
+        className={cn(
+          "size-1.5 shrink-0 rounded-full bg-current",
+          tone === "neutral" && "opacity-60",
+        )}
+      />
+      {children}
+    </Badge>
+  );
+}
 export function Status({ value }: { value?: string }) {
   const labels: Record<string, [string, string]> = {
     active: ["生效中", "success"],
@@ -259,11 +423,7 @@ export function Status({ value }: { value?: string }) {
     failed: ["未完成", "error"],
   };
   const [text, color] = labels[value || ""] || [value || "未设置", "default"];
-  return (
-    <Badge variant={color === "error" ? "destructive" : "secondary"}>
-      {text}
-    </Badge>
-  );
+  return <StatusBadge tone={statusTone[color] ?? "neutral"}>{text}</StatusBadge>;
 }
 export function Metric({
   label,
@@ -306,18 +466,70 @@ export function TextLink({
 export function CodePreview({
   content,
   tabIndex = 0,
+  label,
+  ariaLabel,
+  onCopy,
+  copied = false,
+  copyLabel = "复制命令",
+  copiedLabel = "已复制",
+  wrap = false,
+  className,
 }: {
   content: string;
   tabIndex?: 0 | -1;
+  label?: string;
+  ariaLabel?: string;
+  onCopy?: () => void;
+  copied?: boolean;
+  copyLabel?: string;
+  copiedLabel?: string;
+  wrap?: boolean;
+  className?: string;
 }) {
-  return (
+  const pre = (
     <pre
-      className="code-preview max-h-40 overflow-auto rounded-lg border bg-muted/40 p-4 font-mono text-xs leading-relaxed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:max-h-96"
+      className={cn(
+        "code-preview max-h-48 overflow-auto font-mono text-xs leading-relaxed text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:max-h-96",
+        wrap ? "whitespace-pre-wrap break-all" : "whitespace-pre",
+        label || onCopy
+          ? "p-3.5"
+          : "rounded-lg border bg-muted/40 p-4 max-h-40",
+        className,
+      )}
       tabIndex={tabIndex}
-      aria-label="配置预览"
+      aria-label={ariaLabel ?? "配置预览"}
     >
       {content}
     </pre>
+  );
+  if (!label && !onCopy) return pre;
+  return (
+    <div className="overflow-hidden rounded-lg border bg-muted/30">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/45 px-3.5 py-2">
+        <span className="font-mono text-[11px] font-medium text-muted-foreground">
+          {label ?? "Shell"}
+        </span>
+        {onCopy && (
+          <ActionButton
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-7 px-2.5 text-xs"
+            leadingIcon={
+              copied ? (
+                <Check aria-hidden="true" className="size-3.5" />
+              ) : (
+                <Copy aria-hidden="true" className="size-3.5" />
+              )
+            }
+            onClick={onCopy}
+          >
+            {copied ? copiedLabel : copyLabel}
+          </ActionButton>
+        )}
+      </div>
+      {pre}
+    </div>
   );
 }
 export function KeyValue({

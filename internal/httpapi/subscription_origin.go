@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"routeweaver/internal/render"
 	"routeweaver/internal/store"
 	"strings"
 	"time"
@@ -32,18 +33,21 @@ type subscriptionOriginState struct {
 type subscriptionOriginRecord struct {
 	subscriptionOriginState
 	ProofRevision uint64 `json:"proofRevision"`
+	CheckedOrigin string `json:"checkedOrigin,omitempty"`
 }
 
 type subscriptionOriginView struct {
 	subscriptionOriginState
-	DefaultOrigin       string `json:"defaultOrigin"`
-	VerificationStatus  string `json:"verificationStatus"`
-	CurrentLinkExample  string `json:"currentLinkExample"`
-	ProposedLinkExample string `json:"proposedLinkExample"`
-	TokensUnchanged     bool   `json:"tokensUnchanged"`
+	SubscriptionListener *SubscriptionListenerStatus `json:"subscriptionListener,omitempty"`
+	DefaultOrigin        string                      `json:"defaultOrigin"`
+	ProbeAvailable       bool                        `json:"probeAvailable"`
+	VerificationStatus   string                      `json:"verificationStatus"`
+	CurrentLinkExample   string                      `json:"currentLinkExample"`
+	ProposedLinkExample  string                      `json:"proposedLinkExample"`
+	TokensUnchanged      bool                        `json:"tokensUnchanged"`
 }
 
-func canonicalSubscriptionOrigin(raw string) (string, error) {
+func CanonicalSubscriptionOrigin(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return "", nil
@@ -81,9 +85,23 @@ func (h *server) readSubscriptionOrigin() (subscriptionOriginRecord, any, error)
 func (h *server) saveSubscriptionOrigin(previous any, v subscriptionOriginRecord) error {
 	return h.s.CompareAndPutRecords([]store.RecordCompare{{Kind: "settings", ID: "subscription-origin", Expected: previous}}, []store.RecordWrite{{Kind: "settings", ID: "subscription-origin", Value: v}})
 }
+func (h *server) defaultSubscriptionOrigin() string {
+	if h.opts.SubscriptionPublicOrigin != "" {
+		return h.opts.SubscriptionPublicOrigin
+	}
+	return h.opts.PublicOrigin
+}
+
 func (h *server) subscriptionOriginView(v subscriptionOriginRecord) subscriptionOriginView {
 	status := "unverified"
-	if v.DraftOrigin == "" {
+	usingDefault := v.DraftOrigin == "" && v.LinkTemplate == ""
+	probeAvailable := !usingDefault || h.opts.SubscriptionPublicOrigin != ""
+	if usingDefault && v.CheckedOrigin != h.opts.SubscriptionPublicOrigin {
+		v.LastFailure = ""
+		v.VerifiedAt = nil
+		v.VerificationExpiresAt = nil
+	}
+	if !probeAvailable {
 		status = "not-required"
 	} else if v.LastFailure != "" {
 		status = "failed"
@@ -96,16 +114,30 @@ func (h *server) subscriptionOriginView(v subscriptionOriginRecord) subscription
 	}
 	effective := v.EffectiveOrigin
 	if effective == "" {
-		effective = h.opts.PublicOrigin
+		effective = h.defaultSubscriptionOrigin()
 	}
 	proposed := v.DraftOrigin
 	if proposed == "" {
-		proposed = h.opts.PublicOrigin
+		proposed = h.defaultSubscriptionOrigin()
 	}
-	return subscriptionOriginView{subscriptionOriginState: v.subscriptionOriginState, DefaultOrigin: h.opts.PublicOrigin, VerificationStatus: status, CurrentLinkExample: subscriptionTemplateURL(v.LinkTemplate, effective, "{existing-token}", false), ProposedLinkExample: proposed + "/feed/{existing-token}", TokensUnchanged: true}
+	return subscriptionOriginView{SubscriptionListener: h.opts.SubscriptionListener, subscriptionOriginState: v.subscriptionOriginState, DefaultOrigin: h.defaultSubscriptionOrigin(), VerificationStatus: status, ProbeAvailable: probeAvailable, CurrentLinkExample: subscriptionTemplateURL(v.LinkTemplate, effective, "{existing-token}", ""), ProposedLinkExample: proposed + "/feed/{existing-token}", TokensUnchanged: true}
 }
+
+const subscriptionOriginPath = "/admin/subscription-origin"
+
+type subscriptionOriginUpdate struct {
+	Origin           string  `json:"origin,omitempty" doc:"Legacy origin. Omit when saving a link template."`
+	LinkTemplate     *string `json:"linkTemplate,omitempty" doc:"Complete HTTP or HTTPS URL with one {token} placeholder. An empty string restores the default link."`
+	ApplyImmediately bool    `json:"applyImmediately,omitempty" doc:"Set to true when saving a link template."`
+	ExpectedRevision uint64  `json:"expectedRevision,omitempty" default:"0"`
+}
+
+type subscriptionOriginRevision struct {
+	ExpectedRevision uint64 `json:"expectedRevision,omitempty" default:"0"`
+}
+
 func (h *server) registerSubscriptionOriginAdmin(r chi.Router) {
-	const path = "/admin/subscription-origin"
+	const path = subscriptionOriginPath
 	r.Get(path, func(w http.ResponseWriter, r *http.Request) {
 		v, _, err := h.readSubscriptionOrigin()
 		if err != nil {
@@ -115,16 +147,11 @@ func (h *server) registerSubscriptionOriginAdmin(r chi.Router) {
 		writeJSON(w, 200, h.subscriptionOriginView(v))
 	})
 	r.Put(path, func(w http.ResponseWriter, r *http.Request) {
-		var in struct {
-			Origin           string  `json:"origin"`
-			LinkTemplate     *string `json:"linkTemplate"`
-			ApplyImmediately bool    `json:"applyImmediately"`
-			ExpectedRevision uint64  `json:"expectedRevision"`
-		}
+		var in subscriptionOriginUpdate
 		if !decode(w, r, &in) {
 			return
 		}
-		origin, err := canonicalSubscriptionOrigin(in.Origin)
+		origin, err := CanonicalSubscriptionOrigin(in.Origin)
 		if err != nil {
 			fail(w, 400, err.Error())
 			return
@@ -157,6 +184,7 @@ func (h *server) registerSubscriptionOriginAdmin(r chi.Router) {
 		v.VerifiedAt = nil
 		v.VerificationExpiresAt = nil
 		v.LastFailure = ""
+		v.CheckedOrigin = ""
 		if in.ApplyImmediately {
 			now := time.Now().UTC()
 			v.EffectiveOrigin = origin
@@ -178,10 +206,8 @@ func (h *server) registerSubscriptionOriginAdmin(r chi.Router) {
 	r.Post(path+"/activate", h.activateSubscriptionOrigin)
 }
 
-func (h *server) reviewedSubscriptionOrigin(w http.ResponseWriter, r *http.Request) (subscriptionOriginRecord, any, bool) {
-	var in struct {
-		ExpectedRevision uint64 `json:"expectedRevision"`
-	}
+func (h *server) reviewedSubscriptionOrigin(w http.ResponseWriter, r *http.Request, allowDefault bool) (subscriptionOriginRecord, any, bool) {
+	var in subscriptionOriginRevision
 	if !decode(w, r, &in) {
 		return subscriptionOriginRecord{}, nil, false
 	}
@@ -190,27 +216,40 @@ func (h *server) reviewedSubscriptionOrigin(w http.ResponseWriter, r *http.Reque
 		fail(w, 500, "cannot read subscription origin")
 		return v, nil, false
 	}
-	if in.ExpectedRevision != v.Revision || v.ConfiguredRevision == 0 {
+	if in.ExpectedRevision != v.Revision || v.ConfiguredRevision == 0 && !allowDefault {
 		fail(w, 409, "settings changed or no draft exists; reload before continuing")
 		return v, nil, false
 	}
 	return v, previous, true
 }
 func (h *server) verifySubscriptionOrigin(w http.ResponseWriter, r *http.Request) {
-	v, previous, ok := h.reviewedSubscriptionOrigin(w, r)
+	v, previous, ok := h.reviewedSubscriptionOrigin(w, r, h.opts.SubscriptionPublicOrigin != "")
 	if !ok {
 		return
 	}
 	probeOrigin := v.DraftOrigin
 	if v.LinkTemplate != "" {
-		u, _ := url.Parse(strings.ReplaceAll(v.LinkTemplate, "{token}", templateMarker))
-		probeOrigin = u.Scheme + "://" + u.Host
+		u, parseErr := url.Parse(strings.ReplaceAll(v.LinkTemplate, "{token}", templateMarker))
+		if parseErr != nil {
+			fail(w, 500, "invalid saved subscription link template")
+			return
+		}
+		origin, originErr := CanonicalSubscriptionOrigin(u.Scheme + "://" + u.Host)
+		if originErr != nil {
+			fail(w, 500, "invalid saved subscription link origin")
+			return
+		}
+		probeOrigin = origin
 	}
 	if probeOrigin == "" {
-		fail(w, 400, "the default link origin does not require a custom-domain probe")
+		probeOrigin = h.opts.SubscriptionPublicOrigin
+	}
+	if probeOrigin == "" {
+		fail(w, 400, "no explicit subscription origin to check")
 		return
 	}
 	err := h.subscriptionVerification.verify(r.Context(), probeOrigin)
+	v.CheckedOrigin = probeOrigin
 	now := h.subscriptionVerification.now().UTC()
 	v.Revision++
 	v.ProofRevision = 0
@@ -241,7 +280,7 @@ func (h *server) verifySubscriptionOrigin(w http.ResponseWriter, r *http.Request
 	writeJSON(w, 200, h.subscriptionOriginView(v))
 }
 func (h *server) activateSubscriptionOrigin(w http.ResponseWriter, r *http.Request) {
-	v, previous, ok := h.reviewedSubscriptionOrigin(w, r)
+	v, previous, ok := h.reviewedSubscriptionOrigin(w, r, false)
 	if !ok {
 		return
 	}
@@ -270,9 +309,9 @@ func (h *server) writeOutputAccess(w http.ResponseWriter, v Output) {
 	}
 	origin := record.EffectiveOrigin
 	if origin == "" {
-		origin = h.opts.PublicOrigin
+		origin = h.defaultSubscriptionOrigin()
 	}
-	if _, err := canonicalSubscriptionOrigin(origin); err != nil {
+	if _, err := CanonicalSubscriptionOrigin(origin); err != nil {
 		fail(w, 500, "invalid subscription origin")
 		return
 	}
@@ -280,8 +319,8 @@ func (h *server) writeOutputAccess(w http.ResponseWriter, v Output) {
 		fail(w, 500, "invalid subscription link template")
 		return
 	}
-	feedURL := subscriptionTemplateURL(record.LinkTemplate, origin, v.Token, false)
-	bundleURL := subscriptionTemplateURL(record.LinkTemplate, origin, v.Token, true)
+	feedURL := subscriptionTemplateURL(record.LinkTemplate, origin, v.Token, "")
+	bundleURL := subscriptionTemplateURL(record.LinkTemplate, origin, v.Token, "bundle")
 	parsed, _ := url.Parse(feedURL)
 	bundleParsed, _ := url.Parse(bundleURL)
 	path := parsed.RequestURI()
@@ -289,5 +328,23 @@ func (h *server) writeOutputAccess(w http.ResponseWriter, v Output) {
 	if len(v.ResourceFiles) > 0 {
 		delivery = "bundle"
 	}
-	writeJSON(w, 200, map[string]string{"feedPath": path, "feedURL": feedURL, "bundlePath": bundleParsed.RequestURI(), "bundleURL": bundleURL, "downloadPath": "/api/me/outputs/" + v.ID + "/bundle", "delivery": delivery})
+	access := map[string]string{"feedPath": path, "feedURL": feedURL, "bundlePath": bundleParsed.RequestURI(), "bundleURL": bundleURL, "downloadPath": "/api/me/outputs/" + v.ID + "/bundle", "delivery": delivery}
+	if delivery == "feed" {
+		access["configURL"] = subscriptionTemplateURL(record.LinkTemplate, origin, v.Token, "config")
+	}
+	if v.Mode == render.NodesOnly && v.ShareLinks != "" {
+		access["shareLinksURL"] = subscriptionTemplateURL(record.LinkTemplate, origin, v.Token, "links")
+		access["encodedLinksURL"] = subscriptionTemplateURL(record.LinkTemplate, origin, v.Token, "links-base64")
+		access["happURL"] = subscriptionTemplateURL(record.LinkTemplate, origin, v.Token, "happ")
+	}
+	if v.hasXrayConfig() {
+		access["xrayURL"] = subscriptionTemplateURL(record.LinkTemplate, origin, v.Token, "xray")
+	}
+	if delivery == "feed" && v.MihomoAlternative != "" {
+		access["mihomoURL"] = subscriptionTemplateURL(record.LinkTemplate, origin, v.Token, "mihomo")
+	}
+	if delivery == "feed" && v.SingBoxAlternative != "" {
+		access["singBoxURL"] = subscriptionTemplateURL(record.LinkTemplate, origin, v.Token, "sing-box")
+	}
+	writeJSON(w, 200, access)
 }

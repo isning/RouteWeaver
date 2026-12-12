@@ -1,9 +1,6 @@
 package render_test
 
 import (
-	"os"
-	"os/exec"
-	"path/filepath"
 	"routeweaver/internal/domain"
 	"routeweaver/internal/importer"
 	"routeweaver/internal/render"
@@ -57,9 +54,8 @@ func TestNativeVMessConfigurationMatrix(t *testing.T) {
 			for _, target := range nativeProtocolTargets() {
 				kind := target.kind
 				t.Run(kind+"/"+target.Version+"/"+transport+"/"+securityVariant, func(t *testing.T) {
-					binary := target.binary(t)
 					var artifacts []domain.Artifact
-					if strings.HasSuffix(kind, "-server") {
+					if target.isManaged() {
 						ir := serverIR(target.AdapterID, target.Version)
 						p := &ir.Programs[0]
 						p.Listener.Connection = vmessConnection(transport, "auto")
@@ -76,7 +72,13 @@ func TestNativeVMessConfigurationMatrix(t *testing.T) {
 							p.Egress[0].TLS = nil
 						}
 						var err error
-						artifacts, err = render.DefaultServers().Render(ir)
+						artifacts, err = renderNativeServer(ir)
+						if target.AdapterID == render.ServerAdapterManagedSingBox && transport == "grpc" {
+							if err == nil || !strings.Contains(err.Error(), "MANAGED_TRANSPORT_UNVERIFIED") {
+								t.Fatalf("expected MANAGED_TRANSPORT_UNVERIFIED for sing-box gRPC ingress, got %v", err)
+							}
+							return
+						}
 						if err != nil {
 							t.Fatal(err)
 						}
@@ -92,52 +94,26 @@ func TestNativeVMessConfigurationMatrix(t *testing.T) {
 						}
 						artifacts = result.Artifacts
 					}
-					dir := t.TempDir()
-					for _, a := range artifacts {
-						path := filepath.Join(dir, a.Path)
-						if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-							t.Fatal(err)
-						}
-						if err := os.WriteFile(path, []byte(a.Content), 0600); err != nil {
-							t.Fatal(err)
-						}
-					}
-					file := filepath.Join(dir, artifacts[0].Path)
-					cwd := filepath.Dir(file)
-					args := []string{"-t", "-d", cwd, "-f", file}
-					if strings.HasPrefix(kind, "sing-box") {
-						args = []string{"check", "-c", file}
-					}
-					if kind == "xray-server" {
-						args = []string{"run", "-test", "-format", "json", "-config", file}
-					}
-					cmd := exec.Command(binary, args...)
-					cmd.Dir = cwd
-					if kind == "xray-server" {
-						cmd.Env = append(os.Environ(), "XRAY_LOCATION_CERT="+cwd, "XRAY_LOCATION_ASSET="+cwd)
-					}
-					if output, err := cmd.CombinedOutput(); err != nil {
-						t.Fatalf("native check: %v\n%s", err, output)
-					}
+					target.checkArtifacts(t, artifacts)
 				})
 			}
 		}
 	}
 }
 
-func TestVMessListenerRejectsOutboundCipherAndManagedRejectsProtocol(t *testing.T) {
-	for _, target := range []render.Target{{AdapterID: render.ServerAdapterXray, Version: render.XrayVersion}, {AdapterID: render.ServerAdapterSingBox, Version: render.SingBoxVersion}} {
+func TestVMessListenerRejectsOutboundCipherAndUnauthenticatedManaged(t *testing.T) {
+	for _, target := range []render.Target{{AdapterID: render.ServerAdapterManagedXray, Version: render.ManagedXrayVersion}, {AdapterID: render.ServerAdapterManagedSingBox, Version: render.ManagedSingBoxVersion}} {
 		ir := serverIR(target.AdapterID, target.Version)
 		ir.Programs[0].Listener.Connection = vmessConnection("tcp", "aes-128-gcm")
 		ir.Programs[0].Listener.Connection.Host = "127.0.0.1"
+		setTestListenerPrincipal(&ir.Programs[0], domain.PrincipalCredential{UUID: "00000000-0000-4000-8000-000000000001"})
 		if _, err := render.DefaultServers().Render(ir); err == nil || !strings.Contains(err.Error(), "VMESS_SECURITY_OUTBOUND_ONLY") {
 			t.Fatalf("cipher silently lost: %v", err)
 		}
 		ir.Programs[0].Listener.Connection.VMessSecurity = "auto"
-		ir.Programs[0].Instance.AdapterID = render.ServerAdapterManagedXray
-		ir.Programs[0].Instance.Version = render.ManagedXrayVersion
+		ir.Programs[0].Listener.Authentication = ""
 		if _, err := render.DefaultServers().Render(ir); err == nil {
-			t.Fatal("managed accepted VMess")
+			t.Fatal("managed accepted unauthenticated VMess listener")
 		}
 	}
 }

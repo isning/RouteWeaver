@@ -30,11 +30,11 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	flags.SetOutput(errOut)
 	stateDir := flags.String("state-dir", "", "private local storage directory (required)")
 	desiredFile := flags.String("desired", "", "local Desired JSON file; never a URL")
-	mode := flags.String("mode", "fixture", "host, fixture, check, supervise, or catalog")
+	mode := flags.String("mode", "fixture", "host, fixture, check, or supervise")
 	operation := flags.String("operation", "reconcile", "reconcile, recover, or status")
 	managedBinary := flags.String("managed-xray-binary", "", "trusted packaged managed-Xray executable for host mode")
+	managedSingBoxBinary := flags.String("managed-sing-box-binary", "", "trusted packaged managed-sing-box executable for host mode")
 	binary := flags.String("binary", "", "absolute trusted native core executable path")
-	coreStore := flags.String("core-store", "", "private immutable official-release store; required by catalog mode")
 	maxLease := flags.Duration("max-policy-lease", 0, "explicit maximum policy lease, e.g. 15m (required)")
 	allowProcess := flags.Bool("allow-local-process", false, "allow a locally owned core process; does not install a service")
 	service := flags.Bool("service", false, "explicit foreground outbound service until SIGINT/SIGTERM; mutually exclusive with run-for")
@@ -75,8 +75,8 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		return 2
 	}
 	if *mode == "host" {
-		if *controlPlane == "" || *tokenFile == "" || *coreStore == "" || *instanceID != "" || *binary != "" || *demo || *desiredFile != "" || *operation != "reconcile" || (!*service && (*runFor <= 0 || *runFor > time.Hour)) || ((*enableRawCoreLogs || *enableCoreDiagnostics) && !*allowProcess) {
-			fmt.Fprintln(errOut, "host mode requires host enrollment, core-store and service or bounded run-for; do not specify a core instance or arbitrary core binary")
+		if *controlPlane == "" || *tokenFile == "" || *instanceID != "" || *binary != "" || *demo || *desiredFile != "" || *operation != "reconcile" || (!*service && (*runFor <= 0 || *runFor > time.Hour)) || ((*enableRawCoreLogs || *enableCoreDiagnostics) && !*allowProcess) {
+			fmt.Fprintln(errOut, "host mode requires host enrollment and service or bounded run-for; do not specify a core instance or arbitrary core binary")
 			return 2
 		}
 		info, err := os.Lstat(*tokenFile)
@@ -95,7 +95,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 			hostCtx, stop = context.WithTimeout(ctx, *runFor)
 		}
 		defer stop()
-		err = agent.RunHostService(hostCtx, agent.HostServiceOptions{ObserveNode: *observeNode, StateDir: *stateDir, CoreStore: *coreStore, MaxLease: *maxLease, AllowProcess: *allowProcess, ManagedXrayBinary: *managedBinary, Diagnostics: *enableDiagnostics, CoreDiagnostics: *enableCoreDiagnostics, RawCoreLogs: *enableRawCoreLogs, Transport: agent.HTTPTransportOptions{BaseURL: *controlPlane, Token: strings.TrimSpace(string(token)), Scope: agent.Scope{NodeID: *nodeID, InstanceID: "host-agent", EnrollmentEpoch: *epoch}, RequestTimeout: 5 * time.Second, MaxAttempts: 3, Backoff: 250 * time.Millisecond, AllowLoopbackHTTP: *allowLoopbackHTTP}, OnError: func(err error) { fmt.Fprintln(errOut, err) }})
+		err = agent.RunHostService(hostCtx, agent.HostServiceOptions{ObserveNode: *observeNode, StateDir: *stateDir, MaxLease: *maxLease, AllowProcess: *allowProcess, ManagedXrayBinary: *managedBinary, ManagedSingBoxBinary: *managedSingBoxBinary, Diagnostics: *enableDiagnostics, CoreDiagnostics: *enableCoreDiagnostics, RawCoreLogs: *enableRawCoreLogs, Transport: agent.HTTPTransportOptions{BaseURL: *controlPlane, Token: strings.TrimSpace(string(token)), Scope: agent.Scope{NodeID: *nodeID, InstanceID: "host-agent", EnrollmentEpoch: *epoch}, RequestTimeout: 5 * time.Second, MaxAttempts: 3, Backoff: 250 * time.Millisecond, AllowLoopbackHTTP: *allowLoopbackHTTP}, OnError: func(err error) { fmt.Fprintln(errOut, err) }})
 		if err != nil {
 			fmt.Fprintln(errOut, err)
 			return 1
@@ -103,8 +103,8 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		fmt.Fprintln(out, "Host agent stopped")
 		return 0
 	}
-	if *managedBinary != "" {
-		fmt.Fprintln(errOut, "managed-xray-binary is only valid in host mode")
+	if *managedBinary != "" || *managedSingBoxBinary != "" {
+		fmt.Fprintln(errOut, "managed-xray-binary and managed-sing-box-binary are only valid in host mode")
 		return 2
 	}
 	var d agent.Desired
@@ -148,13 +148,13 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 			return 2
 		}
 	}
-	if d.AdapterID == agent.ManagedXrayID && *mode == "supervise" && (*controlPlane == "" || *meterEpoch == "") {
+	if agent.IsManagedAdapter(d.AdapterID) && *mode == "supervise" && (*controlPlane == "" || *meterEpoch == "") {
 		fmt.Fprintln(errOut, "managed supervision requires enrolled control-plane admission and an explicit durable meter-stream-epoch")
 		return 2
 	}
 	var rawCoreLogs *agent.RawCoreLogs
 	if *enableRawCoreLogs {
-		if *controlPlane == "" || (*mode != "supervise" && *mode != "catalog") || !*allowProcess {
+		if *controlPlane == "" || *mode != "supervise" || !*allowProcess {
 			fmt.Fprintln(errOut, "raw core logs require enrolled owned process supervision")
 			return 2
 		}
@@ -169,7 +169,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	}
 	var coreDiagnostics *agent.CoreDiagnostics
 	if *enableCoreDiagnostics {
-		if *controlPlane == "" || (*mode != "supervise" && *mode != "catalog") || !*allowProcess {
+		if *controlPlane == "" || *mode != "supervise" || !*allowProcess {
 			fmt.Fprintln(errOut, "core-diagnostics requires enrolled process supervision")
 			return 2
 		}
@@ -184,21 +184,6 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	var adapter agent.Adapter
 	options := agent.Options{MaxLease: *maxLease}
 	switch *mode {
-	case "catalog":
-		if *coreStore == "" || *binary != "" || *controlPlane == "" {
-			fmt.Fprintln(errOut, "catalog mode requires core-store and an explicitly enrolled outbound session, with no arbitrary binary path")
-			return 2
-		}
-		installer, installErr := agent.NewCoreInstaller(*coreStore, agent.CoreInstallerOptions{})
-		if installErr != nil {
-			fmt.Fprintln(errOut, installErr)
-			return 2
-		}
-		options.CoreInstaller = installer
-		if *allowProcess {
-			options.InstallSupervisor = &agent.SupervisorOptions{CoreDiagnostics: coreDiagnostics, RawCoreLogs: rawCoreLogs, AllowLocalProcess: true, StartupGrace: 200 * time.Millisecond, StopTimeout: 2 * time.Second}
-		}
-
 	case "fixture":
 		adapter = agent.LocalFixture{}
 	case "check", "supervise":

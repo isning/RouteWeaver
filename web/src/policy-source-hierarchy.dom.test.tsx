@@ -120,7 +120,7 @@ it("shows one paired source change for the bounded limits group while keeping ea
     }
   }
   expect(dialog.getByText(boundary)).toBeTruthy();
-  expect(dialog.getByText("切换方案或续期后，保留已有用量。")).toBeTruthy();
+  expect(dialog.getByText("切换服务方案或延长有效期不会清零本周期已用流量，已产生的用量会继续计入当前周期额度。")).toBeTruthy();
   expect((dialog.getByRole("button", { name: "更新授权" }) as HTMLButtonElement).disabled).toBe(true);
 });
 

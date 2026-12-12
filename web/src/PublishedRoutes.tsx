@@ -1,6 +1,6 @@
 import { fixedMixedExitHops } from "./route-exit-path";
 import { RoutePathSelectionEditor } from "./RoutePathSelectionEditor";
-import { readOrderedServerPath } from "./server-path-model";
+import { canCreatePublishedRouteFromDeployment, readOrderedServerPath } from "./server-path-model";
 import {
   OperationalIntegerInput,
   operationalInteger,
@@ -17,14 +17,19 @@ import { Input } from "@/components/ui/input";
 import { PasswordInput } from "@/ui-patterns/password-input";
 import { ResourceToolbar, SearchField } from "@/ui-patterns/resource-toolbar";
 import { ActionButton } from "@/ui-patterns/actions";
-import { ChoiceSelect } from "@/ui-patterns/choice-select";
+import { ChoiceSelect, MultiChoice } from "@/ui-patterns/choice-select";
 import { AppField, AppForm, useForm } from "@/ui-patterns/form";
+import { useConfirm } from "@/ui-patterns/confirmations";
 import { Notice } from "@/ui-patterns/notice";
-import { TaskDialog, TaskSheet } from "@/ui-patterns/task-overlays";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { TaskDialog, TaskPage, TaskSheet } from "@/ui-patterns/task-overlays";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  AlertCircle,
+  CheckCircle2,
+  Clock,
   Pencil,
   Users,
+  Zap,
   ArrowDown as ArrowDownOutlined,
   ArrowUp as ArrowUpOutlined,
   Trash2 as DeleteOutlined,
@@ -39,7 +44,7 @@ import { UserEntries } from "./UserEntries";
 import { UserPolicyEditor } from "./UserPolicyEditor";
 import {
   policySource,
-  policyStatus,
+  policyStatusLabel,
   type EffectivePolicy,
 } from "./access-policy-model";
 import { APIError, list, loadState, post, request, saveRecord } from "./api";
@@ -49,6 +54,7 @@ import {
   PageHeader,
   QueryState,
   Section,
+  StatusBadge,
 } from "./components";
 import { moveItem, newID } from "./model";
 import { useUnsavedChanges } from "./navigation";
@@ -127,6 +133,45 @@ export interface PublishedRoute {
     links: string[];
   };
 }
+function deriveRouteFromDeployment(
+  deployment: ServerDeployment,
+  inventory: Infrastructure,
+) {
+  const programs = Array.isArray(deployment.ir.programs) ? deployment.ir.programs : [];
+  const ordered = readOrderedServerPath(deployment, inventory);
+  const pathError =
+    ordered && !ordered.editable && programs.some((program) => program.connectors?.length)
+      ? `无法在此编辑器确认完整链路：${ordered.reason}`
+      : null;
+  const hops: PublishedRouteHop[] | undefined =
+    ordered?.editable && ordered.hops.some((hop) => hop.kind === "connector")
+      ? ordered.hops.map((hop) =>
+          hop.kind === "managed"
+            ? { kind: "managed", endpointId: hop.endpointId }
+            : { kind: "connector", connectorId: hop.connectorId },
+        )
+      : undefined;
+  const first = programs[0];
+  const host = inventory.hosts.find((h) => h.id === first?.instance?.hostId);
+  return {
+    source: {
+      id: deployment.id,
+      revisionToken: deployment.revisionToken,
+      ir: JSON.stringify(deployment.ir),
+    },
+    pathError,
+    fields: {
+      deploymentId: deployment.id,
+      endpointIds: programs
+        .map((p) => p?.listener?.id)
+        .filter((id): id is string => Boolean(id)),
+      hops,
+      publicHost: host?.address || "",
+      publicPort: first?.listener?.connection?.port || 443,
+    },
+  };
+}
+
 function reviewedCreatedRoute(value: unknown, id: string): PublishedRoute | undefined {
   const reviewed = reviewedPublicRoute(value, id);
   if (!reviewed) return;
@@ -278,31 +323,22 @@ const routeStatus = (status: string) =>
   ] || status;
 // Matches the verified public-account entry adapters accepted by the API.
 // Other core adapters remain available for transit and existing route editing.
-const publicEntryVersions: Record<string, readonly string[]> = {
-  "routeweaver/managed-xray": ["26.3.27-rw1"],
-  "routeweaver/sing-box": ["1.14.4"],
-  "routeweaver/xray": ["26.10.31"],
-};
-function supportsPublicUsers(
-  route: PublishedRoute,
-  deployment?: ServerDeployment,
-) {
+function supportsPublicUsers(route: PublishedRoute, deployment?: ServerDeployment) {
   const entry = deployment?.ir.programs.find(
-    (p) => p.listener.id === route.endpointIds[0],
+    (program) => program.listener.id === route.endpointIds[0],
   );
-  return (
-    !!entry &&
-    !!publicEntryVersions[entry.instance.adapterId]?.includes(
-      entry.instance.version,
-    ) &&
-    (entry.instance.adapterId === "routeweaver/managed-xray"
-      ? entry.listener.connection.protocol === "vless"
-      : entry.listener.authentication === "principals" &&
-        (entry.instance.adapterId === "routeweaver/sing-box"
-          ? ["vless", "vmess", "trojan", "hysteria2", "anytls", "tuic", "socks", "shadowsocks"]
-          : ["vless", "vmess", "trojan"]
-        ).includes(entry.listener.connection.protocol))
-  );
+  if (!entry) return false;
+  const { adapterId, version } = entry.instance;
+  const { protocol } = entry.listener.connection;
+  if (adapterId === "routeweaver/managed-xray") {
+    return version === "26.10.31-rw1" && entry.listener.authentication === "principals" &&
+      ["vless", "vmess", "trojan", "shadowsocks", "socks", "http"].includes(protocol);
+  }
+  if (adapterId === "routeweaver/managed-sing-box") {
+    return version === "1.14.4-rw1" && entry.listener.authentication === "principals" &&
+      ["vless", "vmess", "trojan", "hysteria", "hysteria2", "anytls", "tuic", "socks", "http", "mixed", "shadowsocks", "snell"].includes(protocol);
+  }
+  return false;
 }
 function EntryPrerequisite({ deployment }: { deployment?: ServerDeployment }) {
   return (
@@ -331,8 +367,10 @@ function publishedRouteAddress(route: PublishedRoute) {
 }
 export function PublishedRoutesPage() {
   const replaceView = useWorkspaceViewEntry((hash) => {
-    const target = new URLSearchParams(hash.split("?")[1] || "").get("line");
+    const params = new URLSearchParams(hash.split("?")[1] || "");
+    const target = params.get("line");
     setEditing((current) => (current?.id === target ? current : null));
+    setRequestedCreateDeployment(params.get("createDeployment"));
   });
   const query = useQuery({
     queryKey: ["published-routes"],
@@ -395,6 +433,11 @@ export function PublishedRoutesPage() {
   const [requestedLine, setRequestedLine] = useState(() =>
     new URLSearchParams(location.hash.split("?")[1] || "").get("line"),
   );
+  const [requestedCreateDeployment, setRequestedCreateDeployment] = useState(() =>
+    new URLSearchParams(location.hash.split("?")[1] || "").get(
+      "createDeployment",
+    ),
+  );
   useEffect(() => {
     const changed = () => {
       const params = new URLSearchParams(location.hash.split("?")[1] || "");
@@ -402,6 +445,7 @@ export function PublishedRoutesPage() {
         current?.id === params.get("line") ? current : null,
       );
       setRequestedLine(params.get("line"));
+      setRequestedCreateDeployment(params.get("createDeployment"));
       setSelectedUser(params.get("user") || undefined);
     };
     changed();
@@ -443,6 +487,51 @@ export function PublishedRoutesPage() {
   };
   const needsTransferPath = infrastructure.data?.deployments.length === 0;
   const inventoryReady = !!infrastructure.data && infrastructure.isSuccess && infrastructure.fetchStatus === "idle";
+  useEffect(() => {
+    if (
+      !requestedCreateDeployment ||
+      !inventoryReady ||
+      editing ||
+      principal ||
+      detail ||
+      pendingCreate
+    )
+      return;
+    const deployment = infrastructure.data?.deployments.find(
+      (candidate) => candidate.id === requestedCreateDeployment,
+    );
+    setRequestedCreateDeployment(null);
+    if (!deployment) {
+      replaceView("#published-routes");
+      setContextError(new Error("找不到指定的转发路径，请从列表中重新选择。"));
+      return;
+    }
+    if (!canCreatePublishedRouteFromDeployment(deployment)) {
+      replaceView("#published-routes");
+      setContextError(new Error("该转发路径仍需调整，请先修复后再配置公开线路。"));
+      return;
+    }
+    const derived = deriveRouteFromDeployment(deployment, infrastructure.data);
+    replaceView("#published-routes", () => {
+      setContextError(null);
+      setIsNew(true);
+      setEditing({
+        id: newID("public-route"),
+        name: "",
+        ...derived.fields,
+        status: "draft",
+        diagnostics: [],
+      });
+    });
+  }, [
+    requestedCreateDeployment,
+    inventoryReady,
+    editing,
+    principal,
+    detail,
+    pendingCreate,
+    infrastructure.data,
+  ]);
   const creationDisabled = !inventoryReady;
   const inventoryNotice = infrastructure.isPaused
     ? <Notice role="status" title="等待网络连接后核对转发路径">暂不能新建、编辑或更换出口。</Notice>
@@ -482,9 +571,14 @@ export function PublishedRoutesPage() {
       配置公开线路
     </ActionButton>
   );
+  const pageEditorOpen = Boolean(editing && infrastructure.data);
   return (
     <>
-      <PageHeader title="线路" action={creationAction} />
+      <div hidden={pageEditorOpen} aria-hidden={pageEditorOpen || undefined} className="min-w-0 space-y-6">
+      <PageHeader
+        title="线路"
+        action={creationAction}
+      />
       {pendingCreate && !editing && <Notice tone="warning" title={`「${pendingCreate.name}」的保存结果尚未确认`}
         action={<ActionButton variant="outline" onClick={create}>核对保存结果</ActionButton>} /> }
       {exitTask && !exitTask.open && (
@@ -493,7 +587,7 @@ export function PublishedRoutesPage() {
           title={`「${exitTask.route.name}」${exitTask.pending ? "的出口变更保存结果尚未确认" : "有待继续的出口变更"}`}
           action={
             <ActionButton
-              className="min-h-11"
+              className="min-h-11 sm:min-h-9"
               onClick={() =>
                 setExitTask((current) => current && { ...current, open: true })
               }
@@ -512,14 +606,21 @@ export function PublishedRoutesPage() {
       >
         <ErrorNotice error={contextError} />
         <Section variant="plain">
-          {!!query.data?.length && <ResourceToolbar label="线路列表工具栏" className="mb-3"
+          {!!query.data?.length && <ResourceToolbar label="查找线路"
             search={<SearchField ref={searchInput} type="search" aria-label="搜索线路" placeholder="搜索名称、地址或转发路径" value={search} onValueChange={(value) => { setSearch(value); setPage(1); }} />} />}
           {!query.data?.length ? (
             <EmptyState
+              icon={<Zap aria-hidden="true" />}
               title="暂无线路"
               description={
-                needsTransferPath ? "需先建立服务器转发路径。" : undefined
+                needsTransferPath
+                  ? "需先建立服务器转发路径。"
+                  : "将服务端转发路径发布为对外接入线路，统一管理公网地址与访问权限。"
               }
+              points={[
+                "客户端仅获取对外域名与端口，不暴露底层监听与中转拓扑",
+                "通过服务方案、用户组或个人授权开放后，对应用户即可在订阅中使用",
+              ]}
             />
           ) : !visibleRoutes.length ? (
             <EmptyState title="没有符合条件的线路"
@@ -536,17 +637,26 @@ export function PublishedRoutesPage() {
                 {
                   title: "线路",
                   render: (_, r) => (
-                    <button
-                      className="table-name inline-flex min-w-0 items-center gap-2 rounded-sm text-left text-sm font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      onClick={() => openDetail(r)}
-                    >
-                      {r.name}
-                    </button>
+                    <div className="min-w-0">
+                      <button
+                        className="table-name inline-flex min-w-0 items-center gap-2 rounded-sm text-left text-sm font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        onClick={() => openDetail(r)}
+                      >
+                        {r.name}
+                      </button>
+                      {hasConnectorHops(r) && !canEditMixedMetadata(r) && (
+                        <p id={`mixed-route-${r.id}`} className="mt-1 max-w-md text-xs text-muted-foreground">
+                          {mixedPathEditingReason}
+                        </p>
+                      )}
+                    </div>
                   ),
                 },
                 {
                   title: "对外地址",
-                  render: (_, r) => publishedRouteAddress(r),
+                  render: (_, r) => (
+                    <span className="font-mono text-xs">{publishedRouteAddress(r)}</span>
+                  ),
                 },
                 {
                   title: "转发路径",
@@ -559,13 +669,13 @@ export function PublishedRoutesPage() {
                   title: "状态",
                   render: (_, r) => (
                     <div className={"flex flex-wrap items-center gap-2"}>
-                      <Badge variant="secondary">
+                      <StatusBadge tone={r.status === "effective" ? (r.pendingChanges ? "neutral" : "success") : "neutral"}>
                         {r.pendingChanges && r.status === "effective"
                           ? "上次发布仍生效"
                           : routeStatus(r.status)}
-                      </Badge>
+                      </StatusBadge>
                       {r.pendingChanges && (
-                        <Badge variant="secondary">草稿待应用</Badge>
+                        <StatusBadge tone="warning">草稿待应用</StatusBadge>
                       )}
                     </div>
                   ),
@@ -592,7 +702,6 @@ export function PublishedRoutesPage() {
                           setIsNew(false); setEditing(r);
                         },
                       }]} />
-                      {hasConnectorHops(r) && !canEditMixedMetadata(r) && <p id={`mixed-route-${r.id}`} className="max-w-xs text-left text-sm text-muted-foreground">{mixedPathEditingReason}</p>}
                     </TableRowActions>
                   ),
                 },
@@ -601,27 +710,6 @@ export function PublishedRoutesPage() {
           )}
         </Section>
       </QueryState>
-      {editing && infrastructure.data && (
-        <PublicRouteEditor
-          key={`${isNew ? "new" : "existing"}:${editing.id}`}
-          initial={editing}
-          latest={query.data?.find(route => route.id === editing.id)}
-          isNew={isNew}
-          pendingCreate={isNew ? pendingCreate : null}
-          onPendingCreate={setPendingCreate}
-          inventory={infrastructure.data}
-          onClose={() => setEditing(null)}
-          onSaved={(value) =>
-            replaceView(
-              `#published-routes?line=${encodeURIComponent(value.id)}${selectedUser ? `&user=${encodeURIComponent(selectedUser)}` : ""}`,
-              () => {
-                setEditing(null);
-                setDetail(value);
-              },
-            )
-          }
-        />
-      )}
       {principal && (
         <PrincipalEditor
           key={principal.id}
@@ -640,7 +728,7 @@ export function PublishedRoutesPage() {
           }}
         />
       )}
-      {detail && !editing && (
+      {!editing && detail && (
         <PublicRouteDetail
           key={`detail:${detail.id}`}
           route={detail}
@@ -717,6 +805,30 @@ export function PublishedRoutesPage() {
           }}
         />
       )}
+      </div>
+      {editing && infrastructure.data && (
+        <PublicRouteEditor
+          key={`${isNew ? "new" : "existing"}:${editing.id}`}
+          initial={editing}
+          latest={query.data?.find(route => route.id === editing.id)}
+          isNew={isNew}
+          pendingCreate={isNew ? pendingCreate : null}
+          onPendingCreate={setPendingCreate}
+          inventory={infrastructure.data}
+          onClose={() => {
+            setEditing(null);
+          }}
+          onSaved={(value) =>
+            replaceView(
+              `#published-routes?line=${encodeURIComponent(value.id)}${selectedUser ? `&user=${encodeURIComponent(selectedUser)}` : ""}`,
+              () => {
+                setEditing(null);
+                setDetail(value);
+              },
+            )
+          }
+        />
+      )}
     </>
   );
 }
@@ -747,17 +859,24 @@ function PublicRouteEditor({
   onClose: () => void;
   onSaved: (route: PublishedRoute) => boolean;
 }) {
+  const initialPrefill = (() => {
+    if (!isNew || !initial.deploymentId) return null;
+    const d = inventory.deployments.find((item) => item.id === initial.deploymentId);
+    return d ? deriveRouteFromDeployment(d, inventory) : null;
+  })();
   const [draft, setDraft] = useState(initial);
   const [selectedSource, setSelectedSource] = useState<{
     id: string; revisionToken?: string; ir: string;
-  } | null>(null);
-  const [newPathError, setNewPathError] = useState<string | null>(null);
+  } | null>(() => initialPrefill?.source ?? null);
+  const [newPathError, setNewPathError] = useState<string | null>(
+    () => initialPrefill?.pathError ?? null,
+  );
   const [baseline, setBaseline] = useState(() => ({ ...publicRouteFields(initial), revisionToken: initial.revisionToken }));
   const [publicPort, setPublicPort] = useState<number | string>(initial.publicPort);
   const [portReset, setPortReset] = useState(0);
   const portDirty = String(publicPort) !== String(baseline.publicPort);
   const dirty = JSON.stringify(publicRouteFields({ ...draft, publicPort: baseline.publicPort })) !== JSON.stringify(publicRouteFields(baseline)) || portDirty || JSON.stringify(draft.hops) !== JSON.stringify(initial.hops);
-  const { confirm: confirmDiscard, confirming: discardConfirming } =
+  const { confirm: confirmDiscard, confirming: discardConfirming, close: closeDiscard } =
     useDiscardConfirmation(initial.id);
   const [discardClosing, setDiscardClosing] = useState(false);
   const [pendingEndpoints, setPendingEndpoints] = useState<
@@ -783,6 +902,7 @@ function PublicRouteEditor({
   useUnsavedChanges(
     dirty || selectionPending || !!pendingCreate,
     pendingCreate ? "线路保存结果尚未确认。离开不会撤销已提交的保存；再次创建前请先核对线路列表。" : undefined,
+    closeDiscard,
   );
   const [preview, setPreview] = useState<PublishedRoute | null>(null);
   const [checkedBefore, setCheckedBefore] = useState(false);
@@ -1104,25 +1224,30 @@ function PublicRouteEditor({
   };
   const chooseDeployment = (id: string, keepAddress = false) => {
     if (save.isPending || submitting.current) return;
-    const d = inventory.deployments.find((d) => d.id === id);
-    const programs = Array.isArray(d?.ir.programs) ? d.ir.programs : [];
-    const ordered = d ? readOrderedServerPath(d, inventory) : undefined;
-    setNewPathError(ordered && !ordered.editable && programs.some(program => program.connectors?.length)
-      ? `无法在此编辑器确认完整链路：${ordered.reason}` : null);
-    const hops: PublishedRouteHop[] | undefined = ordered?.editable && ordered.hops.some(hop => hop.kind === "connector")
-      ? ordered.hops.map(hop => hop.kind === "managed"
-        ? { kind: "managed", endpointId: hop.endpointId }
-        : { kind: "connector", connectorId: hop.connectorId })
-      : undefined;
-    const first = programs[0];
-    const host = inventory.hosts.find((h) => h.id === first?.instance.hostId);
-    setSelectedSource(d ? { id: d.id, revisionToken: d.revisionToken, ir: JSON.stringify(d.ir) } : null);
-    update({
-      deploymentId: id,
-      endpointIds: programs.map((p) => p.listener.id),
-      hops,
-      ...(!keepAddress ? { publicHost: host?.address || "", publicPort: first?.listener.connection.port || 443 } : {}),
-    });
+    const d = inventory.deployments.find((item) => item.id === id);
+    if (!d) {
+      setNewPathError(null);
+      setSelectedSource(null);
+      update({
+        deploymentId: id,
+        endpointIds: [],
+        hops: undefined,
+        ...(!keepAddress ? { publicHost: "", publicPort: 443 } : {}),
+      });
+      return;
+    }
+    const derived = deriveRouteFromDeployment(d, inventory);
+    setNewPathError(derived.pathError);
+    setSelectedSource(derived.source);
+    update(
+      keepAddress
+        ? {
+            deploymentId: derived.fields.deploymentId,
+            endpointIds: derived.fields.endpointIds,
+            hops: derived.fields.hops,
+          }
+        : derived.fields,
+    );
   };
   const close = () => {
     if (save.isPending) return;
@@ -1147,10 +1272,67 @@ function PublicRouteEditor({
   };
   return (
     <>
-    <TaskSheet
+    <TaskPage
+      keepMounted={!!tlsTask}
+      bodySurface="plain"
       bodyProps={{ className: "space-y-5" }}
       title={isNew ? "配置公开线路" : `编辑 ${initial.name}`}
       open={!discardClosing && !tlsTask}
+      footer={
+        <>
+          <ActionButton
+            disabled={save.isPending}
+            onClick={close}
+            variant="outline"
+          >
+            {pendingCreate ? "稍后核对" : "取消"}
+          </ActionButton>
+          {!pendingCreate && (
+            <ActionButton
+              ref={inspectTrigger}
+              pending={inspect.isPending}
+              keepFocusableWhilePending
+              disabled={
+                mixedEditingBlocked || sourceChanged || !!newPathError ||
+                save.isPending ||
+                !draft.name.trim() ||
+                !deployment ||
+                !draft.publicHost ||
+                !draft.endpointIds.length ||
+                selectionPending
+              }
+              onKeyDown={event => { if (event.repeat) event.preventDefault(); }}
+              onClick={event => { if (event.detail <= 1 && !comparison && !tlsTask && !mixedRouteKnown()) inspect.mutate(); }}
+              variant={preview ? "outline" : "default"}
+            >
+              检查公开线路
+            </ActionButton>
+          )}
+          {preview && !pendingCreate && (
+            <ActionButton
+              aria-label="保存公开线路"
+              disabled={
+                mixedEditingBlocked || sourceChanged || !!newPathError ||
+                !preview ||
+                !!preview.diagnostics?.length ||
+                selectionPending ||
+                conflicted
+              }
+              pending={save.isPending}
+              onKeyDown={event => { if (event.repeat) event.preventDefault(); }}
+              onClick={event => {
+                if (event.detail > 1 || submitting.current || conflicted || comparison || tlsTask || mixedRouteKnown() ||
+                  previewVersion.current !== version.current || !preview || preview.diagnostics?.length || selectionPending) return;
+                submitting.current = true;
+                save.mutate({ complete: onSaved });
+              }}
+              variant="default"
+            >
+              保存公开线路
+            </ActionButton>
+          )}
+        </>
+      }
       initialFocus={() => tlsReturnFocus.current === "repair"
         ? tlsRepairTrigger.current || inspectTrigger.current || nameInput.current
         : tlsReturnFocus.current === "inspect" ? inspectTrigger.current || nameInput.current : null}
@@ -1298,34 +1480,35 @@ function PublicRouteEditor({
       />
       </>}
       <div inert={save.isPending || !!pendingCreate} className="space-y-5">
-        <label className="standalone-label grid gap-2 text-sm font-medium">
-          线路名称
-          <Input
-            ref={nameInput}
-            value={draft.name}
-            onChange={(e) => update({ name: e.target.value })}
-          />
-        </label>
-        {metadataOnly ? <div className="space-y-1"><p className="text-sm font-medium">服务器转发路径</p><div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm text-muted-foreground"><span>{deployment?.name || draft.deploymentId}</span><span>{mixedMetadataReason}</span></div></div> : <label className="standalone-label grid gap-2 text-sm font-medium">
-          服务器转发路径
-          <ChoiceSelect
-            value={draft.deploymentId || undefined}
-            options={inventory.deployments.map((d) => ({
-              value: d.id,
-              label: d.name,
-            }))}
-            onValueChange={(value) => {
-              if (value !== undefined) chooseDeployment(value);
-            }}
-          />
-        </label>}
+        <div className="space-y-4 rounded-lg border bg-card p-5 sm:p-6">
+          <label className="standalone-label grid gap-2 text-sm font-medium">
+            线路名称
+            <Input
+              ref={nameInput}
+              value={draft.name}
+              onChange={(e) => update({ name: e.target.value })}
+            />
+          </label>
+          {metadataOnly ? <div className="space-y-1"><p className="text-sm font-medium">服务器转发路径</p><div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm text-muted-foreground"><span>{deployment?.name || draft.deploymentId}</span><span>{mixedMetadataReason}</span></div></div> : <label className="standalone-label grid gap-2 text-sm font-medium">
+            服务器转发路径
+            <ChoiceSelect
+              value={draft.deploymentId || undefined}
+              options={inventory.deployments.map((d) => ({
+                value: d.id,
+                label: d.name,
+              }))}
+              onValueChange={(value) => {
+                if (value !== undefined) chooseDeployment(value);
+              }}
+            />
+          </label>}
+        </div>
         {draft.endpointIds.length > 0 &&
           !supportsPublicUsers(draft, deployment) && (
             <EntryPrerequisite deployment={deployment} />
           )}
         <Section
           title="转发路径"
-          description="按所选转发路径的完整顺序转发。"
         >
           <div className="path-summary space-y-3" aria-label="公开线路转发路径">
             {newPathError ? <span>完整路径尚未确认，请先在转发设置中核对。</span> : (draftHasConnectors ? draft.hops || [] : draft.endpointIds.map(endpointId => ({ kind: "managed" as const, endpointId }))).map((hop, index) => (
@@ -1470,7 +1653,7 @@ function PublicRouteEditor({
           </Accordion>
           )}
         </Section>
-        <div className="form-grid grid gap-4 sm:grid-cols-2">
+        <div className="form-grid grid gap-4 rounded-lg border bg-card p-5 sm:grid-cols-2 sm:p-6">
           <label className="grid gap-2 text-sm font-medium">
             对外域名或 IP
             <Input
@@ -1505,58 +1688,7 @@ function PublicRouteEditor({
           </Notice>
         )}
       </div>
-      <div className="form-footer flex flex-wrap items-center justify-end gap-2 border-t pt-4 mt-6">
-        <ActionButton
-          disabled={save.isPending}
-          onClick={close}
-          variant="outline"
-        >
-          {pendingCreate ? "稍后核对" : "取消"}
-        </ActionButton>
-        {!pendingCreate && <ActionButton
-          ref={inspectTrigger}
-          pending={inspect.isPending}
-          keepFocusableWhilePending
-          disabled={
-            mixedEditingBlocked || sourceChanged || !!newPathError ||
-            save.isPending ||
-            !draft.name.trim() ||
-            !deployment ||
-            !draft.publicHost ||
-            !draft.endpointIds.length ||
-            selectionPending
-          }
-          onKeyDown={event => { if (event.repeat) event.preventDefault(); }}
-          onClick={event => { if (event.detail <= 1 && !comparison && !tlsTask && !mixedRouteKnown()) inspect.mutate(); }}
-          variant={preview ? "outline" : "default"}
-        >
-          检查公开线路
-        </ActionButton>}
-        {preview && !pendingCreate && (
-          <ActionButton
-            aria-label="保存公开线路"
-            disabled={
-              mixedEditingBlocked || sourceChanged || !!newPathError ||
-              !preview ||
-              !!preview.diagnostics?.length ||
-              selectionPending ||
-              conflicted
-            }
-            pending={save.isPending}
-            onKeyDown={event => { if (event.repeat) event.preventDefault(); }}
-            onClick={event => {
-              if (event.detail > 1 || submitting.current || conflicted || comparison || tlsTask || mixedRouteKnown() ||
-                previewVersion.current !== version.current || !preview || preview.diagnostics?.length || selectionPending) return;
-              submitting.current = true;
-              save.mutate({ complete: onSaved });
-            }}
-            variant="default"
-          >
-            保存公开线路
-          </ActionButton>
-        )}
-      </div>
-    </TaskSheet>
+    </TaskPage>
     {tlsTask?.ready && <PublicRouteTLSRepair
       target={tlsTask.target}
       inventory={inventory}
@@ -1637,8 +1769,9 @@ function PrincipalEditor({
 }) {
   const [form] = useForm();
   const [accountId, setAccountId] = useState(initialUserId);
+  const [batch, setBatch] = useState(false);
   const [editingPolicy, setEditingPolicy] = useState(false);
-  const close = () => onClose(accountId);
+  const close = () => onClose(batch ? undefined : accountId);
   const [credentialVersion] = useState(() => newID("credential"));
   const users = useQuery({
     queryKey: ["principal-users"],
@@ -1654,20 +1787,39 @@ function PrincipalEditor({
     staleTime: 0,
   });
   const client = useQueryClient();
-  const [result, setResult] = useState<{
-    entryId: string;
-    status: string;
-  } | null>(null);
+  const [createdCount, setCreatedCount] = useState(0);
+  const entryId = route.endpointIds[0];
+  const programs = deployment?.ir.programs || [];
+  const instanceId = programs.find(program => program.listener.id === entryId)?.instance.id;
+  const otherListeners = publishedRoutes.filter(candidate => {
+    const listenerId = candidate.endpointIds[0];
+    return candidate.deploymentId === route.deploymentId && listenerId !== entryId &&
+      !!instanceId && programs.some(program => program.listener.id === listenerId && program.instance.id === instanceId) &&
+      supportsPublicUsers(candidate, deployment);
+  });
   const mutation = useMutation({
     onMutate: () => invalidateOutputInputs(client),
     onSettled: () => invalidateOutputInputs(client),
     mutationFn: (v: {
       accountId: string;
+      accountIds?: string[];
+      routeIds?: string[];
       credentialVersion: string;
       uuid?: string;
       flow?: string;
-    }) =>
-      post<{
+    }) => {
+      if (batch) {
+        const count = (v.accountIds?.length || 0) * (1 + (v.routeIds?.length || 0));
+        if (count < 2 || count > 100) {
+          return Promise.reject(new Error("一次可创建 2 至 100 个入口，每位用户在每条所选线路上各有一个入口"));
+        }
+        return post<{ entries: { entryId: string }[] }>(`/published-routes/${route.id}/principals/batch`, {
+          accountIds: v.accountIds,
+          ...(v.routeIds?.length ? { routeIds: v.routeIds } : {}),
+          requestId: credentialVersion,
+        }).then(({ entries }) => entries.length);
+      }
+      return post<{
         entryId: string;
         status: string;
       }>(`/published-routes/${route.id}/principals`, {
@@ -1675,9 +1827,10 @@ function PrincipalEditor({
         credentialVersion:
           v.credentialVersion || form.getFieldValue("credentialVersion"),
         ...(v.uuid ? { credential: { uuid: v.uuid, flow: v.flow } } : {}),
-      }),
-    onSuccess: (value) => {
-      setResult(value);
+      }).then(() => 1);
+    },
+    onSuccess: (count) => {
+      setCreatedCount(count);
       form.resetFields();
       client.invalidateQueries({ queryKey: ["infrastructure"] });
       client.invalidateQueries({ queryKey: ["published-routes"] });
@@ -1712,11 +1865,11 @@ function PrincipalEditor({
         }}
         pending={!(!mutation.isPending && !editingPolicy)}
       >
-        {result ? (
+        {createdCount > 0 ? (
           <>
             <Notice
               tone="info"
-              title="用户入口已准备"
+              title={createdCount > 1 ? `已创建 ${createdCount} 个用户入口` : "用户入口已准备"}
             >{`尚未提交部署。请检查并应用转发路径「${deployment?.name || route?.deploymentId}」。只有匹配的配置被实际确认后，入口才可供订阅交付。`}</Notice>
             <div className="form-footer flex flex-wrap items-center justify-end gap-2 border-t pt-4 mt-6">
               <ActionButton onClick={close} variant="outline">
@@ -1726,7 +1879,7 @@ function PrincipalEditor({
                 <a
                   href={
                     pathHref ||
-                    `#routes?deployment=${encodeURIComponent(route.deploymentId)}&line=${encodeURIComponent(route.id)}${accountId ? `&user=${encodeURIComponent(accountId)}` : ""}`
+                    `#routes?deployment=${encodeURIComponent(route.deploymentId)}&line=${encodeURIComponent(route.id)}${!batch && accountId ? `&user=${encodeURIComponent(accountId)}` : ""}`
                   }
                   aria-disabled={undefined}
                   onClick={(event) => {
@@ -1770,8 +1923,21 @@ function PrincipalEditor({
             {route && !supportsPublicUsers(route, deployment) && (
               <EntryPrerequisite deployment={deployment} />
             )}
+            {!initialUserId && ((users.data?.users.length ?? 0) > 1 || otherListeners.length > 0) && (
+              <ActionButton type="button" variant="outline" disabled={mutation.isPending} onClick={() => {
+                setBatch(!batch);
+                mutation.reset();
+              }}>
+                {batch ? "创建单个入口" : "批量创建入口"}
+              </ActionButton>
+            )}
             <QueryState loading={!!route && users.isPending} paused={users.isPaused} loadingLayout="field" error={users.data ? null : users.error} retry={() => users.refetch()}>
-            <AppField
+            {batch ? (
+              <AppField name="accountIds" label="用户" trigger="onValueChange"
+                rules={[{ type: "array", required: true, min: 1, max: 100, message: "请选择 1 至 100 位用户" }]}>
+                <MultiChoice bulkActions options={routeUserChoices(users.data?.users || [])} />
+              </AppField>
+            ) : <AppField
               name="accountId"
               label="用户"
               rules={[{ required: true }]}
@@ -1781,15 +1947,25 @@ function PrincipalEditor({
                 disabled={!!initialUserId}
                 options={routeUserChoices(users.data?.users || [])}
               />
-            </AppField>
+            </AppField>}
             </QueryState>
-            {deployment?.ir.programs.some((program) => program.listener.id === route.endpointIds[0] && ["routeweaver/sing-box", "routeweaver/xray"].includes(program.instance.adapterId)) && (
-              <Notice tone="info">此入口按用户签发凭据。它不执行按用户计量、限额或在线撤销，变更凭据后需重新应用核心配置。</Notice>
+            {batch && otherListeners.length > 0 && (
+              <AppField name="routeIds" label="其他线路" trigger="onValueChange"
+                description={`已包含「${route.name}」。可同时为所选用户创建同一核心上其他监听的入口`}>
+                <MultiChoice placeholder="选择其他线路" options={otherListeners.map(candidate => ({
+                  value: candidate.id,
+                  label: candidate.name,
+                  description: publishedRouteAddress(candidate),
+                }))} />
+              </AppField>
+            )}
+            {deployment?.ir.programs.some((program) => program.listener.id === route.endpointIds[0] && ["routeweaver/managed-sing-box", "routeweaver/managed-xray"].includes(program.instance.adapterId)) && (
+              <Notice tone="info">此入口为每位用户签发独立凭据，变更凭据后需重新应用核心配置。</Notice>
             )}
             <p className="muted text-sm text-muted-foreground">
               先为用户授权这条线路，再创建独立入口。
             </p>
-            {!mutation.isPending && (
+            {!batch && !mutation.isPending && (
               <div className={"flex flex-wrap items-center gap-2"}>
                 <ActionButton
                   disabled={!selectedUser}
@@ -1800,7 +1976,7 @@ function PrincipalEditor({
                 </ActionButton>
               </div>
             )}
-            <Accordion type="multiple" defaultValue={[]} className="w-full">
+            {!batch && <Accordion type="multiple" defaultValue={[]} className="w-full">
               {[
                 {
                   key: "credential",
@@ -1832,7 +2008,7 @@ function PrincipalEditor({
                   </AccordionContent>
                 </AccordionItem>
               ))}
-            </Accordion>
+            </Accordion>}
             <div className="form-footer flex flex-wrap items-center justify-end gap-2 border-t pt-4 mt-6">
               <ActionButton
                 disabled={mutation.isPending}
@@ -1853,7 +2029,7 @@ function PrincipalEditor({
                 pending={mutation.isPending}
                 variant="default"
               >
-                创建用户入口
+                {batch ? "创建所选用户入口" : "创建用户入口"}
               </ActionButton>
             </div>
           </AppForm>
@@ -1878,6 +2054,112 @@ interface LineEntry extends PlatformEntry {
   publishedRouteId?: string;
   revoked?: boolean;
 }
+function BatchEntryRevocation({ route, relatedRoutes, users, onClose }: {
+  route: PublishedRoute;
+  relatedRoutes: PublishedRoute[];
+  users: { id: string; name: string }[];
+  onClose: () => void;
+}) {
+  const [otherRoutes, setOtherRoutes] = useState<string[]>([]);
+  const includedRoutes = new Map([route, ...relatedRoutes.filter(item => otherRoutes.includes(item.id))].map(item => [item.id, item]));
+  const [accounts, setAccounts] = useState<string[]>([]);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [result, setResult] = useState<{ count: number; deploymentIds: string[] }>();
+  const confirm = useConfirm();
+  const client = useQueryClient();
+  const queries = useQueries({
+    queries: accounts.map(accountId => ({
+      queryKey: ["user-entries", accountId],
+      queryFn: () => list<LineEntry & { independentlyMetered?: boolean }>(`/users/${encodeURIComponent(accountId)}/entries`),
+      refetchOnWindowFocus: false,
+    })),
+  });
+  const candidates = queries.flatMap((query, index) => {
+    const accountId = accounts[index];
+    const accountName = users.find(user => user.id === accountId)?.name || accountId;
+    return (query.data || [])
+      .filter(entry => includedRoutes.has(entry.routeId) && entry.publishedRouteId === entry.routeId && !entry.revoked && !entry.independentlyMetered)
+      .map(entry => ({
+        accountId,
+        entryId: entry.id,
+        routeId: entry.routeId,
+        credentialVersion: entry.credentialVersion,
+        staticPrincipal: entry.staticPrincipal,
+        value: JSON.stringify([accountId, entry.id, entry.credentialVersion]),
+      label: `${accountName}，${includedRoutes.get(entry.routeId)?.name}，${entry.name}`,
+        description: entry.id,
+      }));
+  });
+  const chosen = candidates.filter(entry => selected.includes(entry.value));
+  const reading = queries.some(query => query.isPending);
+  const failed = queries.filter(query => query.isError);
+  const submit = () => confirm({
+    title: `撤销 ${chosen.length} 个用户入口？`,
+    description: (
+      <span className="grid gap-2">
+        <span>所选入口将停止订阅交付</span>
+        {chosen.some(entry => entry.staticPrincipal) && <span>普通核心上的连接凭据将在应用更新后的配置后失效</span>}
+        {chosen.some(entry => !entry.staticPrincipal) && <span>受管核心将在后续授权检查中拒绝已撤销的凭据</span>}
+        <span className="max-h-32 overflow-y-auto wrap-anywhere">
+          {chosen.map(entry => <span key={entry.value} className="block">{entry.label}（{entry.entryId}）</span>)}
+        </span>
+      </span>
+    ),
+    confirmLabel: "撤销入口",
+    destructive: true,
+    onConfirm: async () => {
+      const response = await post<{ count: number; deploymentIds: string[] }>(
+        `/published-routes/${encodeURIComponent(route.id)}/principals/revoke-batch`,
+        { entries: chosen.map(({ accountId, entryId, credentialVersion, routeId }) => ({ accountId, entryId, credentialVersion, ...(routeId !== route.id ? { routeId } : {}) })) },
+      );
+      setResult(response);
+      void client.invalidateQueries({ queryKey: ["user-entries"] });
+      void client.invalidateQueries({ queryKey: ["infrastructure"] });
+      void invalidateOutputInputs(client);
+    },
+  });
+  return (
+    <TaskDialog open title={`批量撤销「${route.name}」的用户入口`}
+      onOpenChange={open => { if (!open) onClose(); }}
+      footer={<>
+        <ActionButton variant="outline" onClick={onClose}>{result ? "关闭" : "取消"}</ActionButton>
+        {!result && <ActionButton variant="destructive" disabled={reading || !!failed.length || chosen.length < 2 || chosen.length > 100}
+          onClick={submit}>撤销所选入口</ActionButton>}
+      </>}>
+      {result ? (
+        <div className="space-y-3">
+          <Notice tone="info" title={`已停止 ${result.count} 个入口的订阅交付`} />
+          {result.deploymentIds.map(id => (
+            <ActionButton key={id} asChild variant="outline">
+              <a href={`#routes?deployment=${encodeURIComponent(id)}&line=${encodeURIComponent(route.id)}`} onClick={onClose}>
+                检查并应用路径配置
+              </a>
+            </ActionButton>
+          ))}
+        </div>
+      ) : (
+        <div className="grid gap-4">
+          <MultiChoice aria-label="查找入口的用户" placeholder="选择用户" value={accounts}
+            options={routeUserChoices(users)} onValueChange={setAccounts} />
+          {relatedRoutes.length > 0 && (
+            <MultiChoice aria-label="同时查找其他线路" placeholder="选择同核心的其他线路" value={otherRoutes}
+              options={relatedRoutes.map(item => ({ value: item.id, label: item.name }))} onValueChange={setOtherRoutes} />
+          )}
+          {accounts.length > 0 && (
+            <QueryState loading={reading} paused={queries.some(query => query.isPaused)} loadingLayout="field" error={failed[0]?.error}
+              retry={() => Promise.all(failed.map(query => query.refetch()))}>
+              {candidates.length > 0 ? (
+                <MultiChoice aria-label="待撤销入口" placeholder="选择 2 至 100 个入口" bulkActions
+                  value={chosen.map(entry => entry.value)} options={candidates} onValueChange={setSelected} />
+              ) : <p className="text-sm text-muted-foreground">所选用户在此线路上没有可撤销的入口</p>}
+            </QueryState>
+          )}
+        </div>
+      )}
+    </TaskDialog>
+  );
+}
+
 function PublicRouteDetail({
   route,
   publishedRoutes,
@@ -1929,7 +2211,7 @@ function PublicRouteDetail({
     setUserId(initialUserId);
   }, [initialUserId]);
   const [action, setAction] = useState<
-    "policy" | "principal" | "entries" | null
+    "policy" | "principal" | "entries" | "batch-revoke" | null
   >(null);
   const detail = useQuery({
     queryKey: ["published-route-resolve", route.id],
@@ -1974,6 +2256,10 @@ function PublicRouteDetail({
   const deployment = inventory?.deployments.find(
     (item) => item.id === current.deploymentId,
   );
+  const coreByListener = new Map(deployment?.ir.programs.map(program => [program.listener.id, program.instance.id]));
+  const routeCore = coreByListener.get(route.endpointIds[0]);
+  const relatedEntryRoutes = routeCore ? publishedRoutes.filter(candidate => candidate.id !== route.id &&
+    candidate.deploymentId === route.deploymentId && coreByListener.get(candidate.endpointIds[0]) === routeCore) : [];
   const user = state.data?.users.find((item) => item.id === userId);
   // /state intentionally contains users and legacy inventory, not service plans.
   const services = serviceCatalog.data || [];
@@ -1993,6 +2279,108 @@ function PublicRouteDetail({
     !policy.error &&
     policy.data?.status === "active" &&
     policy.data.routeIds.includes(route.id);
+  const needsPrincipalsFirst = (
+    detail.data?.diagnostics ||
+    current.diagnostics ||
+    []
+  ).some((diagnostic) => diagnostic.startsWith("MANAGED_PRINCIPALS_REQUIRED:"));
+  const pathConfirmedEffective =
+    !needsPrincipalsFirst &&
+    !!detail.data &&
+    !detail.data.pendingChanges &&
+    !!detail.data.effective &&
+    !detail.error;
+  const primaryStep: "policy" | "principal" | "apply-path" | null =
+    userId && !policy.isPending && !policy.error && !authorized
+      ? "policy"
+      : userId &&
+          authorized &&
+          !entries.isPending &&
+          !entries.isError &&
+          !hasActiveEntry &&
+          inventoryReady &&
+          supportsPublicUsers(current, deployment)
+        ? "principal"
+        : !needsPrincipalsFirst &&
+            detail.data?.pendingChanges &&
+            !detail.isFetching &&
+            !detail.error &&
+            deployment &&
+            !action &&
+            !exitChangeOpen
+          ? "apply-path"
+          : null;
+  const checklistSteps = [
+    {
+      key: "identity",
+      stepLabel: "1",
+      title: "线路身份已保存",
+      state: "done" as const,
+      badge: "已完成",
+      detail: `${publishedRouteAddress(detail.data || current)} / 路径 ${deployment?.name || current.deploymentId}`,
+    },
+    {
+      key: "users",
+      stepLabel: "2",
+      title: "用户授权与独立入口",
+      state:
+        userId && !policy.isPending && !policy.error && !entries.isPending && !entries.error && authorized && hasActiveEntry
+          ? ("done" as const)
+          : userId && (policy.error || entries.error)
+            ? ("warning" as const)
+            : ("pending" as const),
+      badge: !userId
+        ? "待选择用户"
+        : policy.isPending || entries.isPending
+          ? "核对中"
+          : policy.error || entries.error
+            ? "状态未知"
+            : !authorized
+              ? "待开通授权"
+              : !hasActiveEntry
+                ? "待准备入口"
+                : "已就绪",
+      detail: !userId
+        ? "在下方选择用户查看授权与入口，或先配置服务方案。"
+        : policy.isPending || entries.isPending
+          ? "正在核对所选用户的授权与独立入口…"
+          : policy.error || entries.error
+            ? "暂时无法核对授权或入口状态，请重新核对。"
+            : !authorized
+              ? `先为「${user?.name || "所选用户"}」启用此线路的使用授权。`
+              : !hasActiveEntry
+                ? `「${user?.name || "所选用户"}」已获授权，下一步准备独立入口。`
+                : `「${user?.name || "所选用户"}」已获授权并具备独立入口。`,
+    },
+    {
+      key: "apply",
+      stepLabel: "3",
+      title: "检查并应用转发路径",
+      state: pathConfirmedEffective
+        ? ("done" as const)
+        : detail.error
+          ? ("warning" as const)
+          : ("pending" as const),
+      badge: needsPrincipalsFirst
+        ? "需先分配入口"
+        : detail.isPending
+          ? "核对中"
+          : detail.error
+            ? "运行未知"
+            : pathConfirmedEffective
+              ? "运行配置已确认"
+              : "待检查应用",
+      detail: needsPrincipalsFirst
+        ? "当前核心需至少分配 1 个用户入口后，才能继续检查并应用。"
+        : detail.isPending
+          ? "正在核对转发路径与节点确认状态…"
+          : detail.error
+            ? "未能取得运行确认状态，请刷新后重试。"
+            : pathConfirmedEffective
+              ? "转发路径已与节点核心确认配置一致。"
+              : "保存线路与入口后，需在转发路径页确认应用才会对客户端生效。",
+    },
+  ];
   const pathHref = `#routes?deployment=${encodeURIComponent(current.deploymentId)}&line=${encodeURIComponent(route.id)}${userId ? `&user=${encodeURIComponent(userId)}` : ""}`;
   const refresh = () => {
     detail.refetch();
@@ -2042,7 +2430,43 @@ function PublicRouteDetail({
         }
       >
         {inventoryNotice}
-        <Section title="线路开通进度">
+        <Section title="线路开通进度" variant="plain">
+          <ol
+            aria-label="线路三步开通清单"
+            className="grid gap-2.5 rounded-lg border bg-card p-4 text-sm"
+          >
+            {checklistSteps.map((step) => (
+              <li
+                key={step.key}
+                className="flex items-start gap-3 border-b pb-2.5 last:border-b-0 last:pb-0"
+              >
+                <span aria-hidden="true" className="mt-0.5 shrink-0">
+                  {step.state === "done" ? (
+                    <CheckCircle2 className="size-4 text-primary" />
+                  ) : step.state === "warning" ? (
+                    <AlertCircle className="size-4 text-destructive" />
+                  ) : (
+                    <Clock className="size-4 text-muted-foreground" />
+                  )}
+                </span>
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-medium text-foreground">
+                      {step.stepLabel}. {step.title}
+                    </span>
+                    <Badge
+                      variant={step.state === "done" ? "secondary" : "outline"}
+                    >
+                      {step.badge}
+                    </Badge>
+                  </div>
+                  <p className="text-xs leading-relaxed text-muted-foreground wrap-anywhere">
+                    {step.detail}
+                  </p>
+                </div>
+              </li>
+            ))}
+          </ol>
           <p className="muted text-sm text-muted-foreground">
             {deployment?.name || current.deploymentId}
           </p>
@@ -2074,17 +2498,8 @@ function PublicRouteDetail({
           {mixedExitBlocked && <p id={mixedReasonId} className="text-sm text-muted-foreground">{canEditMixedMetadata(current) ? "此混合路径暂不支持更换出口。" : mixedPathEditingReason}</p>}
           <div className={"flex flex-wrap items-center gap-2"}>
             <ActionButton
-              className="min-h-11"
-              variant={
-                detail.data?.pendingChanges &&
-                !detail.isFetching &&
-                !detail.error &&
-                deployment &&
-                !action &&
-                !exitChangeOpen
-                  ? "default"
-                  : "outline"
-              }
+              className="min-h-11 sm:min-h-9"
+              variant={primaryStep === "apply-path" ? "default" : "outline"}
               asChild
             >
               <a href={pathHref}>检查并应用转发路径</a>
@@ -2097,7 +2512,7 @@ function PublicRouteDetail({
             >更新完整路径</ActionButton>}
             <ActionButton
               ref={retargetTrigger}
-              className="min-h-11"
+              className="min-h-11 sm:min-h-9"
               disabled={!inventoryReady || !inventory || !deployment || !!action || exitChangeOpen || pathSelectionOpen || mixedExitBlocked}
               aria-describedby={mixedExitBlocked ? mixedReasonId : undefined}
               onClick={() => {
@@ -2111,7 +2526,7 @@ function PublicRouteDetail({
                 : "更换出口"}
             </ActionButton>
             <ActionButton
-              className="min-h-11"
+              className="min-h-11 sm:min-h-9"
               pending={
                 detail.isFetching ||
                 (!!userId && (policy.isFetching || entries.isFetching))
@@ -2123,7 +2538,15 @@ function PublicRouteDetail({
             </ActionButton>
           </div>
         </Section>
-        <Section title="为用户继续开通">
+        <Section title="为用户继续开通" variant="plain" className="border-t pt-5">
+          <div className="flex flex-wrap items-center gap-2">
+            {!!state.data?.users.length && !state.error && (
+              <ActionButton variant="outline" onClick={() => setAction("batch-revoke")}>批量撤销入口</ActionButton>
+            )}
+            <ActionButton variant="outline" asChild>
+              <a href="#services">管理服务方案</a>
+            </ActionButton>
+          </div>
           <QueryState
             loading={state.isPending} paused={state.isPaused} loadingLayout="form"
             error={state.error}
@@ -2163,7 +2586,7 @@ function PublicRouteDetail({
                         <span>{policy.data.routeIds.includes(route.id)
                           ? "已获准使用此线路"
                           : "尚未获准使用此线路"}</span>
-                        <Badge variant="secondary">{policyStatus[policy.data.status] || policy.data.status}</Badge>
+                        <Badge variant="secondary">{policyStatusLabel(policy.data.status)}</Badge>
                       </Metadata>
                       <div className="grid min-w-0 gap-2 text-sm wrap-anywhere">
                         <p className="text-muted-foreground">
@@ -2197,7 +2620,7 @@ function PublicRouteDetail({
                 <ActionButton
                   disabled={!user || !!state.error}
                   onClick={() => setAction("policy")}
-                  variant={authorized ? "outline" : "default"}
+                  variant={primaryStep === "policy" ? "default" : "outline"}
                 >
                   检查或调整用户授权
                 </ActionButton>
@@ -2250,19 +2673,14 @@ function PublicRouteDetail({
                         !!state.error
                       }
                       onClick={() => { if (inventoryReady) setAction("principal"); }}
-                      variant={authorized ? "default" : "outline"}
+                      variant={primaryStep === "principal" ? "default" : "outline"}
                     >
                       准备独立入口
                     </ActionButton>
                   )}
                   {hasActiveEntry && (
                     <ActionButton
-                      variant={
-                        authorized &&
-                        !grants?.some((entry) => entry.status === "effective")
-                          ? "default"
-                          : "outline"
-                      }
+                      variant="outline"
                       asChild
                     >
                       <a href={pathHref}>继续检查并应用路径</a>
@@ -2298,6 +2716,9 @@ function PublicRouteDetail({
           pathHref={pathHref}
           onClose={returnToLine}
         />
+      )}
+      {action === "batch-revoke" && (
+        <BatchEntryRevocation route={current} relatedRoutes={relatedEntryRoutes} users={state.data?.users || []} onClose={returnToLine} />
       )}
       <UserEntries
         user={action === "entries" ? user || null : null}

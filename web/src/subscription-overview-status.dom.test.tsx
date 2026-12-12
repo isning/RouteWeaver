@@ -35,6 +35,7 @@ function mountWorkspace(
     "/api/me/profiles": inventory.profiles,
     "/api/me/outputs": inventory.outputs,
     "/api/me/outputs/independent": { items: [] },
+    "/api/me/openvpn-entries": [],
   };
   vi.stubGlobal(
     "fetch",
@@ -109,7 +110,7 @@ it.each([
   ["paused", "平台服务已暂停"],
   ["disabled", "账号已停用"],
   ["expired", "已到期"],
-  ["not-started", "未到开通时间"],
+  ["not-started", "尚未生效"],
   ["ambiguous", "用户组方案冲突"],
   ["service-missing", "服务方案不存在"],
   ["exhausted", "额度已用尽"],
@@ -124,7 +125,7 @@ it.each([
 });
 
 it.each<{ status: string | undefined; label: string }>([
-  { status: "future-policy-state", label: "future-policy-state" },
+  { status: "future-policy-state", label: "状态未知" },
   { status: "", label: "未设置" },
   { status: undefined, label: "未设置" },
 ])("preserves the existing fallback for $status", async ({ status, label }) => {
@@ -236,6 +237,7 @@ for (const role of ["user", "admin"]) {
       }
       if (url === "/api/me/overview") return json({ user: { id: "inventory-reader", name: "Reader" }, status: "active", quotaBytes: 0, usage: { rawBytes: 0, weightedBytes: 0 }, routes: [] });
       if (url === "/api/me/outputs/independent") return json({ items: [] });
+      if (url === "/api/me/openvpn-entries") return json([]);
       if (["/api/me/profiles", "/api/me/outputs"].includes(url)) return json([]);
       unexpectedRequests.push(url); throw new Error(`Unexpected inventory request ${url}`);
     }));

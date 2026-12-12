@@ -23,16 +23,9 @@ async function submitLogin(
   username: string,
   password: string,
   status = 200,
-  code?: string,
 ) {
   await page.getByLabel("账号", { exact: true }).fill(username);
   await page.getByLabel("密码", { exact: true }).fill(password);
-  if (code !== undefined) {
-    const input = page.getByLabel("验证码", { exact: true });
-    if (!(await input.isVisible()))
-      await page.getByText("使用二次验证码", { exact: true }).click();
-    await input.fill(code);
-  }
   const pending = response(page, "/api/auth/login");
   await page.getByRole("button", { name: "进入工作空间", exact: true }).click();
   expect((await pending).status()).toBe(status);
@@ -113,29 +106,33 @@ test("synthetic administrator enrolls an authenticator, logs in with TOTP, and r
 
     const login = await loginContext.newPage();
     await login.goto("/#account-security");
-    await submitLogin(login, account.username, initialPassword, 401);
-    await submitLogin(
-      login,
-      account.username,
-      initialPassword,
-      401,
-      incorrectTOTP(secret),
-    );
-    await submitLogin(
-      login,
-      account.username,
-      initialPassword,
-      401,
-      enrollment.code,
-    );
+    await submitLogin(login, account.username, initialPassword, 202);
+    const otp = login.getByLabel("验证码", { exact: true });
+    const verify = login.getByRole("button", { name: "验证并登录", exact: true });
+    await expect(otp).toBeVisible();
+    await expect(login.getByLabel("账号", { exact: true })).toBeHidden();
+    expect((await login.request.get("/api/auth/me")).status()).toBe(401);
+    const submitOTP = async (code: string, status: number) => {
+      await otp.press("ControlOrMeta+A");
+      await otp.press("Backspace");
+      await login.keyboard.insertText(code);
+      await expect.poll(async () => await otp.inputValue() === code, {
+        message: "The OTP input holds the intended value",
+      }).toBe(true);
+      const result = response(login, "/api/auth/login");
+      await verify.click();
+      const attempt = await result;
+      const body = attempt.request().postDataJSON();
+      expect(body.totp === code, "The intended TOTP was submitted").toBe(true);
+      expect(body.username === account.username && body.password === initialPassword, "The verification step retains the credentials").toBe(true);
+      expect(attempt.status(), "OTP verification response").toBe(status);
+    };
+    await submitOTP(incorrectTOTP(secret), 401);
+    await expect(login.getByText("验证码错误或已过期", { exact: true })).toBeVisible();
+    await submitOTP(enrollment.code, 401);
+    expect((await login.request.get("/api/auth/me")).status()).toBe(401);
     const fresh = await freshTOTP(secret, enrollment.step);
-    await submitLogin(
-      login,
-      account.username,
-      initialPassword,
-      200,
-      fresh.code,
-    );
+    await submitOTP(fresh.code, 200);
     await expect(
       login.getByRole("heading", { name: "账号安全", exact: true }),
     ).toBeVisible();

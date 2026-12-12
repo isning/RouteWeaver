@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 
+import { touchTargetMinimum } from "./target-size";
 // Read-only fixtures exercise menu disclosure, exact deletion review and safe
 // cancellation. They never authorize a destructive backend request.
 for (const width of [1440, 390]) {
@@ -9,6 +10,7 @@ for (const width of [1440, 390]) {
       throw new Error("Admin row action QA requires loopback");
     const name = "日常连接链路";
     const fixtures: Record<string, unknown> = {
+      "/branding": { name: "RouteWeaver", timezone: "UTC+8", registration: "invite" },
       "/auth/me": {
         user: { id: "row-review-admin", name: "行操作审查", role: "admin" },
         csrfToken: "local-read-only-fixture",
@@ -56,7 +58,7 @@ for (const width of [1440, 390]) {
       const remove = page.getByRole("menuitem", { name: `删除链路配置 ${name}`, exact: true });
       await expect(remove).toBeFocused();
       await expect(remove).toHaveText("删除链路配置");
-      await expect.poll(async () => (await remove.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
+      await expect.poll(async () => (await remove.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(touchTargetMinimum(page));
       const hitArea = await remove.evaluate((element) => {
         const rect = element.getBoundingClientRect();
         return {
@@ -68,8 +70,8 @@ for (const width of [1440, 390]) {
           }),
         };
       });
-      expect(hitArea.width).toBeGreaterThanOrEqual(44);
-      expect(hitArea.height).toBeGreaterThanOrEqual(44);
+      expect(hitArea.width).toBeGreaterThanOrEqual(touchTargetMinimum(page));
+      expect(hitArea.height).toBeGreaterThanOrEqual(touchTargetMinimum(page));
       expect(hitArea.edgesReachable).toBe(true);
       if (attempt === 0) await info.attach(`legacy-route-menu-open-${width}`, {
         body: await page.screenshot({ animations: "disabled" }), contentType: "image/png",

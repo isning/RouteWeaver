@@ -8,10 +8,13 @@ import (
 	"strings"
 )
 
-// Compatibility targets are independent from installable stock server releases.
+// Compatibility targets are independent from managed server runtimes.
 const (
-	MihomoVersion  = "1.19.32"
-	SingBoxVersion = "1.14.3"
+	MihomoVersion               = "1.19.32"
+	SingBoxVersion              = "1.14.3"
+	ClientSingBoxVersion        = "1.14.4"
+	ClientXrayVersion           = "26.10.31"
+	HistoricalClientXrayVersion = "26.3.27"
 )
 
 type OutputMode string
@@ -32,6 +35,7 @@ type ClientCapability struct {
 	Protocols       []string          `json:"protocols"`
 	Groups          []string          `json:"groups"`
 	MatchOps        []string          `json:"matchOps"`
+	RuleActions     []string          `json:"ruleActions,omitempty"`
 	ResourceFormats []string          `json:"resourceFormats"`
 	Runtime         []string          `json:"runtime"`
 	ReservedNames   []string          `json:"reservedNames,omitempty"`
@@ -117,30 +121,72 @@ func (r *ClientRegistry) render(p domain.ClientProfileIR, target Target, mode Ou
 	}
 	namesInput := []domain.NamedIdentity{}
 	for i, e := range p.Endpoints {
-		if err := validateClientConnection(e.Connection, c); err != nil {
-			return ClientResult{}, fmt.Errorf("endpoints[%d]: %w", i, err)
+		if e.Connection.Protocol == "wireguard" {
+			if c.AdapterID != "sing-box" || e.WireGuard == nil {
+				return ClientResult{}, fmt.Errorf("endpoints[%d]: PROTOCOL_UNSUPPORTED: selected client target", i)
+			}
+			connector := domain.ServerConnector{ID: e.ID, WireGuard: e.WireGuard}
+			if err := validateWireGuardConnector(connector, domain.CoreInstance{AdapterID: ServerAdapterManagedSingBox, Version: ManagedSingBoxVersion}); err != nil {
+				return ClientResult{}, fmt.Errorf("endpoints[%d]: %w", i, err)
+			}
+		} else if e.WireGuard != nil {
+			return ClientResult{}, fmt.Errorf("endpoints[%d]: WireGuard settings require a WireGuard connection", i)
+		} else if e.Connection.Protocol == "openvpn" {
+			if c.AdapterID != "sing-box" {
+				return ClientResult{}, fmt.Errorf("endpoints[%d]: PROTOCOL_UNSUPPORTED: selected client target", i)
+			}
+			connector := domain.ServerConnector{ID: e.ID, Connection: e.Connection, OpenVPN: e.OpenVPN, OpenVPNDNS: e.OpenVPNDNS}
+			if err := validateOpenVPNClientConnector(connector, domain.CoreInstance{AdapterID: ServerAdapterManagedSingBox, Version: ManagedSingBoxVersion}); err != nil {
+				return ClientResult{}, fmt.Errorf("endpoints[%d]: %w", i, err)
+			}
+		} else {
+			if err := validateClientConnection(e.Connection, c); err != nil {
+				return ClientResult{}, fmt.Errorf("endpoints[%d]: %w", i, err)
+			}
 		}
 		namesInput = append(namesInput, domain.NamedIdentity{ID: e.ID, Name: a.NormalizeName(e.Name)})
 	}
 	for i, g := range p.Groups {
+		if g.XrayFallbackEndpointID != "" && c.AdapterID != "xray" {
+			return ClientResult{}, fmt.Errorf("GROUP_FALLBACK_UNSUPPORTED: groups[%d] use an Xray-only fallback endpoint", i)
+		}
+		if g.XrayLeastLoad != nil && c.AdapterID != "xray" {
+			return ClientResult{}, fmt.Errorf("GROUP_STRATEGY_SETTINGS_UNSUPPORTED: groups[%d] contain Xray-only least-load settings", i)
+		}
 		if !has(c.Groups, g.Kind) {
 			return ClientResult{}, fmt.Errorf("GROUP_STRATEGY_UNSUPPORTED: groups[%d] target cannot preserve %s", i, g.Kind)
 		}
 		namesInput = append(namesInput, domain.NamedIdentity{ID: g.ID, Name: a.NormalizeName(g.Name)})
 	}
+	// Validate the IR as written, then compile dataset categories that this
+	// target can only express as rule-set files.
+	p, err := lowerClientGeodata(p, c)
+	if err != nil {
+		return ClientResult{}, err
+	}
 	for i, rule := range p.Rules {
+		if rule.Action.Kind == "hijack-dns" && !has(c.RuleActions, rule.Action.Kind) {
+			return ClientResult{}, fmt.Errorf("RULE_ACTION_UNSUPPORTED: rules[%d] action %s", i, rule.Action.Kind)
+		}
 		if !matchSupported(rule.Match, c.MatchOps) {
 			return ClientResult{}, fmt.Errorf("RULE_SEMANTICS_UNSUPPORTED: rules[%d]", i)
 		}
+		if !p.Runtime.Sniff && (matchUsesOperator(rule.Match, "application-protocol") || matchUsesOperator(rule.Match, "http-header")) {
+			return ClientResult{}, fmt.Errorf("RULE_SNIFF_REQUIRED: rules[%d] requires protocol sniffing", i)
+		}
 	}
+	resolvedResources := make([]domain.RuleResource, len(p.Resources))
 	for i, res := range p.Resources {
-		if !has(c.ResourceFormats, res.Format) {
+		selected, ok := res.ResolveForFormats(c.ResourceFormats)
+		if !ok {
 			return ClientResult{}, fmt.Errorf("RULE_FORMAT_UNSUPPORTED: resources[%d]; select a compatible file, no inline conversion is performed", i)
 		}
-		if res.Visibility != "public" && res.Location == "remote" {
+		if selected.Visibility != "public" && selected.Location == "remote" {
 			return ClientResult{}, fmt.Errorf("PRIVATE_RESOURCE_DELIVERY_UNSUPPORTED: resources[%d] requires authorized local packaging", i)
 		}
+		resolvedResources[i] = selected
 	}
+	p.Resources = resolvedResources
 	for name, required := range map[string]bool{"dns": p.Runtime.DNS != nil, "sniff": p.Runtime.Sniff, "tun": p.Runtime.TUN != nil && p.Runtime.TUN.Enabled} {
 		if required && !has(c.Runtime, name) {
 			return ClientResult{}, fmt.Errorf("RUNTIME_OPTION_UNSUPPORTED: runtime.%s", name)
@@ -171,6 +217,8 @@ func (r *ClientRegistry) render(p domain.ClientProfileIR, target Target, mode Ou
 			result, errRender = adapter.renderClient(p, target, mode, names, budget)
 		case SingBoxClient:
 			result, errRender = adapter.renderClient(p, target, mode, names, budget)
+		case XrayClient:
+			result, errRender = adapter.renderClient(p, target, mode, names, budget)
 		default:
 			return ClientResult{}, &RenderBudgetError{Stage: "adapter"}
 		}
@@ -181,7 +229,9 @@ func (r *ClientRegistry) render(p domain.ClientProfileIR, target Target, mode Ou
 	}
 	return applyNativeOverride(p, target, mode, result, budget)
 }
-func DefaultClients() *ClientRegistry { return NewClients(MihomoClient{}, SingBoxClient{}) }
+func DefaultClients() *ClientRegistry {
+	return NewClients(MihomoClient{}, SingBoxClient{}, XrayClient{})
+}
 func validAdapterID(s string) bool {
 	parts := strings.Split(s, "/")
 	if len(parts) > 2 {
@@ -202,6 +252,18 @@ func has(list []string, s string) bool {
 	}
 	return false
 }
+func matchUsesOperator(match domain.MatchExpression, operator string) bool {
+	if match.Op == operator {
+		return true
+	}
+	for _, child := range match.Children {
+		if matchUsesOperator(child, operator) {
+			return true
+		}
+	}
+	return false
+}
+
 func matchSupported(m domain.MatchExpression, ops []string) bool {
 	if !has(ops, m.Op) {
 		return false

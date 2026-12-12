@@ -32,7 +32,7 @@ async function accessPath(page: Page, id: string): Promise<string> {
 // disabled. Keep bearer delivery reads outside it and return only the status.
 async function feedStatus(path: string): Promise<number> {
   try {
-    const origin = "http://127.0.0.1:8080";
+    const origin = process.env.ROUTEWEAVER_TEST_API_ORIGIN ?? "http://127.0.0.1:8080";
     const url = new URL(path, origin);
     if (url.origin !== origin || !url.pathname.startsWith("/feed/"))
       throw new Error();

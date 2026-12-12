@@ -5,9 +5,11 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"strconv"
 	"strings"
 	"time"
 
+	xlog "github.com/xtls/xray-core/common/log"
 	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/common/session"
 	"routeweaver/internal/entrypolicy"
@@ -17,6 +19,58 @@ import (
 // transit connectors. Its result is validated once and passed to native as an IP.
 type DestinationResolver interface {
 	LookupNetIP(context.Context, string, string) ([]netip.Addr, error)
+}
+
+type loggedDestinationResolver struct {
+	resolver DestinationResolver
+	server   string
+}
+
+func (r loggedDestinationResolver) LookupNetIP(ctx context.Context, network, host string) ([]netip.Addr, error) {
+	start := time.Now()
+	addresses, err := r.resolver.LookupNetIP(ctx, network, host)
+	result := make([]net.IP, 0, len(addresses))
+	for _, address := range addresses {
+		result = append(result, net.IP(address.AsSlice()))
+	}
+	xlog.Record(&xlog.DNSLog{
+		Server: r.server, Domain: host, Result: result,
+		Status: xlog.DNSQueried, Elapsed: time.Since(start), Error: err,
+	})
+	return addresses, err
+}
+
+type configuredDestinationResolver struct {
+	resolver *net.Resolver
+	network  string
+	server   string
+}
+
+func newConfiguredDestinationResolver(d entrypolicy.DestinationDNS) *configuredDestinationResolver {
+	port := d.Port
+	if port == 0 {
+		port = 53
+	}
+	server := net.JoinHostPort(d.Address, strconv.Itoa(port))
+	var dialer net.Dialer
+	resolver := &net.Resolver{PreferGo: true, StrictErrors: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		if d.Transport == "tcp" {
+			network = "tcp"
+		}
+		return dialer.DialContext(ctx, network, server)
+	}}
+	network := "ip"
+	switch d.AddressFamily {
+	case "ipv4":
+		network = "ip4"
+	case "ipv6":
+		network = "ip6"
+	}
+	return &configuredDestinationResolver{resolver: resolver, network: network, server: server}
+}
+
+func (r *configuredDestinationResolver) LookupNetIP(ctx context.Context, _, host string) ([]netip.Addr, error) {
+	return r.resolver.LookupNetIP(ctx, r.network, strings.TrimSuffix(host, ".")+".")
 }
 
 func ValidateDestinationPolicy(policy entrypolicy.DestinationPolicy) error {
@@ -61,7 +115,7 @@ func destinationAllowed(ip netip.Addr, policy entrypolicy.DestinationPolicy) boo
 		return false
 	}
 	ip = ip.Unmap()
-	// Never send TCP payload to unspecified or multicast, even under an explicit
+	// Never send payload to unspecified or multicast, even under an explicit
 	// private-network grant. Loopback/private unicast exceptions remain possible.
 	if ip.IsUnspecified() || ip.IsMulticast() {
 		return false
@@ -83,21 +137,18 @@ func destinationAllowed(ip netip.Addr, policy entrypolicy.DestinationPolicy) boo
 	return true
 }
 
-// ResolveDestination is the public policy seam. It rejects the whole DNS answer
-// set if any address is unsafe, pins one approved IP, and preserves the original
-// domain only as a routing hint. No caller-owned session metadata is mutated.
-func ResolveDestination(ctx context.Context, dst xnet.Destination, policy entrypolicy.DestinationPolicy, resolver DestinationResolver) (context.Context, xnet.Destination, error) {
-	deny := func() (context.Context, xnet.Destination, error) {
-		return ctx, xnet.Destination{}, errors.New("ultimate destination is not permitted")
+func resolveDestinationAddr(ctx context.Context, dst xnet.Destination, policy entrypolicy.DestinationPolicy, resolver DestinationResolver) (xnet.Destination, xnet.Destination, error) {
+	deny := func() (xnet.Destination, xnet.Destination, error) {
+		return dst, xnet.Destination{}, errors.New("ultimate destination is not permitted")
 	}
 	if err := ValidateDestinationPolicy(policy); err != nil {
-		return ctx, xnet.Destination{}, err
+		return dst, xnet.Destination{}, err
 	}
-	if dst.Network != xnet.Network_TCP || dst.Address == nil || dst.Port == 0 {
+	if (dst.Network != xnet.Network_TCP && dst.Network != xnet.Network_UDP) || dst.Address == nil || dst.Port == 0 {
 		return deny()
 	}
 	if err := ctx.Err(); err != nil {
-		return ctx, xnet.Destination{}, err
+		return dst, xnet.Destination{}, err
 	}
 	original := dst
 	if dst.Address.Family().IsDomain() {
@@ -131,6 +182,17 @@ func ResolveDestination(ctx context.Context, dst xnet.Destination, policy entryp
 		dst.Address = xnet.IPAddress(ip.Unmap().AsSlice())
 	} else {
 		return deny()
+	}
+	return original, dst, nil
+}
+
+// ResolveDestination is the public policy seam. It rejects the whole DNS answer
+// set if any address is unsafe, pins one approved IP, and preserves the original
+// domain only as a routing hint. No caller-owned session metadata is mutated.
+func ResolveDestination(ctx context.Context, dst xnet.Destination, policy entrypolicy.DestinationPolicy, resolver DestinationResolver) (context.Context, xnet.Destination, error) {
+	original, dst, err := resolveDestinationAddr(ctx, dst, policy, resolver)
+	if err != nil {
+		return ctx, xnet.Destination{}, err
 	}
 	previous := session.OutboundsFromContext(ctx)
 	copied := make([]*session.Outbound, len(previous))

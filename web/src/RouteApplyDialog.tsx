@@ -1,0 +1,359 @@
+import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+} from "@/components/ui/accordion";
+import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { ActionButton } from "@/ui-patterns/actions";
+import { Metadata, MetadataItem } from "@/ui-patterns/metadata";
+import { Notice } from "@/ui-patterns/notice";
+import { TaskDialog } from "@/ui-patterns/task-overlays";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { Code2, Rocket } from "lucide-react";
+import { useState } from "react";
+import { toast } from "sonner";
+import { post, request } from "./api";
+import { CodePreview, ErrorNotice, QueryState, StatusBadge } from "./components";
+import { newID } from "./model";
+import type {
+  CompiledPathChange,
+  InstanceDeploymentPreview,
+  InstanceDeploymentSummary,
+} from "./types";
+
+function instanceStatusBadge(status: InstanceDeploymentSummary["status"]) {
+  switch (status) {
+    case "up-to-date":
+      return <StatusBadge tone="success">已确认最新</StatusBadge>;
+    case "queued":
+      return <StatusBadge tone="info">已下发待确认</StatusBadge>;
+    case "pending":
+      return <StatusBadge tone="warning">待应用</StatusBadge>;
+    case "error":
+      return <StatusBadge tone="danger">编译冲突</StatusBadge>;
+    default:
+      return <StatusBadge tone="neutral">未分配线路</StatusBadge>;
+  }
+}
+
+function pathChangeBadge(change: CompiledPathChange["change"]) {
+  switch (change) {
+    case "added":
+      return <Badge variant="secondary">新增</Badge>;
+    case "modified":
+      return <Badge variant="secondary">变更</Badge>;
+    case "removed":
+      return <Badge variant="destructive">移除</Badge>;
+    default:
+      return <Badge variant="outline">未变</Badge>;
+  }
+}
+
+export function RouteApplyDialog({
+  instanceIds,
+  open,
+  onClose,
+  onApplied,
+}: {
+  instanceIds: string[];
+  open: boolean;
+  onClose: () => void;
+  onApplied: () => void;
+}) {
+  const [leaseSeconds, setLeaseSeconds] = useState("300");
+  const [deployError, setDeployError] = useState<Error | null>(null);
+  const [deployResult, setDeployResult] = useState<{
+    status: string;
+    detail?: string;
+    instances?: { instanceId: string; generation: string; revisionId: string }[];
+  } | null>(null);
+
+  const previewsQuery = useQuery({
+    queryKey: ["instance-deployment-previews", instanceIds],
+    enabled: open && instanceIds.length > 0,
+    queryFn: () =>
+      Promise.all(
+        instanceIds.map((id) =>
+          request<InstanceDeploymentPreview>(
+            `/instance-deployments/${encodeURIComponent(id)}/preview`,
+          ),
+        ),
+      ),
+  });
+
+  const previews = previewsQuery.data || [];
+  const actionablePreviews = previews.filter((p) => p.listenerCount > 0);
+  const hasErrors = actionablePreviews.some(
+    (p) => p.status === "error" || !p.fingerprint || !p.enrolled,
+  );
+
+  const deployMutation = useMutation({
+    mutationFn: async () => {
+      const lease = Number.parseInt(leaseSeconds.trim(), 10);
+      if (!Number.isInteger(lease) || lease < 30 || lease > 900) {
+        throw new Error("策略租约时长需在 30 到 900 秒之间。");
+      }
+      const expectedFingerprints: Record<string, string> = {};
+      for (const p of actionablePreviews) {
+        if (!p.fingerprint) {
+          throw new Error(`核心 ${p.instanceName} 缺少有效编译指纹，无法应用。`);
+        }
+        expectedFingerprints[p.instanceId] = p.fingerprint;
+      }
+      if (Object.keys(expectedFingerprints).length === 0) {
+        throw new Error("当前没有可应用到核心实例的启用线路。");
+      }
+      return post<{
+        operationId: string;
+        status: string;
+        code?: string;
+        detail?: string;
+        instances: { instanceId: string; generation: string; revisionId: string }[];
+      }>("/instance-deployments/deploy", {
+        operationId: newID("deploy"),
+        leaseSeconds: lease,
+        accessAllowed: true,
+        quotaCertain: true,
+        expectedFingerprints,
+      });
+    },
+    onSuccess: (res) => {
+      setDeployError(null);
+      setDeployResult(res);
+      if (res.status === "publication-accepted") {
+        toast.success(
+          `已向 ${res.instances.length} 个核心实例下发最新配置，等待节点确认生效。`,
+        );
+        onApplied();
+      } else {
+        setDeployError(new Error(res.detail || "配置应用被拒绝"));
+      }
+    },
+    onError: (err) => {
+      setDeployError(err as Error);
+    },
+  });
+
+  return (
+    <TaskDialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) {
+          setDeployError(null);
+          setDeployResult(null);
+          onClose();
+        }
+      }}
+      title={`确认应用配置（${instanceIds.length} 个核心实例）`}
+      description="系统会自动汇总受影响核心实例上的所有启用线路并整体渲染为单份配置。确认后立即下发至节点，等待 Agent 上报确认生效。"
+      footer={
+        <>
+          <ActionButton
+            variant="outline"
+            onClick={onClose}
+            disabled={deployMutation.isPending}
+          >
+            关闭
+          </ActionButton>
+          {deployResult?.status !== "publication-accepted" && (
+            <ActionButton
+              pending={deployMutation.isPending}
+              disabled={
+                previewsQuery.isLoading ||
+                hasErrors ||
+                actionablePreviews.length === 0
+              }
+              leadingIcon={<Rocket className="size-4" aria-hidden="true" />}
+              onClick={() => deployMutation.mutate()}
+            >
+              确认应用至 {actionablePreviews.length || instanceIds.length} 个核心
+            </ActionButton>
+          )}
+        </>
+      }
+    >
+      <div className="space-y-5">
+        <ErrorNotice error={deployError || (previewsQuery.error as Error | null)} />
+
+        {deployResult?.status === "publication-accepted" && (
+          <Notice tone="success" title="配置已提交下发（等待节点确认）">
+            <ul className="mt-1 space-y-1 text-xs">
+              {deployResult.instances?.map((inst) => (
+                <li key={inst.instanceId}>
+                  <Metadata>
+                    <MetadataItem>核心 <code>{inst.instanceId}</code></MetadataItem>
+                    <MetadataItem>第 {inst.generation} 代</MetadataItem>
+                    <MetadataItem>修订 <code>{inst.revisionId}</code></MetadataItem>
+                  </Metadata>
+                </li>
+              ))}
+            </ul>
+          </Notice>
+        )}
+
+        <QueryState loading={previewsQuery.isLoading} error={null}>
+          <div className="space-y-4">
+            {previews.map((p) => (
+              <div key={p.instanceId} className="space-y-3 rounded-lg border p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="space-y-0.5">
+                    <h3 className="text-sm font-semibold">
+                      {p.hostName}（{p.instanceName}）
+                    </h3>
+                    <Metadata className="text-xs text-muted-foreground">
+                      <MetadataItem>
+                        {p.adapterId.replace("routeweaver/", "")} {p.version}
+                      </MetadataItem>
+                      <MetadataItem>
+                        共编译 {p.listenerCount} 个监听（{p.paths.length} 条共享线路）
+                      </MetadataItem>
+                    </Metadata>
+                  </div>
+                  {instanceStatusBadge(p.status)}
+                </div>
+
+                {!p.enrolled && (
+                  <Notice tone="error" title="核心实例尚未接入有效 Agent">
+                    请先在「服务器」页完成该核心的 Agent 接入或续期后再应用。
+                  </Notice>
+                )}
+
+                {p.diagnostics.length > 0 && (
+                  <Notice tone="error" title="编译诊断错误">
+                    <ul className="list-disc pl-4 text-xs">
+                      {p.diagnostics.map((d, i) => (
+                        <li key={i}>{d}</li>
+                      ))}
+                    </ul>
+                  </Notice>
+                )}
+
+                {p.cohostedUnchangedPaths.length > 0 && (
+                  <Notice tone="warning" title="共享核心实例影响范围">
+                    以下未变更的线路共享同一核心进程，应用重载时会随核心短暂重连：
+                    {p.cohostedUnchangedPaths.map((cp) => cp.name).join("、")}
+                  </Notice>
+                )}
+
+                {p.paths.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {p.paths.map((cp) => (
+                      <span
+                        key={cp.pathId}
+                        className="inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs"
+                      >
+                        <span>{cp.name}</span>
+                        {pathChangeBadge(cp.change)}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {(p.diff.length > 0 || p.artifacts.length > 0) && (
+                  <Accordion type="multiple" className="rounded-md border px-3">
+                    {p.diff.length > 0 && (
+                      <AccordionItem value="diff">
+                        <AccordionTrigger className="py-2.5 text-xs font-medium">
+                          查看配置差异（{p.diff.length} 个变更文件）
+                        </AccordionTrigger>
+                        <AccordionContent className="space-y-3 pt-1">
+                          {p.diff.map((d) => (
+                            <div key={d.path} className="space-y-1.5">
+                              <p className="font-mono text-xs font-medium">{d.path}</p>
+                              <CodePreview
+                                label={`${d.path}（新编译结果，已脱敏）`}
+                                content={d.after || "(已移除)"}
+                              />
+                            </div>
+                          ))}
+                        </AccordionContent>
+                      </AccordionItem>
+                    )}
+
+                    <AccordionItem value="debug" className="border-b-0">
+                      <AccordionTrigger className="py-2.5 text-xs font-medium">
+                        <span className="inline-flex items-center gap-1.5">
+                          <Code2 className="size-3.5" aria-hidden="true" />
+                          查看底层渲染配置与监听映射（调试用）
+                        </span>
+                      </AccordionTrigger>
+                      <AccordionContent className="space-y-3 pt-1">
+                        {p.listeners.length > 0 && (
+                          <div className="overflow-x-auto rounded-md border">
+                            <table className="w-full text-left text-xs">
+                              <thead className="border-b bg-muted/40">
+                                <tr>
+                                  <th className="px-2.5 py-1.5">所属线路</th>
+                                  <th className="px-2.5 py-1.5">监听</th>
+                                  <th className="px-2.5 py-1.5">协议与地址</th>
+                                  <th className="px-2.5 py-1.5">账号/规则/连接器</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y">
+                                {p.listeners.map((l) => (
+                                  <tr key={l.listenerId}>
+                                    <td className="px-2.5 py-1.5 font-medium">
+                                      {l.pathName}
+                                    </td>
+                                    <td className="px-2.5 py-1.5">
+                                      {l.listenerName}{" "}
+                                      <code className="text-muted-foreground">
+                                        {l.listenerId}
+                                      </code>
+                                    </td>
+                                    <td className="px-2.5 py-1.5 font-mono">
+                                      {l.protocol} {l.listenHost}:{l.port}
+                                    </td>
+                                    <td className="px-2.5 py-1.5">
+                                      <Metadata>
+                                        <MetadataItem>{l.principalCount} 账号</MetadataItem>
+                                        <MetadataItem>{l.ruleCount} 规则</MetadataItem>
+                                        <MetadataItem>{l.connectorCount} 连接器</MetadataItem>
+                                      </Metadata>
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+                        {p.artifacts.map((art) => (
+                          <CodePreview
+                            key={art.path}
+                            label={`${art.path}（已脱敏）`}
+                            content={art.content}
+                          />
+                        ))}
+                      </AccordionContent>
+                    </AccordionItem>
+                  </Accordion>
+                )}
+              </div>
+            ))}
+
+            {actionablePreviews.length > 0 &&
+              deployResult?.status !== "publication-accepted" && (
+                <div className="space-y-3 rounded-lg border bg-muted/30 p-4">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <label className="text-sm font-medium" htmlFor="deploy-lease">
+                        策略租约时长（秒，30–900）
+                      </label>
+                      <Input
+                        id="deploy-lease"
+                        inputMode="numeric"
+                        value={leaseSeconds}
+                        onChange={(e) => setLeaseSeconds(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+          </div>
+        </QueryState>
+      </div>
+    </TaskDialog>
+  );
+}

@@ -5,6 +5,7 @@ package conversion
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"routeweaver/internal/domain"
 	"sort"
 	"strings"
@@ -59,7 +60,7 @@ func ProcessCollection(c domain.Collection, snapshots []domain.SourceSnapshot) (
 				return CollectionResult{}, fmt.Errorf("sources[%d].endpoints[%d]: invalid identity, owner or origin", i, j)
 			}
 			identities[e.ID] = true
-			if err := domain.ValidateConnection(e.Connection); err != nil {
+			if err := domain.ValidateClientEndpointConnection(*e); err != nil {
 				return CollectionResult{}, fmt.Errorf("sources[%d].endpoints[%d]: %w", i, j, err)
 			}
 			e.Provenance = appendUniqueProvenance(e.Provenance, domain.SourceRef{SourceID: s.SourceID, SourceName: s.SourceName, SnapshotID: s.SnapshotID, EndpointID: e.ID})
@@ -168,7 +169,7 @@ func apply(nodes []domain.ClientEndpoint, s domain.ProcessingStep) ([]domain.Cli
 				out = append(out, e)
 				continue
 			}
-			key := connectionKey(e.Connection)
+			key := connectionKey(e)
 			if i, ok := seen[key]; ok {
 				for _, p := range e.Provenance {
 					out[i].Provenance = appendUniqueProvenance(out[i].Provenance, p)
@@ -209,7 +210,14 @@ func apply(nodes []domain.ClientEndpoint, s domain.ProcessingStep) ([]domain.Cli
 
 // Equality includes credentials but is never returned, persisted or hashed into a
 // public ID. Two equal names alone are not duplicate connections.
-func connectionKey(c domain.Connection) string { b, _ := json.Marshal(c); return string(b) }
+func connectionKey(e domain.ClientEndpoint) string {
+	b, _ := json.Marshal(struct {
+		Connection domain.Connection
+		OpenVPN    *domain.OpenVPNClientOptions
+		OpenVPNDNS *domain.OpenVPNDNSOptions
+	}{e.Connection, e.OpenVPN, e.OpenVPNDNS})
+	return string(b)
+}
 func clone(nodes []domain.ClientEndpoint) []domain.ClientEndpoint {
 	out := append([]domain.ClientEndpoint{}, nodes...)
 	for i := range out {
@@ -237,19 +245,51 @@ func clone(nodes []domain.ClientEndpoint) []domain.ClientEndpoint {
 			}
 			out[i].Connection.TLS = &tls
 		}
+		if shadow := out[i].Connection.ShadowTLS; shadow != nil {
+			copy := *shadow
+			out[i].Connection.ShadowTLS = &copy
+		}
+		out[i].Connection.NaiveHeaders = maps.Clone(out[i].Connection.NaiveHeaders)
 		if out[i].Connection.Transport != nil {
 			transport := *out[i].Connection.Transport
-			if transport.Headers != nil {
-				transport.Headers = map[string]string{}
-				for key, value := range out[i].Connection.Transport.Headers {
-					transport.Headers[key] = value
+			transport.Headers = maps.Clone(transport.Headers)
+			transport.TCPHTTPRequestHeaderValues = cloneHeaderValues(transport.TCPHTTPRequestHeaderValues)
+			transport.TCPHTTPResponseHeaderValues = cloneHeaderValues(transport.TCPHTTPResponseHeaderValues)
+			transport.TCPHTTPResponseHeaders = maps.Clone(transport.TCPHTTPResponseHeaders)
+			out[i].Connection.Transport = &transport
+		}
+		if options := out[i].OpenVPN; options != nil {
+			encoded, err := json.Marshal(options)
+			if err == nil {
+				var copied domain.OpenVPNClientOptions
+				if json.Unmarshal(encoded, &copied) == nil {
+					out[i].OpenVPN = &copied
 				}
 			}
-			out[i].Connection.Transport = &transport
+		}
+		if dns := out[i].OpenVPNDNS; dns != nil {
+			copied := *dns
+			if dns.AcceptDefaultResolvers != nil {
+				value := *dns.AcceptDefaultResolvers
+				copied.AcceptDefaultResolvers = &value
+			}
+			if dns.AcceptSearchDomain != nil {
+				value := *dns.AcceptSearchDomain
+				copied.AcceptSearchDomain = &value
+			}
+			out[i].OpenVPNDNS = &copied
 		}
 	}
 	return out
 }
+func cloneHeaderValues(headers map[string][]string) map[string][]string {
+	copy := maps.Clone(headers)
+	for name, values := range copy {
+		copy[name] = append([]string(nil), values...)
+	}
+	return copy
+}
+
 func appendUniqueProvenance(in []domain.SourceRef, p domain.SourceRef) []domain.SourceRef {
 	for _, v := range in {
 		if v == p {
@@ -289,9 +329,17 @@ func stage(scope, sourceID, stepID string, before, after []domain.ClientEndpoint
 		}
 	}
 	for i := range s.Endpoints {
+		if shadow := s.Endpoints[i].Connection.ShadowTLS; shadow != nil {
+			shadow.Password = ""
+		}
+		s.Endpoints[i].Connection.NaiveHeaders = nil
 		s.Endpoints[i].Connection.UUID = ""
 		if s.Endpoints[i].Connection.Transport != nil {
-			s.Endpoints[i].Connection.Transport.Headers = nil
+			transport := s.Endpoints[i].Connection.Transport
+			transport.Headers = nil
+			transport.TCPHTTPRequestHeaderValues = nil
+			transport.TCPHTTPResponseHeaderValues = nil
+			transport.TCPHTTPResponseHeaders = nil
 		}
 		if s.Endpoints[i].Connection.TLS != nil && s.Endpoints[i].Connection.TLS.Reality != nil {
 			s.Endpoints[i].Connection.TLS.Reality.ShortID = ""
@@ -300,6 +348,18 @@ func stage(scope, sourceID, stepID string, before, after []domain.ClientEndpoint
 		s.Endpoints[i].Connection.Password = ""
 		if h := s.Endpoints[i].Connection.Hysteria2; h != nil && h.Obfs != nil {
 			h.Obfs.Password = ""
+		}
+		if options := s.Endpoints[i].OpenVPN; options != nil {
+			options.StaticKey = nil
+			options.StaticKeyPath = ""
+			if options.TLS != nil {
+				options.TLS.ClientKey = nil
+				options.TLS.ClientKeyPath = ""
+				if options.TLS.ControlWrap != nil {
+					options.TLS.ControlWrap.Key = nil
+					options.TLS.ControlWrap.KeyPath = ""
+				}
+			}
 		}
 	}
 	return s

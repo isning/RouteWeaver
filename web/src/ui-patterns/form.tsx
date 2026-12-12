@@ -277,7 +277,14 @@ export function AppField<Values = Record<string, unknown>>({
     <Field hidden={hidden} className={className} data-invalid={invalid || undefined}>
       {label != null && <FieldLabel id={`${id}-label`} htmlFor={id}>{label}</FieldLabel>}
       <div className="min-w-0">{control}</div>
-      {description && <FieldDescription id={descriptionId}>{description}</FieldDescription>}
+      {description && (
+        <FieldDescription
+          id={descriptionId}
+          className="space-y-1.5 leading-relaxed [&_p]:leading-relaxed [&_ul]:list-disc [&_ul]:space-y-1 [&_ul]:pl-4"
+        >
+          {description}
+        </FieldDescription>
+      )}
       {invalid && <FieldError id={errorId} errors={meta.errors.map((message) => ({ message }))} />}
     </Field>
   );

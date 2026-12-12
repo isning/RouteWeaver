@@ -23,6 +23,9 @@ export function NativeOverrideEditor({
   useFullMode: () => void;
 }) {
   const confirm = useConfirm();
+  if (!value && target.adapterId === "xray") {
+    return <p className="text-sm text-muted-foreground">Xray 暂不支持原生覆盖</p>;
+  }
   if (!value)
     return (
       <div className="space-y-3">
@@ -50,6 +53,12 @@ export function NativeOverrideEditor({
   const mismatched =
     value.target.adapterId !== target.adapterId ||
     value.target.version !== target.version;
+  const isSingBoxTarget =
+    target.adapterId === "sing-box" ||
+    target.adapterId === "routeweaver/managed-sing-box" ||
+    value.target.adapterId === "sing-box" ||
+    value.target.adapterId === "routeweaver/managed-sing-box";
+  const isV2 = value.schemaVersion === "2";
   const update = (patch: Partial<NativeClientOverride>) =>
     onChange({ ...value, ...patch });
   return (
@@ -59,9 +68,6 @@ export function NativeOverrideEditor({
           <Badge variant="secondary">
             {value.target.adapterId} {value.target.version}
           </Badge>
-          <span className="muted text-sm text-muted-foreground">
-            目标客户端专用
-          </span>
         </div>
         <ActionButton
           onClick={() =>
@@ -86,7 +92,7 @@ export function NativeOverrideEditor({
               <p>
                 文本仍绑定 {value.target.adapterId} {value.target.version}。请按{" "}
                 {target.adapterId} {target.version}{" "}
-                的格式调整内容，再确认改绑；编辑区保留原文供你修改。
+                的格式调整内容，再确认改绑；编辑区已保留原文便于修改。
               </p>
               <ActionButton
                 onClick={() =>
@@ -116,7 +122,24 @@ export function NativeOverrideEditor({
           }
         </Notice>
       )}
-      <div className="form-grid grid gap-4 sm:grid-cols-2 [&>label]:grid [&>label]:gap-2 [&>label]:text-sm">
+      <div className={`form-grid grid gap-4 ${isSingBoxTarget ? "sm:grid-cols-3" : "sm:grid-cols-2"} [&>label]:grid [&>label]:gap-2 [&>label]:text-sm`}>
+        {isSingBoxTarget && (
+          <label className="standalone-label grid min-w-0 gap-2 text-sm font-medium">
+            原生扩展模式
+            <ChoiceSelect
+              aria-label="原生扩展模式"
+              value={value.schemaVersion}
+              options={[
+                { value: "1", label: "策略覆盖（v1）" },
+                { value: "2", label: "完整原生扩展（v2）" },
+              ]}
+              onValueChange={(schemaVersion) => {
+                if (schemaVersion === undefined) return;
+                return update({ schemaVersion });
+              }}
+            />
+          </label>
+        )}
         <label className="standalone-label grid min-w-0 gap-2 text-sm font-medium">
           文本格式
           <ChoiceSelect
@@ -151,7 +174,7 @@ export function NativeOverrideEditor({
       </div>
       {value.ruleMode === "replace" && (
         <p className="inline-note space-y-2 rounded-lg border bg-muted/30 p-4 text-sm text-muted-foreground">
-          生成结果使用原生规则替换结构化规则列表，并保留默认流量行为。原结构化规则保存在草稿中。
+          启用后将直接输出下方原生规则并保留默认出口设置，原有结构化规则仅作为草稿暂存。
         </p>
       )}
       <label className="standalone-label grid min-w-0 gap-2 text-sm font-medium">
@@ -166,9 +189,13 @@ export function NativeOverrideEditor({
           autoComplete="off"
         />
       </label>
-      <p className="muted text-sm text-muted-foreground">
-        连接凭据、生成的连接身份与规则文件统一由结构化配置管理。引用已有策略或连接时，使用生成预览中的原生名称；预览会检查可用字段和引用。文本有误也可以保存草稿。
-      </p>
+      <div className="muted max-w-prose space-y-1 text-sm leading-relaxed text-muted-foreground">
+        {isV2 ? (
+          <p>完整原生扩展（v2）按上游 sing-box JSON Schema 校验，可配置 inbounds、outbounds、endpoints、services、route、dns、ntp、certificate、experimental 与 log。</p>
+        ) : null}
+        <p>代理凭证、订阅入口身份和规则文件仍由上方配置统一生成；在原生规则中引用已有节点或策略组时，请填写生成预览里的实际标识名称。</p>
+        <p>预览会检查可用字段和引用；文本有误也可以保存草稿。</p>
+      </div>
     </div>
   );
 }
@@ -195,7 +222,7 @@ export function NativeOverrideResult({
         </span>
       </p>
       <details>
-        <summary className="min-h-11 cursor-pointer rounded-sm py-3 outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <summary className="min-h-11 sm:min-h-9 cursor-pointer rounded-sm py-3 outline-none focus-visible:ring-2 focus-visible:ring-ring">
           查看合并字段
         </summary>
         {value.changedPaths.length ? (

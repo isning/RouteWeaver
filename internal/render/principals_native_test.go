@@ -2,48 +2,34 @@ package render_test
 
 import (
 	"encoding/base64"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"routeweaver/internal/domain"
 	"routeweaver/internal/render"
-	"strings"
 	"testing"
 )
 
 func TestNativeMultiPrincipalVLESSFixtures(t *testing.T) {
-	for _, target := range nativeStockServerTargets() {
+	for _, target := range nativeManagedServerTargets() {
 		t.Run(target.AdapterID+"/"+target.Version, func(t *testing.T) {
-			binary := target.binary(t)
 			p := principalProgram(target.AdapterID, target.Version)
 			artifacts, err := render.DefaultServers().Render(domain.ServerDeploymentIR{SchemaVersion: "1.0", ID: "multi-user", TopologyRevision: "r1", Programs: []domain.ServerProgram{p}})
 			if err != nil {
 				t.Fatal(err)
 			}
-			file := filepath.Join(t.TempDir(), "config.json")
-			if err = os.WriteFile(file, []byte(artifacts[0].Content), 0600); err != nil {
-				t.Fatal(err)
-			}
-			args := []string{"run", "-test", "-config", file}
-			if target.AdapterID == render.ServerAdapterSingBox {
-				args = []string{"check", "-c", file}
-			}
-			if output, err := exec.Command(binary, args...).CombinedOutput(); err != nil {
-				t.Fatalf("native multi-principal rejection: %v %s", err, output)
-			}
+			target.checkArtifacts(t, artifacts)
 		})
 	}
 }
 
 func TestNativeMultiPrincipalPasswordFixtures(t *testing.T) {
-	for _, target := range nativeStockServerTargets() {
+	for _, target := range nativeManagedServerTargets() {
 		protocols := []string{"vmess", "trojan"}
-		if target.AdapterID == render.ServerAdapterSingBox {
+		if target.AdapterID == render.ServerAdapterManagedSingBox {
 			protocols = append(protocols, "hysteria2", "anytls", "tuic", "socks", "shadowsocks")
+		} else {
+			protocols = append(protocols, "shadowsocks")
 		}
 		for _, protocol := range protocols {
 			t.Run(target.AdapterID+"/"+target.Version+"/"+protocol, func(t *testing.T) {
-				binary := target.binary(t)
 				p := principalProgram(target.AdapterID, target.Version)
 				p.Listener.Authentication = "principals"
 				p.Listener.Connection.Protocol = protocol
@@ -77,33 +63,7 @@ func TestNativeMultiPrincipalPasswordFixtures(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				dir := t.TempDir()
-				for _, artifact := range artifacts {
-					path := filepath.Join(dir, artifact.Path)
-					if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-						t.Fatal(err)
-					}
-					if err := os.WriteFile(path, []byte(artifact.Content), 0600); err != nil {
-						t.Fatal(err)
-					}
-				}
-				file := filepath.Join(dir, artifacts[0].Path)
-				if p.TLS != nil && target.AdapterID == render.ServerAdapterXray {
-					// This validator resolves TLS paths relative to its executable.
-					content := strings.ReplaceAll(artifacts[0].Content, "tls/", filepath.Join(filepath.Dir(file), "tls")+"/")
-					if err := os.WriteFile(file, []byte(content), 0600); err != nil {
-						t.Fatal(err)
-					}
-				}
-				args := []string{"run", "-test", "-config", file}
-				if target.AdapterID == render.ServerAdapterSingBox {
-					args = []string{"check", "-c", file}
-				}
-				cmd := exec.Command(binary, args...)
-				cmd.Dir = filepath.Dir(file)
-				if output, err := cmd.CombinedOutput(); err != nil {
-					t.Fatalf("native multi-principal rejection: %v %s", err, output)
-				}
+				target.checkArtifacts(t, artifacts)
 			})
 		}
 	}

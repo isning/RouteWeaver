@@ -19,13 +19,11 @@ func verifyExplicitPublishedPath(ir domain.ServerDeploymentIR, route domain.Publ
 		return domain.ActionRef{}, fmt.Errorf("selected path deployment or managed projection differs")
 	}
 	programs := map[string]domain.ServerProgram{}
-	instances := map[string]bool{}
 	for _, p := range ir.Programs {
-		if programs[p.Listener.ID].Listener.ID != "" || instances[p.Instance.ID] {
+		if programs[p.Listener.ID].Listener.ID != "" {
 			return domain.ActionRef{}, fmt.Errorf("selected path has ambiguous deployment programs")
 		}
 		programs[p.Listener.ID] = p
-		instances[p.Instance.ID] = true
 	}
 	var entryAction domain.ActionRef
 	position := 0
@@ -37,8 +35,15 @@ func verifyExplicitPublishedPath(ir domain.ServerDeploymentIR, route domain.Publ
 		if !ok || p.Listener.InstanceID != endpoint.InstanceID || !sameListenerNetwork(p.Listener.Connection, endpoint.Connection) {
 			return entryAction, fmt.Errorf("selected endpoint has no matching deployment listener")
 		}
-		if i > 0 && len(p.Principals) > 0 || len(p.Rules) > 0 {
-			return entryAction, fmt.Errorf("selected path requires unconditional transit without per-user branches")
+		if len(p.Rules) > 0 {
+			return entryAction, fmt.Errorf("selected path requires unconditional transit")
+		}
+		if i > 0 {
+			for _, principal := range p.Principals {
+				if principal.RouteID == route.ID && principal.Action != (domain.ActionRef{Kind: "direct"}) {
+					return entryAction, fmt.Errorf("terminal transit principal must use direct egress")
+				}
+			}
 		}
 		connectors, defaultAction, err := publishedProgramConnectors(p)
 		if err != nil {
@@ -59,7 +64,7 @@ func verifyExplicitPublishedPath(ir domain.ServerDeploymentIR, route domain.Publ
 		if i+1 < len(endpoints) {
 			matches := 0
 			for _, connector := range connectors {
-				if connector.Via == previous && reflect.DeepEqual(connector.Connection, dials[i+1]) {
+				if !transitConnector(connector.ID) && connector.Via == previous && sameListenerNetwork(connector.Connection, dials[i+1]) {
 					matches++
 					selected = domain.ActionRef{Kind: "forward", Ref: connector.ID}
 				}
@@ -72,7 +77,7 @@ func verifyExplicitPublishedPath(ir domain.ServerDeploymentIR, route domain.Publ
 		}
 		// Only a managed ingress may select a route by principal instead of
 		// its global fallback. Every later program must actually take this path.
-		if !(i == 0 && p.Instance.AdapterID == render.ServerAdapterManagedXray) && defaultAction != selected {
+		if !(i == 0 && render.IsManagedServerAdapter(p.Instance.AdapterID)) && defaultAction != selected {
 			return entryAction, fmt.Errorf("selected path does not match the deployed forwarding action")
 		}
 		if i == 0 {
@@ -133,8 +138,14 @@ func publishedProgramConnectors(p domain.ServerProgram) (map[string]domain.Serve
 		return nil
 	}
 	for _, connector := range connectors {
-		if err := domain.ValidateConnection(connector.Connection); err != nil {
-			return nil, selected, fmt.Errorf("selected path contains an invalid connector connection")
+		var err error
+		if connector.WireGuard != nil {
+			err = domain.ValidateWireGuard(*connector.WireGuard)
+		} else {
+			err = domain.ValidateConnection(connector.Connection)
+		}
+		if err != nil {
+			return nil, selected, fmt.Errorf("selected path connector %s is invalid: %w", connector.ID, err)
 		}
 		if err := visit(connector.ID); err != nil {
 			return nil, selected, err

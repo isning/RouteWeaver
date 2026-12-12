@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"image"
 	"net/http/httptest"
 	"path/filepath"
 	"routeweaver/internal/render"
 	"routeweaver/internal/store"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -131,4 +133,45 @@ func TestPlatformSettingsAllowTimezoneAndClosedRegistration(t *testing.T) {
 	if result["timezone"] != "UTC" || result["registration"] != "closed" {
 		t.Fatal("settings not publicly applied or rejected write replaced settings")
 	}
+}
+
+func TestAppManifestUsesPublicBrandAndBundledIcons(t *testing.T) {
+	s, err := store.Open(filepath.Join(t.TempDir(), "db"), bytes.Repeat([]byte{39}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	handler := New(s, render.Default(), "", filepath.Join("..", "..", "web", "public"))
+	check := func(name string) {
+		t.Helper()
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest("GET", "/api/app.webmanifest", nil))
+		var manifest struct {
+			ID, Name, Scope, Display string
+			StartURL                 string `json:"start_url"`
+			Icons                    []struct{ Src, Sizes, Type string }
+		}
+		if err := json.Unmarshal(response.Body.Bytes(), &manifest); err != nil {
+			t.Fatal(err)
+		}
+		if response.Code != 200 || !strings.HasPrefix(response.Header().Get("Content-Type"), "application/manifest+json") ||
+			response.Header().Get("Cache-Control") != "no-store" || manifest.Name != name || manifest.ID != "/" ||
+			manifest.Scope != "/" || manifest.StartURL != "/" || manifest.Display != "standalone" || len(manifest.Icons) != 2 {
+			t.Fatalf("unexpected app manifest: HTTP %d %+v", response.Code, manifest)
+		}
+		for _, icon := range manifest.Icons {
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, httptest.NewRequest("GET", icon.Src, nil))
+			config, format, err := image.DecodeConfig(response.Body)
+			dimensions := strconv.Itoa(config.Width) + "x" + strconv.Itoa(config.Height)
+			if response.Code != 200 || response.Header().Get("Content-Type") != icon.Type || format != "png" || err != nil || dimensions != icon.Sizes {
+				t.Fatalf("invalid install icon %s: HTTP %d, %s, %v", icon.Src, response.Code, dimensions, err)
+			}
+		}
+	}
+	check("RouteWeaver")
+	if err := s.Put("settings", "platform", Settings{Name: "测试控制台"}); err != nil {
+		t.Fatal(err)
+	}
+	check("测试控制台")
 }

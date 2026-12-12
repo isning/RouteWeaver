@@ -521,3 +521,58 @@ it("wires visibility reveal to the actual guarded service form without submittin
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole("dialog", { name: "确认授权变更" })).toBeNull();
 });
+
+it("falls back to outward window scroll when a TaskPage body does not scroll", () => {
+  const scrollBy = vi.fn();
+  window.scrollBy = scrollBy as typeof window.scrollBy;
+  const rendered = render(
+    <section data-task-overlay="page" aria-label="Current Page Task">
+      <div data-task-overlay-body>
+        <form onFocusCapture={revealFocusedDrawerControl}>
+          <input aria-label="Rate" />
+        </form>
+      </div>
+    </section>,
+  );
+  const body = rendered.container.querySelector<HTMLElement>(
+    "[data-task-overlay-body]",
+  )!;
+  const target = screen.getByRole("textbox", { name: "Rate" });
+  Object.defineProperty(body, "scrollTop", {
+    configurable: true,
+    get: () => 0,
+    set: () => {},
+  });
+  Object.defineProperty(body, "scrollLeft", {
+    configurable: true,
+    get: () => 0,
+    set: () => {},
+  });
+  vi.spyOn(body, "getBoundingClientRect").mockReturnValue(
+    rect(0, -300, 390, 1200),
+  );
+  for (const [name, value] of Object.entries({
+    clientLeft: 0,
+    clientTop: 0,
+    clientWidth: 390,
+    clientHeight: 1200,
+  })) {
+    vi.spyOn(body, name as "clientLeft", "get").mockReturnValue(value);
+  }
+  const targetBox = vi
+    .spyOn(target, "getBoundingClientRect")
+    .mockReturnValue(rect(20, 0, 300, 44));
+  Object.assign(target.style, {
+    outlineStyle: "solid",
+    outlineWidth: "3px",
+    outlineOffset: "0px",
+    outlineColor: "rgb(22, 117, 101)",
+  });
+  target.focus({ preventScroll: true });
+  expect(scrollBy).toHaveBeenLastCalledWith({ top: -3, behavior: "instant" });
+
+  scrollBy.mockClear();
+  targetBox.mockReturnValue(rect(20, window.innerHeight - 10, 300, 44));
+  fireEvent.focusIn(target);
+  expect(scrollBy).toHaveBeenLastCalledWith({ top: 37, behavior: "instant" });
+});

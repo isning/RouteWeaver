@@ -90,8 +90,8 @@ function fixture(
         id: "core",
         hostId: "host",
         name: "Tokyo core",
-        adapterId: "routeweaver/xray",
-        version: "26.10.31",
+        adapterId: "routeweaver/managed-xray",
+        version: "26.10.31-rw1",
       },
     ],
     "/api/managed-endpoints": [],
@@ -103,6 +103,7 @@ function fixture(
     "/api/agent/instances/core/state": {
       instanceId: "core", phase: "unregistered",
     } satisfies AgentState,
+    "/api/agent/hosts/host/state": { nodeId: "host", phase: "unregistered" },
   };
   vi.stubGlobal(
     "fetch",

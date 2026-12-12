@@ -98,7 +98,7 @@ it("keeps user assignment offline, pending and failed without blocking dismissal
     id: "core",
     hostId: "host",
     adapterId: "routeweaver/managed-xray",
-    version: "26.3.27-rw1",
+    version: "26.10.31-rw1",
   };
   const listener = {
     id: "entry",

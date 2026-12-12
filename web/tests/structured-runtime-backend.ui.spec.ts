@@ -31,9 +31,9 @@ for (const width of [1440, 390]) {
         await capabilitiesResponse.json();
       const clients = capabilities.filter((entry) => entry.adapterId === "sing-box");
       expect(clients).toHaveLength(1);
-      expect(clients[0].versions).toHaveLength(1);
+      expect(clients[0].versions).toContain("1.14.4");
       expect(clients[0].runtime).toEqual(expect.arrayContaining(["dns", "sniff", "tun"]));
-      profile.target = { adapterId: "sing-box", version: clients[0].versions[0] };
+      profile.target = { adapterId: "sing-box", version: "1.14.4" };
       profile.ir.runtime.dns = undefined;
       const created = await page.request.post("/api/me/profiles", {
         headers,
@@ -64,6 +64,7 @@ for (const width of [1440, 390]) {
       await page
         .getByRole("textbox", { name: "DNS 服务器 1", exact: true })
         .fill("192.0.2.53");
+      await page.getByLabel("DNS 端口 1", { exact: true }).fill("8853");
       await page
         .getByRole("switch", { name: "启用流量嗅探", exact: true })
         .click();
@@ -89,7 +90,7 @@ for (const width of [1440, 390]) {
       ).json();
       expect(stored.ir.runtime.dns.servers).toHaveLength(1);
       expect(stored.ir.runtime.dns.servers[0]).toMatchObject({
-        type: "tls", address: "192.0.2.53", port: 853,
+        type: "tls", address: "192.0.2.53", port: 8853,
       });
       expect(stored.ir.runtime.dns.final).toBe(
         stored.ir.runtime.dns.servers[0].id,
@@ -116,7 +117,7 @@ for (const width of [1440, 390]) {
         final: stored.ir.runtime.dns.final,
         servers: [{
           tag: stored.ir.runtime.dns.servers[0].id,
-          type: "tls", server: "192.0.2.53", server_port: 853,
+          type: "tls", server: "192.0.2.53", server_port: 8853,
         }],
       });
       expect(

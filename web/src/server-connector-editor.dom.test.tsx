@@ -13,9 +13,10 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 function fixture(): ServerProgram {
   return {
-    instance: { id: "core", hostId: "host", adapterId: "routeweaver/xray", version: "26.10.31" },
-    listener: { id: "entry", name: "Entry", instanceId: "core", connection: { protocol: "socks", host: "0.0.0.0", port: 1080 } },
+    instance: { id: "core", hostId: "host", adapterId: "routeweaver/managed-xray", version: "26.10.31-rw1" },
+    listener: { id: "entry", name: "Entry", instanceId: "core", authentication: "principals", connection: { protocol: "vless", host: "0.0.0.0", port: 443 } },
     egress: [], rules: [], resources: [], defaultAction: { kind: "forward", ref: "exit" },
+    principals: [{ subjectId: "alice", accountId: "alice", routeId: "route", credentialVersion: "v1", credential: { uuid: "11111111-1111-4111-8111-111111111111" }, action: { kind: "direct" } }],
     connectors: [{ id: "exit", connection: { protocol: "socks", host: "exit.example", port: 1080, username: "fixture", password: "synthetic-private-value" } }],
   };
 }
@@ -41,12 +42,13 @@ it("keeps incomplete addresses in the controlled draft, then allows correction w
   expect(document.body.textContent).not.toContain("synthetic-private-value");
   expect(document.querySelector('input[type="password"]')).toBeNull();
 });
-it("shows protected managed connectors without editable fields", () => {
+it("shows protected connectors for unsupported adapters without editable fields", () => {
   const initial = fixture();
-  initial.instance.adapterId = "routeweaver/managed-xray";
+  initial.instance.adapterId = "routeweaver/xray";
+  initial.instance.version = "26.10.31";
   render(<Harness initial={initial} />);
   expect(screen.queryByRole("textbox")).toBeNull();
-  expect(document.body.contains(screen.getByText(/关联用户入口或托管计量/))).toBe(true);
+  expect(document.body.contains(screen.getByText(/此核心版本不支持连接器表单/))).toBe(true);
   expect(document.body.textContent).not.toContain("synthetic-private-value");
 });
 

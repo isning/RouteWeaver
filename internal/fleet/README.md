@@ -97,7 +97,8 @@ that unreported local completion remains pending at the control plane.
 
 This does not establish real-VPS rollout, browser acceptance, sing-box runtime
 startup on this restricted host, or a native upstream-to-upstream version upgrade.
-The catalog currently has one reviewed version per stock adapter; distinct-version
-migration process tests are explicitly synthetic. There is no fabricated official
-managed-Xray artifact or same-version upgrade success. UI and full acceptance must
-remain open until their separate required gates have actually run.
+The catalog exposes the managed adapters (`routeweaver/managed-xray` and
+`routeweaver/managed-sing-box`); distinct-version migration process tests are
+explicitly synthetic. There is no stock server fallback or same-version upgrade
+claim. UI and full acceptance must remain open until their separate required
+gates have actually run.

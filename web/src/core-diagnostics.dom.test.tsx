@@ -5,8 +5,8 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { CoreDiagnosticsPanel } from "./CoreDiagnosticsPanel";
 const host = { id: "node", name: "Tokyo", address: "example.invalid" };
-const cores = [{ id: "one", hostId: "node", name: "Entry", adapterId: "routeweaver/xray", version: "26.3.27" }, { id: "two", hostId: "node", name: "Relay", adapterId: "routeweaver/sing-box", version: "1.14.3" }];
-const view = (instanceId = "one") => ({ instanceId, supported: true, collectionState: "recent", lastReceivedAt: "2026-11-14T07:00:00Z", events: [{ adapterId: "routeweaver/xray", version: "26.3.27", code: "listener_address_in_use", observedAt: "2026-11-14T06:59:00Z", receivedAt: "2026-11-14T07:00:00Z" }], omitted: 2, dropped: 1, retentionHours: 24, historyLimit: 128 });
+const cores = [{ id: "one", hostId: "node", name: "Entry", adapterId: "routeweaver/managed-xray", version: "26.10.31-rw1" }, { id: "two", hostId: "node", name: "Relay", adapterId: "routeweaver/managed-sing-box", version: "1.14.4-rw1" }];
+const view = (instanceId = "one") => ({ instanceId, supported: true, collectionState: "recent", lastReceivedAt: "2026-11-14T07:00:00Z", events: [{ adapterId: "routeweaver/managed-xray", version: "26.10.31-rw1", code: "listener_address_in_use", observedAt: "2026-11-14T06:59:00Z", receivedAt: "2026-11-14T07:00:00Z" }], omitted: 2, dropped: 1, retentionHours: 24, historyLimit: 128 });
 const response = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
 function mount(instances = cores) { const client = new QueryClient({ defaultOptions: { queries: { retry: false } } }); return render(<QueryClientProvider client={client}><CoreDiagnosticsPanel host={host} instances={instances} /></QueryClientProvider>); }
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });

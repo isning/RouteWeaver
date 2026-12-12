@@ -1,0 +1,1130 @@
+import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
+import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { Copy, Download, Link } from "lucide-react";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
+import { ActionButton } from "@/ui-patterns/actions";
+import { ChoiceSelect } from "@/ui-patterns/choice-select";
+import { Notice } from "@/ui-patterns/notice";
+import { TaskDialog } from "@/ui-patterns/task-overlays";
+import { useConfirm } from "@/ui-patterns/confirmations";
+import { SubscriptionQRCode } from "./ui-patterns/qr-code";
+import { APIError, post, request, requestOutputBundle, usesTokenAuthentication } from "./api";
+import { ErrorNotice, QueryState, CodePreview } from "./components";
+import { Metadata, MetadataItem } from "@/ui-patterns/metadata";
+import { ProfileValidationNotice, type MissingActionReference } from "./profile-validation";
+import { invalidateOutputPublication } from "./output-comparison";
+import { NodeChanges } from "./NodeChanges";
+import { RoutingReview } from "./RoutingSummary";
+import { SemanticOutputChanges } from "./SemanticOutputChanges";
+import { previewUsesBundle, PublicationTechnicalPreview } from "./SubscriptionPreview";
+import { dateLabel, newID } from "./model";
+import { policyStatusLabel } from "./access-policy-model";
+import type { Output, Preview, Profile } from "./types";
+import { toast } from "sonner";
+
+export function AccessSubscription(props: {
+  output: Output | null;
+  onClose: () => void;
+  replacement?: "rotation" | "publication";
+  rotationUncertain?: boolean;
+}) {
+  // Task ownership ends immediately, while AntD retains its supported exit
+  // lifecycle to restore the trigger. A reopened task gets fresh read ownership.
+  const [surface, setSurface] = useState({
+    output: props.output,
+    open: !!props.output,
+    generation: 0,
+  });
+  let current = surface;
+  if (
+    props.output &&
+    (!surface.open || props.output.id !== surface.output?.id)
+  ) {
+    current = {
+      output: props.output,
+      open: true,
+      generation: surface.generation + 1,
+    };
+    setSurface(current);
+  } else if (props.output && props.output !== surface.output) {
+    current = { ...surface, output: props.output };
+    setSurface(current);
+  } else if (!props.output && surface.open) {
+    current = { ...surface, open: false };
+    setSurface(current);
+  }
+  if (!current.output) return null;
+  return (
+    <OutputAccessTask
+      key={current.generation}
+      {...props}
+      output={props.output || current.output}
+      open={current.open}
+      onExited={() =>
+        setSurface((latest) =>
+          latest.generation === current.generation && !latest.open
+            ? { ...latest, output: null }
+            : latest,
+        )
+      }
+    />
+  );
+}
+function OutputDevicePolicy({ output }: { output: Output }) {
+  const client = useQueryClient();
+  const confirm = useConfirm();
+  const [expanded, setExpanded] = useState(false);
+  const query = useQuery({
+    queryKey: ["output-devices", output.id],
+    queryFn: () => request<{ deviceLimit: number; devices: Array<{
+      id: string; firstSeen: string; lastSeen: string; userAgent?: string;
+      os?: string; osVersion?: string; model?: string;
+    }> }>(`/me/outputs/${output.id}/devices`),
+    enabled: output.status === "published" && expanded,
+  });
+  const [enabled, setEnabled] = useState((output.deviceLimit || 0) > 0);
+  const [limit, setLimit] = useState(String(output.deviceLimit || 1));
+  useEffect(() => {
+    if (query.data) {
+      setEnabled(query.data.deviceLimit > 0);
+      setLimit(String(query.data.deviceLimit || 1));
+    }
+  }, [query.data]);
+  const save = useMutation({
+    mutationFn: () => request<Output>(`/me/outputs/${output.id}/device-limit`, {
+      method: "PUT", body: JSON.stringify({ limit: enabled ? Number(limit) : 0 }),
+    }),
+    onSuccess: async (updated) => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ["output-devices", output.id] }),
+        client.invalidateQueries({ queryKey: ["outputs"] }),
+      ]);
+      setEnabled((updated.deviceLimit || 0) > 0);
+      toast.success("订阅拉取限制已保存");
+    },
+  });
+  const remove = (device: { id: string; model?: string; os?: string }) => confirm({
+    title: "移除此客户端标识？",
+    description: "移除后会腾出一个订阅拉取名额；该客户端再次拉取订阅时会重新占用名额。",
+    confirmLabel: "移除标识",
+    cancelLabel: "保留",
+    destructive: true,
+    onConfirm: async () => {
+      await request(`/me/outputs/${output.id}/devices/${encodeURIComponent(device.id)}`, { method: "DELETE" });
+      await client.invalidateQueries({ queryKey: ["output-devices", output.id] });
+    },
+  });
+  return (
+    <Accordion type="single" collapsible value={expanded ? "devices" : ""} onValueChange={(value) => setExpanded(value === "devices")} className="mt-5 rounded-lg border px-4">
+      <AccordionItem value="devices" className="border-0">
+        <AccordionTrigger className="py-4 text-sm font-medium hover:no-underline">
+          订阅拉取名额
+        </AccordionTrigger>
+        <AccordionContent className="space-y-4 pb-4">
+          <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg bg-muted/40 p-4">
+            <div className="min-w-0 space-y-1.5">
+              <Label htmlFor={`device-limit-${output.id}`}>限制可拉取此订阅的客户端标识数</Label>
+              <div className="space-y-1 text-sm leading-relaxed text-muted-foreground">
+                <p>依赖客户端提供的 X-HWID，只限制订阅配置获取，不限制已导入配置的连接。</p>
+                <p>账号在线 IP 上限按跨入口 IP 单独执行。</p>
+              </div>
+            </div>
+            <Switch
+              id={`device-limit-${output.id}`}
+              checked={enabled}
+              disabled={save.isPending || query.isPending}
+              onCheckedChange={setEnabled}
+            />
+          </div>
+          {enabled && (
+            <div className="flex flex-wrap items-end gap-3">
+              <label className="grid gap-2 text-sm font-medium">
+                最多允许标识数
+                <ChoiceSelect
+                  aria-label="最多允许标识数"
+                  value={limit}
+                  onValueChange={(value) => value && setLimit(value)}
+                  options={[1, 2, 3, 4, 5, 10, 20, 64].map((value) => ({ value: String(value), label: String(value) }))}
+                  disabled={save.isPending}
+                />
+              </label>
+            </div>
+          )}
+          <ActionButton onClick={() => save.mutate()} disabled={save.isPending || query.isPending || query.isError}>
+            保存限制
+          </ActionButton>
+          <ErrorNotice error={query.error || save.error} />
+          {query.data && (
+            <p className="text-sm text-muted-foreground">
+              已记录 {query.data.devices.length} 个客户端标识
+              {query.data.deviceLimit > 0 ? `，当前限额 ${query.data.deviceLimit} 个` : "，当前不限标识数"}
+            </p>
+          )}
+          {query.data && query.data.devices.length > 0 ? (
+            <ul className="divide-y rounded-lg border">
+              {query.data.devices.map((device) => (
+                <li key={device.id} className="flex flex-wrap items-center justify-between gap-3 p-3">
+                  <div className="min-w-0 space-y-1">
+              <p className="text-sm font-medium">{[device.model, device.os, device.osVersion].filter(Boolean).join("，") || "客户端标识"}</p>
+                    <p className="text-xs text-muted-foreground">最近使用 {dateLabel(device.lastSeen)}</p>
+                  </div>
+                  <ActionButton variant="outline" size="sm" onClick={() => remove(device)}>
+                    移除标识
+                  </ActionButton>
+                </li>
+              ))}
+            </ul>
+          ) : query.isSuccess ? null : null}
+        </AccordionContent>
+      </AccordionItem>
+    </Accordion>
+  );
+}
+
+function OutputAccessTask({
+  output: initialOutput,
+  open,
+  onExited,
+  onClose,
+  replacement,
+  rotationUncertain = false,
+}: {
+  output: Output;
+  open: boolean;
+  onExited: () => void;
+  onClose: () => void;
+  replacement?: "rotation" | "publication";
+  rotationUncertain?: boolean;
+}) {
+  const [output, setOutput] = useState(initialOutput);
+  const [readOwner] = useState(() => newID("output-access"));
+  const [readGeneration, setReadGeneration] = useState(0);
+  const [review, setReview] = useState(false);
+  const recoveryButton = useRef<HTMLButtonElement>(null);
+  // A nested review hides/reopens this surface. rc-dialog would recapture the
+  // detached review button as its trigger; keep this task's original trigger.
+  const [openingTrigger] = useState(() =>
+    document.activeElement instanceof HTMLElement &&
+    document.activeElement !== document.body
+      ? document.activeElement
+      : null,
+  );
+  const surfaceContent = useRef<HTMLDivElement>(null);
+  const accessState = useRef<HTMLDivElement>(null);
+  const returnToRecovery = useRef(false);
+  const published = useRef(false);
+  const [contentPublished, setContentPublished] = useState(false);
+  const active = useRef(open);
+  active.current = open;
+  const surfaceShown = useRef(false);
+  const inputIdentity = accessOutputIdentity(initialOutput);
+  const latestIdentity = useRef(inputIdentity);
+  latestIdentity.current = inputIdentity;
+  const [seenIdentity, setSeenIdentity] = useState(inputIdentity);
+  if (seenIdentity !== inputIdentity) {
+    setSeenIdentity(inputIdentity);
+    setOutput(initialOutput);
+    setContentPublished(false);
+    setReview(false);
+    setReadGeneration((generation) => generation + 1);
+    returnToRecovery.current = false;
+  }
+  useEffect(() => {
+    active.current = open;
+    return () => {
+      active.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (!open && review && !surfaceShown.current) onExited();
+  }, [open, review]);
+  const message = toast;
+  const query = useQuery({
+    queryKey: [
+      "output-access",
+      output.id,
+      output.revision,
+      output.accessRevision,
+      readOwner,
+      readGeneration,
+    ],
+    queryFn: async () => {
+      const result = await request<{
+        feedURL?: string;
+        feedPath?: string;
+        delivery?: "feed" | "bundle";
+        configURL?: string;
+        shareLinksURL?: string;
+        encodedLinksURL?: string;
+        happURL?: string;
+        xrayURL?: string;
+        mihomoURL?: string;
+        singBoxURL?: string;
+        bundleURL?: string;
+        bundlePath?: string;
+        downloadPath?: string;
+      }>(`/me/outputs/${output!.id}/access`);
+      if (
+        result.delivery === "bundle"
+          ? !result.downloadPath
+          : !result.feedURL && !result.feedPath
+      )
+        throw new Error("暂时无法获取订阅链接，请重试。");
+      return result;
+    },
+    enabled: open,
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+  });
+  const errorCode =
+    query.error instanceof APIError && query.error.status === 409
+      ? (
+          query.error.details as
+            | {
+                code?: string;
+              }
+            | undefined
+        )?.code
+      : undefined;
+  const readiness =
+    errorCode === "OUTPUT_ENTRY_UNCONFIRMED" ||
+    errorCode === "OUTPUT_REPUBLISH_REQUIRED"
+      ? errorCode
+      : undefined;
+  const paused = query.fetchStatus === "paused";
+  const accessReady = query.isSuccess && query.fetchStatus === "idle";
+  const path = accessReady
+    ? query.data?.feedURL || query.data?.feedPath
+    : undefined;
+  const url = path ? new URL(path, location.origin).href : undefined;
+  const bundle = accessReady && query.data?.delivery === "bundle";
+  const bundleDownload = bundle
+    ? `/api/me/outputs/${encodeURIComponent(output.id)}/bundle`
+    : undefined;
+  const tokenDownload = usesTokenAuthentication();
+  const [downloading, setDownloading] = useState(false);
+  const downloadPending = useRef<AbortController | null>(null);
+  const downloadLifetime = useRef({ active: false, epoch: 0 });
+  // A harmless background refetch does not revoke an already authorized read.
+  // A rejected read or changed delivery does, even without opening recovery.
+  const downloadUnavailable = query.isError ||
+    (query.isSuccess && query.data?.delivery !== "bundle");
+  useLayoutEffect(() => {
+    const lifetime = downloadLifetime.current;
+    lifetime.active = open && !review && !downloadUnavailable;
+    if (lifetime.active) setDownloading(!!downloadPending.current);
+    return () => {
+      // Revoke during commit, before passive cleanup or promise continuations.
+      // A return to the same inputs never revives an earlier download.
+      lifetime.active = false;
+      lifetime.epoch++;
+      const pending = downloadPending.current;
+      downloadPending.current = null;
+      pending?.abort();
+    };
+  }, [open, review, inputIdentity, readGeneration, downloadUnavailable]);
+  const downloadBundle = async () => {
+    if (!active.current || review || !bundle || downloadPending.current) return;
+    const owner = downloadLifetime.current.epoch;
+    const ownsDownload = () =>
+      active.current && downloadLifetime.current.active &&
+      downloadLifetime.current.epoch === owner;
+    if (!ownsDownload()) return;
+    const controller = new AbortController();
+    downloadPending.current = controller;
+    setDownloading(true);
+    try {
+      const result = await requestOutputBundle(output.id, controller.signal);
+      if (!ownsDownload()) return;
+      result.assertCurrent();
+      const objectURL = URL.createObjectURL(result.blob);
+      const link = document.createElement("a");
+      try {
+        link.href = objectURL;
+        link.download = `${output.name || "config"}.zip`;
+        document.body.appendChild(link);
+        link.click();
+      } finally {
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(objectURL), 1000);
+      }
+    } catch (error) {
+      if (ownsDownload()) message.error(error instanceof APIError && error.status === 401
+        ? "无法下载配置包，请确认登录状态后重试。"
+        : "配置包未下载成功，请重试。");
+    } finally {
+      // An obsolete completion must not release a newer request's busy state.
+      if (downloadPending.current === controller) {
+        downloadPending.current = null;
+        if (ownsDownload()) setDownloading(false);
+      }
+    }
+  };
+  const accessDelivery = accessReady
+    ? query.data?.delivery || output?.delivery
+    : output?.delivery;
+  const copyLink = useRef<HTMLInputElement>(null);
+  const copyGeneration = useRef(0);
+  // Keep a pending copy through a same-link background check, but expire its
+  // feedback when access changes. A submitted clipboard write cannot be recalled.
+  const copyPath = query.isSuccess
+    ? query.data?.feedURL || query.data?.feedPath
+    : undefined;
+  useLayoutEffect(
+    () => () => {
+      copyGeneration.current++;
+    },
+    [open, review, inputIdentity, readGeneration, copyPath, query.data?.delivery],
+  );
+  const copy = async (event: MouseEvent<HTMLButtonElement>) => {
+    if (!active.current || review || bundle || !url) return;
+    const trigger = event.currentTarget;
+    const generation = copyGeneration.current;
+    const ownsFeedback = () =>
+      active.current && copyGeneration.current === generation;
+    try {
+      await navigator.clipboard.writeText(url);
+      if (ownsFeedback()) message.success("订阅链接已复制");
+    } catch {
+      if (!ownsFeedback()) return;
+      if (document.activeElement === trigger) copyLink.current?.focus();
+      message.warning("自动复制未成功，请选中订阅链接手动复制。");
+    }
+  };
+  return (
+    <>
+      <TaskDialog
+        title={output ? `获取「${output.name}」` : "获取订阅"}
+        open={open && !review}
+        footer={null}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen)
+            (() => {
+              if (active.current) onClose();
+            })();
+        }}
+        onReady={() =>
+          ((visible) => {
+            surfaceShown.current = visible;
+            if (!visible) return;
+            const restore = returnToRecovery.current;
+            returnToRecovery.current = false;
+            if (
+              restore &&
+              readiness === "OUTPUT_REPUBLISH_REQUIRED" &&
+              !query.isFetching
+            )
+              recoveryButton.current?.focus({ preventScroll: true });
+          })(true)
+        }
+        onClosed={() => {
+          if (open) return;
+          const focused = document.activeElement;
+          if (
+            openingTrigger?.isConnected &&
+            !openingTrigger.closest("[inert]") &&
+            !openingTrigger.matches(":disabled") &&
+            (focused === document.body ||
+              surfaceContent.current?.contains(focused))
+          )
+            openingTrigger.focus({ preventScroll: true });
+          onExited();
+        }}
+        size={url && !bundle ? "lg" : "md"}
+        contentRef={surfaceContent}
+        contentProps={{
+          onPointerDownCapture: () => {
+            returnToRecovery.current = false;
+          },
+          onKeyDownCapture: () => {
+            returnToRecovery.current = false;
+          },
+        }}
+      >
+        <div inert={!open} className="space-y-4">
+          {rotationUncertain && (
+            <Notice tone="warning" title="链接更换结果尚未确认">
+              此处只显示当前可获取的访问方式，不能确认上次更换是否完成，也不能确认旧链接仍有效。请勿重复更换。
+            </Notice>
+          )}
+          {replacement && !rotationUncertain && (
+            <Notice
+              tone="success"
+              title={
+                accessDelivery === "feed" ? "新链接已生成" : "访问凭据已更换"
+              }
+            >
+              {accessDelivery === "bundle"
+                ? replacement === "rotation" && !contentPublished
+                  ? "旧下载链接已失效。配置包内容不变，无需因此重新导入。其他订阅保留原状。"
+                  : "旧下载链接已失效，请重新下载配置包并导入客户端。其他订阅保留原状。"
+                : accessDelivery === "feed"
+                  ? "旧链接已失效，请将新链接重新添加到客户端。其他订阅保留原状。"
+                  : "旧链接已失效，请获取最新订阅内容并更新客户端。其他订阅保留原状。"}
+            </Notice>
+          )}
+          {paused && (
+            <Notice role="status" tone="warning" title="当前离线">
+              {"恢复网络后会继续获取订阅。"}
+            </Notice>
+          )}
+          <div
+            ref={accessState}
+            className="output-access-state space-y-4"
+            role="region"
+            aria-label="订阅获取状态"
+            aria-busy={query.isFetching}
+            tabIndex={-1}
+          >
+            <QueryState
+              loading={query.isFetching}
+              error={
+                paused || readiness
+                  ? null
+                  : query.error
+                    ? new Error("暂时无法获取此订阅，请稍后重试。")
+                    : null
+              }
+              retry={() => {
+                if (active.current) void query.refetch();
+              }}
+            >
+              {readiness && !query.isFetching && !paused && (
+                <Notice
+                  tone="warning"
+                  className="output-access-notice mb-4"
+                  role="status"
+                  aria-live="polite"
+                  title={
+                    readiness === "OUTPUT_ENTRY_UNCONFIRMED"
+                      ? "平台入口尚未确认可用"
+                      : "此订阅需要更新"
+                  }
+                  action={
+                    readiness === "OUTPUT_ENTRY_UNCONFIRMED" ? (
+                      <ActionButton
+                        onClick={() => {
+                          if (!active.current) return;
+                          accessState.current?.focus({ preventScroll: true });
+                          void query.refetch();
+                        }}
+                        variant="default"
+                      >
+                        重新核对
+                      </ActionButton>
+                    ) : (
+                      <ActionButton
+                        ref={recoveryButton}
+                        onClick={() => {
+                          if (!active.current) return;
+                          published.current = false;
+                          setReview(true);
+                        }}
+                        variant="default"
+                      >
+                        检查更新
+                      </ActionButton>
+                    )
+                  }
+                />
+              )}
+              {bundleDownload && (
+                <div className="space-y-4 [&>h3]:font-semibold">
+                  <h3>配置与规则文件包</h3>
+                  <p>
+                    此配置引用了私有规则文件，需打包下载。解压后请保留文件夹结构，将配置文件与{" "}
+                    rules 文件夹一同放入客户端配置目录。
+                  </p>
+                  {tokenDownload ? (
+                    <ActionButton
+                      variant="default"
+                      disabled={downloading}
+                      aria-busy={downloading}
+                      onClick={() => void downloadBundle()}
+                    >
+                      <Download aria-hidden="true" />
+                      下载配置与规则文件
+                    </ActionButton>
+                  ) : (
+                    <ActionButton variant="default" asChild={true}>
+                      <a
+                        href={bundleDownload}
+                        download={`${output?.name || "config"}.zip`}
+                      >
+                        <Download aria-hidden="true" />
+                        下载配置与规则文件
+                      </a>
+                    </ActionButton>
+                  )}
+                  <p className="access-note text-sm text-muted-foreground">
+                    配置包包含连接凭据与私有规则，请仅导入可信客户端。配置内容更新后需重新下载整个配置包。
+                  </p>
+                </div>
+              )}
+              {url && !bundle && (
+                <div className="space-y-5">
+                  <div className="access-client flex items-center gap-3 rounded-lg bg-muted/50 p-4">
+                    <Link
+                      aria-hidden="true"
+                      className="size-5 shrink-0 text-muted-foreground"
+                    />
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <h3 className="font-semibold wrap-anywhere">
+                        {output?.target?.adapterId}
+                      </h3>
+                      <p className="text-sm text-muted-foreground">
+                        {output?.mode === "nodes-only"
+                          ? "纯节点输出"
+                          : "完整客户端配置"}
+                      </p>
+                    </div>
+                    <Badge className="shrink-0" variant="secondary">
+                      已发布
+                    </Badge>
+                  </div>
+                  <div className="grid items-start gap-5 sm:grid-cols-[minmax(0,1fr)_auto]">
+                    <div className="min-w-0 space-y-4">
+                      <label className="standalone-label grid min-w-0 gap-2 text-sm font-medium">
+                        订阅链接
+                        <Input
+                          ref={copyLink}
+                          value={url}
+                          readOnly
+                          aria-label="订阅链接"
+                          onFocus={(e) => e.target.select()}
+                          onClick={(e) => e.currentTarget.select()}
+                        />
+                      </label>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <ActionButton
+                          leadingIcon={<Copy aria-hidden="true" />}
+                          onClick={copy}
+                          variant="default"
+                        >
+                          复制订阅链接
+                        </ActionButton>
+                        <ActionButton variant="outline" asChild={true}>
+                          <a
+                            href={query.data?.configURL || url}
+                            download={`${output?.name || "config"}.${output?.target.adapterId === "mihomo" ? "yaml" : "json"}`}
+                          >
+                            {<Download aria-hidden="true" />}
+                            下载配置
+                          </a>
+                        </ActionButton>
+                        {query.data?.shareLinksURL && (
+                          <ActionButton variant="outline" asChild>
+                            <a href={query.data.shareLinksURL} download>
+                              <Download aria-hidden="true" />
+                              下载分享链接
+                            </a>
+                          </ActionButton>
+                        )}
+                        {query.data?.encodedLinksURL && (
+                          <ActionButton variant="outline" asChild>
+                            <a href={query.data.encodedLinksURL} download>
+                              <Download aria-hidden="true" />
+                              下载 Base64 节点列表
+                            </a>
+                          </ActionButton>
+                        )}
+                        {query.data?.happURL && (
+                          <ActionButton variant="outline" asChild>
+                            <a href={query.data.happURL} download>
+                              <Download aria-hidden="true" />
+                              下载 Happ 订阅
+                            </a>
+                          </ActionButton>
+                        )}
+                        {query.data?.xrayURL && (
+                          <ActionButton variant="outline" asChild>
+                            <a href={query.data.xrayURL} download>
+                              <Download aria-hidden="true" />
+                              下载 Xray JSON
+                            </a>
+                          </ActionButton>
+                        )}
+                        {[
+                          { url: query.data?.mihomoURL, label: "下载 Mihomo 配置" },
+                          { url: query.data?.singBoxURL, label: "下载 sing-box 配置" },
+                        ].map(({ url, label }) => url && (
+                          <ActionButton key={label} variant="outline" asChild>
+                            <a href={url} download>
+                              <Download aria-hidden="true" />
+                              {label}
+                            </a>
+                          </ActionButton>
+                        ))}
+                      </div>
+                      <p className="access-note text-sm leading-relaxed text-muted-foreground">
+                        链接包含访问凭据，请仅添加到你信任的客户端。
+                      </p>
+                    </div>
+                    <figure className="mx-auto space-y-2 sm:mx-0">
+                      <figcaption className="text-center text-sm text-muted-foreground">
+                        用另一台设备扫码
+                      </figcaption>
+                      <div className="qr-container flex justify-center rounded-lg border bg-white p-4">
+                        <SubscriptionQRCode value={url} />
+                      </div>
+                    </figure>
+                  </div>
+                </div>
+              )}
+              {output && <OutputDevicePolicy output={output} />}
+            </QueryState>
+          </div>
+        </div>
+      </TaskDialog>
+      {open && review && (
+        <UpdateOutput
+          key={seenIdentity}
+          output={output}
+          autoInspect
+          onPublished={(result) => {
+            if (!active.current || latestIdentity.current !== seenIdentity)
+              return;
+            published.current = true;
+            setContentPublished(true);
+            returnToRecovery.current = false;
+            setOutput(result);
+            setReadGeneration((generation) => generation + 1);
+          }}
+          onClose={() => {
+            if (!active.current || latestIdentity.current !== seenIdentity)
+              return;
+            returnToRecovery.current = !published.current;
+            setReview(false);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+function accessOutputIdentity(output: Output) {
+  return JSON.stringify([
+    output.id,
+    output.revision,
+    output.accessRevision,
+    output.profileId,
+    output.target.adapterId,
+    output.target.version,
+    output.mode,
+    output.status,
+  ]);
+}
+
+export function UpdateOutput({
+  output,
+  onClose,
+  onPublished,
+  autoInspect = false,
+  profileName,
+  usesAcceptedSources = false,
+  repairProfile,
+  onRepair,
+  suspended = false,
+  openingTrigger,
+}: {
+  output: Output;
+  repairProfile?: Profile;
+  onRepair?: (issue: MissingActionReference) => void;
+  suspended?: boolean;
+  openingTrigger?: HTMLElement | null;
+  profileName?: string;
+  usesAcceptedSources?: boolean;
+  onClose: () => void;
+  onPublished?: (output: Output, replaced: boolean) => void;
+  autoInspect?: boolean;
+}) {
+  const client = useQueryClient(),
+    message = toast;
+  type Inspection = {
+    id: string;
+    name: string;
+    profileId: string;
+    target: Output["target"];
+    mode: string;
+    generation: number;
+  };
+  type Review = Inspection & {
+    preview: Preview;
+    link?: "preserve" | "replace";
+  };
+  type Approval = Inspection & {
+    digest: string;
+    link: "preserve" | "replace";
+  };
+  const [review, setReview] = useState<Review | null>(null);
+  const [error, setError] = useState<Error | null>(null);
+  const [closing, setClosing] = useState(false);
+  const closingGeneration = useRef<number | null>(null);
+  const surfaceContent = useRef<HTMLDivElement>(null);
+  const focusOutputID = useRef(output.id);
+  const returnFocusTarget = useRef<HTMLElement | null>(
+    openingTrigger !== undefined
+      ? openingTrigger
+      : document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null,
+  );
+  const generation = useRef(0);
+  const active = useRef(false);
+  const writing = useRef(false);
+  const current = (attempt: Inspection) =>
+    active.current && attempt.generation === generation.current;
+  const inspect = useMutation({
+    mutationFn: (attempt: Inspection) =>
+      post<Preview>(`/me/profiles/${attempt.profileId}/preview`, {
+        outputId: attempt.id,
+        target: attempt.target,
+        mode: attempt.mode,
+      }),
+    onSuccess: (value, attempt) => {
+      if (!current(attempt)) return;
+      if (
+        !value ||
+        typeof value !== "object" ||
+        value.outputId !== attempt.id ||
+        value.previewScope !== "output-update" ||
+        typeof value.previewDigest !== "string" ||
+        !/^[a-f0-9]{64}$/.test(value.previewDigest)
+      ) {
+        setError(new Error("检查结果与此订阅不匹配，请重新检查。"));
+        return;
+      }
+      const effect = value.publicationEffect;
+      const link =
+        effect?.version === 1 &&
+        (effect.link === "preserve" || effect.link === "replace")
+          ? effect.link
+          : undefined;
+      setReview({ ...attempt, preview: value, link });
+    },
+    onError: (failure, attempt) => {
+      if (current(attempt)) setError(failure);
+    },
+  });
+  const publish = useMutation({
+    onMutate: (approved: Approval) =>
+      invalidateOutputPublication(client, approved.id),
+    onSettled: (_result, _failure, approved) => {
+      // The write belongs to its approved output, even after the UI task expires.
+      invalidateOutputPublication(client, approved.id);
+      client.invalidateQueries({ queryKey: ["outputs"], exact: true });
+      client.invalidateQueries({
+        queryKey: ["outputs", approved.id, "status"],
+        exact: true,
+      });
+      if (current(approved)) writing.current = false;
+    },
+    mutationFn: (approved: Approval) =>
+      post<Output>(`/me/outputs/${approved.id}/publish`, {
+        previewDigest: approved.digest,
+      }),
+    onSuccess: (result, approved) => {
+      if (!current(approved)) return;
+      message.success(`「${approved.name}」已更新，其他客户端订阅保留原版本`);
+      active.current = false;
+      generation.current++;
+      onPublished?.(result, approved.link === "replace");
+      onClose();
+    },
+    onError: (failure, approved) => {
+      if (!current(approved)) return;
+      setError(failure);
+      if (failure instanceof APIError && failure.status === 409)
+        setReview(null);
+    },
+  });
+  const check = () => {
+    if (!active.current || writing.current) return;
+    generation.current++;
+    setReview(null);
+    setError(null);
+    publish.reset();
+    inspect.mutate({
+      id: output.id,
+      name: output.name,
+      profileId: output.profileId,
+      target: { ...output.target },
+      mode: output.mode,
+      generation: generation.current,
+    });
+  };
+  useLayoutEffect(() => {
+    closingGeneration.current = null;
+    setClosing(false);
+    if (focusOutputID.current !== output.id) {
+      returnFocusTarget.current = openingTrigger || null;
+      focusOutputID.current = output.id;
+    }
+    generation.current++;
+    active.current = !suspended;
+    writing.current = false;
+    inspect.reset();
+    publish.reset();
+    setReview(null);
+    setError(null);
+    if (!suspended && autoInspect) {
+      // A committed opening owns one inspection. React StrictMode replays the
+      // setup/cleanup pair; do not dispatch an obsolete request during that
+      // replay or race a newer authoritative result against a second preview.
+      const openingGeneration = generation.current;
+      queueMicrotask(() => {
+        if (active.current && generation.current === openingGeneration) check();
+      });
+    }
+    return () => {
+      active.current = false;
+      generation.current++;
+    };
+  }, [
+    output.id,
+    output.profileId,
+    output.target.adapterId,
+    output.target.version,
+    output.mode,
+    suspended,
+  ]);
+  const close = () => {
+    if (!active.current || writing.current) return;
+    // Consent expires now; keep only the closing surface through its lifecycle.
+    active.current = false;
+    generation.current++;
+    closingGeneration.current = generation.current;
+    setClosing(true);
+  };
+  const preview = review?.preview;
+  const bundlePreview = previewUsesBundle(preview);
+  const unknownEffect = preview?.valid === true && !review?.link;
+  const label =
+    review?.link === "replace"
+      ? bundlePreview
+        ? "重新发布配置包"
+        : "重新发布并生成新链接"
+      : "确认更新";
+  const confirm = () => {
+    if (
+      !review?.link ||
+      !preview?.previewDigest ||
+      preview.valid !== true ||
+      !current(review) ||
+      inspect.isPending ||
+      writing.current
+    )
+      return;
+    writing.current = true;
+    setError(null);
+    // Primitive effect and digest are copied at the explicit approval event.
+    publish.mutate({
+      id: review.id,
+      name: review.name,
+      profileId: review.profileId,
+      target: { ...review.target },
+      mode: review.mode,
+      generation: review.generation,
+      digest: preview.previewDigest,
+      link: review.link,
+    });
+  };
+  return (
+    <TaskDialog
+      title={
+        <span aria-label={`检查订阅更新「${review?.name || output.name}」`}>
+          检查订阅更新
+        </span>
+      }
+      className="update-output-review"
+      scrollMode="auto"
+      bodyProps={{ className: "space-y-5" }}
+      open={!suspended && !closing}
+      footer={
+        <div
+          className="update-output-decision min-w-0 w-full space-y-3 text-left wrap-anywhere"
+          role="group"
+          aria-label="更新确认"
+        >
+          <p>
+            更新订阅：<strong>{review?.name || output.name}</strong>
+          </p>
+          {review?.link && preview?.valid === true && (
+            <div className="space-y-1.5 leading-relaxed">
+              {bundlePreview ? (
+                <>
+                  {review.link === "replace" && <p>重新发布将更换访问凭据。</p>}
+                  <p>发布后仅提供配置与规则文件包，请下载并导入客户端。其他订阅保留原状。</p>
+                </>
+              ) : (
+                <p>
+                  {review.link === "replace"
+                    ? "发布后请在客户端换用新链接，其他订阅保留原状。"
+                    : "沿用当前链接，其他订阅保留原状。"}
+                </p>
+              )}
+            </div>
+          )}
+          <div className="flex flex-wrap justify-end gap-2">
+            <ActionButton
+              className="min-h-11 sm:min-h-9"
+              disabled={publish.isPending}
+              onClick={close}
+              variant="outline"
+            >
+              取消
+            </ActionButton>
+            <ActionButton
+              className="h-auto min-h-11 sm:min-h-9 max-w-full whitespace-normal wrap-anywhere"
+              aria-label={`${label}「${review?.name || output.name}」`}
+              aria-busy={publish.isPending}
+              disabled={
+                !review?.link ||
+                !preview?.previewDigest ||
+                preview.valid !== true ||
+                inspect.isPending
+              }
+              onClick={confirm}
+              variant="default"
+              pending={!!publish.isPending}
+            >
+              {label}
+            </ActionButton>
+          </div>
+        </div>
+      }
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) close();
+      }}
+      onClosed={() => {
+        if (
+          !closing ||
+          suspended ||
+          closingGeneration.current !== generation.current
+        )
+          return;
+        closingGeneration.current = null;
+        const target = returnFocusTarget.current;
+        const focused = document.activeElement;
+        if (
+          target &&
+          target !== document.body &&
+          target.isConnected &&
+          !target.closest('[hidden], [inert], [aria-hidden="true"]') &&
+          !target.matches(':disabled, [aria-disabled="true"]') &&
+          target.checkVisibility?.() !== false &&
+          getComputedStyle(target).visibility !== "hidden" &&
+          (focused === document.body ||
+            surfaceContent.current?.contains(focused))
+        ) {
+          target.focus({ preventScroll: true });
+        }
+        // A parent may open the next task; never restore the old trigger after it.
+        onClose();
+      }}
+      size="lg"
+      contentRef={surfaceContent}
+    >
+      <ProfileValidationNotice
+        error={error}
+        ir={repairProfile?.ir}
+        onRepair={onRepair}
+        publicationTarget={output.target}
+      />
+      <div className="update-output-identity space-y-2 rounded-lg border bg-muted/30 p-4 wrap-anywhere">
+        <p className="update-output-name text-lg font-semibold">
+          订阅：<strong>{review?.name || output.name}</strong>
+        </p>
+        {profileName && <p>分流配置：{profileName}</p>}
+        <p>
+          <Metadata>
+            <MetadataItem>{output.target.adapterId} {output.target.version}</MetadataItem>
+            <MetadataItem>{output.mode === "nodes-only" ? "纯节点" : "完整配置"}</MetadataItem>
+          </Metadata>
+        </p>
+      </div>
+      {unknownEffect && (
+        <Notice tone="error" title="无法确认链接变化，请重新检查。" />
+      )}
+      <div className="update-output-status flex flex-wrap items-center justify-between gap-3 rounded-lg bg-muted/50 p-4">
+        {preview && (
+          <p role="status">
+            {preview.valid === true
+              ? "兼容检查通过。"
+              : "兼容检查未通过，已发布内容保留原版本。"}
+          </p>
+        )}
+        <ActionButton
+          disabled={publish.isPending}
+          onClick={check}
+          variant="outline"
+          pending={!!inspect.isPending}
+        >
+          {preview ? "重新检查" : "预览此订阅更新"}
+        </ActionButton>
+      </div>
+      {preview && (
+        <div className="update-output-evidence space-y-3">
+          {output.mode !== "nodes-only" && (
+            <SemanticOutputChanges
+              value={preview.semanticChanges}
+              unchangedContext={
+                usesAcceptedSources
+                  ? "比较使用当前已应用的来源内容；手动模式的更新需先应用到来源，再重新比较。"
+                  : undefined
+              }
+            />
+          )}
+          {output.mode === "nodes-only" && preview.nodeChanges ? (
+            <NodeChanges value={preview.nodeChanges} />
+          ) : (
+            <RoutingReview
+              decisionReview
+              companionCategories={
+                output.mode !== "nodes-only"
+                  ? { groups: true, nodes: true }
+                  : undefined
+              }
+              published={preview.publishedRoutingSummary}
+              candidate={preview.routingSummary}
+              publishedIntent={preview.publishedRoutingIntent}
+              candidateIntent={preview.routingIntent}
+            />
+          )}
+          {output.mode !== "nodes-only" && (
+            <SemanticOutputChanges
+              value={preview.semanticChanges}
+              unchangedOnly
+            />
+          )}
+          {preview.diagnostics?.map((d, i) => (
+            <Notice
+              key={i}
+              tone={preview.valid === false ? "warning" : "info"}
+              title={d}
+            />
+          ))}
+          {preview.valid === true &&
+            preview.platformEntryRefresh?.version === 1 &&
+            Number.isSafeInteger(preview.platformEntryRefresh.count) &&
+            preview.platformEntryRefresh.count > 0 && (
+              <p>
+                将采用 {preview.platformEntryRefresh.count}{" "}
+                个平台入口的最新连接信息。
+              </p>
+            )}
+          <PublicationTechnicalPreview
+            artifacts={preview.artifacts}
+            label="查看待发布技术配置"
+          />
+        </div>
+      )}
+    </TaskDialog>
+  );
+}
+/** One explicit publication target for a shared Profile; missing context never means create. */

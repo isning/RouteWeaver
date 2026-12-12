@@ -35,7 +35,7 @@ type quotaCoverageCheckpoint struct {
 
 func quotaSourceMutationKind(kind string) bool {
 	switch kind {
-	case "entry-admission-bindings", "meter-bindings", "agent-observations", "agent-desired", "agent-enrollments", "instance-enrollments", "published-manifests", "published-routes", "server-deployments", "managed-endpoints", "core-instances", "users", "rates", "issued-principal-credentials", "output-attribution-claims", "output-attribution-intents", "memberships", "group-memberships", "ledger":
+	case "entry-admission-bindings", "meter-bindings", "agent-observations", "agent-desired", "agent-enrollments", "instance-enrollments", "published-manifests", "published-routes", "forwarding-paths", "server-deployments", "managed-endpoints", "core-instances", "users", "rates", "issued-principal-credentials", "output-attribution-claims", "output-attribution-intents", "memberships", "group-memberships", "ledger":
 		return true
 	}
 	return strings.HasPrefix(kind, "tenant/") && (strings.HasSuffix(kind, "/platform-entries") || strings.HasSuffix(kind, "/entry-versions") || strings.HasSuffix(kind, "/output-attribution-intents"))

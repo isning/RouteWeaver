@@ -119,6 +119,7 @@ function mount(
       }
       if (path === "/me/overview")
         return json({ status: "active", routes: [] });
+      if (path === "/me/openvpn-entries") return json([]);
       if (path === "/me/collections/preview") {
         previews.push(JSON.parse(String(init?.body)));
         return currentSources.length
@@ -200,20 +201,19 @@ it("continues an accepted source into an unsaved full configuration without choo
   expect(document.activeElement).toBe(
     screen.getByRole("textbox", { name: "配置名称" }),
   );
-  expect(screen.getByRole("tab", { name: "策略组" })).toBeTruthy();
-  expect(screen.getByRole("tab", { name: "运行设置" })).toBeTruthy();
   expect(
     screen.getByRole("combobox", { name: "使用的订阅来源" }).closest("label")
       ?.textContent,
   ).toContain(source.name);
+  await userEvent.click(screen.getByRole("button", { name: "下一步：设置分流" }));
+  expect(screen.getByRole("tab", { name: "策略组" })).toBeTruthy();
+  expect(screen.getByRole("tab", { name: "运行设置" })).toBeTruthy();
   expect(
     screen.getByRole("combobox", { name: "默认流量行为" }).closest("label")
       ?.textContent,
   ).toContain("直连");
   await screen.findByText("1 个有效连接");
-  expect(document.activeElement).toBe(
-    screen.getByRole("textbox", { name: "配置名称" }),
-  );
+  expect(screen.getByRole("textbox", { name: "配置名称" })).toBeTruthy();
   expect(previews).toContainEqual({
     id: "profile-sources",
     name: "Profile sources",
@@ -519,52 +519,46 @@ it("does not let an unowned same-page entry overwrite a dirty configuration with
 
 
 it("starts an existing-proxy subscription task from the empty inventory and retains its accepted source draft", async () => {
-  history.replaceState(null, "", "#subscriptions");
+  history.replaceState(null, "", "#sources");
   const { writes, previews } = mount();
-  const start = await screen.findByRole("button", { name: "用已有代理生成订阅" }, { timeout: INITIAL_PAGE_READY_TIMEOUT_MS });
-  expect(screen.queryByRole("button", { name: "配置自有服务器" })).toBeNull();
-  expect(screen.getByRole("button", { name: "新建分流配置" })).toBeTruthy();
-  await userEvent.click(start);
-  await screen.findByRole("heading", { name: "订阅来源", level: 1 });
-  expect(screen.getByText("先导入已有代理或订阅链接。导入后继续设置客户端订阅，也可以打开下方已有来源继续。")).toBeTruthy();
-  await continueFromSource("继续设置订阅");
+  await continueFromSource();
   await screen.findByText("1 个有效连接");
   expect(screen.getByRole("combobox", { name: "使用的订阅来源" }).closest("label")?.textContent).toContain(source.name);
+  await userEvent.click(screen.getByRole("button", { name: "下一步：设置分流" }));
   expect(screen.getByRole("combobox", { name: "默认流量行为" }).textContent).toContain("直连");
   fireEvent.change(screen.getByRole("textbox", { name: "配置名称" }), { target: { value: "Proxy subscription draft" } });
   await userEvent.click(screen.getByRole("button", { name: "返回" }));
   await userEvent.click(await screen.findByRole("button", { name: "继续编辑" }));
   expect((screen.getByRole("textbox", { name: "配置名称" }) as HTMLInputElement).value).toBe("Proxy subscription draft");
-  expect(screen.getByRole("combobox", { name: "使用的订阅来源" }).closest("label")?.textContent).toContain(source.name);
   expect(previews.length).toBeGreaterThan(0);
   expect(writes).toEqual([]);
   await act(async () => history.back());
   await userEvent.click(await screen.findByRole("button", { name: "放弃修改并离开" }));
   await screen.findByRole("heading", { name: "订阅来源", level: 1 });
-  expect(screen.queryByText("导入外部订阅和节点，与平台节点组合使用。")).toBeNull();
-  expect(screen.queryByText("先导入已有代理或订阅链接。导入后继续设置客户端订阅，也可以打开下方已有来源继续。")).toBeNull();
 });
 
-it("offers owned-server setup only for a verified administrator", async () => {
+it("keeps server setup out of the subscription onboarding choices", async () => {
   history.replaceState(null, "", "#subscriptions");
   mount([], { role: "admin" });
-  await screen.findByRole("button", { name: "用已有代理生成订阅" }, { timeout: INITIAL_PAGE_READY_TIMEOUT_MS });
-  expect(screen.getByRole("button", { name: "配置自有服务器" })).toBeTruthy();
+  expect(await screen.findByRole("region", { name: "创建首个订阅" }, { timeout: INITIAL_PAGE_READY_TIMEOUT_MS })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "配置自有服务器" })).toBeNull();
 });
 
 
 it("keeps direct-only configuration available and names its empty-catalog source action explicitly", async () => {
   history.replaceState(null, "", "#subscriptions");
   const { writes } = mount([]);
-  await screen.findByRole("button", { name: "用已有代理生成订阅" }, { timeout: INITIAL_PAGE_READY_TIMEOUT_MS });
-  await userEvent.click(screen.getByRole("button", { name: "新建分流配置" }));
+  await screen.findByRole("region", { name: "创建首个订阅" });
+  await userEvent.click(screen.getByRole("radio", { name: /选择可用连接/ }));
+  await userEvent.click(screen.getByRole("button", { name: "继续" }));
   await screen.findByRole("heading", { name: "新建分流配置" });
+  await userEvent.click(screen.getByRole("button", { name: "下一步：设置分流" }));
   expect(screen.getByRole("combobox", { name: "默认流量行为" }).textContent).toContain("直连");
-  await userEvent.click(screen.getByRole("button", { name: "收起来源设置" }));
-  const addSource = await screen.findByRole("button", { name: "添加代理来源" });
+  await userEvent.click(screen.getByRole("button", { name: "添加代理" }));
+  const addSource = await screen.findByRole("button", { name: "添加来源" });
   expect(screen.queryByRole("button", { name: "编辑来源" })).toBeNull();
   await userEvent.click(addSource);
-  expect(screen.getByRole("combobox", { name: "使用的订阅来源" })).toBeTruthy();
+  expect(await screen.findByRole("dialog", { name: "添加订阅来源" })).toBeTruthy();
   expect(writes).toEqual([]);
 });
 

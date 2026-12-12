@@ -29,6 +29,53 @@ export const sourceChangeFields: Record<string, string> = {
   method: "加密方式",
   flow: "流控",
   packetEncoding: "数据包编码",
+  naiveQuic: "Naive QUIC",
+  naiveHeaders: "Naive 额外请求头",
+  naiveConcurrency: "Naive 并发隧道数",
+  naiveReceiveWindow: "Naive 接收窗口",
+  naiveQuicSessionReceiveWindow: "Naive QUIC 会话接收窗口",
+  naiveQuicCongestionControl: "Naive 拥塞控制",
+  hysteria2: "Hysteria2 设置",
+  hysteria: "Hysteria v1 设置",
+  "hysteria.obfs": "混淆字符串",
+  "hysteria.serverPorts": "跳跃端口",
+  "hysteria.hopIntervalSeconds": "跳跃间隔",
+  "hysteria.upMbps": "上传带宽",
+  "hysteria.downMbps": "下载带宽",
+  "hysteria.network": "网络",
+  "hysteria2.obfs": "Hysteria2 混淆设置",
+  "hysteria2.obfs.type": "混淆方式",
+  "hysteria2.obfs.password": "混淆密码",
+  "hysteria2.obfs.minPacketSize": "Gecko 最小包长",
+  "hysteria2.obfs.maxPacketSize": "Gecko 最大包长",
+  "hysteria2.serverPorts": "跳跃端口",
+  "hysteria2.hopIntervalSeconds": "跳跃间隔",
+  "hysteria2.upMbps": "上传带宽",
+  "hysteria2.downMbps": "下载带宽",
+  tuic: "TUIC 设置",
+  "tuic.congestionControl": "拥塞控制",
+  "tuic.network": "出站网络",
+  "tuic.udpRelayMode": "UDP 转发方式",
+  "tuic.udpOverStream": "通过流转发 UDP",
+  "tuic.zeroRttHandshake": "客户端尝试 0-RTT 握手",
+  "tuic.heartbeat": "客户端心跳间隔",
+  snell: "Snell 设置",
+  "snell.version": "Snell 版本",
+  "snell.userKey": "Snell 用户密钥",
+  "snell.network": "Snell 网络",
+  "snell.reuse": "Snell 连接复用",
+  "snell.obfsMode": "Snell 混淆",
+  "snell.obfsHost": "Snell 混淆 Host",
+  "snell.mode": "Snell 流量模式",
+  sshHostKey: "SSH 主机公钥",
+  sshPrivateKey: "SSH 私钥",
+  sshPrivateKeyPassphrase: "SSH 私钥口令",
+  sshAlgorithms: "SSH 算法设置",
+  "sshAlgorithms.hostKeyAlgorithms": "SSH 主机公钥算法",
+  "sshAlgorithms.ciphers": "SSH 加密算法",
+  "sshAlgorithms.macs": "SSH 消息认证算法",
+  "sshAlgorithms.keyExchanges": "SSH 密钥交换算法",
+  "sshAlgorithms.clientVersion": "SSH 客户端版本标识",
   tls: "TLS 设置",
   "tls.enabled": "TLS 开关",
   "tls.serverName": "服务器名称",
@@ -39,9 +86,18 @@ export const sourceChangeFields: Record<string, string> = {
   "tls.reality.shortId": "REALITY 标识",
   transport: "传输设置",
   "transport.type": "传输方式",
+  "transport.headers": "请求头",
+  "transport.tcpHttpHeader": "TCP Raw HTTP 头",
+  "transport.tcpHttpPath": "HTTP 请求路径",
+  "transport.tcpHttpMethod": "HTTP 请求方法",
+  "transport.tcpHttpRequestHeaderValues": "HTTP 请求头",
+  "transport.tcpHttpResponseHeaderValues": "HTTP 响应头",
+  "transport.tcpHttpResponseHeaders": "HTTP 响应头",
+  "transport.tcpHttpStatus": "HTTP 响应状态码",
   "transport.path": "传输路径",
   "transport.host": "传输主机",
   "transport.serviceName": "服务名称",
+  "transport.grpcMultiMode": "gRPC 多流模式",
 };
 // Session-only evidence, deliberately not a Source or a candidate snapshot.
 // Never retain connection descriptions, credentials, private source URLs or input.
@@ -396,8 +452,8 @@ export function SourceUpdateContinuation({
           <p className="source-update-intro mb-6 flex min-w-0 flex-col gap-2 rounded-lg border bg-muted/30 p-4 wrap-anywhere [&>span]:text-sm [&>span]:text-muted-foreground">
             <strong>{receipt.sourceName}</strong>
             <span>
-              {receipt.diff.beforeCount} 个选项 → {receipt.diff.afterCount}{" "}
-              个选项
+              {receipt.diff.beforeCount} 个节点 → {receipt.diff.afterCount}{" "}
+              个节点
             </span>
           </p>
           <p>来源已更新，已发布订阅未改变。</p>

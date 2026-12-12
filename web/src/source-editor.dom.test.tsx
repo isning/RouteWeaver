@@ -124,9 +124,7 @@ it("opens a source form directly and returns its saved identity without loading 
     await screen.findByRole("dialog", { name: "添加订阅来源" }),
   );
   expect(fetcher).not.toHaveBeenCalled();
-  expect(
-    dialog.getByRole("combobox", { name: "更新应用方式" }).textContent,
-  ).toBe("自动应用");
+  expect(dialog.queryByRole("switch", { name: "自动应用更新" })).toBeNull();
   expect(hasUnsavedChanges()).toBe(false);
   fireEvent.change(dialog.getByLabelText("来源名称"), {
     target: { value: "My airport" },
@@ -155,18 +153,18 @@ it("opens a source form directly and returns its saved identity without loading 
 });
 
 it.each([
-  { storedMode: undefined, expectedMode: "auto", label: "自动应用" },
-  { storedMode: "auto", expectedMode: "auto", label: "自动应用" },
-  { storedMode: "manual", expectedMode: "manual", label: "手动应用" },
+  { storedMode: undefined, expectedMode: "auto" },
+  { storedMode: "auto", expectedMode: "auto" },
+  { storedMode: "manual", expectedMode: "manual" },
 ] as const)(
   "preserves fresh $storedMode application mode during an unrelated source edit",
-  async ({ storedMode, expectedMode, label }) => {
+  async ({ storedMode, expectedMode }) => {
     const source: Source = {
       id: "mode-source",
       revision: "fresh-mode-r2",
       name: "Stored source",
-      kind: "text",
-      content: "socks5://synthetic.example:1080#Stored",
+      kind: "url",
+      url: "https://provider.example/subscription",
       format: "uri-list",
       enabled: false,
       applyMode: storedMode,
@@ -191,9 +189,7 @@ it.each([
       await screen.findByRole("dialog", { name: "编辑来源" }),
     );
     const name = await dialog.findByLabelText("来源名称");
-    expect(
-      dialog.getByRole("combobox", { name: "更新应用方式" }).textContent,
-    ).toBe(label);
+    expect(dialog.getByRole("switch", { name: "自动应用更新" }).getAttribute("aria-checked")).toBe(expectedMode === "auto" ? "true" : "false");
     expect(hasUnsavedChanges()).toBe(false);
     fireEvent.change(name, { target: { value: "Renamed source" } });
     await userEvent.click(dialog.getByRole("button", { name: "保存修改" }));
@@ -207,10 +203,12 @@ it.each([
       id: "mode-source",
       revision: "fresh-mode-r2",
       name: "Renamed source",
-      kind: "text",
-      content: "socks5://synthetic.example:1080#Stored",
+      kind: "url",
+      url: "https://provider.example/subscription",
       format: "uri-list",
       enabled: false,
+      refreshIntervalSeconds: 3600,
+      userAgent: "",
       applyMode: expectedMode,
     });
     expect(fetcher).toHaveBeenCalledTimes(3);
@@ -219,18 +217,20 @@ it.each([
 );
 
 it.each([
-  { before: "auto", after: "manual", label: "手动应用" },
-  { before: "manual", after: "auto", label: "自动应用" },
+  { before: "auto", after: "manual" },
+  { before: "manual", after: "auto" },
 ] as const)(
   "saves a $before to $after application mode change only with the full source save",
-  async ({ before, after, label }) => {
+  async ({ before, after }) => {
     const source: Source = {
       id: "change-mode",
       revision: "source-r1",
       name: "Mode source",
-      kind: "text",
-      content: "socks5://synthetic.example:1080#Stored",
+      kind: "url",
+      url: "https://provider.example/subscription",
       enabled: true,
+      refreshIntervalSeconds: 3600,
+      userAgent: "",
       applyMode: before,
     };
     const fetcher = vi.fn(async (_url: unknown, init?: RequestInit) =>
@@ -242,14 +242,13 @@ it.each([
     const dialog = within(
       await screen.findByRole("dialog", { name: "编辑来源" }),
     );
-    const mode = await dialog.findByRole("combobox", { name: "更新应用方式" });
+    const mode = await dialog.findByRole("switch", { name: "自动应用更新" });
     expect(hasUnsavedChanges()).toBe(false);
     await userEvent.click(mode);
-    await userEvent.click(await screen.findByRole("option", { name: label }));
-    expect(mode.textContent).toBe(label);
+    expect(mode.getAttribute("aria-checked")).toBe(after === "auto" ? "true" : "false");
     expect(hasUnsavedChanges()).toBe(true);
     expect(fetcher.mock.calls.filter(([, init]) => init?.method)).toEqual([]);
-    expect(dialog.getByText(/不会自动发布订阅/)).toBeTruthy();
+    expect(dialog.getByText(after === "manual" ? /手动确认更新/ : /自动拉取并应用订阅更新/)).toBeTruthy();
     expect(onSaved).not.toHaveBeenCalled();
     await userEvent.click(dialog.getByRole("button", { name: "保存修改" }));
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
@@ -265,19 +264,20 @@ it.each([
   },
 );
 
-it("protects mode-only changes on cancel and restores the default after discard and reopen", async () => {
+it("protects URL auto-update changes on cancel and restores defaults after discard and reopen", async () => {
   const fetcher = vi.fn();
   vi.stubGlobal("fetch", fetcher);
   const onSaved = vi.fn();
   mount({ onSaved });
-  const dialog = within(
+  let dialog = within(
     await screen.findByRole("dialog", { name: "添加订阅来源" }),
   );
-  const mode = dialog.getByRole("combobox", { name: "更新应用方式" });
+  fireEvent.change(dialog.getByLabelText("节点链接或配置内容"), {
+    target: { value: "https://provider.example/subscription" },
+  });
+  const mode = await dialog.findByRole("switch", { name: "自动应用更新" });
   await userEvent.click(mode);
-  await userEvent.click(
-    await screen.findByRole("option", { name: "手动应用" }),
-  );
+  expect(mode.getAttribute("aria-checked")).toBe("false");
   expect(hasUnsavedChanges()).toBe(true);
   await userEvent.click(dialog.getByRole("button", { name: /取\s*消/ }));
   let discard = within(
@@ -287,7 +287,7 @@ it("protects mode-only changes on cancel and restores the default after discard 
   );
   await userEvent.click(discard.getByRole("button", { name: "继续编辑" }));
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-  expect(mode.textContent).toBe("手动应用");
+  expect(mode.getAttribute("aria-checked")).toBe("false");
   expect(hasUnsavedChanges()).toBe(true);
   await userEvent.click(dialog.getByRole("button", { name: /取\s*消/ }));
   discard = within(
@@ -302,9 +302,7 @@ it("protects mode-only changes on cancel and restores the default after discard 
   const reopened = within(
     await screen.findByRole("dialog", { name: "添加订阅来源" }),
   );
-  expect(
-    reopened.getByRole("combobox", { name: "更新应用方式" }).textContent,
-  ).toBe("自动应用");
+  expect(reopened.queryByRole("switch", { name: "自动应用更新" })).toBeNull();
   expect(hasUnsavedChanges()).toBe(false);
   expect(fetcher).not.toHaveBeenCalled();
   expect(onSaved).not.toHaveBeenCalled();
@@ -343,7 +341,7 @@ it("keeps a failed private-field reveal recoverable without exposing redacted va
   expect(dialog.queryByLabelText("来源名称")).toBeNull();
   expect(dialog.queryByRole("button", { name: "保存修改" })).toBeNull();
   await userEvent.click(dialog.getByRole("button", { name: "重试" }));
-  const input = await dialog.findByLabelText("订阅地址");
+  const input = await dialog.findByLabelText("节点链接或配置内容");
   expect((input as HTMLInputElement).value).toBe(
     "https://provider.example/secret",
   );
@@ -499,7 +497,7 @@ it("ignores a private-field response from a dismissed session and keeps the newe
   const dialog = within(
     await screen.findByRole("dialog", { name: "编辑来源" }),
   );
-  const url = await dialog.findByLabelText("订阅地址");
+  const url = await dialog.findByLabelText("节点链接或配置内容");
   fireEvent.change(dialog.getByLabelText("来源名称"), {
     target: { value: "My newer edit" },
   });
@@ -516,9 +514,7 @@ it("ignores a private-field response from a dismissed session and keeps the newe
       "https://provider.example/new-private-url",
     ),
   );
-  expect(
-    dialog.getByRole("combobox", { name: "更新应用方式" }).textContent,
-  ).toBe("手动应用");
+  expect(dialog.getByRole("switch", { name: "自动应用更新" }).getAttribute("aria-checked")).toBe("false");
   await userEvent.click(dialog.getByRole("button", { name: "保存修改" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(revealCount).toBe(2);
@@ -654,25 +650,15 @@ it("identifies a retained 422 input as saved and only asks to discard later loca
   fireEvent.change(dialog.getByLabelText("节点链接或配置内容"), {
     target: { value: "invalid input" },
   });
-  await userEvent.click(dialog.getByRole("combobox", { name: "更新应用方式" }));
-  await userEvent.click(
-    await screen.findByRole("option", { name: "手动应用" }),
-  );
+  expect(dialog.queryByRole("switch", { name: "自动应用更新" })).toBeNull();
   await userEvent.click(dialog.getByRole("button", { name: "添加并使用" }));
   await dialog.findByText("输入已保存，导入未完成");
   expect(hasUnsavedChanges()).toBe(false);
   expect(
     (dialog.getByLabelText("节点链接或配置内容") as HTMLTextAreaElement).value,
   ).toBe("invalid input");
-  expect(submitted!.applyMode).toBe("manual");
-  expect(
-    dialog.getByRole("combobox", { name: "更新应用方式" }).textContent,
-  ).toBe("手动应用");
-  await userEvent.click(dialog.getByRole("combobox", { name: "更新应用方式" }));
-  await userEvent.click(
-    await screen.findByRole("option", { name: "自动应用" }),
-  );
-  expect(hasUnsavedChanges()).toBe(true);
+  expect(submitted!.applyMode).toBe("auto");
+  expect(dialog.queryByRole("switch", { name: "自动应用更新" })).toBeNull();
   fireEvent.change(dialog.getByLabelText("来源名称"), {
     target: { value: "Later unsaved name" },
   });
@@ -693,35 +679,17 @@ it("identifies a retained 422 input as saved and only asks to discard later loca
   expect(submitted!.name).toBe("Saved failed source");
 });
 
-it("offers URL and text as visible choices without fetching or losing either private value", async () => {
+it("uses one input for URL and text without fetching or losing its private value", async () => {
   const fetcher = vi.fn();
   vi.stubGlobal("fetch", fetcher);
   mount();
   const editor = within(
     await screen.findByRole("dialog", { name: "添加订阅来源" }),
   );
-  const text = editor.getByRole("radio", { name: "节点 URI / 配置文本" });
-  expect(text.getAttribute("aria-checked")).toBe("true");
-  fireEvent.change(editor.getByLabelText("节点链接或配置内容"), {
-    target: { value: "private configuration" },
-  });
-  await userEvent.click(editor.getByRole("radio", { name: "订阅 URL" }));
-  fireEvent.change(editor.getByLabelText("订阅地址"), {
-    target: { value: "https://provider.example/private-token" },
-  });
-  expect(editor.getByLabelText("订阅地址").getAttribute("type")).toBe(
-    "password",
-  );
-  await userEvent.click(
-    editor.getByRole("radio", { name: "节点 URI / 配置文本" }),
-  );
-  expect(
-    (editor.getByLabelText("节点链接或配置内容") as HTMLTextAreaElement).value,
-  ).toBe("private configuration");
-  await userEvent.click(editor.getByRole("radio", { name: "订阅 URL" }));
-  expect(
-    ((await editor.findByLabelText("订阅地址")) as HTMLInputElement).value,
-  ).toBe("https://provider.example/private-token");
+  const input = editor.getByLabelText("节点链接或配置内容");
+  fireEvent.change(input, { target: { value: "https://provider.example/private-token" } });
+  await waitFor(() => expect((input as HTMLTextAreaElement).value).toBe("https://provider.example/private-token"));
+  expect(await editor.findByRole("switch", { name: "自动应用更新" })).toBeTruthy();
   expect(fetcher).not.toHaveBeenCalled();
 });
 
@@ -826,8 +794,8 @@ it("keeps the source's one busy action focused after field submission and preser
     id: "busy-source",
     revision: "r1",
     name: "Original",
-    kind: "text",
-    content: "socks5://proxy.example:1080#London",
+    kind: "url",
+    url: "https://provider.example/subscription",
     enabled: true,
     format: "uri-list",
     applyMode: "manual",
@@ -867,13 +835,11 @@ it("keeps the source's one busy action focused after field submission and preser
   expect((name as HTMLInputElement).disabled).toBe(true);
   expect(
     (
-      dialog.getByRole("combobox", {
-        name: "更新应用方式",
-      }) as HTMLButtonElement
+      dialog.getByRole("switch", { name: "自动应用更新" }) as HTMLButtonElement
     ).disabled,
   ).toBe(true);
   expect(
-    (dialog.getByRole("button", { name: /导入选项/ }) as HTMLButtonElement)
+    (dialog.getByRole("combobox", { name: "内容格式" }) as HTMLButtonElement)
       .disabled,
   ).toBe(true);
   expect(fireEvent.keyDown(submit, { key: "Tab" })).toBe(false);
@@ -890,7 +856,7 @@ it("keeps the source's one busy action focused after field submission and preser
     url: "/api/me/sources/busy-source",
     body: {
       name: "Original update",
-      content: source.content,
+      url: source.url,
       format: "uri-list",
       applyMode: "manual",
       revision: "r1",
@@ -902,9 +868,7 @@ it("keeps the source's one busy action focused after field submission and preser
   );
   expect((name as HTMLInputElement).value).toBe("Original update");
   expect((name as HTMLInputElement).disabled).toBe(false);
-  expect(
-    dialog.getByRole("combobox", { name: "更新应用方式" }).textContent,
-  ).toBe("手动应用");
+  expect(dialog.getByRole("switch", { name: "自动应用更新" }).getAttribute("aria-checked")).toBe("false");
   await userEvent.click(submit);
   await waitFor(() => expect(writes).toHaveLength(2));
   expect(writes[1].body).toEqual(writes[0].body);
@@ -933,7 +897,6 @@ it("names an unsupported stored import format without silently changing it", asy
   mount({ source });
   await screen.findByDisplayValue("Legacy input");
   expect(screen.getByText("当前内容格式不受支持")).toBeTruthy();
-  await userEvent.click(screen.getByRole("button", { name: "导入选项" }));
   expect(
     screen.getByRole("combobox", { name: "内容格式" }).textContent,
   ).toContain("share-links（不支持）");
@@ -1030,20 +993,15 @@ it.each(["url", "legacy-kind"])(
     mount({ source });
     await screen.findByDisplayValue("Stored source");
     const dialog = within(screen.getByRole("dialog", { name: "编辑来源" }));
-    expect(dialog.queryByLabelText("读取配置文件")).toBeNull();
+    expect(dialog.getByLabelText("读取配置文件")).toBeTruthy();
     if (kind === "url") {
-      expect(dialog.getByLabelText("订阅地址")).toBeTruthy();
-      expect(dialog.queryByLabelText("节点链接或配置内容")).toBeNull();
+      expect((dialog.getByLabelText("节点链接或配置内容") as HTMLTextAreaElement).value).toBe(source.url);
     } else {
       expect(
         (dialog.getByLabelText("节点链接或配置内容") as HTMLTextAreaElement)
           .value,
       ).toBe("retained input");
-      expect(
-        dialog
-          .getByRole("radio", { name: "节点 URI / 配置文本" })
-          .getAttribute("aria-checked"),
-      ).toBe("false");
+      expect(dialog.queryByRole("switch", { name: "自动应用更新" })).toBeNull();
     }
     expect(writes).toEqual([]);
   },
@@ -1078,13 +1036,13 @@ it("treats a delayed file as an unsaved choice and blocks stale form submission 
   expect(hasUnsavedChanges()).toBe(false);
   await act(async () => { finish("late content"); });
   expect((dialog.getByLabelText("节点链接或配置内容") as HTMLTextAreaElement).value).toBe(source.content);
-  expect(dialog.getByRole("status").textContent).toBe("尚未选择文件");
+  expect(dialog.getByRole("status").textContent).toBe("支持逐行输入多个节点链接");
   await userEvent.click(dialog.getByRole("button", { name: "保存修改" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
 
 
-it("clears file status on mode changes and ignores an obsolete read failure", async () => {
+it("ignores an obsolete file read failure after the editor closes", async () => {
   vi.stubGlobal("fetch", vi.fn());
   mount();
   const dialog = within(await screen.findByRole("dialog", { name: "添加订阅来源" }));
@@ -1092,12 +1050,12 @@ it("clears file status on mode changes and ignores an obsolete read failure", as
   const delayed = new File(["fixture"], "obsolete.yaml");
   Object.defineProperty(delayed, "text", { value: () => new Promise<string>((_resolve, fail) => { reject = fail; }) });
   fireEvent.change(dialog.getByLabelText("读取配置文件"), { target: { files: [delayed] } });
-  await userEvent.click(dialog.getByRole("radio", { name: "订阅 URL" }));
-  await userEvent.click(dialog.getByRole("radio", { name: "节点 URI / 配置文本" }));
+  await userEvent.click(dialog.getByRole("button", { name: "取消" }));
+  const discard = within(await screen.findByRole("alertdialog"));
+  await userEvent.click(discard.getByRole("button", { name: "放弃修改" }));
   await act(async () => { reject(new Error("obsolete failure")); });
   expect(dialog.queryByText("无法读取文件，请重新选择。")).toBeNull();
-  expect(dialog.getByRole("status").textContent).toBe("尚未选择文件");
-  expect(hasUnsavedChanges()).toBe(false);
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 it("keeps a failed file choice blocked until the same file is successfully retried", async () => {
@@ -1142,4 +1100,38 @@ it("lets a newer file own the content when the older read finishes last", async 
   expect((dialog.getByLabelText("节点链接或配置内容") as HTMLTextAreaElement).value).toBe("newer content");
   expect(dialog.getByRole("status").textContent).toBe("已读取文件：next.json");
   expect(fetcher).not.toHaveBeenCalled();
+});
+
+it("attaches a shared local SSH private key to a source and sends only the inline configuration on save", async () => {
+  const fetcher = vi.fn(async (_url: unknown, init?: RequestInit) =>
+    json({ ...JSON.parse(String(init?.body)), revision: "saved-source" }),
+  );
+  vi.stubGlobal("fetch", fetcher);
+  mount();
+  const dialog = within(await screen.findByRole("dialog", { name: "添加订阅来源" }));
+  const input = dialog.getByLabelText("节点链接或配置内容");
+  fireEvent.change(input, {
+    target: { value: '{"outbounds":[{"type":"ssh","server":"proxy.example","private_key_path":"/local/id_ed25519"},{"type":"ssh","server":"second.example","private_key_path":"/backup/id_ed25519"}]}' },
+  });
+  const key = "fixture line 1\nfixture line 2\n";
+  const file = new File([key], "id_ed25519");
+  Object.defineProperty(file, "text", { value: async () => key });
+  const picker = dialog.getByLabelText("读取来源 SSH 私钥");
+  fireEvent.change(picker, { target: { files: [file] } });
+  await dialog.findByText("无法唯一匹配 SSH 私钥，请使用配置中引用的文件名");
+  expect(input).toHaveProperty("value", '{"outbounds":[{"type":"ssh","server":"proxy.example","private_key_path":"/local/id_ed25519"},{"type":"ssh","server":"second.example","private_key_path":"/backup/id_ed25519"}]}');
+  fireEvent.change(input, {
+    target: { value: '{"outbounds":[{"type":"ssh","server":"proxy.example","private_key_path":"/local/id_ed25519"},{"type":"ssh","server":"second.example","private_key_path":"/local/id_ed25519"}]}' },
+  });
+  fireEvent.change(picker, { target: { files: [file] } });
+  const expected = '{"outbounds":[{"type":"ssh","server":"proxy.example","private_key": ' + JSON.stringify(key) +
+    '},{"type":"ssh","server":"second.example","private_key": ' + JSON.stringify(key) + '}]}';
+  await waitFor(() => expect(input).toHaveProperty("value", expected));
+  expect(fetcher).not.toHaveBeenCalled();
+
+  fireEvent.change(dialog.getByLabelText("来源名称"), { target: { value: "SSH source" } });
+  await userEvent.click(dialog.getByRole("button", { name: "添加并使用" }));
+  await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
+  const submitted = JSON.parse(String(fetcher.mock.calls[0][1]?.body));
+  expect(submitted.content).toBe(expected);
 });

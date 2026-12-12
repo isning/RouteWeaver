@@ -147,9 +147,9 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 async function openTemplate(name = "Template Alpha") {
-  const article = (await screen.findByText(name)).closest("article")!;
+  const row = await screen.findByRole("row", { name: new RegExp(name) });
   await userEvent.click(
-    within(article).getByRole("button", { name: "查看并使用" }),
+    within(row).getByRole("button", { name: /查看并使用/ }),
   );
   return screen.findByRole("dialog", { name });
 }
@@ -165,8 +165,8 @@ it("keeps exact visible field names independent of selected template values and 
   await userEvent.click(
     await screen.findByRole("button", { name: "发布模板" }),
   );
-  const dialog = await screen.findByRole("dialog", { name: "发布共享模板" });
-  expect(screen.getAllByRole("dialog")).toEqual([dialog]);
+  const dialog = await screen.findByRole("region", { name: "发布共享模板" });
+  expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.queryByRole("searchbox", { name: "搜索模板" })).toBeNull();
   expect(screen.queryByRole("button", { name: "客户端配置模板" })).toBeNull();
   expect(screen.queryByRole("button", { name: "查看并使用" })).toBeNull();
@@ -213,7 +213,7 @@ it.each(["selection", "pinned", "publication"] as const)("finds the displayed te
     query = "v2";
   } else {
     await userEvent.click(await screen.findByRole("button", { name: "发布模板" }));
-    const dialog = await screen.findByRole("dialog", { name: "发布共享模板" });
+    const dialog = await screen.findByRole("region", { name: "发布共享模板" });
     picker = within(dialog).getByRole("combobox", { name: "发布位置" });
     query = "Template Alpha v2";
   }

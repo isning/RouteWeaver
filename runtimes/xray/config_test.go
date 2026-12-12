@@ -12,7 +12,7 @@ import (
 )
 
 func descriptor() entrypolicy.Descriptor {
-	return entrypolicy.Descriptor{SchemaVersion: 1, AdapterID: "routeweaver/managed-xray", RuntimeVersion: "26.3.27-rw1", CoreVersion: "26.3.27", Bindings: []entrypolicy.Binding{{SubjectID: "opaque-subject", AccountID: "account-1", RouteID: "route-1", EntryID: "entry-1", InboundTag: "public", CredentialVersion: "credential-1", PolicyRevision: "policy-1", CycleID: "cycle-1"}}}
+	return entrypolicy.Descriptor{SchemaVersion: 1, AdapterID: "routeweaver/managed-xray", RuntimeVersion: "26.10.31-rw1", CoreVersion: "26.10.31", Bindings: []entrypolicy.Binding{{SubjectID: "opaque-subject", AccountID: "account-1", RouteID: "route-1", EntryID: "entry-1", InboundTag: "public", CredentialVersion: "credential-1", PolicyRevision: "policy-1", CycleID: "cycle-1"}}}
 }
 func config(port int) []byte {
 	b, _ := json.Marshal(map[string]any{"log": map[string]any{"loglevel": "none"}, "inbounds": []any{map[string]any{"tag": "public", "listen": "127.0.0.1", "port": port, "protocol": "vless", "settings": map[string]any{"decryption": "none", "clients": []any{map[string]any{"id": "00112233-4455-6677-8899-aabbccddeeff", "email": "opaque-subject"}}}, "streamSettings": map[string]any{"network": "tcp", "security": "none"}}}, "outbounds": []any{map[string]any{"tag": "direct", "protocol": "freedom"}}})
@@ -23,8 +23,8 @@ func TestValidateManagedNativeGrammarAndExactMapping(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, change := range map[string]func(*entrypolicy.Descriptor){
-		"wrong upstream version":      func(d *entrypolicy.Descriptor) { d.CoreVersion = "26.3.28" },
-		"wrong managed version":       func(d *entrypolicy.Descriptor) { d.RuntimeVersion = "26.3.27" },
+		"wrong upstream version":      func(d *entrypolicy.Descriptor) { d.CoreVersion = "26.10.32" },
+		"wrong managed version":       func(d *entrypolicy.Descriptor) { d.RuntimeVersion = "26.10.31" },
 		"unmapped authenticated user": func(d *entrypolicy.Descriptor) { d.Bindings[0].SubjectID = "attacker" },
 		"missing mapping":             func(d *entrypolicy.Descriptor) { d.Bindings = nil },
 		"duplicate mapping":           func(d *entrypolicy.Descriptor) { d.Bindings = append(d.Bindings, d.Bindings[0]) },
@@ -38,28 +38,124 @@ func TestValidateManagedNativeGrammarAndExactMapping(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateManagedVMessUUIDIdentityMapping(t *testing.T) {
+	native := strings.Replace(string(config(22001)), `"protocol":"vless"`, `"protocol":"vmess"`, 1)
+	native = strings.Replace(native, `,"decryption":"none"`, ``, 1)
+	if err := managed.Validate([]byte(native), descriptor()); err != nil {
+		t.Fatalf("valid managed VMess UUID with exact account binding rejected: %v", err)
+	}
+	for name, rewrite := range map[string]func(*map[string]any){
+		"missing UUID": func(c *map[string]any) {
+			in := (*c)["inbounds"].([]any)[0].(map[string]any)
+			user := in["settings"].(map[string]any)["clients"].([]any)[0].(map[string]any)
+			delete(user, "id")
+		},
+		"flow unsupported": func(c *map[string]any) {
+			in := (*c)["inbounds"].([]any)[0].(map[string]any)
+			user := in["settings"].(map[string]any)["clients"].([]any)[0].(map[string]any)
+			user["flow"] = "xtls-rprx-vision"
+		},
+		"unsupported transport": func(c *map[string]any) {
+			in := (*c)["inbounds"].([]any)[0].(map[string]any)
+			in["streamSettings"].(map[string]any)["network"] = "hysteria"
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var config map[string]any
+			if err := json.Unmarshal([]byte(native), &config); err != nil {
+				t.Fatal(err)
+			}
+			rewrite(&config)
+			encoded, err := json.Marshal(config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := managed.Validate(encoded, descriptor()); err == nil {
+				t.Fatal("invalid managed VMess configuration accepted")
+			}
+		})
+	}
+}
+
+func TestValidateManagedTrojanPasswordIdentityMapping(t *testing.T) {
+	native, _ := trojanConfig(t, 22002, false)
+	if err := managed.Validate(native, descriptor()); err != nil {
+		t.Fatalf("valid TCP Trojan with one exact account binding was rejected: %v", err)
+	}
+	for name, rewrite := range map[string]func(*map[string]any){
+		"wrong protocol credential": func(config *map[string]any) {
+			inbound := (*config)["inbounds"].([]any)[0].(map[string]any)
+			client := inbound["settings"].(map[string]any)["clients"].([]any)[0].(map[string]any)
+			client["id"] = "00000000-0000-4000-8000-000000000001"
+		},
+		"missing policy subject": func(config *map[string]any) {
+			inbound := (*config)["inbounds"].([]any)[0].(map[string]any)
+			client := inbound["settings"].(map[string]any)["clients"].([]any)[0].(map[string]any)
+			client["email"] = "unmapped-subject"
+		},
+		"unsupported transport": func(config *map[string]any) {
+			inbound := (*config)["inbounds"].([]any)[0].(map[string]any)
+			inbound["streamSettings"].(map[string]any)["network"] = "hysteria"
+		},
+		"duplicate passwords": func(config *map[string]any) {
+			inbound := (*config)["inbounds"].([]any)[0].(map[string]any)
+			inbound["settings"].(map[string]any)["clients"] = []any{
+				map[string]any{"email": "opaque-subject", "password": "same-secret"},
+				map[string]any{"email": "other-subject", "password": "same-secret"},
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var config map[string]any
+			if err := json.Unmarshal(native, &config); err != nil {
+				t.Fatal(err)
+			}
+			rewrite(&config)
+			encoded, _ := json.Marshal(config)
+			d := descriptor()
+			if name == "duplicate passwords" {
+				d.Bindings = append(d.Bindings, entrypolicy.Binding{SubjectID: "other-subject", AccountID: "account-1", RouteID: "route-1", EntryID: "entry-1", InboundTag: "public", CredentialVersion: "credential-2", PolicyRevision: "policy-1", CycleID: "cycle-1"})
+			}
+			if err := managed.Validate(encoded, d); err == nil {
+				t.Fatal("invalid managed Trojan configuration accepted")
+			}
+		})
+	}
+}
 func TestRejectVisionAndUntestedEntryTransport(t *testing.T) {
+	masqueInbound, _ := json.Marshal(map[string]any{
+		"log":       map[string]any{"loglevel": "none"},
+		"inbounds":  []any{map[string]any{"tag": "public", "listen": "127.0.0.1", "port": 22001, "protocol": "masque", "settings": map[string]any{"users": []any{map[string]any{"email": "opaque-subject", "pass": "pw-1"}}}}},
+		"outbounds": []any{map[string]any{"tag": "direct", "protocol": "freedom"}},
+	})
 	for _, bad := range []string{
-		strings.Replace(string(config(22001)), `"email":"opaque-subject"`, `"email":"opaque-subject","flow":"xtls-rprx-vision"`, 1),
-		strings.Replace(string(config(22001)), `"network":"tcp"`, `"network":"ws"`, 1),
-		strings.Replace(string(config(22001)), `"security":"none"`, `"security":"reality"`, 1),
+		strings.Replace(string(config(22001)), `"email":"opaque-subject"`, `"email":"opaque-subject","flow":"xtls-rprx-direct"`, 1),
+		strings.Replace(string(config(22001)), `"network":"tcp"`, `"network":"hysteria"`, 1),
+		strings.Replace(string(config(22001)), `"security":"none"`, `"security":"xtls"`, 1),
+		strings.Replace(string(config(22001)), `"listen":"127.0.0.1"`, `"listen":"/tmp/rw.sock"`, 1),
+		strings.Replace(string(config(22001)), `"listen":"127.0.0.1"`, `"listen":"@rw-abstract"`, 1),
 		strings.Replace(string(config(22001)), `"decryption":"none"`, `"decryption":"none","fallbacks":[{"dest":80}]`, 1),
 		strings.Replace(string(config(22001)), `"streamSettings":{`, `"streamSettings":{"sockopt":{"acceptProxyProtocol":true},`, 1),
+		strings.Replace(string(config(22001)), `"streamSettings":{`, `"streamSettings":{"sockopt":{"trustedXForwardedFor":["X-Forwarded-For"]},`, 1),
 		strings.Replace(string(config(22001)), `"streamSettings":{`, `"streamSettings":{"sockopt":{"tcpMptcp":true},`, 1),
 		strings.Replace(string(config(22001)), `"streamSettings":{`, `"streamSettings":{"tlsSettings":{"echSockopt":{"tcpMptcp":true}},`, 1),
+		strings.Replace(string(config(22001)), `"streamSettings":{`, `"sniffing":{"enabled":true,"routeOnly":true,"destOverride":["fakedns"]},"streamSettings":{`, 1),
+		string(masqueInbound),
 	} {
 		if managed.Validate([]byte(bad), descriptor()) == nil {
-			t.Fatal("untested or bypass config accepted")
+			t.Fatalf("untested or bypass config accepted: %s", bad)
 		}
 	}
 }
 
 func TestManagedRejectsUntestedOutboundBypassAndTransportMasks(t *testing.T) {
 	for name, outbound := range map[string]map[string]any{
-		"outbound Vision":  {"protocol": "vless", "settings": map[string]any{"vnext": []any{map[string]any{"address": "127.0.0.1", "port": 12345, "users": []any{map[string]any{"id": "00112233-4455-6677-8899-aabbccddeeff", "encryption": "none", "flow": "xtls-rprx-vision"}}}}}},
-		"ECH socket MPTCP": {"protocol": "freedom", "streamSettings": map[string]any{"security": "tls", "tlsSettings": map[string]any{"echSockopt": map[string]any{"tcpMptcp": true}}}},
-		"explicit MPTCP":   {"protocol": "freedom", "streamSettings": map[string]any{"sockopt": map[string]any{"tcpMptcp": true}}},
-		"transport mask":   {"protocol": "freedom", "streamSettings": map[string]any{"finalmask": map[string]any{}}},
+		"freedom redirect":   {"protocol": "freedom", "settings": map[string]any{"redirect": "127.0.0.1:443"}},
+		"flat vless reverse": {"protocol": "vless", "settings": map[string]any{"address": "127.0.0.1", "port": 12345, "id": "00112233-4455-6677-8899-aabbccddeeff", "encryption": "none", "reverse": map[string]any{"tag": "rvs"}}},
+		"ECH socket MPTCP":   {"protocol": "freedom", "streamSettings": map[string]any{"security": "tls", "tlsSettings": map[string]any{"echSockopt": map[string]any{"tcpMptcp": true}}}},
+		"explicit MPTCP":     {"protocol": "freedom", "streamSettings": map[string]any{"sockopt": map[string]any{"tcpMptcp": true}}},
+		"xdns finalmask":     {"protocol": "freedom", "streamSettings": map[string]any{"finalmask": map[string]any{"udp": []any{map[string]any{"type": "xdns", "settings": map[string]any{"domain": "example.invalid"}}}}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var native map[string]any
@@ -71,7 +167,7 @@ func TestManagedRejectsUntestedOutboundBypassAndTransportMasks(t *testing.T) {
 			}
 		})
 	}
-	masked := strings.Replace(string(config(22001)), `"streamSettings":{`, `"streamSettings":{"finalmask":{},`, 1)
+	masked := strings.Replace(string(config(22001)), `"streamSettings":{`, `"streamSettings":{"finalmask":{"udp":[{"type":"xdns","settings":{"domain":"example.invalid"}}]},`, 1)
 	if err := managed.Validate([]byte(masked), descriptor()); err == nil {
 		t.Fatal("untested entry transport mask accepted")
 	}
@@ -141,8 +237,11 @@ func TestManagedRejectsCertificatePinningBeforeNativeConstruction(t *testing.T) 
 }
 
 func TestManagedRejectsAdvisoryTransportAndDynamicAPIPaths(t *testing.T) {
-	for _, network := range []string{"grpc", "hysteria"} {
+	for _, network := range []string{"hysteria", "masque"} {
 		for _, direction := range []string{"inbounds", "outbounds"} {
+			if direction == "outbounds" && network == "masque" {
+				continue
+			}
 			t.Run(direction+"/"+network, func(t *testing.T) {
 				var native map[string]any
 				json.Unmarshal(config(22001), &native)
@@ -155,7 +254,7 @@ func TestManagedRejectsAdvisoryTransportAndDynamicAPIPaths(t *testing.T) {
 			})
 		}
 	}
-	for _, field := range []string{"api", "reverse"} {
+	for _, field := range []string{"api", "reverse", "fakedns"} {
 		t.Run(field, func(t *testing.T) {
 			var native map[string]any
 			json.Unmarshal(config(22001), &native)

@@ -2,13 +2,29 @@ package httpapi
 
 import (
 	"errors"
-	"github.com/go-chi/chi/v5"
 	"net/http"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+
 	"routeweaver/internal/diagnostics"
 	"routeweaver/internal/domain"
 	"routeweaver/internal/store"
-	"time"
 )
+
+const coreDiagnosticAdminPath = "/admin/instances/{instanceId}/core-diagnostics"
+
+type coreDiagnosticView struct {
+	InstanceID      string                   `json:"instanceId"`
+	Supported       bool                     `json:"supported"`
+	CollectionState string                   `json:"collectionState" enum:"not_reported,unsupported,stale,recent"`
+	LastReceivedAt  *time.Time               `json:"lastReceivedAt" nullable:"true"`
+	Events          []diagnostics.CoreRecord `json:"events" nullable:"false"`
+	Omitted         uint32                   `json:"omitted"`
+	Dropped         uint32                   `json:"dropped"`
+	RetentionHours  int                      `json:"retentionHours"`
+	HistoryLimit    int                      `json:"historyLimit"`
+}
 
 func coreDiagnosticError(w http.ResponseWriter, e error) {
 	switch {
@@ -52,7 +68,7 @@ func (h *server) registerCoreDiagnosticAgent(r chi.Router) {
 	})
 }
 func (h *server) registerCoreDiagnosticAdmin(r chi.Router) {
-	r.Get("/admin/instances/{instanceId}/core-diagnostics", func(w http.ResponseWriter, r *http.Request) {
+	r.Get(coreDiagnosticAdminPath, func(w http.ResponseWriter, r *http.Request) {
 		id := chi.URLParam(r, "instanceId")
 		now := time.Now().UTC()
 		var instance domain.CoreInstance
@@ -75,6 +91,12 @@ func (h *server) registerCoreDiagnosticAdmin(r chi.Router) {
 				state = "recent"
 			}
 		}
-		writeJSON(w, 200, map[string]any{"instanceId": id, "supported": supported, "collectionState": state, "lastReceivedAt": history.LastReceivedAt, "events": history.Events, "omitted": history.Omitted, "dropped": history.Dropped, "retentionHours": 24, "historyLimit": diagnostics.CoreHistoryLimit})
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, 200, coreDiagnosticView{
+			InstanceID: id, Supported: supported, CollectionState: state,
+			LastReceivedAt: history.LastReceivedAt, Events: history.Events,
+			Omitted: history.Omitted, Dropped: history.Dropped,
+			RetentionHours: 24, HistoryLimit: diagnostics.CoreHistoryLimit,
+		})
 	})
 }

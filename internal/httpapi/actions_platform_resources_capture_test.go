@@ -19,6 +19,12 @@ func platformResourceCaptureFixture(t *testing.T, format string) (*server, Outpu
 	if e := h.s.TenantGet("owner", "profiles", "profile", &p); e != nil {
 		t.Fatal(e)
 	}
+	inline := format == "xray-text"
+	if inline {
+		format = "mihomo-text"
+		p.Target = render.Target{AdapterID: "xray", Version: render.ClientXrayVersion}
+		out.Target = p.Target
+	}
 	body := []byte("old.example\n")
 	if format == "srs" || format == "sing-box-source" {
 		body = []byte{'S', 'R', 'S', 1, 0}
@@ -59,7 +65,11 @@ func platformResourceCaptureFixture(t *testing.T, format string) (*server, Outpu
 		t.Fatal(e)
 	}
 	out = prepared.output
-	if len(out.ResourceFiles) != 1 || !reflect.DeepEqual(out.ResourceFiles[0].Body, body) {
+	if inline {
+		if len(out.ResourceFiles) != 0 || !strings.Contains(out.Artifacts[0].Content, "full:old.example") {
+			t.Fatal("baseline did not inline the accepted file")
+		}
+	} else if len(out.ResourceFiles) != 1 || !reflect.DeepEqual(out.ResourceFiles[0].Body, body) {
 		t.Fatal("baseline did not freeze real bytes")
 	}
 	if e = h.s.TenantPut("owner", "outputs", out.ID, out); e != nil {
@@ -84,7 +94,7 @@ func putPlatformResource(t *testing.T, h *server, file resources.RuleFile) {
 	}
 }
 func TestSmallPlatformResourceComparisonRealRender(t *testing.T) {
-	for _, format := range []string{"mihomo-text", "srs", "mrs", "sing-box-source", "mihomo-yaml"} {
+	for _, format := range []string{"mihomo-text", "srs", "mrs", "sing-box-source", "mihomo-yaml", "xray-text"} {
 		t.Run(format, func(t *testing.T) {
 			h, out, p, file := platformResourceCaptureFixture(t, format)
 			check := func(want string) {
@@ -101,10 +111,12 @@ func TestSmallPlatformResourceComparisonRealRender(t *testing.T) {
 			}
 			check("unchanged")
 			body := append(append([]byte(nil), file.Body...), byte('x'))
-			if format == "sing-box-source" || format == "mihomo-yaml" {
+			if format == "xray-text" {
+				body = []byte("new.example\n")
+			} else if format == "sing-box-source" || format == "mihomo-yaml" {
 				body = []byte(strings.ReplaceAll(string(file.Body), "old.example", "new.example"))
 			}
-			ref := domain.RuleResource{ID: "rules", OwnerID: "owner", Format: format, Behavior: "domain", UpdatePolicy: "follow"}
+			ref := domain.RuleResource{ID: "rules", OwnerID: "owner", Format: file.Resource.Format, Behavior: "domain", UpdatePolicy: "follow"}
 			newer, e := resources.AcceptRuleFile(ref, body)
 			if e != nil {
 				t.Fatal(e)

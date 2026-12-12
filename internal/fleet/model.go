@@ -20,7 +20,6 @@ type Input struct {
 	TargetIDs         []string   `json:"targetIds"`
 	Stages            [][]string `json:"stages,omitempty"`
 	SourceBatchID     string     `json:"sourceBatchId,omitempty"`
-	TargetReleaseID   string     `json:"targetReleaseId,omitempty"`
 }
 type Plan struct {
 	Input
@@ -38,25 +37,27 @@ type ConfigChange struct {
 }
 
 type Target struct {
-	ConfigDiff       []ConfigChange `json:"configDiff"`
-	CurrentVersion   string         `json:"currentVersion,omitempty"`
-	InstanceID       string         `json:"instanceId"`
-	NodeID           string         `json:"nodeId"`
-	Name             string         `json:"name"`
-	AdapterID        string         `json:"adapterId"`
-	CoreVersion      string         `json:"coreVersion"`
-	Stage            int            `json:"stage"`
-	AffectedRouteIDs []string       `json:"affectedRouteIds"`
-	AffectedUsers    int            `json:"affectedUsers"`
-	Changes          []string       `json:"changes"`
-	Supported        bool           `json:"supported"`
-	Diagnostics      []string       `json:"diagnostics"`
-	Status           string         `json:"status"`
-	Attempts         []Attempt      `json:"attempts"`
+	GeoDataDigest      string            `json:"geoDataDigest,omitempty"`
+	AgentPlatform      string            `json:"agentPlatform,omitempty"`
+	ConfigDiff         []ConfigChange    `json:"configDiff"`
+	CurrentVersion     string            `json:"currentVersion,omitempty"`
+	InstanceID         string            `json:"instanceId"`
+	NodeID             string            `json:"nodeId"`
+	Name               string            `json:"name"`
+	AdapterID          string            `json:"adapterId"`
+	CoreVersion        string            `json:"coreVersion"`
+	Stage              int               `json:"stage"`
+	AffectedRouteIDs   []string          `json:"affectedRouteIds"`
+	AffectedRouteNames map[string]string `json:"affectedRouteNames,omitempty"`
+	AffectedUsers      int               `json:"affectedUsers"`
+	Changes            []string          `json:"changes"`
+	Supported          bool              `json:"supported"`
+	Diagnostics        []string          `json:"diagnostics"`
+	Status             string            `json:"status"`
+	Attempts           []Attempt         `json:"attempts"`
 }
 type Attempt struct {
 	Detail         string                    `json:"detail,omitempty"`
-	CoreReleaseID  string                    `json:"coreReleaseId,omitempty"`
 	Number         int                       `json:"number"`
 	RequestID      string                    `json:"requestId"`
 	Identity       *controlprotocol.Identity `json:"identity,omitempty"`
@@ -83,12 +84,9 @@ func Stages(in Input) (map[string]int, error) {
 		return nil, fmt.Errorf("continuous service requires reviewed start or configure action")
 	}
 	switch in.Action {
-	case "configure", "start", "stop", "rollback", "install", "upgrade":
+	case "configure", "start", "stop", "rollback":
 	default:
 		return nil, fmt.Errorf("unsupported fleet action")
-	}
-	if in.TargetReleaseID != "" && in.Action != "install" && in.Action != "upgrade" {
-		return nil, fmt.Errorf("targetReleaseId is only valid for install or upgrade")
 	}
 	if in.Action == "rollback" && !domain.ValidID(in.SourceBatchID) {
 		return nil, fmt.Errorf("rollback requires a reviewed historic batch")
@@ -130,14 +128,14 @@ func Fingerprint(value any) string {
 	return hex.EncodeToString(sum[:])
 }
 func ChangedArtifacts(old, next []domain.Artifact) []string {
-	previous := map[string]string{}
+	previous := map[string]domain.Artifact{}
 	for _, a := range old {
-		previous[a.Path] = a.Content
+		previous[a.Path] = a
 	}
 	changes := []string{}
 	for _, a := range next {
-		content, ok := previous[a.Path]
-		if !ok || content != a.Content {
+		prior, ok := previous[a.Path]
+		if !ok || prior != a {
 			changes = append(changes, a.Path)
 		}
 		delete(previous, a.Path)
@@ -169,20 +167,12 @@ func Outcome(action string, a Attempt, state *controlprotocol.State, now time.Ti
 		a.Code = "runtime_recovery_required"
 		return a
 	}
-	if action == "install" && state.Phase == "installed" && state.Code == "artifact_installed" && state.NativeChecked && state.Installation != nil {
-		release, err := controlprotocol.FindCoreRelease(a.CoreReleaseID)
-		if err == nil && state.Installation.ReleaseID == release.ID && state.Installation.AdapterID == release.AdapterID && state.Installation.Version == release.Version && state.Installation.Platform == release.Platform && state.Installation.ExecutableSHA256 == release.ExecutableSHA256 {
-			a.Status = "succeeded"
-			a.Code = "artifact_installed"
-			return a
-		}
-	}
 	if action == "stop" && state.Phase == controlprotocol.Blocked && state.Code == "policy_restricted" && state.Observed == nil {
 		a.Status = "succeeded"
 		a.Code = "owned_runtime_stopped"
 		return a
 	}
-	if action != "stop" && action != "install" && state.Phase == controlprotocol.ObservedConformant && state.NativeChecked && state.Observed != nil && state.Observed.Known && state.Observed.Quiescent && state.Observed.Identity == *a.Identity {
+	if action != "stop" && state.Phase == controlprotocol.ObservedConformant && state.NativeChecked && state.Observed != nil && state.Observed.Known && state.Observed.Quiescent && state.Observed.Identity == *a.Identity {
 		a.Status = "succeeded"
 		a.Code = "observed_conformant"
 		at := state.Observed.ObservedAt

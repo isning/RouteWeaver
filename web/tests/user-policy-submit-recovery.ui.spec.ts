@@ -55,6 +55,7 @@ async function installFixture(page: Page, baseURL: string | undefined) {
   });
   const contextPath = "/api/access-policy/edit-context/entitlement/alice";
   const fixtures: Record<string, unknown> = {
+    "/api/branding": { name: "RouteWeaver", timezone: "UTC+8", registration: "invite" },
     "/api/auth/me": {
       user: { id: "synthetic-admin", name: "Admin", role: "admin" },
       csrfToken: "synthetic-user-policy",

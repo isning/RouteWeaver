@@ -28,12 +28,22 @@ test("subscription origin saves only a draft, rejects invalid and stale writes, 
   expect(unverified.status()).toBe(409);
   const invalid = await request.put(base, {
     headers,
-    data: { origin: "https://127.0.0.1", expectedRevision: draft.revision },
+    data: { origin: "ftp://127.0.0.1", expectedRevision: draft.revision },
   });
   expect(invalid.status()).toBe(400);
   expect((await (await request.get(base)).json()).draftOrigin).toBe(
     draft.draftOrigin,
   );
+  const localHTTP = await request.put(base, {
+    headers,
+    data: {
+      origin: "http://127.0.0.1:8080",
+      expectedRevision: draft.revision,
+    },
+  });
+  expect(localHTTP.ok(), await localHTTP.text()).toBeTruthy();
+  const httpDraft = await localHTTP.json();
+  expect(httpDraft.draftOrigin).toBe("http://127.0.0.1:8080");
   const stale = await request.put(base, {
     headers,
     data: { origin: "", expectedRevision: initial.revision },
@@ -41,7 +51,7 @@ test("subscription origin saves only a draft, rejects invalid and stale writes, 
   expect(stale.status()).toBe(409);
   const restore = await request.put(base, {
     headers,
-    data: { origin: "", expectedRevision: draft.revision },
+    data: { origin: "", expectedRevision: httpDraft.revision },
   });
   expect(restore.ok()).toBeTruthy();
   const reset = await restore.json();

@@ -3,13 +3,35 @@ package httpapi
 import (
 	"encoding/json"
 	"errors"
-	"github.com/go-chi/chi/v5"
 	"net/http"
-	"routeweaver/internal/diagnostics"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/go-chi/chi/v5"
+
+	"routeweaver/internal/diagnostics"
 )
+
+const rawCoreLogsPath = "/admin/instances/{instanceId}/core-logs"
+const rawCoreLogSettingsPath = rawCoreLogsPath + "/settings"
+
+type rawCoreLogSettingsUpdate struct {
+	ExpectedRevision string `json:"expectedRevision" doc:"Use the latest revision, or an empty string for initial settings."`
+	Enabled          bool   `json:"enabled" required:"false"`
+	RetentionSeconds int64  `json:"retentionSeconds" enum:"3600,86400,604800"`
+}
+
+// Keep the wire fields without promoting the settings validation method.
+type RawCoreLogSettings diagnostics.RawCoreSettings
+
+type rawCoreLogView struct {
+	RawCoreLogSettings
+	CollectionState string                      `json:"collectionState" enum:"disabled,not_reported,recent,stale"`
+	LastReceivedAt  *time.Time                  `json:"lastReceivedAt" nullable:"true"`
+	Events          []diagnostics.RawCoreRecord `json:"events" nullable:"false"`
+	Dropped         uint32                      `json:"dropped"`
+}
 
 func rawCoreError(w http.ResponseWriter, e error) {
 	switch {
@@ -60,7 +82,7 @@ func (h *server) registerRawCoreLogAgent(r chi.Router) {
 	})
 }
 func (h *server) registerRawCoreLogAdmin(r chi.Router) {
-	r.Get("/admin/instances/{instanceId}/core-logs/settings", func(w http.ResponseWriter, r *http.Request) {
+	r.Get(rawCoreLogSettingsPath, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		settings, e := h.s.RawCoreSettings(chi.URLParam(r, "instanceId"))
 		if e != nil {
@@ -69,14 +91,10 @@ func (h *server) registerRawCoreLogAdmin(r chi.Router) {
 		}
 		writeJSON(w, 200, settings)
 	})
-	r.Put("/admin/instances/{instanceId}/core-logs/settings", func(w http.ResponseWriter, r *http.Request) {
+	r.Put(rawCoreLogSettingsPath, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		r.Body = http.MaxBytesReader(w, r.Body, 4096)
-		var in struct {
-			ExpectedRevision string `json:"expectedRevision"`
-			Enabled          bool   `json:"enabled"`
-			RetentionSeconds int64  `json:"retentionSeconds"`
-		}
+		var in rawCoreLogSettingsUpdate
 		if !decode(w, r, &in) {
 			return
 		}
@@ -87,7 +105,7 @@ func (h *server) registerRawCoreLogAdmin(r chi.Router) {
 		}
 		writeJSON(w, 200, settings)
 	})
-	r.Get("/admin/instances/{instanceId}/core-logs", func(w http.ResponseWriter, r *http.Request) {
+	r.Get(rawCoreLogsPath, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		query := r.URL.Query()
@@ -139,6 +157,9 @@ func (h *server) registerRawCoreLogAdmin(r chi.Router) {
 		if !settings.Enabled {
 			state = "disabled"
 		}
-		writeJSON(w, 200, map[string]any{"instanceId": id, "collectionState": state, "lastReceivedAt": history.LastReceivedAt, "events": events, "dropped": history.Dropped, "enabled": settings.Enabled, "revision": settings.Revision, "retentionSeconds": settings.RetentionSeconds, "historyLimit": diagnostics.RawCoreHistoryLimit, "lineBytesLimit": 4096})
+		writeJSON(w, 200, rawCoreLogView{
+			RawCoreLogSettings: RawCoreLogSettings(settings), CollectionState: state,
+			LastReceivedAt: history.LastReceivedAt, Events: events, Dropped: history.Dropped,
+		})
 	})
 }

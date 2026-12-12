@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
@@ -70,12 +71,50 @@ func TestCounterIngestionIsAtomicReplaySafeAndSeparatesProvider(t *testing.T) {
 	if e != nil || usage.RawBytes != 15 || usage.WeightedBytes != 30 || usage.ProviderBytes != 70 {
 		t.Fatalf("mixed accounting %+v %v", usage, e)
 	}
+	if _, _, known, directionErr := s.UsageDirections(context.Background(), "u", time.Time{}, now.Add(time.Hour)); directionErr != nil || known {
+		t.Fatalf("legacy aggregate counters must remain direction-unknown: known=%v err=%v", known, directionErr)
+	}
 	batch.Sequence = 4
 	batch.Digest = "four"
 	batch.Samples[0].SampleID = "s5"
 	batch.Samples[0].CumulativeBytes = 60
 	if e = s.AcceptCounterBatch(batch, batch); e == nil {
 		t.Fatal("implicit counter reset accepted")
+	}
+}
+
+func TestCounterIngestionPreservesObservedUploadAndDownload(t *testing.T) {
+	s, err := store.Open(filepath.Join(t.TempDir(), "db"), bytes.Repeat([]byte{18}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err = s.PutUser(domain.User{ID: "u", Name: "User", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	binding := store.MeterBinding{ID: "b", InstanceID: "i", SubjectID: "subject", UserID: "u", RouteID: "r", PolicyRevision: "p", CycleID: "c", MeasurementLayer: "entry_payload"}
+	if err = s.SetMeterBinding(binding); err != nil {
+		t.Fatal(err)
+	}
+	baseline := store.CounterSample{SampleID: "zero", CounterEpoch: "boot", SubjectID: "subject", RouteID: "r", PolicyRevision: "p", CycleID: "c", MeasurementLayer: "entry_payload", DirectionsKnown: true, ObservedAt: now.Add(-time.Minute)}
+	if err = s.AcceptCounterBatch(store.CounterBatch{InstanceID: "i", EnrollmentEpoch: "e", StreamEpoch: "baseline", Sequence: 1, Digest: "baseline", Samples: []store.CounterSample{baseline}}, baseline); err != nil {
+		t.Fatal(err)
+	}
+	sample := baseline
+	sample.SampleID, sample.CumulativeBytes, sample.UploadBytes, sample.DownloadBytes, sample.ObservedAt = "sample", 100, 40, 60, now
+	batch := store.CounterBatch{InstanceID: "i", EnrollmentEpoch: "e", StreamEpoch: "meter", Sequence: 1, Digest: "meter", Samples: []store.CounterSample{sample}}
+	if err = s.AcceptCounterBatch(batch, batch); err != nil {
+		t.Fatal(err)
+	}
+	upload, download, known, err := s.UsageDirections(context.Background(), "u", time.Time{}, now.Add(time.Second))
+	if err != nil || !known || upload != 40 || download != 60 {
+		t.Fatalf("directions = %d/%d known=%v err=%v", upload, download, known, err)
+	}
+	sample.SampleID, sample.CumulativeBytes, sample.UploadBytes, sample.DownloadBytes, sample.ObservedAt = "bad", 101, 41, 59, now.Add(time.Second)
+	batch.Sequence, batch.Samples = 2, []store.CounterSample{sample}
+	if err = s.AcceptCounterBatch(batch, batch); err == nil {
+		t.Fatal("inconsistent directional totals accepted")
 	}
 }
 func TestCounterCursorDoesNotResetOnBillingCycleChange(t *testing.T) {

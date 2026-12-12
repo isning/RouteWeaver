@@ -98,21 +98,21 @@ function fixture(dynamic?: EndpointFilter): Profile {
   profile.ir.defaultAction = { kind: "group", ref: "choice" };
   return profile;
 }
-function mount(profile = fixture()) {
+function mount(profile = fixture(), sourceEndpoints = endpoints) {
   const writes: { path: string; body: Profile }[] = [];
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: unknown, init?: RequestInit) => {
       const path = String(url);
       if (path === "/api/me/collections/preview")
-        return json({ endpoints, stages: [] });
+        return json({ endpoints: sourceEndpoints, stages: [] });
       if (init?.method === "POST" || init?.method === "PUT") {
         const body = JSON.parse(String(init.body));
         writes.push({ path, body });
         return json(body);
       }
       if (path === "/api/me/sources")
-        return json([{ ...source, snapshot: { endpoints } }]);
+        return json([{ ...source, snapshot: { endpoints: sourceEndpoints } }]);
       return json([]);
     }),
   );
@@ -356,7 +356,7 @@ it("clearing the last source restriction means all current connections, not off"
 it("keeps the real empty-group error when automatic membership is explicitly disabled", async () => {
   const profile = fixture({});
   profile.ir.groups[0].members = [];
-  mount(profile);
+  const { writes } = mount(profile);
   await screen.findByText("2 个有效连接");
   expect(screen.queryByText(/请添加固定成员或开启自动加入连接/)).toBeNull();
   await userEvent.click(group().getByRole("switch", { name: "自动加入连接" }));
@@ -392,5 +392,89 @@ it("retains exact fixed references and independent policy parameters while toggl
     dynamic: undefined,
   });
   expect(saved.ir.defaultAction).toEqual(profile.ir.defaultAction);
+});
+
+it("offers Xray least-load and its strategy-specific settings only for Xray targets", async () => {
+  const profile = fixture();
+  profile.target = { adapterId: "xray", version: "26.10.31" };
+  profile.ir.groups[0] = {
+    ...profile.ir.groups[0],
+    kind: "load-balance",
+    members: [{ kind: "endpoint", ref: "north" }, { kind: "endpoint", ref: "south" }],
+    testUrl: "https://probe.example.test",
+    intervalSeconds: 60,
+    strategy: "round-robin",
+  };
+  const { writes } = mount(profile);
+  await screen.findByText("2 个有效连接");
+  await userEvent.click(group().getByRole("button", { name: "策略参数" }));
+  await userEvent.click(group().getByRole("combobox", { name: "均衡方式" }));
+  expect(screen.getByRole("option", { name: "按稳定性优选（Xray）" })).toBeTruthy();
+  expect(screen.queryByRole("option", { name: "一致性哈希" })).toBeNull();
+  expect(screen.getByRole("option", { name: "轮询" })).toBeTruthy();
+  await userEvent.click(screen.getByRole("option", { name: "按稳定性优选（Xray）" }));
+  fireEvent.change(group().getByRole("spinbutton", { name: "优选线路数" }), { target: { value: "2" } });
+  fireEvent.change(group().getByRole("spinbutton", { name: "RTT 上限（毫秒）" }), { target: { value: "900" } });
+  fireEvent.change(group().getByRole("spinbutton", { name: "探测失败率上限（%）" }), { target: { value: "2" } });
+  await userEvent.type(group().getByRole("textbox", { name: "稳定性基线（毫秒）" }), "80, 150");
+  expect((await save(writes)).ir.groups[0].xrayLeastLoad).toEqual({
+    expected: 2, maxRttMs: 900, failureTolerance: 0.02, baselinesMs: [80, 150],
+  });
+});
+
+it("lets an Xray health group use an untested fallback endpoint", async () => {
+  const profile = fixture();
+  profile.target = { adapterId: "xray", version: "26.10.31" };
+  profile.ir.groups[0] = {
+    ...profile.ir.groups[0],
+    kind: "url-test",
+    members: [{ kind: "endpoint", ref: "north" }, { kind: "endpoint", ref: "south" }],
+    testUrl: "https://probe.example.test",
+    intervalSeconds: 60,
+  };
+  const fallback = { ...endpoints[0], id: "backup", name: "Backup", region: "US" };
+  const { writes } = mount(profile, [...endpoints, fallback]);
+  await screen.findByText("3 个有效连接");
+  await userEvent.click(group().getByRole("button", { name: "策略参数" }));
+  await userEvent.click(group().getByRole("combobox", { name: "探测全部失败时备用连接" }));
+  await userEvent.click(await screen.findByRole("option", { name: /Backup/ }));
+  const saved = await save(writes);
+  expect(saved.ir.groups[0].xrayFallbackEndpointId).toBe("backup");
+  expect(saved.ir.groups[0].members).toEqual(profile.ir.groups[0].members);
+});
+
+it("offers Mihomo sticky sessions without exposing the Xray-only strategy", async () => {
+  const profile = fixture();
+  profile.target = { adapterId: "mihomo", version: "1.19.32" };
+  profile.ir.groups[0] = {
+    ...profile.ir.groups[0],
+    kind: "load-balance",
+    members: [{ kind: "endpoint", ref: "north" }, { kind: "endpoint", ref: "south" }],
+    testUrl: "https://probe.example.test",
+    intervalSeconds: 60,
+    strategy: "round-robin",
+  };
+  mount(profile);
+  await screen.findByText("2 个有效连接");
+  await userEvent.click(group().getByRole("button", { name: "策略参数" }));
+  await userEvent.click(group().getByRole("combobox", { name: "均衡方式" }));
+  expect(screen.getByRole("option", { name: "会话保持" })).toBeTruthy();
+  expect(screen.queryByRole("option", { name: "按稳定性优选（Xray）" })).toBeNull();
+});
+
+it("warns when a saved balancing strategy is unsupported by the selected target", async () => {
+  const profile = fixture();
+  profile.target = { adapterId: "xray", version: "26.10.31" };
+  profile.ir.groups[0] = {
+    ...profile.ir.groups[0],
+    kind: "load-balance",
+    members: [{ kind: "endpoint", ref: "north" }, { kind: "endpoint", ref: "south" }],
+    testUrl: "https://probe.example.test",
+    intervalSeconds: 60,
+    strategy: "sticky-sessions",
+  };
+  mount(profile);
+  await screen.findByText("2 个有效连接");
+  expect(screen.getByText("当前均衡方式不能用于所选客户端，请选择受支持的方式后再导出")).toBeTruthy();
 });
 

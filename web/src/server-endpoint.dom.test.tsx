@@ -15,18 +15,18 @@ const inventory: Infrastructure = {
     {
       id: "core-a",
       hostId: "a",
-      adapterId: "routeweaver/sing-box",
+      adapterId: "routeweaver/managed-sing-box",
       name: "Primary",
-      version: "1",
+      version: "1.14.4-rw1",
     },
     {
       id: "core-a2",
       hostId: "a",
-      adapterId: "routeweaver/sing-box",
+      adapterId: "routeweaver/managed-sing-box",
       name: "Secondary",
-      version: "1",
+      version: "1.14.4-rw1",
     },
-    { id: "core-b", hostId: "b", adapterId: "routeweaver/xray", version: "1" },
+    { id: "core-b", hostId: "b", adapterId: "routeweaver/managed-xray", version: "26.10.31-rw1" },
   ],
   endpoints: [
     {
@@ -109,7 +109,7 @@ it("preserves the exact existing endpoint and clears incompatible selection when
   ).toBe(true);
   expect(screen.getByLabelText("saved endpoint").textContent).toBe("a2");
   await user.click(screen.getByRole("combobox", { name: "入口端点" }));
-  await user.click(screen.getByRole("option", { name: /Exit socks:1081 xray/ }));
+  await user.click(screen.getByRole("option", { name: /Exit socks:1081 managed-xray/ }));
   expect(screen.getByLabelText("saved endpoint").textContent).toBe("b1");
   expect(
     (screen.getByRole("button", { name: "Save" }) as HTMLButtonElement)
@@ -200,7 +200,7 @@ it("blocks saving an unfinished server change and saves the explicitly selected 
   const supportedInventory = {
     ...inventory,
     instances: inventory.instances.map(instance => ({
-      ...instance, version: instance.adapterId === "routeweaver/xray" ? "26.10.31" : "1.14.4",
+      ...instance, version: instance.adapterId === "routeweaver/managed-xray" ? "26.10.31-rw1" : "1.14.4-rw1",
     })),
   };
   const deployment = compilePath(base, ["a2"], supportedInventory);
@@ -248,7 +248,7 @@ it("blocks saving an unfinished server change and saves the explicitly selected 
   await user.click(
     await screen.findByRole("button", { name: "编辑转发路径 Office path" }),
   );
-  const drawer = await screen.findByRole("dialog", {
+  const drawer = await screen.findByRole("region", {
     name: "编辑 Office path",
   });
   await user.click(within(drawer).getByRole("button", { name: "配置第 1 跳 Entry" }));
@@ -267,7 +267,7 @@ it("blocks saving an unfinished server change and saves the explicitly selected 
   await user.click(
     within(drawer).getByRole("combobox", { name: "第 1 跳端点" }),
   );
-  await user.click(screen.getByRole("option", { name: /Exit socks:1081 xray/ }));
+  await user.click(screen.getByRole("option", { name: /Exit socks:1081 managed-xray/ }));
   await waitFor(() =>
     expect(
       (
@@ -282,6 +282,48 @@ it("blocks saving an unfinished server change and saves the explicitly selected 
   expect(reveals).toEqual(["b1"]);
   expect(saved[0].ir.programs[0].listener.id).toBe("b1");
   expect(saved[0].ir.programs[0].instance.id).toBe("core-b");
+});
+
+it("updates and saves core settings for all listeners in an existing forwarding draft", async () => {
+  const instance = { ...inventory.instances[1], version: "1.14.4-rw1" };
+  const first = inventory.endpoints[1];
+  const second = { ...first, id: "second", connection: { ...first.connection, port: 9443 } };
+  const programs = [first, second].map(listener => ({ instance, listener, rules: [], egress: [], resources: [] }));
+  const deployment: ServerDeployment = {
+    id: "deployment", name: "Shared core path", status: "draft", diagnostics: [],
+    ir: { id: "deployment", schemaVersion: "1.0", topologyRevision: "v1", programs },
+  };
+  const ntp = { server: "127.0.0.1", port: 10123 };
+  const cache = { mode: "enabled", storeDNS: true } as const;
+  const current = { ...instance, ntp, cache };
+  const saved: ServerDeployment[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url, init) => {
+    const path = String(url);
+    let result: unknown = [];
+    if (init?.method === "PUT") {
+      const value = JSON.parse(String(init.body));
+      saved.push(value);
+      result = value;
+    } else if (path.endsWith("/hosts")) result = inventory.hosts;
+    else if (path.endsWith("/core-instances")) result = [current];
+    else if (path.endsWith("/managed-endpoints")) result = [first, second];
+    else if (path.endsWith("/server-deployments")) result = [deployment];
+    else if (path.endsWith("/deployment/reveal")) result = deployment;
+    return new Response(JSON.stringify(result), { headers: { "Content-Type": "application/json" } });
+  }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><ConfirmationProvider><ServerRoutesPage /></ConfirmationProvider></QueryClientProvider>);
+
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "编辑转发路径 Shared core path" }));
+  const editor = within(await screen.findByRole("region", { name: "编辑 Shared core path" }));
+  await user.click(editor.getByRole("button", { name: "更新到草稿" }));
+  expect(saved).toEqual([]);
+  expect(editor.queryByRole("button", { name: "更新到草稿" })).toBeNull();
+  await user.click(editor.getByRole("button", { name: "保存草稿" }));
+  await waitFor(() => expect(saved).toHaveLength(1));
+  expect(saved[0].ir.programs).toEqual(programs.map(program => ({ ...program, instance: current })));
+  expect(saved[0].ir.topologyRevision).not.toBe("v1");
 });
 
 import { PublishedRoutesPage } from "./PublishedRoutes";
@@ -360,7 +402,7 @@ it("limits public-path selection to its deployment and blocks an unfinished serv
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: /^更多操作 / }));
   await user.click(await screen.findByRole("menuitem", { name: "编辑" }));
-  const drawer = await screen.findByRole("dialog", { name: "编辑 Office" });
+  const drawer = await screen.findByRole("region", { name: "编辑 Office" });
   await user.click(
     within(drawer).getByRole("button", { name: "检查公开线路" }),
   );
@@ -445,13 +487,13 @@ it("uses retained labels only in opted-in saved route editors while choices and 
     onPendingChange: vi.fn(),
   };
   const view = render(<ServerEndpointSelect {...props} />);
-  expect(screen.getByText("socks:1081 xray")).toBeTruthy();
+  expect(screen.getByText("socks:1081 managed-xray")).toBeTruthy();
   expect(screen.queryByText(/1080.*草稿/)).toBeNull();
   view.rerender(<ServerEndpointSelect {...props} displayCurrentSnapshot />);
   expect(screen.getByText("Exit（草稿）")).toBeTruthy();
-  expect(screen.getByText("socks:1080 xray")).toBeTruthy();
+  expect(screen.getByText("socks:1080 managed-xray")).toBeTruthy();
   await user.click(screen.getByRole("combobox", { name: "入口端点" }));
-  expect(screen.getByText("socks:1081 xray")).toBeTruthy();
+  expect(screen.getByText("socks:1081 managed-xray")).toBeTruthy();
   expect(props.onChange).not.toHaveBeenCalled();
 });
 

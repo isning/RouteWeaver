@@ -2,6 +2,8 @@ package httpapi_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -22,12 +24,12 @@ func (operatorTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	return http.DefaultTransport.RoundTrip(copy)
 }
 func operatorClient() *http.Client { return &http.Client{Transport: operatorTransport{}} }
-func TestServerPublicationIsScopedDesiredNotApplied(t *testing.T) {
+func TestUnpublishedServerDoesNotCreateAgentDesiredState(t *testing.T) {
 	_, srv := makeServer(t)
 	admin := operatorClient()
 	host := domain.Host{ID: "host1", Name: "Local fixture", Address: "127.0.0.1"}
-	instance := domain.CoreInstance{ID: "core1", HostID: host.ID, AdapterID: render.ServerAdapterSingBox, Version: render.SingBoxVersion}
-	entry := domain.ManagedEndpoint{ID: "entry1", InstanceID: instance.ID, Name: "Fixture listener", Connection: domain.Connection{Host: "127.0.0.1", Port: 1080, Protocol: "socks", Username: "fixture-user", Password: "fixture-password"}}
+	instance := domain.CoreInstance{ID: "core1", HostID: host.ID, AdapterID: render.ServerAdapterManagedSingBox, Version: render.ManagedSingBoxVersion}
+	entry := domain.ManagedEndpoint{ID: "entry1", InstanceID: instance.ID, Name: "Fixture listener", Authentication: "principals", Connection: domain.Connection{Host: "127.0.0.1", Port: 1080, Protocol: "socks"}}
 	for _, item := range []struct {
 		path string
 		body any
@@ -37,17 +39,16 @@ func TestServerPublicationIsScopedDesiredNotApplied(t *testing.T) {
 			t.Fatalf("inventory %s: %d %s", item.path, code, raw)
 		}
 	}
-	enroll := func() (agent.Scope, string) {
-		code, out, raw := req(t, admin, "POST", srv.URL+"/api/agent/enrollments", "", map[string]any{"nodeId": host.ID, "instanceId": instance.ID, "expiresAt": time.Now().Add(time.Hour)})
-		if code != 201 {
-			t.Fatalf("enroll %d %s", code, raw)
-		}
-		var scope agent.Scope
-		b, _ := json.Marshal(out["scope"])
-		json.Unmarshal(b, &scope)
-		return scope, out["token"].(string)
+	code, out, raw := req(t, admin, "POST", srv.URL+"/api/agent/enrollments", "", map[string]any{"nodeId": host.ID, "instanceId": instance.ID, "expiresAt": time.Now().Add(time.Hour)})
+	if code != 201 {
+		t.Fatalf("enroll %d %s", code, raw)
 	}
-	scope, token := enroll()
+	var scope agent.Scope
+	b, _ := json.Marshal(out["scope"])
+	if err := json.Unmarshal(b, &scope); err != nil {
+		t.Fatal(err)
+	}
+	token := out["token"].(string)
 	transport, e := agent.NewHTTPTransport(agent.HTTPTransportOptions{BaseURL: srv.URL, Token: token, Scope: scope, RequestTimeout: time.Second, MaxAttempts: 1, Backoff: time.Millisecond, AllowLoopbackHTTP: true})
 	if e != nil {
 		t.Fatal(e)
@@ -57,44 +58,6 @@ func TestServerPublicationIsScopedDesiredNotApplied(t *testing.T) {
 	if e != nil || desired != nil {
 		t.Fatalf("unpublished desired: %+v %v", desired, e)
 	}
-	ir := domain.ServerDeploymentIR{SchemaVersion: "1.0", ID: "deployment1", TopologyRevision: "topology1", Programs: []domain.ServerProgram{{Instance: instance, Listener: entry}}}
-	code, _, raw := req(t, admin, "POST", srv.URL+"/api/server-deployments", "", map[string]any{"id": ir.ID, "name": "Local deployment", "ir": ir})
-	if code != 200 {
-		t.Fatalf("save %d %s", code, raw)
-	}
-	opened := openServerDraft(t, admin, srv.URL+"/api/server-deployments/deployment1")
-	code, validation, raw := validateOpenedServer(t, admin, srv.URL+"/api/server-deployments/deployment1", opened["revisionToken"].(string))
-	if code != 200 || validation["valid"] != true {
-		t.Fatalf("validate %d %s", code, raw)
-	}
-	code, out, raw := req(t, admin, "POST", srv.URL+"/api/server-deployments/deployment1/publish", "", map[string]any{"operationId": "publish-agent", "leaseSeconds": 300, "accessAllowed": true, "quotaCertain": true, "expectedFingerprint": validation["fingerprint"]})
-	if code != 200 || out["status"] != "publication-accepted" || out["nativeChecked"] != false {
-		t.Fatalf("queue %d %s", code, raw)
-	}
-	desired, e = transport.ReceiveDesired(context.Background(), scope, 0)
-	if e != nil || desired == nil || desired.Generation != 1 {
-		t.Fatalf("receive %+v %v", desired, e)
-	}
-	identity := desired.Identity()
-	if e = transport.ReportObservation(context.Background(), scope, agent.State{HighestAccepted: 1, Desired: &identity, Phase: agent.Accepted}); e != nil {
-		t.Fatal(e)
-	}
-	code, out, raw = req(t, admin, "GET", srv.URL+"/api/agent/instances/core1/state", "", nil)
-	if code != 200 || out["phase"] != agent.Accepted {
-		t.Fatalf("state %d %s", code, raw)
-	}
-	spoof := identity
-	spoof.OperationID = "different-operation"
-	if e = transport.ReportObservation(context.Background(), scope, agent.State{Desired: &spoof, Phase: agent.Accepted}); e == nil {
-		t.Fatal("same generation with different identity accepted")
-	}
-	enroll()
-	if _, e = transport.ReceiveDesired(context.Background(), scope, 0); e == nil {
-		t.Fatal("superseded enrollment can still fetch desired")
-	}
-	if e = transport.ReportObservation(context.Background(), scope, agent.State{Desired: &identity, Phase: agent.Accepted}); e == nil {
-		t.Fatal("superseded enrollment can still report observations")
-	}
 }
 
 func TestAgentMeterSpoolBaselineRecoveryAndQuotaUseOneLedger(t *testing.T) {
@@ -103,7 +66,7 @@ func TestAgentMeterSpoolBaselineRecoveryAndQuotaUseOneLedger(t *testing.T) {
 			s, srv := makeServer(t)
 			user := inviteClient(t, s, srv, "meter-owner")
 			admin := operatorClient()
-			instance := domain.CoreInstance{ID: "meter-core", HostID: "meter-host", AdapterID: render.ServerAdapterSingBox, Version: render.SingBoxVersion}
+			instance := domain.CoreInstance{ID: "meter-core", HostID: "meter-host", AdapterID: render.ServerAdapterManagedSingBox, Version: render.ManagedSingBoxVersion}
 			if e := s.Put("core-instances", instance.ID, instance); e != nil {
 				t.Fatal(e)
 			}
@@ -168,6 +131,17 @@ func TestAgentMeterSpoolBaselineRecoveryAndQuotaUseOneLedger(t *testing.T) {
 			}
 			if e = spool.Ack(receipt); e != nil {
 				t.Fatal(e)
+			}
+			forged := batch
+			forged.StreamEpoch, forged.Sequence, forged.Digest = store.XrayNativeCounterStream, 1, ""
+			unsigned, err := json.Marshal(forged)
+			if err != nil {
+				t.Fatal(err)
+			}
+			digest := sha256.Sum256(unsigned)
+			forged.Digest = hex.EncodeToString(digest[:])
+			if _, err = transport.SendMeterBatch(context.Background(), forged); err == nil {
+				t.Fatal("agent meter endpoint accepted the server-owned Xray accounting stream")
 			}
 			if _, e = transport.SendMeterBatch(context.Background(), batch); e != nil {
 				t.Fatalf("accepted replay %v", e)

@@ -131,7 +131,7 @@ export function RawCoreLogsPanel({
           />
         </div>
       ) : (
-        <p className="text-sm text-muted-foreground">添加核心后可查看日志。</p>
+        <p className="text-sm text-muted-foreground">此服务器暂无核心实例。</p>
       )}
     </section>
   );
@@ -246,8 +246,15 @@ function RawLogDetails({
         decision.current = null;
       },
       title: "导出日志原文？",
-      description:
-        `导出 ${coreName(core)}（${core.id}）的日志。文件不加密，可能包含访问目标、IP、账号或密钥。只导出当前筛选条件下仍保留的记录，请妥善保管。`,
+      description: (
+        <div className="space-y-2">
+          <p>{`准备导出 ${coreName(core)}（${core.id}）的日志原文：`}</p>
+          <ul className="list-disc space-y-1 pl-4">
+            <li>只导出当前筛选条件下仍保留的记录。</li>
+            <li>导出文件不加密，可能包含访问目标、IP、账号或密钥，请妥善保管。</li>
+          </ul>
+        </div>
+      ),
       confirmLabel: "导出 NDJSON",
       onConfirm: async () => {
         if (ticket !== scope.current)

@@ -42,7 +42,7 @@ const mixed: PublishedRoute = {
   ],
   savedPath: { hops: [managed("entry", "Entry"), connector("relay", "entry"), managed("exit", "Exit"), connector("relay", "exit")] },
 };
-const instance = { id: "core", hostId: "host", name: "Core", adapterId: "routeweaver/managed-xray", version: "26.3.27-rw1" };
+const instance = { id: "core", hostId: "host", name: "Core", adapterId: "routeweaver/managed-xray", version: "26.10.31-rw1" };
 const endpoints = ["entry", "exit", "alternate"].map(id => ({
   id, name: id, instanceId: "core", authentication: "principals",
   connection: { protocol: "vless", host: "0.0.0.0", port: 443 },
@@ -95,7 +95,7 @@ afterEach(() => { cleanup(); clients.splice(0).forEach(client => client.clear())
 
 async function create(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole("button", { name: "配置公开线路" }));
-  const editor = within(await screen.findByRole("dialog", { name: "配置公开线路" }));
+  const editor = within(await screen.findByRole("region", { name: "配置公开线路" }));
   fireEvent.change(editor.getByRole("textbox", { name: "线路名称" }), { target: { value: "Mixed office" } });
   await user.click(editor.getByRole("combobox", { name: "服务器转发路径" }));
   await user.click(await screen.findByRole("option", { name: "Path" }));

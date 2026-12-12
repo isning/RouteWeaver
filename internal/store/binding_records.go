@@ -30,11 +30,17 @@ func MeterBindingRecord(v MeterBinding) (RecordWrite, error) {
 	if v.MeasurementLayer != "entry_payload" && v.MeasurementLayer != entrypolicy.MeasurementLayer && v.MeasurementLayer != "provider_in_out" {
 		return RecordWrite{}, fmt.Errorf("unsupported measurement layer")
 	}
-	if v.LedgerMode != "" && v.LedgerMode != "counter" && v.LedgerMode != "admission-budget" {
+	if v.LedgerMode != "" && v.LedgerMode != "counter" && v.LedgerMode != "admission-budget" && v.LedgerMode != SingBoxNativeLedgerMode && v.LedgerMode != XrayNativeLedgerMode {
 		return RecordWrite{}, fmt.Errorf("unsupported ledger mode")
 	}
 	if v.LedgerMode == "admission-budget" && v.MeasurementLayer != entrypolicy.MeasurementLayer {
 		return RecordWrite{}, fmt.Errorf("budget ledger mode is only for verified managed entry payload")
+	}
+	if v.LedgerMode == SingBoxNativeLedgerMode && v.MeasurementLayer != "entry_payload" {
+		return RecordWrite{}, fmt.Errorf("sing-box native ledger mode requires entry payload measurement")
+	}
+	if v.LedgerMode == XrayNativeLedgerMode && v.MeasurementLayer != "entry_payload" {
+		return RecordWrite{}, fmt.Errorf("Xray native ledger mode requires entry payload measurement")
 	}
 	return RecordWrite{Kind: "meter-bindings", ID: bindingKey(v), Value: v}, nil
 }

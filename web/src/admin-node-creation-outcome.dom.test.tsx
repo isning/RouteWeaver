@@ -220,7 +220,7 @@ function mount(outcome: Outcome, workspace = false) {
 }
 async function open() {
   await owner.click(() => screen.findByRole("button", { name: "添加端点" }));
-  return screen.findByRole("dialog", { name: "添加端点" });
+  return screen.findByRole("region", { name: "添加端点" });
 }
 async function fill(d: HTMLElement, name = "One intended endpoint") {
   owner.change(() => within(d).getByRole("textbox", { name: "端点名称" }), {
@@ -251,7 +251,7 @@ async function check(d: HTMLElement) {
 }
 async function closed() {
   await waitFor(() =>
-    expect(screen.queryByRole("dialog", { name: "添加端点" })).toBeNull(),
+    expect(screen.queryByRole("region", { name: "添加端点" })).toBeNull(),
   );
 }
 async function closeUnknown(d: HTMLElement) {
@@ -597,7 +597,7 @@ it("does not let earlier readback dismiss a newer Cancel decision", async () => 
     within(decision).getByRole("button", { name: "继续核对" }),
   );
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-  expect(screen.getByRole("dialog", { name: "添加端点" })).toBe(d);
+  expect(screen.getByRole("region", { name: "添加端点" })).toBe(d);
   await check(d);
   await closed();
 });
@@ -626,7 +626,7 @@ it.each([true, false])(
     if (beforeStay) await act(async () => finish());
     await stay(decision);
     if (!beforeStay) await act(async () => finish());
-    expect(screen.getByRole("dialog", { name: "添加端点" })).toBe(d);
+    expect(screen.getByRole("region", { name: "添加端点" })).toBe(d);
     await showSubmission(d);
     expect(within(d).getByRole("textbox", { name: "连接地址" })).toHaveProperty(
       "value",
@@ -658,7 +658,7 @@ it.each(["initial create", "guarded retry"] as const)(
     const decision = await navigateAway();
     await act(async () => finish());
     await stay(decision);
-    expect(screen.getByRole("dialog", { name: "添加端点" })).toBe(d);
+    expect(screen.getByRole("region", { name: "添加端点" })).toBe(d);
     await within(d).findByText("端点已创建");
     expect(within(d).queryByRole("button", { name: "保存" })).toBeNull();
     await owner.click(() => within(d).getByRole("button", { name: "完成" }));
@@ -678,7 +678,7 @@ it("does not reopen the endpoint task after accepting App navigation", async () 
   );
   await screen.findByRole("heading", { name: "用户" });
   await act(async () => finish());
-  expect(screen.queryByRole("dialog", { name: "添加端点" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "添加端点" })).toBeNull();
   expect(location.hash).toBe("#users");
   expect(f.writes).toHaveLength(1);
 });

@@ -9,7 +9,7 @@ import {
   onlineManager,
 } from "@tanstack/react-query";
 import { useState } from "react";
-import { ProfilePublicationDialog } from "./Subscriptions";
+import { ProfilePublicationDialog } from "./SubscriptionPublicationChooser";
 import { emptyProfile } from "./model";
 import type { Output } from "./types";
 

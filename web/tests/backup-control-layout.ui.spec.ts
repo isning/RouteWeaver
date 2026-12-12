@@ -1,4 +1,5 @@
 import { test, expect, type Locator } from "@playwright/test";
+import { touchTargetMinimum } from "./target-size";
 import { openWorkspace } from "./ui-session";
 
 // Layout/interaction regression only. Controlled HTTP preview/result fixtures do
@@ -49,7 +50,7 @@ for (const width of [1440, 390]) {
       expect(Math.abs(fileBox.width - passwordBox.width)).toBeLessThanOrEqual(2);
       expect(fileBox.width).toBeGreaterThan(300);
       // Task actions retain a real touch target, not the old38px skin height.
-      expect(fileBox.height).toBeGreaterThanOrEqual(44);
+      expect(fileBox.height).toBeGreaterThanOrEqual(touchTargetMinimum(page));
       expect(fileBox.height).toBeLessThanOrEqual(48);
     }
     expect(Math.abs(fileBox.x - passwordBox.x)).toBeLessThanOrEqual(2);

@@ -162,7 +162,11 @@ it("gives first-time users an actionable setup instead of a disabled subscriptio
   expect(screen.queryByRole("button", { name: "获取订阅" })).toBeNull();
   await user.click(setup);
   await screen.findByRole("heading", { name: "新建分流配置" });
-  expect(screen.getByRole("tab", { name: "分流规则" })).toBeTruthy();
+  const steps = screen.getByRole("navigation", { name: "创建订阅步骤" });
+  expect(within(steps).getByRole("button", { name: "添加代理" }).getAttribute("aria-current")).toBe("step");
+  await user.click(screen.getByRole("button", { name: "下一步：设置分流" }));
+  expect(within(steps).getByRole("button", { name: "设置分流" }).getAttribute("aria-current")).toBe("step");
+  await user.click(within(steps).getByRole("button", { name: "添加代理" }));
   const name = screen.getByRole("textbox", { name: "配置名称" });
   fireEvent.change(name, { target: { value: "My continuing draft" } });
   await user.click(screen.getByRole("button", { name: "添加来源" }));
@@ -447,7 +451,7 @@ it("shows the converted collection result first and keeps original stages availa
   mount(<CollectionsPage />);
   const user = userEvent.setup();
   await user.click(
-    await screen.findByRole("button", { name: /Daily.*编辑集合/ }),
+    await screen.findByRole("button", { name: "Daily 编辑集合" }),
   );
   await user.click(screen.getByRole("button", { name: "预览处理结果" }));
   expect(
@@ -509,7 +513,7 @@ it("distinguishes same-name connections and identifies each processing stage", a
   mount(<CollectionsPage />);
   const user = userEvent.setup();
   await user.click(
-    await screen.findByRole("button", { name: /Daily.*编辑集合/ }),
+    await screen.findByRole("button", { name: "Daily 编辑集合" }),
   );
   await user.click(screen.getByRole("button", { name: "预览处理结果" }));
   expect(
@@ -554,10 +558,13 @@ it("keeps collection identity associated with its keyboard-operable edit task", 
       : json([]),
   ));
   mount(<CollectionsPage />);
-  const tile = await screen.findByRole("button", { name: /Daily long collection name.*0 个来源.*0 个聚合步骤.*编辑集合/ });
-  expect(tile.querySelector("button, a, input")).toBeNull();
-  expect(within(screen.getByRole("article", { name: "Daily long collection name" })).getByRole("heading", { name: "Daily long collection name" })).toBeTruthy();
-  tile.focus();
+  const edit = await screen.findByRole("button", { name: "Daily long collection name 编辑集合" });
+  const row = edit.closest("tr");
+  expect(row).not.toBeNull();
+  expect(within(row!).getByRole("cell", { name: "Daily long collection name" })).toBeTruthy();
+  expect(within(row!).getByRole("cell", { name: "0 个来源" })).toBeTruthy();
+  expect(within(row!).getByRole("cell", { name: "0 个聚合步骤" })).toBeTruthy();
+  edit.focus();
   await userEvent.keyboard("{Enter}");
   const dialog = await screen.findByRole("dialog", { name: "Daily long collection name" });
   expect(within(dialog).getByLabelText("集合名称")).toHaveProperty("value", "Daily long collection name");

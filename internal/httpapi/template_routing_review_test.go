@@ -179,7 +179,19 @@ func TestTemplateRoutingReviewUnavailableCurrentDoesNotBlockValidRepair(t *testi
 }
 
 func TestTemplateRoutingReviewMaterializedResourceSnapshotStableAndFenced(t *testing.T) {
-	f := newTemplateReviewFixture(t, templateTestProfile("resource-review", render.Target{AdapterID: "sing-box", Version: render.SingBoxVersion}))
+	for _, target := range []render.Target{
+		{AdapterID: "sing-box", Version: render.SingBoxVersion},
+		{AdapterID: "xray", Version: render.ClientXrayVersion},
+	} {
+		t.Run(target.AdapterID, func(t *testing.T) {
+			checkTemplateResourceSnapshot(t, target)
+		})
+	}
+}
+
+func checkTemplateResourceSnapshot(t *testing.T, target render.Target) {
+	t.Helper()
+	f := newTemplateReviewFixture(t, templateTestProfile("resource-review", target))
 	accept := func(name, domainName string) {
 		t.Helper()
 		f.request("POST", "/api/me/resources/import", map[string]any{"resource": map[string]any{"id": "rules", "name": name, "format": "sing-box-source", "updatePolicy": "follow"}, "contentBase64": base64.StdEncoding.EncodeToString([]byte(`{"version":5,"rules":[{"domain_suffix":["` + domainName + `"]}]}`))}, 201)
@@ -210,6 +222,12 @@ func TestTemplateRoutingReviewMaterializedResourceSnapshotStableAndFenced(t *tes
 		_, intent, _ := templateReviewSide(t, first, side)
 		if intent == nil || len(intent.Resources) != 1 || intent.Resources[0].ID != "rules" || intent.Resources[0].Label != "Current file" {
 			t.Fatalf("%s did not use the same current materialized file", side)
+		}
+	}
+	if target.AdapterID == "xray" {
+		artifacts, err := json.Marshal(first["artifacts"])
+		if err != nil || !strings.Contains(string(artifacts), "domain:current-private.example") {
+			t.Fatalf("Xray candidate did not inline the current accepted file: %v", err)
 		}
 	}
 	_, unchanged := f.saved()

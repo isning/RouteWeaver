@@ -35,8 +35,25 @@ func TestDestinationPolicyDeniesPrivateSpecialAndUnsupportedTargets(t *testing.T
 			t.Fatalf("public destination rejected: %v", err)
 		}
 	}
-	if _, _, err := managed.ResolveDestination(context.Background(), xnet.UDPDestination(xnet.ParseAddress("9.9.9.9"), 53), entrypolicy.DestinationPolicy{}, nil); err == nil {
-		t.Fatal("untested UDP accepted")
+	for _, dst := range []xnet.Destination{
+		xnet.UDPDestination(xnet.ParseAddress("9.9.9.9"), 53),
+	} {
+		_, resolved, err := managed.ResolveDestination(context.Background(), dst, entrypolicy.DestinationPolicy{}, nil)
+		if err != nil || resolved.Address.IP().String() != "9.9.9.9" {
+			t.Fatalf("public UDP destination rejected: %v", err)
+		}
+	}
+	if _, _, err := managed.ResolveDestination(context.Background(), xnet.UDPDestination(xnet.ParseAddress("127.0.0.1"), 53), entrypolicy.DestinationPolicy{}, nil); err == nil {
+		t.Fatal("private UDP accepted without explicit grant")
+	}
+	if _, _, err := managed.ResolveDestination(context.Background(), xnet.UDPDestination(xnet.ParseAddress("127.0.0.1"), 53), entrypolicy.DestinationPolicy{AllowCIDRs: []string{"127.0.0.1/32"}}, nil); err != nil {
+		t.Fatalf("explicit UDP grant rejected: %v", err)
+	}
+	if _, _, err := managed.ResolveDestination(context.Background(), xnet.Destination{Network: xnet.Network_Unknown, Address: xnet.ParseAddress("9.9.9.9"), Port: 53}, entrypolicy.DestinationPolicy{}, nil); err == nil {
+		t.Fatal("unknown network accepted")
+	}
+	if _, _, err := managed.ResolveDestination(context.Background(), xnet.UDPDestination(xnet.ParseAddress("9.9.9.9"), 0), entrypolicy.DestinationPolicy{}, nil); err == nil {
+		t.Fatal("zero port UDP accepted")
 	}
 }
 func TestDestinationResolutionChecksEveryAnswerAndPinsWithoutMutatingRoutingContext(t *testing.T) {

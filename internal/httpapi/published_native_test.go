@@ -3,13 +3,18 @@ package httpapi_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -19,6 +24,7 @@ import (
 
 	"routeweaver/internal/agent"
 	"routeweaver/internal/domain"
+	"routeweaver/internal/entrypolicy"
 	"routeweaver/internal/httpapi"
 	"routeweaver/internal/render"
 	"routeweaver/internal/service"
@@ -28,11 +34,312 @@ import (
 // service/grant → immutable desired package → native apply → authenticated
 // managed ingress → required native transit → local target → byte settlement.
 func TestNativePublishedManagedPrincipalEndToEnd(t *testing.T) {
-	if os.Getenv("ROUTEWEAVER_MANAGED_XRAY_BIN") == "" || os.Getenv("ROUTEWEAVER_CORE_BIN_DIR") == "" || !strings.Contains(","+os.Getenv("ROUTEWEAVER_NATIVE_PROCESS_TESTS")+",", ",xray,") {
+	if os.Getenv("ROUTEWEAVER_MANAGED_XRAY_BIN") == "" || !strings.Contains(","+os.Getenv("ROUTEWEAVER_NATIVE_PROCESS_TESTS")+",", ",xray,") {
 		t.Skip("explicit managed runtime and Xray process opt-in required")
 	}
-	testPublishedRoutePrincipals(t, true, "")
+	testPublishedRoutePrincipals(t, true, render.Target{}, "", false)
 }
+
+func TestNativePublishedManagedRouteRetargetPerUserTransit(t *testing.T) {
+	if os.Getenv("ROUTEWEAVER_MANAGED_XRAY_BIN") == "" || !strings.Contains(","+os.Getenv("ROUTEWEAVER_NATIVE_PROCESS_TESTS")+",", ",xray,") {
+		t.Skip("explicit managed runtime and Xray process opt-in required")
+	}
+	testPublishedRoutePrincipalsWithRetarget(t)
+}
+
+func TestNativePublishedManagedTrojanAccountIsolation(t *testing.T) {
+	if os.Getenv("ROUTEWEAVER_MANAGED_XRAY_BIN") == "" || !strings.Contains(","+os.Getenv("ROUTEWEAVER_NATIVE_PROCESS_TESTS")+",", ",xray,") {
+		t.Skip("explicit managed runtime and Xray process opt-in required")
+	}
+	testPublishedRoutePrincipals(t, true, render.Target{}, "trojan", false)
+}
+
+func TestNativePublishedManagedXrayBatchRevocation(t *testing.T) {
+	if os.Getenv("ROUTEWEAVER_MANAGED_XRAY_BIN") == "" || !strings.Contains(","+os.Getenv("ROUTEWEAVER_NATIVE_PROCESS_TESTS")+",", ",xray,") {
+		t.Skip("explicit managed Xray process opt-in required")
+	}
+	testPublishedRoutePrincipals(t, true, render.Target{AdapterID: render.ServerAdapterManagedXray, Version: render.ManagedXrayVersion}, "vless", false)
+}
+
+func TestNativePublishedManagedSingBoxBatchRevocation(t *testing.T) {
+	targets := "," + os.Getenv("ROUTEWEAVER_NATIVE_PROCESS_TESTS") + ","
+	if os.Getenv("ROUTEWEAVER_MANAGED_SINGBOX_BIN") == "" || os.Getenv("ROUTEWEAVER_MANAGED_XRAY_BIN") == "" ||
+		!strings.Contains(targets, ",sing-box,") || !strings.Contains(targets, ",xray,") {
+		t.Skip("explicit managed sing-box and Xray transit process opt-in required")
+	}
+	testPublishedRoutePrincipals(t, true, render.Target{AdapterID: render.ServerAdapterManagedSingBox, Version: render.ManagedSingBoxVersion}, "vless", false)
+}
+
+func TestNativePublishedSingBoxMixedUsesSubscriptionCredentials(t *testing.T) {
+	targets := "," + os.Getenv("ROUTEWEAVER_NATIVE_PROCESS_TESTS") + ","
+	if os.Getenv("ROUTEWEAVER_MANAGED_SINGBOX_BIN") == "" || os.Getenv("ROUTEWEAVER_MANAGED_XRAY_BIN") == "" ||
+		!strings.Contains(targets, ",sing-box,") || !strings.Contains(targets, ",xray,") {
+		t.Skip("explicit managed sing-box and Xray transit process opt-in required")
+	}
+	testPublishedRoutePrincipals(t, true, render.Target{AdapterID: render.ServerAdapterManagedSingBox, Version: render.ManagedSingBoxVersion}, "mixed", false)
+}
+
+func TestNativePublishedManagedSingBoxHTTPUsesSubscriptionCredentials(t *testing.T) {
+	targets := "," + os.Getenv("ROUTEWEAVER_NATIVE_PROCESS_TESTS") + ","
+	if os.Getenv("ROUTEWEAVER_MANAGED_SINGBOX_BIN") == "" || os.Getenv("ROUTEWEAVER_MANAGED_XRAY_BIN") == "" ||
+		!strings.Contains(targets, ",sing-box,") || !strings.Contains(targets, ",xray,") {
+		t.Skip("explicit managed sing-box and Xray transit process opt-in required")
+	}
+	testPublishedRoutePrincipals(t, true, render.Target{AdapterID: render.ServerAdapterManagedSingBox, Version: render.ManagedSingBoxVersion}, "http", false)
+}
+
+func TestNativePublishedManagedXrayHTTPUsesSubscriptionCredentials(t *testing.T) {
+	if os.Getenv("ROUTEWEAVER_MANAGED_XRAY_BIN") == "" || !strings.Contains(","+os.Getenv("ROUTEWEAVER_NATIVE_PROCESS_TESTS")+",", ",xray,") {
+		t.Skip("explicit managed Xray process opt-in required")
+	}
+	testPublishedRoutePrincipals(t, true, render.Target{AdapterID: render.ServerAdapterManagedXray, Version: render.ManagedXrayVersion}, "http", false)
+}
+
+func TestNativePublishedManagedXraySOCKSUsesSubscriptionCredentials(t *testing.T) {
+	if os.Getenv("ROUTEWEAVER_MANAGED_XRAY_BIN") == "" || !strings.Contains(","+os.Getenv("ROUTEWEAVER_NATIVE_PROCESS_TESTS")+",", ",xray,") {
+		t.Skip("explicit managed Xray process opt-in required")
+	}
+	testPublishedRoutePrincipals(t, true, render.Target{AdapterID: render.ServerAdapterManagedXray, Version: render.ManagedXrayVersion}, "socks", false)
+}
+
+func TestNativePublishedManagedSingBoxSOCKSUsesSubscriptionCredentials(t *testing.T) {
+	targets := "," + os.Getenv("ROUTEWEAVER_NATIVE_PROCESS_TESTS") + ","
+	if os.Getenv("ROUTEWEAVER_MANAGED_SINGBOX_BIN") == "" || os.Getenv("ROUTEWEAVER_MANAGED_XRAY_BIN") == "" ||
+		!strings.Contains(targets, ",sing-box,") || !strings.Contains(targets, ",xray,") {
+		t.Skip("explicit managed sing-box and Xray transit process opt-in required")
+	}
+	testPublishedRoutePrincipals(t, true, render.Target{AdapterID: render.ServerAdapterManagedSingBox, Version: render.ManagedSingBoxVersion}, "socks", false)
+}
+
+func TestNativePublishedManagedSingBoxTrojanUsesSubscriptionCredentials(t *testing.T) {
+	targets := "," + os.Getenv("ROUTEWEAVER_NATIVE_PROCESS_TESTS") + ","
+	if os.Getenv("ROUTEWEAVER_MANAGED_SINGBOX_BIN") == "" || os.Getenv("ROUTEWEAVER_MANAGED_XRAY_BIN") == "" ||
+		!strings.Contains(targets, ",sing-box,") || !strings.Contains(targets, ",xray,") {
+		t.Skip("explicit managed sing-box and Xray transit process opt-in required")
+	}
+	testPublishedRoutePrincipals(t, true, render.Target{AdapterID: render.ServerAdapterManagedSingBox, Version: render.ManagedSingBoxVersion}, "trojan", false)
+}
+
+func TestNativePublishedManagedXrayTrojanUsesSubscriptionCredentials(t *testing.T) {
+	if os.Getenv("ROUTEWEAVER_MANAGED_XRAY_BIN") == "" || !strings.Contains(","+os.Getenv("ROUTEWEAVER_NATIVE_PROCESS_TESTS")+",", ",xray,") {
+		t.Skip("explicit managed Xray process opt-in required")
+	}
+	testPublishedRoutePrincipals(t, true, render.Target{AdapterID: render.ServerAdapterManagedXray, Version: render.ManagedXrayVersion}, "trojan", false)
+}
+
+func singBoxClientBin() string {
+	if binary := os.Getenv("ROUTEWEAVER_SINGBOX_1_14_4_BIN"); binary != "" {
+		return binary
+	}
+	return os.Getenv("ROUTEWEAVER_SINGBOX_BIN")
+}
+
+func TestNativePublishedManagedSingBoxVMessUsesSubscriptionCredentials(t *testing.T) {
+	targets := "," + os.Getenv("ROUTEWEAVER_NATIVE_PROCESS_TESTS") + ","
+	if os.Getenv("ROUTEWEAVER_MANAGED_SINGBOX_BIN") == "" || os.Getenv("ROUTEWEAVER_MANAGED_XRAY_BIN") == "" || singBoxClientBin() == "" ||
+		!strings.Contains(targets, ",sing-box,") || !strings.Contains(targets, ",xray,") {
+		t.Skip("explicit managed sing-box, managed Xray transit, and sing-box client opt-in required")
+	}
+	testPublishedRoutePrincipals(t, true, render.Target{AdapterID: render.ServerAdapterManagedSingBox, Version: render.ManagedSingBoxVersion}, "vmess", false)
+}
+
+func TestNativePublishedManagedXrayVMessUsesSubscriptionCredentials(t *testing.T) {
+	targets := "," + os.Getenv("ROUTEWEAVER_NATIVE_PROCESS_TESTS") + ","
+	if os.Getenv("ROUTEWEAVER_MANAGED_XRAY_BIN") == "" || singBoxClientBin() == "" ||
+		!strings.Contains(targets, ",sing-box,") || !strings.Contains(targets, ",xray,") {
+		t.Skip("explicit managed Xray and sing-box client process opt-in required")
+	}
+	testPublishedRoutePrincipals(t, true, render.Target{AdapterID: render.ServerAdapterManagedXray, Version: render.ManagedXrayVersion}, "vmess", false)
+}
+
+func TestNativePublishedManagedSingBoxAnyTLSUsesSubscriptionCredentials(t *testing.T) {
+	targets := "," + os.Getenv("ROUTEWEAVER_NATIVE_PROCESS_TESTS") + ","
+	if os.Getenv("ROUTEWEAVER_MANAGED_SINGBOX_BIN") == "" || os.Getenv("ROUTEWEAVER_MANAGED_XRAY_BIN") == "" || singBoxClientBin() == "" ||
+		!strings.Contains(targets, ",sing-box,") || !strings.Contains(targets, ",xray,") {
+		t.Skip("explicit managed sing-box, managed Xray transit, and sing-box client opt-in required")
+	}
+	testPublishedRoutePrincipals(t, true, render.Target{AdapterID: render.ServerAdapterManagedSingBox, Version: render.ManagedSingBoxVersion}, "anytls", false)
+}
+
+func TestNativePublishedManagedSingBoxHysteria2UsesSubscriptionCredentials(t *testing.T) {
+	targets := "," + os.Getenv("ROUTEWEAVER_NATIVE_PROCESS_TESTS") + ","
+	if os.Getenv("ROUTEWEAVER_MANAGED_SINGBOX_BIN") == "" || os.Getenv("ROUTEWEAVER_MANAGED_XRAY_BIN") == "" || singBoxClientBin() == "" ||
+		!strings.Contains(targets, ",sing-box,") || !strings.Contains(targets, ",xray,") {
+		t.Skip("explicit managed sing-box, managed Xray transit, and sing-box client opt-in required")
+	}
+	testPublishedRoutePrincipals(t, true, render.Target{AdapterID: render.ServerAdapterManagedSingBox, Version: render.ManagedSingBoxVersion}, "hysteria2", false)
+}
+
+func TestNativePublishedManagedSingBoxTUICUsesSubscriptionCredentials(t *testing.T) {
+	targets := "," + os.Getenv("ROUTEWEAVER_NATIVE_PROCESS_TESTS") + ","
+	if os.Getenv("ROUTEWEAVER_MANAGED_SINGBOX_BIN") == "" || os.Getenv("ROUTEWEAVER_MANAGED_XRAY_BIN") == "" || singBoxClientBin() == "" ||
+		!strings.Contains(targets, ",sing-box,") || !strings.Contains(targets, ",xray,") {
+		t.Skip("explicit managed sing-box, managed Xray transit, and sing-box client opt-in required")
+	}
+	testPublishedRoutePrincipals(t, true, render.Target{AdapterID: render.ServerAdapterManagedSingBox, Version: render.ManagedSingBoxVersion}, "tuic", false)
+}
+
+func provePublishedSingBoxClientTraffic(t *testing.T, body, protocol, ca string) {
+	t.Helper()
+	var config map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(body), &config); err != nil {
+		t.Fatal(err)
+	}
+	port := publishedFreePort(t)
+	// Use an ephemeral loopback client port while preserving the downloaded
+	// outbound credentials and routing.
+	config["inbounds"] = json.RawMessage(fmt.Sprintf(`[{"type":"mixed","tag":"mixed-in","listen":"127.0.0.1","listen_port":%d}]`, port))
+	if ca != "" {
+		var outbounds []map[string]json.RawMessage
+		if err := json.Unmarshal(config["outbounds"], &outbounds); err != nil {
+			t.Fatal(err)
+		}
+		for _, outbound := range outbounds {
+			if string(outbound["type"]) != fmt.Sprintf("%q", protocol) {
+				continue
+			}
+			var tlsOptions map[string]any
+			if err := json.Unmarshal(outbound["tls"], &tlsOptions); err != nil {
+				t.Fatal(err)
+			}
+			if tlsOptions["enabled"] != true || tlsOptions["insecure"] == true {
+				t.Fatal("download did not require verified TLS")
+			}
+			tlsOptions["certificate"] = []string{ca}
+			outbound["tls"], _ = json.Marshal(tlsOptions)
+		}
+		config["outbounds"], _ = json.Marshal(outbounds)
+	}
+	data, err := json.Marshal(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "client.json")
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	binary := singBoxClientBin()
+	if binary == "" {
+		cancel()
+		t.Fatal("missing sing-box client binary (ROUTEWEAVER_SINGBOX_1_14_4_BIN or ROUTEWEAVER_SINGBOX_BIN)")
+	}
+	cmd := exec.CommandContext(ctx, binary, "run", "-c", path, "-D", dir)
+	if err := cmd.Start(); err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		close(done)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	addr := fmt.Sprintf("127.0.0.1:%d", port)
+	if err := waitClientReady(ctx, addr, "", done); err != nil {
+		t.Fatal(err)
+	}
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "published sing-box traffic")
+	}))
+	defer origin.Close()
+	transport := &http.Transport{Proxy: http.ProxyURL(&url.URL{Scheme: "http", Host: addr})}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, Timeout: 3 * time.Second}
+	response, err := client.Get(origin.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	reply, err := io.ReadAll(response.Body)
+	if err != nil || response.StatusCode != http.StatusOK || string(reply) != "published sing-box traffic" {
+		t.Fatalf("%s HTTP round trip failed: status=%d, read error=%v", protocol, response.StatusCode, err)
+	}
+}
+
+func provePublishedTrojanTraffic(t *testing.T, body string, clientTLS *tls.Config) {
+	t.Helper()
+	var config struct {
+		Outbounds []struct {
+			Type     string
+			Server   string
+			Port     int `json:"server_port"`
+			Password string
+			TLS      struct {
+				ServerName string `json:"server_name"`
+			}
+		}
+	}
+	if err := json.Unmarshal([]byte(body), &config); err != nil {
+		t.Fatal(err)
+	}
+	for _, outbound := range config.Outbounds {
+		if outbound.Type != "trojan" {
+			continue
+		}
+		if outbound.Password == "" || outbound.TLS.ServerName != clientTLS.ServerName {
+			t.Fatal("Trojan subscription omitted the password or TLS server name")
+		}
+		port, stop := startPublishedPauseEcho(t)
+		defer stop()
+		conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 3 * time.Second}, "tcp", net.JoinHostPort(outbound.Server, fmt.Sprint(outbound.Port)), clientTLS)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		if err := conn.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		// Trojan authenticates with hex SHA-224, followed by its CONNECT header.
+		request := []byte(fmt.Sprintf("%x\r\n", sha256.Sum224([]byte(outbound.Password))))
+		request = append(request, 1, 1, 127, 0, 0, 1, byte(port>>8), byte(port), '\r', '\n')
+		payload := []byte("published Trojan traffic")
+		if _, err := conn.Write(append(request, payload...)); err != nil {
+			t.Fatal(err)
+		}
+		reply := make([]byte, len(payload))
+		if _, err := io.ReadFull(conn, reply); err != nil || !bytes.Equal(reply, payload) {
+			t.Fatalf("Trojan echo failed: %v", err)
+		}
+		return
+	}
+	t.Fatal("subscription omitted the Trojan outbound")
+}
+
+func proveManagedPublishedTrojanEntry(t *testing.T, entryPort int, password string, clientTLS *tls.Config, allowed bool) {
+	t.Helper()
+	port, stop := startPublishedPauseEcho(t)
+	defer stop()
+	conn, err := dialPublishedEntry(entryPort, clientTLS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+	hash := sha256.Sum224([]byte(password))
+	request := []byte(fmt.Sprintf("%x\r\n", hash))
+	request = append(request, 1, 1, 127, 0, 0, 1, byte(port>>8), byte(port), '\r', '\n')
+	payload := []byte("published-managed-trojan")
+	if _, err := conn.Write(append(request, payload...)); err != nil {
+		if !allowed {
+			return
+		}
+		t.Fatalf("write Trojan CONNECT request: %v", err)
+	}
+	reply := make([]byte, len(payload))
+	_, err = io.ReadFull(conn, reply)
+	if allowed && (err != nil || !bytes.Equal(reply, payload)) {
+		t.Fatalf("published managed Trojan TCP/TLS flow failed: %q %v", reply, err)
+	}
+	if !allowed && err == nil {
+		t.Fatal("invalid or revoked Trojan password reached the target")
+	}
+}
+
 func publishedFreePort(t *testing.T) int {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -44,9 +351,22 @@ func publishedFreePort(t *testing.T) int {
 }
 func runPublishedNativeTarget(t *testing.T, desired agent.Desired, transport *agent.HTTPTransport) agent.State {
 	t.Helper()
-	binary := filepath.Join(os.Getenv("ROUTEWEAVER_CORE_BIN_DIR"), "xray")
-	if desired.AdapterID == render.ServerAdapterManagedXray {
+	return startPublishedNativeReconciler(t, desired, transport)(t, desired)
+}
+
+func startPublishedNativeReconciler(t *testing.T, desired agent.Desired, transport *agent.HTTPTransport) func(*testing.T, agent.Desired) agent.State {
+	t.Helper()
+	var binary string
+	switch desired.AdapterID {
+	case render.ServerAdapterManagedXray:
 		binary = os.Getenv("ROUTEWEAVER_MANAGED_XRAY_BIN")
+	case render.ServerAdapterManagedSingBox:
+		binary = os.Getenv("ROUTEWEAVER_MANAGED_SINGBOX_BIN")
+	default:
+		t.Fatalf("unsupported server adapter in native test: %q", desired.AdapterID)
+	}
+	if binary == "" {
+		t.Fatalf("missing managed runtime binary for %s", desired.AdapterID)
 	}
 	root, err := os.MkdirTemp("", "rw-published-")
 	if err != nil {
@@ -80,7 +400,7 @@ func runPublishedNativeTarget(t *testing.T, desired agent.Desired, transport *ag
 	if err != nil {
 		t.Fatal(err)
 	}
-	if desired.AdapterID == render.ServerAdapterManagedXray {
+	if desired.AdapterID == render.ServerAdapterManagedXray || desired.AdapterID == render.ServerAdapterManagedSingBox {
 		broker, err := agent.StartAdmissionBroker(root, transport)
 		if err != nil {
 			t.Fatal(err)
@@ -96,14 +416,22 @@ func runPublishedNativeTarget(t *testing.T, desired agent.Desired, transport *ag
 		}
 		reconciler.Close()
 	})
-	state, err := reconciler.Submit(context.Background(), desired)
-	if err != nil || state.Phase != agent.ObservedConformant {
-		retain = true
-		t.Fatalf("actual published target %s: phase=%s err=%v evidence=%s", desired.InstanceID, state.Phase, err, root)
+	return func(t *testing.T, desired agent.Desired) agent.State {
+		t.Helper()
+		state, err := reconciler.Submit(context.Background(), desired)
+		if err != nil || state.Phase != agent.ObservedConformant {
+			retain = true
+			t.Fatalf("actual published target %s: phase=%s err=%v evidence=%s", desired.InstanceID, state.Phase, err, root)
+		}
+		return state
 	}
-	return state
 }
 func provePublishedPrincipalTraffic(t *testing.T, entryPort int, uuid string, clientTLS *tls.Config) {
+	t.Helper()
+	checkPublishedPrincipalTraffic(t, entryPort, uuid, clientTLS, true)
+}
+
+func checkPublishedPrincipalTraffic(t *testing.T, entryPort int, uuid string, clientTLS *tls.Config, allowed bool) {
 	t.Helper()
 	echo, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -141,7 +469,17 @@ func provePublishedPrincipalTraffic(t *testing.T, entryPort int, uuid string, cl
 		t.Fatal(err)
 	}
 	response := make([]byte, 2)
-	if _, err = io.ReadFull(conn, response); err != nil {
+	_, err = io.ReadFull(conn, response)
+	if !allowed {
+		if err == nil {
+			t.Fatal("revoked credential received a VLESS response")
+		}
+		if timeout, ok := err.(net.Error); ok && timeout.Timeout() {
+			t.Fatalf("expected connection rejection, got timeout: %v", err)
+		}
+		return
+	}
+	if err != nil {
 		t.Fatalf("real CP admission blocked published credential: %v", err)
 	}
 	if response[0] != 0 || response[1] != 0 {
@@ -153,10 +491,94 @@ func provePublishedPrincipalTraffic(t *testing.T, entryPort int, uuid string, cl
 	}
 }
 
+func startPublishedPauseEcho(t *testing.T) (port int, stop func()) {
+	t.Helper()
+	return startPublishedPauseEchoAt(t, "127.0.0.1:0")
+}
+
+func startPublishedPauseEchoAt(t *testing.T, address string) (port int, stop func()) {
+	t.Helper()
+	target, err := net.Listen("tcp", address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		for {
+			conn, err := target.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				<-done
+				conn.Close()
+			}()
+			go func() {
+				defer conn.Close()
+				conn.SetDeadline(time.Now().Add(3 * entrypolicy.RenewInterval))
+				io.Copy(conn, conn)
+			}()
+		}
+	}()
+	return target.Addr().(*net.TCPAddr).Port, func() {
+		close(done)
+		target.Close()
+	}
+}
+
+func requirePublishedStreamClosed(t *testing.T, stream net.Conn, deadline time.Time) {
+	t.Helper()
+	if err := stream.SetReadDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	var data [1]byte
+	if _, err := stream.Read(data[:]); err == nil {
+		t.Fatal("paused stream remained open")
+	} else if timeout, ok := err.(net.Error); ok && timeout.Timeout() {
+		t.Fatalf("paused stream did not close before the deadline: %v", err)
+	}
+}
+
+func provePublishedAdmissionToggle(t *testing.T, toggle func(bool), whileRestricted func(), entries ...publishedBudgetEntry) int64 {
+	t.Helper()
+	port, stop := startPublishedPauseEcho(t)
+	defer stop()
+	const payload = "published-admitted-payload"
+	var streams []net.Conn
+	for _, entry := range entries {
+		stream, err := openPublishedStream(entry.port, port, entry.uuid, payload)
+		if err != nil {
+			t.Fatalf("open listener %d: %v", entry.port, err)
+		}
+		defer stream.Close()
+		streams = append(streams, stream)
+	}
+	toggle(true)
+	deadline := time.Now().Add(entrypolicy.RenewInterval + 4*time.Second)
+	for _, stream := range streams {
+		requirePublishedStreamClosed(t, stream, deadline)
+	}
+	for _, entry := range entries {
+		checkPublishedPrincipalTraffic(t, entry.port, entry.uuid, nil, false)
+	}
+	if whileRestricted != nil {
+		whileRestricted()
+	}
+	toggle(false)
+	for _, entry := range entries {
+		stream, err := openPublishedStream(entry.port, port, entry.uuid, payload)
+		if err != nil {
+			t.Fatalf("resumed listener %d: %v", entry.port, err)
+		}
+		stream.Close()
+	}
+	return int64(len(entries) * len(payload) * 4)
+}
+
 // The same account competes through two real managed ingress processes. The
 // control plane atomically reserves one finite combined upload+download budget;
 // runtime streams cannot exceed it and final settlement charges it once.
-func provePublishedSharedBudget(t *testing.T, post func(string, any) map[string]any, baseURL string, admin *http.Client, user sessionClient, plan service.Plan, hostID string, primaryPort int, primaryUUID string) {
+func provePublishedSharedBudget(t *testing.T, post func(string, any) map[string]any, baseURL string, admin *http.Client, user sessionClient, plan service.Plan, hostID string, primaryPort int, primaryUUID string, initialUsage int64) {
 	t.Helper()
 	awaitPublishedBudgetsClosed(t, admin, baseURL, "managed-core")
 	defer func() {
@@ -177,6 +599,7 @@ func provePublishedSharedBudget(t *testing.T, post func(string, any) map[string]
 	post("server-deployments", deployment)
 	post("published-routes", map[string]any{"id": "second-published-route", "name": "Second direct route", "deploymentId": deployment.ID, "endpointIds": []string{endpoint.ID}, "publicHost": clientTLS.ServerName, "publicPort": port})
 	originalPlan := plan
+	defer post("services", originalPlan)
 	plan.RouteIDs = append(append([]string(nil), plan.RouteIDs...), "second-published-route")
 	post("services", plan)
 	post("published-routes/second-published-route/principals", map[string]any{"accountId": user.id, "entryId": "second-account-entry", "credentialVersion": "v1"})
@@ -219,10 +642,26 @@ func provePublishedSharedBudget(t *testing.T, post func(string, any) map[string]
 	}
 	secondUUID := out["connection"].(map[string]any)["uuid"].(string)
 	provePublishedPrincipalTraffic(t, port, secondUUID, clientTLS)
-	const settledBefore = int64(len("published-admitted-payload") * 4)
+	settledBefore := initialUsage + int64(len("published-admitted-payload")*2)
 	awaitPublishedUsage(t, user, baseURL, settledBefore, settledBefore)
 	awaitPublishedBudgetsClosed(t, admin, baseURL, "second-managed-core")
-	const allowance = 4096
+	exercisePublishedFiniteBudget(t, post, baseURL, user, plan, settledBefore,
+		publishedBudgetEntry{port: primaryPort, uuid: primaryUUID},
+		publishedBudgetEntry{port: port, uuid: secondUUID, tls: clientTLS}, nil)
+}
+
+type publishedBudgetEntry struct {
+	port int
+	uuid string
+	tls  *tls.Config
+}
+
+const publishedBudgetAllowance = 4096
+
+func exercisePublishedFiniteBudget(t *testing.T, post func(string, any) map[string]any, baseURL string, user sessionClient, plan service.Plan, settledBefore int64, first, second publishedBudgetEntry, whileExhausted func()) {
+	t.Helper()
+	originalPlan := plan
+	const allowance = publishedBudgetAllowance
 	plan.QuotaBytes = settledBefore + allowance
 	post("services", plan)
 	defer post("services", originalPlan)
@@ -269,21 +708,20 @@ func provePublishedSharedBudget(t *testing.T, post func(string, any) map[string]
 		go func(index int) {
 			defer flows.Done()
 			<-start
-			entryPort, uuid := primaryPort, primaryUUID
-			var wireTLS *tls.Config
+			entry := first
 			if index%2 == 1 {
-				entryPort, uuid, wireTLS = port, secondUUID, clientTLS
+				entry = second
 			}
-			conn, err := dialPublishedEntry(entryPort, wireTLS)
+			conn, err := dialPublishedEntry(entry.port, entry.tls)
 			if err != nil {
 				return
 			}
 			defer conn.Close()
 			conn.SetDeadline(time.Now().Add(4 * time.Second))
-			credential, _ := hex.DecodeString(strings.ReplaceAll(uuid, "-", ""))
+			credential, _ := hex.DecodeString(strings.ReplaceAll(entry.uuid, "-", ""))
 			header := append([]byte{0}, credential...)
 			header = append(header, 0, 1, byte(targetPort>>8), byte(targetPort), 1, 127, 0, 0, 1)
-			header = append(header, bytes.Repeat([]byte("b"), 128<<10)...)
+			header = append(header, bytes.Repeat([]byte("b"), 256)...)
 			if _, err = conn.Write(header); err != nil {
 				return
 			}
@@ -294,25 +732,42 @@ func provePublishedSharedBudget(t *testing.T, post func(string, any) map[string]
 			if response[0] != 0 || response[1] != 0 {
 				return
 			}
+			_, _ = conn.Write(bytes.Repeat([]byte("b"), 128<<10))
 			n, _ := io.Copy(io.Discard, conn)
 			clientBytes.Add(n)
 		}(i)
 	}
+	defer func() {
+		echo.Close()
+		<-acceptDone
+		serving.Wait()
+	}()
 	close(start)
 	flows.Wait()
-	echo.Close()
-	<-acceptDone
-	serving.Wait()
 	transferred := targetBytes.Load() + clientBytes.Load()
 	if transferred <= 0 || transferred > allowance {
 		_, _, evidence := req(t, user.c, "GET", baseURL+"/api/me/overview", "", nil)
 		t.Fatalf("shared native finite budget exceeded or carried no payload: upstream=%d downstream=%d allowance=%d ledger=%s", targetBytes.Load(), clientBytes.Load(), allowance, evidence)
 	}
 	awaitPublishedUsage(t, user, baseURL, settledBefore+allowance, settledBefore+allowance)
-	code, out, rawText = req(t, user.c, "GET", baseURL+"/api/me/overview", "", nil)
+	code, out, rawText := req(t, user.c, "GET", baseURL+"/api/me/overview", "", nil)
 	if code != 200 || out["status"] != "exhausted" {
 		t.Fatalf("quota exhaustion not reflected in same ledger %d %s", code, rawText)
 	}
+	before := targetBytes.Load()
+	for _, entry := range []publishedBudgetEntry{first, second} {
+		if conn, err := openPublishedStreamWithTLS(entry.port, targetPort, entry.uuid, "after-exhaustion", entry.tls); err == nil {
+			conn.Close()
+			t.Fatalf("listener %d accepted replenishment-free traffic after quota exhaustion", entry.port)
+		}
+	}
+	if targetBytes.Load() != before {
+		t.Fatal("a denied post-exhaustion flow reached the echo target")
+	}
+	if whileExhausted != nil {
+		whileExhausted()
+	}
+	awaitPublishedUsage(t, user, baseURL, settledBefore+allowance, settledBefore+allowance)
 }
 func awaitPublishedUsage(t *testing.T, user sessionClient, baseURL string, rawBytes, weightedBytes int64) {
 	t.Helper()

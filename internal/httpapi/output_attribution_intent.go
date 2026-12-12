@@ -3,6 +3,7 @@ package httpapi
 import (
 	"crypto/rand"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -174,11 +175,12 @@ func (h *server) prepareAttributedOutputReservation(owner string, in outputCreat
 		if err := h.fleetRead(&proof, "published-routes", old.RouteID, &route, false); err != nil {
 			return result, proof, err
 		}
+		deploymentID := h.routeServerDeploymentID(&proof, route)
 		var cap principalDelegation
-		if err := h.fleetRead(&proof, "principal-delegations", route.DeploymentID, &cap, false); err != nil {
+		if err := h.fleetRead(&proof, "principal-delegations", deploymentID, &cap, false); err != nil {
 			return result, proof, meteringUnavailable("authorization_required", fmt.Errorf("self-service independent credentials have not been enabled for this route"))
 		}
-		if err := h.validatePrincipalDelegation(&proof, cap.ID, cap.Revision, owner, route.DeploymentID, now); err != nil {
+		if err := h.validatePrincipalDelegation(&proof, cap.ID, cap.Revision, owner, deploymentID, now); err != nil {
 			return result, proof, meteringUnavailable("authorization_unavailable", err)
 		}
 		if !containsID(cap.AllowedRouteIDs, route.ID) || !overview.EffectivePolicy.AllowsRoute(route.ID) {
@@ -191,7 +193,7 @@ func (h *server) prepareAttributedOutputReservation(owner string, in outputCreat
 		result.CapabilityRevisions[cap.ID] = cap.Revision
 		result.MigrationIDs[cap.ID] = "om_" + auth.Digest(owner + "/" + in.ID + "/" + revision + "/" + cap.ID)[:32]
 		var deployment ServerDeployment
-		if err := h.fleetRead(&proof, "server-deployments", route.DeploymentID, &deployment, false); err != nil {
+		if err := h.fleetRead(&proof, "server-deployments", deploymentID, &deployment, false); err != nil {
 			return result, proof, err
 		}
 		manifest, err := h.appliedPublishedPath(route.ID)
@@ -219,24 +221,52 @@ func (h *server) prepareAttributedOutputReservation(owner string, in outputCreat
 		if err != nil {
 			return result, proof, err
 		}
-		b := make([]byte, 16)
-		if _, err = rand.Read(b); err != nil {
-			return result, proof, err
-		}
-		b[6] = (b[6] & 0x0f) | 0x40
-		b[8] = (b[8] & 0x3f) | 0x80
-		uuid := fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
 		subject, err := auth.Token()
 		if err != nil {
 			return result, proof, err
 		}
-		principal := domain.ServerPrincipal{SubjectID: "sub_" + subject, AccountID: owner, RouteID: route.ID, CredentialVersion: "out_" + revision, Credential: domain.PrincipalCredential{UUID: uuid}, Action: action, PolicyRevision: deployment.IR.TopologyRevision, CycleID: "cycle_" + auth.Digest(overview.Cycle.Start.UTC().Format(time.RFC3339Nano))[:32]}
-		connection, err := domain.PublicPrincipalConnection(route, program.Listener, principal)
+		protocol := program.Listener.Connection.Protocol
+		needsUUID, needsPassword := domain.PrincipalCredentialFields(protocol)
+		if !needsUUID && !needsPassword {
+			return result, proof, fmt.Errorf("listener protocol %q does not support independent per-output credentials", protocol)
+		}
+		var cred domain.PrincipalCredential
+		if needsUUID {
+			b := make([]byte, 16)
+			if _, err = rand.Read(b); err != nil {
+				return result, proof, err
+			}
+			b[6] = (b[6] & 0x0f) | 0x40
+			b[8] = (b[8] & 0x3f) | 0x80
+			cred.UUID = fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
+		}
+		if needsPassword {
+			if size := domain.ShadowsocksUserKeySize(program.Listener.Connection.Method); protocol == "shadowsocks" && size > 0 {
+				key := make([]byte, size)
+				if _, err = rand.Read(key); err != nil {
+					return result, proof, err
+				}
+				cred.Password = base64.StdEncoding.EncodeToString(key)
+			} else {
+				cred.Password, err = auth.Token()
+				if err != nil {
+					return result, proof, err
+				}
+			}
+		}
+		if domain.PrincipalUsesUsername(protocol) {
+			cred.Username = "sub_" + subject
+		}
+		if protocol == "vless" && old.Connection.Flow != "" {
+			cred.Flow = old.Connection.Flow
+		}
+		principal := domain.ServerPrincipal{SubjectID: "sub_" + subject, AccountID: owner, RouteID: route.ID, CredentialVersion: "out_" + revision, Credential: cred, Action: action, PolicyRevision: deployment.IR.TopologyRevision, CycleID: "cycle_" + auth.Digest(overview.Cycle.Start.UTC().Format(time.RFC3339Nano))[:32]}
+		connection, err := domain.PublicPrincipalConnectionForPrograms(route, program.Listener, deployment.IR.Programs, principal)
 		if err != nil {
 			return result, proof, err
 		}
 		grantID := "og_" + auth.Digest(owner + "/" + in.ID + "/" + revision + "/" + originalID)[:32]
-		grant := PublicEntryGrant{ID: grantID, UserID: owner, OutputID: in.ID, OutputRevision: revision, RouteID: route.ID, PublishedRouteID: route.ID, SubjectID: principal.SubjectID, DeploymentID: route.DeploymentID, Name: old.Name, CredentialVersion: principal.CredentialVersion, Connection: connection}
+		grant := PublicEntryGrant{ID: grantID, UserID: owner, OutputID: in.ID, OutputRevision: revision, RouteID: route.ID, PublishedRouteID: route.ID, SubjectID: principal.SubjectID, DeploymentID: deploymentID, Name: old.Name, CredentialVersion: principal.CredentialVersion, Connection: connection}
 		result.Output.Attribution.Grants[originalID] = grantID
 		result.Plans = append(result.Plans, attributedPrincipalPlan{OriginalGrantID: originalID, Grant: grant, Principal: principal, InstanceID: program.Instance.ID, EntryID: program.Listener.ID})
 	}

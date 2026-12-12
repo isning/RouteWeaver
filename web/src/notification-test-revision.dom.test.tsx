@@ -33,6 +33,7 @@ afterEach(() => {
 async function mount() {
   let settings = {
     revision: 1,
+    dailyReportUtcHour: undefined as number | undefined,
     inApp: true,
     quotaPercent: [80],
     expiryHours: [24],
@@ -49,10 +50,15 @@ async function mount() {
       to: ["old@example.test"],
     },
     webhook: { enabled: true, automatic: false, url: "https://old.example" },
+    discord: { enabled: false, automatic: false },
+    discordWebhookSet: false,
+    telegram: { enabled: false, automatic: false, chatId: "" },
+    telegramBotTokenSet: false,
     smtpPasswordSet: false,
     webhookSecretSet: true,
   };
   const writes: any[] = [];
+  const saves: any[] = [];
   let read: () => Promise<Response> = async () => json(settings);
   let test: () => Promise<Response> = async () => json({ status: "queued" });
   vi.stubGlobal(
@@ -61,6 +67,17 @@ async function mount() {
       if (url.endsWith("/notifications/test") && init?.method === "POST") {
         writes.push(JSON.parse(String(init.body)));
         return test();
+      }
+      if (url.endsWith("/notification-settings") && init?.method === "PUT") {
+        const input = JSON.parse(String(init.body));
+        saves.push(input);
+        settings = {
+          ...settings, revision: settings.revision + 1,
+          dailyReportUtcHour: input.dailyReportUtcHour ?? undefined,
+          discord: input.discord, discordWebhookSet: Boolean(input.discordWebhookURL),
+          telegram: input.telegram, telegramBotTokenSet: Boolean(input.telegramBotToken),
+        };
+        return json(settings);
       }
       if (init?.method && init.method !== "GET")
         throw new Error("Unexpected write");
@@ -85,6 +102,7 @@ async function mount() {
   return {
     client,
     writes,
+    saves,
     view,
     change: () => {
       settings = {
@@ -319,3 +337,63 @@ it.each([
       expect(screen.queryByText("测试通知已进入发送队列")).toBeNull();
   },
 );
+
+it("saves a write-only Discord URL and tests the reviewed channel", async () => {
+  const state = await mount();
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Discord 通知" }));
+  const trigger = screen.getByRole("button", { name: "发送 Discord 测试" });
+  expect(trigger).toHaveProperty("disabled", true);
+  await user.click(screen.getByRole("switch", { name: "启用 Discord 渠道" }));
+  const input = screen.getByLabelText("Discord Webhook 地址", { selector: "input" });
+  const fixture = "https://discord.com/api/webhooks/123/fixture-only";
+  fireEvent.change(input, { target: { value: fixture } });
+  await user.click(screen.getByRole("button", { name: "保存通知设置" }));
+  await waitFor(() => expect(state.saves).toHaveLength(1));
+  expect(state.saves[0]).toMatchObject({ discord: { enabled: true, automatic: false }, discordWebhookURL: fixture });
+  await waitFor(() => expect(trigger).toHaveProperty("disabled", false));
+  expect(input).toHaveProperty("value", "");
+  await user.click(trigger);
+  expect(within(modal()).getByText(/Discord 频道/)).toBeTruthy();
+  await user.click(within(modal()).getByRole("button", { name: "发送测试" }));
+  await waitFor(() => expect(state.writes).toEqual([{ channel: "discord", expectedSettingsRevision: 2 }]));
+});
+
+it("saves the Telegram chat and tests the reviewed revision without repeating the token", async () => {
+  const state = await mount();
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Telegram 通知" }));
+  const trigger = screen.getByRole("button", { name: "发送 Telegram 测试" });
+  expect(trigger).toHaveProperty("disabled", true);
+  await user.click(screen.getByRole("switch", { name: "启用 Telegram 渠道" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Telegram 聊天" }), { target: { value: "-100123" } });
+  const token = screen.getByLabelText("Telegram Bot token", { selector: "input" });
+  fireEvent.change(token, { target: { value: "123:fixture-only" } });
+  await user.click(screen.getByRole("button", { name: "保存通知设置" }));
+  await waitFor(() => expect(state.saves).toHaveLength(1));
+  expect(state.saves[0]).toMatchObject({
+    telegram: { enabled: true, automatic: false, chatId: "-100123" }, telegramBotToken: "123:fixture-only",
+  });
+  await waitFor(() => expect(trigger).toHaveProperty("disabled", false));
+  expect(token).toHaveProperty("value", "");
+  await user.click(trigger);
+  expect(within(modal()).getByText(/-100123/)).toBeTruthy();
+  await user.click(within(modal()).getByRole("button", { name: "发送测试" }));
+  await waitFor(() => expect(state.writes).toEqual([{ channel: "telegram", expectedSettingsRevision: 2 }]));
+});
+
+it("saves midnight UTC and can turn the daily report off", async () => {
+  const state = await mount();
+  const user = userEvent.setup();
+  const schedule = () => screen.getByRole("combobox", { name: "发送时间（UTC）" });
+  await user.click(schedule());
+  await user.click(screen.getByText("00:00 UTC"));
+  await user.click(screen.getByRole("button", { name: "保存通知设置" }));
+  await waitFor(() => expect(state.saves[0]).toMatchObject({ dailyReportUtcHour: 0 }));
+  await waitFor(() => expect(state.client.getQueryData(["notification-settings"])).toMatchObject({ revision: 2 }));
+  await user.click(schedule());
+  const picker = screen.getByRole("listbox");
+  await user.click(within(picker).getByText("关闭"));
+  await user.click(screen.getByRole("button", { name: "保存通知设置" }));
+  await waitFor(() => expect(state.saves[1]).toMatchObject({ dailyReportUtcHour: null }));
+});

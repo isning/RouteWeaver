@@ -3,12 +3,88 @@ package httpapi_test
 import (
 	"encoding/base64"
 	"encoding/json"
+	"net/http"
 	"reflect"
 	"routeweaver/internal/domain"
+	"routeweaver/internal/httpapi"
 	"routeweaver/internal/render"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
+
+func TestStaticDNSAnswersPersistAndPublishForSupportedClients(t *testing.T) {
+	targets := []render.Target{
+		{AdapterID: "xray", Version: render.ClientXrayVersion},
+		{AdapterID: "sing-box", Version: render.SingBoxVersion},
+	}
+	for _, target := range targets {
+		t.Run(target.AdapterID, func(t *testing.T) {
+			s, srv := makeServer(t)
+			u := inviteClient(t, s, srv, "static-dns-owner")
+			p := templateTestProfile("static-dns", target)
+			p.IR.Runtime.DNS = &domain.DNSIntent{
+				Servers: []domain.DNSResolver{{ID: "default", Type: "udp", Address: "1.1.1.1"}}, Final: "default",
+				Rules: []domain.DNSRule{{Match: "domain", Domain: "service.example", Addresses: []string{"192.0.2.40", "2001:db8::40"}}},
+			}
+			code, _, raw := req(t, u.c, "POST", srv.URL+"/api/me/profiles", u.csrf, p)
+			if code != 200 {
+				t.Fatalf("save profile: %d %s", code, raw)
+			}
+			code, _, raw = req(t, u.c, "GET", srv.URL+"/api/me/profiles/static-dns", "", nil)
+			if code != 200 {
+				t.Fatalf("read profile: %d %s", code, raw)
+			}
+			var stored httpapi.Profile
+			if err := json.Unmarshal([]byte(raw), &stored); err != nil {
+				t.Fatal(err)
+			}
+			if got := stored.IR.Runtime.DNS.Rules[0].Addresses; !reflect.DeepEqual(got, []string{"192.0.2.40", "2001:db8::40"}) {
+				t.Fatalf("saved static DNS answers differ: %#v", got)
+			}
+			code, preview, raw := req(t, u.c, "POST", srv.URL+"/api/me/profiles/static-dns/preview", u.csrf, map[string]any{})
+			if code != 200 || preview["valid"] != true {
+				t.Fatalf("preview profile: %d %s", code, raw)
+			}
+			code, output, raw := req(t, u.c, "POST", srv.URL+"/api/me/outputs", u.csrf, map[string]any{"id": "static-dns-output", "name": "Static DNS", "profileId": "static-dns"})
+			if code != 201 {
+				t.Fatalf("create output: %d %s", code, raw)
+			}
+			files := downloadBundle(t, u.c, srv.URL+output["downloadPath"].(string))
+			artifact := target.AdapterID + ".json"
+			var config map[string]any
+			if err := yaml.Unmarshal(files[artifact], &config); err != nil {
+				t.Fatal(err)
+			}
+			if config["dns"] == nil {
+				t.Fatalf("published %s client config omitted static DNS intent", target.AdapterID)
+			}
+		})
+	}
+}
+
+func TestStaticDNSAnswersPublishForMihomo(t *testing.T) {
+	s, srv := makeServer(t)
+	u := inviteClient(t, s, srv, "mihomo-static-dns-owner")
+	p := templateTestProfile("mihomo-static-dns", render.Target{AdapterID: "mihomo", Version: render.MihomoVersion})
+	p.IR.Runtime.DNS = &domain.DNSIntent{
+		Servers: []domain.DNSResolver{{ID: "default", Type: "udp", Address: "1.1.1.1"}}, Final: "default",
+		Rules: []domain.DNSRule{{Match: "domain", Domain: "service.example", Addresses: []string{"192.0.2.40"}}},
+	}
+	code, _, raw := req(t, u.c, "POST", srv.URL+"/api/me/profiles", u.csrf, p)
+	if code != 200 {
+		t.Fatalf("save profile: %d %s", code, raw)
+	}
+	code, output, raw := req(t, u.c, "POST", srv.URL+"/api/me/outputs", u.csrf, map[string]string{"id": "mihomo-static-dns-output", "name": "Static DNS", "profileId": p.ID})
+	if code != 201 {
+		t.Fatalf("publish Mihomo static DNS profile: %d %s", code, raw)
+	}
+	code, _, feed := req(t, http.DefaultClient, "GET", srv.URL+output["feedPath"].(string), "", nil)
+	if code != 200 || !strings.Contains(feed, `"service.example"`) || !strings.Contains(feed, "192.0.2.40") {
+		t.Fatalf("Mihomo static DNS answer missing from published feed: %d %s", code, feed)
+	}
+}
 
 // API/render composition only: no resolver queries, TUN activation or native process.
 func TestStructuredRuntimeAndOwnedRuleVersionPublication(t *testing.T) {

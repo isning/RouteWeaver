@@ -25,6 +25,12 @@ const preview = {
 };
 const target = `restore_${"a".repeat(43)}.db`;
 function mount() {
+  const archiveFetch = globalThis.fetch;
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
+    String(input) === "/api/admin/backups/schedule"
+      ? Promise.resolve(json({ configured: false }))
+      : archiveFetch(input, init),
+  );
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });

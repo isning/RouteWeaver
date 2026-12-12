@@ -145,12 +145,6 @@ for (const origin of ["create-and-save", "save", "refresh"] as const) {
           editor.getByLabelText("节点链接或配置内容"),
           initial.content!,
         );
-        await user.click(
-          editor.getByRole("combobox", { name: "更新应用方式" }),
-        );
-        await user.click(
-          await screen.findByRole("option", { name: "手动应用" }),
-        );
         await user.click(editor.getByRole("button", { name: "导入来源" }));
         await screen.findByText("来源已添加", { exact: true });
         expect(current!.id).not.toBe(initial.id);

@@ -131,7 +131,7 @@ func TestFleetGuardedCreationLostResponseHasOneRecoverablePlannedBatch(t *testin
 	if !reflect.DeepEqual(before, after) || after.LeaseSeconds != 300 || after.Fingerprint != input["expectedFingerprint"] {
 		t.Fatalf("retry changed immutable creation identity: %+v", after)
 	}
-	if after.ActorID != "operator" || after.Action != "configure" || after.DeploymentID != "fleet-deployment" || after.ContinuousService || after.SourceBatchID != "" || after.TargetReleaseID != "" || !reflect.DeepEqual(after.TargetIDs, []string{"fleet-a", "fleet-b"}) || !reflect.DeepEqual(after.Stages, [][]string{{"fleet-a"}, {"fleet-b"}}) {
+	if after.ActorID != "operator" || after.Action != "configure" || after.DeploymentID != "fleet-deployment" || after.ContinuousService || after.SourceBatchID != "" || !reflect.DeepEqual(after.TargetIDs, []string{"fleet-a", "fleet-b"}) || !reflect.DeepEqual(after.Stages, [][]string{{"fleet-a"}, {"fleet-b"}}) {
 		t.Fatalf("recovered batch differs from the reviewed request and authenticated actor: %+v", after)
 	}
 }

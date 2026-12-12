@@ -122,9 +122,9 @@ func (h *server) outputAccessReadiness(owner string, output Output) (outputAcces
 	return outputAccessReady, nil
 }
 
-// authorizeOutputDelivery separates account security from platform transport
-// entitlement. Private-airport conversion does not consume platform quota.
-// A nonnil overview belongs only to an output using frozen platform credentials.
+// authorizeOutputDelivery checks the account authorization for every published
+// feed. Private output delivery does not itself consume platform quota; only an
+// output using frozen platform credentials receives the overview for metadata.
 func (h *server) authorizeOutputDelivery(owner string, output Output) (*Overview, error) {
 	var account store.Account
 	var user domain.User
@@ -135,14 +135,45 @@ func (h *server) authorizeOutputDelivery(owner string, output Output) (*Overview
 		return nil, fmt.Errorf("subscription account is unavailable")
 	}
 	if len(output.PlatformDependencies) == 0 {
+		policy, err := h.s.EffectivePolicy(owner, time.Now())
+		if err != nil {
+			return nil, fmt.Errorf("subscription authorization could not be checked: %w", err)
+		}
+		if policy.Status == "not-started" {
+			return nil, fmt.Errorf("subscription authorization has not started")
+		}
 		return nil, nil
 	}
 	overview, err := h.overview(owner, time.Now())
 	if err != nil || overview.Status != "active" {
-		return nil, fmt.Errorf("platform subscription access inactive")
+		return nil, fmt.Errorf("subscription access inactive")
+	}
+	var attributedByGrant map[string]string
+	var attributedReader attributedOutputReader
+	if output.Attribution != nil {
+		attributedByGrant = make(map[string]string, len(output.Attribution.Grants))
+		for profileEntryID, grantID := range output.Attribution.Grants {
+			attributedByGrant[grantID] = profileEntryID
+		}
+		attributedReader = attributedOutputReader{
+			inputs:      newTemplateInputs(h.s),
+			owner:       owner,
+			outputID:    output.ID,
+			attribution: output.Attribution,
+		}
 	}
 	for _, dependency := range output.PlatformDependencies {
-		entry, err := h.resolveEntry(owner, dependency.ID)
+		var entry domain.ClientEndpoint
+		var err error
+		if output.Attribution != nil {
+			if profileEntryID, ok := attributedByGrant[dependency.ID]; ok {
+				entry, err = h.resolveEntryWithReader(owner, profileEntryID, attributedReader)
+			} else {
+				err = fmt.Errorf("isolated credential does not belong to this output")
+			}
+		} else {
+			entry, err = h.resolveEntry(owner, dependency.ID)
+		}
 		if err != nil || len(entry.Provenance) != 1 || entry.Provenance[0].SourceID != dependency.RouteID || entry.Provenance[0].SnapshotID != dependency.CredentialVersion || connectionDigest(entry.Connection) != dependency.ConnectionDigest {
 			return nil, fmt.Errorf("published platform credentials are no longer eligible; publish an updated subscription")
 		}

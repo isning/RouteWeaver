@@ -35,7 +35,7 @@ func (f *hostFixtureTransport) ReceiveHostAssignments(ctx context.Context) (cont
 	}
 }
 func hostTestAssignment(id string) controlprotocol.HostAssignment {
-	return controlprotocol.HostAssignment{Instance: domain.CoreInstance{ID: id, HostID: "host", AdapterID: "routeweaver/xray", Version: "26.10.31"}, Scope: Scope{NodeID: "host", InstanceID: id, EnrollmentEpoch: "epoch-" + id}, Token: "synthetic-token-" + id}
+	return controlprotocol.HostAssignment{Instance: domain.CoreInstance{ID: id, HostID: "host", AdapterID: ManagedXrayID, Version: ManagedXrayVersion}, Scope: Scope{NodeID: "host", InstanceID: id, EnrollmentEpoch: "epoch-" + id}, Token: "synthetic-token-" + id}
 }
 func hostTestManifest(items ...controlprotocol.HostAssignment) controlprotocol.HostAssignments {
 	if items == nil {

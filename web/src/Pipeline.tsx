@@ -9,6 +9,7 @@ import { DraftIntegerInput, exactDraftInteger } from "./draft-integer";
 import { ActionButton } from "@/ui-patterns/actions";
 import { ChoiceSelect, MultiChoice } from "@/ui-patterns/choice-select";
 import { Input } from "@/components/ui/input";
+import { InlineEmpty } from "./components";
 import { ArrowDown, ArrowUp, Trash2, Plus } from "lucide-react";
 import type { EndpointFilter, PipelineStep } from "./types";
 import { moveItem, newStep } from "./model";
@@ -53,7 +54,7 @@ export function FilterFields({
         <ChoiceSelect
           clearable
           value={value.protocol || undefined}
-          options={["socks", "shadowsocks", "vless"].map((v) => ({
+          options={["vless", "vmess", "trojan", "shadowsocks", "hysteria2", "tuic", "anytls", "socks", "http", "wireguard"].map((v) => ({
             value: v,
             label: v,
           }))}
@@ -122,9 +123,9 @@ export function StepsEditor({
         />
       </div>
       {!value.length && emptyText && (
-        <div className="inline-empty rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
+        <InlineEmpty className="text-center">
           {emptyText}
-        </div>
+        </InlineEmpty>
       )}
       {value.map((step, index) => (
         <div

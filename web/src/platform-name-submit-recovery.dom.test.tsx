@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import {
   act,
   cleanup,
@@ -21,6 +21,10 @@ const json = (value: unknown, status = 200) =>
     headers: { "Content-Type": "application/json" },
   });
 const clients: QueryClient[] = [];
+beforeAll(async () => {
+  // Keep route-module loading outside the save and recovery assertions.
+  await import("./Admin");
+});
 beforeEach(() => {
   setToken("");
   setCSRF("");

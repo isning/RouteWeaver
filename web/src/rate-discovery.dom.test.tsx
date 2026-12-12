@@ -35,7 +35,7 @@ it("finds rate versions by route without losing missing routes or calling writes
   expect(screen.getByRole("cell", { name: "1×" })).toBeTruthy();
   await userEvent.type(search, "missing");
   expect(screen.getByText("没有匹配的倍率记录")).toBeTruthy();
-  expect(screen.queryByText("未设置倍率版本的线路按 1× 扣量")).toBeNull();
+  expect(screen.queryByText("未单独设置倍率的线路默认按 1×（即实际流量 1:1）扣减额度")).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "清除筛选" }));
   expect(document.activeElement).toBe(search);
   await userEvent.click(within(tools).getByRole("combobox", { name: "筛选倍率线路" }));

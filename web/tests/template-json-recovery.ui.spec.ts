@@ -26,6 +26,7 @@ for (const width of [1440, 390]) {
     requireLoopback(baseURL);
     const origin = new URL(baseURL!).origin;
     const fixtures: Record<string, unknown> = {
+      "/api/branding": { name: "RouteWeaver", timezone: "UTC+8", registration: "invite" },
       "/api/auth/me": { user: { id: "admin", name: "Template admin", role: "admin" }, csrfToken: "synthetic-template-csrf" },
       "/api/templates": [],
       "/api/me/template-bindings": [],
@@ -70,13 +71,13 @@ for (const width of [1440, 390]) {
         reads.push(url.pathname);
         return route.fulfill({ json: fixtures[url.pathname] });
       }
-      if (!(url.pathname === "/" || url.pathname.startsWith("/assets/") || url.pathname === "/favicon.ico")) return refuse();
+      if (!(url.pathname === "/" || url.pathname.startsWith("/assets/") || (url.pathname === "/favicon.ico" || url.pathname === "/theme-init.js" || url.pathname === "/icons/app-192.png"))) return refuse();
       return route.continue();
     });
     const inventory = new Inventory(page, info, "admin", "templates");
     const failures: unknown[] = [];
     const measurements: unknown[] = [];
-    const dialog = page.getByRole("dialog", { name: "发布共享模板", exact: true });
+    const dialog = page.getByRole("region", { name: "发布共享模板", exact: true });
     const shared = dialog.getByRole("textbox", { name: "共享结构", exact: true });
     // Capture original viewport and geometry before recovery assertions. These
     // independent evidence failures cannot replace the primary task failure.

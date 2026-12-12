@@ -9,7 +9,7 @@ import { DiagnosticStartForm } from "./Diagnostics";
 
 const session = { user: { id: "admin-a", role: "admin", name: "Admin" }, csrfToken: "secret-not-for-storage" };
 const target = { id: "target", nodeId: "host", name: "Owned target", url: "https://example.test/probe", methods: ["connectivity" as const] };
-const instance = { id: "core", hostId: "host", name: "Core", adapterId: "routeweaver/xray", version: "26.10.31" };
+const instance = { id: "core", hostId: "host", name: "Core", adapterId: "routeweaver/managed-xray", version: "26.10.31-rw1" };
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "Content-Type": "application/json" } });
 const key = "routeweaver.diagnostic-request.v1.admin-a";
 function mount(onCreated = vi.fn()) {
@@ -90,7 +90,9 @@ it("preserves corrupt bytes until explicit consequence-aware confirmation, witho
   }));
   mount();
   await userEvent.click(await screen.findByRole("button", { name: "清除无法读取的记录" }));
-  await screen.findByText("这不会取消原测试，但会重置此窗口的测试设置。原测试可能已产生流量，重新提交可能重复产生流量。请先检查节点测试记录。");
+  await screen.findByText("这不会取消原测试，但会重置此窗口的测试设置。");
+  await screen.findByText("原测试可能已产生流量，重新提交可能重复产生流量。");
+  await screen.findByText("请先检查节点测试记录。");
   expect(sessionStorage.getItem(key)).toBe("broken record");
   await userEvent.click(screen.getByRole("button", { name: "保留记录" }));
   expect(sessionStorage.getItem(key)).toBe("broken record");

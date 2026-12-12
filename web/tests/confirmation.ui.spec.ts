@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { touchTargetMinimum } from "./target-size";
 import { waitForConfirmedWorkspace } from "./ui-workspace-confirmation";
 async function login(page: Page) {
   await page.goto("/");
@@ -61,7 +62,7 @@ for (const width of [390, 320])
       );
     console.log("CONFIRM_GEOMETRY", JSON.stringify({ width, dimensions }));
     for (const b of dimensions)
-      expect.soft(b.height).toBeGreaterThanOrEqual(44);
+      expect.soft(b.height).toBeGreaterThanOrEqual(touchTargetMinimum(page));
     for (const b of dimensions) expect.soft(b.marginInlineStart).toBe("0px");
     if (width === 320) expect.soft(dimensions[0].left).toBe(dimensions[1].left);
     await expect

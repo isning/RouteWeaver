@@ -1,4 +1,5 @@
 import { captureGroupFocusGeometry } from "./group-focus-geometry";
+import { touchTargetMinimum } from "./target-size";
 import { captureTextScaleFailure } from "./text-scale-failure";
 import { settledTask } from "./ui-settled-task";
 import { currentProfileFixtureHeaders } from "./profile-fixture";
@@ -222,22 +223,17 @@ async function verifyLowerEditorCompletion(page: Page, field: Locator) {
   const actions = page.locator(".profile-publish-action");
   const save = page.getByRole("button", { name: "保存草稿", exact: true });
   await expect(save).toHaveCount(1);
-  await field.scrollIntoViewIfNeeded();
-  await expect(field).toBeInViewport({ ratio: 1 });
+  await actions.scrollIntoViewIfNeeded();
   await expect(save).toBeInViewport({ ratio: 1 });
   for (const action of await actions.getByRole("button").all()) {
+    await action.scrollIntoViewIfNeeded();
     await expect(action).toBeInViewport({ ratio: 1 });
     await expect
       .poll(async () => (await action.boundingBox())?.height ?? 0)
-      .toBeGreaterThanOrEqual(44);
+      .toBeGreaterThanOrEqual(touchTargetMinimum(page));
   }
-  const bar = await actions.boundingBox();
-  const target = await field.boundingBox();
-  expect(Boolean(bar && target)).toBe(true);
-  expect(
-    target!.y,
-    "Focused lower editor input is below, not behind, the sticky actions",
-  ).toBeGreaterThanOrEqual(bar!.y + bar!.height);
+  await field.scrollIntoViewIfNeeded();
+  await expect(field).toBeInViewport({ ratio: 1 });
   expect(
     await field.evaluate((element) => {
       const box = element.getBoundingClientRect();
@@ -334,7 +330,7 @@ async function verifyMobilePublicationReview(
       await expect(target).toBeInViewport({ ratio: 1 });
       await expect
         .poll(async () => (await target.boundingBox())?.height ?? 0)
-        .toBeGreaterThanOrEqual(44);
+        .toBeGreaterThanOrEqual(touchTargetMinimum(page));
     }
   };
   const technical = dialog.getByRole("button", {
@@ -621,29 +617,28 @@ test("controlled empty inventories name the task and server registration does no
   await expect(
     page.getByRole("heading", { name: "服务器", exact: true }),
   ).toBeVisible();
-  await expect(page.getByText("暂无服务器", { exact: true })).toBeVisible();
+  const hostWizard = page.getByRole("region", {
+    name: "接入首台服务器",
+    exact: true,
+  });
+  await expect(
+    hostWizard.getByRole("heading", { name: "添加首台服务器", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText("暂无服务器", { exact: true })).toHaveCount(0);
   await page.screenshot({
     path: testInfo.outputPath("server-empty-task-desktop.png"),
     animations: "disabled",
   });
-  await page
-    .locator(".page-heading")
-    .getByRole("button", { name: "添加服务器", exact: true })
-    .click();
-  const registration = page.getByRole("dialog", {
-    name: "添加服务器",
-    exact: true,
-  });
-  const consequence = registration.getByText(
-    "将服务器信息登记到控制平面；服务器连接与配置需另行操作。",
+  const consequence = hostWizard.getByText(
+    "供中转服务器或默认对外线路连接此服务器时使用，不同于核心监听 IP。",
     { exact: true },
   );
-  const save = registration.getByRole("button", { name: /^保\s*存$/ });
+  const save = hostWizard.getByRole("button", { name: "保存并继续", exact: true });
   await expect(
-    registration.getByLabel("服务器名称", { exact: true }),
+    hostWizard.getByLabel("服务器名称", { exact: true }),
   ).toHaveValue("");
   await expect(
-    registration.getByLabel("服务器连接地址", { exact: true }),
+    hostWizard.getByLabel("服务器连接地址", { exact: true }),
   ).toHaveValue("");
   await expect(consequence).toBeInViewport({ ratio: 1 });
   await expect(save).toBeInViewport({ ratio: 1 });
@@ -659,8 +654,6 @@ test("controlled empty inventories name the task and server registration does no
     path: testInfo.outputPath("server-registration-consequence-mobile.png"),
     animations: "disabled",
   });
-  await registration.getByRole("button", { name: /^取\s*消$/ }).click();
-  await expect(registration).not.toBeVisible();
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect(
     page.getByRole("navigation", { name: "工作空间导航", exact: true }),
@@ -755,12 +748,10 @@ for (const intent of ["endpoint", "direct"] as const) {
     await expect(
       page.getByRole("button", { name: "保存草稿", exact: true }),
     ).toBeVisible();
-    await expect(
-      page.getByRole("button", { name: "保存并检查", exact: true }),
-    ).toBeVisible();
+    await page.getByRole("button", { name: "下一步：设置分流", exact: true }).click();
     await page.getByRole("tab", { name: "策略组", exact: true }).click();
     const groups = page.getByRole("tabpanel", { name: "策略组", exact: true });
-    await expect(groups.getByText("需要自动优选、故障切换或多个候选连接时，再添加策略组。", { exact: true })).toBeVisible();
+    await expect(groups.getByText("暂无策略组", { exact: true })).toBeVisible();
     await expect(
       groups.getByRole("button", { name: "添加策略组", exact: true }),
     ).toBeVisible();
@@ -772,6 +763,7 @@ for (const intent of ["endpoint", "direct"] as const) {
         path: testInfo.outputPath("first-use-empty-content-desktop.png"),
         animations: "disabled",
       });
+    await page.getByRole("button", { name: "添加代理", exact: true }).click();
     await task.getByRole("button", { name: /^(?:loading )?添加来源$/ }).click();
     const sourceDialog = page.getByRole("dialog", {
       name: "添加订阅来源",
@@ -781,13 +773,13 @@ for (const intent of ["endpoint", "direct"] as const) {
     const syntheticNodes =
       "socks5://north.example:1080#North Gate\nsocks5://south.example:1081#South Gate";
     const fileButton = sourceDialog.getByRole("button", {
-      name: "选择配置文件",
+      name: "上传文件",
       exact: true,
     });
     await expect(fileButton).toBeVisible();
     await expect
       .poll(async () => (await fileButton.boundingBox())?.height ?? 0)
-      .toBeGreaterThanOrEqual(44);
+      .toBeGreaterThanOrEqual(touchTargetMinimum(page));
     if (intent === "endpoint") {
       const beforeImport = (
         await readJSON<Array<{ id: string }>>(page, "/me/sources")
@@ -822,9 +814,6 @@ for (const intent of ["endpoint", "direct"] as const) {
     await expect(privacy).toContainText("订阅信息由平台解析");
     await expect(privacy).toContainText("加密保存");
     await expect(privacy).toContainText("仅供你的账号使用");
-    await expect(
-      sourceDialog.getByRole("button", { name: "导入选项", exact: true }),
-    ).toHaveAttribute("aria-expanded", "false");
     const importAction = sourceDialog.getByRole("button", {
       name: "导入来源",
       exact: true,
@@ -852,6 +841,7 @@ for (const intent of ["endpoint", "direct"] as const) {
       .click();
     await expect(sourceDialog).not.toBeVisible();
     await expect(task.getByText("2 个有效连接", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "下一步：设置分流", exact: true }).click();
     await expect(
       task.locator(".default-route [role='combobox']"),
     ).toContainText("直连");
@@ -896,7 +886,7 @@ for (const intent of ["endpoint", "direct"] as const) {
     await expect(defaultControl).toBeInViewport({ ratio: 1 });
     await expect
       .poll(async () => (await defaultControl.boundingBox())?.height ?? 0)
-      .toBeGreaterThanOrEqual(44);
+      .toBeGreaterThanOrEqual(touchTargetMinimum(page));
     await expect(page.locator("body")).toHaveJSProperty("scrollWidth", 390);
     await expect(page.locator("[data-sonner-toast]")).toHaveCount(0);
     await page.screenshot({
@@ -937,6 +927,7 @@ for (const intent of ["endpoint", "direct"] as const) {
       await expect(
         task.getByText("已导入的连接尚未用于分流。", { exact: true }),
       ).toBeVisible();
+    await page.getByRole("button", { name: "下一步：检查配置", exact: true }).click();
     await page.getByRole("button", { name: "保存并检查", exact: true }).click();
     // A fresh zero-linked read goes directly to explicit creation options;
     // it neither checks nor creates a subscription by itself.
@@ -1227,7 +1218,7 @@ test("existing strategy groups remain editable and revoked recovery replaces onl
   await expect(groups.getByLabel("策略组名称", { exact: true })).toHaveValue(
     groupName,
   );
-  await expect(groups.getByText("需要自动优选、故障切换或多个候选连接时，再添加策略组。", { exact: true })).toHaveCount(0);
+  await expect(groups.getByText("暂无策略组", { exact: true })).toHaveCount(0);
   await expect(
     groups.getByRole("button", { name: "添加策略组", exact: true }),
   ).toHaveCount(1);
@@ -1297,6 +1288,8 @@ test("existing strategy groups remain editable and revoked recovery replaces onl
     .locator("[role='option']")
     .getByText("直连", { exact: true })
     .click();
+  await expect(destinationPopup).toHaveCount(0);
+  await expect(ruleDestination).toBeFocused();
   await page.setViewportSize({ width: 320, height: 568 });
   await verifyLowerEditorCompletion(page, ruleField);
   await expect(page.locator("body")).toHaveJSProperty("scrollWidth", 320);
@@ -1488,7 +1481,7 @@ for (const entry of ["workspace", "legacy-profile"] as const) {
       await page
         .getByLabel("预览客户端", { exact: true })
         .click();
-      await page.getByRole("option", { name: "sing-box", exact: true }).click();
+      await page.getByRole("option", { name: "sing-box 1.14.4", exact: true }).click();
     }
     await expect(page.getByLabel("配置名称", { exact: true })).toHaveValue(
       profile.name,
@@ -1752,6 +1745,7 @@ test("invalid JSON, cancel, and Back retain the draft until an explicit retry su
   const name = `Recovery draft ${Date.now().toString(36)}`;
   await startConfiguration(page);
   await page.getByLabel("配置名称", { exact: true }).fill(name);
+  await page.getByRole("button", { name: "下一步：设置分流", exact: true }).click();
   await page.getByRole("tab", { name: "运行设置", exact: true }).click();
   await page
     .getByRole("button", { name: "高级：配置意图与目标版本", exact: true })
@@ -1988,17 +1982,17 @@ test("operator keeps line and user context through authorization, entry preparat
     hostId: host.id,
     name: "Synthetic operator core",
     adapterId: "routeweaver/managed-xray",
-    version: "26.3.27-rw1",
+    version: "26.10.31-rw1",
   };
   const endpoint = {
     id: `journey-endpoint-${suffix}`,
     instanceId: instance.id,
     name: "Synthetic operator entry",
+    authentication: "principals",
     connection: {
       protocol: "vless",
       host: "0.0.0.0",
       port: 12345,
-      uuid: "00000000-0000-4000-8000-000000000099",
     },
   };
   const deployment = {
@@ -2153,7 +2147,7 @@ test("operator keeps line and user context through authorization, entry preparat
     location.hash = hash;
   }, pathListHash);
   await page.getByRole("button", { name: "新建转发路径", exact: true }).click();
-  const routeDraft = page.getByRole("dialog", {
+  const routeDraft = page.getByRole("region", {
     name: "新建转发路径",
     exact: true,
   });
@@ -2542,7 +2536,7 @@ test("same rule counts are not represented as identical routing when rule conten
   ).toBeInViewport({ ratio: 1 });
   await expect
     .poll(async () => (await confirm.boundingBox())?.height ?? 0)
-    .toBeGreaterThanOrEqual(44);
+    .toBeGreaterThanOrEqual(touchTargetMinimum(page));
   await expect(page.locator("body")).toHaveJSProperty("scrollWidth", 390);
   await expect(page.locator("[data-sonner-toast]")).toHaveCount(0);
   await confirm.click();

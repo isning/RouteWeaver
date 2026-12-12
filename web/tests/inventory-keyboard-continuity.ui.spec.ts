@@ -56,6 +56,7 @@ async function fixture(page: Page, baseURL: string | undefined) {
     usedBytes: 0,
   }));
   const reads: Record<string, unknown> = {
+    "/api/branding": { name: "RouteWeaver", registration: "invite", timezone: "UTC+8" },
     "/api/auth/me": {
       user: { id: "synthetic-admin", name: "Synthetic admin", role: "admin" },
       csrfToken: "synthetic-inventory-only",
@@ -125,7 +126,7 @@ async function fixture(page: Page, baseURL: string | undefined) {
       return reject();
     if (!url.pathname.startsWith("/api/")) {
       const staticPath =
-        ["/", "/favicon.ico", "/@vite/client", "/@react-refresh"].includes(
+        ["/", "/favicon.ico", "/theme-init.js", "/icons/app-192.png", "/@vite/client", "/@react-refresh"].includes(
           url.pathname,
         ) ||
         /^\/(?:src|node_modules|assets)\/[^?#]+\.(?:[cm]?[jt]sx?|css|woff2?|ttf|svg)$/.test(
@@ -516,11 +517,11 @@ for (const journey of journeys)
     const opener = main
       .getByRole("group", { name: "Plan 10 的操作", exact: true })
       .getByRole("button", { name: "编辑", exact: true });
-    const dialog = page.getByRole("dialog", {
+    const dialog = page.getByRole("region", {
       name: "编辑 Plan 10",
       exact: true,
     });
-    const mountedDialog = page.getByRole("dialog", {
+    const mountedDialog = page.getByRole("region", {
       name: "编辑 Plan 10",
       exact: true,
       includeHidden: true,

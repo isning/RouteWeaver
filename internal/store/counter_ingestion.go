@@ -40,6 +40,9 @@ type CounterSample struct {
 	CycleID          string    `json:"cycleId"`
 	MeasurementLayer string    `json:"measurementLayer"`
 	CumulativeBytes  uint64    `json:"cumulativeBytes,string"`
+	UploadBytes      uint64    `json:"uploadBytes,string,omitempty"`
+	DownloadBytes    uint64    `json:"downloadBytes,string,omitempty"`
+	DirectionsKnown  bool      `json:"directionsKnown,omitempty"`
 	ObservedAt       time.Time `json:"observedAt"`
 }
 type CounterBatch struct {
@@ -63,11 +66,14 @@ type AccountingHold struct {
 	CreatedAt time.Time `json:"createdAt"`
 }
 type counterCursor struct {
-	PolicyRevision string    `json:"policyRevision"`
-	CycleID        string    `json:"cycleId"`
-	RateID         string    `json:"rateId"`
-	Value          uint64    `json:"value,string"`
-	ObservedAt     time.Time `json:"observedAt"`
+	PolicyRevision  string    `json:"policyRevision"`
+	CycleID         string    `json:"cycleId"`
+	RateID          string    `json:"rateId"`
+	Value           uint64    `json:"value,string"`
+	UploadBytes     uint64    `json:"uploadBytes,string,omitempty"`
+	DownloadBytes   uint64    `json:"downloadBytes,string,omitempty"`
+	DirectionsKnown bool      `json:"directionsKnown,omitempty"`
+	ObservedAt      time.Time `json:"observedAt"`
 }
 type streamCursor struct {
 	Sequence uint64 `json:"sequence,string"`
@@ -93,20 +99,55 @@ func (s *Store) SetMeterBinding(v MeterBinding) error {
 // Unknown bindings, sequence gaps, or an implicit counter reset reject the entire
 // batch. The caller must verify the wire digest and enrollment before calling.
 func (s *Store) AcceptCounterBatch(batch CounterBatch, original any) error {
+	return s.AcceptCounterBatchesAndPutRecords([]CounterSubmission{{Batch: batch, Original: original}}, nil, nil)
+}
+
+const SingBoxNativeCounterStream = "sing-box-native-user-traffic"
+const SingBoxNativeLedgerMode = "sing-box-native"
+const XrayNativeCounterStream = "xray-native-user-traffic"
+const XrayNativeLedgerMode = "xray-native"
+
+type CounterSubmission struct {
+	Batch    CounterBatch
+	Original any
+}
+
+// AcceptCounterBatchesAndPutRecords advances the ledger and related source
+// cursors in one transaction. A caller supplies the authoritative record fence.
+func (s *Store) AcceptCounterBatchesAndPutRecords(submissions []CounterSubmission, compares []RecordCompare, writes []RecordWrite) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if batch.Sequence == 0 || (len(batch.Samples) == 0 && batch.TerminalEvidence == nil) || len(batch.Samples) > 1000 {
-		return fmt.Errorf("invalid counter batch")
-	}
-	terminalRaw, err := validateTerminalCounterBatch(batch, original)
+	tx, err := s.beginWriteTx()
 	if err != nil {
 		return err
 	}
-	tx, e := s.beginWriteTx()
-	if e != nil {
-		return e
-	}
 	defer tx.Rollback()
+	if err := s.compareRecordsTx(tx, compares, nil); err != nil {
+		return err
+	}
+	for _, submission := range submissions {
+		batch := submission.Batch
+		if batch.Sequence == 0 || (len(batch.Samples) == 0 && batch.TerminalEvidence == nil) || len(batch.Samples) > 1000 {
+			return fmt.Errorf("invalid counter batch")
+		}
+		terminalRaw, err := validateTerminalCounterBatch(batch, submission.Original)
+		if err != nil {
+			return err
+		}
+		if err := s.acceptCounterBatchTx(tx, batch, submission.Original, terminalRaw); err != nil {
+			return err
+		}
+	}
+	for _, write := range writes {
+		if err := s.putTx(tx, write.Kind, write.ID, write.Value); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *Store) acceptCounterBatchTx(tx *sql.Tx, batch CounterBatch, original any, terminalRaw []byte) error {
+	var e error
 	get := func(kind, id string, out any) error {
 		var b []byte
 		e := tx.QueryRow(`SELECT data FROM records WHERE kind=? AND id=?`, kind, id).Scan(&b)
@@ -174,7 +215,7 @@ func (s *Store) AcceptCounterBatch(batch CounterBatch, original any) error {
 		if e = put("meter-receipts", receiptID, batch.Digest); e != nil {
 			return e
 		}
-		return tx.Commit()
+		return nil
 	}
 	rates := []service.Rate{}
 	rows, e := tx.Query(`SELECT id,data FROM records WHERE kind='rates'`)
@@ -242,6 +283,18 @@ func (s *Store) AcceptCounterBatch(batch CounterBatch, original any) error {
 		if e = get("meter-bindings", key, &binding); e != nil {
 			return fmt.Errorf("verified meter binding required before accounting")
 		}
+		if sample.DirectionsKnown && binding.MeasurementLayer != "entry_payload" && binding.MeasurementLayer != entrypolicy.MeasurementLayer {
+			return fmt.Errorf("directional counters are only valid for payload usage")
+		}
+		if !sample.DirectionsKnown && (sample.UploadBytes != 0 || sample.DownloadBytes != 0) {
+			return fmt.Errorf("directional byte values require an explicit known flag")
+		}
+		if (batch.StreamEpoch == SingBoxNativeCounterStream) != (sample.LedgerMode == SingBoxNativeLedgerMode) {
+			return fmt.Errorf("sing-box native counter requires its reserved stream and binding")
+		}
+		if (batch.StreamEpoch == XrayNativeCounterStream) != (sample.LedgerMode == XrayNativeLedgerMode) {
+			return fmt.Errorf("Xray native counter requires its reserved stream and binding")
+		}
 		if sample.LedgerMode != binding.LedgerMode && !(sample.LedgerMode == "counter" && binding.LedgerMode == "") {
 			return fmt.Errorf("meter ledger mode differs from authoritative binding")
 		}
@@ -250,8 +303,14 @@ func (s *Store) AcceptCounterBatch(batch CounterBatch, original any) error {
 		if e = get("counter-cursors", cursorKey, &previous); e != nil && e != ErrNotFound {
 			return e
 		}
+		if sample.DirectionsKnown && (sample.CumulativeBytes < sample.UploadBytes || sample.CumulativeBytes-sample.UploadBytes != sample.DownloadBytes) {
+			return fmt.Errorf("directional counters do not match cumulative counter")
+		}
 		if sample.CumulativeBytes < previous.Value {
 			return fmt.Errorf("counter decreased without a new explicit counter epoch")
+		}
+		if sample.DirectionsKnown && previous.DirectionsKnown && (sample.UploadBytes < previous.UploadBytes || sample.DownloadBytes < previous.DownloadBytes) {
+			return fmt.Errorf("directional counter decreased without a new explicit counter epoch")
 		}
 		delta := sample.CumulativeBytes - previous.Value
 		if delta > math.MaxInt64 {
@@ -259,6 +318,40 @@ func (s *Store) AcceptCounterBatch(batch CounterBatch, original any) error {
 		}
 		if sample.ObservedAt.Before(previous.ObservedAt) {
 			return fmt.Errorf("counter observation order is inconsistent")
+		}
+		if batch.StreamEpoch == SingBoxNativeCounterStream || batch.StreamEpoch == XrayNativeCounterStream {
+			intervalEnd := sample.ObservedAt
+			if !previous.ObservedAt.IsZero() && sample.ObservedAt.After(previous.ObservedAt) {
+				intervalEnd = intervalEnd.Add(-time.Nanosecond)
+			}
+			cycleID, cycleStart, err := s.nativeCounterCycle(tx, binding.UserID, intervalEnd, resets)
+			if err != nil {
+				return err
+			}
+			if cycleID != binding.CycleID {
+				binding.CycleID = cycleID
+				if cycleStart.After(binding.EffectiveAt) {
+					binding.EffectiveAt = cycleStart
+				}
+				record, err := MeterBindingRecord(binding)
+				if err != nil {
+					return err
+				}
+				var prior MeterBinding
+				switch err := get(record.Kind, record.ID, &prior); err {
+				case ErrNotFound:
+					if err := put(record.Kind, record.ID, binding); err != nil {
+						return err
+					}
+				case nil:
+					if !sameNativeCycleBinding(prior, binding) {
+						return fmt.Errorf("conflicting native cycle binding")
+					}
+				default:
+					return err
+				}
+				sample.CycleID = cycleID
+			}
 		}
 		unproven := delta > 0 && previous.ObservedAt.IsZero()
 		if delta > 0 && !previous.ObservedAt.IsZero() {
@@ -292,6 +385,19 @@ func (s *Store) AcceptCounterBatch(batch CounterBatch, original any) error {
 				}
 			}
 		}
+		if (batch.StreamEpoch == SingBoxNativeCounterStream || batch.StreamEpoch == XrayNativeCounterStream) && delta > 0 && !unproven {
+			end := sample.ObservedAt.Add(-time.Nanosecond)
+			for _, at := range []time.Time{previous.ObservedAt, end} {
+				cycleID, _, err := s.nativeCounterCycle(tx, binding.UserID, at, resets)
+				if err != nil {
+					return err
+				}
+				if binding.CycleID != cycleID {
+					unproven = true
+					break
+				}
+			}
+		}
 		if unproven && binding.LedgerMode != "admission-budget" {
 			// This is a real observation, not an invented zero or a guessed split.
 			// Preserve the unknown interval, then account only subsequent deltas.
@@ -300,10 +406,19 @@ func (s *Store) AcceptCounterBatch(batch CounterBatch, original any) error {
 			delta = 0
 		}
 
+		directionsKnown := sample.DirectionsKnown && previous.DirectionsKnown && !unproven
+		var uploadDelta, downloadDelta uint64
+		if directionsKnown {
+			uploadDelta = sample.UploadBytes - previous.UploadBytes
+			downloadDelta = sample.DownloadBytes - previous.DownloadBytes
+		}
 		meter := MeterBatch{UserID: binding.UserID, RouteID: binding.RouteID, MeterID: binding.ID, Epoch: sample.CounterEpoch, Sequence: batch.Sequence, ObservedAt: sample.ObservedAt}
 		rate := service.Rate{ID: "default-1x", Micros: service.RateScale}
 		if binding.MeasurementLayer == "entry_payload" || binding.MeasurementLayer == entrypolicy.MeasurementLayer {
 			meter.RawBytes = int64(delta)
+			if directionsKnown && uploadDelta <= math.MaxInt64 && downloadDelta <= math.MaxInt64 {
+				meter.UploadBytes, meter.DownloadBytes, meter.DirectionsKnown = int64(uploadDelta), int64(downloadDelta), true
+			}
 			if binding.RateID != "" && binding.RateID != "default-1x" {
 				found := false
 				for _, r := range rates {
@@ -334,7 +449,7 @@ func (s *Store) AcceptCounterBatch(batch CounterBatch, original any) error {
 				return e
 			}
 		}
-		if e = put("counter-cursors", cursorKey, counterCursor{Value: sample.CumulativeBytes, ObservedAt: sample.ObservedAt, PolicyRevision: sample.PolicyRevision, CycleID: sample.CycleID, RateID: binding.RateID}); e != nil {
+		if e = put("counter-cursors", cursorKey, counterCursor{Value: sample.CumulativeBytes, UploadBytes: sample.UploadBytes, DownloadBytes: sample.DownloadBytes, DirectionsKnown: sample.DirectionsKnown, ObservedAt: sample.ObservedAt, PolicyRevision: sample.PolicyRevision, CycleID: sample.CycleID, RateID: binding.RateID}); e != nil {
 			return e
 		}
 	}
@@ -412,7 +527,7 @@ func (s *Store) AcceptCounterBatch(batch CounterBatch, original any) error {
 	if e = put("meter-receipts", receiptID, batch.Digest); e != nil {
 		return e
 	}
-	return tx.Commit()
+	return nil
 }
 
 func (s *Store) HasAccountingHold(user string) (bool, error) {
@@ -430,4 +545,39 @@ func (s *Store) HasAccountingHold(user string) (bool, error) {
 		}
 	}
 	return s.unresolvedBudgetHold(user, time.Now().UTC())
+}
+
+// Compare identically attributed bindings even when timestamps round-trip with
+// a different time.Location representation.
+func sameNativeCycleBinding(a, b MeterBinding) bool {
+	if !a.EffectiveAt.Equal(b.EffectiveAt) {
+		return false
+	}
+	a.EffectiveAt, b.EffectiveAt = time.Time{}, time.Time{}
+	return a == b
+}
+
+func (s *Store) nativeCounterCycle(tx *sql.Tx, userID string, at time.Time, resets []Reset) (string, time.Time, error) {
+	var entitlement service.Entitlement
+	var cycleStart time.Time
+	switch err := s.getTx(tx, "entitlements", userID, &entitlement); err {
+	case nil:
+		window, err := entitlement.Cycle.Window(at)
+		if err != nil {
+			return "", time.Time{}, err
+		}
+		cycleStart = window.Start.UTC()
+	case ErrNotFound:
+	default:
+		return "", time.Time{}, err
+	}
+	for _, reset := range resets {
+		if reset.UserID == userID && !reset.At.After(at) && reset.At.After(cycleStart) {
+			cycleStart = reset.At.UTC()
+		}
+	}
+	if cycleStart.IsZero() {
+		return "default", time.Time{}, nil
+	}
+	return cycleStart.Format(time.RFC3339Nano), cycleStart, nil
 }

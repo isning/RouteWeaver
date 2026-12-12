@@ -30,6 +30,14 @@ scripts/dev.sh
 
 The disposable demo binds only loopback: frontend http://127.0.0.1:5173, backend 127.0.0.1:8080. Read startup output for the demo account. Do not expose demo mode publicly. The server binary is bin/routeweaver-control-plane; use --help for current flags. scripts/go.sh rejects unrelated executables named go, uses writable caches and defaults to GOTOOLCHAIN=local. ROUTEWEAVER_GO selects an explicit compiler path.
 
+Set `--subscription-listen 127.0.0.1:8081` to add a subscription-only listener alongside the panel. Point the subscription hostname or reverse proxy at that listener, then set the full subscription link template in platform settings. Existing panel subscription URLs continue to work. The subscription listener inherits the panel TLS certificate and key by default. Set both `--subscription-tls-cert` and `--subscription-tls-key` to serve a separate certificate, including when TLS is enabled only on the subscription listener.
+
+For strict listener separation, add `--subscription-only-dedicated --subscription-public-origin https://feeds.example.com`. Point that origin and any configured subscription link template at the subscription listener before enabling strict separation. The public origin supplies default links when the template is blank.
+
+After renewing the TLS files, send `SIGHUP` to the control plane. New HTTPS handshakes use the renewed certificates once every configured key pair loads successfully. A failed reload keeps the currently served certificates on both listeners.
+
+For Xray server policies that use `geoip` or `geosite`, supply the corresponding local file with `--xray-geoip` or `--xray-geosite`. The publication review is bound to the configured files. Deployments send one copy per Xray core, shared by its listeners. Alternatively, supply an HTTPS URL with `--xray-geoip-url` or `--xray-geosite-url` and the matching SHA-256 with `--xray-geoip-sha256` or `--xray-geosite-sha256`. The control plane downloads and verifies the files at startup. Each data file can be up to 32 MiB before compression. The full deployment still has an 8 MiB artifact content limit.
+
 ## Reproducible verification
 
 ```sh

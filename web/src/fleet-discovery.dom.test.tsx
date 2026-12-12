@@ -46,7 +46,7 @@ it("finds tasks by path and status, resets pagination and preserves unknown stat
   expect(unexpected).toEqual([]);
 });
 it("filters plan instances from the first page without changing selected targets", async () => {
-  const instances = Array.from({ length: 18 }, (_, i) => ({ id: `core-${i}`, name: `Office core ${i}`, hostId: "host", adapterId: "routeweaver/xray", version: "26.3.27" }));
+  const instances = Array.from({ length: 18 }, (_, i) => ({ id: `core-${i}`, name: `Office core ${i}`, hostId: "host", adapterId: "routeweaver/managed-xray", version: "26.10.31-rw1" }));
   const inventory = { hosts: [{ id: "host", name: "Host", address: "example.test" }], instances, endpoints: [], links: [],
     deployments: [{ id: "path", name: "Office path", ir: { programs: instances.map(instance => ({ instance })) } }] } as unknown as Infrastructure;
   const unexpected: string[] = [];

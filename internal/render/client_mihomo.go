@@ -3,7 +3,9 @@ package render
 import (
 	"fmt"
 	"net"
+	"net/url"
 	"routeweaver/internal/domain"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -15,7 +17,7 @@ type MihomoClient struct{}
 func (MihomoClient) NormalizeName(name string) string { return strings.ReplaceAll(name, ",", "，") }
 
 func (MihomoClient) ClientCapability() ClientCapability {
-	return ClientCapability{NativeOverride: nativeCapability("bounded-schema-and-references"), AdapterID: "mihomo", Versions: []string{MihomoVersion}, Protocols: []string{"socks", "shadowsocks", "vless", "trojan", "vmess", "hysteria2", "anytls", "tuic"}, Groups: []string{"manual", "url-test", "fallback", "load-balance"}, MatchOps: []string{"domain", "domain-suffix", "ip-cidr", "resource", "and", "or", "not"}, ResourceFormats: []string{"mihomo-yaml", "mihomo-text", "mrs"}, Runtime: []string{"dns", "sniff"}, TLSFingerprints: []string{"chrome", "firefox", "safari", "ios", "android", "edge", "360", "qq", "random"}, ReservedNames: []string{"DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE", "GLOBAL"}}
+	return ClientCapability{NativeOverride: nativeCapability("bounded-schema-and-references"), AdapterID: "mihomo", Versions: []string{MihomoVersion}, Protocols: []string{"socks", "http", "shadowsocks", "vless", "trojan", "vmess", "hysteria", "hysteria2", "anytls", "tuic"}, Groups: []string{"manual", "url-test", "fallback", "load-balance"}, MatchOps: []string{"domain", "domain-suffix", "domain-keyword", "domain-regex", "ip-cidr", "source-ip-cidr", "destination-port", "source-port", "network", "resource", "and", "or", "not"}, ResourceFormats: []string{"mihomo-yaml", "mihomo-text", "mrs"}, Runtime: []string{"dns", "sniff"}, TLSFingerprints: []string{"chrome", "firefox", "safari", "ios", "android", "edge", "360", "qq", "random"}, ReservedNames: []string{"DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE", "GLOBAL"}}
 }
 func (a MihomoClient) RenderClient(p domain.ClientProfileIR, target Target, mode OutputMode, names map[string]string) (ClientResult, error) {
 	return a.renderClient(p, target, mode, names, nil)
@@ -30,19 +32,28 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 		c := e.Connection
 		proxy := map[string]any{"name": names[e.ID], "server": c.Host, "port": c.Port}
 		switch c.Protocol {
-		case "socks":
-			proxy["type"] = "socks5"
+		case "socks", "http":
+			proxy["type"] = c.Protocol
+			if c.Protocol == "socks" {
+				proxy["type"] = "socks5"
+			}
 			if c.Username != "" {
 				proxy["username"] = c.Username
 				proxy["password"] = c.Password
 			}
-		case "vless", "trojan", "vmess", "hysteria2", "anytls", "tuic":
+			if c.Protocol == "http" && c.TLS != nil {
+				proxy["tls"] = true
+				if c.TLS.ServerName != "" {
+					proxy["sni"] = c.TLS.ServerName
+				}
+			}
+		case "vless", "trojan", "vmess", "hysteria", "hysteria2", "anytls", "tuic":
 			proxy["type"] = c.Protocol
 			if c.Protocol == "vmess" {
 				proxy["alterId"] = 0
 				proxy["cipher"] = vmessSecurity(c)
 			}
-			if c.Protocol == "trojan" || c.Protocol == "hysteria2" || c.Protocol == "anytls" || c.Protocol == "tuic" {
+			if c.Protocol == "trojan" || c.Protocol == "hysteria" || c.Protocol == "hysteria2" || c.Protocol == "anytls" || c.Protocol == "tuic" {
 				proxy["password"] = c.Password
 			} else {
 				proxy["uuid"] = c.UUID
@@ -54,11 +65,11 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 				proxy["flow"] = c.Flow
 			}
 			if c.TLS != nil && c.TLS.Enabled {
-				if c.Protocol != "trojan" && c.Protocol != "hysteria2" && c.Protocol != "anytls" && c.Protocol != "tuic" {
+				if c.Protocol != "trojan" && c.Protocol != "hysteria" && c.Protocol != "hysteria2" && c.Protocol != "anytls" && c.Protocol != "tuic" {
 					proxy["tls"] = true
 				}
 				if c.TLS.ServerName != "" {
-					if c.Protocol == "trojan" || c.Protocol == "hysteria2" || c.Protocol == "anytls" || c.Protocol == "tuic" {
+					if c.Protocol == "trojan" || c.Protocol == "hysteria" || c.Protocol == "hysteria2" || c.Protocol == "anytls" || c.Protocol == "tuic" {
 						proxy["sni"] = c.TLS.ServerName
 					} else {
 						proxy["servername"] = c.TLS.ServerName
@@ -69,6 +80,9 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 				}
 				if len(c.TLS.ALPN) > 0 {
 					proxy["alpn"] = c.TLS.ALPN
+				}
+				if c.TLS.ECHConfig != "" {
+					proxy["ech-opts"] = map[string]any{"enable": true, "config": c.TLS.ECHConfig}
 				}
 				if c.TLS.Reality != nil {
 					proxy["reality-opts"] = map[string]any{"public-key": c.TLS.Reality.PublicKey, "short-id": c.TLS.Reality.ShortID}
@@ -81,6 +95,12 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 				case "ws", "httpupgrade":
 					proxy["network"] = "ws"
 					opts := map[string]any{"path": tr.Path}
+					if tr.MaxEarlyData != 0 {
+						opts["max-early-data"] = tr.MaxEarlyData
+						if tr.EarlyDataHeaderName != "" {
+							opts["early-data-header-name"] = tr.EarlyDataHeaderName
+						}
+					}
 					if headers := transportHeaders(tr, true); len(headers) > 0 {
 						opts["headers"] = headers
 					}
@@ -96,10 +116,21 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 			proxy["type"] = "ss"
 			proxy["cipher"] = c.Method
 			proxy["password"] = c.Password
+			if c.ShadowsocksPlugin != nil {
+				proxy["plugin"] = c.ShadowsocksPlugin.Type
+				pluginOptions := map[string]any{"mode": c.ShadowsocksPlugin.Mode}
+				if c.ShadowsocksPlugin.Host != "" {
+					pluginOptions["host"] = c.ShadowsocksPlugin.Host
+				}
+				proxy["plugin-opts"] = pluginOptions
+			}
 		}
 		if c.Protocol == "tuic" {
 			proxy["uuid"] = c.UUID
 			if o := c.TUIC; o != nil {
+				if o.Network != "" || o.UDPOverStream || o.ZeroRTTHandshake || o.Heartbeat != "" || o.InitialPacketSize != 0 || o.DisablePathMTUDiscovery {
+					return ClientResult{}, fmt.Errorf("TUIC outbound network, stream relay, 0-RTT and custom heartbeat and QUIC packet options require sing-box")
+				}
 				if o.CongestionControl != "" {
 					proxy["congestion-controller"] = o.CongestionControl
 				}
@@ -109,9 +140,20 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 			}
 		}
 		if h := c.Hysteria2; h != nil {
+			if h.InitialPacketSize != 0 || h.DisablePathMTUDiscovery || h.BBRProfile != "" {
+				return ClientResult{}, fmt.Errorf("Hysteria2 QUIC packet options and BBR profiles require sing-box")
+			}
 			if h.Obfs != nil {
 				proxy["obfs"] = h.Obfs.Type
 				proxy["obfs-password"] = h.Obfs.Password
+				if h.Obfs.Type == "gecko" {
+					if h.Obfs.MinPacketSize > 0 {
+						proxy["obfs-min-packet-size"] = h.Obfs.MinPacketSize
+					}
+					if h.Obfs.MaxPacketSize > 0 {
+						proxy["obfs-max-packet-size"] = h.Obfs.MaxPacketSize
+					}
+				}
 			}
 			if h.UpMbps > 0 {
 				proxy["up"] = h.UpMbps
@@ -126,6 +168,34 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 				proxy["hop-interval"] = h.HopIntervalSeconds
 			}
 		}
+		if h := c.Hysteria; h != nil {
+			if len(h.Network) > 1 {
+				return ClientResult{}, fmt.Errorf("Mihomo Hysteria v1 supports one network selection")
+			}
+			if h.Obfs != "" {
+				proxy["obfs"] = h.Obfs
+			}
+			if h.UpMbps > 0 {
+				proxy["up"] = h.UpMbps
+			}
+			if h.DownMbps > 0 {
+				proxy["down"] = h.DownMbps
+			}
+			if len(h.Network) == 1 {
+				proxy["network"] = h.Network[0]
+			}
+			if len(h.ServerPorts) > 0 {
+				proxy["ports"] = strings.ReplaceAll(strings.Join(h.ServerPorts, ","), ":", "-")
+			}
+			if h.HopIntervalSeconds > 0 {
+				proxy["hop-interval"] = h.HopIntervalSeconds
+			}
+		}
+		if c.UDPOverTCPVersion != 0 {
+			proxy["udp"] = true
+			proxy["udp-over-tcp"] = true
+			proxy["udp-over-tcp-version"] = c.UDPOverTCPVersion
+		}
 		semantics.node("mihomo", e.ID, proxy)
 		proxies = append(proxies, proxy)
 	}
@@ -134,6 +204,12 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 	}
 	groups := []any{}
 	for _, g := range p.Groups {
+		if g.XrayLeastLoad != nil {
+			return ClientResult{}, fmt.Errorf("GROUP_STRATEGY_SETTINGS_UNSUPPORTED: Mihomo cannot preserve Xray least-load settings")
+		}
+		if g.Kind == "load-balance" && g.Strategy == "least-load" {
+			return ClientResult{}, fmt.Errorf("GROUP_STRATEGY_UNSUPPORTED: Mihomo does not support Xray least-load balancing")
+		}
 		kind := g.Kind
 		if kind == "manual" {
 			kind = "select"
@@ -157,13 +233,24 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 		semantics.group("mihomo", g.ID, g.Kind, resolved, group)
 		groups = append(groups, group)
 	}
+	resourceBehaviors := make(map[string]string, len(p.Resources))
+	for _, r := range p.Resources {
+		resourceBehaviors[r.ID] = r.Behavior
+	}
 	rules := []string{}
 	for _, r := range p.Rules {
-		rules = append(rules, mihomoMatch(r.Match)+","+actionName(r.Action, names, "DIRECT", "REJECT"))
+		line := mihomoMatch(r.Match) + "," + actionName(r.Action, names, "DIRECT", "REJECT")
+		if r.NoResolve && (r.Match.Op == "ip-cidr" || r.Match.Op == "source-ip-cidr" || (r.Match.Op == "resource" && resourceBehaviors[r.Match.Value] != "domain")) {
+			line += ",no-resolve"
+		}
+		rules = append(rules, line)
 	}
 	rules = append(rules, "MATCH,"+actionName(p.DefaultAction, names, "DIRECT", "REJECT"))
 	providers := map[string]any{}
 	for i, r := range p.Resources {
+		if r.DownloadHTTP != nil {
+			return ClientResult{}, fmt.Errorf("RULE_DOWNLOAD_HTTP_UNSUPPORTED: Mihomo cannot apply sing-box HTTP client options at resources[%d]", i)
+		}
 		if r.Behavior != "domain" && r.Behavior != "ipcidr" && r.Behavior != "classical" {
 			return ClientResult{}, fmt.Errorf("RULE_BEHAVIOR_UNSUPPORTED: resources[%d]", i)
 		}
@@ -180,6 +267,12 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 			provider["url"] = r.URL
 			provider["interval"] = r.IntervalSeconds
 			provider["path"] = "./rules/" + r.ID + "." + format
+			if r.DownloadVia != nil {
+				via := actionName(*r.DownloadVia, names, "DIRECT", "REJECT")
+				if via != "DIRECT" {
+					provider["proxy"] = via
+				}
+			}
 		}
 		providers[r.ID] = provider
 	}
@@ -192,20 +285,82 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 		config["rule-providers"] = providers
 	}
 	if p.Runtime.DNS != nil {
+		resolvers := map[string]string{}
 		for _, s := range p.Runtime.DNS.Servers {
-			if s.ID != p.Runtime.DNS.Final {
-				continue
+			if s.ServerName != "" {
+				return ClientResult{}, fmt.Errorf("MIHOMO_DNS_UNSUPPORTED: custom TLS server names are not supported for Mihomo DNS resolvers")
 			}
 			port := s.Port
 			if port == 0 {
 				port = 53
-				if s.Type == "tls" {
+				switch s.Type {
+				case "tls", "quic":
 					port = 853
+				case "https", "http3":
+					port = 443
 				}
 			}
 			scheme := s.Type
-			config["dns"] = map[string]any{"enable": true, "enhanced-mode": "redir-host", "nameserver": []string{scheme + "://" + net.JoinHostPort(s.Address, strconv.Itoa(port))}}
+			if scheme == "http3" {
+				scheme = "https"
+			}
+			params := url.Values{}
+			nameserver := scheme + "://" + net.JoinHostPort(s.Address, strconv.Itoa(port))
+			if scheme == "https" {
+				path := s.Path
+				if path == "" {
+					path = "/dns-query"
+				}
+				nameserver += path
+				if s.Type == "http3" {
+					params.Set("h3", "true")
+				}
+			}
+			if s.VerifyName != "" {
+				params.Set("name-cert-verify", s.VerifyName)
+			}
+			if len(params) != 0 {
+				nameserver += "#" + params.Encode()
+			}
+			resolvers[s.ID] = nameserver
 		}
+		final, ok := resolvers[p.Runtime.DNS.Final]
+		if !ok {
+			return ClientResult{}, fmt.Errorf("MIHOMO_DNS_UNSUPPORTED: selected resolver is missing")
+		}
+		dnsConfig := map[string]any{"enable": true, "enhanced-mode": "redir-host", "nameserver": []string{final}}
+		if len(p.Runtime.DNS.Rules) > 0 {
+			policy := map[string]any{}
+			staticHosts := map[string]any{}
+			for _, rule := range p.Runtime.DNS.Rules {
+				if len(rule.Addresses) > 0 {
+					staticHosts[strings.ToLower(strings.TrimSuffix(rule.Domain, "."))] = rule.Addresses
+					continue
+				}
+				if rule.Match == "domain-regex" {
+					return ClientResult{}, fmt.Errorf("MIHOMO_DNS_MATCH_UNSUPPORTED: nameserver-policy does not support domain regular expressions")
+				}
+				if rule.Match == "domain-keyword" {
+					return ClientResult{}, fmt.Errorf("MIHOMO_DNS_MATCH_UNSUPPORTED: nameserver-policy supports exact domains and suffixes, not domain keywords")
+				}
+				key := strings.ToLower(strings.TrimSuffix(rule.Domain, "."))
+				if rule.Match == "domain-suffix" {
+					key = "+." + key
+				}
+				resolver, exists := resolvers[rule.Server]
+				if !exists {
+					return ClientResult{}, fmt.Errorf("MIHOMO_DNS_UNSUPPORTED: DNS rule resolver is missing")
+				}
+				policy[key] = resolver
+			}
+			if len(staticHosts) > 0 {
+				config["hosts"] = staticHosts
+			}
+			if len(policy) > 0 {
+				dnsConfig["nameserver-policy"] = policy
+			}
+		}
+		config["dns"] = dnsConfig
 	}
 	if p.Runtime.Sniff {
 		config["sniffer"] = map[string]any{"enable": true, "sniff": map[string]any{"HTTP": map[string]any{"ports": []int{80, 8080}}, "TLS": map[string]any{"ports": []int{443}}, "QUIC": map[string]any{"ports": []int{443}}}}
@@ -220,11 +375,34 @@ func mihomoMatch(m domain.MatchExpression) string {
 		return "DOMAIN," + m.Value
 	case "domain-suffix":
 		return "DOMAIN-SUFFIX," + m.Value
+	case "domain-keyword":
+		return "DOMAIN-KEYWORD," + m.Value
+	case "domain-regex":
+		return "DOMAIN-REGEX," + m.Value
 	case "ip-cidr":
 		if strings.Contains(m.Value, ":") {
 			return "IP-CIDR6," + m.Value
 		}
 		return "IP-CIDR," + m.Value
+	case "source-ip-cidr":
+		return "SRC-IP-CIDR," + m.Value
+	case "destination-port", "source-port":
+		rule := "DST-PORT,"
+		if m.Op == "source-port" {
+			rule = "SRC-PORT,"
+		}
+		ports := strings.Split(m.Value, ",")
+		const maxRangesPerRule = 28
+		if len(ports) <= maxRangesPerRule {
+			return rule + strings.Join(ports, "/")
+		}
+		var alternatives []string
+		for chunk := range slices.Chunk(ports, maxRangesPerRule) {
+			alternatives = append(alternatives, "("+rule+strings.Join(chunk, "/")+")")
+		}
+		return "OR,(" + strings.Join(alternatives, ",") + ")"
+	case "network":
+		return "NETWORK," + m.Value
 	case "resource":
 		return "RULE-SET," + m.Value
 	default:

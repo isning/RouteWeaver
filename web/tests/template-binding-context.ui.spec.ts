@@ -32,6 +32,7 @@ for (const width of [390, 1440]) {
     await page.setViewportSize({ width, height: 1000 });
     const unexpected: string[] = [];
     const fixtures: Record<string, unknown> = {
+      "/branding": { name: "RouteWeaver", timezone: "UTC+8", registration: "invite" },
       "/auth/me": {
         user: { id: "owner", name: "Owner", role: "user" },
         csrfToken: "layout-only",

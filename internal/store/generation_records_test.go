@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"routeweaver/internal/store"
+	"strconv"
 	"sync"
 	"testing"
 )
@@ -260,8 +261,10 @@ func TestComparedGenerationsPreserveOwnershipAndCountersAcrossRestore(t *testing
 	owner := map[string]string{"deploymentId": "route"}
 	build := func(g map[string]uint64) ([]store.RecordWrite, error) {
 		return []store.RecordWrite{
-			{Kind: "agent-desired", ID: "entry", Value: map[string]uint64{"generation": g["entry"]}},
-			{Kind: "agent-desired", ID: "exit", Value: map[string]uint64{"generation": g["exit"]}},
+			// Agent desired-state generations use the JSON string representation
+			// required by the wire contract (uint64, json,string).
+			{Kind: "agent-desired", ID: "entry", Value: map[string]string{"generation": strconv.FormatUint(g["entry"], 10)}},
+			{Kind: "agent-desired", ID: "exit", Value: map[string]string{"generation": strconv.FormatUint(g["exit"], 10)}},
 			{Kind: "instance-owners", ID: "entry", Value: owner},
 			{Kind: "instance-owners", ID: "exit", Value: owner},
 		}, nil
@@ -288,8 +291,8 @@ func TestComparedGenerationsPreserveOwnershipAndCountersAcrossRestore(t *testing
 		if err := restored.Get("instance-owners", id, &actual); err != nil || !reflect.DeepEqual(actual, owner) {
 			t.Fatalf("restored ownership for %s = %v, %v", id, actual, err)
 		}
-		var desired map[string]uint64
-		if err := restored.Get("agent-desired", id, &desired); err != nil || desired["generation"] != 1 {
+		var desired map[string]string
+		if err := restored.Get("agent-desired", id, &desired); err != nil || desired["generation"] != "1" {
 			t.Fatalf("restored desired for %s = %v, %v", id, desired, err)
 		}
 	}

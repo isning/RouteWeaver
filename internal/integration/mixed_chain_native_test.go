@@ -31,7 +31,7 @@ func TestNativeMixedConnectorChainLoopback(t *testing.T) {
 			if !strings.Contains(","+os.Getenv("ROUTEWEAVER_NATIVE_PROCESS_TESTS")+",", ","+core+",") {
 				t.Skip("explicit local native process opt-in required")
 			}
-			binary := mixedStockBinary(t, core)
+			binary := mixedManagedBinary(t, core)
 			mixedChainScenarios(t, core, binary, core, binary)
 		})
 	}
@@ -42,27 +42,33 @@ func TestManagedMixedConnectorChainLoopback(t *testing.T) {
 	if binary == "" || !strings.Contains(","+os.Getenv("ROUTEWEAVER_NATIVE_PROCESS_TESTS")+",", ",xray,") {
 		t.Skip("explicit managed binary and local Xray process opt-in required")
 	}
-	mixedChainScenarios(t, "managed-xray", binary, "xray", mixedStockBinary(t, "xray"))
+	mixedChainScenarios(t, "managed-xray", binary, "managed-xray", binary)
 }
 
-func mixedStockBinary(t *testing.T, core string) string {
+func mixedManagedBinary(t *testing.T, core string) string {
 	t.Helper()
-	dir := os.Getenv("ROUTEWEAVER_STOCK_CORE_BIN_DIR")
-	if dir == "" {
-		t.Fatal("selected mixed-chain process test requires exact stock-core cache; missing binary is not a pass")
+	var envVar string
+	switch core {
+	case "xray", "managed-xray":
+		envVar = "ROUTEWEAVER_MANAGED_XRAY_BIN"
+	case "sing-box", "managed-sing-box":
+		envVar = "ROUTEWEAVER_MANAGED_SINGBOX_BIN"
+	default:
+		t.Fatalf("unknown native core %q", core)
 	}
-	_, version := mixedNativeIdentity(core)
-	return filepath.Join(dir, core+"-"+version+"-linux-amd64")
+	binary := os.Getenv(envVar)
+	if binary == "" {
+		t.Skipf("selected mixed-chain process test requires %s", envVar)
+	}
+	return binary
 }
 
 func mixedNativeIdentity(core string) (string, string) {
 	switch core {
-	case "xray":
-		return render.ServerAdapterXray, render.StockXrayVersion
-	case "sing-box":
-		return render.ServerAdapterSingBox, render.StockSingBoxVersion
-	case "managed-xray":
+	case "xray", "managed-xray":
 		return render.ServerAdapterManagedXray, render.ManagedXrayVersion
+	case "sing-box", "managed-sing-box":
+		return render.ServerAdapterManagedSingBox, render.ManagedSingBoxVersion
 	default:
 		panic("unknown synthetic native core")
 	}
@@ -91,12 +97,9 @@ func mixedChainScenarios(t *testing.T, core, binary, finalCore, finalBinary stri
 				var finalPort int
 				finalPort, releaseFinalPort = mixedReservePort(t)
 				final = mixedProgram("last", finalCore, finalPort, "00000000-0000-4000-8000-000000000082")
-				// A stock transit listener has one service credential, not per-user
-				// branches. This matches the published linear-transit contract.
-				final.Listener.Authentication = ""
-				final.Listener.Connection.UUID = final.Principals[0].Credential.UUID
-				final.Principals = nil
-				final.DefaultAction = domain.ActionRef{Kind: "direct"}
+				// The transit listener authenticates an explicit principal; its UUID
+				// remains user-owned and is projected only into the test connector.
+				final.Listener.Connection.UUID = ""
 				programs = append(programs, final)
 				next = net.JoinHostPort("127.0.0.1", strconv.Itoa(final.Listener.Connection.Port))
 			}
@@ -118,6 +121,7 @@ func mixedChainScenarios(t *testing.T, core, binary, finalCore, finalBinary stri
 			}
 			if scenario.listener {
 				connection := final.Listener.Connection
+				connection.UUID = final.Principals[0].Credential.UUID
 				entry.Connectors = append(entry.Connectors, domain.ServerConnector{ID: "m-last-listener", Via: previous, Connection: connection})
 				previous = "m-last-listener"
 			}
@@ -206,13 +210,11 @@ func mixedChainScenarios(t *testing.T, core, binary, finalCore, finalBinary stri
 func mixedProgram(id, core string, port int, uuid string) domain.ServerProgram {
 	adapter, version := mixedNativeIdentity(core)
 	program := domain.ServerProgram{
-		Instance:      domain.CoreInstance{ID: id, HostID: "loopback-fixture", AdapterID: adapter, Version: version},
-		Listener:      domain.ManagedEndpoint{ID: id + "-listener", InstanceID: id, Name: "Synthetic " + id, Authentication: "principals", Connection: domain.Connection{Protocol: "vless", Host: "127.0.0.1", Port: port}},
-		DefaultAction: domain.ActionRef{Kind: "reject"},
-		Principals:    []domain.ServerPrincipal{{SubjectID: "mixed-" + id, AccountID: "synthetic-account", RouteID: "synthetic-route", CredentialVersion: "v1", PolicyRevision: "p1", CycleID: "cycle1", Credential: domain.PrincipalCredential{UUID: uuid}, Action: domain.ActionRef{Kind: "direct"}}},
-	}
-	if core != "sing-box" {
-		program.DestinationPolicy = &domain.DestinationPolicy{AllowCIDRs: []string{"127.0.0.1/32"}}
+		Instance:          domain.CoreInstance{ID: id, HostID: "loopback-fixture", AdapterID: adapter, Version: version},
+		Listener:          domain.ManagedEndpoint{ID: id + "-listener", InstanceID: id, Name: "Synthetic " + id, Authentication: "principals", Connection: domain.Connection{Protocol: "vless", Host: "127.0.0.1", Port: port}},
+		DefaultAction:     domain.ActionRef{Kind: "reject"},
+		DestinationPolicy: &domain.DestinationPolicy{AllowCIDRs: []string{"127.0.0.1/32"}},
+		Principals:        []domain.ServerPrincipal{{SubjectID: "mixed-" + id, AccountID: "synthetic-account", RouteID: "synthetic-route", CredentialVersion: "v1", PolicyRevision: "p1", CycleID: "cycle1", Credential: domain.PrincipalCredential{UUID: uuid}, Action: domain.ActionRef{Kind: "direct"}}},
 	}
 	return program
 }
@@ -285,7 +287,7 @@ func mixedRunProgram(t *testing.T, program domain.ServerProgram, source string, 
 			t.Errorf("mixed native reconciler close: %v", err)
 		}
 	})
-	if program.Instance.AdapterID == render.ServerAdapterManagedXray {
+	if domain.IsManagedServerAdapter(program.Instance.AdapterID) {
 		broker, err := agent.StartAdmissionBroker(root, mixedAdmission{})
 		if err != nil {
 			t.Fatal(err)
@@ -328,7 +330,8 @@ func mixedRunProgram(t *testing.T, program domain.ServerProgram, source string, 
 type mixedAdmission struct{}
 
 func (mixedAdmission) Acquire(_ context.Context, request entrypolicy.AdmissionRequest) (entrypolicy.Lease, error) {
-	if request.SubjectID != "mixed-entry" || request.EntryID != "entry-listener" || request.CredentialVersion != "v1" || request.ClientIP != "127.0.0.1" {
+	if !((request.SubjectID == "mixed-entry" && request.EntryID == "entry-listener") || (request.SubjectID == "mixed-last" && request.EntryID == "last-listener")) ||
+		request.CredentialVersion != "v1" || request.ClientIP != "127.0.0.1" {
 		return entrypolicy.Lease{Allowed: false, Reason: "wrong-synthetic-binding"}, nil
 	}
 	return entrypolicy.Lease{Allowed: true, LeaseID: request.PresenceID, AccountID: "synthetic-account", RouteID: "synthetic-route", ExpiresAt: time.Now().Add(entrypolicy.MaxLease)}, nil

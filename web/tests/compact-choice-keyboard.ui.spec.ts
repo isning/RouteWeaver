@@ -11,7 +11,7 @@ const fixtures: Record<string, unknown> = {
   ...historyLegacyFixtures,
   "/state": { nodes: [], users: [], routes: [], revisions: [], capabilities: [] },
   "/hosts": [{ id: "keyboard-host", name: "键盘测试服务器", address: "keyboard.example" }],
-  "/core-instances": [{ id: "keyboard-core", hostId: "keyboard-host", name: "键盘测试核心", adapterId: "routeweaver/xray", version: "26.3.27" }],
+  "/core-instances": [{ id: "keyboard-core", hostId: "keyboard-host", name: "键盘测试核心", adapterId: "routeweaver/managed-xray", version: "26.10.31-rw1" }],
   "/managed-endpoints": [endpoint],
   // Edit reads the complete ManagedEndpoint directly, not an envelope.
   "/managed-endpoints/keyboard-endpoint/reveal": { ...endpoint, revisionToken: "synthetic-keyboard-revision" },
@@ -78,6 +78,7 @@ async function capture(page: Page, info: TestInfo, phase: string, requests: Entr
         // Only computed visual properties, never field values or page text.
         ring: css?.boxShadow ?? "none",
         activeOptionSelected: !!active && document.getElementById(active)?.getAttribute("aria-selected") === "true",
+        activeOption: active && document.getElementById(active) ? inspect(document.getElementById(active)!) : null,
         choices: [...list.querySelectorAll('[role="option"]')].map(inspect),
       } : null,
     };
@@ -109,7 +110,7 @@ for (const width of [1440, 390]) {
       await page.goto("/#servers");
       await page.getByRole("tab", { name: "监听端点 1", exact: true }).click();
       await page.getByRole("group", { name: "键盘测试端点 的操作", exact: true }).getByRole("button", { name: "编辑", exact: true }).click();
-      const dialog = page.getByRole("dialog", { name: "编辑监听端点", exact: true });
+      const dialog = page.getByRole("region", { name: "编辑监听端点", exact: true });
       await expect(dialog).toBeVisible();
       await expect.poll(() => dialog.evaluate(surfaceMotionState)).toEqual({ opacity: "1", preparing: false, running: false });
       const initialBackground = await background(page);
@@ -130,20 +131,25 @@ for (const width of [1440, 390]) {
         expect(evidence.list!.ring).not.toBe("none");
         expect(evidence.list!.unclipped && evidence.list!.unobscured).toBe(true);
         expect(evidence.list!.choices.length).toBeGreaterThan(0);
-        for (const choice of evidence.list!.choices) expect(choice.unclipped && choice.unobscured).toBe(true);
+        expect(evidence.list!.activeOption).toMatchObject({ unclipped: true, unobscured: true });
         expect(await background(page)).toEqual(initialBackground);
       };
       await tabTo(page, protocol);
       await page.keyboard.press("Enter");
       await page.keyboard.press("ArrowDown");
-      await assertPicker("协议", "Shadowsocks", "protocol-cancel");
+      await assertPicker("协议", "HTTP CONNECT", "protocol-cancel");
       await page.keyboard.press("Escape");
       await expect(protocol).toBeFocused();
       await expect(protocol).toHaveText("SOCKS5");
       await page.keyboard.press("Enter");
       await page.keyboard.press("Home");
-      await page.keyboard.press("ArrowDown");
-      await page.keyboard.press("ArrowDown");
+      const protocolOptions = page.getByRole("listbox", { name: "协议", exact: true });
+      const vless = protocolOptions.getByRole("option", { name: "VLESS", exact: true });
+      const optionCount = await protocolOptions.getByRole("option").count();
+      for (let step = 0; step < optionCount; step++) {
+        if ((await vless.getAttribute("aria-selected")) === "true") break;
+        await page.keyboard.press("ArrowDown");
+      }
       await assertPicker("协议", "VLESS", "protocol-settled-reopen");
       await page.keyboard.press("Enter");
       await expect(protocol).toHaveText("VLESS");

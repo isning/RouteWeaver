@@ -12,6 +12,7 @@ export function ServerEndpointSelect({
   displayCurrentSnapshot = false,
   compact = false,
   unavailableReason,
+  metaByEndpointId,
   endpointRef,
   onChange,
   onPendingChange,
@@ -30,6 +31,7 @@ export function ServerEndpointSelect({
   /** Keep adjacent server/listener choices together in an ordered path row. */
   compact?: boolean;
   unavailableReason?: string;
+  metaByEndpointId?: ReadonlyMap<string, string>;
   endpointRef?: Ref<HTMLButtonElement>;
   onChange: (id: string) => void;
   onPendingChange: (pending: boolean) => void;
@@ -81,17 +83,22 @@ export function ServerEndpointSelect({
       duplicates.filter((other) => owner(other)?.name === name).length > 1;
     return `${baseLabel(entry)} ${name || "核心"}${sameName || !name ? ` (${instance?.id || entry.instanceId} / ${entry.id})` : ""}`;
   };
-  const endpointPresentation = (entry: ManagedEndpoint, status = "", compactSelection = false) => (
-    <span className="grid min-w-0 gap-1">
-      <span>
-        {entry.name}
-        {status}
-      </span>{" "}
-      <span className={cn("text-xs font-normal text-muted-foreground", compactSelection && "max-[360px]:sr-only")}>
-        {endpointLabel(entry).slice(entry.name.length).trim()}
+  const endpointPresentation = (entry: ManagedEndpoint, status = "", compactSelection = false) => {
+    const baseDetail = endpointLabel(entry).slice(entry.name.length).trim();
+    const extraMeta = metaByEndpointId?.get(entry.id);
+    const detail = extraMeta ? `${baseDetail} / ${extraMeta}` : baseDetail;
+    return (
+      <span className="grid min-w-0 gap-1">
+        <span>
+          {entry.name}
+          {status}
+        </span>{" "}
+        <span className={cn("text-xs font-normal text-muted-foreground", compactSelection && "max-[360px]:sr-only")}>
+          {detail}
+        </span>
       </span>
-    </span>
-  );
+    );
+  };
   const selected = compatible
     ? value
     : currentHost === server

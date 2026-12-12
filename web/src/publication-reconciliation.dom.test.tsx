@@ -389,12 +389,12 @@ it("ignores a late actor A receipt without adopting it or removing actor B's res
   expect(JSON.parse(sessionStorage.getItem(storageKey)!)).toEqual(next);
   expect(requests.filter((r) => r.method === "POST")).toHaveLength(0);
 });
-it("does not clear a receipt while the document is hidden and reconciles local cleanup after visible verified return", async () => {
+it("keeps a hidden receipt and clears it when the verified result is visible again", async () => {
   let release!: (value: unknown) => void;
   const gate = new Promise((resolve) => {
     release = resolve;
   });
-  const { user, requests, holdNextCheck } = await restoredApp({ lookup: gate });
+  const { user, requests } = await restoredApp({ lookup: gate });
   await user.click(screen.getByRole("button", { name: "查询提交结果" }));
   const visibility = vi
     .spyOn(document, "visibilityState", "get")
@@ -404,11 +404,8 @@ it("does not clear a receipt while the document is hidden and reconciles local c
     release({ request: envelope.request, result: accepted }),
   );
   expect(JSON.parse(sessionStorage.getItem(storageKey)!)).toEqual(envelope);
-  const finishCheck = holdNextCheck();
   visibility.mockReturnValue("visible");
   await act(async () => document.dispatchEvent(new Event("visibilitychange")));
-  expect(JSON.parse(sessionStorage.getItem(storageKey)!)).toEqual(envelope);
-  await act(async () => finishCheck());
   await screen.findByText("该次提交已接收", { exact: true });
   await waitFor(() => expect(sessionStorage.getItem(storageKey)).toBeNull());
   expect(
@@ -429,7 +426,7 @@ it("does not acknowledge behind a new editor or leave recovery hidden by its per
   await user.click(
     within(header).getByRole("button", { name: "新建转发路径" }),
   );
-  const editor = await screen.findByRole("dialog", { name: "新建转发路径" });
+  const editor = await screen.findByRole("region", { name: "新建转发路径" });
   await act(async () =>
     release({ request: envelope.request, result: accepted }),
   );

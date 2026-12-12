@@ -88,6 +88,7 @@ for (const width of [1440, 390]) {
     requireLoopback(baseURL);
     const origin = new URL(baseURL!).origin;
     const fixtures: Record<string, unknown> = {
+      "/api/branding": { name: "RouteWeaver", timezone: "UTC+8", registration: "invite" },
       "/api/auth/me": {
         user: {
           id: "announcement-admin",
@@ -125,7 +126,7 @@ for (const width of [1440, 390]) {
         !(
           url.pathname === "/" ||
           url.pathname.startsWith("/assets/") ||
-          url.pathname === "/favicon.ico"
+          (url.pathname === "/favicon.ico" || url.pathname === "/theme-init.js" || url.pathname === "/icons/app-192.png")
         )
       )
         return refuse();

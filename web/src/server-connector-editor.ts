@@ -3,9 +3,22 @@ import type { ServerProgram } from "./types";
 type Connector = NonNullable<ServerProgram["connectors"]>[number];
 export type ConnectorFields = { host: string; port: string; via: string };
 const targets: Record<string, string[]> = {
-  "routeweaver/xray": ["26.3.27", "26.10.29", "26.10.31"],
-  "routeweaver/sing-box": ["1.14.3", "1.14.4"],
+  "routeweaver/managed-xray": ["26.10.31-rw1"],
+  "routeweaver/managed-sing-box": ["1.14.4-rw1"],
 };
+const isSingBoxAdapter = (adapterId: string) =>
+  adapterId === "routeweaver/managed-sing-box";
+
+export function supportsWireGuardConnector(instance: ServerProgram["instance"]) {
+  return targets[instance.adapterId]?.includes(instance.version) ?? false;
+}
+
+export function supportsOpenVPNConnector(instance: ServerProgram["instance"]) {
+  return instance.adapterId === "routeweaver/managed-sing-box" && instance.version === "1.14.4-rw1";
+}
+
+export const supportsOpenConnectConnector = supportsOpenVPNConnector;
+export const supportsTailscaleEndpoint = supportsOpenVPNConnector;
 
 function isPlainTrojan(connector: Connector | undefined) {
   const connection = connector?.connection;
@@ -26,6 +39,7 @@ export function connectorGraphError(connectors: Connector[], adapterId: string) 
   const byId = new Map(connectors.map((connector) => [connector.id, connector]));
   const completed = new Set<string>();
   for (const connector of connectors) {
+    if (connector.connection?.protocol === "openconnect" && connector.via) return "OpenConnect 当前只支持直接连接，请移除上游连接器。";
     const visited = new Set<string>();
     let current: Connector | undefined = connector;
     while (current) {
@@ -33,6 +47,7 @@ export function connectorGraphError(connectors: Connector[], adapterId: string) 
       if (visited.has(current.id)) return "经由关系形成循环，请选择其他上游连接器。";
       visited.add(current.id);
       if (!current.via) break;
+      if (current.wireGuard) return "WireGuard 连接器需要直接拨号";
       const next: Connector | undefined = byId.get(current.via);
       if (!next) return "上游连接器不存在，请在完整 JSON 中修正引用。";
       if ([current.connection?.protocol, next.connection?.protocol].some(protocol => protocol === "hysteria2" || protocol === "tuic"))
@@ -46,7 +61,7 @@ export function connectorGraphError(connectors: Connector[], adapterId: string) 
         const singleVless = vless?.protocol === "vless" && !next.via && !vless.flow && !vless.packetEncoding &&
           vless.tls?.enabled && !vless.tls.reality && !vless.tls.fingerprint && (!vless.transport || vless.transport.type === "tcp");
         const trojanPath = isPlainTrojan(next) && (!next.via || (isPlainTrojan(first) && !first?.via));
-        if (adapterId !== "routeweaver/sing-box" || (!singleSocks && !trojanPath && !singleVless))
+        if (!isSingBoxAdapter(adapterId) || (!singleSocks && !trojanPath && !singleVless))
           return "此中转组合不支持 AnyTLS，请更换上游连接器。";
       }
       current = next;
@@ -59,9 +74,6 @@ export function connectorGraphError(connectors: Connector[], adapterId: string) 
 /** A bounded draft edit, never an application or compiler-validation result. */
 export function connectorEditReason(program: ServerProgram, schemaVersion: string, id: string) {
   if (schemaVersion !== "1.0") return "此配置版本请使用完整 JSON 编辑。";
-  if (program.instance.adapterId === "routeweaver/managed-xray" ||
-    program.listener.authentication === "principals" || program.principals?.length)
-    return "此监听关联用户入口或托管计量，连接器仅供查看。";
   if (!targets[program.instance.adapterId]?.includes(program.instance.version))
     return "此核心版本不支持连接器表单，请使用完整 JSON。";
   if (program.egress?.length) return "顺序出口请使用完整 JSON 编辑，不能与命名连接器混用。";
@@ -70,10 +82,17 @@ export function connectorEditReason(program: ServerProgram, schemaVersion: strin
   if (graphReason) return graphReason;
   const connector = connectors.find((item) => item.id === id);
   if (!connector) return "连接器不存在，请重新选择。";
-  if (!connector.connection || !["socks", "shadowsocks", "vless", "trojan", "vmess", "hysteria2", "anytls", "tuic"].includes(connector.connection.protocol))
+  if (connector.wireGuard) return supportsWireGuardConnector(program.instance) ? undefined : "此核心版本不支持 WireGuard";
+  if (connector.openVpn) return supportsOpenVPNConnector(program.instance) ? undefined : "此核心版本不支持 OpenVPN endpoint";
+  if (connector.connection?.protocol === "openvpn") return "OpenVPN 连接器缺少 endpoint 参数，请在完整 JSON 中修复。";
+  if (connector.connection?.protocol === "tailscale") return supportsTailscaleEndpoint(program.instance) && connector.tailscale ? undefined : "Tailscale endpoint 缺少设置或当前核心版本不支持。";
+  if (connector.connection?.protocol === "openconnect") return supportsOpenConnectConnector(program.instance) && connector.openConnect ? undefined : "OpenConnect 连接器缺少设置或当前核心版本不支持。";
+  if (!connector.connection || !["socks", "socks4", "socks4a", "snell", "ssh", "naive", "shadowtls", "http", "shadowsocks", "vless", "trojan", "vmess", "hysteria2", "anytls", "tuic"].includes(connector.connection.protocol))
     return "此协议尚不支持连接器表单，请使用完整 JSON。";
+  if (connector.connection.protocol === "shadowtls" && !isSingBoxAdapter(program.instance.adapterId))
+    return "ShadowTLS 需要 sing-box。";
   if (["hysteria2", "anytls", "tuic"].includes(connector.connection.protocol) &&
-    program.instance.adapterId !== "routeweaver/sing-box")
+    !isSingBoxAdapter(program.instance.adapterId))
     return "Hysteria2 / AnyTLS 目前仅支持 sing-box。";
   return undefined;
 }
@@ -86,6 +105,16 @@ function validHost(host: string) {
   catch { return false; }
 }
 
+function connectorDialConflict(connector: Connector | undefined, via: string) {
+  if (!via) return undefined;
+  if (connector?.bindInterface) return "绑定网卡仅适用于直连，请先清除网卡设置";
+  if (connector?.sourceAddress) return "源 IP 地址仅适用于直连，请先清除源 IP 设置";
+  if (connector?.connectTimeoutSeconds) return "连接超时仅适用于直连，请先清除连接超时设置";
+  if (connector?.udpFragment != null) return "UDP 分片仅适用于直连，请先清除分片设置";
+  if (connector?.tcp) return "TCP 拨号设置仅适用于直连，请先清除 TCP 拨号设置";
+  return undefined;
+}
+
 export function updateServerConnector(
   program: ServerProgram,
   schemaVersion: string,
@@ -94,6 +123,8 @@ export function updateServerConnector(
 ): { program?: ServerProgram; error?: string } {
   const reason = connectorEditReason(program, schemaVersion, id);
   if (reason) return { error: reason };
+  const dialConflict = connectorDialConflict(program.connectors!.find(item => item.id === id), fields.via);
+  if (dialConflict) return { error: dialConflict };
   if (!validHost(fields.host)) return { error: "请输入主机名或 IP 地址，不含网址、空格或端口。" };
   if (!/^[0-9]+$/.test(fields.port) || Number(fields.port) < 1 || Number(fields.port) > 65535)
     return { error: "端口必须是 1 至 65535 的整数。" };
@@ -114,6 +145,7 @@ export function updateServerConnector(
 /** Invalid typed hosts remain in the parent's draft so navigation/save guards see them. */
 export function connectorInputError(program: ServerProgram, schemaVersion: string) {
   for (const connector of program.connectors || []) {
+    if (connector.connection?.protocol === "tailscale") continue;
     if (!connectorEditReason(program, schemaVersion, connector.id) && !validHost(connector.connection.host))
       return "连接器地址必须是主机名或 IP 地址，不含网址、空格或端口。";
   }
@@ -123,6 +155,8 @@ export function connectorInputError(program: ServerProgram, schemaVersion: strin
 export function updateServerConnectorVia(program: ServerProgram, schemaVersion: string, id: string, via: string): { program?: ServerProgram; error?: string } {
   const reason = connectorEditReason(program, schemaVersion, id);
   if (reason) return { error: reason };
+  const dialConflict = connectorDialConflict(program.connectors!.find(item => item.id === id), via);
+  if (dialConflict) return { error: dialConflict };
   const connectors = program.connectors!.map((connector) => {
     if (connector.id !== id || via === (connector.via || "")) return connector;
     const next = { ...connector };
@@ -147,9 +181,10 @@ export function connectorViaChoices(program: ServerProgram, id: string) {
       if (!blocked.has(dependent)) { blocked.add(dependent); queue.push(dependent); }
     }
   }
+  const selected = program.connectors?.find(item => item.id === id);
   return (program.connectors || []).map((connector) => {
-    const reason = blocked.has(connector.id) ? "会形成连接器循环" : connectorGraphError(
-      (program.connectors || []).map(item => item.id === id ? { ...item, via: connector.id } : item), program.instance.adapterId);
+    const reason = selected?.connection?.protocol === "openconnect" ? "OpenConnect 当前只支持直接连接" : connectorDialConflict(selected, connector.id) || (blocked.has(connector.id) ? "会形成连接器循环" : connectorGraphError(
+      (program.connectors || []).map(item => item.id === id ? { ...item, via: connector.id } : item), program.instance.adapterId));
     return { value: connector.id, label: connector.id, disabled: !!reason, description: reason };
   });
 }

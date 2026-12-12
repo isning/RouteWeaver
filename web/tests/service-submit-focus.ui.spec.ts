@@ -13,21 +13,28 @@ test.use({
   reducedMotion: "no-preference",
 });
 
-async function geometry(dialog: Locator, field: Locator) {
-  const mode = await dialog.getAttribute("data-task-scroll");
-  expect(["body", "task"]).toContain(mode);
-  const scroller =
-    mode === "task" ? dialog : dialog.locator("[data-task-overlay-body]");
-  const rail = await scroller.evaluate((element) => {
-    const box = element.getBoundingClientRect();
-    return {
-      top: box.top + element.clientTop,
-      bottom: box.top + element.clientTop + element.clientHeight,
-      offset: element.scrollTop,
-      max: element.scrollHeight - element.clientHeight,
-    };
-  });
-  return { mode, rail, field: await field.boundingBox() };
+async function geometry(surface: Locator, field: Locator) {
+  const mode = await surface.getAttribute("data-task-scroll");
+  const rail = mode
+    ? await (mode === "task"
+        ? surface
+        : surface.locator("[data-task-overlay-body]")
+      ).evaluate((element) => {
+        const box = element.getBoundingClientRect();
+        return {
+          top: box.top + element.clientTop,
+          bottom: box.top + element.clientTop + element.clientHeight,
+          offset: element.scrollTop,
+          max: element.scrollHeight - element.clientHeight,
+        };
+      })
+    : await surface.page().evaluate(() => ({
+        top: 0,
+        bottom: innerHeight,
+        offset: scrollY,
+        max: Math.max(0, document.documentElement.scrollHeight - innerHeight),
+      }));
+  return { mode: mode ?? "window", rail, field: await field.boundingBox() };
 }
 
 for (const width of [1440, 390]) {
@@ -39,6 +46,7 @@ for (const width of [1440, 390]) {
     requireLoopback(baseURL);
     const origin = new URL(baseURL!).origin;
     const fixtures: Record<string, unknown> = {
+      "/api/branding": { name: "RouteWeaver", timezone: "UTC+8", registration: "invite" },
       "/api/auth/me": {
         user: { id: "service-admin", name: "Service admin", role: "admin" },
         csrfToken: "synthetic-service-csrf",
@@ -93,7 +101,7 @@ for (const width of [1440, 390]) {
         !(
           url.pathname === "/" ||
           url.pathname.startsWith("/assets/") ||
-          url.pathname === "/favicon.ico"
+          (url.pathname === "/favicon.ico" || url.pathname === "/theme-init.js" || url.pathname === "/icons/app-192.png")
         )
       )
         return refuse();
@@ -118,7 +126,7 @@ for (const width of [1440, 390]) {
       await inventory.stable();
       for (let opening = 1; opening <= 2; opening++) {
         await opener.click();
-        const dialog = page.getByRole("dialog", {
+        const dialog = page.getByRole("region", {
           name: "新建服务方案",
           exact: true,
         });
@@ -146,13 +154,13 @@ for (const width of [1440, 390]) {
           await preview.evaluate((element) => {
             const button = element as HTMLButtonElement;
             return {
-              sameDialog:
-                button.form?.closest('[role="dialog"]') ===
-                button.closest('[role="dialog"]'),
+              sameSurface:
+                button.form?.closest('[data-task-overlay="page"]') ===
+                button.closest('[data-task-overlay="page"]'),
               type: button.type,
             };
           }),
-        ).toEqual({ sameDialog: true, type: "submit" });
+        ).toEqual({ sameSurface: true, type: "submit" });
         // No native required constraint: this is AppForm custom-validation recovery.
         expect(
           await name.evaluate(
@@ -171,7 +179,8 @@ for (const width of [1440, 390]) {
               offsets.push(node.scrollLeft, node.scrollTop);
             return offsets;
           });
-        const untouchedBackground = await background();
+        const modalTask = (await dialog.getAttribute("data-task-scroll")) !== null;
+        const untouchedBackground = modalTask ? await background() : null;
         for (let attempt = 1; attempt <= (opening === 1 ? 2 : 1); attempt++) {
           await inventory.tabTo(dialog, preview);
           expect(
@@ -209,7 +218,9 @@ for (const width of [1440, 390]) {
           await inventory.inView(error);
           const after = await geometry(dialog, name);
           expect(after.rail.offset).toBeLessThan(before.rail.offset);
-          expect(await background()).toEqual(untouchedBackground);
+          if (untouchedBackground) {
+            expect(await background()).toEqual(untouchedBackground);
+          }
           await expect(quota).toHaveValue(opening === 1 ? "75" : "100");
           await expect(
             page.getByRole("dialog", { name: "确认授权变更", exact: true }),

@@ -150,13 +150,13 @@ for (const width of [1440, 390]) {
         .click();
       await expect(
         recipient.getByText(
-          "账号须为 3–128 位，以英文字母或数字开头，仅使用英文字母、数字和 _ . @ + -。",
+          "账号须为 3–128 位，以小写英文字母或数字开头，仅支持小写英文字母、数字及 _ . @ + -，不能包含空白",
           { exact: true },
         ),
       ).toBeVisible();
       await expect(
         recipient.getByText(
-          "密码太短：当前 5 字节，至少需要 12 字节。",
+          "密码太短，请增加长度",
           { exact: true },
         ),
       ).toBeVisible();
@@ -208,17 +208,18 @@ for (const width of [1440, 390]) {
         expect((await anonymous.get(path)).status()).toBe(401);
 
       await admin.reload();
-      await admin
-        .getByRole("group", { name: `${name} 的操作`, exact: true })
-        .getByRole("button", { name: `更多操作 ${name}`, exact: true })
-        .click();
-      await admin
-        .getByRole("menuitem", { name: "授权与续期", exact: true })
-        .click();
+      const accountActions = admin.getByRole("group", { name: `${name} 的操作`, exact: true });
+      const more = accountActions.getByRole("button", { name: `更多操作 ${name}`, exact: true });
+      await expect(more).toBeEnabled();
+      await more.press("Enter");
+      const grantItem = admin.getByRole("menuitem", { name: "授权与续期", exact: true });
+      await expect(grantItem).toBeVisible();
+      await grantItem.press("Enter");
       const grant = admin.getByRole("dialog", {
         name: `${name} 的服务授权`,
         exact: true,
       });
+      await expect(grant).toBeVisible();
       await grant
         .getByRole("radio", { name: "指定个人方案", exact: true })
         .check();
@@ -370,6 +371,7 @@ for (const width of [1440, 390]) {
         .getByRole("button", { name: "新建分流配置", exact: true })
         .click();
       await recipient.getByLabel("配置名称", { exact: true }).fill(profileName);
+      await recipient.getByRole("button", { name: "下一步：设置分流", exact: true }).click();
       await recipient.getByLabel("默认流量行为", { exact: true }).click();
       const entryOption = recipient.getByRole("option").filter({
         has: recipient.getByText(`平台入口 ${invitationEntryName}`, {
@@ -389,6 +391,7 @@ for (const width of [1440, 390]) {
       intent.rules = [{id:"personal-traffic",match:{op:"domain-suffix",value:"personal.example.test"},action:{kind:"endpoint",ref:"personal-exit"}}];
       await intentEditor.fill(JSON.stringify(intent));
       await recipient.getByRole("button", { name: "应用到草稿", exact: true }).click();
+      await recipient.getByRole("button", { name: "添加代理", exact: true }).click();
       const ownSummary = recipient.getByText("自有连接：1 个", { exact: true });
       const entrySummary = recipient.getByText("平台入口：1 个", { exact: true });
       const credentialTiming = recipient.getByText("平台入口凭据在发布时解析。", { exact: true });
@@ -404,6 +407,7 @@ for (const width of [1440, 390]) {
       await expect(entrySummary).toBeInViewport({ ratio: 1 });
       await expect(credentialTiming).toBeInViewport({ ratio: 1 });
       await capture(recipient, info, `first-profile-input-summary-${width}`);
+      await recipient.getByRole("button", { name: "检查配置", exact: true }).click();
       await recipient
         .getByRole("button", { name: "保存并检查", exact: true })
         .click();

@@ -10,8 +10,8 @@ for (const width of [1440, 390])
       id: "core",
       name: "法兰克福实例",
       hostId: "host",
-      adapterId: "routeweaver/xray",
-      version: "26.3.27",
+      adapterId: "routeweaver/managed-xray",
+      version: "26.10.31-rw1",
     };
     const listener = {
       id: "entry",
@@ -142,7 +142,7 @@ for (const width of [1440, 390])
       .check();
     await review
       .getByRole("checkbox", {
-        name: "已确认目标实例可执行当前额度策略",
+        name: "确认按已入账用量同步额度停用",
         exact: true,
       })
       .check();

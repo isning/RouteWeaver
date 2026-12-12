@@ -41,6 +41,25 @@ export async function sourcePublicationOwner(
   return { "X-CSRF-Token": (await response.json()).csrfToken as string };
 }
 
+// Recreate an existing manual-review record without exposing a subscription-only
+// control in the text editor or requiring a remote subscription fetch.
+export async function configureManualTextReview(
+  owner: APIRequestContext,
+  headers: Record<string, string>,
+  source: JourneySource,
+  content: string,
+): Promise<JourneySource> {
+  const result = await owner.put(`/api/me/sources/${source.id}`, {
+    headers,
+    data: {
+      id: source.id, revision: source.revision, name: source.name, kind: "text",
+      enabled: source.enabled, format: source.format, content, applyMode: "manual",
+    },
+  });
+  expect(result.status()).toBe(200);
+  return result.json();
+}
+
 const digest = (value: string) =>
   createHash("sha256").update(value).digest("hex");
 

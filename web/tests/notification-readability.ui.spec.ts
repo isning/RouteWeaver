@@ -5,6 +5,7 @@ import { test, expect, type Page } from "@playwright/test";
 test.use({ trace: "off", screenshot: "off", video: "off" });
 const title = "服务维护通知：东京与伦敦线路的维护安排和恢复时间";
 const fixtures: Record<string, unknown> = {
+  "/branding": { name: "RouteWeaver", timezone: "UTC+8", registration: "invite" },
   "/auth/me": {
     user: { id: "visual-admin", name: "本地审查管理员", role: "admin" },
     csrfToken: "local-fixture",
@@ -273,7 +274,8 @@ for (const width of [1440, 390, 320])
       const priorReads = reads;
       await page.getByRole("button", { name: "重试", exact: true }).click();
       await expect(empty).toBeInViewport({ ratio: 1 });
-      await expect(count).toBeInViewport({ ratio: 1 });
+      await expect(count).toHaveCount(0);
+      await expect(page.getByRole("table")).toHaveCount(0);
       expect(reads).toBeGreaterThan(priorReads);
       await expect(page.getByText("发送记录暂时无法读取，请重试", { exact: true })).toHaveCount(0);
       await expect(page.getByText("向左右滚动查看完整表格", { exact: true })).toHaveCount(0);
@@ -322,7 +324,7 @@ test("default rate policy remains readable as active information, not disabled t
   await page.setViewportSize({ width: 390, height: 844 });
   const unexpected = await setup(page);
   await page.goto("/#services");
-  const policy = page.getByText("未设置倍率版本的线路按 1× 扣量", {
+  const policy = page.getByText("未单独设置倍率的线路默认按 1×（即实际流量 1:1）扣减额度", {
     exact: true,
   });
   await expect(policy).toBeVisible();

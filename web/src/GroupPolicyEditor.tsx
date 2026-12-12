@@ -234,8 +234,8 @@ function GroupPolicyDraft({ context, seed, retained, discardRetained, acceptLate
       </section>}
       <AppField name="name" label="用户组名称" rules={[{ required: true, whitespace: true, message: "请输入用户组名称" }]}><Input /></AppField>
       <AppField name="serviceId" label="组服务方案" rules={[{ required: true, message: "请选择服务方案" }]} trigger="onValueChange"><ChoiceSelect options={options(props.services)}/></AppField>
-      <AppField name="memberIds" label="组成员" trigger="onValueChange"><MultiChoice options={options(props.users)}/></AppField>
-      <AppField name="priority" label="用户组优先级" description="数值越大越优先。同一优先级不能给同一用户分配不同方案。" required rules={[{ validator: () => priorityValue() === undefined ? Promise.reject(new Error(priorityError)) : Promise.resolve() }]} trigger="onValueChange" validateTrigger="onInputText"><NumericInput precision={0} min={-2147483648} max={2147483647} initialInputText={initialPriorityText} onInputText={inputPriority} aria-invalid={rawPriority !== undefined && groupPriority(rawPriority) === undefined || undefined}/></AppField>
+      <AppField name="memberIds" label="组成员" trigger="onValueChange"><MultiChoice options={options(props.users)} bulkActions /></AppField>
+      <AppField name="priority" label="用户组优先级" description="数字越大优先级越高；若同一用户同时属于多个同优先级的用户组，这些组不能绑定不同的服务方案。" required rules={[{ validator: () => priorityValue() === undefined ? Promise.reject(new Error(priorityError)) : Promise.resolve() }]} trigger="onValueChange" validateTrigger="onInputText"><NumericInput precision={0} min={-2147483648} max={2147483647} initialInputText={initialPriorityText} onInputText={inputPriority} aria-invalid={rawPriority !== undefined && groupPriority(rawPriority) === undefined || undefined}/></AppField>
       <div className="form-footer flex flex-wrap items-center justify-end gap-2 border-t pt-4"><ActionButton disabled={policy.closingBlocked} onClick={policy.requestClose} variant="outline">取消</ActionButton><ActionButton type="submit" aria-label="预览影响" aria-busy={policy.pending} keepFocusableWhilePending pending={policy.pending} variant="default">预览影响</ActionButton></div>
     </AppForm>
     {policy.dialog}

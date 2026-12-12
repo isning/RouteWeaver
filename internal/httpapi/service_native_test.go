@@ -50,6 +50,10 @@ func TestManagedObservationWindowBounds(t *testing.T) {
 func TestNativeContinuousManagedServicePreservesPayloadAndRevocation(t *testing.T) {
 	testNativeContinuousManagedService(t, false, false)
 }
+func TestNativeContinuousManagedServiceDisablesAndRestoresUser(t *testing.T) {
+	testNativeContinuousManagedServiceWithHeartbeatDelay(t, false, false, 0, true)
+}
+
 func TestNativeManagedOperationalRecovery(t *testing.T) {
 	if os.Getenv("ROUTEWEAVER_OPERATIONAL_DRILL") != "1" {
 		t.Skip("explicit local operational drill opt-in required")
@@ -57,9 +61,9 @@ func TestNativeManagedOperationalRecovery(t *testing.T) {
 	testNativeContinuousManagedService(t, true, false)
 }
 func testNativeContinuousManagedService(t *testing.T, operationalDrill, providerDrill bool) {
-	testNativeContinuousManagedServiceWithHeartbeatDelay(t, operationalDrill, providerDrill, 0)
+	testNativeContinuousManagedServiceWithHeartbeatDelay(t, operationalDrill, providerDrill, 0, false)
 }
-func testNativeContinuousManagedServiceWithHeartbeatDelay(t *testing.T, operationalDrill, providerDrill bool, heartbeatDelay time.Duration) {
+func testNativeContinuousManagedServiceWithHeartbeatDelay(t *testing.T, operationalDrill, providerDrill bool, heartbeatDelay time.Duration, disableUser bool) {
 	observationSeconds, err := managedObservationSeconds(os.Getenv("ROUTEWEAVER_MANAGED_OBSERVATION_SECONDS"))
 	if err != nil {
 		t.Fatal(err)
@@ -490,7 +494,21 @@ func testNativeContinuousManagedServiceWithHeartbeatDelay(t *testing.T, operatio
 		t.Logf("reference managed payload: samples=%d duration=%s max_RTT=%s; identity unchanged; synthetic single flow, not capacity SLA", seconds, time.Since(started), maxRTT)
 	}
 	diagnostics.SetPhase("revoke")
-	if code, _, raw := req(t, operatorClient(), "DELETE", f.srv.URL+"/api/users/"+user.id+"/entries/alice-entry", "", nil); code != 200 {
+	other := domain.User{ID: "additional-disabled-account", Name: "Additional account", Enabled: true}
+	setEnabled := func(enabled bool) {
+		t.Helper()
+		if code, _, raw := req(t, operatorClient(), "POST", f.srv.URL+"/api/users/batch-enabled", "", map[string]any{
+			"userIds": []string{user.id, other.ID}, "enabled": enabled,
+		}); code != 200 {
+			t.Fatal(code, raw)
+		}
+	}
+	if disableUser {
+		if err := f.s.PutUser(other); err != nil {
+			t.Fatal(err)
+		}
+		setEnabled(false)
+	} else if code, _, raw := req(t, operatorClient(), "DELETE", f.srv.URL+"/api/users/"+user.id+"/entries/alice-entry", "", nil); code != 200 {
 		t.Fatal(code, raw)
 	}
 	// The refreshed instance lease must not authorize this revoked principal.
@@ -521,6 +539,19 @@ func testNativeContinuousManagedServiceWithHeartbeatDelay(t *testing.T, operatio
 	obs, err = supervisor.Observe(context.Background(), root)
 	if err != nil || obs.Identity != d.Identity() {
 		t.Fatal("revocation test only passed because whole runtime exited")
+	}
+	if disableUser {
+		diagnostics.SetPhase("restore")
+		setEnabled(true)
+		restored, err := dial()
+		if err != nil {
+			t.Fatalf("restored user could not use the original credential: %v", err)
+		}
+		restored.Close()
+		obs, err = supervisor.Observe(context.Background(), root)
+		if err != nil || obs.Identity != d.Identity() {
+			t.Fatal("restoring the user changed the core's running identity")
+		}
 	}
 }
 

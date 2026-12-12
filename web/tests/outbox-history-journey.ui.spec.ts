@@ -33,6 +33,7 @@ async function setup(page: Page, baseURL: string | undefined, onRefresh?: (route
   const origin = new URL(baseURL).origin;
   const unexpected: string[] = [];
   const responses: Record<string, unknown> = {
+    "/api/branding": { name: "RouteWeaver", registration: "invite", timezone: "UTC+8" },
     "/api/auth/me": { user: { id: "fixture-admin", name: "记录审查管理员", role: "admin" }, csrfToken: "controlled-fixture" },
     "/api/state": { users: [], nodes: [], routes: [], revisions: [], capabilities: [] },
     "/api/services": [], "/api/settings": {}, "/api/published-routes": [],

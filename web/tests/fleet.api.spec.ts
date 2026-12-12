@@ -7,11 +7,19 @@ test("fleet preview binds the exact configuration and keeps later stages blocked
     data: { username: "routeweaver", password: "local-demo-password" },
   });
   expect(login.status()).toBe(200);
-  const headers = { "X-CSRF-Token": (await login.json()).csrfToken },
+  const session = await login.json(),
+    headers = { "X-CSRF-Token": session.csrfToken },
     suffix = Date.now().toString(36),
     deploymentId = `fleet-${suffix}`;
   const programs: any[] = [],
-    targetIds: string[] = [];
+    targetIds: string[] = [],
+    routeIds: string[] = [];
+  const planId = `fleet-plan-${suffix}`;
+  const cycle = {
+    mode: "none",
+    timezone: "UTC+8",
+    anchor: new Date().toISOString(),
+  };
   for (let i = 0; i < 2; i++) {
     const host = {
       id: `fleet-host-${suffix}-${i}`,
@@ -24,19 +32,18 @@ test("fleet preview binds the exact configuration and keeps later stages blocked
       id: `fleet-core-${suffix}-${i}`,
       name: `Fleet core ${i}`,
       hostId: host.id,
-      adapterId: "routeweaver/xray",
-      version: "26.3.27",
+      adapterId: "routeweaver/managed-xray",
+      version: "26.10.31-rw1",
     };
     const listener = {
       id: `fleet-entry-${suffix}-${i}`,
       name: `Fleet listener ${i}`,
       instanceId: instance.id,
+      authentication: "principals",
       connection: {
         protocol: "socks",
         host: "127.0.0.1",
         port: 23550 + i,
-        username: "fixture",
-        password: "synthetic-fleet-password",
       },
     };
     for (const [path, data] of [
@@ -55,23 +62,102 @@ test("fleet preview binds the exact configuration and keeps later stages blocked
       const saved = await request.post(path, { headers, data });
       expect(saved.ok(), await saved.text()).toBeTruthy();
     }
-    programs.push({ instance, listener });
+    const program = { instance, listener };
+    programs.push(program);
     targetIds.push(instance.id);
-  }
-  const saved = await request.post("/api/server-deployments", {
-    headers,
-    data: {
-      id: deploymentId,
-      name: "Fleet API task",
-      ir: {
-        id: deploymentId,
-        schemaVersion: "1.0",
-        topologyRevision: "initial",
-        programs,
+    if (i === 0) {
+      const createdDeployment = await request.post("/api/server-deployments", {
+        headers,
+        data: {
+          id: deploymentId,
+          name: "Fleet API task",
+          ir: {
+            id: deploymentId,
+            schemaVersion: "1.0",
+            topologyRevision: "initial",
+            programs: [program],
+          },
+        },
+      });
+      expect(createdDeployment.ok(), await createdDeployment.text()).toBeTruthy();
+    } else {
+      const revealedResp = await request.get(
+        `/api/server-deployments/${deploymentId}/reveal`,
+      );
+      expect(revealedResp.ok(), await revealedResp.text()).toBeTruthy();
+      const revealed = await revealedResp.json();
+      const updatedDeployment = await request.put(
+        `/api/server-deployments/${deploymentId}`,
+        {
+          headers: { ...headers, "If-Match": revealed.revisionToken },
+          data: {
+            id: deploymentId,
+            name: "Fleet API task",
+            ir: {
+              ...revealed.ir,
+              programs: [...revealed.ir.programs, program],
+            },
+          },
+        },
+      );
+      expect(updatedDeployment.ok(), await updatedDeployment.text()).toBeTruthy();
+    }
+    const routeId = `fleet-route-${suffix}-${i}`;
+    routeIds.push(routeId);
+    const routeSaved = await request.post("/api/published-routes", {
+      headers,
+      data: {
+        id: routeId,
+        name: `Fleet route ${i}`,
+        deploymentId,
+        endpointIds: [listener.id],
+        publicHost: "127.0.0.1",
+        publicPort: 23550 + i,
       },
-    },
-  });
-  expect(saved.ok(), await saved.text()).toBeTruthy();
+    });
+    expect(routeSaved.ok(), await routeSaved.text()).toBeTruthy();
+    const planResp = i === 0
+      ? await request.post("/api/services", {
+          headers,
+          data: {
+            id: planId,
+            name: "Fleet API plan",
+            routeIds,
+            quotaBytes: 0,
+            cycle,
+          },
+        })
+      : await request.put(`/api/services/${planId}`, {
+          headers,
+          data: {
+            id: planId,
+            name: "Fleet API plan",
+            routeIds,
+            quotaBytes: 0,
+            cycle,
+          },
+        });
+    expect(planResp.ok(), await planResp.text()).toBeTruthy();
+    if (i === 0) {
+      const entitled = await request.put(
+        `/api/users/${session.user.id}/entitlement`,
+        { headers, data: { serviceId: planId, cycle } },
+      );
+      expect(entitled.ok(), await entitled.text()).toBeTruthy();
+    }
+    const principalSaved = await request.post(
+      `/api/published-routes/${routeId}/principals`,
+      {
+        headers,
+        data: {
+          accountId: session.user.id,
+          entryId: `fleet-principal-${suffix}-${i}`,
+          credentialVersion: "fleet-v1",
+        },
+      },
+    );
+    expect(principalSaved.ok(), await principalSaved.text()).toBeTruthy();
+  }
   const input = {
       action: "configure",
       deploymentId,

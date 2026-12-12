@@ -128,10 +128,10 @@ function MFASetupTask({ recoveryNotice }: { recoveryNotice: boolean }) {
         uncertainEnable.current = false;
         setEnableUncertain(false);
     };
-    return (<SettingsGroup title="管理员二次验证" description="保护当前登录账号：登录时在密码之外验证一次性验证码。"><div className="space-y-5 px-5 pb-5 sm:px-6">
+    return (<SettingsGroup title="管理员二次验证"><div className="space-y-5 px-5 pb-5 sm:px-6">
       {recoveryNotice && <SecurityRecoveryNotice recovery={recovery} />}
       <QueryState loading={session.isLoading} error={session.error} retry={() => session.refetch()}>
-        {session.data?.user.mfaEnabled === true ? (<div className="security-enabled flex flex-wrap items-center gap-3 rounded-lg border p-4">
+        {session.data?.user.mfaEnabled === true ? (<div className="security-enabled flex flex-wrap items-center gap-3 rounded-md border border-success/25 bg-success/[0.05] p-4 [&>svg]:text-success">
             <SafetyCertificateOutlined aria-hidden="true"/>
             <div>
               <h3 className="text-sm font-medium">二次验证已启用</h3>
@@ -160,12 +160,14 @@ function MFASetupTask({ recoveryNotice }: { recoveryNotice: boolean }) {
                 <Input inputMode="numeric" autoComplete="one-time-code" maxLength={6}/>
               </AppField>
               <p className="text-sm text-muted-foreground">启用后将更新当前登录状态，并退出其他登录会话。</p>
-              <ActionButton type="submit" pending={enable.isPending} disabled={enableUncertain || recovery.blocked} variant="default">
-                验证并启用
-              </ActionButton>
-              <ActionButton disabled={enable.isPending} onClick={dismissSetup} variant="ghost">
-                关闭设置
-              </ActionButton>
+              <div className="flex flex-wrap items-center gap-2">
+                <ActionButton type="submit" pending={enable.isPending} disabled={enableUncertain || recovery.blocked} variant="default">
+                  验证并启用
+                </ActionButton>
+                <ActionButton disabled={enable.isPending} onClick={dismissSetup} variant="ghost">
+                  关闭设置
+                </ActionButton>
+              </div>
             </AppForm>
           </>) : (<AppForm disabled={prepare.isPending || recovery.blocked} form={passwordForm} className="settings-form max-w-md space-y-5" onFinish={(v) => {
             if (!active.current || submitting.current || recovery.blocked) return;

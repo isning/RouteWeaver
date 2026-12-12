@@ -114,7 +114,21 @@ func (h *server) preparePrincipalServiceMutation(migrationID, owner, outputID, o
 				allowed[id] = true
 			}
 		}
-		additions, err := validatePrincipalAddition(before.IR, candidate.IR, owner, allowed, cap.MaxPrincipalsPerUser)
+		routeRows, err := h.fleetList(&proof, "published-routes")
+		if err != nil {
+			return out, err
+		}
+		authorizedRoutes := make([]domain.PublishedRoute, 0, len(allowed))
+		for _, raw := range routeRows {
+			var route domain.PublishedRoute
+			if err := json.Unmarshal(raw, &route); err != nil {
+				return out, err
+			}
+			if allowed[route.ID] && route.DeploymentID == candidate.ID {
+				authorizedRoutes = append(authorizedRoutes, route)
+			}
+		}
+		additions, err := validatePrincipalServiceAddition(before.IR, candidate.IR, owner, allowed, cap.MaxPrincipalsPerUser, authorizedRoutes)
 		if err != nil {
 			return out, err
 		}
@@ -156,8 +170,21 @@ func (h *server) preparePrincipalServiceMutation(migrationID, owner, outputID, o
 			return out, fmt.Errorf("compensation may only revoke exact new grants")
 		}
 	}
+	if removing != nil {
+		if err := h.fleetRead(&proof, "principal-delegations", candidate.ID, &cap, false); err != nil {
+			return out, err
+		}
+	}
+	// The delegated principal delta may add route-scoped transit connectors.
+	// Advance the capability's structural baseline in the same atomic record
+	// transaction, after the delta has passed its strict path-derived validator.
+	cap.BaseNonPrincipalFingerprint = principalIndependentFingerprint(candidate.IR)
+	writes = append(writes, store.RecordWrite{Kind: "principal-delegations", ID: candidate.ID, Value: cap})
 	if removing == nil {
 		for _, write := range writes {
+			if write.Kind == "principal-delegations" {
+				continue // fleetRead already captured the current capability value
+			}
 			proof.Compares = append(proof.Compares, store.RecordCompare{Kind: write.Kind, ID: write.ID})
 		}
 	}
@@ -184,6 +211,7 @@ func (h *server) preparePrincipalServiceMutation(migrationID, owner, outputID, o
 	}
 	revisions, operations := map[string]string{}, map[string]string{}
 	leaseSeconds := 3600
+	baselinesByBatch := map[string]preparedFleet{}
 	for _, id := range ids {
 		desired := next.Baselines[id]
 		if desired == nil {
@@ -206,15 +234,20 @@ func (h *server) preparePrincipalServiceMutation(migrationID, owner, outputID, o
 		if !oldBatch.Batch.ContinuousService || oldBatch.Deployment.ID != before.ID || serverFingerprint(oldBatch.Deployment.IR) != serverFingerprint(before.IR) {
 			return out, fmt.Errorf("unpublished deployment changes exist")
 		}
-		baseline, err := h.prepareFleet(oldBatch.Batch.Input)
-		if err != nil {
-			return out, err
+		baseline, cached := baselinesByBatch[intent.BatchID]
+		if !cached {
+			var prepErr error
+			baseline, prepErr = h.prepareFleet(oldBatch.Batch.Input)
+			if prepErr != nil {
+				return out, prepErr
+			}
+			baselinesByBatch[intent.BatchID] = baseline
+			next.Compares = append(next.Compares, baseline.Compares...)
+			next.Sets = append(next.Sets, baseline.Sets...)
 		}
 		if baseline.ContinuousAuthorityHash != oldBatch.ContinuousAuthorityHash || serverFingerprint(baseline.Deployment.IR) != serverFingerprint(before.IR) {
 			return out, fmt.Errorf("existing service authority changed")
 		}
-		next.Compares = append(next.Compares, baseline.Compares...)
-		next.Sets = append(next.Sets, baseline.Sets...)
 		var observation controlprotocol.State
 		if err = h.fleetRead(&next, "agent-observations", id, &observation, false); err != nil {
 			return out, err
@@ -310,8 +343,13 @@ func (p preparedPrincipalMigration) build(generations map[string]uint64) ([]stor
 	receipt.NewIdentities = map[string]controlprotocol.Identity{}
 	batch := p.Batch
 	batch.Batch.Targets = append([]fleet.Target{}, p.Batch.Batch.Targets...)
+	seenInstances := make(map[string]bool, len(p.TargetIDs))
 	for _, program := range p.Proof.Deployment.IR.Programs {
 		id := program.Instance.ID
+		if seenInstances[id] {
+			continue
+		}
+		seenInstances[id] = true
 		generation, ok := generations[id]
 		if !ok {
 			return nil, fmt.Errorf("missing migration generation")
@@ -348,7 +386,17 @@ func (p preparedPrincipalMigration) build(generations map[string]uint64) ([]stor
 			return nil, err
 		}
 		writes = append(writes, ownership...)
+		listeners := []domain.ServerProgram{}
+		for _, candidateProgram := range p.Proof.Deployment.IR.Programs {
+			if candidateProgram.Instance.ID == id {
+				listeners = append(listeners, candidateProgram)
+			}
+		}
 		manifest := domain.PublishedManifest{DeploymentID: p.Proof.Deployment.ID, Fingerprint: serverFingerprint(p.Proof.Deployment.IR), Identity: domain.DeploymentIdentity{NodeID: identity.NodeID, InstanceID: id, EnrollmentEpoch: identity.EnrollmentEpoch, AdapterID: identity.AdapterID, CoreVersion: identity.CoreVersion, Generation: identity.Generation, RevisionID: identity.RevisionID, OperationID: identity.OperationID, Digest: identity.Digest}, Program: program, Routes: p.Proof.Routes, PolicyExpiresAt: expires}
+		if len(listeners) > 1 {
+			manifest.Program = listeners[0]
+			manifest.Programs = listeners
+		}
 		writes = append(writes, store.RecordWrite{Kind: "agent-desired", ID: id, Value: desired}, store.RecordWrite{Kind: "agent-service-intents", ID: id, Value: next}, store.RecordWrite{Kind: "published-manifests", ID: identity.RevisionID, Value: manifest})
 		for i := range batch.Batch.Targets {
 			if batch.Batch.Targets[i].InstanceID == id {

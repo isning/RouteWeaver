@@ -17,6 +17,11 @@ import (
 
 const MaxDatabaseBytes int64 = 128 << 20
 
+type UpdateStatus struct {
+	Phase     string     `json:"phase"`
+	CheckedAt *time.Time `json:"checkedAt,omitempty"`
+}
+
 type Source struct {
 	Attribution    string    `json:"attribution,omitempty"`
 	AttributionURL string    `json:"attributionURL,omitempty"`

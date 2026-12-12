@@ -5,6 +5,7 @@ package agent
 import (
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -13,6 +14,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"routeweaver/internal/domain"
+	"routeweaver/internal/entrypolicy"
 )
 
 func freeLoopbackPort(t *testing.T) int {
@@ -95,9 +99,9 @@ func socksFixtureConnect(address string, port int) (net.Conn, error) {
 }
 
 func TestNativeXrayTwoHopLoopbackRoundtrip(t *testing.T) {
-	dir := os.Getenv("ROUTEWEAVER_STOCK_CORE_BIN_DIR")
-	if dir == "" || !strings.Contains(","+os.Getenv("ROUTEWEAVER_NATIVE_PROCESS_TESTS")+",", ",xray,") {
-		t.Skip("explicit Xray process opt-in required")
+	binary := os.Getenv("ROUTEWEAVER_MANAGED_XRAY_BIN")
+	if binary == "" || !strings.Contains(","+os.Getenv("ROUTEWEAVER_NATIVE_PROCESS_TESTS")+",", ",xray,") {
+		t.Skip("explicit managed Xray process opt-in required")
 	}
 	destination, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -116,12 +120,28 @@ func TestNativeXrayTwoHopLoopbackRoundtrip(t *testing.T) {
 	}()
 	portA, portB := freeLoopbackPort(t), freeLoopbackPort(t)
 	inbound := func(port int) string {
-		return fmt.Sprintf(`{"listen":"127.0.0.1","port":%d,"protocol":"socks","settings":{"auth":"password","accounts":[{"user":"fixture","pass":"local-only"}],"udp":false}}`, port)
+		return fmt.Sprintf(`{"listen":"127.0.0.1","port":%d,"tag":"entry","protocol":"socks","settings":{"auth":"password","accounts":[{"user":"fixture","pass":"local-only"}],"udp":false}}`, port)
 	}
 	configB := `{"log":{"loglevel":"none"},"inbounds":[` + inbound(portB) + `],"outbounds":[{"protocol":"freedom","tag":"direct"}]}`
 	configA := fmt.Sprintf(`{"log":{"loglevel":"none"},"inbounds":[%s],"outbounds":[{"protocol":"socks","tag":"through-b","settings":{"servers":[{"address":"127.0.0.1","port":%d,"users":[{"user":"fixture","pass":"local-only"}]}]}}]}`, inbound(portA), portB)
+	policy := entrypolicy.Descriptor{
+		SchemaVersion:     entrypolicy.SchemaVersion,
+		AdapterID:         ManagedXrayID,
+		RuntimeVersion:    ManagedXrayVersion,
+		CoreVersion:       "26.10.31",
+		DestinationPolicy: entrypolicy.DestinationPolicy{AllowCIDRs: []string{"127.0.0.1/32"}},
+		Bindings: []entrypolicy.Binding{{
+			SubjectID: "fixture", AccountID: "account", RouteID: "route",
+			EntryID: "entry", InboundTag: "entry", CredentialVersion: "v1",
+			PolicyRevision: "p1", CycleID: "c1",
+		}},
+	}
+	policyBytes, err := json.Marshal(policy)
+	if err != nil {
+		t.Fatal(err)
+	}
 	activate := func(instance, config string) (*Reconciler, *ProcessSupervisor) {
-		checker, e := NewNativeChecker("routeweaver/xray", "26.10.31", filepath.Join(dir, "xray-26.10.31-linux-amd64"), 5*time.Second)
+		checker, e := NewManagedXrayChecker(binary, 5*time.Second)
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -129,13 +149,21 @@ func TestNativeXrayTwoHopLoopbackRoundtrip(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		d := nativeDesired(t, "routeweaver/xray", "26.10.31")
+		d := nativeDesired(t, ManagedXrayID, ManagedXrayVersion)
 		d.InstanceID = instance
-		d.Artifacts[0].Content = config
+		d.Artifacts = []domain.Artifact{
+			{Path: "config.json", Content: config},
+			{Path: "entry-policy.json", Content: string(policyBytes)},
+		}
 		d.Digest, _ = ArtifactDigest(d.Artifacts)
 		root := filepath.Join(t.TempDir(), "private-state")
 		r, e := Open(root, d.Scope, NewRegistry(supervisor), Options{MaxLease: 2 * time.Hour})
 		if e != nil {
+			t.Fatal(e)
+		}
+		broker, e := StartAdmissionBroker(root, brokerAuthority{})
+		if e != nil {
+			r.Close()
 			t.Fatal(e)
 		}
 		t.Cleanup(func() {
@@ -144,6 +172,7 @@ func TestNativeXrayTwoHopLoopbackRoundtrip(t *testing.T) {
 			if e := supervisor.Stop(ctx, root); e != nil {
 				t.Error(e)
 			}
+			broker.Close()
 			r.Close()
 		})
 		if st, e := r.Submit(context.Background(), d); e != nil || st.Phase != ObservedConformant {

@@ -52,7 +52,7 @@ func TestManagedMeterRequiresRealBaselineAndRecoversCollectionCursor(t *testing.
 	}
 }
 func TestManagedCheckerUsesDistinctIdentityAndNativeSidecarCommands(t *testing.T) {
-	binary := fakeCore(t, `if [ "$1" = "version" ]; then echo "RouteWeaver managed-xray 26.3.27-rw1 Xray 26.3.27"; exit 0; fi
+	binary := fakeCore(t, `if [ "$1" = "version" ]; then echo "RouteWeaver managed-xray 26.10.31-rw1 Xray 26.10.31"; exit 0; fi
 [ "$1" = "check" ] && [ "$2" = "--config" ] && [ "$4" = "--policy" ] && [ -f "$3" ] && [ -f "$5" ] || exit 5`)
 	checker, e := NewManagedXrayChecker(binary, time.Second)
 	if e != nil {
@@ -62,7 +62,7 @@ func TestManagedCheckerUsesDistinctIdentityAndNativeSidecarCommands(t *testing.T
 	os.WriteFile(filepath.Join(dir, "config.json"), []byte("{}"), 0600)
 	os.WriteFile(filepath.Join(dir, "entry-policy.json"), []byte("{}"), 0600)
 	desired := nativeDesired(t, ManagedXrayID, ManagedXrayVersion)
-	descriptor := entrypolicy.Descriptor{SchemaVersion: entrypolicy.SchemaVersion, AdapterID: ManagedXrayID, RuntimeVersion: ManagedXrayVersion, CoreVersion: "26.3.27", Bindings: []entrypolicy.Binding{managedSnapshot(time.Now().UTC(), 0).Counters[0].Binding}}
+	descriptor := entrypolicy.Descriptor{SchemaVersion: entrypolicy.SchemaVersion, AdapterID: ManagedXrayID, RuntimeVersion: ManagedXrayVersion, CoreVersion: "26.10.31", Bindings: []entrypolicy.Binding{managedSnapshot(time.Now().UTC(), 0).Counters[0].Binding}}
 	raw, err := json.Marshal(descriptor)
 	if err != nil {
 		t.Fatal(err)
@@ -78,13 +78,7 @@ func TestManagedCheckerUsesDistinctIdentityAndNativeSidecarCommands(t *testing.T
 	if e = checker.Validate(context.Background(), Staged{Desired: desired, Directory: dir}); e != nil {
 		t.Fatal(e)
 	}
-	stock, e := NewNativeChecker("routeweaver/xray", "26.3.27", binary, time.Second)
-	if e != nil {
-		t.Fatal(e)
-	}
-	desired.AdapterID = "routeweaver/xray"
-	desired.CoreVersion = "26.3.27"
-	if stock.Validate(context.Background(), Staged{Desired: desired, Directory: dir}) == nil {
-		t.Fatal("managed executable mistaken for stock Xray")
+	if _, stockErr := NewNativeChecker("routeweaver/xray", "26.3.27", binary, time.Second); stockErr == nil {
+		t.Fatal("unmanaged stock Xray adapter was registered")
 	}
 }

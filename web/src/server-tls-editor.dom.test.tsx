@@ -52,8 +52,8 @@ async function openSecurityEditor(tls?: ServerTLS, reality = true, twoListeners 
   const instance = {
     id: "core",
     hostId: "host",
-    adapterId: "routeweaver/xray",
-    version: "26.3.27",
+    adapterId: "routeweaver/managed-xray",
+    version: "26.10.31-rw1",
   };
   const listener = {
     id: "entry",
@@ -149,7 +149,7 @@ async function openSecurityEditor(tls?: ServerTLS, reality = true, twoListeners 
   await user.click(
     await screen.findByRole("button", { name: "编辑转发路径 TLS path" }),
   );
-  const drawer = await screen.findByRole("dialog", { name: "编辑 TLS path" });
+  const drawer = await screen.findByRole("region", { name: "编辑 TLS path" });
   await user.click(within(drawer).getByText("TLS 证书与安全参数"));
   const save = async () => {
     await user.click(within(drawer).getByRole("button", { name: "保存草稿" }));
@@ -204,6 +204,27 @@ it("sets the REALITY target, port and accepted SNI from an example", async () =>
   expect(within(drawer).getByText("请到监听端点更新 SNI，并将更新同步到此路径")).toBeTruthy();
   expect((await save())?.reality).toMatchObject({
     handshakeServer: "www.microsoft.com", handshakePort: 443, serverNames: ["www.microsoft.com"],
+  });
+});
+
+it("restores the preset port without replacing accepted SNI for the same target", async () => {
+  const { user, drawer, save } = await openSecurityEditor({
+    reality: {
+      privateKey,
+      handshakeServer: "www.microsoft.com",
+      handshakePort: 8443,
+      maxTimeDifferenceMs: 60500,
+      shortIds: ["0123456789abcdef"],
+      serverNames: ["entry.example", "alternate.example"],
+    },
+  });
+  await user.click(within(drawer).getByRole("combobox", { name: "选择 REALITY 握手目标示例" }));
+  await user.click(await screen.findByRole("option", { name: "www.microsoft.com:443" }));
+  expect((await save())?.reality).toMatchObject({
+    handshakeServer: "www.microsoft.com",
+    handshakePort: 443,
+    maxTimeDifferenceMs: 60500,
+    serverNames: ["entry.example", "alternate.example"],
   });
 });
 

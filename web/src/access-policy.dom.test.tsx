@@ -695,7 +695,11 @@ for (const kind of ["service", "user"] as const) {
       ),
     );
   }
-  it.each(["close", "escape", "mask"])(
+  it.each(
+    kind === "service"
+      ? (["close", "escape"] as const)
+      : (["close", "escape", "mask"] as const),
+  )(
     `${kind} policy guards dirty drawer %s and preserves the draft`,
     async (action) => {
       const owner = currentOwner;
@@ -773,12 +777,18 @@ for (const kind of ["service", "user"] as const) {
           .disabled,
       ).toBe(true);
       expect(screen.queryByRole("button", { name: "关闭" })).toBeNull();
-      const overlay = document.querySelector('[data-slot="dialog-overlay"]') || document.querySelector('[data-slot="sheet-overlay"]')!;
-      await userEvent.click(overlay);
-      fireEvent.keyDown(screen.getAllByRole("dialog")[0], {
-        key: "Escape",
-        keyCode: 27,
-      });
+      const overlay =
+        document.querySelector('[data-slot="dialog-overlay"]') ||
+        document.querySelector('[data-slot="sheet-overlay"]');
+      if (overlay) await userEvent.click(overlay);
+      fireEvent.keyDown(
+        screen.queryAllByRole("dialog")[0] ??
+          screen.getByRole("region", { name: /编辑|新建/ }),
+        {
+          key: "Escape",
+          keyCode: 27,
+        },
+      );
       expect(close).not.toHaveBeenCalled();
     };
     await tryDismiss();

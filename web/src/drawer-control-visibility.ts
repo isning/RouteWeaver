@@ -96,6 +96,10 @@ function tailwindRingOutset(style: CSSStyleDeclaration) {
     : 0;
 }
 
+const taskSurfaceSelector = '[role="dialog"], [data-task-overlay="page"]';
+const taskBoundarySelector =
+  '[role="dialog"], [role="alertdialog"], [data-task-overlay="page"]';
+
 // Shared paint geometry only: callers establish their distinct physical owner.
 function revealInScroller(
   target: HTMLElement,
@@ -152,8 +156,8 @@ function revealInScroller(
         !node ||
         !form?.contains(node) ||
         !body.contains(node) ||
-        node.closest('[role="dialog"],[role="alertdialog"]') !==
-          target.closest('[role="dialog"],[role="alertdialog"]') ||
+        node.closest(taskBoundarySelector) !==
+          target.closest(taskBoundarySelector) ||
         node.closest('[hidden], [inert], [aria-hidden="true"]') ||
         !visibleFieldContext(node, body, view, completedContent)
       )
@@ -182,8 +186,32 @@ function revealInScroller(
         ? Math.floor(delta)
         : Math.ceil(delta)
       : delta;
-  if (dx) body.scrollLeft += movement(dx);
-  if (dy) body.scrollTop += movement(dy);
+  if (dx) {
+    const beforeX = body.scrollLeft;
+    body.scrollLeft += movement(dx);
+    if (
+      body.scrollLeft === beforeX &&
+      body.closest('[data-task-overlay="page"]:not([data-task-scroll])')
+    ) {
+      view.scrollBy?.({
+        left: dx < 0 ? Math.floor(dx) : Math.ceil(dx),
+        behavior: "instant",
+      });
+    }
+  }
+  if (dy) {
+    const beforeY = body.scrollTop;
+    body.scrollTop += movement(dy);
+    if (
+      body.scrollTop === beforeY &&
+      body.closest('[data-task-overlay="page"]:not([data-task-scroll])')
+    ) {
+      view.scrollBy?.({
+        top: dy < 0 ? Math.floor(dy) : Math.ceil(dy),
+        behavior: "instant",
+      });
+    }
+  }
 }
 
 /** Reveal native focus, never choose it. The current Drawer body is the only scroller. */
@@ -211,14 +239,14 @@ function revealOwnedDrawerControl(form: HTMLFormElement, target: EventTarget | n
     )
   )
     return;
-  const dialog = form.closest('[role="dialog"]');
+  const surface = form.closest(taskSurfaceSelector);
   const body = form.closest<HTMLElement>("[data-task-overlay-body]");
   if (
-    !dialog ||
+    !surface ||
     !body ||
     !body.isConnected ||
-    body.closest('[role="dialog"]') !== dialog ||
-    target.closest('[role="dialog"],[role="alertdialog"]') !== dialog
+    body.closest(taskSurfaceSelector) !== surface ||
+    target.closest(taskBoundarySelector) !== surface
   )
     return;
   revealInScroller(target, body, view);
@@ -451,14 +479,14 @@ export function revealFocusedUsageResetControl(
     )
   )
     return;
-  const dialog = section.closest('[role="dialog"]');
+  const surface = section.closest(taskSurfaceSelector);
   const body = section.closest<HTMLElement>("[data-task-overlay-body]");
   if (
-    !dialog ||
+    !surface ||
     !body ||
     !body.isConnected ||
-    body.closest('[role="dialog"]') !== dialog ||
-    target.closest('[role="dialog"],[role="alertdialog"]') !== dialog
+    body.closest(taskSurfaceSelector) !== surface ||
+    target.closest(taskBoundarySelector) !== surface
   )
     return;
   revealInScroller(target, body, view, true);
@@ -491,16 +519,16 @@ function revealSubmittedContext(
     closedDetailsContent(target)
   )
     return;
-  const dialog = form.closest<HTMLElement>('[role="dialog"]');
+  const surface = form.closest<HTMLElement>(taskSurfaceSelector);
   const body = target.closest<HTMLElement>("[data-task-overlay-body]");
   if (
-    !dialog ||
+    !surface ||
     !body ||
-    body.closest('[role="dialog"]') !== dialog ||
-    target.closest('[role="dialog"],[role="alertdialog"]') !== dialog
+    body.closest(taskSurfaceSelector) !== surface ||
+    target.closest(taskBoundarySelector) !== surface
   )
     return;
   const scroller =
-    dialog.getAttribute("data-task-scroll") === "task" ? dialog : body;
+    surface.getAttribute("data-task-scroll") === "task" ? surface : body;
   revealInScroller(target, scroller, view, true, true, completedContent);
 }

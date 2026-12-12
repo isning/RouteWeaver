@@ -36,14 +36,14 @@ for (const width of [1440, 390]) for (const [route, title] of routes) {
           expect(await read(page.request, "/published-routes")).toHaveLength(1);
           await expect(objectRow(names.line).getByRole("button", { name: names.line, exact: true })).toBeVisible();
           await inventory.capture("draft-list", "populated", "One saved published-route draft on a real managed-Xray path; no registered Agent, applied state, user provisioning or live traffic");
-          await inventory.task(primary("配置公开线路"), "配置公开线路", "new-line");
+          await inventory.task(primary("配置公开线路"), "配置公开线路", "new-line", undefined, "region");
           break;
         }
         case "routes": {
           expect(await read(page.request, "/server-deployments")).toHaveLength(1);
           await expect(objectRow(names.deployment).getByRole("button", { name: names.deployment, exact: true })).toBeVisible();
           await inventory.capture("draft-list", "populated", "One saved real server-deployment draft; unregistered runtime, no validation/application");
-          await inventory.task(primary("新建转发路径"), "新建转发路径", "new-path");
+          await inventory.task(primary("新建转发路径"), "新建转发路径", "new-path", undefined, "region");
           break;
         }
         case "servers": {
@@ -51,35 +51,23 @@ for (const width of [1440, 390]) for (const [route, title] of routes) {
           await expect(content.getByText(names.host, { exact: true })).toBeVisible();
           await inventory.capture("hosts", "populated", "One loopback synthetic host registered as inventory only; observations remain unknown");
           await inventory.task(primary("添加服务器"), "添加服务器", "add-host");
-          await inventory.tab("核心实例 1");
+          await activate(page, content.getByRole("button", { name: `进入服务器 ${names.host}`, exact: true }));
+          const server = page.getByRole("region", { name: names.host, exact: true });
+          await inventory.tab("核心与监听");
           expect(await read(page.request, "/core-instances")).toHaveLength(1);
-          await expect(content.getByRole("button", { name: `${names.core} 26.3.27-rw1`, exact: true })).toBeVisible();
+          await expect(server.getByRole("heading", { name: names.core, exact: true })).toBeVisible();
           await inventory.capture("core-instances", "populated", "One configured managed-Xray core instance, not enrolled or running");
-          await inventory.task(primary("添加核心实例"), "添加核心实例", "add-core");
-          await inventory.tab("监听端点 1");
+          await inventory.task(server.getByRole("button", { name: "添加核心", exact: true }), "添加核心实例", "add-core", undefined, "region");
           expect(await read(page.request, "/managed-endpoints")).toHaveLength(1);
-          await expect(objectRow(names.listener).getByRole("cell", { name: names.listener, exact: true })).toBeVisible();
-          await inventory.capture("managed-listeners", "populated", "One configured VLESS listener, masked by production presentation; no reveal endpoint or live listening socket");
-          const evidence = inventory;
-          await inventory.task(primary("添加监听端点"), "添加监听端点", "add-listener", async (dialog) => {
-            if (width !== 390) return;
-            const username = dialog.getByRole("textbox", { name: "用户名", exact: true });
-            const password = dialog.getByLabel("密码", { exact: true });
-            await expect(username).toHaveValue("");
-            await expect(password).toHaveValue("");
-            await expect(password).toHaveAttribute("type", "password");
-            await evidence.tabTo(dialog, username);
-            await evidence.tabTo(dialog, password);
-            await expect(username).toHaveValue("");
-            await expect(password).toHaveValue("");
-            await expect(dialog.getByRole("combobox", { name: "协议", exact: true })).toHaveText("SOCKS5");
-            for (const target of [username, password,
-              dialog.getByRole("button", { name: "取消", exact: true }),
-              dialog.getByRole("button", { name: "保存", exact: true }),
-            ]) await evidence.inView(target);
-            await evidence.capture("add-listener-lower", "unsubmitted-task", "Native Tab reached the blank username and password; both authentication fields and fixed Cancel/Save controls are fully inside their visible clips; default SOCKS5 unchanged, no secret reveal or submission", dialog);
-            evidence.interactions.push("Listener lower frame: native Tab to username/password, both values asserted empty, password remains concealed, full lower-field/footer geometry; no edits, reveal or save");
-          });
+          await activate(page, server.getByRole("button", { name: "管理核心", exact: true }));
+          const core = page.getByRole("region", { name: `${names.host}的${names.core}`, exact: true });
+          await expect(core.getByText(names.listener, { exact: true })).toBeVisible();
+          await inventory.capture("managed-listeners", "populated", "One configured VLESS listener; no credential reveal or live socket");
+          await inventory.task(core.getByRole("button", { name: "添加监听端点", exact: true }), "添加监听端点", "add-listener", async dialog => {
+            await expect(dialog.getByLabel("所属核心", { exact: true })).toHaveText(names.core);
+            await expect(dialog.getByLabel("共享 UUID", { exact: true })).toHaveCount(0);
+            await expect(dialog.getByLabel("连接密码", { exact: true })).toHaveCount(0);
+          }, "region");
           break;
         }
         case "fleet": {
@@ -121,7 +109,7 @@ for (const width of [1440, 390]) for (const [route, title] of routes) {
             ]) await evidence.inView(target);
             await evidence.capture("new-plan-lower", "unsubmitted-task", "Native Tab reached Cancel then Preview Impact, both fully visible together with the plan quota/reset precedence consequence; name remains empty, no preview/apply request", dialog);
             evidence.interactions.push("Service lower frame: native Tab to Cancel/Preview, complete action and quota/reset consequence geometry; no field edits, preview or apply");
-          });
+          }, "region");
           break;
         }
         case "activity": {
@@ -135,7 +123,7 @@ for (const width of [1440, 390]) for (const [route, title] of routes) {
         }
         case "settings": {
           await read(page.request, "/settings");
-          await expect(page.getByRole("heading", { name: "订阅域名", exact: true })).toBeVisible();
+          await expect(page.getByRole("heading", { name: "订阅链接", exact: true })).toBeVisible();
           await expect(page.getByRole("tab", { name: "基本设置", exact: true })).toHaveAttribute("aria-selected", "true");
           await inventory.capture("basic-and-domain", "configured", "Normal bootstrap platform settings and authoritative subscription-domain state; no external domain check");
           const edit = page.getByRole("button", { name: "编辑平台名称", exact: true });
@@ -164,7 +152,7 @@ for (const width of [1440, 390]) for (const [route, title] of routes) {
           await expect(add).toBeInViewport({ ratio: 1 });
           await inventory.capture("list", "populated", "One credential-free documentation-address endpoint; no probe/connection, health unknown");
           await activate(page, add);
-          const dialog = page.getByRole("dialog", { name: "添加端点", exact: true });
+          const dialog = page.getByRole("region", { name: "添加端点", exact: true });
           await expect(dialog).toBeVisible();
           await inventory.stable(dialog);
           expect(await dialog.evaluate((element) => element.contains(document.activeElement)), "Focus entered the endpoint task").toBe(true);
@@ -173,7 +161,9 @@ for (const width of [1440, 390]) for (const [route, title] of routes) {
           await expect(address.getByRole("textbox", { name: "连接地址", exact: true })).toBeVisible();
           await expect(address.getByRole("spinbutton", { name: "端口", exact: true })).toHaveValue("1080");
           await expect(dialog.getByRole("group", { name: "协议与认证", exact: true })).toBeVisible();
-          await expect(dialog.getByRole("button", { name: "保存", exact: true })).toBeInViewport({ ratio: 1 });
+          const nodeSave = dialog.getByRole("button", { name: "保存", exact: true });
+          await nodeSave.scrollIntoViewIfNeeded();
+          await expect(nodeSave).toBeInViewport({ ratio: 1 });
           await inventory.capture("add-endpoint", "unsubmitted-task", "添加端点; Enter open, one visible address label in its named address/port group, separate protocol/authentication group and visible Save; no edits or submission", dialog);
           await activate(page, dialog.getByRole("button", { name: "关闭", exact: true }));
           await expect(dialog).toBeHidden();
@@ -186,7 +176,7 @@ for (const width of [1440, 390]) for (const [route, title] of routes) {
           expect((await read(page.request, "/state")).routes).toHaveLength(1);
           await expect(content.getByRole("button", { name: `${names.legacy} 单端点链路`, exact: true })).toBeVisible();
           await inventory.capture("list", "populated", "One saved legacy chain referencing a synthetic endpoint; no validation or native application");
-          await inventory.task(primary("新建链路配置"), "新建链路配置", "new-legacy-chain");
+          await inventory.task(primary("新建链路配置"), "新建链路配置", "new-legacy-chain", undefined, "region");
           break;
         }
         case "notifications": {
@@ -198,11 +188,13 @@ for (const width of [1440, 390]) for (const [route, title] of routes) {
           const channels = await read(page.request, "/admin/notification-settings");
           expect(channels.email.enabled).toBe(false);
           expect(channels.webhook.enabled).toBe(false);
-          await expect(page.getByRole("heading", { name: "提醒与发送渠道", exact: true })).toBeVisible();
+          await expect(page.getByRole("heading", { name: "提醒规则", exact: true })).toBeVisible();
+          await expect(page.getByRole("heading", { name: "邮件通知", exact: true })).toBeVisible();
+          await expect(page.getByRole("heading", { name: "Webhook 通知", exact: true })).toBeVisible();
           await inventory.capture("channels", "configured", "Real notification defaults; email/webhook disabled, no credentials and no send/check submission");
           await inventory.tab("发送记录");
           expect(await read(page.request, "/admin/notifications/outbox")).toHaveLength(0);
-          await expect(content.getByText("已加载 0 条记录", { exact: true })).toBeInViewport({ ratio: 1 });
+          await expect(content.getByText("已加载 0 条记录", { exact: true })).toHaveCount(0);
           await expect(content.getByText("暂无发送记录", { exact: true })).toBeInViewport({ ratio: 1 });
           await expect(content.getByRole("region", { name: "表格滚动区域", exact: true })).toHaveCount(0);
           inventory.interactions.push("authoritative empty outbox: zero count and complete empty message visible without horizontal scrolling");
@@ -211,10 +203,10 @@ for (const width of [1440, 390]) for (const [route, title] of routes) {
         }
         case "templates": {
           expect(await read(page.request, "/templates")).toHaveLength(1);
-          await expect(page.getByRole("heading", { name: names.template, exact: true })).toBeVisible();
+          await expect(objectRow(names.template).getByRole("cell", { name: names.template, exact: true })).toBeVisible();
           await expect(primary("发布模板")).toBeVisible();
           await inventory.capture("admin-library", "populated", "Supplemental administrator template-author role: one shared preset and owned collection; distinct from ordinary-user library");
-          await inventory.task(primary("发布模板"), "发布共享模板", "author-template");
+          await inventory.task(primary("发布模板"), "发布共享模板", "author-template", undefined, "region");
           break;
         }
         case "account-security": {

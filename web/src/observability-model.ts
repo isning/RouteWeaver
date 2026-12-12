@@ -115,7 +115,7 @@ export const sourceLabel = (source: string) =>
   })[source] || source;
 export const reasonLabel = (reason: string) =>
   ({
-    provider_not_configured: "尚未登记供应商周期与额度。",
+    provider_not_configured: "尚未配置供应商周期与额度。",
     initial_observation_requires_baseline:
       "已收到服务器数据。请先核对本周期已用流量，才能估算剩余额度。",
     configuration_changed_requires_baseline:
@@ -129,7 +129,7 @@ export const reasonLabel = (reason: string) =>
     selected_interface_counter_reset: "选中的网卡计数已重置，请重新核对用量。",
     billed_interfaces_not_selected: "请明确选择供应商计费网卡。",
     cycle_boundary_requires_reconciliation:
-      "已跨越配置周期，请登记当前周期并重新核对。",
+      "已跨越配置周期，请设置当前周期并重新核对。",
     configured_cycle_not_current: "显示的是非当前周期，请检查周期起止时间。",
     provider_statement_required: "请录入当前周期的供应商账单用量。",
     operator_entered_provider_statement: "用量来自管理员录入的供应商账单。",

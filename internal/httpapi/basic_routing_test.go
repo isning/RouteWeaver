@@ -71,6 +71,35 @@ func TestBasicRoutingSetupUsesEntitledRouteAndPrivateDefault(t *testing.T) {
 	if !strings.Contains(before, "DOMAIN-SUFFIX,chatgpt.com,ChatGPT") || !strings.Contains(before, "MATCH,其他流量") {
 		t.Fatalf("routing rules/default missing: %s", before)
 	}
+	xray := render.Target{AdapterID: "xray", Version: render.HistoricalClientXrayVersion}
+	code, xrayOutput, _ := req(t, user.c, "POST", srv.URL+"/api/me/outputs", user.csrf, map[string]any{
+		"id": "basic-xray", "name": "Daily Xray", "profileId": p.ID, "target": xray, "mode": render.FullConfig,
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("publish Xray basic routing: %d (%v)", code, xrayOutput["detail"])
+	}
+	code, _, body := req(t, http.DefaultClient, "GET", srv.URL+xrayOutput["feedPath"].(string), "", nil)
+	var native struct {
+		Routing struct {
+			Rules []struct {
+				Domain   []string `json:"domain"`
+				Outbound string   `json:"outboundTag"`
+			}
+		}
+	}
+	if code != http.StatusOK || json.Unmarshal([]byte(body), &native) != nil || len(native.Routing.Rules) != 5 {
+		t.Fatalf("Xray basic routing feed did not preserve four rules and the default: %d", code)
+	}
+	for i, name := range []string{"chatgpt.com", "openai.com", "oaistatic.com", "oaiusercontent.com"} {
+		rule := native.Routing.Rules[i]
+		if len(rule.Domain) != 1 || rule.Domain[0] != "domain:"+name || rule.Outbound != "node-entry" {
+			t.Fatalf("Xray basic rule %d changed its destination", i)
+		}
+	}
+	if rule := native.Routing.Rules[4]; len(rule.Domain) != 0 || rule.Outbound != "node-"+endpoint {
+		t.Fatal("Xray basic routing changed the default destination")
+	}
+
 	source["enabled"] = false
 	code, _, raw = req(t, user.c, "PUT", srv.URL+"/api/me/sources/airport", user.csrf, source)
 	if code != 200 {

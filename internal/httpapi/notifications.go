@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"github.com/go-chi/chi/v5"
 	"net/http"
+	"os"
+	"routeweaver/internal/backup"
 	"routeweaver/internal/notifications"
 	"routeweaver/internal/store"
 	"time"
@@ -44,6 +46,18 @@ func (h *server) registerNotifications(r chi.Router) {
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	})
 }
+
+const (
+	notificationSettingsPath = "/admin/notification-settings"
+	notificationOutboxPath   = "/admin/notifications/outbox"
+	notificationTestPath     = "/admin/notifications/test"
+)
+
+type notificationTestRequest struct {
+	Channel                  string  `json:"channel" enum:"in-app,email,webhook,discord,telegram"`
+	ExpectedSettingsRevision *uint64 `json:"expectedSettingsRevision,omitempty"`
+}
+
 func (h *server) registerNotificationAdmin(r chi.Router) {
 	r.Get("/admin/announcements", func(w http.ResponseWriter, r *http.Request) {
 		v, e := h.notificationService().Announcements()
@@ -91,7 +105,7 @@ func (h *server) registerNotificationAdmin(r chi.Router) {
 	}
 	r.Post("/admin/announcements", save)
 	r.Put("/admin/announcements/{id}", save)
-	r.Get("/admin/notification-settings", func(w http.ResponseWriter, r *http.Request) {
+	r.Get(notificationSettingsPath, func(w http.ResponseWriter, r *http.Request) {
 		v, e := h.notificationService().Settings()
 		if e != nil {
 			fail(w, 500, "cannot read notification settings")
@@ -99,7 +113,7 @@ func (h *server) registerNotificationAdmin(r chi.Router) {
 		}
 		writeJSON(w, 200, v)
 	})
-	r.Put("/admin/notification-settings", func(w http.ResponseWriter, r *http.Request) {
+	r.Put(notificationSettingsPath, func(w http.ResponseWriter, r *http.Request) {
 		var in notifications.SettingsInput
 		if !decode(w, r, &in) {
 			return
@@ -115,7 +129,7 @@ func (h *server) registerNotificationAdmin(r chi.Router) {
 		}
 		writeJSON(w, 200, v)
 	})
-	r.Get("/admin/notifications/outbox", func(w http.ResponseWriter, r *http.Request) {
+	r.Get(notificationOutboxPath, func(w http.ResponseWriter, r *http.Request) {
 		v, e := h.notificationService().Outbox()
 		if e != nil {
 			fail(w, 500, "cannot read notification outbox")
@@ -123,11 +137,8 @@ func (h *server) registerNotificationAdmin(r chi.Router) {
 		}
 		writeJSON(w, 200, v)
 	})
-	r.Post("/admin/notifications/test", func(w http.ResponseWriter, r *http.Request) {
-		var in struct {
-			Channel                  string  `json:"channel"`
-			ExpectedSettingsRevision *uint64 `json:"expectedSettingsRevision,omitempty"`
-		}
+	r.Post(notificationTestPath, func(w http.ResponseWriter, r *http.Request) {
+		var in notificationTestRequest
 		if !decode(w, r, &in) {
 			return
 		}
@@ -173,6 +184,11 @@ func runNotificationBatch(ctx context.Context, s *store.Store, after string, now
 	return runNotificationBatchWithBudget(ctx, s, after, now, evaluationBudget, store.DefaultNotificationColdBudget())
 }
 func runNotificationBatchWithBudget(ctx context.Context, s *store.Store, after string, now time.Time, evaluationBudget time.Duration, budget store.NotificationColdBudget) (string, error) {
+	return (&server{s: s}).runNotificationBatch(ctx, after, now, evaluationBudget, budget)
+}
+
+func (h *server) runNotificationBatch(ctx context.Context, after string, now time.Time, evaluationBudget time.Duration, budget store.NotificationColdBudget) (string, error) {
+	s := h.s
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	evaluationCtx, finishEvaluation := context.WithTimeout(ctx, evaluationBudget)
@@ -188,16 +204,16 @@ func runNotificationBatchWithBudget(ctx context.Context, s *store.Store, after s
 		// keyset advancement reflects only that committed page, never skipped IDs.
 		page, inputErr = s.NotificationInputPageWithBudget(evaluationCtx, after, 10, now, budget)
 	}
-	h := &server{s: s}
 	n := h.notificationService()
 	// Usage-bearing snapshots require a committed projection transaction. A cold
 	// refusal can also return explicitly usage-unknown policy/expiry snapshots.
 	users := page.Users
 	next, evaluateErr := evaluateNotificationRecipients(evaluationCtx, page.Recipients, users, after, page.Next, now, n.EvaluateContext)
 
-	var providerErr error
+	var providerErr, reportErr error
 	if after == "" && evaluationCtx.Err() == nil {
 		providerErr = h.evaluateProviderAllowancesContext(evaluationCtx, now)
+		reportErr = h.evaluateDailyNotificationReport(evaluationCtx, n, now)
 	}
 	evaluateErr = errors.Join(evaluateErr, evaluationCtx.Err())
 	finishEvaluation()
@@ -206,7 +222,43 @@ func runNotificationBatchWithBudget(ctx context.Context, s *store.Store, after s
 	if recipientErr == nil {
 		dispatchErr = n.DispatchBounded(ctx, recipients, now.Add(time.Since(started)), 1000)
 	}
-	return next, notificationBatchError(inputErr, evaluateErr, providerErr, recipientErr, dispatchErr)
+	return next, notificationBatchError(inputErr, evaluateErr, providerErr, reportErr, recipientErr, dispatchErr)
+}
+
+func (h *server) evaluateDailyNotificationReport(ctx context.Context, service *notifications.Service, now time.Time) error {
+	due, err := service.DailyReportDue(ctx, now)
+	if err != nil || !due {
+		return err
+	}
+	inventory, err := h.s.NotificationInventoryCounts(ctx)
+	if err != nil {
+		return err
+	}
+	if dir := h.opts.BackupScheduleDir; dir != "" {
+		state, err := backup.ReadScheduleState(dir)
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			inventory.BackupStatus = "No scheduled backup recorded"
+		case err != nil:
+			inventory.BackupStatus = "Scheduled backup status unavailable"
+		case state.LastAttempt != nil:
+			inventory.BackupStatus = "Last scheduled backup attempt " + state.LastAttempt.Outcome + " at " + state.LastAttempt.FinishedAt.UTC().Format(time.RFC3339)
+		default:
+			inventory.BackupStatus = "No scheduled backup attempt recorded"
+		}
+		if err == nil {
+			if !state.Complete.IsZero() {
+				inventory.BackupStatus += "\nLast delivered backup interval: " + state.Complete.UTC().Format(time.RFC3339)
+			}
+			if !state.Pending.IsZero() {
+				inventory.BackupStatus += "\nPending backup interval: " + state.Pending.UTC().Format(time.RFC3339)
+			}
+		}
+		if settings, err := backup.ReadScheduleSettings(dir); err == nil && settings.Paused {
+			inventory.BackupStatus += "\nScheduled backups paused"
+		}
+	}
+	return service.EvaluateDailyReport(ctx, now, inventory)
 }
 
 // Pending is normal incomplete work, not a replacement for a real evaluation or
@@ -245,9 +297,9 @@ func evaluateNotificationRecipients(ctx context.Context, recipients []notificati
 // per tick gives a finite full-sweep delay; restarting at page zero is safe
 // because event identities and dedupe facts are durable. No network broker.
 func RunNotifications(ctx context.Context, s *store.Store, interval time.Duration, report func(error)) {
-	RunNotificationsWithBudget(ctx, s, interval, store.DefaultNotificationColdBudget(), report)
+	RunNotificationsWithBudget(ctx, s, interval, store.DefaultNotificationColdBudget(), "", report)
 }
-func RunNotificationsWithBudget(ctx context.Context, s *store.Store, interval time.Duration, budget store.NotificationColdBudget, report func(error)) {
+func RunNotificationsWithBudget(ctx context.Context, s *store.Store, interval time.Duration, budget store.NotificationColdBudget, backupScheduleDir string, report func(error)) {
 	if err := budget.Validate(); err != nil {
 		if report != nil {
 			report(err)
@@ -263,8 +315,9 @@ func RunNotificationsWithBudget(ctx context.Context, s *store.Store, interval ti
 	timer := time.NewTimer(interval)
 	defer timer.Stop()
 	after := ""
+	h := &server{s: s, opts: Options{BackupScheduleDir: backupScheduleDir}}
 	run := func() time.Duration {
-		next, err := runNotificationBatchWithBudget(ctx, s, after, time.Now().UTC(), 5*time.Second, budget)
+		next, err := h.runNotificationBatch(ctx, after, time.Now().UTC(), 5*time.Second, budget)
 		after = next
 		if err != nil && ctx.Err() == nil && report != nil {
 			switch {

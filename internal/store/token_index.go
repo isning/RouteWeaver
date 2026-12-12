@@ -95,3 +95,36 @@ func (s *Store) CompareInputsAndPutWithToken(kind, id string, expected, value an
 	}
 	return tx.Commit()
 }
+
+// CompareAndRemoveWithToken atomically removes a record, optional companion
+// records, and its bearer token index entry while fencing the expected value.
+func (s *Store) CompareAndRemoveWithToken(kind, id string, expected any, indexKind, oldDigest string, optionalDeletes []RecordDelete) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, e := s.beginWriteTx()
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	if e = s.compareRecordsTx(tx, []RecordCompare{{Kind: kind, ID: id, Expected: expected}}, nil); e != nil {
+		return e
+	}
+	n, e := s.deleteTx(tx, kind, id)
+	if e != nil {
+		return e
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	for _, opt := range optionalDeletes {
+		if _, e = s.deleteTx(tx, opt.Kind, opt.ID); e != nil {
+			return e
+		}
+	}
+	if oldDigest != "" {
+		if _, e = tx.Exec(`DELETE FROM token_index WHERE kind=? AND digest=?`, indexKind, oldDigest); e != nil {
+			return e
+		}
+	}
+	return tx.Commit()
+}

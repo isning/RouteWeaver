@@ -139,7 +139,7 @@ export function ProfileValidationNotice({ error, ir, onRepair, publicationTarget
         return <ErrorNotice error={error}/>;
     const title = `无法检查：${repair.title}`;
     return (<Notice tone="error" title={title} aria-label={title} className="profile-validation-notice" action={<ActionButton onClick={() => onRepair?.(issue)} variant="outline">{repair.action}</ActionButton>}>{<>
-          <p>原选择已保留，请调整此处选择后重新检查。</p>
+          <p>已保留原有选择，请调整此处设置后重新检查。</p>
           <details>
             <summary>技术信息</summary>
             <p>{error?.message}</p>

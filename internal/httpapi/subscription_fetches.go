@@ -17,6 +17,9 @@ func (h *server) subscriptionFetches(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, history)
 }
 func (h *server) recordSubscriptionFetch(r *http.Request, owner, id, delivery string) {
+	if r.Method == http.MethodHead {
+		return
+	}
 	if err := h.s.RecordSubscriptionFetch(owner, store.SubscriptionFetch{OutputID: id, SourceIP: h.authSource(r), At: time.Now().UTC(), Delivery: delivery}); err != nil {
 		// Diagnostics cannot make a successfully written configuration unavailable.
 		// Never log owner IDs, request paths, tokens or error payloads here.

@@ -36,6 +36,7 @@ for (const width of [390, 1440]) {
       throw new Error("Controlled security navigation requires loopback");
     const origin = new URL(baseURL).origin;
     const fixtures: Record<string, unknown> = {
+      "/api/branding": { name: "RouteWeaver", registration: "invite", timezone: "UTC+8" },
       "/api/auth/me": {
         user: {
           id: "synthetic-admin",
@@ -68,6 +69,7 @@ for (const width of [390, 1440]) {
       "/api/me/notifications": [],
       "/api/settings": {},
       // The basic settings tab stays mounted behind the alternate MFA entry.
+      "/api/admin/subscription-delivery": { refreshHours: 6, revision: 1 },
       "/api/admin/subscription-origin": {
         revision: 0,
         configuredRevision: 0,
@@ -204,7 +206,7 @@ for (const width of [390, 1440]) {
       if (
         method === "GET" &&
         (url.pathname === "/" ||
-          url.pathname === "/favicon.ico" ||
+          (url.pathname === "/favicon.ico" || url.pathname === "/theme-init.js" || url.pathname === "/icons/app-192.png") ||
           /^\/assets\/[A-Za-z0-9_.-]+\.(?:js|css|woff2?)$/.test(url.pathname))
       )
         return route.continue();

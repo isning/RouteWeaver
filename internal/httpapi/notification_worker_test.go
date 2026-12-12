@@ -11,6 +11,7 @@ import (
 	"routeweaver/internal/httpapi"
 	"routeweaver/internal/notifications"
 	"routeweaver/internal/store"
+	"slices"
 	"testing"
 	"time"
 )
@@ -173,5 +174,86 @@ func TestNotificationWorkerRepresentativePageSweep(t *testing.T) {
 			}
 			t.Logf("synthetic users=%d, one announcement, pages=%d, back-to-back evaluation+dispatch+sampled-visibility elapsed=%s; excludes production tick pacing", count, batches, time.Since(started))
 		})
+	}
+}
+
+func TestWorkerPublishesOneDailyInventoryReportAtConfiguredHour(t *testing.T) {
+	s, srv := makeServer(t)
+	n := notifications.New(s, nil)
+	settings, err := n.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hour := 12
+	settings.DailyReportUTCHour = &hour
+	code, _ := adminNotificationRequest(t, srv.URL+"/api/admin/notification-settings", "PUT",
+		notifications.SettingsInput{Settings: settings.Settings})
+	if code != 200 {
+		t.Fatalf("save report schedule: %d", code)
+	}
+	for kind, count := range map[string]int{"hosts": 1, "core-instances": 2, "managed-endpoints": 3, "server-deployments": 2, "published-routes": 4} {
+		for i := range count {
+			id := fmt.Sprintf("report-fixture-%d", i)
+			if err := s.Put(kind, id, map[string]string{"id": id}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := s.PutUser(domain.User{ID: "report-user", Name: "Fixture account", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutUser(domain.User{ID: "report-disabled-user", Name: "Disabled fixture"}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	admin := notifications.Recipient{ID: "operator", Role: "admin", Enabled: true}
+	for _, offset := range []time.Duration{-time.Minute, 0, time.Minute, 24 * time.Hour} {
+		at := now.Add(offset)
+		if _, err := httpapi.RunNotificationBatch(context.Background(), s, "", at); err != nil {
+			t.Fatal(err)
+		}
+		inbox, err := n.Inbox(admin, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if offset < 0 {
+			if len(inbox) != 0 {
+				t.Fatal("inventory report was delivered early")
+			}
+			continue
+		}
+		want := at.Format(time.DateOnly) + " UTC\nRegistered servers: 1\nRegistered cores: 2\nRegistered listeners: 3\nRegistered users: 2\nDisabled users: 1\nSaved deployments: 2\nPublished routes: 4"
+		wantCount := 1
+		if offset >= 24*time.Hour {
+			wantCount = 2
+		}
+		if len(inbox) != wantCount || inbox[0].Kind != "daily-report" || inbox[0].Body != want {
+			t.Fatalf("expected %d accurate reports through %s, got %+v", wantCount, at, inbox)
+		}
+	}
+	older, err := n.Inbox(admin, now.AddDate(0, 0, 7))
+	if err != nil || len(older) != 1 || older[0].CreatedAt.Before(now.AddDate(0, 0, 1)) {
+		t.Fatalf("unexpected seven-day report retention: %+v, %v", older, err)
+	}
+	user := notifications.Recipient{ID: "report-user", Role: "user", Enabled: true}
+	if inbox, err := n.Inbox(user, now.Add(time.Minute)); err != nil || len(inbox) != 0 {
+		t.Fatalf("daily inventory exposed to ordinary user: %d, %v", len(inbox), err)
+	}
+	outbox, err := n.Outbox()
+	if err != nil || len(outbox) != 2 {
+		t.Fatalf("expected one retained delivery per day: %d, %v", len(outbox), err)
+	}
+	stale := now.AddDate(0, 0, 2)
+	if err := n.EvaluateDailyReport(context.Background(), stale, notifications.InventoryCounts{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := httpapi.RunNotificationBatch(context.Background(), s, "", stale.AddDate(0, 0, 1)); err != nil {
+		t.Fatal(err)
+	}
+	outbox, err = n.Outbox()
+	if err != nil || !slices.ContainsFunc(outbox, func(item notifications.OutboxItem) bool {
+		return item.CreatedAt.Equal(stale) && item.Status == "cancelled" && item.Attempts == 0
+	}) {
+		t.Fatalf("stale report was not cancelled before delivery: %+v, %v", outbox, err)
 	}
 }

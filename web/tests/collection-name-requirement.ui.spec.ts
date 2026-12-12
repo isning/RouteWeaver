@@ -22,11 +22,11 @@ for (const width of [390, 1440]) {
       };
       if (url.origin !== origin || url.search) return refuse();
       if (request.method() === "GET") {
-        if (["/api/auth/me", "/api/me/collections", "/api/me/sources", "/api/me/inbox"].includes(url.pathname)) {
+        if (["/api/branding", "/api/auth/me", "/api/me/collections", "/api/me/sources", "/api/me/inbox"].includes(url.pathname)) {
           reads.push(url.pathname);
           return route.continue();
         }
-        if (url.pathname === "/" || url.pathname.startsWith("/assets/") || url.pathname === "/favicon.ico") return route.continue();
+        if (url.pathname === "/" || url.pathname.startsWith("/assets/") || (url.pathname === "/favicon.ico" || url.pathname === "/theme-init.js" || url.pathname === "/icons/app-192.png")) return route.continue();
         return refuse();
       }
       if (allowedCreation && writes.length === 0 && request.method() === "POST" && url.pathname === "/api/me/collections") {

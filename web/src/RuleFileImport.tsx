@@ -415,7 +415,7 @@ export function RuleFileImport({
             >
               <Input autoComplete="off" placeholder="https://…" />
             </AppField>
-            <p className="muted text-sm text-muted-foreground">
+            <p className="muted max-w-prose text-sm leading-relaxed text-pretty text-muted-foreground">
               保存时由平台读取一次文件并保存私有副本。读取地址仅保存在平台，文件内容随客户端配置包交付。
             </p>
           </>
@@ -484,10 +484,10 @@ export function RuleFileImport({
             />
           </AppField>
         </div>
-        <p className="muted text-sm text-muted-foreground">
-          文件最多 8
-          MiB，先检查文件封装与完整性。客户端兼容性仍需在配置预览中核对；引用此文件的输出以配置包交付。
-        </p>
+        <div className="muted max-w-prose space-y-1 text-sm leading-relaxed text-muted-foreground">
+          <p>文件最多 8 MiB，先检查文件封装与完整性。</p>
+          <p>客户端兼容性仍需在配置预览中核对；引用此文件的输出以配置包交付。</p>
+        </div>
         <Accordion ref={disclosure} type="multiple">
           {[
             {

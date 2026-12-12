@@ -1,7 +1,8 @@
 import { writeFile } from "node:fs/promises";
-import type { APIRequestContext, Locator, Page, TestInfo } from "@playwright/test";
+import type { Locator, Page, TestInfo } from "@playwright/test";
 import { test, expect } from "./isolated-control-plane-fixture";
-import { headers, read, signIn } from "./uiux-inventory-helper";
+import { read, signIn } from "./uiux-inventory-helper";
+import { seedNativePublication } from "./browser-native-fixture";
 import { settledTask } from "./ui-settled-task";
 
 // A real normal-CLI database owns each journey. Only the first committed create
@@ -9,29 +10,6 @@ import { settledTask } from "./ui-settled-task";
 // never evidence about the actual persisted record. No stage is ever executed.
 test.use({ trace: "off", screenshot: "off", video: "off", reducedMotion: "no-preference" });
 const base = "/api/admin/fleet-batches";
-const names = { path: "办公转发路径", core: "办公核心", host: "本地计划服务器" };
-async function seed(client: APIRequestContext) {
-  const h = await headers(client);
-  const host = { id: "creation-host", name: names.host, address: "127.0.0.1" };
-  const instance = { id: "creation-core", name: names.core, hostId: host.id,
-    adapterId: "routeweaver/xray", version: "26.10.31" };
-  const listener = { id: "creation-entry", name: "本地参考入口", instanceId: instance.id,
-    connection: { protocol: "socks", host: "127.0.0.1", port: 23550,
-      username: "fixture", password: "synthetic-fleet-password" } };
-  const deployment = { id: "creation-path", name: names.path,
-    ir: { id: "creation-path", schemaVersion: "1.0", topologyRevision: "initial", programs: [{ instance, listener }] } };
-  for (const [path, data] of [
-    ["/hosts", host], ["/core-instances", instance], ["/managed-endpoints", listener],
-    ["/agent/enrollments", { nodeId: host.id, instanceId: instance.id,
-      expiresAt: new Date(Date.now() + 3600000).toISOString() }],
-    ["/server-deployments", deployment],
-  ] as const) {
-    const response = await client.post(`/api${path}`, { headers: h, data });
-    // Enrollment responses contain synthetic secrets; never emit their bodies.
-    expect(response.ok(), `Create isolated fixture ${path}`).toBe(true);
-  }
-  return { instance, deployment };
-}
 async function capture(page: Page, info: TestInfo, surface: Locator, name: string) {
   await settledTask(surface);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
@@ -41,10 +19,12 @@ async function capture(page: Page, info: TestInfo, surface: Locator, name: strin
 }
 
 for (const width of [1440, 390]) {
-  test(`a lost committed Fleet create recovers exactly one unexecuted batch at ${width}`, async ({ page, baseURL }, info) => {
+  test(`a lost committed Fleet create recovers exactly one unexecuted batch at ${width}`, async ({ page, baseURL, playwright }, info) => {
     await page.setViewportSize({ width, height: 900 });
     await signIn(page, baseURL, "admin");
-    const { instance, deployment } = await seed(page.request);
+    const owner = await playwright.request.newContext({ baseURL });
+    const { instance, draft: deployment } = await seedNativePublication(page.request, owner)
+      .finally(() => owner.dispose());
     const actor = (await read(page.request, "/auth/me")).user.id as string;
     const storageKey = `routeweaver.fleet-creation.v1:${actor}`;
     const saved = () => page.evaluate((key) => sessionStorage.getItem(key), storageKey);
@@ -93,10 +73,12 @@ for (const width of [1440, 390]) {
     await page.getByRole("button", { name: "计划变更", exact: true }).click();
     let sheet = page.getByRole("dialog", { name: "计划批量变更", exact: true });
     await sheet.getByRole("combobox", { name: "批量变更转发路径", exact: true }).click();
-    await page.getByRole("option", { name: names.path, exact: true }).click();
-    await sheet.getByRole("checkbox", { name: `选择实例 ${names.core}`, exact: true }).check();
+    await page.getByRole("option", { name: deployment.name, exact: true }).click();
+    await sheet.getByRole("checkbox", { name: `选择实例 ${instance.name}`, exact: true }).check();
     await sheet.getByRole("button", { name: "预览影响与差异", exact: true }).click();
-    await sheet.getByRole("checkbox", { name: "我已核对实例、阶段与影响范围", exact: true }).check();
+    const acknowledge = sheet.getByRole("checkbox", { name: "我已核对实例、阶段与影响范围", exact: true });
+    await expect(acknowledge).toBeVisible();
+    await acknowledge.check();
     await sheet.getByRole("button", { name: "创建待执行批次", exact: true }).click();
     sheet = page.getByRole("dialog", { name: "核对批次创建结果", exact: true });
     await expect(sheet.getByText("创建结果尚未确认，批次可能已创建。请先查询该次结果。", { exact: true })).toBeVisible();
@@ -107,7 +89,7 @@ for (const width of [1440, 390]) {
     expect(envelope.batchId).toBe(batchId);
     expect(envelope.actorId).toBe(actor);
     expect(envelope.request.deploymentId).toBe(deployment.id);
-    expect(original).not.toContain("synthetic-fleet-password");
+    expect(original).not.toContain('"password"');
     expect(original).not.toContain("csrf");
     const assertUnexecuted = async () => {
       const batches = await read(page.request, "/admin/fleet-batches");

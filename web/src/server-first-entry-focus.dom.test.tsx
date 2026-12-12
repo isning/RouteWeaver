@@ -10,7 +10,7 @@ import { ownedClickScenario } from "./test-support/owned-click-scenario";
 import type { CoreInstance, HostRecord, ManagedEndpoint } from "./types";
 
 const host: HostRecord = { id: "first-host", name: "首次服务器", address: "127.0.0.1" };
-const core: CoreInstance = { id: "first-core", hostId: host.id, name: "受管核心", adapterId: "routeweaver/managed-xray", version: "26.3.27-rw1" };
+const core: CoreInstance = { id: "first-core", hostId: host.id, name: "受管核心", adapterId: "routeweaver/managed-xray", version: "26.10.31-rw1" };
 const endpoint: ManagedEndpoint = { id: "first-listener", instanceId: core.id, name: "用户入口", authentication: "principals", connection: { protocol: "vless", host: "0.0.0.0", port: 23456 } };
 const clients: QueryClient[] = [];
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
@@ -56,7 +56,7 @@ async function startSelection(
   render(<QueryClientProvider client={client}><UIProviders><ServerRoutesPage /></UIProviders></QueryClientProvider>);
   const heading = screen.getByRole("heading", { name: "转发路径", level: 1 }).closest("header")!;
   await owner.click(() => within(heading).getByRole("button", { name: "新建转发路径" }));
-  const dialog = await screen.findByRole("dialog", { name: "新建转发路径" });
+  const dialog = await screen.findByRole("region", { name: "新建转发路径" });
   owner.assertActive();
   const editor = within(dialog);
   const server = editor.getByRole("combobox", { name: "第 1 跳服务器" });

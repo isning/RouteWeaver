@@ -5,6 +5,7 @@ import {
   type Locator,
 } from "@playwright/test";
 import type { Collection } from "../src/types";
+import { touchTargetMinimum } from "./target-size";
 import { openWorkspace } from "./ui-session";
 import { writeFile } from "node:fs/promises";
 async function settle(root: Locator) {
@@ -106,7 +107,7 @@ async function fixture(
     await page.goto("/#collections");
     await page
       .getByRole("button", {
-        name: `${collection.name} 4 个来源 3 个聚合步骤 编辑集合`,
+        name: `${collection.name} 编辑集合`,
         exact: true,
       })
       .click();
@@ -278,8 +279,8 @@ test("both processing stages keep ordinary titles readable and offer genuine com
         })),
       );
       for (const action of actions) {
-        expect(action.rect.width).toBeGreaterThanOrEqual(44);
-        expect(action.rect.height).toBeGreaterThanOrEqual(44);
+        expect(action.rect.width).toBeGreaterThanOrEqual(touchTargetMinimum(page));
+        expect(action.rect.height).toBeGreaterThanOrEqual(touchTargetMinimum(page));
       }
       out[stage] = { title: box, actions };
     }
@@ -479,8 +480,8 @@ test("desktop and narrow pixels preserve identities, contained targets and edita
         for (const control of await controls.all()) {
           const measurement = await describeControl(control);
           measurements.push(measurement);
-          expect(measurement.rect.width).toBeGreaterThanOrEqual(44);
-          expect(measurement.rect.height).toBeGreaterThanOrEqual(44);
+          expect(measurement.rect.width).toBeGreaterThanOrEqual(touchTargetMinimum(page));
+          expect(measurement.rect.height).toBeGreaterThanOrEqual(touchTargetMinimum(page));
           expect(measurement.hitSamples.every((point) => point.inside)).toBe(
             true,
           );

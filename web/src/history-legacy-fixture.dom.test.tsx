@@ -117,7 +117,7 @@ it("opens the legacy route editor from the real App and preserves draft and exac
     name: new RegExp(`^${name}`),
   });
   await user.click(opener);
-  const editor = await screen.findByRole("dialog", {
+  const editor = await screen.findByRole("region", {
     name: `编辑链路配置 ${name}`,
   });
   const field = within(editor).getByRole("textbox", { name: "链路配置名称" });

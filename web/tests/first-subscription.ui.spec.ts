@@ -36,10 +36,12 @@ test("first subscription skips the empty target gate but preserves save, cancel,
       .getByRole("button", { name: "新建分流配置", exact: true })
       .click();
     await page.getByLabel("配置名称", { exact: true }).fill(profileName);
+    await page.getByRole("button", { name: "下一步：设置分流", exact: true }).click();
     const route = page.getByLabel("默认流量行为", { exact: true });
     await route.click();
     await page.getByRole("option", { name: "直连", exact: true }).click();
     await expect(route).toHaveAttribute("aria-expanded", "false");
+    await page.getByRole("button", { name: "下一步：检查配置", exact: true }).click();
     await page.getByRole("button", { name: "保存并检查", exact: true }).click();
     const create = page.getByRole("dialog", {
       name: "新增客户端订阅",

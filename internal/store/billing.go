@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -9,18 +10,23 @@ import (
 	"math/big"
 	"routeweaver/internal/domain"
 	"routeweaver/internal/service"
+	"slices"
+	"strings"
 	"time"
 )
 
 type MeterBatch struct {
-	UserID        string    `json:"userId"`
-	RouteID       string    `json:"routeId"`
-	MeterID       string    `json:"meterId"`
-	Epoch         string    `json:"epoch"`
-	Sequence      uint64    `json:"sequence"`
-	RawBytes      int64     `json:"rawBytes"`
-	ProviderBytes int64     `json:"providerBytes"`
-	ObservedAt    time.Time `json:"observedAt"`
+	UserID          string    `json:"userId"`
+	RouteID         string    `json:"routeId"`
+	MeterID         string    `json:"meterId"`
+	Epoch           string    `json:"epoch"`
+	Sequence        uint64    `json:"sequence"`
+	RawBytes        int64     `json:"rawBytes"`
+	UploadBytes     int64     `json:"uploadBytes,omitempty"`
+	DownloadBytes   int64     `json:"downloadBytes,omitempty"`
+	DirectionsKnown bool      `json:"directionsKnown,omitempty"`
+	ProviderBytes   int64     `json:"providerBytes"`
+	ObservedAt      time.Time `json:"observedAt"`
 }
 type MeterRecord struct {
 	OutputID       string `json:"outputId,omitempty"`
@@ -158,6 +164,85 @@ func (s *Store) Usage(user string, start, end time.Time) (service.UsageTotals, e
 	return s.UsageContext(context.Background(), user, start, end)
 }
 
+// UsageDirections returns payload upload/download totals only when every
+// nonzero payload ledger record in the requested window has an observed split.
+// Legacy aggregate counters remain unknown rather than being represented as 0.
+func (s *Store) UsageDirections(ctx context.Context, user string, start, end time.Time) (upload, download int64, known bool, err error) {
+	known = true
+	err = s.readSnapshot(ctx, func(tx *sql.Tx) error {
+		consume := func(id string, data []byte) error {
+			var record MeterRecord
+			if err := s.open("ledger", id, data, &record); err != nil {
+				return err
+			}
+			if record.UserID != user || record.ObservedAt.Before(start) || !end.IsZero() && !record.ObservedAt.Before(end) || record.RawBytes == 0 {
+				return nil
+			}
+			if !record.DirectionsKnown || record.UploadBytes < 0 || record.DownloadBytes < 0 || record.UploadBytes > math.MaxInt64-upload || record.DownloadBytes > math.MaxInt64-download || record.UploadBytes > math.MaxInt64-record.DownloadBytes || record.UploadBytes+record.DownloadBytes != record.RawBytes {
+				known = false
+				return nil
+			}
+			upload += record.UploadBytes
+			download += record.DownloadBytes
+			return nil
+		}
+		consumeRows := func(rows *sql.Rows) (int64, error) {
+			defer rows.Close()
+			var count int64
+			for rows.Next() {
+				if err := ctx.Err(); err != nil {
+					return count, err
+				}
+				var id string
+				var data []byte
+				if err := rows.Scan(&id, &data); err != nil {
+					return count, err
+				}
+				count++
+				if err := consume(id, data); err != nil {
+					return count, err
+				}
+			}
+			return count, rows.Err()
+		}
+		if generation, clean, indexErr := s.usageGenerationTx(tx); indexErr == nil && clean {
+			if valid, indexErr := s.usageHistoryValidTx(ctx, tx, generation); indexErr == nil && valid {
+				token := s.usageHistoryToken(user)
+				expected, found, complete, indexErr := s.readUsageHistoryCountTx(ctx, tx, token)
+				if !found && indexErr == nil {
+					complete = true
+				}
+				if indexErr != nil {
+					return indexErr
+				}
+				if complete {
+					rows, err := tx.QueryContext(ctx, `SELECT h.id,r.data FROM usage_history AS h LEFT JOIN records AS r ON r.kind='ledger' AND r.id=h.id WHERE h.account=? ORDER BY h.id`, token)
+					if err != nil {
+						return err
+					}
+					count, err := consumeRows(rows)
+					if err != nil {
+						return err
+					}
+					if count == expected {
+						return nil
+					}
+					// The index was incomplete. Discard its partial result before
+					// rebuilding from the canonical encrypted ledger below.
+					upload, download, known = 0, 0, true
+				}
+			}
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT id,data FROM records WHERE kind='ledger' ORDER BY id`)
+		if err != nil {
+			return err
+		}
+		_, err = consumeRows(rows)
+		return err
+	})
+	return
+}
+
 // UsageContext reduces complete owner history in a single read snapshot, using
 // authenticated derived membership when valid and otherwise scanning canonical
 // history. Both paths use O(maximum record) memory and the same exact reducer.
@@ -239,41 +324,102 @@ func reduceUsageRecords(next func(*MeterRecord) (bool, error), user string, star
 	return v, nil
 }
 func (s *Store) ManualReset(user, reason string, at time.Time) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	if reason == "" || at.IsZero() {
 		return fmt.Errorf("reset reason and time required")
 	}
-	tx, e := s.db.Begin()
-	if e != nil {
-		return e
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.beginWriteTx()
+	if err != nil {
+		return err
 	}
 	defer tx.Rollback()
-	if _, e = tx.Exec(`UPDATE counters SET value=value WHERE kind='admission-lock'`); e != nil {
-		return e
+	if err := s.resetUsageTx(tx, []string{user}, reason, at); err != nil {
+		return err
 	}
-	var u domain.User
-	if e = s.getTx(tx, "users", user, &u); e != nil {
-		return e
+	return tx.Commit()
+}
+
+// ManualResetBatch commits the reset boundary, receipt and audits together.
+func (s *Store) ManualResetBatch(actor, operation string, ids []string, reason string, at time.Time) error {
+	if err := validateUserBatch(ids); err != nil {
+		return err
 	}
-	budgets, e := s.listTx(tx, "admission-budgets")
-	if e != nil {
-		return e
+	reason = strings.TrimSpace(reason)
+	if !domain.ValidID(operation) || reason == "" || len(reason) > 1024 || at.IsZero() {
+		return fmt.Errorf("operation ID, reset reason and time required")
+	}
+	ordered := slices.Clone(ids)
+	slices.Sort(ordered)
+	type receipt struct {
+		UserIDs []string `json:"userIds"`
+		Reason  string   `json:"reason"`
+	}
+	key := actor + ":" + operation
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.beginWriteTx()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var existing receipt
+	switch err := s.getTx(tx, "usage-reset-batches", key, &existing); err {
+	case nil:
+		if !slices.Equal(existing.UserIDs, ordered) || existing.Reason != reason {
+			return ErrConflict
+		}
+		return nil
+	case ErrNotFound:
+	default:
+		return err
+	}
+	if err := s.resetUsageTx(tx, ordered, reason, at); err != nil {
+		return err
+	}
+	for _, id := range ordered {
+		auditID := rand.Text()
+		if err := s.putTx(tx, "audit", auditID, AuditEvent{
+			ID: auditID, ActorID: actor, Action: "usage.reset", TargetID: id, At: at,
+		}); err != nil {
+			return err
+		}
+	}
+	if err := s.putTx(tx, "usage-reset-batches", key, receipt{UserIDs: ordered, Reason: reason}); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *Store) resetUsageTx(tx *sql.Tx, ids []string, reason string, at time.Time) error {
+	selected := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		var user domain.User
+		if err := s.getTx(tx, "users", id, &user); err != nil {
+			return err
+		}
+		selected[id] = true
+	}
+	budgets, err := s.listTx(tx, "admission-budgets")
+	if err != nil {
+		return err
 	}
 	for _, raw := range budgets {
 		var budget admissionBudget
-		if e = json.Unmarshal(raw, &budget); e != nil {
-			return e
+		if err := json.Unmarshal(raw, &budget); err != nil {
+			return err
 		}
-		if !budget.Closed && budget.AccountID == user && (!budget.Finite || budget.GrantedRaw > budget.SettledRaw) {
+		if !budget.Closed && selected[budget.AccountID] && (!budget.Finite || budget.GrantedRaw > budget.SettledRaw) {
 			return fmt.Errorf("settle active or unresolved byte budgets before a manual reset")
 		}
 	}
-	id := fmt.Sprintf("%s:%d", user, at.UnixNano())
-	if e = s.putTx(tx, "resets", id, Reset{ID: fmt.Sprintf("%d", at.UnixNano()), UserID: user, Reason: reason, At: at}); e != nil {
-		return e
+	resetID := fmt.Sprint(at.UnixNano())
+	for _, id := range ids {
+		if err := s.putTx(tx, "resets", id+":"+resetID, Reset{ID: resetID, UserID: id, Reason: reason, At: at}); err != nil {
+			return err
+		}
 	}
-	return tx.Commit()
+	return nil
 }
 func (s *Store) LastReset(user string, after, before time.Time) (time.Time, error) {
 	raw, e := s.List("resets")

@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/json"
 	"encoding/xml"
 	"image"
 	_ "image/jpeg"
@@ -23,6 +24,28 @@ func (h *server) branding(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, map[string]string{"name": settings.Name, "logo": settings.Logo, "timezone": settings.Timezone, "registration": settings.Registration})
 }
+func (h *server) appManifest(w http.ResponseWriter, r *http.Request) {
+	settings := Settings{Name: "RouteWeaver"}
+	if err := h.s.Get("settings", "platform", &settings); err != nil && err != store.ErrNotFound {
+		fail(w, http.StatusServiceUnavailable, "platform branding unavailable")
+		return
+	}
+	name := strings.TrimSpace(settings.Name)
+	if name == "" {
+		name = "RouteWeaver"
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/manifest+json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"id": "/", "name": name, "short_name": name, "start_url": "/", "scope": "/",
+		"display": "standalone", "theme_color": "#101e35", "background_color": "#101e35",
+		"icons": []map[string]string{
+			{"src": "/icons/app-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+			{"src": "/icons/app-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"},
+		},
+	})
+}
+
 func validBranding(name, logo string) bool {
 	if strings.TrimSpace(name) == "" || utf8.RuneCountInString(name) > 80 {
 		return false

@@ -51,6 +51,7 @@ const state: State = {
   deploymentAvailable: false,
 };
 const fixtures: Record<string, unknown> = {
+  "/branding": { name: "RouteWeaver", timezone: "UTC+8", registration: "invite" },
   "/auth/me": {
     user: { id: "reviewer", name: "审查管理员", role: "admin" },
     csrfToken: "local-read-only-fixture",

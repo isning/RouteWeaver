@@ -5,6 +5,7 @@ import (
 	"routeweaver/internal/controlprotocol"
 	"routeweaver/internal/domain"
 	"routeweaver/internal/httpapi"
+	"routeweaver/internal/service"
 	"routeweaver/internal/store"
 	"sync/atomic"
 	"testing"
@@ -49,6 +50,53 @@ func copyOwned(t *testing.T, f fleetFixture, id string) {
 	}
 	d.ID = id
 	d.IR.ID = id
+	// Ownership tests exercise the target lock with independent synthetic grants
+	// bound to the competing deployment so pre-publication checks pass until lock validation.
+	for i := range d.IR.Programs {
+		p := &d.IR.Programs[i]
+		otherUser := fmt.Sprintf("other-%s-%d", id, i)
+		otherRoute := fmt.Sprintf("other-route-%s-%d", id, i)
+		subjectID := fmt.Sprintf("sub_other_%s_%d", id, i)
+		if e := f.s.PutUser(domain.User{ID: otherUser, Name: otherUser, Enabled: true}); e != nil {
+			t.Fatal(e)
+		}
+		if e := f.s.Put("routes", otherRoute, domain.Route{ID: otherRoute, Name: otherRoute}); e != nil {
+			t.Fatal(e)
+		}
+		if e := f.s.Put("published-routes", otherRoute, domain.PublishedRoute{
+			ID: otherRoute, Name: otherRoute, DeploymentID: id,
+			EndpointIDs: []string{p.Listener.ID}, Path: domain.RoutePath{ID: otherRoute, Entry: p.Listener.ID, Exit: p.Listener.ID},
+			PublicHost: "127.0.0.1", PublicPort: p.Listener.Connection.Port,
+		}); e != nil {
+			t.Fatal(e)
+		}
+		routes := []string{otherRoute}
+		if e := f.s.PutEntitlement(service.Entitlement{UserID: otherUser, StartsAt: time.Now().Add(-time.Hour), RouteIDsOverride: &routes, Cycle: service.CyclePolicy{Mode: "none"}}); e != nil {
+			t.Fatal(e)
+		}
+		if len(p.Principals) > 0 {
+			pr := &p.Principals[0]
+			pr.AccountID = otherUser
+			pr.RouteID = otherRoute
+			pr.SubjectID = subjectID
+			pr.CredentialVersion = "v1"
+			if domain.PrincipalUsesUsername(p.Listener.Connection.Protocol) || pr.Credential.Username != "" {
+				pr.Credential.Username = subjectID
+			}
+			conn := p.Listener.Connection
+			conn.UUID = pr.Credential.UUID
+			conn.Username = pr.Credential.Username
+			conn.Password = pr.Credential.Password
+			grant := httpapi.PublicEntryGrant{
+				ID: "other-entry", UserID: otherUser, RouteID: otherRoute, PublishedRouteID: otherRoute,
+				SubjectID: subjectID, DeploymentID: id, Name: otherRoute, CredentialVersion: "v1",
+				Connection: conn, RouteAction: pr.Action,
+			}
+			if e := f.s.TenantPut(otherUser, "platform-entries", grant.ID, grant); e != nil {
+				t.Fatal(e)
+			}
+		}
+	}
 	f.saveDeployment(t, d)
 }
 func TestPublishRejectsForeignInstanceOwnerWithoutWrites(t *testing.T) {
@@ -87,6 +135,14 @@ func TestPublishConflictIsAtomicAcrossTargets(t *testing.T) {
 	f.s.Get("server-deployments", f.in.DeploymentID, &original)
 	original.IR.Programs = original.IR.Programs[1:]
 	f.saveDeployment(t, original)
+	var route domain.PublishedRoute
+	if err := f.s.Get("published-routes", "route-fleet-a", &route); err != nil {
+		t.Fatal(err)
+	}
+	route.DeploymentID = "other-deployment"
+	if err := f.s.Put("published-routes", route.ID, route); err != nil {
+		t.Fatal(err)
+	}
 	publishOwned(t, f, f.in.DeploymentID, 200)
 	publishOwned(t, f, "other-deployment", 409)
 	var desired controlprotocol.Desired
@@ -149,33 +205,6 @@ func TestFleetOwnerSurvivesStopAndRejectsForeignDirectPublish(t *testing.T) {
 	publishOwned(t, f, "fleet-deployment", 200)
 }
 
-func TestNonactivatingInstallDoesNotClaimOrReleaseOwner(t *testing.T) {
-	for _, configured := range []bool{false, true} {
-		t.Run(fmt.Sprint(configured), func(t *testing.T) {
-			f := newFleetFixture(t)
-			if configured {
-				publishOwned(t, f, f.in.DeploymentID, 200)
-			}
-			copyOwned(t, f, "other-deployment")
-			f.in.DeploymentID = "other-deployment"
-			f.in.Action = "install"
-			f.in.TargetIDs = []string{"fleet-a"}
-			f.in.Stages = nil
-			f.in.TargetReleaseID = "xray-26.10.31-linux-amd64"
-			batch := f.create(t)
-			f.post(t, "admin/fleet-batches/"+batch+"/execute", map[string]any{"stage": 0, "requestId": "install"}, 200)
-			want := 200
-			if configured {
-				want = 409
-			}
-			publishOwned(t, f, "other-deployment", want)
-			if configured {
-				publishOwned(t, f, "fleet-deployment", 200)
-			}
-		})
-	}
-}
-
 func TestConcurrentPublicationsCannotClaimSameInstances(t *testing.T) {
 	f := newFleetFixture(t)
 	copyOwned(t, f, "other-deployment")
@@ -233,23 +262,6 @@ func TestFleetExecutionRechecksOwnerAfterPreview(t *testing.T) {
 	}
 }
 
-func TestLegacyUnownedInstallFailsClosedButStopRemainsUsable(t *testing.T) {
-	f := newFleetFixture(t)
-	f.in.Action = "install"
-	f.in.TargetIDs = []string{"fleet-a"}
-	f.in.Stages = nil
-	f.in.TargetReleaseID = "xray-26.10.31-linux-amd64"
-	batch := f.create(t)
-	f.post(t, "admin/fleet-batches/"+batch+"/execute", map[string]any{"stage": 0, "requestId": "install"}, 200)
-	f.s.Remove("instance-owners", "fleet-a") // Simulate a pre-migration, unproven install.
-	publishOwned(t, f, f.in.DeploymentID, 409)
-	f.in.Action = "stop"
-	f.in.TargetReleaseID = ""
-	stop := f.create(t)
-	f.post(t, "admin/fleet-batches/"+stop+"/execute", map[string]any{"stage": 0, "requestId": "stop"}, 200)
-	publishOwned(t, f, f.in.DeploymentID, 409)
-}
-
 func TestExpiredLeaseAndFailureDoNotReleaseOwner(t *testing.T) {
 	f := newFleetFixture(t)
 	publishOwned(t, f, f.in.DeploymentID, 200)
@@ -264,7 +276,7 @@ func TestExpiredLeaseAndFailureDoNotReleaseOwner(t *testing.T) {
 	publishOwned(t, f, f.in.DeploymentID, 200)
 }
 
-func TestFleetUpgradeAndHistoricalRollbackRespectOwner(t *testing.T) {
+func TestFleetHistoricalRollbackRespectsOwner(t *testing.T) {
 	f := newFleetFixture(t)
 	f.in.TargetIDs = []string{"fleet-a"}
 	f.in.Stages = nil
@@ -273,14 +285,11 @@ func TestFleetUpgradeAndHistoricalRollbackRespectOwner(t *testing.T) {
 	f.observe(t, "fleet-a", controlprotocol.ObservedConformant)
 	copyOwned(t, f, "other-deployment")
 	f.in.DeploymentID = "other-deployment"
-	f.in.Action = "upgrade"
-	f.in.TargetReleaseID = "xray-26.10.31-linux-amd64"
 	f.post(t, "admin/fleet-batches/preview", f.in, 409)
 	// Simulate an explicit future transfer; a historic source cannot override it.
 	f.s.Put("instance-owners", "fleet-a", map[string]any{"deploymentId": "other-deployment"})
 	f.in.DeploymentID = "fleet-deployment"
 	f.in.Action = "rollback"
-	f.in.TargetReleaseID = ""
 	f.in.SourceBatchID = original
 	f.post(t, "admin/fleet-batches/preview", f.in, 409)
 }
@@ -298,29 +307,4 @@ func TestMissingAcceptedRecordsCannotResetOwner(t *testing.T) {
 	if len(manifests) != 2 {
 		t.Fatalf("ambiguous claim wrote artifacts: %d", len(manifests))
 	}
-}
-
-func TestInstallCannotLaunderMissingOwnershipHistory(t *testing.T) {
-	f := newFleetFixture(t)
-	publishOwned(t, f, f.in.DeploymentID, 200)
-	copyOwned(t, f, "other-deployment")
-	f.s.Remove("instance-owners", "fleet-a")
-	f.s.Remove("agent-desired", "fleet-a")
-	f.in.DeploymentID = "other-deployment"
-	f.in.Action = "install"
-	f.in.TargetIDs = []string{"fleet-a"}
-	f.in.Stages = nil
-	f.in.TargetReleaseID = "xray-26.10.31-linux-amd64"
-	batch := f.create(t)
-	f.post(t, "admin/fleet-batches/"+batch+"/execute", map[string]any{"stage": 0, "requestId": "install"}, 200)
-	var owner map[string]any
-	if e := f.s.Get("instance-owners", "fleet-a", &owner); e != store.ErrNotFound {
-		t.Fatalf("install invented provenance: %v %v", owner, e)
-	}
-	publishOwned(t, f, "other-deployment", 409)
-	f.in.Action = "stop"
-	f.in.TargetReleaseID = ""
-	stop := f.create(t)
-	f.post(t, "admin/fleet-batches/"+stop+"/execute", map[string]any{"stage": 0, "requestId": "stop"}, 200)
-	publishOwned(t, f, "other-deployment", 409)
 }

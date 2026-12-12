@@ -20,7 +20,7 @@ func routeJob(t *testing.T, url string) diagnostics.Job {
 	if e != nil {
 		t.Fatal(e)
 	}
-	identity := domain.DeploymentIdentity{NodeID: "node", InstanceID: "core", EnrollmentEpoch: "epoch", AdapterID: "routeweaver/managed-xray", CoreVersion: "26.3.27-rw1", RevisionID: "revision", Generation: 1, Digest: strings.Repeat("a", 64)}
+	identity := domain.DeploymentIdentity{NodeID: "node", InstanceID: "core", EnrollmentEpoch: "epoch", AdapterID: "routeweaver/managed-xray", CoreVersion: "26.10.31-rw1", RevisionID: "revision", Generation: 1, Digest: strings.Repeat("a", 64)}
 	job.ManagedPath = &diagnostics.ManagedPath{RouteID: "route", DeploymentID: "deployment", Fingerprint: strings.Repeat("a", 64), EntryEndpointID: "entry", ExitEndpointID: "entry", ConnectorID: "rw-direct", Hops: []diagnostics.PathHop{{EndpointID: "entry", Identity: identity}}}
 	job.Status = "running"
 	job.AttemptID = "attempt"

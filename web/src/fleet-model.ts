@@ -1,5 +1,5 @@
 export type FleetAction =
-  "configure" | "start" | "stop" | "rollback" | "install" | "upgrade";
+  "configure" | "start" | "stop" | "rollback";
 export interface FleetInput {
   action: FleetAction;
   continuousService?: boolean;
@@ -7,7 +7,6 @@ export interface FleetInput {
   targetIds: string[];
   stages: string[][];
   sourceBatchId?: string;
-  targetReleaseId?: string;
 }
 export interface FleetTarget {
   instanceId: string;
@@ -16,9 +15,12 @@ export interface FleetTarget {
   adapterId: string;
   coreVersion: string;
   currentVersion?: string;
+  agentPlatform?: string;
+  releasePlatform?: string;
   configDiff?: { path: string; before: string; after: string }[];
   stage: number;
   affectedRouteIds: string[];
+  affectedRouteNames?: Record<string, string>;
   affectedUsers: number;
   changes: string[];
   supported: boolean;
@@ -51,8 +53,6 @@ export interface FleetBatch extends FleetPlan {
   status: string;
 }
 export const fleetActionLabel: Record<FleetAction, string> = {
-  install: "准备核心版本",
-  upgrade: "升级核心版本",
   configure: "应用配置",
   start: "启动核心",
   stop: "停止核心",
@@ -71,6 +71,18 @@ export const fleetStatus = (status: string) =>
     unsupported: "不支持此操作",
     superseded: "已被后续变更替代",
   })[status] || status;
+/** Semantic tone for a task or target status; unknown results stay neutral. */
+export const fleetStatusTone = (status: string): "success" | "warning" | "info" | "danger" | "neutral" =>
+  ({
+    succeeded: "success",
+    failed: "danger",
+    partial_failure: "danger",
+    queued: "info",
+    pending: "info",
+    awaiting_stage: "info",
+    unknown: "warning",
+    unsupported: "warning",
+  } as const)[status] ?? "neutral";
 export function stagesFor(
   ids: string[],
   assignments: Record<string, number>,
@@ -84,17 +96,6 @@ export function stagesFor(
   if (stages.some((stage) => !stage.length))
     throw new Error("阶段不能留空，请使用从 1 开始的连续阶段。");
   return stages;
-}
-
-export interface CoreRelease {
-  id: string;
-  adapterId: string;
-  version: string;
-  platform: string;
-  url: string;
-  archiveSHA256: string;
-  executableSHA256: string;
-  upstreamChecksumVerified: boolean;
 }
 
 export type FleetStrategy = "together" | "sequential" | "canary" | "custom";

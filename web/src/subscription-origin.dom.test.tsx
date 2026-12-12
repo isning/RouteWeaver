@@ -47,3 +47,21 @@ it("distinguishes an outdated backend from an invalid template and preserves inp
  await screen.findByText("当前后端无法识别订阅链接模板，请更新并重启后端后重试");
  expect(screen.queryByText("请检查地址格式，链接模板需包含一个 {token}")).toBeNull();expect(input).toHaveProperty("value",template);
 });
+
+it("shows the dedicated listener address without replacing the public template",async()=>{
+ vi.stubGlobal("fetch",vi.fn(async()=>json({...state(),subscriptionListener:{address:"127.0.0.1:8081",scheme:"https"}})));
+ mount();
+ expect(await screen.findByText("https://127.0.0.1:8081")).toBeTruthy();
+ expect(screen.getByRole("textbox",{name:"订阅链接模板"})).toHaveProperty("value",initial);
+});
+
+it("can check an explicitly configured default without a template",async()=>{
+ const view={...state(""),defaultOrigin:"https://feeds.example",currentLinkExample:"https://feeds.example/feed/{existing-token}",probeAvailable:true};
+ vi.stubGlobal("fetch",vi.fn(async(_url,init)=>json(init?.method?{...view,revision:5,verificationStatus:"verified"}:view)));
+ mount();
+ const button=await screen.findByRole("button",{name:"检查连通性"});
+ expect(button).toHaveProperty("disabled",false);
+ await userEvent.setup().click(button);
+ await screen.findByText("连通性检查通过");
+ expect(screen.getByRole("textbox",{name:"订阅链接模板"})).toHaveProperty("value","");
+});

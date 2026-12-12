@@ -46,7 +46,7 @@ export function CoreDiagnosticsPanel({ host, instances }: { host: HostRecord; in
   const repeatedName = (core: CoreInstance) => cores.filter(other => coreName(other) === coreName(core)).length > 1;
   return <section aria-label="核心诊断" className="min-w-0 space-y-4">
     {cores.length > 1 && <div className="max-w-sm"><ChoiceSelect aria-label="诊断核心" value={instance?.id} onValueChange={value => setSelected(value || "")} options={cores.map(core => ({ value: core.id, label: repeatedName(core) ? <span className="min-w-0"><span className="block">{coreName(core)}</span><span className="block break-all text-xs text-muted-foreground">{core.id}</span></span> : coreName(core), searchText: `${coreName(core)} ${core.id}` }))} /></div>}
-    {instance ? <CoreDiagnosticDetails key={instance.id} instance={instance} showId={repeatedName(instance)} /> : <p className="text-sm text-muted-foreground">添加核心后可查看诊断记录。</p>}
+    {instance ? <CoreDiagnosticDetails key={instance.id} instance={instance} showId={repeatedName(instance)} /> : <p className="text-sm text-muted-foreground">此服务器暂无核心实例。</p>}
   </section>;
 }
 function CoreDiagnosticDetails({ instance, showId }: { instance: CoreInstance; showId: boolean }) {
@@ -61,7 +61,8 @@ function CoreDiagnosticDetails({ instance, showId }: { instance: CoreInstance; s
   });
   const data = query.data;
   const records = [...(data?.events || [])].reverse();
-  return <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
+  return <div className="@container/core-diag min-w-0">
+    <div className="grid min-w-0 items-start gap-4 @min-[64rem]/core-diag:grid-cols-[minmax(0,1fr)_19rem]">
     <Card className="min-w-0">
       <CardHeader className="px-5 sm:px-6">
         <CardTitle>核心诊断记录</CardTitle>
@@ -77,7 +78,7 @@ function CoreDiagnosticDetails({ instance, showId }: { instance: CoreInstance; s
         {query.isPaused && <p role="status" className="text-sm text-muted-foreground">等待网络连接</p>}
         {query.isPending && !query.isPaused && <p role="status" className="text-sm text-muted-foreground">正在读取诊断记录…</p>}
         {data?.collectionState === "unsupported" && <Notice tone="info">当前核心版本不支持这项诊断采集。{records.length > 0 && "以下为此前版本的记录。"}</Notice>}
-        {data?.collectionState === "not_reported" && <p role="status" className="text-sm text-muted-foreground">尚未收到诊断上报。请核对 Agent 的采集选项及连接。</p>}
+        {data?.collectionState === "not_reported" && <p role="status" className="text-sm text-muted-foreground">尚未收到诊断数据上报，请检查 Agent 连接状态及采集配置。</p>}
         {data?.collectionState === "stale" && <Notice tone="warning">近期未收到诊断上报，以下记录不代表当前运行状态。</Notice>}
         {data && records.length === 0 && data.collectionState === "recent" && <p className="py-4 text-sm text-muted-foreground">查询范围内没有已识别的故障记录。</p>}
         {records.length > 0 && <div className="overflow-hidden rounded-lg border">
@@ -99,7 +100,7 @@ function CoreDiagnosticDetails({ instance, showId }: { instance: CoreInstance; s
       </CardContent>
     </Card>
     <Card className="min-w-0">
-      <CardHeader className="px-5 sm:px-6"><CardTitle>诊断采集</CardTitle><CardDescription className="text-xs">由节点 Agent 上传到平台</CardDescription></CardHeader>
+      <CardHeader className="px-5 sm:px-6"><CardTitle>诊断采集</CardTitle></CardHeader>
       <CardContent className="px-5 sm:px-6 space-y-3 text-sm text-muted-foreground">
         <p>只显示已识别的故障类别，不包含原始日志、访问目标或客户端 IP。</p>
         <p>需在节点上启动 Agent 时添加 <code className="whitespace-nowrap text-foreground">--core-diagnostics</code>。</p>
@@ -107,5 +108,6 @@ function CoreDiagnosticDetails({ instance, showId }: { instance: CoreInstance; s
         {data && (data.omitted > 0 || data.dropped > 0) && <p>最近一次上报：{data.omitted} 行未识别，{data.dropped} 行因采集限制丢弃。列表不代表全部故障。</p>}
       </CardContent>
     </Card>
+  </div>
   </div>;
 }

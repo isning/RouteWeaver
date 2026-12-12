@@ -187,12 +187,13 @@ for (const width of [1440, 390]) for (const kind of ["processing-preset", "clien
         }
       });
       await page.goto("/#templates");
-      const open = page.getByRole("article").filter({ has: page.getByRole("heading", { name: templateName, exact: true }) }).getByRole("button", { name: "查看并使用", exact: true });
+      const open = page.getByRole("row").filter({ has: page.getByRole("cell", { name: templateName, exact: true }) }).getByRole("button", { name: "查看并使用", exact: true });
+      await expect(open).toBeVisible();
       await open.click();
       const dialog = page.getByRole("dialog", { name: templateName, exact: true });
       const trigger = dialog.getByRole("combobox", { name: "模板目标", exact: true });
       const search = page.getByRole("combobox", { name: "搜索选项", exact: true });
-      const options = page.getByRole("option");
+      const options = page.getByRole("listbox").getByRole("option");
       let pickerOpenAttempt = 0;
       const openPicker = async () => {
         pickerOpenAttempt++;
@@ -254,6 +255,7 @@ for (const width of [1440, 390]) for (const kind of ["processing-preset", "clien
       await discard.getByRole("button", { name: "放弃选择", exact: true }).click();
       await expect(dialog).toHaveCount(0);
       await assertUnchanged();
+      await expect(open).toBeVisible();
       await open.click();
       await expect(trigger).toHaveText("选择已有草稿");
       await expect(dialog.getByRole("button", { name: "应用模板到草稿", exact: true })).toBeDisabled();

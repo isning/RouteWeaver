@@ -1,3 +1,4 @@
+import { RotateCw } from "lucide-react";
 import { SubscriptionFetchPrivacySettings } from "./SubscriptionFetchAlerts";
 import { useSecurityRecovery, SecurityRecoveryNotice, type SecurityRecovery } from "./SecurityRecovery";
 import { Metadata } from "@/ui-patterns/metadata";
@@ -6,18 +7,18 @@ import { Suspense, useLayoutEffect, useId, useRef, useState, type ReactNode } fr
 import { PageBoundary } from "./PageBoundary";
 import { LoadingState } from "@/ui-patterns/loading-state";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Shield, Users } from "lucide-react";
 import { toast } from "sonner";
 import { TaskDialog, useTaskReturnFocus } from "@/ui-patterns/task-overlays";
 import { ChoiceSelect } from "@/ui-patterns/choice-select";
 import { useDiscardConfirmation } from "./useDiscardConfirmation";
 import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
 import { PasswordInput } from "@/ui-patterns/password-input";
 import { AppField, AppForm, useForm, useWatch } from "@/ui-patterns/form";
 import { ActionButton } from "@/ui-patterns/actions";
 import { Notice } from "@/ui-patterns/notice";
 import { useConfirm } from "@/ui-patterns/confirmations";
-import { EmptyState, ErrorNotice, PageHeader, QueryState, Section } from "./components";
+import { EmptyState, ErrorNotice, PageHeader, QueryState, Section, StatusBadge } from "./components";
 import { APIError, list, post, request } from "./api";
 import { dateLabel } from "./model";
 import { useUnsavedChanges } from "./navigation";
@@ -211,12 +212,13 @@ function AccountSecurityTask({
   const blocked = pending || recovery.blocked;
   useUnsavedChanges(dirty || revokeDirty || pending);
   return (
-    <div className="mx-auto w-full min-w-0 max-w-4xl space-y-6">
+    <div className="mx-auto w-full min-w-0 max-w-[96rem] space-y-6">
       <PageHeader title="账号安全" />
+      <div className="max-w-4xl space-y-6">
       <SecurityRecoveryNotice recovery={recovery} pending={pending} />
       {session.user.passwordChangeRequired && (
         <Notice tone="warning" title="请先更换临时密码">
-          管理员已重置你的密码。更换后才能继续访问订阅和其他工作区内容。
+          管理员已重置当前账号密码，完成密码更新后方可继续访问订阅与控制台。
         </Notice>
       )}
       <PageSection id={`${sectionID}-account-password`} label="修改密码设置">
@@ -241,7 +243,7 @@ function AccountSecurityTask({
           <AppField
             name="newPassword"
             label="新密码"
-            description="建议混合使用字母、数字和符号"
+            description="12–72 字节，建议混合使用字母、数字和符号"
             rules={[{ required: true }, passwordRule]}
           >
             <PasswordInput autoComplete="new-password" revealLabel="新密码" />
@@ -284,9 +286,10 @@ function AccountSecurityTask({
             ref={sessionRefresh}
             onClick={() => sessions.refetch()}
             disabled={blocked}
-          >
-            刷新会话
-          </ActionButton>
+            aria-label="刷新会话"
+            title="刷新会话"
+            leadingIcon={<RotateCw aria-hidden="true" />}
+          />
         }
       >
         <ErrorNotice error={revoke.error} />
@@ -296,13 +299,17 @@ function AccountSecurityTask({
           retry={() => sessions.refetch()}
         >
           {sessions.data?.length === 0 && (
-            <EmptyState title="没有有效会话。" />
+            <EmptyState
+              icon={<Shield aria-hidden="true" />}
+              title="没有有效会话。"
+              description="当前没有处于登录状态的浏览器会话。"
+            />
           )}
-          {Boolean(sessions.data?.length) && <ul className="divide-y rounded-lg border">
+          {Boolean(sessions.data?.length) && <ul className="-mx-5 divide-y border-y sm:-mx-6">
             {sessions.data?.map((entry, index) => (
               <li
                 key={entry.id}
-                className="flex flex-wrap items-center justify-between gap-3 p-4"
+                className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 sm:px-6"
               >
                 <div className="min-w-0 space-y-1">
                   <strong className="text-sm">
@@ -350,7 +357,7 @@ function AccountSecurityTask({
         <AppForm
           form={revokeForm}
           disabled={blocked}
-          className="mt-6 max-w-xl space-y-5 border-t pt-5"
+          className="-mx-5 -mb-5 mt-5 space-y-4 border-t bg-muted/30 px-5 py-5 sm:-mx-6 sm:px-6 [&>*]:max-w-xl"
           onValuesChange={() => setRevokeDirty(true)}
           onFinish={(values) => {
             if (!active.current || blocked || submitting.current) return;
@@ -378,7 +385,10 @@ function AccountSecurityTask({
       {!session.user.passwordChangeRequired && (
         <PageSection id={`${sectionID}-account-privacy`} label="订阅隐私设置">
           <Section title="订阅隐私">
-            <SubscriptionFetchPrivacySettings disabled={blocked} />
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-sm text-muted-foreground">新 IP 提醒会记录拉取订阅时的来源 IP，并在站内提醒新出现的地址。</p>
+              <SubscriptionFetchPrivacySettings disabled={blocked} />
+            </div>
           </Section>
         </PageSection>
       )}
@@ -401,6 +411,7 @@ function AccountSecurityTask({
           </PageBoundary>
         </PageSection>
       )}
+      </div>
     </div>
   );
 }
@@ -412,32 +423,61 @@ type Account = Session["user"] & {
 };
 type SecurityAction =
   "disable" | "enable" | "retire" | "reset-password" | "reset-mfa";
-const actions: Record<SecurityAction, { label: string; consequence: string }> =
+const actions: Record<SecurityAction, { label: string; consequence: ReactNode }> =
   {
     disable: {
       label: "停用账号",
-      consequence:
-        "立即阻止登录和订阅链接交付，并退出目标账号的所有登录会话。托管入口将拒绝新连接与续期，已有连接可能在续期被拒绝或租约到期时结束。保留数据和服务授权配置；非托管节点上的已下载凭据仍需另行撤销。",
+      consequence: (
+        <div className="space-y-1.5">
+          <p>立即阻止登录和订阅链接交付，并退出目标账号的所有登录会话。</p>
+          <ul className="list-disc space-y-1 pl-4">
+            <li>托管入口将拒绝新连接与续期，已有连接可能在续期被拒绝或租约到期时结束。</li>
+            <li>保留数据和服务授权配置；非托管节点上的已下载凭据仍需另行撤销。</li>
+          </ul>
+        </div>
+      ),
     },
     enable: {
       label: "恢复账号",
-      consequence:
-        "解除账号停用限制。服务授权沿用原配置，已停用的服务保持停用；账号需重新登录。",
+      consequence: (
+        <div className="space-y-1.5">
+          <p>解除账号停用限制，账号需重新登录。</p>
+          <p>服务授权沿用原配置，已停用的服务保持停用。</p>
+        </div>
+      ),
     },
     retire: {
       label: "永久退役账号",
-      consequence:
-        "永久阻止登录和订阅链接交付，并退出所有登录会话。托管入口将拒绝新连接与续期，已有连接可能在续期被拒绝或租约到期时结束。账号不能重新启用，历史数据保留；非托管节点上的已下载凭据仍需另行撤销。",
+      consequence: (
+        <div className="space-y-1.5">
+          <p>永久阻止登录和订阅链接交付，并退出所有登录会话。</p>
+          <ul className="list-disc space-y-1 pl-4">
+            <li>托管入口将拒绝新连接与续期，已有连接可能在续期被拒绝或租约到期时结束。</li>
+            <li>账号不能重新启用，历史数据保留；非托管节点上的已下载凭据仍需另行撤销。</li>
+          </ul>
+        </div>
+      ),
     },
     "reset-password": {
       label: "重置账号密码",
-      consequence:
-        "退出目标账号的所有会话。对方下次登录必须更换临时密码；请通过你确认安全的渠道单独交付临时密码。此操作不会发送消息，也不会解除账号停用或二次验证。",
+      consequence: (
+        <div className="space-y-1.5">
+          <p>退出目标账号的所有会话，对方下次登录必须更换临时密码。</p>
+          <ul className="list-disc space-y-1 pl-4">
+            <li>请通过你确认安全的渠道单独交付临时密码。</li>
+            <li>此操作不会发送消息，也不会解除账号停用或二次验证。</li>
+          </ul>
+        </div>
+      ),
     },
     "reset-mfa": {
       label: "重置二次验证",
-      consequence:
-        "移除目标账号的二次验证并退出所有会话。密码保持不变；请先核实账号持有人的身份，再让对方重新设置验证器。",
+      consequence: (
+        <div className="space-y-1.5">
+          <p>移除目标账号的二次验证并退出所有会话，密码保持不变。</p>
+          <p>请先核实账号持有人的身份，再让对方重新设置验证器。</p>
+        </div>
+      ),
     },
   };
 function AccountRecovery({ session, recovery }: { session: Session; recovery: SecurityRecovery }) {
@@ -453,7 +493,12 @@ function AccountRecovery({ session, recovery }: { session: Session; recovery: Se
       className="rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring">
     <Section
       title="账号恢复与退役"
-      description="账号身份与用户的服务授权是两套设置。停用或退役会阻止登录和订阅交付，并保留历史数据。"
+      description={
+        <>
+          <p>此处管理账号的登录密码、会话与启停状态；流量额度与线路权限请前往「用户」管理。</p>
+          <p>停用或永久注销账号后，用户将立即无法登录与更新订阅，历史审计与用量记录仍会保留。</p>
+        </>
+      }
     >
       <QueryState
         loading={accounts.isPending} paused={accounts.isPaused} loadingLayout="table"
@@ -461,14 +506,18 @@ function AccountRecovery({ session, recovery }: { session: Session; recovery: Se
         retry={() => accounts.refetch()}
       >
         {accounts.data?.length === 0 && (
-          <EmptyState title="没有账号记录。" />
+          <EmptyState
+            icon={<Users aria-hidden="true" />}
+            title="没有账号记录。"
+            description="尚无已注册的平台账号。"
+          />
         )}
-        {Boolean(accounts.data?.length) && <ul className="divide-y rounded-lg border">
+        {Boolean(accounts.data?.length) && <ul className="-mx-5 -mb-5 divide-y border-t sm:-mx-6">
           {accounts.data?.map((account) => (
             <li
               key={account.id}
               aria-label={account.name}
-              className="flex flex-wrap items-center justify-between gap-3 p-4"
+              className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 sm:px-6"
             >
               <div className="min-w-0 space-y-1">
                 <strong tabIndex={-1}
@@ -478,7 +527,7 @@ function AccountRecovery({ session, recovery }: { session: Session; recovery: Se
                   <span>{account.username}</span>
                   <span>{account.role === "admin" ? "管理员" : "个人账号"}</span>
                 </Metadata>
-                <Badge variant="secondary">
+                <StatusBadge tone={account.retired ? "neutral" : account.disabled || account.passwordChangeRequired ? "warning" : "success"}>
                   {account.retired
                     ? "已永久退役"
                     : account.disabled
@@ -486,7 +535,7 @@ function AccountRecovery({ session, recovery }: { session: Session; recovery: Se
                       : account.passwordChangeRequired
                         ? "须更换密码"
                         : "可登录"}
-                </Badge>
+                </StatusBadge>
                 {account.id === session.user.id && (
                   <p className="text-xs text-muted-foreground">
                     当前账号，请使用上方安全设置。
@@ -592,7 +641,7 @@ function AccountRecoveryTask({
     confirm(
       {
         title: "放弃未提交的账号操作？",
-        description: recovery.hasRecord() ? "上次操作结果仍未确认。关闭后可在账号安全页继续查看当前状态。" : "当前输入尚未提交，目标账号未因这些输入而改变。",
+        description: recovery.hasRecord() ? "上一次操作结果尚未确认；关闭弹窗后仍可在「账号安全」页核对当前状态。" : "当前输入尚未提交，放弃后不会对目标账号产生任何更改。",
         confirmLabel: "放弃输入",
         cancelLabel: "继续编辑",
       },
@@ -623,9 +672,9 @@ function AccountRecoveryTask({
       pending={save.isPending}
       footer={
         <div className="w-full space-y-3">
-          <p className="text-sm text-muted-foreground">
+          <div className="text-sm leading-relaxed text-muted-foreground">
             {actions[action].consequence}
-          </p>
+          </div>
           <div className="flex flex-wrap justify-end gap-2">
             <ActionButton variant="outline" onClick={close}>
               取消
@@ -677,7 +726,7 @@ function AccountRecoveryTask({
           <AppField
             name="newPassword"
             label="临时密码"
-            description="建议混合使用字母、数字和符号"
+            description="12–72 字节，建议混合使用字母、数字和符号"
             rules={[{ required: true }, passwordRule]}
           >
             <PasswordInput autoComplete="new-password" revealLabel="临时密码" />

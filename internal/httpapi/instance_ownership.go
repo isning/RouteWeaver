@@ -28,7 +28,7 @@ type instanceOwnership struct {
 
 func (o instanceOwnership) queueWrites(id, action string, generation uint64) ([]store.RecordWrite, error) {
 	if o.FirstGenerationOnly && generation != 1 {
-		if action == "install" || action == "stop" {
+		if action == "stop" {
 			return nil, nil
 		}
 		return nil, &ownershipConflict{fmt.Sprintf("instance %s has prior generations but missing ownership evidence; reconcile its publication history before activation", id)}
@@ -40,7 +40,7 @@ func (o instanceOwnership) queueWrites(id, action string, generation uint64) ([]
 // Callers MUST commit both in the same transaction as desired and generation.
 // It never transfers ownership; composition/release require a future protocol.
 func (h *server) prepareInstanceOwnership(p *preparedFleet, id, deployment, action string) (instanceOwnership, error) {
-	activating := action != "stop" && action != "install"
+	activating := action != "stop"
 	var owner instanceOwner
 	var desired controlprotocol.Desired
 	var state controlprotocol.State
@@ -83,7 +83,7 @@ func (h *server) prepareInstanceOwnership(p *preparedFleet, id, deployment, acti
 		invalid = true
 	}
 	identities := []controlprotocol.Identity{}
-	if desired.Generation > 0 && desired.Action != "stop" && desired.Action != "install" {
+	if desired.Generation > 0 && desired.Action != "stop" {
 		identities = append(identities, desired.Identity())
 	}
 	if state.Observed != nil {

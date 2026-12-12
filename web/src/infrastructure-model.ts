@@ -5,9 +5,45 @@ import type {
   ServerDeployment,
   ServerProgram,
 } from "./types";
+export function supportsMultipleListeners(instance?: CoreInstance): boolean {
+  return (
+    instance?.adapterId === "routeweaver/managed-xray" ||
+    instance?.adapterId === "routeweaver/managed-sing-box"
+  );
+}
+
+export function refreshDraftCoreSettings(draft: ServerDeployment, inventory: Infrastructure): ServerDeployment {
+  if (!Array.isArray(draft.ir.programs)) return draft;
+
+  const settings = (core: CoreInstance) => [
+    core.logLevel ?? "", core.logTimestamp ?? false, core.logDNS ?? false, core.disableAccessLog ?? false, core.logAddressMask ?? "", core.ntp?.server ?? "", core.ntp?.port ?? 0, core.ntp?.intervalSeconds ?? 0,
+    core.cache?.mode ?? "", core.cache?.storeDNS ?? false, core.cache?.storeFakeIP ?? false, core.cache?.id ?? "",
+    core.fakeIP?.domainSuffix ?? "", core.fakeIP?.ipv4Range ?? "", core.fakeIP?.ipv6Range ?? "", core.dnsCacheCapacity ?? 0, core.dnsCacheDisableExpire ?? false, core.dnsCacheDisabled ?? false, core.dnsClientSubnet ?? "", core.dnsCacheRefresh?.enabled ?? false, core.dnsCacheRefresh?.staleSeconds ?? 0,
+    core.dnsUpstream?.address ?? "", core.dnsUpstream?.port ?? 0, core.dnsUpstream?.transport ?? "", core.dnsUpstream?.serverName ?? "", core.dnsUpstream?.path ?? "", core.dnsUpstream?.addressFamily ?? "",
+  ];
+  let changed = false;
+  const programs = draft.ir.programs.map((program) => {
+    const previous = program?.instance;
+    if (!previous || !supportsMultipleListeners(previous)) return program;
+    const current = inventory.instances.find(core => core.id === previous.id);
+    if (!current || current.adapterId !== previous.adapterId || current.hostId !== previous.hostId ||
+      current.version !== previous.version) return program;
+    const latest = settings(current);
+    if (settings(previous).every((value, index) => value === latest[index])) return program;
+    changed = true;
+    return { ...program, instance: { ...previous, logLevel: current.logLevel, logTimestamp: current.logTimestamp, logDNS: current.logDNS, disableAccessLog: current.disableAccessLog, logAddressMask: current.logAddressMask, ntp: current.ntp, cache: current.cache, fakeIP: current.fakeIP, dnsCacheCapacity: current.dnsCacheCapacity, dnsCacheDisableExpire: current.dnsCacheDisableExpire, dnsCacheDisabled: current.dnsCacheDisabled, dnsCacheRefresh: current.dnsCacheRefresh, dnsClientSubnet: current.dnsClientSubnet, dnsUpstream: current.dnsUpstream } };
+  });
+  return changed ? { ...draft, ir: { ...draft.ir, programs } } : draft;
+}
+
 /** Endpoint review metadata is never part of renderer/application intent. */
 export function endpointIntent(endpoint: ManagedEndpoint): ManagedEndpoint {
-  const { revisionToken: _revisionToken, ...intent } = endpoint;
+  const {
+    revisionToken: _revisionToken,
+    boundRoute: _boundRoute,
+    boundRoutes: _boundRoutes,
+    ...intent
+  } = endpoint;
   return intent;
 }
 /** Only an exact, policy-free legacy chain may be rewritten by ordered controls.
@@ -31,7 +67,7 @@ export function canEditLegacyPath(
     if (
       !listener.id ||
       listeners.has(listener.id) ||
-      instances.has(instance.id) ||
+      (instances.has(instance.id) && !supportsMultipleListeners(instance)) ||
       listener.instanceId !== instance.id ||
       !owner ||
       owner.hostId !== instance.hostId ||
@@ -109,15 +145,13 @@ export function compilePath(
   });
   const instances = new Set<string>();
   const programs: ServerProgram[] = selected.map((endpoint, index) => {
-    if (instances.has(endpoint.instanceId))
-      throw new Error(
-        "当前每个核心实例只支持一个入口，请选择另一个核心实例的端点。",
-      );
-    instances.add(endpoint.instanceId);
     const instance = inventory.instances.find(
       (i) => i.id === endpoint.instanceId,
     );
     if (!instance) throw new Error("端点所属的核心实例不存在。");
+    if (instances.has(instance.id) && !supportsMultipleListeners(instance))
+      throw new Error("此核心仅支持一个监听端点");
+    instances.add(instance.id);
     const prior = draft.ir.programs.find((p) => p.listener.id === endpoint.id);
     let next = selected[index + 1]?.connection;
     if (next && ["0.0.0.0", "::"].includes(next.host)) {
@@ -210,6 +244,8 @@ export function isUnchangedEndpointDraft(
     original.endpoint.id === draft.id &&
     original.endpoint.instanceId === draft.instanceId &&
     original.endpoint.authentication === draft.authentication &&
+    JSON.stringify(stableWireValue(original.endpoint.shadowTls)) ===
+      JSON.stringify(stableWireValue(draft.shadowTls)) &&
     JSON.stringify(stableWireValue(original.endpoint.connection)) ===
       JSON.stringify(stableWireValue(draft.connection)) &&
     JSON.stringify(stableWireValue(identity(original.instance))) ===

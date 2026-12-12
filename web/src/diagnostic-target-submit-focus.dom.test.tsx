@@ -40,7 +40,7 @@ function fixture(rejectFirst = false, holdFirst = false) {
   let settleFirst!: (status: number) => void;
   const reads: Record<string, unknown> = {
     "/api/hosts": [{ id: "host", name: "Tokyo", address: "tokyo.example.test" }],
-    "/api/core-instances": [{ id: "core", hostId: "host", name: "Tokyo core", adapterId: "routeweaver/xray", version: "26.10.31" }],
+    "/api/core-instances": [{ id: "core", hostId: "host", name: "Tokyo core", adapterId: "routeweaver/managed-xray", version: "26.10.31-rw1" }],
     "/api/managed-endpoints": [],
     "/api/links": [],
     "/api/server-deployments": [],
@@ -48,6 +48,7 @@ function fixture(rejectFirst = false, holdFirst = false) {
     "/api/admin/diagnostic-jobs": [],
     "/api/admin/nodes/host/observability": { config: {} },
     "/api/agent/instances/core/state": { instanceId: "core", phase: "unregistered" },
+    "/api/agent/hosts/host/state": { nodeId: "host", phase: "unregistered" },
   };
   vi.stubGlobal("fetch", vi.fn(async (input, init?: RequestInit) => {
     const path = String(input), method = init?.method || "GET";
@@ -89,9 +90,9 @@ async function openRegistration(user: ReturnType<typeof userEvent.setup>) {
   const workspace = within(await screen.findByRole("region", { name: "Tokyo" }));
   await user.click(workspace.getByRole("tab", { name: "诊断" }));
   await user.click(workspace.getByRole("tab", { name: "连接诊断" }));
-  const opener = await workspace.findByRole("button", { name: "登记测试目标" });
+  const opener = await workspace.findByRole("button", { name: "添加测试目标" });
   await user.click(opener);
-  return { opener, dialog: await screen.findByRole("dialog", { name: "登记授权测试目标" }) };
+  return { opener, dialog: await screen.findByRole("dialog", { name: "添加授权测试目标" }) };
 }
 
 it("returns keyboard target registration to its first missing field without losing the URL or sending a request", async () => {
@@ -190,7 +191,7 @@ it("preserves the target draft after a definite save rejection and retries only 
   await waitFor(() => expect((save as HTMLButtonElement).disabled).toBe(false));
   expect(document.activeElement).toBe(save);
   await user.keyboard("{Enter}");
-  await waitFor(() => expect(screen.queryByRole("dialog", { name: "登记授权测试目标" })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "添加授权测试目标" })).toBeNull());
   expect(network.writes).toHaveLength(2);
   expect(network.writes[1]).toEqual(network.writes[0]);
   expect(network.unexpected).toEqual([]);
@@ -213,12 +214,12 @@ it("does not submit or focus a dismissed registration when its validation settle
     dismissed = true;
     fireEvent.click(cancel);
   });
-  await waitFor(() => expect(screen.queryByRole("dialog", { name: "登记授权测试目标" })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "添加授权测试目标" })).toBeNull());
   expect(network.writes).toEqual([]);
   expect(opener.isConnected).toBe(true);
   await waitFor(() => expect(document.activeElement).toBe(opener));
   await user.click(opener);
-  const replacement = await screen.findByRole("dialog", { name: "登记授权测试目标" });
+  const replacement = await screen.findByRole("dialog", { name: "添加授权测试目标" });
   const nextURL = within(replacement).getByRole("textbox", { name: "HTTPS 测试地址" }) as HTMLInputElement;
   await user.type(nextURL, "https://probe.example.test/new-task");
   await act(async () => { await Promise.resolve(); });
@@ -258,7 +259,7 @@ it.each([200, 400])("keeps a replacement registration intact after a departed sa
   document.addEventListener("focusin", preserveFocus);
   try {
     await act(async () => { network.settleFirst(status); });
-    expect(screen.getByRole("dialog", { name: "登记授权测试目标" })).toBe(replacement);
+    expect(screen.getByRole("dialog", { name: "添加授权测试目标" })).toBe(replacement);
     expect(document.activeElement).toBe(url);
     expect(focusStolen).toBe(false);
     expect(name.value).toBe("Replacement draft");

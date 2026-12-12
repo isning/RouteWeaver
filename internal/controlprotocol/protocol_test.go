@@ -1,6 +1,9 @@
 package controlprotocol
 
 import (
+	"bytes"
+	"compress/gzip"
+	"encoding/base64"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -51,6 +54,7 @@ func TestArtifactIntegrityIsCanonicalAndScopeBound(t *testing.T) {
 		t.Fatal("artifact change missed")
 	}
 }
+
 func TestMeterDigestExcludesOnlyReceiptDigestField(t *testing.T) {
 	b := MeterBatch{StreamEpoch: "stream", Sequence: 1, Samples: []MeterSample{{SampleID: "sample-a", CumulativeBytes: 10}}}
 	first, err := MeterBatchDigest(b)
@@ -69,60 +73,65 @@ func TestMeterDigestExcludesOnlyReceiptDigestField(t *testing.T) {
 	}
 }
 
-func TestCoreTransitionRequiresExactCatalogIdentity(t *testing.T) {
+func TestGeoDataArtifactEncodingIsBoundToFileAndAdapter(t *testing.T) {
 	scope := Scope{NodeID: "node", InstanceID: "core", EnrollmentEpoch: "epoch"}
-	artifacts := []domain.Artifact{{Path: "config.json", Content: "{}"}}
-	digest, _ := ArtifactDigest(artifacts)
-	release, _ := FindCoreRelease("xray-26.10.31-linux-amd64")
-	from := Identity{Scope: scope, AdapterID: "routeweaver/xray", CoreVersion: "26.2.6", Generation: 1, RevisionID: "old", OperationID: "old-op", Digest: digest}
-	d := Desired{Scope: scope, AdapterID: release.AdapterID, CoreVersion: release.Version, Generation: 2, RevisionID: "next", OperationID: "next-op", Digest: digest, EntryFile: "config.json", Artifacts: artifacts, Action: "upgrade", CoreReleaseID: release.ID, Transition: &CoreTransition{From: from, ReleaseID: release.ID, ExecutableSHA256: release.ExecutableSHA256}}
-	if err := ValidateDesired(d, scope); err != nil {
-		t.Fatal(err)
+	d := Desired{
+		Scope: scope, AdapterID: "routeweaver/managed-xray", Generation: 1,
+		RevisionID: "revision", OperationID: "operation", EntryFile: "config.json",
+		Artifacts: []domain.Artifact{
+			{Path: "config.json", Content: "{}"},
+			{Path: "geosite.dat", Encoding: "base64", Content: "/wA="},
+		},
 	}
-	d.Transition.From.InstanceID = "other"
-	if err := ValidateDesired(d, scope); err == nil {
-		t.Fatal("cross-instance transition accepted")
+	var err error
+	d.Digest, err = ArtifactDigest(d.Artifacts)
+	if err != nil || ValidateDesired(d, scope) != nil {
+		t.Fatal("encoded managed Xray geodata was rejected")
 	}
-	d.Transition.From = from
-	d.Transition.ExecutableSHA256 = "wrong"
-	if err := ValidateDesired(d, scope); err == nil {
-		t.Fatal("unpinned target executable accepted")
+	d.AdapterID = "routeweaver/managed-sing-box"
+	if ValidateDesired(d, scope) == nil {
+		t.Fatal("geodata was accepted for an unrelated adapter")
 	}
-	d.Transition.ExecutableSHA256 = release.ExecutableSHA256
-	d.Transition.From.CoreVersion = release.Version
-	if err := ValidateDesired(d, scope); err == nil {
-		t.Fatal("same-version fake upgrade accepted")
+	for _, artifact := range []domain.Artifact{
+		{Path: "config.json", Encoding: "base64", Content: "e30="},
+		{Path: "geoip.dat", Encoding: "base64", Content: "/wA=\n"},
+		{Path: "geosite.dat", Encoding: "raw", Content: "payload"},
+	} {
+		if _, err := ArtifactDigest([]domain.Artifact{artifact}); err == nil {
+			t.Errorf("invalid encoding accepted for %s", artifact.Path)
+		}
 	}
 }
 
-func TestRetiredReleaseAdmissionIsSeparateFromRetainedHistory(t *testing.T) {
-	for _, id := range []string{"xray-26.3.27-linux-amd64", "sing-box-1.14.3-linux-amd64"} {
-		release, _ := FindCoreRelease(id)
-		scope := Scope{NodeID: "node", InstanceID: "core", EnrollmentEpoch: "epoch"}
-		artifacts := []domain.Artifact{{Path: "config.json", Content: "{}"}}
-		digest, _ := ArtifactDigest(artifacts)
-		for _, action := range []string{"install", "upgrade", "configure", "start", "stop", "rollback"} {
-			t.Run(id+"/"+action, func(t *testing.T) {
-				d := Desired{Scope: scope, AdapterID: release.AdapterID, CoreVersion: release.Version, Generation: 2, RevisionID: "revision", OperationID: "operation", EntryFile: "config.json", Artifacts: artifacts, Digest: digest, Action: action, CoreReleaseID: id}
-				if action == "upgrade" {
-					d.Transition = &CoreTransition{From: Identity{Scope: scope, AdapterID: "prior", CoreVersion: "1", Generation: 1, RevisionID: "old", OperationID: "old-op", Digest: digest}, ReleaseID: id, ExecutableSHA256: release.ExecutableSHA256}
-				}
-				if err := ValidateRetainedDesired(d, scope); err != nil {
-					t.Fatal("authentic retained history rejected", err)
-				}
-				err := ValidateDesired(d, scope)
-				if action == "install" || action == "upgrade" {
-					if err == nil || !strings.Contains(err.Error(), "retired") {
-						t.Fatal("retired incoming action admitted", err)
-					}
-				} else if err != nil {
-					t.Fatal("historical lifecycle rejected", err)
-				}
-				d.Artifacts = []domain.Artifact{{Path: "config.json", Content: "tampered"}}
-				if ValidateRetainedDesired(d, scope) == nil {
-					t.Fatal("retained artifact tampering accepted")
-				}
-			})
-		}
+func TestCompressedGeoDataRejectsTrailingAndOversizedPayloads(t *testing.T) {
+	asset, err := EncodeGeoDataArtifact("geosite.dat", []byte{255, 0, 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := ArtifactBytes(asset)
+	if err != nil || !bytes.Equal(decoded, []byte{255, 0, 1}) {
+		t.Fatalf("compressed artifact did not round-trip: %v", err)
+	}
+	wire, err := base64.StdEncoding.DecodeString(asset.Content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trailing := asset
+	trailing.Content = base64.StdEncoding.EncodeToString(append(bytes.Clone(wire), wire...))
+	if _, err := ArtifactBytes(trailing); err == nil {
+		t.Fatal("accepted an extra gzip stream")
+	}
+	var bomb bytes.Buffer
+	writer := gzip.NewWriter(&bomb)
+	if _, err := writer.Write(make([]byte, MaxGeoDataFileBytes+1)); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	oversized := asset
+	oversized.Content = base64.StdEncoding.EncodeToString(bomb.Bytes())
+	if _, err := ArtifactBytes(oversized); err == nil {
+		t.Fatal("accepted oversized decoded geodata")
 	}
 }

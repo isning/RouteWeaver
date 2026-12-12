@@ -85,3 +85,37 @@ func TestSubscriptionRefreshUsesSavedInterval(t *testing.T) {
 		t.Fatal("legacy interval changed")
 	}
 }
+
+func TestSourceUserAgentIsPrivateAndPersistsOnEdits(t *testing.T) {
+	s := subscriptionTestStore(t)
+	h := NewWithOptions(s, nil, Options{AdminToken: subscriptionTestAdmin})
+	input := map[string]any{"id": "ua-source", "name": "Source", "kind": "url", "url": "https://example.com/sub", "userAgent": "Client/2"}
+	const path = "/api/me/sources"
+	code, view := subscriptionRequest(t, h, "POST", path, input, true)
+	if code != 200 || view["userAgent"] != nil {
+		t.Fatalf("create response exposed client identifier or failed: %d", code)
+	}
+	code, source := subscriptionRequest(t, h, "GET", path+"/ua-source/reveal", nil, true)
+	if code != 200 || source["userAgent"] != "Client/2" {
+		t.Fatalf("owner could not load client identifier: %d", code)
+	}
+	delete(input, "userAgent")
+	input["name"] = "Updated source"
+	if code, _ := subscriptionRequest(t, h, "PUT", path+"/ua-source", input, true); code != 200 {
+		t.Fatalf("update source: %d", code)
+	}
+	if code, source := subscriptionRequest(t, h, "GET", path+"/ua-source/reveal", nil, true); code != 200 || source["userAgent"] != "Client/2" {
+		t.Fatalf("omitted User-Agent was lost: %d", code)
+	}
+	input["userAgent"] = "bad\r\nHeader: injected"
+	if code, _ := subscriptionRequest(t, h, "PUT", path+"/ua-source", input, true); code != 400 {
+		t.Fatalf("invalid client identifier: %d", code)
+	}
+	input["userAgent"] = ""
+	if code, _ := subscriptionRequest(t, h, "PUT", path+"/ua-source", input, true); code != 200 {
+		t.Fatalf("clear client identifier: %d", code)
+	}
+	if code, source := subscriptionRequest(t, h, "GET", path+"/ua-source/reveal", nil, true); code != 200 || source["userAgent"] != nil {
+		t.Fatalf("cleared User-Agent still persisted: %d", code)
+	}
+}

@@ -90,10 +90,10 @@ export async function seedPersonal(admin: APIRequestContext, owner: APIRequestCo
 }
 export async function seedInfrastructure(admin: APIRequestContext, withLine = false) {
   const host = { id, name: names.host, address: "127.0.0.1", group: "本地审查", tags: ["synthetic"] };
-  const instance = { id, name: names.core, hostId: id, adapterId: "routeweaver/managed-xray", version: "26.3.27-rw1" };
+  const instance = { id, name: names.core, hostId: id, adapterId: "routeweaver/managed-xray", version: "26.10.31-rw1" };
   const listener = {
-    id, name: names.listener, instanceId: id,
-    connection: { protocol: "vless", host: "127.0.0.1", port: 23456, uuid: "00000000-0000-4000-8000-000000000099" },
+    id, name: names.listener, instanceId: id, authentication: "principals",
+    connection: { protocol: "vless", host: "127.0.0.1", port: 23456 },
   };
   await create(admin, "/hosts", host);
   await create(admin, "/core-instances", instance);
@@ -288,9 +288,9 @@ export class Inventory {
     await this.stable();
     for (const target of targets) await this.inView(target);
   }
-  async task(trigger: Locator, title: string, state: string, afterCapture?: (dialog: Locator) => Promise<void>) {
+  async task(trigger: Locator, title: string, state: string, afterCapture?: (dialog: Locator) => Promise<void>, role: "dialog" | "region" = "dialog") {
     await activate(this.page, trigger);
-    const dialog = this.page.getByRole("dialog", { name: title, exact: true });
+    const dialog = this.page.getByRole(role, { name: title, exact: true });
     await expect(dialog).toBeVisible();
     await this.stable(dialog);
     expect(await dialog.evaluate((element) => element.contains(document.activeElement)), "Focus entered the actual task").toBe(true);

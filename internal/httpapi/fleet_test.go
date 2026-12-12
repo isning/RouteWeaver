@@ -37,12 +37,42 @@ func newFleetFixture(t *testing.T) fleetFixture {
 }
 func fleetFixtureAt(t *testing.T, s *store.Store, srv *httptest.Server) fleetFixture {
 	t.Helper()
+	return fleetFixtureForTarget(t, s, srv, render.Target{AdapterID: render.ServerAdapterManagedXray, Version: render.ManagedXrayVersion})
+}
+
+func fleetFixtureForTarget(t *testing.T, s *store.Store, srv *httptest.Server, target render.Target) fleetFixture {
+	return fleetFixtureForTargetProtocol(t, s, srv, target, "socks")
+}
+func newVLESSFleetFixture(t *testing.T) fleetFixture {
+	return newVLESSFleetFixtureWithTLS(t, nil)
+}
+func newVLESSFleetFixtureWithTLS(t *testing.T, tls *domain.TLSOptions) fleetFixture {
+	databasePath := filepath.Join(t.TempDir(), "db")
+	s, srv := makeServerAt(t, databasePath)
+	f := fleetFixtureForTargetProtocolWithTLS(t, s, srv, render.Target{AdapterID: render.ServerAdapterManagedXray, Version: render.ManagedXrayVersion}, "vless", tls)
+	f.databasePath = databasePath
+	return f
+}
+func fleetFixtureForTargetProtocol(t *testing.T, s *store.Store, srv *httptest.Server, target render.Target, protocol string) fleetFixture {
+	return fleetFixtureForTargetProtocolWithTLS(t, s, srv, target, protocol, nil)
+}
+func fleetFixtureForTargetProtocolWithTLS(t *testing.T, s *store.Store, srv *httptest.Server, target render.Target, protocol string, tls *domain.TLSOptions) fleetFixture {
+	t.Helper()
 	f := fleetFixture{s: s, srv: srv, in: fleet.Input{Action: "configure", DeploymentID: "fleet-deployment", TargetIDs: []string{"fleet-a", "fleet-b"}, Stages: [][]string{{"fleet-a"}, {"fleet-b"}}}, transports: map[string]*agent.HTTPTransport{}}
 	deployment := httpapi.ServerDeployment{ID: f.in.DeploymentID, Name: "Fleet", IR: domain.ServerDeploymentIR{ID: f.in.DeploymentID, SchemaVersion: "1.0", TopologyRevision: "topology1"}}
+	var serverTLS *domain.ServerTLSOptions
+	if tls != nil {
+		serverTLS, _ = publishedSyntheticTLS(t)
+	}
 	for i, id := range f.in.TargetIDs {
 		host := domain.Host{ID: "host-" + id, Name: id, Address: "127.0.0.1"}
-		instance := domain.CoreInstance{ID: id, Name: id, HostID: host.ID, AdapterID: render.ServerAdapterXray, Version: render.XrayVersion}
-		endpoint := domain.ManagedEndpoint{ID: "entry-" + id, InstanceID: id, Name: id, Connection: domain.Connection{Protocol: "socks", Host: "127.0.0.1", Port: 22000 + i, Username: "fixture-user", Password: "fixture-password"}}
+		instance := domain.CoreInstance{ID: id, Name: id, HostID: host.ID, AdapterID: target.AdapterID, Version: target.Version}
+		var connectionTLS *domain.TLSOptions
+		if tls != nil {
+			copy := *tls
+			connectionTLS = &copy
+		}
+		endpoint := domain.ManagedEndpoint{ID: "entry-" + id, InstanceID: id, Name: id, Authentication: "principals", Connection: domain.Connection{Protocol: protocol, Host: "127.0.0.1", Port: 22000 + i, TLS: connectionTLS}}
 		for _, v := range []struct {
 			path  string
 			value any
@@ -59,9 +89,45 @@ func fleetFixtureAt(t *testing.T, s *store.Store, srv *httptest.Server) fleetFix
 		}
 		t.Cleanup(tr.Close)
 		f.transports[id] = tr
-		deployment.IR.Programs = append(deployment.IR.Programs, domain.ServerProgram{Instance: instance, Listener: endpoint})
+		accountID, routeID := "account-"+id, "route-"+id
+		if err := s.PutUser(domain.User{ID: accountID, Name: "Fleet fixture " + id, Enabled: true}); err != nil {
+			t.Fatal(err)
+		}
+		plan := service.Plan{ID: "plan-" + id, Name: "Fleet fixture " + id, RouteIDs: []string{routeID}, Cycle: service.CyclePolicy{Mode: "none", Timezone: "UTC+8"}}
+		if err := s.Put("services", plan.ID, plan); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.PutEntitlement(service.Entitlement{UserID: accountID, ServiceID: plan.ID, StartsAt: time.Now().Add(-time.Hour), Cycle: plan.Cycle}); err != nil {
+			t.Fatal(err)
+		}
+		// Principals are provisioned through the published-route authorization API
+		// below. Seeding an extra synthetic principal here bypasses the account
+		// lifecycle and leaks an unrelated credential into deployment assertions.
+		deployment.IR.Programs = append(deployment.IR.Programs, domain.ServerProgram{Instance: instance, Listener: endpoint, TLS: serverTLS})
 	}
-	f.saveDeployment(t, deployment)
+	programs := append([]domain.ServerProgram(nil), deployment.IR.Programs...)
+	deployment.IR.Programs = nil
+	for i, id := range f.in.TargetIDs {
+		if i > 0 {
+			var latest struct {
+				IR domain.ServerDeploymentIR `json:"ir"`
+			}
+			if err := f.s.Get("server-deployments", deployment.ID, &latest); err != nil {
+				t.Fatal(err)
+			}
+			deployment.IR.Programs = latest.IR.Programs
+		}
+		deployment.IR.Programs = append(deployment.IR.Programs, programs[i])
+		f.saveDeployment(t, deployment)
+		endpointID, routeID := "entry-"+id, "route-"+id
+		f.post(t, "published-routes", map[string]any{
+			"id": routeID, "name": "Route " + id, "deploymentId": deployment.ID,
+			"endpointIds": []string{endpointID}, "publicHost": "127.0.0.1", "publicPort": 22000,
+		}, 200)
+		f.post(t, "published-routes/"+routeID+"/principals", map[string]any{
+			"accountId": "account-" + id, "entryId": "entry-" + id, "credentialVersion": "version-2",
+		}, 201)
+	}
 	return f
 }
 func (f fleetFixture) post(t *testing.T, path string, body any, want int) map[string]any {
@@ -190,11 +256,7 @@ func TestFleetStalePreviewConcurrentExecutionAndAuthorization(t *testing.T) {
 		t.Fatal("anonymous fleet history", code)
 	}
 	f.in.Action = "upgrade"
-	f.in.TargetReleaseID = "xray-26.10.31-linux-amd64"
-	unsupported := f.post(t, "admin/fleet-batches/preview", f.in, 200)
-	if unsupported["supported"] != false {
-		t.Fatal("upgrade was falsely supported")
-	}
+	f.post(t, "admin/fleet-batches/preview", f.in, 422)
 }
 func TestFleetPartialEnrollmentFailureRetainsInputAndSuccessHistory(t *testing.T) {
 	f := newFleetFixture(t)
@@ -235,19 +297,66 @@ func TestFleetHostsRetainValidatedGroupingAndTags(t *testing.T) {
 }
 
 func TestFleetRollbackRefreshesCredentialsAndDoesNotResurrectRevokedGrants(t *testing.T) {
+	t.Run("single listener", func(t *testing.T) {
+		testFleetRollbackRefreshesCredentials(t, false, render.Target{AdapterID: render.ServerAdapterManagedXray, Version: render.ManagedXrayVersion}, false)
+	})
+	t.Run("multiple listeners", func(t *testing.T) {
+		testFleetRollbackRefreshesCredentials(t, true, render.Target{AdapterID: render.ServerAdapterManagedXray, Version: render.ManagedXrayVersion}, false)
+	})
+	for _, target := range []render.Target{
+		{AdapterID: render.ServerAdapterManagedSingBox, Version: render.ManagedSingBoxVersion},
+	} {
+		t.Run(target.AdapterID, func(t *testing.T) { testFleetRollbackRefreshesCredentials(t, true, target, false) })
+	}
+}
+
+func testFleetRollbackRefreshesCredentials(t *testing.T, multi bool, target render.Target, native bool) {
 	f := newFleetFixture(t)
+	// The base fixture's account is attached to a SOCKS route. This scenario
+	// replaces that listener with VLESS, so remove the unrelated fixture grant
+	// before exercising rollback of the newly configured routes.
+	if err := f.s.Remove(store.TenantKind("account-fleet-a", "platform-entries"), "entry-fleet-a"); err != nil {
+		t.Fatal(err)
+	}
 	f.in.TargetIDs = []string{"fleet-a"}
 	f.in.Stages = nil
 	alice := inviteClient(t, f.s, f.srv, "fleet-alice")
 	bob := inviteClient(t, f.s, f.srv, "fleet-bob")
-	instance := domain.CoreInstance{ID: "fleet-a", Name: "Managed entry", HostID: "host-fleet-a", AdapterID: render.ServerAdapterManagedXray, Version: render.ManagedXrayVersion}
-	endpoint := domain.ManagedEndpoint{ID: "entry-fleet-a", InstanceID: instance.ID, Name: "Managed public", Connection: domain.Connection{Protocol: "vless", Host: "127.0.0.1", Port: 23456, UUID: "00000000-0000-4000-8000-000000000001"}}
+	instance := domain.CoreInstance{ID: "fleet-a", Name: "Managed entry", HostID: "host-fleet-a", AdapterID: target.AdapterID, Version: target.Version}
+	endpoint := domain.ManagedEndpoint{ID: "entry-fleet-a", InstanceID: instance.ID, Name: "Managed public", Authentication: "principals", Connection: domain.Connection{Protocol: "vless", Host: "127.0.0.1", Port: 23456}}
+	if native {
+		endpoint.Connection.Port = publishedFreePort(t)
+	}
 	f.post(t, "core-instances", instance, 200)
 	f.updateEndpoint(t, endpoint)
 	deployment := httpapi.ServerDeployment{ID: f.in.DeploymentID, Name: "Managed fleet", IR: domain.ServerDeploymentIR{SchemaVersion: "1.0", ID: f.in.DeploymentID, TopologyRevision: "fleet-topology", Programs: []domain.ServerProgram{{Instance: instance, Listener: endpoint}}}}
+	if native {
+		deployment.IR.Programs[0].DestinationPolicy = &domain.DestinationPolicy{AllowCIDRs: []string{"127.0.0.1/32"}}
+	}
+	bobRoute := "fleet-route"
+	routeIDs := []string{"fleet-route"}
+	if multi {
+		second := endpoint
+		second.ID = "entry-fleet-a-second"
+		second.Connection.Port++
+		if native {
+			second.Connection.Port = publishedFreePort(t)
+		}
+		f.post(t, "managed-endpoints", second, 200)
+		deployment.IR.Programs = append(deployment.IR.Programs, domain.ServerProgram{Instance: instance, Listener: second, DestinationPolicy: deployment.IR.Programs[0].DestinationPolicy})
+		bobRoute = "fleet-route-second"
+		routeIDs = append(routeIDs, bobRoute)
+	}
 	f.saveDeployment(t, deployment)
-	f.post(t, "published-routes", map[string]any{"id": "fleet-route", "name": "Managed route", "deploymentId": deployment.ID, "endpointIds": []string{endpoint.ID}, "publicHost": "127.0.0.1", "publicPort": 23456}, 200)
-	plan := service.Plan{ID: "fleet-plan", Name: "Managed plan", QuotaBytes: 1 << 20, RouteIDs: []string{"fleet-route"}, Cycle: service.CyclePolicy{Mode: "none", Timezone: "UTC+8"}}
+	f.post(t, "published-routes", map[string]any{"id": "fleet-route", "name": "Managed route", "deploymentId": deployment.ID, "endpointIds": []string{endpoint.ID}, "publicHost": "127.0.0.1", "publicPort": endpoint.Connection.Port}, 200)
+	if multi {
+		second := deployment.IR.Programs[1].Listener
+		f.post(t, "published-routes", map[string]any{"id": bobRoute, "name": "Second managed route", "deploymentId": deployment.ID, "endpointIds": []string{second.ID}, "publicHost": "127.0.0.1", "publicPort": second.Connection.Port}, 200)
+	}
+	plan := service.Plan{ID: "fleet-plan", Name: "Managed plan", QuotaBytes: 1 << 20, RouteIDs: routeIDs, Cycle: service.CyclePolicy{Mode: "none", Timezone: "UTC+8"}}
+	if target.AdapterID != render.ServerAdapterManagedXray {
+		plan.QuotaBytes = 0
+	}
 	f.post(t, "services", plan, 200)
 	for _, id := range []string{alice.id, bob.id} {
 		if code, _, raw := req(t, operatorClient(), "PUT", f.srv.URL+"/api/users/"+id+"/entitlement", "", service.Entitlement{ServiceID: plan.ID, Cycle: plan.Cycle}); code != 200 {
@@ -256,25 +365,96 @@ func TestFleetRollbackRefreshesCredentialsAndDoesNotResurrectRevokedGrants(t *te
 	}
 	uuidA, uuidB, uuidNew := "00000000-0000-4000-8000-000000000011", "00000000-0000-4000-8000-000000000022", "00000000-0000-4000-8000-000000000033"
 	f.post(t, "published-routes/fleet-route/principals", map[string]any{"accountId": alice.id, "entryId": "alice-entry", "credentialVersion": "v1", "credential": domain.PrincipalCredential{UUID: uuidA}}, 201)
-	f.post(t, "published-routes/fleet-route/principals", map[string]any{"accountId": bob.id, "entryId": "bob-entry", "credentialVersion": "v1", "credential": domain.PrincipalCredential{UUID: uuidB}}, 201)
+	f.post(t, "published-routes/"+bobRoute+"/principals", map[string]any{"accountId": bob.id, "entryId": "bob-entry", "credentialVersion": "v1", "credential": domain.PrincipalCredential{UUID: uuidB}}, 201)
+	const uuidRetained = "00000000-0000-4000-8000-000000000044"
+	if multi {
+		f.post(t, "published-routes/fleet-route/principals", map[string]any{"accountId": bob.id, "entryId": "bob-first-entry", "credentialVersion": "v1", "credential": domain.PrincipalCredential{UUID: uuidRetained}}, 201)
+	}
 	preview := f.post(t, "admin/fleet-batches/preview", f.in, 200)
-	if preview["affectedUsers"] != float64(2) {
+	if preview["affectedUsers"] != float64(3) {
 		t.Fatalf("impact count not precise: %+v", preview)
+	}
+	if multi {
+		targets := preview["targets"].([]any)
+		target := targets[0].(map[string]any)
+		affected, _ := json.Marshal(target["affectedRouteIds"])
+		if string(affected) != `["fleet-route","fleet-route-second","route-fleet-a"]` {
+			t.Fatalf("multi-listener rollout omitted affected routes: %s", affected)
+		}
 	}
 	original := f.create(t)
 	f.post(t, "admin/fleet-batches/"+original+"/execute", map[string]any{"stage": 0, "requestId": "first"}, 200)
-	f.observe(t, "fleet-a", controlprotocol.ObservedConformant)
+	transport := f.transports["fleet-a"]
+	var enrollment httpapi.Enrollment
+	if err := f.s.Get("instance-enrollments", "fleet-a", &enrollment); err != nil {
+		t.Fatal(err)
+	}
+	var apply func(*testing.T, agent.Desired) agent.State
+	observe := func() {
+		t.Helper()
+		if !native {
+			f.observe(t, "fleet-a", controlprotocol.ObservedConformant)
+			return
+		}
+		desired, err := transport.ReceiveDesired(context.Background(), enrollment.Scope, 0)
+		if err != nil || desired == nil {
+			t.Fatalf("missing native fleet target: %v", err)
+		}
+		if apply == nil {
+			apply = startPublishedNativeReconciler(t, *desired, transport)
+		}
+		if err := transport.ReportObservation(context.Background(), enrollment.Scope, apply(t, *desired)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	observe()
+	if native {
+		provePublishedPrincipalTraffic(t, endpoint.Connection.Port, uuidA, nil)
+		provePublishedPrincipalTraffic(t, deployment.IR.Programs[1].Listener.Connection.Port, uuidB, nil)
+	}
+	if multi {
+		peer := inviteClient(t, f.s, f.srv, "fleet-pause-peer")
+		if code, _, raw := req(t, operatorClient(), "PUT", f.srv.URL+"/api/users/"+peer.id+"/entitlement", "", service.Entitlement{ServiceID: plan.ID, Cycle: plan.Cycle}); code != 200 {
+			t.Fatal(code, raw)
+		}
+		f.in.Action = "rollback"
+		f.in.SourceBatchID = original
+		stale := f.create(t)
+		f.post(t, "users/batch-service-pause", map[string]any{"userIds": []string{alice.id, peer.id}, "paused": true}, 200)
+		f.post(t, "admin/fleet-batches/"+stale+"/execute", map[string]any{"stage": 0, "requestId": "stale-after-pause"}, 200)
+		if job := f.job(t, stale); job.Targets[0].Status != "failed" {
+			t.Fatal("a rollback reviewed before the pause was accepted")
+		}
+		for _, paused := range []bool{true, false} {
+			if !paused {
+				f.post(t, "users/batch-service-pause", map[string]any{"userIds": []string{alice.id, peer.id}, "paused": false}, 200)
+			}
+			batch := f.create(t)
+			f.post(t, "admin/fleet-batches/"+batch+"/execute", map[string]any{"stage": 0, "requestId": "rollback-with-current-authorization"}, 200)
+			var enrollment httpapi.Enrollment
+			if err := f.s.Get("instance-enrollments", "fleet-a", &enrollment); err != nil {
+				t.Fatal(err)
+			}
+			desired, err := f.transports["fleet-a"].ReceiveDesired(context.Background(), enrollment.Scope, 0)
+			if err != nil || desired == nil {
+				t.Fatalf("missing rollback with paused=%t: %v", paused, err)
+			}
+			config := desired.Artifacts[0].Content
+			if strings.Contains(config, uuidA) == paused || !strings.Contains(config, uuidRetained) || !strings.Contains(config, uuidB) {
+				t.Fatalf("rollback did not apply current pause state %t or removed an unrelated credential", paused)
+			}
+			observe()
+		}
+	}
 	if code, _, raw := req(t, operatorClient(), "DELETE", f.srv.URL+"/api/users/"+alice.id+"/entries/alice-entry", "", nil); code != 200 {
 		t.Fatal(code, raw)
 	}
-	f.post(t, "published-routes/fleet-route/principals", map[string]any{"accountId": bob.id, "entryId": "bob-entry", "credentialVersion": "v2", "credential": domain.PrincipalCredential{UUID: uuidNew}}, 201)
+	f.post(t, "published-routes/"+bobRoute+"/principals", map[string]any{"accountId": bob.id, "entryId": "bob-entry", "credentialVersion": "v2", "credential": domain.PrincipalCredential{UUID: uuidNew}}, 201)
 	f.in.Action = "rollback"
 	f.in.SourceBatchID = original
 	rolled := f.create(t)
 	f.post(t, "admin/fleet-batches/"+rolled+"/execute", map[string]any{"stage": 0, "requestId": "rollback"}, 200)
-	var enrollment httpapi.Enrollment
-	f.s.Get("instance-enrollments", "fleet-a", &enrollment)
-	desired, e := f.transports["fleet-a"].ReceiveDesired(context.Background(), enrollment.Scope, 0)
+	desired, e := transport.ReceiveDesired(context.Background(), enrollment.Scope, 0)
 	if e != nil || desired == nil {
 		t.Fatal(e)
 	}
@@ -285,8 +465,37 @@ func TestFleetRollbackRefreshesCredentialsAndDoesNotResurrectRevokedGrants(t *te
 	if strings.Contains(contents, uuidA) || strings.Contains(contents, uuidB) || !strings.Contains(contents, uuidNew) {
 		t.Fatal("rollback revived old/revoked credential or omitted current credential")
 	}
+	if multi {
+		var manifest domain.PublishedManifest
+		if err := f.s.Get("published-manifests", desired.RevisionID, &manifest); err != nil {
+			t.Fatal(err)
+		}
+		listeners := manifest.ListenerManifests()
+		if len(listeners) != 2 || len(listeners[0].Program.Principals) != 1 || len(listeners[1].Program.Principals) != 1 ||
+			listeners[0].Program.Principals[0].Credential.UUID != uuidRetained || listeners[1].Program.Principals[0].Credential.UUID != uuidNew {
+			for _, listener := range listeners {
+				t.Logf("listener=%s principal count=%d", listener.Program.Listener.ID, len(listener.Program.Principals))
+				for _, principal := range listener.Program.Principals {
+					t.Logf("route=%s version=%s retained=%t rotated=%t", principal.RouteID, principal.CredentialVersion, principal.Credential.UUID == uuidRetained, principal.Credential.UUID == uuidNew)
+				}
+			}
+			t.Fatal("rollback credentials were moved to another listener")
+		}
+	}
 	if !desired.Lease.AccessAllowed || !desired.Lease.IssuedAt.After(f.job(t, original).CreatedAt) {
 		t.Fatal("rollback reused historical lease")
+	}
+	if native {
+		observe()
+		firstPort := endpoint.Connection.Port
+		secondPort := deployment.IR.Programs[1].Listener.Connection.Port
+		checkPublishedPrincipalTraffic(t, firstPort, uuidA, nil, false)
+		checkPublishedPrincipalTraffic(t, secondPort, uuidB, nil, false)
+		checkPublishedPrincipalTraffic(t, firstPort, uuidNew, nil, false)
+		checkPublishedPrincipalTraffic(t, secondPort, uuidRetained, nil, false)
+		provePublishedPrincipalTraffic(t, firstPort, uuidRetained, nil)
+		awaitPublishedBudgetsClosed(t, operatorClient(), f.srv.URL, instance.ID)
+		provePublishedPrincipalTraffic(t, secondPort, uuidNew, nil)
 	}
 	// Revocation after review invalidates execution, rather than applying the
 	// previously reviewed credentials under newly withdrawn authority.
@@ -317,102 +526,6 @@ func TestFleetNextStageRejectsSupersededHistoricalSuccess(t *testing.T) {
 	}
 }
 
-func TestFleetInstallRequiresCatalogAndExactInstalledEvidenceNotRunning(t *testing.T) {
-	f := newFleetFixture(t)
-	f.in.TargetIDs = []string{"fleet-a"}
-	f.in.Stages = nil
-	f.in.Action = "install"
-	f.in.TargetReleaseID = "xray-26.10.31-linux-amd64"
-	id := f.create(t)
-	f.post(t, "admin/fleet-batches/"+id+"/execute", map[string]any{"stage": 0, "requestId": "install"}, 200)
-	var enrollment httpapi.Enrollment
-	f.s.Get("instance-enrollments", "fleet-a", &enrollment)
-	desired, e := f.transports["fleet-a"].ReceiveDesired(context.Background(), enrollment.Scope, 0)
-	if e != nil || desired == nil || desired.Action != "install" || desired.CoreReleaseID != f.in.TargetReleaseID {
-		t.Fatal("wrong install envelope", desired, e)
-	}
-	var manifest domain.PublishedManifest
-	if e = f.s.Get("published-manifests", desired.RevisionID, &manifest); e != store.ErrNotFound {
-		t.Fatal("install published an active-route manifest")
-	}
-	identity := desired.Identity()
-	state := controlprotocol.State{Desired: &identity, Phase: "installed", Code: "artifact_installed", NativeChecked: true}
-	f.transports["fleet-a"].ReportObservation(context.Background(), enrollment.Scope, state)
-	if f.job(t, id).Status == "succeeded" {
-		t.Fatal("installation accepted without digest evidence")
-	}
-	release, _ := controlprotocol.FindCoreRelease(f.in.TargetReleaseID)
-	state.Installation = &controlprotocol.CoreInstallation{ReleaseID: release.ID, AdapterID: release.AdapterID, Version: release.Version, Platform: release.Platform, ExecutableSHA256: release.ExecutableSHA256}
-	if e = f.transports["fleet-a"].ReportObservation(context.Background(), enrollment.Scope, state); e != nil {
-		t.Fatal(e)
-	}
-	if f.job(t, id).Status != "succeeded" {
-		t.Fatal("matching installed artifact not reflected")
-	}
-	state.Phase = "stopped"
-	state.Installation = nil
-	f.transports["fleet-a"].ReportObservation(context.Background(), enrollment.Scope, state)
-	if f.job(t, id).Status != "succeeded" {
-		t.Fatal("later runtime report erased installation history")
-	}
-	f.in.TargetReleaseID = "https://attacker.invalid/core"
-	f.post(t, "admin/fleet-batches/preview", f.in, 422)
-}
-
-func TestFleetUpgradeNamesExactOldNewIdentityAndRejectsUnknownRuntime(t *testing.T) {
-	f := newFleetFixture(t)
-	f.in.TargetIDs = []string{"fleet-a"}
-	f.in.Stages = nil
-	original := f.create(t)
-	f.post(t, "admin/fleet-batches/"+original+"/execute", map[string]any{"stage": 0, "requestId": "original"}, 200)
-	desired := f.observe(t, "fleet-a", controlprotocol.ObservedConformant)
-	// This is an explicitly synthetic prior-version observation fixture, not
-	// evidence that this upstream version was installed or executed.
-	desired.CoreVersion = "26.2.6"
-	// Keep the synthetic accepted publication consistent with its exact identity.
-	var priorManifest domain.PublishedManifest
-	if e := f.s.Get("published-manifests", desired.RevisionID, &priorManifest); e != nil {
-		t.Fatal(e)
-	}
-	priorManifest.Identity.CoreVersion = desired.CoreVersion
-	priorManifest.Program.Instance.Version = desired.CoreVersion
-	if e := f.s.Put("published-manifests", desired.RevisionID, priorManifest); e != nil {
-		t.Fatal(e)
-	}
-	f.s.Put("agent-desired", "fleet-a", desired)
-	old := desired.Identity()
-	state := controlprotocol.State{Desired: &old, Phase: controlprotocol.ObservedConformant, NativeChecked: true, Observed: &controlprotocol.Observation{Identity: old, Known: true, Quiescent: true, ObservedAt: time.Now()}}
-	f.s.Put("agent-observations", "fleet-a", state)
-	f.in.Action = "upgrade"
-	f.in.TargetReleaseID = "xray-26.10.31-linux-amd64"
-	plan := f.post(t, "admin/fleet-batches/preview", f.in, 200)
-	if plan["supported"] != true {
-		t.Fatalf("reviewed upgrade rejected: %+v", plan)
-	}
-	targets := plan["targets"].([]any)
-	first := targets[0].(map[string]any)
-	if first["currentVersion"] != "26.2.6" || first["coreVersion"] != "26.10.31" {
-		t.Fatal("upgrade versions not explicit", first)
-	}
-	id := f.create(t)
-	f.post(t, "admin/fleet-batches/"+id+"/execute", map[string]any{"stage": 0, "requestId": "upgrade"}, 200)
-	var enrollment httpapi.Enrollment
-	f.s.Get("instance-enrollments", "fleet-a", &enrollment)
-	next, e := f.transports["fleet-a"].ReceiveDesired(context.Background(), enrollment.Scope, 0)
-	if e != nil || next == nil || next.Transition == nil || next.Transition.From != old || next.Generation <= old.Generation || next.CoreReleaseID != f.in.TargetReleaseID {
-		t.Fatal("upgrade omitted exact transition fence", next, e)
-	}
-	if f.job(t, id).Status == "succeeded" {
-		t.Fatal("queued upgrade claimed active")
-	}
-	state.RecoveryRequired = true
-	state.Phase = controlprotocol.Unknown
-	f.s.Put("agent-observations", "fleet-a", state)
-	blocked := f.post(t, "admin/fleet-batches/preview", f.in, 200)
-	if blocked["supported"] != false {
-		t.Fatal("uncertain runtime authorized a new upgrade")
-	}
-}
 func TestFleetDiffNeverReturnsNativeCredentials(t *testing.T) {
 	f := newFleetFixture(t)
 	code, _, raw := req(t, operatorClient(), "POST", f.srv.URL+"/api/admin/fleet-batches/preview", "", f.in)
@@ -446,21 +559,69 @@ func TestFleetStopUsesAcceptedPackageWhenDraftIsInvalid(t *testing.T) {
 	}
 }
 
-func TestFleetCatalogOmitsRetiredReleasesAndRejectsStaleInstallPlans(t *testing.T) {
+func TestFleetPreviewIncludesRoutesOfRemovedListener(t *testing.T) {
 	f := newFleetFixture(t)
-	code, _, raw := req(t, operatorClient(), "GET", f.srv.URL+"/api/admin/core-releases", "", nil)
-	if code != 200 || !strings.Contains(raw, "xray-26.10.31-linux-amd64") || !strings.Contains(raw, "sing-box-1.14.4-linux-amd64") || strings.Contains(raw, "xray-26.3.27-linux-amd64") || strings.Contains(raw, "sing-box-1.14.3-linux-amd64") {
-		t.Fatal("incorrect active release choices", code, raw)
+	var deployment httpapi.ServerDeployment
+	if err := f.s.Get("server-deployments", f.in.DeploymentID, &deployment); err != nil {
+		t.Fatal(err)
 	}
-	for _, action := range []string{"install", "upgrade"} {
-		for _, id := range []string{"xray-26.3.27-linux-amd64", "sing-box-1.14.3-linux-amd64"} {
-			f.in.Action, f.in.TargetReleaseID = action, id
-			f.post(t, "admin/fleet-batches/preview", f.in, 422)
-			f.post(t, "admin/fleet-batches", map[string]any{"action": action, "deploymentId": f.in.DeploymentID, "targetIds": f.in.TargetIDs, "targetReleaseId": id, "expectedFingerprint": "stale", "leaseSeconds": 300}, 422)
+	second := deployment.IR.Programs[0]
+	second.Listener.ID = "removed-listener"
+	second.Listener.Connection.Port += 10
+	second.Principals = nil
+	f.post(t, "managed-endpoints", second.Listener, 200)
+	deployment.IR.Programs = append(deployment.IR.Programs, second)
+	f.saveDeployment(t, deployment)
+	f.post(t, "published-routes", map[string]any{
+		"id": "removed-route", "name": "Removed route", "deploymentId": deployment.ID,
+		"endpointIds": []string{second.Listener.ID}, "publicHost": "127.0.0.1", "publicPort": second.Listener.Connection.Port,
+	}, 200)
+	checkRouteStatus := func(want string) {
+		t.Helper()
+		code, route, raw := req(t, operatorClient(), "GET", f.srv.URL+"/api/published-routes/removed-route/resolve", "", nil)
+		if code != http.StatusOK || route["status"] != want {
+			t.Fatalf("route status = %v, want %s: HTTP %d %s", route["status"], want, code, raw)
 		}
 	}
-	// Historical draft identities are intentionally still supported; retirement
-	// must not make existing configure/review history disappear.
-	f.in.Action, f.in.TargetReleaseID = "configure", ""
-	f.post(t, "admin/fleet-batches/preview", f.in, 200)
+	batch := f.create(t)
+	f.post(t, "admin/fleet-batches/"+batch+"/execute", map[string]any{"stage": 0, "requestId": "configure-before-removal"}, 200)
+	checkRouteStatus("queued")
+	f.observe(t, second.Instance.ID, controlprotocol.ObservedConformant)
+	deployment.IR.Programs = deployment.IR.Programs[:len(deployment.IR.Programs)-1]
+	f.saveDeployment(t, deployment)
+	check := func(pending bool) {
+		t.Helper()
+		preview := f.post(t, "admin/fleet-batches/preview", f.in, 200)
+		for _, raw := range preview["targets"].([]any) {
+			target := raw.(map[string]any)
+			affected, _ := json.Marshal(target["affectedRouteIds"])
+			want := `[]`
+			if target["instanceId"] == "fleet-a" {
+				want = `["route-fleet-a"]`
+				if pending {
+					want = `["removed-route","route-fleet-a"]`
+				}
+			} else if target["instanceId"] == "fleet-b" {
+				want = `["route-fleet-b"]`
+			}
+			if pending && target["instanceId"] == second.Instance.ID {
+				names, _ := target["affectedRouteNames"].(map[string]any)
+				if names["removed-route"] != "Removed route" || names["route-fleet-a"] != "Route fleet-a" {
+					t.Fatalf("removed route name missing: %v", names)
+				}
+			}
+			if string(affected) != want {
+				t.Fatalf("instance %v: got routes %s, want %s", target["instanceId"], affected, want)
+			}
+		}
+	}
+	check(true)
+	removal := f.create(t)
+	f.post(t, "admin/fleet-batches/"+removal+"/execute", map[string]any{"stage": 0, "requestId": "remove-listener"}, 200)
+	check(true)
+	f.observe(t, second.Instance.ID, controlprotocol.ObservedConformant)
+	check(false)
+	deployment.IR.Programs = append(deployment.IR.Programs, second)
+	f.saveDeployment(t, deployment)
+	checkRouteStatus("draft")
 }

@@ -184,10 +184,10 @@ export function SectionIndex({
             variant="ghost"
             disabled={disabled}
             className={cn(
-              "h-auto min-h-11 justify-start whitespace-normal text-left font-normal leading-relaxed text-muted-foreground aria-[current=location]:bg-accent aria-[current=location]:font-medium aria-[current=location]:text-foreground",
+              "h-auto min-h-11 sm:min-h-9 justify-start whitespace-normal text-left font-normal leading-relaxed text-muted-foreground aria-[current=location]:bg-accent aria-[current=location]:font-medium aria-[current=location]:text-primary",
               presentation === "workspace"
-                ? "@min-[56rem]/workspace:rounded-none @min-[56rem]/workspace:border-l-2 @min-[56rem]/workspace:border-transparent @min-[56rem]/workspace:aria-[current=location]:border-l-foreground @min-[56rem]/workspace:aria-[current=location]:bg-transparent"
-                : "@min-[56rem]/context:rounded-none @min-[56rem]/context:border-l-2 @min-[56rem]/context:border-transparent @min-[56rem]/context:aria-[current=location]:border-l-foreground @min-[56rem]/context:aria-[current=location]:bg-transparent",
+                ? "@min-[56rem]/workspace:rounded-none @min-[56rem]/workspace:border-l-2 @min-[56rem]/workspace:border-transparent @min-[56rem]/workspace:aria-[current=location]:border-l-primary @min-[56rem]/workspace:aria-[current=location]:bg-transparent"
+                : "@min-[56rem]/context:rounded-none @min-[56rem]/context:border-l-2 @min-[56rem]/context:border-transparent @min-[56rem]/context:aria-[current=location]:border-l-primary @min-[56rem]/context:aria-[current=location]:bg-transparent",
             )}
             aria-label={`前往${section.label}`}
             aria-current={current === section.id ? "location" : undefined}

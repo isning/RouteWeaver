@@ -139,8 +139,28 @@ func routingLabelSanitizer(endpoints []domain.ClientEndpoint) func(string) strin
 			if h := c.Hysteria2; h != nil && h.Obfs != nil {
 				variant.Hysteria2 = &domain.Hysteria2Options{Obfs: &domain.ObfuscationOptions{Password: transform(h.Obfs.Password)}}
 			}
+			if h := c.Hysteria; h != nil && h.Obfs != "" {
+				variant.Hysteria = &domain.HysteriaOptions{Obfs: transform(h.Obfs)}
+			}
+			if shadow := c.ShadowTLS; shadow != nil {
+				variant.ShadowTLS = &domain.ShadowTLSClient{Password: transform(shadow.Password)}
+			}
+			if len(c.NaiveHeaders) > 0 {
+				variant.NaiveHeaders = make(map[string]string, len(c.NaiveHeaders))
+				for key, value := range c.NaiveHeaders {
+					variant.NaiveHeaders[key] = transform(value)
+				}
+			}
 			if c.Transport != nil {
 				variant.Transport = &domain.TransportOptions{Headers: map[string]string{}}
+				if values := c.Transport.TCPHTTPRequestHeaderValues; len(values) != 0 {
+					variant.Transport.TCPHTTPRequestHeaderValues = make(map[string][]string, len(values))
+					for name, alternatives := range values {
+						for _, value := range alternatives {
+							variant.Transport.TCPHTTPRequestHeaderValues[name] = append(variant.Transport.TCPHTTPRequestHeaderValues[name], transform(value))
+						}
+					}
+				}
 				for key, value := range c.Transport.Headers {
 					variant.Transport.Headers[key] = transform(value)
 				}

@@ -14,6 +14,17 @@ import { UIProviders } from "./ui-patterns/providers";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BackupSettings } from "./Backup";
 
+const scheduleResponse = () => new Response(JSON.stringify({ configured: false }), {
+  headers: { "Content-Type": "application/json" },
+});
+const exportsRequested = (fetch: ReturnType<typeof vi.fn>) => fetch.mock.calls.filter(
+  ([url, init]) => String(url).endsWith("/admin/backups") && init?.method === "POST",
+).length;
+const withScheduleRead = (handler: (url: unknown, init?: RequestInit) => unknown) =>
+  vi.fn((url: unknown, init?: RequestInit) => String(url).endsWith("/admin/backups/schedule")
+    ? Promise.resolve(scheduleResponse())
+    : handler(url, init));
+
 beforeAll(() => {
   Object.defineProperty(window, "matchMedia", {
     writable: true,
@@ -52,7 +63,7 @@ it("retains the creation dialog and passwords after a pending export times out w
   const response = new Promise<Response>((resolve) => {
     finish = resolve;
   });
-  const fetch = vi.fn(() => response);
+  const fetch = withScheduleRead(() => response);
   vi.stubGlobal("fetch", fetch);
   const objectURL = vi.fn(() => "blob:synthetic-should-not-be-used");
   vi.stubGlobal(
@@ -89,7 +100,7 @@ it("retains the creation dialog and passwords after a pending export times out w
   });
   fireEvent.change(confirm, { target: { value: "synthetic-backup-password" } });
   await user.click(within(dialog).getByRole("button", { name: "加密并下载" }));
-  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(exportsRequested(fetch)).toBe(1));
   expect(
     within(dialog)
       .getByRole("button", { name: "加密并下载" })
@@ -127,26 +138,26 @@ it("retains the creation dialog and passwords after a pending export times out w
   expect(objectURL).not.toHaveBeenCalled();
   expect(download).not.toHaveBeenCalled();
   expect(screen.queryByText("加密备份已准备好，请保管好文件和密码")).toBeNull();
-  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(exportsRequested(fetch)).toBe(1);
   client.clear();
 });
 
 it("groups creation and capacity actions without starting a request", async () => {
-  const fetch = vi.fn();
+  const fetch = withScheduleRead(() => Promise.reject(new Error("Unexpected backup request")));
   vi.stubGlobal("fetch", fetch);
   render(<QueryClientProvider client={new QueryClient()}><UIProviders><BackupSettings /></UIProviders></QueryClientProvider>);
   const actions = screen.getByRole("group", { name: "备份操作" });
   const create = within(actions).getByRole("button", { name: "创建加密备份" });
   expect(within(actions).getByRole("button", { name: "检查历史容量" })).toBeTruthy();
-  expect(fetch).not.toHaveBeenCalled();
+  expect(exportsRequested(fetch)).toBe(0);
   await userEvent.click(create);
   expect(await screen.findByRole("dialog")).toBeTruthy();
-  expect(fetch).not.toHaveBeenCalled();
+  expect(exportsRequested(fetch)).toBe(0);
 });
 
 it("ignores an abandoned export and only downloads the current page's confirmed response", async () => {
   const completions: Array<(response: Response) => void> = [];
-  const fetch = vi.fn(() => new Promise<Response>((resolve) => completions.push(resolve)));
+  const fetch = withScheduleRead(() => new Promise<Response>((resolve) => completions.push(resolve)));
   vi.stubGlobal("fetch", fetch);
   const objectURL = vi.fn(() => "blob:synthetic-current-backup");
   vi.stubGlobal("URL", class extends URL {
@@ -173,7 +184,7 @@ it("ignores an abandoned export and only downloads the current page's confirmed 
   const first = mount();
   const oldDialog = await prepare("synthetic-old-backup-password");
   await user.click(within(oldDialog).getByRole("button", { name: "加密并下载" }));
-  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(exportsRequested(fetch)).toBe(1));
   first.unmount();
 
   mount();
@@ -188,18 +199,18 @@ it("ignores an abandoned export and only downloads the current page's confirmed 
   expect((within(current).getByLabelText("再次输入密码") as HTMLInputElement).value).toBe("synthetic-new-backup-password");
 
   await user.click(within(current).getByRole("button", { name: "加密并下载" }));
-  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(exportsRequested(fetch)).toBe(2));
   await act(async () => completions[1](new Response("synthetic current archive", { headers: { "Content-Type": "application/octet-stream" } })));
   await waitFor(() => expect(download).toHaveBeenCalledTimes(1));
   expect(objectURL).toHaveBeenCalledTimes(1);
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "创建加密备份" })).toBeNull());
   expect(screen.getAllByText("加密备份已准备好，请保管好文件和密码")).toHaveLength(1);
-  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(exportsRequested(fetch)).toBe(2);
   client.clear();
 });
 
 it("does not submit dismissed validation into a reopened export and keeps explicit retries single", async () => {
-  const fetch = vi.fn(async () => new Response(JSON.stringify({ detail: "Synthetic export rejection" }), {
+  const fetch = withScheduleRead(async () => new Response(JSON.stringify({ detail: "Synthetic export rejection" }), {
     status: 503, headers: { "Content-Type": "application/json" },
   }));
   vi.stubGlobal("fetch", fetch);
@@ -219,18 +230,18 @@ it("does not submit dismissed validation into a reopened export and keeps explic
   for (const name of ["设置备份密码", "再次输入密码"])
     fireEvent.change(within(current).getByLabelText(name), { target: { value: "synthetic-current-password" } });
   await act(async () => {});
-  expect(fetch).not.toHaveBeenCalled();
+  expect(exportsRequested(fetch)).toBe(0);
   expect((within(current).getByLabelText("设置备份密码") as HTMLInputElement).value).toBe("synthetic-current-password");
 
   const submit = within(current).getByRole("button", { name: "加密并下载" }) as HTMLButtonElement;
   fireEvent.submit(submit.form!);
   fireEvent.submit(submit.form!);
   await within(current).findByText("Synthetic export rejection");
-  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(exportsRequested(fetch)).toBe(1);
   expect(client.getMutationCache().getAll().map((mutation) => mutation.state.variables)).toEqual([{ id: 1 }]);
   expect((within(current).getByLabelText("设置备份密码") as HTMLInputElement).value).toBe("synthetic-current-password");
   await userEvent.click(submit);
-  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(exportsRequested(fetch)).toBe(2));
   await waitFor(() => expect(submit.disabled).toBe(false));
   expect(client.getMutationCache().getAll().map((mutation) => mutation.state.variables)).toEqual([{ id: 1 }, { id: 2 }]);
   await userEvent.click(within(current).getByRole("button", { name: "取消" }));
@@ -239,7 +250,7 @@ it("does not submit dismissed validation into a reopened export and keeps explic
 });
 
 it("recovers keyboard export validation to the field that needs correction", async () => {
-  const fetch = vi.fn();
+  const fetch = withScheduleRead(() => Promise.reject(new Error("Unexpected backup request")));
   vi.stubGlobal("fetch", fetch);
   const client = new QueryClient();
   render(<QueryClientProvider client={client}><UIProviders><BackupSettings /></UIProviders></QueryClientProvider>);
@@ -262,12 +273,12 @@ it("recovers keyboard export validation to the field that needs correction", asy
   await waitFor(() => expect(document.activeElement).toBe(confirm));
   expect(confirm.getAttribute("aria-invalid")).toBe("true");
   expect((password as HTMLInputElement).value).toBe("synthetic-corrected-password");
-  expect(fetch).not.toHaveBeenCalled();
+  expect(exportsRequested(fetch)).toBe(0);
   client.clear();
 });
 
 it.each(["new-control", "reopened-task"])("does not reclaim export focus after %s", async (mode) => {
-  const fetch = vi.fn();
+  const fetch = withScheduleRead(() => Promise.reject(new Error("Unexpected backup request")));
   vi.stubGlobal("fetch", fetch);
   const client = new QueryClient();
   render(<QueryClientProvider client={client}><UIProviders><BackupSettings /></UIProviders></QueryClientProvider>);
@@ -288,13 +299,13 @@ it.each(["new-control", "reopened-task"])("does not reclaim export focus after %
   expected.focus();
   await act(async () => {});
   expect(document.activeElement).toBe(expected);
-  expect(fetch).not.toHaveBeenCalled();
+  expect(exportsRequested(fetch)).toBe(0);
   if (mode === "reopened-task") expect(screen.queryByRole("alert")).toBeNull();
   client.clear();
 });
 
 it("distinguishes backup password reveal controls and toggles only the keyboard-selected field", async () => {
-  const fetch = vi.fn();
+  const fetch = withScheduleRead(() => Promise.reject(new Error("Unexpected backup request")));
   vi.stubGlobal("fetch", fetch);
   const client = new QueryClient();
   render(<QueryClientProvider client={client}><UIProviders><BackupSettings /></UIProviders></QueryClientProvider>);
@@ -319,6 +330,6 @@ it("distinguishes backup password reveal controls and toggles only the keyboard-
   expect(reveal.getAttribute("aria-pressed")).toBe("false");
   expect(password.value).toBe("synthetic-password");
   expect(confirmation.value).toBe("synthetic-confirmation");
-  expect(fetch).not.toHaveBeenCalled();
+  expect(exportsRequested(fetch)).toBe(0);
   client.clear();
 });

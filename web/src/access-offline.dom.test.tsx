@@ -18,7 +18,7 @@ import {
 import type { ReactNode } from "react";
 import { useState } from "react";
 import type { Output } from "./types";
-import { AccessSubscription } from "./Subscriptions";
+import { AccessSubscription } from "./SubscriptionAccess";
 import { emptyProfile } from "./model";
 function mount(node: ReactNode, seed?: { id: string; access: unknown }) {
   const client = new QueryClient({

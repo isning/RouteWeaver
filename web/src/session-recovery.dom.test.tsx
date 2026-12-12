@@ -259,7 +259,7 @@ it("discards a prior account draft before rendering another account and ignores 
   fireEvent(window, new Event("online"));
   await screen.findByText("Account B");
   expect(screen.queryByDisplayValue("Private A unsaved")).toBeNull();
-  await screen.findByText("Private B collection");
+  expect(await screen.findAllByText("Private B collection")).not.toHaveLength(0);
   complete(
     json([
       { id: "a", name: "Late private A collection", sources: [], steps: [] },
@@ -1014,7 +1014,7 @@ it("clears the workspace and rejects late data when the same account loses its r
       </UIProviders>
     </QueryClientProvider>,
   );
-  await screen.findByText("Privileged record");
+  expect(await screen.findAllByText("Privileged record")).not.toHaveLength(0);
   fireEvent.click(screen.getByRole("button", { name: "新建集合" }));
   fireEvent.change(screen.getByLabelText("集合名称"), {
     target: { value: "Privileged draft" },
@@ -1033,7 +1033,7 @@ it("clears the workspace and rejects late data when the same account loses its r
   });
   await expect(result).resolves.toBe(409);
   expect(screen.queryByLabelText("集合名称")).toBeNull();
-  expect(screen.queryByText("Privileged record")).toBeNull();
+  expect(screen.queryAllByText("Privileged record")).toHaveLength(0);
 });
 
 it.each(["A", "B"])(
@@ -1596,6 +1596,15 @@ it.each([false, true])(
           return identity
             ? json(session(identity))
             : json({ error: "authentication required" }, 401);
+        if (url.endsWith("/me/sources"))
+          return json([{
+            id: "private-source",
+            name: "Private source",
+            kind: "text",
+            enabled: true,
+            revision: "source-1",
+            snapshot: { endpoints: [] },
+          }]);
         return json([]);
       }),
     );
@@ -1633,6 +1642,10 @@ it.each([false, true])(
         fireEvent(window, new Event("online"));
       });
       await screen.findByText("Account A");
+      const sourcesGroup = screen.getByRole("button", { name: "订阅素材" });
+      if (sourcesGroup.getAttribute("aria-expanded") !== "true")
+        await userEvent.click(sourcesGroup);
+      await userEvent.click(await screen.findByRole("button", { name: "订阅来源" }));
       expect(await screen.findByLabelText("搜索来源")).toHaveProperty(
         "value",
         "private-filter",

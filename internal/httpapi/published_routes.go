@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"sort"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -20,10 +21,10 @@ import (
 // are generated from stable pairs only after inventory and native forwarding
 // intent have both been checked.
 type publishedRouteInput struct {
-	ID           string                     `json:"id"`
+	ID           string                     `json:"id,omitempty" doc:"For updates this must match the path ID."`
 	Name         string                     `json:"name"`
 	DeploymentID string                     `json:"deploymentId"`
-	EndpointIDs  []string                   `json:"endpointIds"`
+	EndpointIDs  []string                   `json:"endpointIds,omitempty" doc:"Ordered managed listeners. May be derived from explicit hops."`
 	Hops         []domain.PublishedRouteHop `json:"hops,omitempty"`
 	PublicHost   string                     `json:"publicHost"`
 	PublicPort   int                        `json:"publicPort"`
@@ -36,7 +37,7 @@ func (h *server) registerPublishedRouteAdmin(r chi.Router) {
 			storeError(w, e)
 			return
 		}
-		out := []any{}
+		out := []publishedRouteView{}
 		for _, raw := range records {
 			var route domain.PublishedRoute
 			if e = json.Unmarshal(raw, &route); e != nil {
@@ -117,7 +118,7 @@ func (h *server) registerPublishedRouteAdmin(r chi.Router) {
 				h.s.Audit(current(r).Account.ID, "published-route.saved", route.ID)
 			}
 			out := h.publishedRouteSummary(route)
-			out["preview"] = preview
+			out.Preview = &preview
 			writeJSON(w, 200, out)
 		}
 	}
@@ -138,6 +139,8 @@ func (h *server) registerPublishedRouteAdmin(r chi.Router) {
 		writeJSON(w, 200, h.publishedRouteSummary(v, raw))
 	})
 	r.Post("/published-routes/{id}/principals", h.savePublishedPrincipal)
+	r.Post("/published-routes/{id}/principals/batch", h.savePublishedPrincipalBatch)
+	r.Post("/published-routes/{id}/principals/revoke-batch", h.revokePublishedPrincipalBatch)
 	h.registerRouteRetarget(r)
 	h.registerPathSelection(r)
 }
@@ -207,6 +210,11 @@ func (h *server) preparePublishedRouteWithProof(in publishedRouteInput, proof *p
 	if err != nil {
 		return route, nil, err
 	}
+	for _, endpoint := range endpoints {
+		if endpoint.RequiresTLSClientCertificate() {
+			return route, nil, fmt.Errorf("published routes do not support listener client certificate authentication")
+		}
+	}
 	if err = domain.ValidatePublishedEntrySecurity(route, endpoints[0].Connection); err != nil {
 		return route, nil, err
 	}
@@ -257,8 +265,179 @@ func (h *server) publishedPathActionWithProof(ir domain.ServerDeploymentIR, rout
 	}
 	return action, nil
 }
+
+// PublishedPathPrincipalActionMatches accepts the verified shared path action
+// or its credential-isolated per-user connector to a principal-authenticated
+// terminal listener.
+func PublishedPathPrincipalActionMatches(ir domain.ServerDeploymentIR, route domain.PublishedRoute, action domain.ActionRef, principal domain.ServerPrincipal) bool {
+	return PublishedPathPrincipalActionMatchesAtEndpoint(ir, route, route.Path.Entry, action, principal)
+}
+
+func PublishedPathPrincipalActionMatchesAtEndpoint(ir domain.ServerDeploymentIR, route domain.PublishedRoute, endpointID string, entryAction domain.ActionRef, principal domain.ServerPrincipal) bool {
+	if principal.RouteID != route.ID {
+		return false
+	}
+	endpoints := make([]domain.ManagedEndpoint, 0, len(route.EndpointIDs))
+	for _, id := range route.EndpointIDs {
+		var found *domain.ManagedEndpoint
+		for i := range ir.Programs {
+			if ir.Programs[i].Listener.ID == id {
+				copy := ir.Programs[i].Listener
+				found = &copy
+				break
+			}
+		}
+		if found == nil {
+			return false
+		}
+		endpoints = append(endpoints, *found)
+	}
+	index := -1
+	for i, endpoint := range endpoints {
+		if endpoint.ID == endpointID {
+			index = i
+			break
+		}
+	}
+	if index < 0 {
+		return false
+	}
+	if index == len(endpoints)-1 {
+		return principal.Action == (domain.ActionRef{Kind: "direct"})
+	}
+	baseAction := entryAction
+	if index > 0 {
+		var err error
+		baseAction, err = routeActionAtEndpoint(ir, endpoints, index, principal.SubjectID)
+		if err != nil {
+			return false
+		}
+	}
+	var source *domain.ServerProgram
+	for i := range ir.Programs {
+		if ir.Programs[i].Listener.ID == endpointID {
+			source = &ir.Programs[i]
+			break
+		}
+	}
+	if source == nil {
+		return false
+	}
+	target := endpoints[index+1]
+	if target.Authentication != "principals" {
+		return principal.Action == baseAction && !transitConnector(principal.Action.Ref)
+	}
+	if principal.Action.Kind != "forward" || principal.Action.Ref != transitConnectorID(principal.SubjectID, target.ID) || baseAction.Kind != "forward" {
+		return false
+	}
+	connectors := source.Connectors
+	if len(source.Egress) > 0 {
+		if len(source.Egress) != 1 || len(source.Connectors) != 0 {
+			return false
+		}
+		connectors = []domain.ServerConnector{{ID: "egress-1", Connection: source.Egress[0]}}
+	}
+	var base, perUser *domain.ServerConnector
+	for i := range connectors {
+		if connectors[i].ID == baseAction.Ref {
+			base = &connectors[i]
+		}
+		if connectors[i].ID == principal.Action.Ref {
+			perUser = &connectors[i]
+		}
+	}
+	if base == nil || perUser == nil || perUser.Via != base.Via || !sameTransitEndpointOrIngress(base.Connection, target) {
+		return false
+	}
+	var targetProgram *domain.ServerProgram
+	for i := range ir.Programs {
+		if ir.Programs[i].Listener.ID == target.ID {
+			targetProgram = &ir.Programs[i]
+			break
+		}
+	}
+	if targetProgram == nil {
+		return false
+	}
+	var targetPrincipal *domain.ServerPrincipal
+	for i := range targetProgram.Principals {
+		candidate := &targetProgram.Principals[i]
+		if candidate.SubjectID == principal.SubjectID && candidate.AccountID == principal.AccountID && candidate.RouteID == principal.RouteID && candidate.CredentialVersion == principal.CredentialVersion {
+			targetPrincipal = candidate
+			break
+		}
+	}
+	if targetPrincipal == nil {
+		return false
+	}
+	expected, err := domain.ConnectionWithPrincipalCredential(stripTransitPrincipalCredential(base.Connection), targetPrincipal.Credential)
+	return err == nil && reflect.DeepEqual(expected, perUser.Connection)
+}
+
+func stripTransitPrincipalCredential(c domain.Connection) domain.Connection {
+	c.UUID = ""
+	c.Flow = ""
+	c.Username = ""
+	if c.Protocol == "shadowsocks" && domain.ShadowsocksUserKeySize(c.Method) > 0 {
+		if sharedKey, _, ok := strings.Cut(c.Password, ":"); ok {
+			c.Password = sharedKey
+		}
+	} else if c.Protocol != "shadowsocks" && c.Protocol != "snell" {
+		c.Password = ""
+	}
+	if c.Snell != nil {
+		options := *c.Snell
+		options.UserKey = ""
+		c.Snell = &options
+	}
+	return c
+}
+
+func principalTransitConnectionMatches(source, target *domain.ServerProgram, route domain.PublishedRoute, principal domain.ServerPrincipal, targetEndpoint domain.ManagedEndpoint, baseAction domain.ActionRef) bool {
+	if source == nil || target == nil || target.Listener.Authentication != "principals" || principal.RouteID != route.ID || principal.Action.Kind != "forward" || principal.Action.Ref != transitConnectorID(principal.SubjectID, targetEndpoint.ID) {
+		return false
+	}
+	var perUser *domain.ServerConnector
+	for i := range source.Connectors {
+		if source.Connectors[i].ID == principal.Action.Ref {
+			perUser = &source.Connectors[i]
+			break
+		}
+	}
+	if perUser == nil || !sameTransitEndpointOrIngress(perUser.Connection, target.Listener) || baseAction.Kind != "forward" {
+		return false
+	}
+	var base *domain.ServerConnector
+	for i := range source.Connectors {
+		if source.Connectors[i].ID == baseAction.Ref {
+			base = &source.Connectors[i]
+			break
+		}
+	}
+	if base == nil && baseAction.Ref == "egress-1" && len(source.Egress) == 1 {
+		base = &domain.ServerConnector{ID: "egress-1", Connection: source.Egress[0]}
+	}
+	if base == nil || base.Via != perUser.Via || !sameTransitEndpointOrIngress(base.Connection, target.Listener) {
+		return false
+	}
+	var targetPrincipal *domain.ServerPrincipal
+	for i := range target.Principals {
+		candidate := &target.Principals[i]
+		if candidate.SubjectID == principal.SubjectID && candidate.AccountID == principal.AccountID && candidate.RouteID == principal.RouteID && candidate.CredentialVersion == principal.CredentialVersion {
+			targetPrincipal = candidate
+			break
+		}
+	}
+	if targetPrincipal == nil {
+		return false
+	}
+	expected, err := domain.ConnectionWithPrincipalCredential(stripTransitPrincipalCredential(base.Connection), targetPrincipal.Credential)
+	match := err == nil && reflect.DeepEqual(expected, perUser.Connection)
+	return match
+}
+
 func verifyPublishedPath(ir domain.ServerDeploymentIR, route domain.PublishedRoute, endpoints []domain.ManagedEndpoint, dialConnections []domain.Connection) (domain.ActionRef, error) {
-	if len(route.Hops) > 0 {
+	if domain.HasExternalHops(route) {
 		return verifyExplicitPublishedPath(ir, route, endpoints, dialConnections)
 	}
 	action := domain.ActionRef{Kind: "direct"}
@@ -276,12 +455,6 @@ func verifyPublishedPath(ir domain.ServerDeploymentIR, route domain.PublishedRou
 		if !sameListenerNetwork(program.Listener.Connection, endpoint.Connection) {
 			return action, fmt.Errorf("deployment listener differs from registered endpoint")
 		}
-		if i > 0 && len(program.Principals) > 0 {
-			return action, fmt.Errorf("transit endpoints with per-user branches require an explicit transit binding")
-		}
-		if len(program.Rules) > 0 {
-			return action, fmt.Errorf("selected path has conditional forwarding; use an explicit unambiguous path")
-		}
 		nextAction := program.DefaultAction
 		connectors := program.Connectors
 		if len(program.Egress) > 0 {
@@ -293,22 +466,47 @@ func verifyPublishedPath(ir domain.ServerDeploymentIR, route domain.PublishedRou
 		} else if nextAction.Kind == "" {
 			nextAction = domain.ActionRef{Kind: "direct"}
 		}
-		// Managed public ingress selects a path by authenticated principal, not
-		// by one global default. Transit remains fixed and unambiguous.
-		if i == 0 && program.Instance.AdapterID == render.ServerAdapterManagedXray {
-			if len(endpoints) == 1 {
-				nextAction = domain.ActionRef{Kind: "direct"}
-			} else {
-				matches := 0
-				for _, connector := range connectors {
-					if connector.Via == "" && reflect.DeepEqual(connector.Connection, dialConnections[i+1]) {
-						matches++
-						nextAction = domain.ActionRef{Kind: "forward", Ref: connector.ID}
+		for _, rule := range program.Rules {
+			// Rules that only reject traffic do not change the selected forwarding
+			// path. Other conditional actions are representable only when they keep
+			// the same next hop as the listener default.
+			if rule.Action.Kind == "reject" || rule.Action == nextAction {
+				continue
+			}
+			return action, fmt.Errorf("selected path has conditional forwarding; use an explicit unambiguous path")
+		}
+		if i == len(endpoints)-1 {
+			for _, principal := range program.Principals {
+				if principal.RouteID == route.ID && principal.Action != (domain.ActionRef{Kind: "direct"}) {
+					return action, fmt.Errorf("terminal transit principal must use direct egress")
+				}
+			}
+		}
+		// Authenticated listeners select the next hop per principal. Transit
+		// connectors are account-specific; an unreferenced shared template can
+		// establish the route before the first account is provisioned.
+		managedAdapter := render.IsManagedServerAdapter(program.Instance.AdapterID)
+		if len(endpoints) == 1 && i == 0 && managedAdapter {
+			nextAction = domain.ActionRef{Kind: "direct"}
+		} else if i < len(endpoints)-1 && (i == 0 || program.Listener.Authentication == "principals") && managedAdapter {
+			sharedMatches := []domain.ServerConnector{}
+			principalMatches := []domain.ServerConnector{}
+			for _, connector := range connectors {
+				if connector.Via == "" && sameTransitListenerNetwork(connector.Connection, dialConnections[i+1]) {
+					if transitConnector(connector.ID) {
+						principalMatches = append(principalMatches, connector)
+					} else {
+						sharedMatches = append(sharedMatches, connector)
 					}
 				}
-				if matches != 1 {
-					return action, fmt.Errorf("selected public path requires exactly one matching next-hop connector")
-				}
+			}
+			if len(sharedMatches) == 1 {
+				nextAction = domain.ActionRef{Kind: "forward", Ref: sharedMatches[0].ID}
+			} else if len(sharedMatches) == 0 && len(principalMatches) > 0 {
+				sort.Slice(principalMatches, func(a, b int) bool { return principalMatches[a].ID < principalMatches[b].ID })
+				nextAction = domain.ActionRef{Kind: "forward", Ref: principalMatches[0].ID}
+			} else {
+				return action, fmt.Errorf("selected public path requires exactly one matching next-hop connector")
 			}
 		}
 		if i == len(endpoints)-1 {
@@ -321,12 +519,33 @@ func verifyPublishedPath(ir domain.ServerDeploymentIR, route domain.PublishedRou
 			}
 			found := false
 			for _, connector := range connectors {
-				if connector.ID == nextAction.Ref && connector.Via == "" && reflect.DeepEqual(connector.Connection, dialConnections[i+1]) {
+				if connector.ID == nextAction.Ref && connector.Via == "" && sameTransitListenerNetwork(connector.Connection, dialConnections[i+1]) {
 					found = true
 				}
 			}
 			if !found {
 				return action, fmt.Errorf("selected next hop does not match deployed connector or has hidden detour")
+			}
+			if len(program.Principals) > 0 {
+				var targetProgram *domain.ServerProgram
+				for j := range ir.Programs {
+					if ir.Programs[j].Listener.ID == endpoints[i+1].ID {
+						targetProgram = &ir.Programs[j]
+						break
+					}
+				}
+				for _, principal := range program.Principals {
+					if principal.RouteID != route.ID {
+						continue
+					}
+					if targetProgram != nil && targetProgram.Listener.Authentication == "principals" {
+						if !principalTransitConnectionMatches(program, targetProgram, route, principal, endpoints[i+1], nextAction) {
+							return action, fmt.Errorf("route principal has no matching per-user connector for the next listener")
+						}
+					} else if principal.Action != nextAction {
+						return action, fmt.Errorf("route principal action differs from the selected next hop")
+					}
+				}
 			}
 		}
 		if i == 0 {
@@ -336,16 +555,42 @@ func verifyPublishedPath(ir domain.ServerDeploymentIR, route domain.PublishedRou
 	return action, nil
 }
 func sameListenerNetwork(a, b domain.Connection) bool {
+	if a.Protocol == "shadowsocks" && b.Protocol == "shadowsocks" {
+		if a.Method != b.Method {
+			return false
+		}
+		if domain.ShadowsocksUserKeySize(a.Method) > 0 {
+			aShared, _, _ := strings.Cut(a.Password, ":")
+			bShared, _, _ := strings.Cut(b.Password, ":")
+			if aShared == "" || aShared != bShared {
+				return false
+			}
+			a.Password = ""
+			b.Password = ""
+		}
+	}
 	a.UUID = ""
 	a.Flow = ""
 	a.Username = ""
-	a.Password = ""
-	a.Method = ""
+	if a.Protocol != "shadowsocks" {
+		a.Password = ""
+	}
+	if a.Snell != nil {
+		copy := *a.Snell
+		copy.UserKey = ""
+		a.Snell = &copy
+	}
 	b.UUID = ""
 	b.Flow = ""
 	b.Username = ""
-	b.Password = ""
-	b.Method = ""
+	if b.Protocol != "shadowsocks" {
+		b.Password = ""
+	}
+	if b.Snell != nil {
+		copy := *b.Snell
+		copy.UserKey = ""
+		b.Snell = &copy
+	}
 	return reflect.DeepEqual(a, b)
 }
 
@@ -419,7 +664,35 @@ func summarizePublishedRoute(route domain.PublishedRoute, programs []domain.Serv
 	return summary
 }
 
-func (h *server) publishedRouteSummary(route domain.PublishedRoute, stored ...json.RawMessage) map[string]any {
+type effectivePublishedRouteView struct {
+	PublicHost  string                     `json:"publicHost"`
+	PublicPort  int                        `json:"publicPort"`
+	EndpointIDs []string                   `json:"endpointIds"`
+	Fingerprint string                     `json:"fingerprint"`
+	Hops        []domain.PublishedRouteHop `json:"hops"`
+	Path        publishedPathSummary       `json:"path"`
+}
+
+type publishedRouteView struct {
+	RevisionToken  string                       `json:"revisionToken"`
+	ID             string                       `json:"id"`
+	Name           string                       `json:"name"`
+	DeploymentID   string                       `json:"deploymentId"`
+	Path           domain.RoutePath             `json:"path"`
+	EndpointIDs    []string                     `json:"endpointIds"`
+	Hops           []domain.PublishedRouteHop   `json:"hops"`
+	SavedPath      publishedPathSummary         `json:"savedPath"`
+	PublicHost     string                       `json:"publicHost"`
+	PublicPort     int                          `json:"publicPort"`
+	Status         string                       `json:"status" enum:"draft,queued,effective"`
+	Diagnostics    []string                     `json:"diagnostics"`
+	Fingerprint    string                       `json:"fingerprint"`
+	PendingChanges bool                         `json:"pendingChanges"`
+	Effective      *effectivePublishedRouteView `json:"effective"`
+	Preview        *bool                        `json:"preview,omitempty"`
+}
+
+func (h *server) publishedRouteSummary(route domain.PublishedRoute, stored ...json.RawMessage) publishedRouteView {
 	var revisionValue any = route
 	if len(stored) == 1 {
 		revisionValue = stored[0]
@@ -428,32 +701,51 @@ func (h *server) publishedRouteSummary(route domain.PublishedRoute, stored ...js
 	diagnostics := []string{}
 	fingerprint := ""
 	pendingChanges := false
-	var effective any
+	var effective *effectivePublishedRouteView
 	var deployment ServerDeployment
-	if e := h.s.Get("server-deployments", route.DeploymentID, &deployment); e == nil {
+	var fp domain.ForwardingPath
+	if err := h.s.Get("forwarding-paths", route.ID, &fp); err == nil {
+		hosts, instances, endpoints, invErr := h.loadPathInventoryMaps()
+		if invErr == nil {
+			pv := h.buildForwardingPathView(fp, nil, hosts, instances, endpoints)
+			fingerprint = pv.PathRevision
+			diagnostics = append(diagnostics, pv.Diagnostics...)
+			switch pv.Status {
+			case "effective":
+				status = "effective"
+			case "queued":
+				status = "queued"
+			default:
+				status = "draft"
+			}
+			pendingChanges = pv.PendingChanges
+			nodes, _ := h.loadNodeMap()
+			if progs, synthErr := synthesizePathPrograms(fp, instances, endpoints, hosts, nodes); synthErr == nil {
+				deployment.IR.Programs = progs
+			}
+		}
+	} else if e := h.s.Get("server-deployments", route.DeploymentID, &deployment); e == nil {
 		fingerprint = serverFingerprint(deployment.IR)
 		for _, program := range deployment.IR.Programs {
-			if program.Listener.ID == route.Path.Entry {
-				var desired controlprotocol.Desired
-				if h.s.Get("agent-desired", program.Instance.ID, &desired) == nil {
-					var queued domain.PublishedManifest
-					if h.s.Get("published-manifests", desired.RevisionID, &queued) == nil && queued.DeploymentID == route.DeploymentID {
-						for _, snapshot := range queued.Routes {
-							if snapshot.ID == route.ID {
-								status = "queued"
-							}
-						}
-					}
+			if program.Listener.ID != route.Path.Entry {
+				continue
+			}
+			var desired controlprotocol.Desired
+			if h.s.Get("agent-desired", program.Instance.ID, &desired) != nil || !desired.Lease.AccessAllowed {
+				continue
+			}
+			var queued domain.PublishedManifest
+			if h.s.Get("published-manifests", desired.RevisionID, &queued) != nil || queued.DeploymentID != route.DeploymentID {
+				continue
+			}
+			for _, listener := range queued.ListenerManifests() {
+				if listener.Program.Listener.ID != route.Path.Entry {
+					continue
 				}
-				if bundle, e := h.appliedPublishedPathBundle(route.ID); e == nil {
-					applied := bundle.Entry
-					for _, snapshot := range applied.Routes {
-						if snapshot.ID != route.ID {
-							continue
-						}
-						status = "effective"
-						effective = map[string]any{"publicHost": snapshot.PublicHost, "publicPort": snapshot.PublicPort, "endpointIds": snapshot.EndpointIDs, "fingerprint": applied.Fingerprint, "hops": snapshot.Hops, "path": summarizePublishedRoute(snapshot, bundle.Programs)}
-						pendingChanges = fingerprint != applied.Fingerprint || route.DeploymentID != snapshot.DeploymentID || route.PublicHost != snapshot.PublicHost || route.PublicPort != snapshot.PublicPort || !samePublishedRouteSnapshot(route, snapshot)
+				for _, snapshot := range listener.Routes {
+					if snapshot.ID == route.ID && snapshot.Path.Entry == route.Path.Entry {
+						status = "queued"
+						break
 					}
 				}
 			}
@@ -461,5 +753,33 @@ func (h *server) publishedRouteSummary(route domain.PublishedRoute, stored ...js
 	} else {
 		diagnostics = append(diagnostics, "Deployment is missing")
 	}
-	return map[string]any{"revisionToken": h.recordRevision("published-routes", route.ID, revisionValue), "id": route.ID, "name": route.Name, "deploymentId": route.DeploymentID, "path": route.Path, "endpointIds": route.EndpointIDs, "hops": route.Hops, "savedPath": summarizePublishedRoute(route, deployment.IR.Programs), "publicHost": route.PublicHost, "publicPort": route.PublicPort, "status": status, "diagnostics": diagnostics, "fingerprint": fingerprint, "pendingChanges": pendingChanges, "effective": effective}
+	// Applied evidence is independent of the current deployment draft.
+	if bundle, e := h.appliedPublishedPathBundle(route.ID); e == nil {
+		applied := bundle.Entry
+		for _, snapshot := range applied.Routes {
+			if snapshot.ID != route.ID {
+				continue
+			}
+			status = "effective"
+			appliedFP := applied.Fingerprint
+			if rev := applied.PathRevisions[route.ID]; rev != "" {
+				appliedFP = rev
+			}
+			effective = &effectivePublishedRouteView{
+				PublicHost: snapshot.PublicHost, PublicPort: snapshot.PublicPort, EndpointIDs: snapshot.EndpointIDs,
+				Fingerprint: appliedFP, Hops: snapshot.Hops, Path: summarizePublishedRoute(snapshot, bundle.Programs),
+			}
+			pendingChanges = fingerprint != appliedFP || route.PublicHost != snapshot.PublicHost || route.PublicPort != snapshot.PublicPort || !samePublishedRouteSnapshot(route, snapshot)
+			if len(applied.PathRevisions) == 0 && route.DeploymentID != snapshot.DeploymentID {
+				pendingChanges = true
+			}
+		}
+	}
+	return publishedRouteView{
+		RevisionToken: h.recordRevision("published-routes", route.ID, revisionValue),
+		ID:            route.ID, Name: route.Name, DeploymentID: route.DeploymentID, Path: route.Path,
+		EndpointIDs: route.EndpointIDs, Hops: route.Hops, SavedPath: summarizePublishedRoute(route, deployment.IR.Programs),
+		PublicHost: route.PublicHost, PublicPort: route.PublicPort, Status: status, Diagnostics: diagnostics,
+		Fingerprint: fingerprint, PendingChanges: pendingChanges, Effective: effective,
+	}
 }

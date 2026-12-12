@@ -237,3 +237,37 @@ func TestAutomaticUpdateRejectsExpandedLimitChecksumAndWrongMonth(t *testing.T) 
 		})
 	}
 }
+
+func TestManualRefreshWakesUpdater(t *testing.T) {
+	u, err := NewUpdater(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.client.Transport = transportFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: http.NoBody}, nil
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	failures := make(chan error, 2)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		u.Run(ctx, func(err error) { failures <- err })
+	}()
+	defer func() { cancel(); <-done }()
+	for i := range 2 {
+		if i == 1 {
+			u.RequestRefresh()
+		}
+		select {
+		case err := <-failures:
+			if status := u.Status(); status.Phase != "failed" || status.CheckedAt == nil {
+				t.Fatalf("failed update status unavailable: %+v", status)
+			}
+			if err == nil {
+				t.Fatal("unexpected successful refresh")
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("worker did not check before its daily timer")
+		}
+	}
+}

@@ -1,19 +1,19 @@
-import { HostAgentPanel, HostCoreInstallation } from "./HostAgent";
+import { HostAgentPanel } from "./HostAgent";
+import { CoreMaterializedOutboundsSection } from "./CoreOutboundsSection";
+import {
+  AgentDeploymentGuide,
+  ServerOnboardingWizard,
+} from "./ServerOnboardingWizard";
 import { NetworkMonitor } from "./NetworkMonitor";
+import { useSaveNotice } from "./useSaveNotice";
 import { ResourceToolbar, SearchField } from "@/ui-patterns/resource-toolbar";
 import { ItemCount } from "@/ui-patterns/item-count";
 import { ScrollableTabsList } from "@/ui-patterns/scrollable-tabs-list";
 import { InventoryEditor, type InventoryEditTask } from "./InventoryEditor";
 import { loadInfrastructure, coreName } from "./infrastructure-data";
 export { loadInfrastructure, coreName } from "./infrastructure-data";
-import {
-  Card,
-  CardHeader,
-  CardTitle,
-  CardDescription,
-  CardAction,
-  CardContent,
-} from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
+import { cn } from "@/lib/utils";
 import {
   Accordion,
   AccordionContent,
@@ -22,7 +22,6 @@ import {
 } from "@/components/ui/accordion";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
-import { PasswordInput } from "@/ui-patterns/password-input";
 import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs";
 import { ActionButton } from "@/ui-patterns/actions";
 import { AppField, AppForm, useForm } from "@/ui-patterns/form";
@@ -32,11 +31,13 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   ArrowRight,
+  Cpu,
   Server as CloudServerOutlined,
   Pencil as EditOutlined,
   KeyRound as KeyOutlined,
   Plus as PlusOutlined,
   RotateCw as ReloadOutlined,
+  Route,
 } from "lucide-react";
 import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { PolicyDateInput } from "./PolicyDateInput";
@@ -65,10 +66,31 @@ import { ServerResourceOverview, CoreStatusSummary, ServerSetupTip } from "./Ser
 import type {
   AgentState,
   CoreInstance,
+  EndpointBoundRoute,
   HostRecord,
   Infrastructure,
   ManagedEndpoint,
 } from "./types";
+
+function endpointBoundRouteList(ep: ManagedEndpoint): EndpointBoundRoute[] {
+  if (ep.boundRoutes && ep.boundRoutes.length > 0) {
+    return ep.boundRoutes;
+  }
+  return ep.boundRoute ? [ep.boundRoute] : [];
+}
+
+function collectBoundRoutes(endpoints: ManagedEndpoint[]): EndpointBoundRoute[] {
+  const seen = new Map<string, EndpointBoundRoute>();
+  for (const ep of endpoints) {
+    for (const bound of endpointBoundRouteList(ep)) {
+      const prev = seen.get(bound.id);
+      if (!prev || (!prev.enabled && bound.enabled)) {
+        seen.set(bound.id, bound);
+      }
+    }
+  }
+  return Array.from(seen.values());
+}
 function workspaceOwnership(
   inventory: Infrastructure,
   hostId: string,
@@ -90,6 +112,19 @@ function inventoryTaskScope(task: Pick<InventoryEditTask, "kind" | "value" | "ho
     instanceId: task.kind === "core-instances" ? task.value?.id : task.instanceId,
   };
 }
+type CoreReturnOrigin =
+  | { kind: "inventory"; tab: InventoryEditTask["kind"] }
+  | { kind: "host"; hostId: string; section: ServerWorkspaceSection }
+  | { kind: "external"; hash: string; label: string };
+
+function externalReturnLabel(hash: string): string {
+  const path = hash.split("?")[0];
+  if (path === "#routes") return "返回转发路径";
+  if (path === "#published-routes") return "返回线路";
+  if (path === "#fleet") return "返回执行任务";
+  return "返回服务器清单";
+}
+
 const requestedServerSetup = (hash: string) => {
   return hash.split("?")[0] === "#servers" ? hash : null;
 };
@@ -98,11 +133,16 @@ export function ServersPage() {
   const workspace = useContext(WorkspaceHistoryContext);
   const [requestedSetup, setRequestedSetup] = useState(() => requestedServerSetup(location.hash));
   const editSequence = useRef(0);
-  const knownViews = useRef(new Map<string, { host: HostRecord | null; instance: CoreInstance | null; section: ServerWorkspaceSection }>());
+  const knownViews = useRef(new Map<string, { host: HostRecord | null; instance: CoreInstance | null; section: ServerWorkspaceSection; coreReturnOrigin: CoreReturnOrigin | null }>());
   const pendingView = useRef<{ hash: string; complete: () => void } | null>(null);
   const accepted = (hash: string) => {
     ++editSequence.current;
-    if (workspace) { setEntity(null); setEnrollmentOpen(false); }
+    if (workspace) {
+      setEntity(null);
+      setEnrollmentOpen(false);
+      setAddServerWizardOpen(false);
+      setInlineOnboardingActive(false);
+    }
     const pending = pendingView.current;
     pendingView.current = null;
     if (pending?.hash === hash) {
@@ -110,8 +150,14 @@ export function ServersPage() {
       setRequestedSetup(null);
     } else {
       const known = knownViews.current.get(hash);
-      if (known && (workspace || (!entity && !enrollmentOpen))) show(known.host, known.instance, known.section);
-      else setRequestedSetup(requestedServerSetup(hash));
+      if (
+        known &&
+        (workspace || (!entity && !enrollmentOpen && !addServerWizardOpen && !inlineOnboardingActive))
+      ) {
+        show(known.host, known.instance, known.section, known.coreReturnOrigin);
+      } else {
+        setRequestedSetup(requestedServerSetup(hash));
+      }
     }
   };
   const replaceView = useWorkspaceViewEntry(accepted);
@@ -143,10 +189,25 @@ export function ServersPage() {
   const sectionTabs = useRef(new Map<string, HTMLButtonElement>());
   const shortcutDestination = useRef<ServerWorkspaceSection | null>(null);
   const [entity, setEntity] = useState<InventoryEditTask | null>(null);
+  const lastEditorPresentation = useRef<"dialog" | "page">("dialog");
+  if (entity) {
+    lastEditorPresentation.current = entity.kind === "hosts" ? "dialog" : "page";
+  }
   const [host, setHost] = useState<HostRecord | null>(null);
   const [instance, setInstance] = useState<CoreInstance | null>(null);
+  const [coreReturnOrigin, setCoreReturnOrigin] = useState<CoreReturnOrigin | null>(null);
+  const [coreTab, setCoreTab] = useState<"overview" | "settings" | "diagnostics" | "logs">("overview");
   const [section, setSection] = useState<ServerWorkspaceSection>("overview");
   const [enrollmentOpen, setEnrollmentOpen] = useState(false);
+  const [addServerWizardOpen, setAddServerWizardOpen] = useState(false);
+  const [inlineOnboardingActive, setInlineOnboardingActive] = useState(false);
+  const saveNotice = useSaveNotice(
+    entity || (addServerWizardOpen ? "add-server-wizard" : null),
+  );
+  const [relayEndpoint, setRelayEndpoint] = useState<{
+    id: string;
+    name: string;
+  } | null>(null);
   const [createdCores, setCreatedCores] = useState<CoreInstance[]>([]);
   const [createdHosts, setCreatedHosts] = useState<HostRecord[]>([]);
   // Retain display identity only. Revealed values and revision tokens belong to
@@ -201,7 +262,7 @@ export function ServersPage() {
       const cores = Math.min(current["core-instances"], Math.max(1, Math.ceil(visibleInstances.length / 10)));
       const endpoints = Math.min(current["managed-endpoints"], Math.max(1, Math.ceil(visibleEndpoints.length / 10)));
       return cores === current["core-instances"] && endpoints === current["managed-endpoints"] ? current :
-        { "core-instances": cores, "managed-endpoints": endpoints };
+        { ...current, "core-instances": cores, "managed-endpoints": endpoints };
     });
   }, [visibleInstances.length, visibleEndpoints.length]);
   const changeSearch = (value: string) => {
@@ -260,39 +321,117 @@ export function ServersPage() {
     const unseenHosts = createdHosts.filter((created) => !query.data!.hosts.some((saved) => saved.id === created.id));
     if (unseenHosts.length !== createdHosts.length) setCreatedHosts(unseenHosts);
   }, [query.data, query.isFetching, query.isError, query.isPaused, createdCores, createdHosts, savedListeners]);
-  const show = (selectedHost: HostRecord | null, selectedCore: CoreInstance | null, selectedSection: ServerWorkspaceSection = "overview") => {
+  const show = (
+    selectedHost: HostRecord | null,
+    selectedCore: CoreInstance | null,
+    selectedSection: ServerWorkspaceSection = "overview",
+    nextReturnOrigin: CoreReturnOrigin | null = null,
+  ) => {
     ++editSequence.current;
     setEditError(null);
     setRequestedSetup(null);
     setHost(selectedHost);
     setInstance(selectedCore);
+    setCoreReturnOrigin(selectedCore ? nextReturnOrigin : null);
     setSection(selectedSection);
     if (scopeIssue && selectedHost?.id === host?.id && selectedCore?.id === instance?.id) knownViews.current.delete(location.hash);
-    else knownViews.current.set(location.hash, { host: selectedHost, instance: selectedCore, section: selectedSection });
+    else knownViews.current.set(location.hash, {
+      host: selectedHost,
+      instance: selectedCore,
+      section: selectedSection,
+      coreReturnOrigin: selectedCore ? nextReturnOrigin : null,
+    });
     if (knownViews.current.size > 32) knownViews.current.delete(knownViews.current.keys().next().value!);
   };
   const openHost = (value: HostRecord) => {
     pageOpener.current = { hostId: value.id };
-    navigate(serverWorkspaceHash(value.id), () => show(value, null));
+    navigate(serverWorkspaceHash(value.id), () => show(value, null, "overview", null));
   };
-  const openInstance = (value: CoreInstance) => {
+  const openCurrentHost = () => {
+    if (!host) return;
+    const currentHost = data?.hosts.find((candidate) => candidate.id === host.id) || host;
+    navigate(serverWorkspaceHash(currentHost.id), () => show(currentHost, null, "overview", null));
+  };
+  const resolveCoreOrigin = (targetHostId: string, createdId?: string): CoreReturnOrigin => {
+    if (!host) {
+      if (createdId) pageOpener.current = { instanceId: createdId };
+      return { kind: "inventory", tab };
+    }
+    if (!instance) return { kind: "host", hostId: host.id, section };
+    if (targetHostId === host.id && coreReturnOrigin) return coreReturnOrigin;
+    return { kind: "host", hostId: targetHostId, section: "cores" };
+  };
+  const openInstance = (
+    value: CoreInstance,
+    initialTab: "overview" | "settings" | "diagnostics" | "logs" = "overview",
+  ) => {
     const selectedHost = data?.hosts.find((candidate) => candidate.id === value.hostId);
     if (!selectedHost) { setEditError(new Error("找不到此核心所属的服务器，请刷新服务器清单。")); return; }
-    if (!host) pageOpener.current = { instanceId: value.id };
-    navigate(serverWorkspaceHash(value.hostId, value.id), () => show(selectedHost, value, "cores"));
+    const nextOrigin = resolveCoreOrigin(value.hostId, !host ? value.id : undefined);
+    setCoreTab(initialTab);
+    navigate(serverWorkspaceHash(value.hostId, value.id), () => show(selectedHost, value, "cores", nextOrigin));
   };
+  const handleCoreCreated = (created: CoreInstance) => {
+    setCreatedCores((current) => [...current.filter((saved) => saved.id !== created.id), created]);
+    const selectedHost = data?.hosts.find((value) => value.id === created.hostId);
+    if (selectedHost) {
+      const nextOrigin = resolveCoreOrigin(selectedHost.id, !host ? created.id : undefined);
+      setCoreTab("overview");
+      replaceView(serverWorkspaceHash(selectedHost.id, created.id), () => {
+        focusAfterSave.current = true;
+        show(selectedHost, created, "cores", nextOrigin);
+      });
+    }
+  };
+  const coreReturnLabel = !host || !instance
+    ? "返回核心列表"
+    : coreReturnOrigin?.kind === "inventory"
+      ? coreReturnOrigin.tab === "core-instances"
+        ? "返回核心实例"
+        : coreReturnOrigin.tab === "managed-endpoints"
+          ? "返回监听端点"
+          : "返回服务器清单"
+      : coreReturnOrigin?.kind === "external"
+        ? coreReturnOrigin.label
+        : coreReturnOrigin?.kind === "host" && coreReturnOrigin.hostId === host.id && coreReturnOrigin.section === "overview"
+          ? `返回 ${host.name}`
+          : "返回核心列表";
   const closeInstance = () => {
     if (!host || !instance) return;
+    if (coreReturnOrigin?.kind === "inventory") {
+      const targetTab = coreReturnOrigin.tab;
+      pageOpener.current = { instanceId: instance.id };
+      navigate("#servers", () => {
+        setTab(targetTab);
+        show(null, null, "overview", null);
+      });
+      return;
+    }
+    if (coreReturnOrigin?.kind === "external") {
+      const targetHash = coreReturnOrigin.hash;
+      if (targetHash.split("?")[0] === "#servers") {
+        navigate(targetHash, () => setRequestedSetup(targetHash));
+      } else if (workspace?.current) {
+        workspace.current.navigate(targetHash);
+      } else if (!hasUnsavedChanges()) {
+        location.hash = targetHash;
+      }
+      return;
+    }
+    const targetSection =
+      coreReturnOrigin?.kind === "host" && coreReturnOrigin.hostId === host.id
+        ? coreReturnOrigin.section
+        : "cores";
     hostResumeAction.current = `instance:${instance.id}`;
-    navigate(serverWorkspaceHash(host.id, undefined, "cores"), () => show(host, null, "cores"));
+    navigate(serverWorkspaceHash(host.id, undefined, targetSection), () => show(host, null, targetSection, null));
   };
-  const backToList = () => navigate("#servers", () => show(null, null));
+  const backToList = () => navigate("#servers", () => show(null, null, "overview", null));
   const changeSection = (value: string, fromShortcut = false) => {
     if (!host) return;
     const next = value as ServerWorkspaceSection;
     navigate(serverWorkspaceHash(host.id, instance?.id, next), () => {
       shortcutDestination.current = fromShortcut ? next : null;
-      show(host, instance, next);
+      show(host, instance, next, coreReturnOrigin);
     });
   };
   useLayoutEffect(() => {
@@ -302,7 +441,7 @@ export function ServersPage() {
       sectionTabs.current.get(destination)?.focus({ preventScroll: true });
   }, [section, host?.id, instance?.id]);
   const label = tab === "hosts" ? "服务器" : tab === "core-instances" ? "核心实例" : "监听端点";
-  const edit = async (value: HostRecord | CoreInstance | ManagedEndpoint | null, kind: InventoryEditTask["kind"] = tab, hostId?: string, instanceId?: string) => {
+  const edit = async (value: HostRecord | CoreInstance | ManagedEndpoint | null, kind: InventoryEditTask["kind"] = tab, hostId?: string, instanceId?: string, copy = false) => {
     const target = inventoryTaskScope({ kind, value, hostId, instanceId });
     const issue = readScopeIssue(target);
     if (issue) { setEditError(new Error(issue)); return; }
@@ -311,21 +450,59 @@ export function ServersPage() {
     setEditError(null);
     try {
       const full = kind === "managed-endpoints" && value
-        ? await request<ManagedEndpoint>(`/managed-endpoints/${encodeURIComponent(value.id)}/reveal`)
+        ? await request<ManagedEndpoint>(`/managed-endpoints/${encodeURIComponent(value.id)}${copy ? "" : "/reveal"}`)
         : value;
       if (sequence !== editSequence.current) return;
       const latestIssue = readScopeIssue(target);
       if (latestIssue) { setEditError(new Error(latestIssue)); return; }
-      setEntity({ kind, value: full, hostId, instanceId,
-        id: value?.id || newID(kind === "hosts" ? "host" : kind === "core-instances" ? "core" : "endpoint") });
+      if (copy && full && kind === "managed-endpoints") {
+        const original = full as ManagedEndpoint;
+        if (original.instanceId !== instanceId) {
+          setEditError(new Error("监听端点已移动，请刷新清单后再复制"));
+          return;
+        }
+        if (original.connection.protocol === "cloudflared") return;
+        const id = newID("endpoint");
+        const connection = {
+          ...original.connection, uuid: undefined, username: undefined, password: undefined,
+          sshPrivateKey: undefined, sshPrivateKeyPassphrase: undefined,
+        };
+        if (connection.hysteria2?.obfs) {
+          connection.hysteria2 = { ...connection.hysteria2, obfs: { ...connection.hysteria2.obfs, password: "" } };
+        }
+        if (connection.tls?.reality) {
+          connection.tls = { ...connection.tls, reality: { publicKey: "", shortId: "" } };
+        }
+        const endpointCopy: ManagedEndpoint = {
+          ...original, id, name: `${original.name} 副本`, revisionToken: undefined,
+          realityServer: undefined, tlsEchKeyPem: undefined, connection,
+          shadowTls: original.shadowTls ? { ...original.shadowTls, password: undefined } : undefined,
+        };
+        setEntity({ kind, value: null, endpointCopy, hostId, instanceId, id });
+      } else if (copy && full && kind === "core-instances") {
+        const original = full as CoreInstance;
+        const id = newID("core");
+        const coreCopy = { ...original, id, name: `${coreName(original)} 副本` };
+        setEntity({ kind, value: null, coreCopy, hostId: original.hostId, id });
+      } else {
+        setEntity({ kind, value: full, hostId, instanceId,
+          id: value?.id || newID(kind === "hosts" ? "host" : kind === "core-instances" ? "core" : "endpoint") });
+      }
     } catch (error) { if (sequence === editSequence.current) setEditError(error as Error); }
   };
   useEffect(() => {
-    if (requestedSetup === null || entity || enrollmentOpen || location.hash !== requestedSetup) return;
+    if (
+      requestedSetup === null ||
+      entity ||
+      enrollmentOpen ||
+      addServerWizardOpen ||
+      inlineOnboardingActive ||
+      location.hash !== requestedSetup
+    ) return;
     const origin = requestedSetup;
     const context = readServerWorkspace(origin);
     if (context?.hostId === null) {
-      replaceView(origin, () => show(null, null));
+      replaceView(origin, () => show(null, null, "overview", null));
       return;
     }
     // External deep links require a successful authoritative inventory. Local
@@ -335,14 +512,28 @@ export function ServersPage() {
     const selectedInstance = context?.instanceId ? query.data.instances.find((candidate) => candidate.id === context.instanceId) : null;
     if (!context || !selectedHost || (context.instanceId && (!selectedInstance || selectedInstance.hostId !== selectedHost.id))) {
       replaceView(origin, () => {
-        show(null, null);
+        show(null, null, "overview", null);
         knownViews.current.delete(origin);
         setEditError(new Error("找不到匹配的服务器与核心，请从服务器清单重新选择。"));
       });
       return;
     }
-    replaceView(origin, () => show(selectedHost, selectedInstance || null, context.section));
-  }, [requestedSetup, entity, enrollmentOpen, query.data, query.isSuccess, query.isFetching, query.isPaused, query.isError, replaceView]);
+    replaceView(origin, () => {
+      if (selectedInstance) {
+        setCoreTab("overview");
+        const returnOrigin: CoreReturnOrigin = context.returnTo
+          ? {
+              kind: "external",
+              hash: context.returnTo,
+              label: externalReturnLabel(context.returnTo),
+            }
+          : { kind: "host", hostId: selectedHost.id, section: "cores" };
+        show(selectedHost, selectedInstance, context.section, returnOrigin);
+      } else {
+        show(selectedHost, null, context.section, null);
+      }
+    });
+  }, [requestedSetup, entity, enrollmentOpen, addServerWizardOpen, inlineOnboardingActive, query.data, query.isSuccess, query.isFetching, query.isPaused, query.isError, replaceView]);
   useLayoutEffect(() => {
     // Editors keep their invoking action mounted. Page navigation instead puts
     // keyboard focus at the new workspace or the exact restored list action.
@@ -357,9 +548,10 @@ export function ServersPage() {
         target.focus({ preventScroll: true });
     });
   }, [host?.id, instance?.id]);
-  const records = host && data ? data.deployments.filter((deployment) => deployment.ir.programs.some((program) => program.instance.hostId === host.id)) : [];
   const hostCores = host && data ? data.instances.filter((core) => core.hostId === host.id) : [];
-  const hostListeners = host && data ? data.endpoints.filter((endpoint) => hostCores.some((core) => core.id === endpoint.instanceId)) : [];
+  const hostCoreIds = new Set(hostCores.map((core) => core.id));
+  const hostListeners = host && data ? data.endpoints.filter((endpoint) => hostCoreIds.has(endpoint.instanceId)) : [];
+  const hostRoutes = host ? collectBoundRoutes(hostListeners) : [];
   const chooseCore = () => {
     if (!host || scopeIssue) return;
     // A chooser must clear a previously visited core, including when the
@@ -380,97 +572,159 @@ export function ServersPage() {
       }
     } else chooseCore();
   };
-  const coreList = host && data ? (<>
-            <Section
-              title="核心实例"
-              description={
-                data.instances.some((i) => i.hostId === host!.id)
-                  ? undefined
-                  : "先添加核心，再配置监听端点"
-              }
-              extra={
-                <ActionButton
-                  disabled={!!scopeIssue}
-                  ref={(node) => {
-                    if (node) hostActions.current.set("add-core", node);
-                    else hostActions.current.delete("add-core");
-                  }}
-                  onClick={() => {
-                    hostResumeAction.current = "add-core";
-                    edit(null, "core-instances", host!.id);
-                  }}
-                  variant={section === "overview" || data.instances.some((i) => i.hostId === host!.id) ? "outline" : "default"}
-                >
-                  <PlusOutlined aria-hidden="true" />添加核心
-                </ActionButton>
-              }
-            >
-              {data.instances
-                .filter((i) => i.hostId === host!.id)
-                .map((i) => (
-                  <div
-                    className="subscription-row flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-background p-4"
-                    key={i.id}
+  const coreList = host && data ? (() => {
+    const hostCoresList = data.instances.filter((i) => i.hostId === host!.id);
+    return (
+      <Section
+        title="核心实例"
+        variant="plain"
+        extra={
+          <ActionButton
+            disabled={!!scopeIssue}
+            ref={(node) => {
+              if (node) hostActions.current.set("add-core", node);
+              else hostActions.current.delete("add-core");
+            }}
+            onClick={() => {
+              hostResumeAction.current = "add-core";
+              edit(null, "core-instances", host!.id);
+            }}
+            variant={section === "overview" || hostCoresList.length ? "outline" : "default"}
+            size="sm"
+          >
+            <PlusOutlined aria-hidden="true" />添加核心
+          </ActionButton>
+        }
+      >
+        {hostCoresList.length ? (
+          <div className="divide-y overflow-hidden rounded-lg border bg-card">
+            {hostCoresList.map((i) => (
+              <div
+                className={cn(
+                  "subscription-row grid gap-4 px-5 py-4 lg:items-center",
+                  section === "overview"
+                    ? "lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_auto]"
+                    : "lg:grid-cols-[minmax(0,1fr)_auto]",
+                )}
+                key={i.id}
+              >
+                <div className="subscription-info min-w-0 space-y-1.5">
+                  <h3 className="text-sm font-semibold text-foreground">{coreName(i)}</h3>
+                  <p className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground">
+                    <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] font-medium text-muted-foreground">
+                      {i.adapterId.replace(/^routeweaver\//, "")}
+                    </span>
+                    <span>版本 {i.version}</span>
+                    <span>
+                      {data.endpoints.filter((e) => e.instanceId === i.id).length} 个监听端点
+                    </span>
+                  </p>
+                </div>
+                {section === "overview" && <CoreStatusSummary instanceId={i.id} />}
+                <div className="flex flex-wrap items-center gap-2 lg:justify-end">
+                  <ActionButton
+                    disabled={!!scopeIssue}
+                    aria-label={`为 ${coreName(i)} 添加监听端点`}
+                    ref={(node) => {
+                      if (node) hostActions.current.set(i.id, node);
+                      else hostActions.current.delete(i.id);
+                    }}
+                    onClick={() => {
+                      hostResumeAction.current = i.id;
+                      edit(null, "managed-endpoints", host!.id, i.id);
+                    }}
+                    variant="outline"
+                    size="sm"
                   >
-                    <div className="subscription-info min-w-0 space-y-1">
-                      <h3 className="text-sm font-semibold">{coreName(i)}</h3>
-                      <p>
-                        <span className="block">版本 {i.version}</span>
-                        {
-                          data.endpoints.filter((e) => e.instanceId === i.id)
-                            .length
-                        }{" "}
-                        个监听端点
-                      </p>
-                    </div>
-                    {section === "overview" && <CoreStatusSummary instanceId={i.id} />}
-                    <div className={"flex flex-wrap items-center gap-2"}>
-                      <ActionButton
-                        disabled={!!scopeIssue}
-                        aria-label={`为 ${coreName(i)} 添加监听端点`}
-                        ref={(node) => {
-                          if (node) hostActions.current.set(i.id, node);
-                          else hostActions.current.delete(i.id);
-                        }}
-                        onClick={() => {
-                          hostResumeAction.current = i.id;
-                          edit(null, "managed-endpoints", host!.id, i.id);
-                        }}
-                        variant="outline"
-                      >
-                        <PlusOutlined aria-hidden="true" />添加监听端点
-                      </ActionButton>
-                      <ActionButton
-                        ref={(node) => {
-                          if (node) hostActions.current.set(`instance:${i.id}`, node);
-                          else hostActions.current.delete(`instance:${i.id}`);
-                        }}
-                        onClick={() => openInstance(i)}
-                        variant={section === "overview" ? "outline" : "default"}
-                      >
-                        管理核心
-                      </ActionButton>
-                    </div>
-                  </div>
-                ))}
-            </Section>
-  </>) : null;
+                    <PlusOutlined aria-hidden="true" />添加监听端点
+                  </ActionButton>
+                  <ActionButton
+                    ref={(node) => {
+                      if (node) hostActions.current.set(`instance:${i.id}`, node);
+                      else hostActions.current.delete(`instance:${i.id}`);
+                    }}
+                    onClick={() => openInstance(i)}
+                    variant={section === "overview" ? "outline" : "default"}
+                    size="sm"
+                  >
+                    管理核心
+                  </ActionButton>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <EmptyState
+            icon={<Cpu aria-hidden="true" />}
+            title="暂无核心实例"
+            description="添加核心后，即可在此服务器配置监听端点。"
+          />
+        )}
+      </Section>
+    );
+  })() : null;
+  const showInlineOnboarding = Boolean(
+    data && (data.hosts.length === 0 || inlineOnboardingActive),
+  );
+  const handleWizardHostRegistered = (created: HostRecord, inline: boolean) => {
+    setCreatedHosts((current) => [
+      ...current.filter((saved) => saved.id !== created.id),
+      created,
+    ]);
+    if (inline) setInlineOnboardingActive(true);
+    saveNotice(`服务器「${created.name}」已保存`);
+  };
+  const handleWizardOpenHost = (
+    created: HostRecord,
+    nextAction: "overview" | "add-core",
+  ) => {
+    setAddServerWizardOpen(false);
+    setInlineOnboardingActive(false);
+    setCreatedHosts((current) => [
+      ...current.filter((saved) => saved.id !== created.id),
+      created,
+    ]);
+    client.invalidateQueries({ queryKey: ["host-agent", created.id] });
+    replaceView(serverWorkspaceHash(created.id), () => {
+      focusAfterSave.current = true;
+      show(created, null, "overview", null);
+      if (nextAction === "add-core") {
+        hostResumeAction.current = "setup-core";
+        setRequestedSetup(null);
+        ++editSequence.current;
+        setEditError(null);
+        setEntity({
+          kind: "core-instances",
+          value: null,
+          hostId: created.id,
+          id: newID("core"),
+        });
+      }
+    });
+  };
+  const pageEditorOpen = Boolean(entity && entity.kind !== "hosts");
   return (
     <>
+      <div hidden={pageEditorOpen} aria-hidden={pageEditorOpen || undefined} className="min-w-0 space-y-6">
       {!host ? (
         <>
           <ErrorNotice error={editError} />
       <PageHeader
         title="服务器"
         action={
-          <ActionButton
-            leadingIcon={<PlusOutlined aria-hidden="true" />}
-            onClick={() => edit(null)}
-            ref={pageCreateAction}
-            variant="default"
-          >
-            添加{label}
-          </ActionButton>
+          showInlineOnboarding ? undefined : (
+            <ActionButton
+              leadingIcon={<PlusOutlined aria-hidden="true" />}
+              onClick={() => {
+                if (tab === "hosts") setAddServerWizardOpen(true);
+                else edit(null);
+              }}
+              ref={pageCreateAction}
+              variant="default"
+            >
+              添加{label}
+            </ActionButton>
+          )
         }
       />
       {(query.isError || query.isPaused) && data && <Notice tone={query.isError ? "warning" : "info"}>
@@ -478,108 +732,237 @@ export function ServersPage() {
         {query.isError && <p>{query.error.message}</p>}
         <ActionButton onClick={() => query.refetch()} variant="outline" size="sm">刷新服务器清单</ActionButton>
       </Notice>}
-      <QueryState
-        loading={query.isPending}
-        paused={query.isPaused}
-        loadingLayout="cards"
-        error={data ? null : query.error}
-        retry={() => query.refetch()}
-      >
-        {data && (
-          <Section variant="plain">
-            <Tabs
-              value={tab}
-              onValueChange={(value) => setTab(value as InventoryEditTask["kind"])}
-              defaultValue={"hosts"}
-              className="w-full gap-6"
-            >
-              <ScrollableTabsList>
-                <TabsTrigger
-                  key={"hosts"}
-                  value={"hosts"}
-                >{`服务器 ${data.hosts.length}`}</TabsTrigger>
-                <TabsTrigger
-                  key={"core-instances"}
-                  value={"core-instances"}
-                >{`核心实例 ${data.instances.length}`}</TabsTrigger>
-                <TabsTrigger
-                  key={"managed-endpoints"}
-                  value={"managed-endpoints"}
-                >{`监听端点 ${data.endpoints.length}`}</TabsTrigger>
+      {relayEndpoint && (
+        <Notice
+          tone="success"
+          title={`监听端点「${relayEndpoint.name}」已保存`}
+          action={
+            <div className="flex flex-wrap gap-2">
+              <ActionButton asChild variant="outline" size="sm">
+                <a
+                  href={`#published-routes?entryEndpoint=${encodeURIComponent(relayEndpoint.id)}`}
+                >
+                  继续开通单机公开线路
+                </a>
+              </ActionButton>
+              <ActionButton
+                variant="ghost"
+                size="sm"
+                onClick={() => setRelayEndpoint(null)}
+              >
+                关闭
+              </ActionButton>
+            </div>
+          }
+        />
+      )}
+      <Section variant="plain" className="space-y-5">
+        {showInlineOnboarding ? (
+          <ServerOnboardingWizard
+            mode="inline"
+            onHostRegistered={(created) =>
+              handleWizardHostRegistered(created, true)
+            }
+            onOpenHost={handleWizardOpenHost}
+          />
+        ) : (
+          <Tabs
+            value={tab}
+            onValueChange={(value) => setTab(value as InventoryEditTask["kind"])}
+            defaultValue={"hosts"}
+          >
+            <div className="border-b">
+              <ScrollableTabsList variant="line" className="gap-5 px-0">
+                <TabsTrigger key={"hosts"} value={"hosts"} className="group">
+                  {data ? (
+                    <>
+                      服务器{" "}
+                      <span className="rounded-full bg-muted px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-muted-foreground group-data-active:bg-foreground/8 group-data-active:text-foreground">
+                        {data.hosts.length}
+                      </span>
+                    </>
+                  ) : (
+                    "服务器"
+                  )}
+                </TabsTrigger>
+                <TabsTrigger key={"core-instances"} value={"core-instances"} className="group">
+                  {data ? (
+                    <>
+                      核心实例{" "}
+                      <span className="rounded-full bg-muted px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-muted-foreground group-data-active:bg-foreground/8 group-data-active:text-foreground">
+                        {data.instances.length}
+                      </span>
+                    </>
+                  ) : (
+                    "核心实例"
+                  )}
+                </TabsTrigger>
+                <TabsTrigger key={"managed-endpoints"} value={"managed-endpoints"} className="group">
+                  {data ? (
+                    <>
+                      监听端点{" "}
+                      <span className="rounded-full bg-muted px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-muted-foreground group-data-active:bg-foreground/8 group-data-active:text-foreground">
+                        {data.endpoints.length}
+                      </span>
+                    </>
+                  ) : (
+                    "监听端点"
+                  )}
+                </TabsTrigger>
               </ScrollableTabsList>
-              {(tab === "hosts" ? data.hosts.length : tab === "core-instances" ? data.instances.length : data.endpoints.length) > 0 && (
+            </div>
+            <QueryState
+              loading={query.isPending}
+              paused={query.isPaused}
+              loadingLayout={tab === "hosts" ? "cards" : "table"}
+              error={data ? null : query.error}
+              retry={() => query.refetch()}
+            >
+              {data && (
+                <>
+                {(tab === "hosts" ? data.hosts.length : tab === "core-instances" ? data.instances.length : data.endpoints.length) > 0 && (
                 <ResourceToolbar label={`查找${tab === "hosts" ? "服务器" : tab === "core-instances" ? "核心实例" : "监听端点"}`}
                   search={<SearchField ref={inventorySearch} type="search"
                     aria-label={`搜索${tab === "hosts" ? "服务器" : tab === "core-instances" ? "核心实例" : "监听端点"}`}
                     placeholder={tab === "hosts" ? "搜索名称或地址" : tab === "core-instances" ? "搜索名称、服务器或版本" : "搜索名称、服务器、地址或协议"}
                     value={searches[tab]} onValueChange={changeSearch} />}
-                  summary={tab === "hosts" ? <ItemCount total={data.hosts.length} unit="台服务器"
-                    matched={term("hosts") ? visibleHosts.length : undefined} /> : undefined}
+                  summary={
+                    term(tab) ? (
+                      tab === "hosts" ? (
+                        <ItemCount total={data.hosts.length} matched={visibleHosts.length} unit="台服务器" />
+                      ) : tab === "core-instances" ? (
+                        <ItemCount total={data.instances.length} matched={visibleInstances.length} unit="个核心实例" />
+                      ) : (
+                        <ItemCount total={data.endpoints.length} matched={visibleEndpoints.length} unit="个端点" />
+                      )
+                    ) : undefined
+                  }
                 />
               )}
               <TabsContent key={"hosts"} value={"hosts"}>
-                {data.hosts.length ? (visibleHosts.length ?
+                {visibleHosts.length ?
                   <div className="server-grid grid gap-4 md:grid-cols-2 xl:grid-cols-3">
                     {visibleHosts.map((value) => {
                       const cores = data.instances.filter((core) => core.hostId === value.id);
-                      const listeners = data.endpoints.filter((endpoint) => cores.some((core) => core.id === endpoint.instanceId));
-                      const paths = data.deployments.filter((deployment) => deployment.ir.programs.some((program) => program.instance.hostId === value.id));
-                      const nextStep = !cores.length ? "添加运行核心" : !listeners.length ? "设置监听入口" : !paths.length ? "配置转发路径" : "查看配置与节点上报";
+                      const coreIds = new Set(cores.map((core) => core.id));
+                      const listeners = data.endpoints.filter((endpoint) => coreIds.has(endpoint.instanceId));
+                      const paths = collectBoundRoutes(listeners);
+                      const nextStep = !cores.length ? "添加运行核心" : !listeners.length ? "设置监听入口" : !paths.length ? "创建线路" : "查看配置与节点上报";
+                      const coreAdapters = Array.from(
+                        new Set(cores.map((core) => core.adapterId.replace(/^routeweaver\//, ""))),
+                      ).join(", ");
+                      const listenerPreview = listeners[0]
+                        ? listeners[0].tun
+                          ? listeners[0].tun.interfaceName
+                          : listeners[0].connection.protocol === "cloudflared"
+                            ? "cloudflared"
+                            : `${listeners[0].connection.protocol}:${listeners[0].connection.port}`
+                        : "";
                       return (
-                      <Card className="server-card min-w-0" key={value.id}>
-                        <CardHeader>
-                          <CardTitle>
+                      <Card className="server-card flex min-w-0 flex-col justify-between gap-0 overflow-hidden rounded-lg border bg-card py-0 shadow-none transition-colors hover:border-foreground/20" key={value.id}>
+                        <div className="flex items-start justify-between gap-3 px-5 pt-4 pb-3.5">
+                          <div className="min-w-0 space-y-1">
                             <button
-                              className="table-name inline-flex min-w-0 items-center gap-2 rounded-sm text-left font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                              type="button"
+                              className="table-name inline-flex min-w-0 items-center gap-2 rounded-sm text-left text-[15px] font-semibold tracking-tight text-foreground transition-colors hover:text-primary outline-none focus-visible:ring-2 focus-visible:ring-ring"
                               ref={(node) => { if (node) listActions.current.set(`host:${value.id}`, node); else listActions.current.delete(`host:${value.id}`); }}
                               onClick={() => openHost(value)}
                             >
-                              <CloudServerOutlined
-                                className="size-4 shrink-0 text-muted-foreground"
-                                aria-hidden="true"
-                              />
                               <span className="break-words">{value.name}</span>
                             </button>
-                          </CardTitle>
-                          <CardDescription className="server-address break-all pl-6">
-                            {value.address}
-                          </CardDescription>
-                          <CardAction>
-                            <ActionButton
-                              leadingIcon={<EditOutlined aria-hidden="true" />}
-                              aria-label={`编辑服务器 ${value.name}`}
-                              onClick={() => edit(value)}
-                              variant="ghost"
-                            />
-                          </CardAction>
-                        </CardHeader>
-                        <CardContent className="space-y-4">
-                          <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
-                            <span>{cores.length} 个已登记核心</span>
-                            <span>{listeners.length} 个已保存监听</span>
-                            <span>{paths.length} 条已保存路径</span>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p className="server-address break-all font-mono text-xs text-muted-foreground">
+                                {value.address}
+                              </p>
+                              {value.group && (
+                                <Badge variant="secondary" className="h-5 px-1.5 text-[11px] font-normal">
+                                  {value.group}
+                                </Badge>
+                              )}
+                            </div>
                           </div>
-                          <p className="text-sm">下一步：{nextStep}</p>
-                          <ActionButton onClick={() => openHost(value)} aria-label={`进入服务器 ${value.name}`} variant="ghost" className="justify-start -ml-3">
-                            进入服务器 <ArrowRight aria-hidden="true" />
+                          <ActionButton
+                            className="shrink-0"
+                            leadingIcon={<EditOutlined aria-hidden="true" />}
+                            aria-label={`编辑服务器 ${value.name}`}
+                            onClick={() => edit(value)}
+                            variant="ghost"
+                            size="icon-sm"
+                          />
+                        </div>
+                        <div className="divide-y border-t px-5 text-xs">
+                          <div className="flex items-center justify-between gap-3 py-2.5">
+                            <span className="text-muted-foreground">核心实例</span>
+                            <span className="sr-only">{cores.length} 个已添加核心</span>
+                            <span aria-hidden="true" className="flex min-w-0 items-center gap-2">
+                              {cores.length ? (
+                                <>
+                                  <span className="max-w-36 truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+                                    {coreAdapters}
+                                  </span>
+                                  <span className="font-mono text-xs font-medium tabular-nums text-foreground">
+                                    {cores.length}
+                                  </span>
+                                </>
+                              ) : (
+                                <span className="text-muted-foreground">未添加</span>
+                              )}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-3 py-2.5">
+                            <span className="text-muted-foreground">监听端点</span>
+                            <span className="sr-only">{listeners.length} 个已保存监听</span>
+                            <span aria-hidden="true" className="flex min-w-0 items-center gap-2">
+                              {listeners.length ? (
+                                <>
+                                  <span className="max-w-36 truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+                                    {listenerPreview}
+                                    {listeners.length > 1 ? ` +${listeners.length - 1}` : ""}
+                                  </span>
+                                  <span className="font-mono text-xs font-medium tabular-nums text-foreground">
+                                    {listeners.length}
+                                  </span>
+                                </>
+                              ) : (
+                                <span className="text-muted-foreground">未配置</span>
+                              )}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-3 py-2.5">
+                            <span className="text-muted-foreground">关联线路</span>
+                            <span className="sr-only">{paths.length} 条关联线路</span>
+                            <span aria-hidden="true" className="flex min-w-0 items-center gap-2">
+                              {paths.length ? (
+                                <>
+                                  <span className="max-w-36 truncate text-xs font-medium text-foreground">
+                                    {paths[0].name}
+                                    {paths.length > 1 ? ` +${paths.length - 1}` : ""}
+                                  </span>
+                                  <span className="font-mono text-xs font-medium tabular-nums text-foreground">
+                                    {paths.length}
+                                  </span>
+                                </>
+                              ) : (
+                                <span className="text-muted-foreground">未关联</span>
+                              )}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="server-card-footer flex items-center justify-between gap-3 border-t bg-muted/20 px-5 py-2.5">
+                          <p className="text-xs text-muted-foreground">下一步：{nextStep}</p>
+                          <ActionButton
+                            onClick={() => openHost(value)}
+                            aria-label={`进入服务器 ${value.name}`}
+                            variant="ghost"
+                            size="sm"
+                            className="-mr-2 h-7 px-2 text-xs font-medium text-primary hover:bg-primary/10 hover:text-primary"
+                          >
+                            进入服务器 <ArrowRight className="size-3.5" aria-hidden="true" />
                           </ActionButton>
-                        </CardContent>
+                        </div>
                       </Card>
                     ); })}
-                  </div> : searchEmpty("服务器")
-                ) : (
-                  <EmptyState
-                    title="暂无服务器"
-                    action={
-                      <ActionButton
-                        onClick={() => edit(null)}
-                        variant="default"
-                      >
-                        添加服务器
-                      </ActionButton>
-                    }
-                  />
-                )}
+                  </div> : searchEmpty("服务器")}
               </TabsContent>
               <TabsContent key={"core-instances"} value={"core-instances"}>
                 {data.instances.length ? (
@@ -589,7 +972,7 @@ export function ServersPage() {
                     page={pages["core-instances"]}
                     onPageChange={page => setPages(current => ({ ...current, "core-instances": page }))}
                     empty={searchEmpty("核心实例")}
-                    count={{ total: data.instances.length, unit: "个核心实例", filtered: !!term("core-instances") }}
+                    summary={false}
                     minWidth={650}
                     columns={[
                       {
@@ -623,14 +1006,14 @@ export function ServersPage() {
                         render: (_, i) => (
                           <TableRowActions name={coreName(i)}>
                             <ActionButton
-                              onClick={() => openInstance(i)}
+                              onClick={() => openInstance(i, "overview")}
                               variant="outline"
                             >
-                              查看状态
+                              管理核心
                             </ActionButton>
                             <ActionButton
                               aria-label={`编辑 ${coreName(i)}`}
-                              onClick={() => edit(i)}
+                              onClick={() => openInstance(i, "settings")}
                               leadingIcon={<EditOutlined aria-hidden="true" />}
                               variant="ghost"
                             />
@@ -641,14 +1024,35 @@ export function ServersPage() {
                   />
                 ) : (
                   <EmptyState
+                    icon={<Cpu aria-hidden="true" />}
                     title="暂无核心实例"
+                    description={
+                      data.hosts.length
+                        ? "在服务器上部署代理核心实例，用于承载入站监听与流量转发。"
+                        : "需先添加服务器，再在其下创建核心实例。"
+                    }
+                    points={[
+                      "受管 Xray：支持按用户实时计费、在线 IP 限制、并发控制与单入口限速",
+                      "Xray / sing-box：支持 REALITY、Hysteria2 等更多协议与中转转发，提供流量观测",
+                    ]}
                     action={
-                      <ActionButton
-                        onClick={() => edit(null)}
-                        variant="default"
-                      >
-                        添加核心实例
-                      </ActionButton>
+                      !data.hosts.length ? (
+                        <ActionButton
+                          leadingIcon={<ArrowLeft aria-hidden="true" />}
+                          onClick={() => setTab("hosts")}
+                          variant="outline"
+                        >
+                          前往添加服务器
+                        </ActionButton>
+                      ) : (
+                        <ActionButton
+                          leadingIcon={<PlusOutlined aria-hidden="true" />}
+                          onClick={() => edit(null)}
+                          variant="outline"
+                        >
+                          添加核心实例
+                        </ActionButton>
+                      )
                     }
                   />
                 )}
@@ -664,10 +1068,21 @@ export function ServersPage() {
                     page={pages["managed-endpoints"]}
                     onPageChange={page => setPages(current => ({ ...current, "managed-endpoints": page }))}
                     empty={searchEmpty("监听端点")}
-                    count={{ total: data.endpoints.length, unit: "个端点", filtered: !!term("managed-endpoints") }}
+                    summary={false}
                     minWidth={680}
                     columns={[
-                      { title: "\u7AEF\u70B9", accessor: "name" },
+                      {
+                        title: "\u7AEF\u70B9",
+                        render: (_, e) => (
+                          <button
+                            type="button"
+                            className="table-name inline-flex min-w-0 items-center gap-2 rounded-sm text-left text-sm font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            onClick={() => edit(e)}
+                          >
+                            {e.name}
+                          </button>
+                        ),
+                      },
                       {
                         title: "\u670D\u52A1\u5668 / \u6838\u5FC3",
                         render: (_, e) => {
@@ -689,68 +1104,240 @@ export function ServersPage() {
                       },
                       {
                         title: "\u76D1\u542C\u5730\u5740",
-                        render: (_, e) =>
-                          `${e.connection.host}:${e.connection.port}`,
+                        render: (_, e) => (
+                          <span className="font-mono text-xs text-foreground">
+                            {e.tun
+                              ? e.tun.interfaceName
+                              : e.connection.protocol === "cloudflared"
+                                ? "Cloudflare Tunnel"
+                                : `${e.connection.host}:${e.connection.port}`}
+                          </span>
+                        ),
                       },
                       {
                         title: "\u534F\u8BAE",
                         render: (_, e) => (
-                          <Badge variant="secondary">
-                            {e.connection.protocol}
+                          <Badge
+                            variant="secondary"
+                            className={cn(
+                              "text-[11px]",
+                              !e.portForward && "font-mono",
+                            )}
+                          >
+                            {e.portForward ? "固定目标转发" : e.connection.protocol}
                           </Badge>
                         ),
                       },
                       {
+                        title: "绑定线路 / 出站",
+                        render: (_, e) => {
+                          const boundList = endpointBoundRouteList(e);
+                          if (boundList.length === 0) {
+                            return <span className="text-xs text-muted-foreground">未绑定</span>;
+                          }
+                          const visible = boundList.slice(0, 2);
+                          const extra = boundList.length - visible.length;
+                          return (
+                            <div className="flex flex-col gap-1 text-xs">
+                              {visible.map((bound) => (
+                                <span key={bound.id} className="inline-flex flex-wrap items-center gap-1.5">
+                                  <a href="#published-routes" className="font-medium underline-offset-2 hover:underline">
+                                    {bound.name}
+                                  </a>
+                                  <span className="text-muted-foreground">→ {bound.exitLabel}</span>
+                                </span>
+                              ))}
+                              {extra > 0 && (
+                                <span className="text-[11px] text-muted-foreground">
+                                  另有 {extra} 条共享线路
+                                </span>
+                              )}
+                            </div>
+                          );
+                        },
+                      },
+                      {
                         title: "操作",
                         align: "right",
-                        render: (_, e) => (
-                          <TableRowActions name={e.name}>
-                            <ActionButton
-                              onClick={() => edit(e)}
-                              variant="outline"
-                            >
-                              编辑
-                            </ActionButton>
-                          </TableRowActions>
-                        ),
+                        render: (_, e) => {
+                          const source = data.instances.find((core) => core.id === e.instanceId);
+                          return (
+                            <TableRowActions name={e.name}>
+                              {source &&
+                                !e.portForward &&
+                                !e.tun &&
+                                e.connection.protocol !== "cloudflared" && (
+                                  <ActionButton variant="ghost" asChild>
+                                    <a
+                                      href={`#published-routes?entryEndpoint=${encodeURIComponent(e.id)}`}
+                                      aria-label={`用 ${e.name} 创建线路`}
+                                    >
+                                      创建线路
+                                    </a>
+                                  </ActionButton>
+                                )}
+                              <ActionButton onClick={() => edit(e)} variant="outline">
+                                编辑
+                              </ActionButton>
+                              {source && e.connection.protocol !== "cloudflared" && (
+                                <ActionButton variant="ghost" aria-label={`复制监听端点 ${e.name}`}
+                                  onClick={() => edit(e, "managed-endpoints", source.hostId, source.id, true)}>
+                                  复制
+                                </ActionButton>
+                              )}
+                            </TableRowActions>
+                          );
+                        },
                       },
                     ]}
                   />
                 ) : (
                   <EmptyState
+                    icon={<KeyOutlined aria-hidden="true" />}
                     title="暂无监听端点"
+                    description={
+                      data.instances.length
+                        ? "在核心实例上配置入站监听地址、端口与安全协议，作为流量接入点。"
+                        : "需先创建核心实例，再为其配置监听端点。"
+                    }
+                    points={[
+                      "保存后可在多条转发路径中复用，调整路由时无需修改底层监听",
+                      "面向客户端的公网接入地址与访问权限可在「线路」中独立发布",
+                    ]}
                     action={
-                      <ActionButton
-                        onClick={() => edit(null)}
-                        variant="default"
-                      >
-                        <PlusOutlined aria-hidden="true" />添加监听端点
-                      </ActionButton>
+                      !data.instances.length ? (
+                        <ActionButton
+                          leadingIcon={<ArrowLeft aria-hidden="true" />}
+                          onClick={() => setTab(data.hosts.length ? "core-instances" : "hosts")}
+                          variant="outline"
+                        >
+                          {data.hosts.length ? "前往添加核心实例" : "前往添加服务器"}
+                        </ActionButton>
+                      ) : (
+                        <ActionButton
+                          leadingIcon={<PlusOutlined aria-hidden="true" />}
+                          onClick={() => edit(null)}
+                          variant="outline"
+                        >
+                          添加监听端点
+                        </ActionButton>
+                      )
                     }
                   />
                 )}
               </TabsContent>
-            </Tabs>
-          </Section>
+                </>
+              )}
+            </QueryState>
+          </Tabs>
         )}
-      </QueryState>
+      </Section>
         </>
+      ) : data && instance && section === "cores" ? (
+        <InstanceDetail
+          key={instance.id}
+          activeTab={coreTab}
+          onTabChange={setCoreTab}
+          returnLabel={coreReturnLabel}
+          onOpenHost={openCurrentHost}
+          onOpenMovedCore={(moved) => openInstance(moved)}
+          onBackToList={backToList}
+          host={host}
+          onClose={closeInstance}
+          onEditCore={() => setCoreTab("settings")}
+          onCopyCore={() => edit(instance, "core-instances", host.id, undefined, true)}
+          scopeIssue={scopeIssue}
+          readScopeIssue={readScopeIssue}
+          headingRef={coreHeading}
+          instance={instance}
+          inventory={data}
+          savedListeners={savedListeners}
+          inventoryReadState={query.isPaused ? "paused" : query.isError ? "error" : "ready"}
+          inventoryError={query.error}
+          onRefreshInventory={() => query.refetch()}
+          relayEndpoint={relayEndpoint}
+          onDismissRelayEndpoint={() => setRelayEndpoint(null)}
+          editError={editError}
+          onEditEndpoint={(endpoint, copy) => edit(endpoint, "managed-endpoints", instance.hostId, instance.id, copy)}
+          onHostCreated={(created) => {
+            setCreatedHosts((current) => [...current.filter((saved) => saved.id !== created.id), created]);
+            replaceView(serverWorkspaceHash(created.id), () => { focusAfterSave.current = true; show(created, null, "overview", null); });
+          }}
+          onCoreCreated={handleCoreCreated}
+          onEndpointSaved={(saved) => {
+            if (!saved.portForward && !saved.tun && saved.connection.protocol !== "cloudflared") {
+              setRelayEndpoint({ id: saved.id, name: saved.name });
+            }
+            setSavedListeners((current) => [...current.filter((entry) => entry.id !== saved.id), {
+              id: saved.id, instanceId: saved.instanceId, name: saved.name,
+              connection: { host: saved.connection.host, port: saved.connection.port, protocol: saved.connection.protocol },
+              portForward: saved.portForward,
+              tun: saved.tun,
+            }]);
+          }}
+        />
       ) : data && (
-        <section role="region" aria-label={host.name} className="server-workspace min-w-0 space-y-5">
-          <ActionButton leadingIcon={<ArrowLeft aria-hidden="true" />} onClick={backToList} variant="ghost" className="max-w-full">返回服务器清单</ActionButton>
-          <header className="flex flex-wrap items-start justify-between gap-4">
-            <div className="min-w-0 space-y-2">
-              <h1 ref={workspaceHeading} tabIndex={-1} className="break-words text-2xl font-semibold tracking-tight outline-none focus-visible:ring-2 focus-visible:ring-ring">{host.name}</h1>
-              <p className="break-all text-sm text-muted-foreground">{host.address}</p>
-              <Badge variant="secondary">服务器信息已登记</Badge>
-            </div>
-            <ActionButton leadingIcon={<EditOutlined aria-hidden="true" />} onClick={() => edit(host, "hosts")} disabled={!!scopeIssue} variant="outline">编辑服务器</ActionButton>
-          </header>
+        <section role="region" aria-label={host.name} className="server-workspace min-w-0 space-y-6">
+          <div className="space-y-3">
+            <ActionButton
+              leadingIcon={<ArrowLeft className="size-3.5" aria-hidden="true" />}
+              onClick={backToList}
+              variant="ghost"
+              size="sm"
+              className="-ml-2 h-7 max-w-full px-2 text-xs text-muted-foreground hover:text-foreground"
+            >
+              返回服务器清单
+            </ActionButton>
+            <header className="flex flex-wrap items-center justify-between gap-4">
+              <div className="flex min-w-0 items-center gap-3.5">
+                <span
+                  aria-hidden="true"
+                  className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-primary/20 bg-primary/10 text-primary"
+                >
+                  <CloudServerOutlined className="size-5" />
+                </span>
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h1 ref={workspaceHeading} tabIndex={-1} className="break-words text-2xl font-semibold tracking-tight outline-none focus-visible:ring-2 focus-visible:ring-ring">{host.name}</h1>
+                    {host.group && (
+                      <Badge variant="outline" className="font-normal">{host.group}</Badge>
+                    )}
+                  </div>
+                  <p className="break-all font-mono text-xs text-muted-foreground">{host.address}</p>
+                </div>
+              </div>
+              <ActionButton leadingIcon={<EditOutlined aria-hidden="true" />} onClick={() => edit(host, "hosts")} disabled={!!scopeIssue} variant="outline" size="sm">编辑服务器</ActionButton>
+            </header>
+          </div>
           {(query.isError || query.isPaused) && <Notice tone={query.isError ? "warning" : "info"}>
             {query.isPaused ? "等待网络连接，服务器清单尚未刷新。" : "服务器清单刷新失败，以下保留已有记录与刚保存的配置。"}
             {query.isError && <p>{query.error.message}</p>}
             <ActionButton onClick={() => query.refetch()} variant="outline" size="sm">刷新服务器清单</ActionButton>
           </Notice>}
+          {relayEndpoint && (
+            <Notice
+              tone="success"
+              title={`监听端点「${relayEndpoint.name}」已保存`}
+              action={
+                <div className="flex flex-wrap gap-2">
+                  <ActionButton asChild variant="outline" size="sm">
+                    <a
+                      href={`#published-routes?entryEndpoint=${encodeURIComponent(relayEndpoint.id)}`}
+                    >
+                      继续开通单机公开线路
+                    </a>
+                  </ActionButton>
+                  <ActionButton
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setRelayEndpoint(null)}
+                  >
+                    关闭
+                  </ActionButton>
+                </div>
+              }
+            />
+          )}
           {scopeIssue && <Notice tone="warning" title="服务器与核心归属已变更">
             <p>{scopeIssue}</p>
             {instance && data.instances.some((value) => value.id === instance.id && value.hostId !== host.id) && <ActionButton variant="outline" onClick={() => {
@@ -758,73 +1345,100 @@ export function ServersPage() {
               if (current) openInstance(current);
             }}>打开核心所在服务器</ActionButton>}
           </Notice>}
-          <Tabs value={section} onValueChange={changeSection} className="min-w-0 gap-4">
-            <ScrollableTabsList aria-label="服务器详情">
-              <TabsTrigger value="overview">概览</TabsTrigger>
-              <TabsTrigger value="cores">核心与监听</TabsTrigger>
-              <TabsTrigger ref={(node) => { if (node) sectionTabs.current.set("records", node); else sectionTabs.current.delete("records"); }} value="records">配置记录</TabsTrigger>
-              <TabsTrigger ref={(node) => { if (node) sectionTabs.current.set("diagnostics", node); else sectionTabs.current.delete("diagnostics"); }} value="diagnostics">诊断</TabsTrigger>
-              <TabsTrigger value="network-monitor">连通性</TabsTrigger>
-            </ScrollableTabsList>
+          <Tabs value={section} onValueChange={changeSection} className="min-w-0 gap-5">
+            <div className="border-b">
+              <ScrollableTabsList aria-label="服务器详情" variant="line" className="gap-5 px-0">
+                <TabsTrigger value="overview">概览</TabsTrigger>
+                <TabsTrigger value="cores">核心与监听</TabsTrigger>
+                <TabsTrigger ref={(node) => { if (node) sectionTabs.current.set("records", node); else sectionTabs.current.delete("records"); }} value="records">关联线路</TabsTrigger>
+                <TabsTrigger ref={(node) => { if (node) sectionTabs.current.set("diagnostics", node); else sectionTabs.current.delete("diagnostics"); }} value="diagnostics">诊断</TabsTrigger>
+                <TabsTrigger value="network-monitor">连通性</TabsTrigger>
+              </ScrollableTabsList>
+            </div>
             <ErrorNotice error={instance && section === "cores" ? null : editError} />
             <TabsContent value="network-monitor"><NetworkMonitor key={host.id} host={host} /></TabsContent>
-            <TabsContent value="overview" className="space-y-4">
-              <HostAgentPanel key={host.id} host={host} disabled={!!readHostScopeIssue()} onConnect={() => {const issue=readHostScopeIssue();if(issue){setEditError(new Error(issue));return;}setEnrollmentOpen(true);}} />
-              {(!hostCores.length || !hostListeners.length || !records.length) && !scopeIssue && (
-                <ServerSetupTip
-                  title={!hostCores.length ? "添加第一个核心" : !hostListeners.length ? "添加监听入口" : "设置流量去向"}
-                  action={!hostCores.length ? (
-                    <ActionButton ref={(node) => { if (node) hostActions.current.set("setup-core", node); else hostActions.current.delete("setup-core"); }} onClick={() => setupAction("core")} variant="outline">开始配置核心</ActionButton>
-                  ) : !hostListeners.length ? (
-                    <ActionButton ref={(node) => { if (node) hostActions.current.set("setup-listener", node); else hostActions.current.delete("setup-listener"); }} onClick={() => setupAction("listener")} variant="outline">{hostCores.length === 1 ? "设置监听入口" : "选择核心与监听"}</ActionButton>
-                  ) : hostListeners.length === 1 ? (
-                    <ActionButton asChild variant="outline"><a href={`#routes?entryEndpoint=${encodeURIComponent(hostListeners[0].id)}&returnHost=${encodeURIComponent(host.id)}&returnInstance=${encodeURIComponent(hostListeners[0].instanceId)}`}>创建转发路径</a></ActionButton>
-                  ) : <ActionButton onClick={chooseCore} variant="outline">选择监听入口</ActionButton>}
-                >
-                  {!hostCores.length ? "服务器地址已保存。接入 Agent 后，可远程安装和管理核心。" : !hostListeners.length ? "核心已登记。选择客户端连接的协议与监听地址。" : "监听入口已保存。创建转发路径后，检查并确认应用。"}
-                </ServerSetupTip>
-              )}
-              <ServerResourceOverview host={host} onOpenResources={() => changeSection("diagnostics", true)} />
-              {hostCores.length > 0 && coreList}
-              {records.length > 0 && <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-4">
-                <div className="space-y-1"><p className="text-sm font-medium">转发配置</p><p className="text-sm text-muted-foreground">{records.length} 条已保存路径</p></div>
-                <ActionButton leadingIcon={<ArrowRight aria-hidden="true" />} onClick={() => changeSection("records", true)} variant="outline">查看转发配置</ActionButton>
-              </div>}
-              <Accordion type="multiple" className="w-full"><AccordionItem value="identity"><AccordionTrigger>技术标识</AccordionTrigger><AccordionContent><p className="break-all text-sm text-muted-foreground">服务器 ID：{host.id}</p></AccordionContent></AccordionItem></Accordion>
+            <TabsContent value="overview" className="@container/server-overview space-y-6">
+              <div className="grid items-start gap-6 @min-[68rem]/server-overview:grid-cols-[minmax(0,1fr)_19rem]">
+                <div className="min-w-0 space-y-6">
+                  {(!hostCores.length || !hostListeners.length || !hostRoutes.length) && !scopeIssue && (
+                    <ServerSetupTip
+                      title={!hostCores.length ? "添加第一个核心" : !hostListeners.length ? "添加监听入口" : "创建线路"}
+                      action={!hostCores.length ? (
+                        <ActionButton ref={(node) => { if (node) hostActions.current.set("setup-core", node); else hostActions.current.delete("setup-core"); }} onClick={() => setupAction("core")} variant="outline" size="sm">开始配置核心</ActionButton>
+                      ) : !hostListeners.length ? (
+                        <ActionButton ref={(node) => { if (node) hostActions.current.set("setup-listener", node); else hostActions.current.delete("setup-listener"); }} onClick={() => setupAction("listener")} variant="outline" size="sm">{hostCores.length === 1 ? "设置监听入口" : "选择核心与监听"}</ActionButton>
+                      ) : hostListeners.length === 1 ? (
+                        <ActionButton asChild variant="outline" size="sm"><a href={`#published-routes?entryEndpoint=${encodeURIComponent(hostListeners[0].id)}`}>创建线路</a></ActionButton>
+                      ) : <ActionButton onClick={chooseCore} variant="outline" size="sm">选择监听入口</ActionButton>}
+                    >
+                      {!hostCores.length ? "服务器地址已保存。接入 Agent 后，可远程安装和管理核心。" : !hostListeners.length ? "核心已添加。选择客户端连接的协议与监听地址。" : "端点已保存。前往「线路」组合端点并确认应用。"}
+                    </ServerSetupTip>
+                  )}
+                  {hostCores.length > 0 && coreList}
+                  <ServerResourceOverview host={host} onOpenResources={() => changeSection("diagnostics", true)} />
+                </div>
+                <aside className="min-w-0 space-y-4">
+                  <HostAgentPanel key={host.id} host={host} disabled={!!readHostScopeIssue()} onConnect={() => {const issue=readHostScopeIssue();if(issue){setEditError(new Error(issue));return;}setEnrollmentOpen(true);}} />
+                  {hostRoutes.length > 0 && (
+                    <div className="flex items-center justify-between gap-3 rounded-lg border bg-card px-5 py-4">
+                      <div className="min-w-0 space-y-0.5">
+                        <h2 className="text-sm font-semibold tracking-tight">关联线路</h2>
+                        <p className="text-xs tabular-nums text-muted-foreground">{hostRoutes.length} 条线路</p>
+                      </div>
+                      <ActionButton
+                        onClick={() => changeSection("records", true)}
+                        variant="outline"
+                        size="sm"
+                        className="shrink-0"
+                      >
+                        查看线路
+                        <ArrowRight aria-hidden="true" />
+                      </ActionButton>
+                    </div>
+                  )}
+                  <div className="rounded-lg border bg-card px-4 py-1">
+                    <Accordion type="multiple" className="w-full">
+                      <AccordionItem value="identity" className="border-b-0">
+                        <AccordionTrigger className="py-2.5 text-xs text-muted-foreground hover:no-underline">技术标识</AccordionTrigger>
+                        <AccordionContent>
+                          <p className="break-all font-mono text-xs text-muted-foreground">服务器 ID：{host.id}</p>
+                        </AccordionContent>
+                      </AccordionItem>
+                    </Accordion>
+                  </div>
+                </aside>
+              </div>
             </TabsContent>
             <TabsContent value="cores" className="space-y-4">
-              {instance ? (
-                <InstanceDetail
-                  onClose={closeInstance}
-                  onEditCore={() => edit(instance, "core-instances", host.id)}
-                  scopeIssue={scopeIssue}
-                  readScopeIssue={readScopeIssue}
-                  headingRef={coreHeading}
-                  instance={instance}
-                  inventory={data}
-                  savedListeners={savedListeners}
-                  inventoryReadState={query.isPaused ? "paused" : query.isError ? "error" : "ready"}
-                  inventoryError={query.error}
-                  onRefreshInventory={() => query.refetch()}
-                  editError={editError}
-                  onEditEndpoint={(endpoint) => edit(endpoint, "managed-endpoints", instance.hostId, instance.id)}
-                />
-              ) : coreList}
+              {coreList}
             </TabsContent>
             <TabsContent value="records" className="space-y-4">
-              <Section title="已保存的转发配置">
-                {records.length ? records.map((record) => <div key={record.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-background p-4">
-                  <div className="min-w-0"><p className="break-words text-sm font-medium">{record.name}</p><p className="text-sm text-muted-foreground">{record.status === "draft" ? "草稿已保存" : "配置记录已保存"}</p></div>
-                  <ActionButton asChild variant="outline"><a href={`#routes?deployment=${encodeURIComponent(record.id)}`}>查看转发路径 {record.name}</a></ActionButton>
-                </div>) : <EmptyState title="暂无关联的转发配置" />}
+              <Section title="关联线路" variant="plain">
+                {hostRoutes.length ? hostRoutes.map((route) => <div key={route.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card p-4">
+                  <div className="min-w-0"><p className="break-words text-sm font-medium">{route.name}</p><p className="text-sm text-muted-foreground">{route.hopCount} 跳线路</p></div>
+                  <ActionButton asChild variant="outline"><a href="#published-routes" aria-label={`查看线路 ${route.name}`}>前往线路</a></ActionButton>
+                </div>) : (
+                  <EmptyState
+                    icon={<Route aria-hidden="true" />}
+                    title="暂无关联线路"
+                    description="此服务器上的端点尚未加入任何线路。"
+                    action={
+                      !scopeIssue ? (
+                        <ActionButton asChild variant="outline">
+                          <a href="#published-routes">前往线路</a>
+                        </ActionButton>
+                      ) : undefined
+                    }
+                  />
+                )}
               </Section>
             </TabsContent>
             <TabsContent value="diagnostics" className="space-y-4">
               <Tabs defaultValue="resources" className="min-w-0 gap-4">
-                <ScrollableTabsList aria-label="诊断类别" variant="line"><TabsTrigger value="resources">资源与额度</TabsTrigger><TabsTrigger value="core-diagnostics">核心诊断</TabsTrigger><TabsTrigger value="raw-core-logs">日志原文</TabsTrigger><TabsTrigger value="connections">连接诊断</TabsTrigger></ScrollableTabsList>
+                <div className="border-b">
+                  <ScrollableTabsList aria-label="诊断类别" variant="line" className="gap-5 px-0"><TabsTrigger value="resources">资源与额度</TabsTrigger><TabsTrigger value="connections">连接诊断</TabsTrigger></ScrollableTabsList>
+                </div>
                 <TabsContent value="resources"><NodeObservation host={host} instances={data.instances} /></TabsContent>
-                <TabsContent value="core-diagnostics"><CoreDiagnosticsPanel host={host} instances={data.instances} /></TabsContent>
-                <TabsContent value="raw-core-logs"><RawCoreLogsPanel host={host} instances={data.instances} /></TabsContent>
                 <TabsContent value="connections"><DiagnosticsPanel host={host} instances={data.instances} /></TabsContent>
               </Tabs>
             </TabsContent>
@@ -832,9 +1446,11 @@ export function ServersPage() {
           {enrollmentOpen && <Enrollment key={host.id} host={host} scopeIssue={readHostScopeIssue()} readScopeIssue={readHostScopeIssue} onClose={() => {setEnrollmentOpen(false);client.invalidateQueries({queryKey:["host-agent",host.id]});}} />}
         </section>
       )}
+      </div>
       <InventoryEditor
         entity={entity}
         inventory={data}
+        presentation={lastEditorPresentation.current}
         scopeIssue={scopeIssue || editorScopeIssue || undefined}
         readScopeIssue={() => readScopeIssue(inventoryTaskScope(entity)) || editorScopeIssue}
         onClose={() => setEntity(null)}
@@ -855,17 +1471,39 @@ export function ServersPage() {
           // The first-listener tip changes to the next task after save. Its
           // trigger can unmount, so return focus to the stable overview title.
           if (section === "overview") focusAfterSave.current = true;
+          if (!saved.portForward && !saved.tun && saved.connection.protocol !== "cloudflared") {
+            setRelayEndpoint({ id: saved.id, name: saved.name });
+          }
           setSavedListeners((current) => [...current.filter((entry) => entry.id !== saved.id), {
             id: saved.id, instanceId: saved.instanceId, name: saved.name,
             connection: { host: saved.connection.host, port: saved.connection.port, protocol: saved.connection.protocol },
+            portForward: saved.portForward,
+            tun: saved.tun,
           }]);
+          if (entity?.endpointCopy && saved.instanceId !== instance?.id) {
+            const destination = data?.instances.find((core) => core.id === saved.instanceId);
+            const server = data?.hosts.find((item) => item.id === destination?.hostId);
+            if (destination && server) {
+              replaceView(serverWorkspaceHash(server.id, destination.id, "cores"), () => {
+                focusAfterSave.current = true;
+                show(server, destination, "cores");
+              });
+            }
+          }
         }}
-        onCoreCreated={(created) => {
-          setCreatedCores((current) => [...current.filter((saved) => saved.id !== created.id), created]);
-          const selectedHost = data?.hosts.find((value) => value.id === created.hostId);
-          if (selectedHost) replaceView(serverWorkspaceHash(selectedHost.id, created.id), () => { focusAfterSave.current = true; show(selectedHost, created, "cores"); });
-        }}
+        onCoreCreated={handleCoreCreated}
       />
+      {addServerWizardOpen && (
+        <ServerOnboardingWizard
+          mode="dialog"
+          open={addServerWizardOpen}
+          onClose={() => setAddServerWizardOpen(false)}
+          onHostRegistered={(created) =>
+            handleWizardHostRegistered(created, false)
+          }
+          onOpenHost={handleWizardOpenHost}
+        />
+      )}
     </>
   );
 }
@@ -957,6 +1595,9 @@ function instanceApplyFeedback(data: AgentState) {
 }
 
 export function InstanceObservation({ instanceId }: { instanceId: string }) {
+  const [trafficPage, setTrafficPage] = useState(1);
+  const [listenerTrafficPage, setListenerTrafficPage] = useState(1);
+  const [outboundPage, setOutboundPage] = useState(1);
   const query = useQuery({
     queryKey: ["instance-state", instanceId],
     queryFn: () => request<AgentState>(`/agent/instances/${instanceId}/state`),
@@ -980,9 +1621,48 @@ export function InstanceObservation({ instanceId }: { instanceId: string }) {
           "recovery_queued",
         ].includes(q.state.data.serviceIntent.status))
         ? 5000
+        : q.state.data?.state?.xrayTraffic ? 5000
         : 30000,
   });
   const data = query.data;
+  const { xrayTraffic, coreTraffic, singBoxUserTraffic, xrayBalancers, singBoxBalancers, ...technicalState } = data?.state ?? {};
+  const {
+    xrayTrafficLabels, xrayOutboundLabels, coreTrafficListenerLabels,
+    singBoxUserTrafficLabels, singBoxListenerTrafficLabels, singBoxOutboundTrafficLabels,
+    balancerLabels, balancerTargetLabels,
+    ...technicalInstance
+  } = data ?? {};
+  const sampledTraffic = singBoxUserTraffic ?? xrayTraffic;
+  const observedUsers = singBoxUserTraffic ? singBoxUserTraffic.users : xrayTraffic?.totals;
+  const userLabels = singBoxUserTraffic ? singBoxUserTrafficLabels : xrayTrafficLabels;
+  const outboundLabels = singBoxUserTraffic ? singBoxOutboundTrafficLabels : xrayOutboundLabels;
+  const activeListeners = Object.entries(coreTrafficListenerLabels ?? {}).map(([id, name]) => ({
+    id, name: name || id, connections: coreTraffic?.connectionsByListener?.[id] ?? 0,
+    traffic: coreTraffic?.activeTrafficByListener?.[id],
+    sourceAddresses: coreTraffic?.sourceAddressesByListener?.[id] ?? [],
+  })).filter(row => row.connections > 0);
+  const trafficRows = Object.entries(observedUsers ?? {}).map(([subject, counter]) => ({
+    subject, ...counter, ...userLabels?.[subject],
+  }));
+  const listenerTotals = new Map<string, { id: string; name: string; upload: bigint; download: bigint }>();
+  for (const [id, counter] of Object.entries(singBoxUserTraffic?.listeners ?? {})) {
+    listenerTotals.set(id, {
+      id, name: singBoxListenerTrafficLabels?.[id] || id,
+      upload: BigInt(counter.uploadBytes), download: BigInt(counter.downloadBytes),
+    });
+  }
+  for (const row of singBoxUserTraffic ? [] : trafficRows) {
+    if (!row.listenerId) continue;
+    const total = listenerTotals.get(row.listenerId) ?? { id: row.listenerId, name: row.listenerName || row.listenerId, upload: 0n, download: 0n };
+    total.upload += BigInt(row.uploadBytes);
+    total.download += BigInt(row.downloadBytes);
+    listenerTotals.set(row.listenerId, total);
+  }
+  const outboundRows = Object.entries(sampledTraffic?.outbounds ?? {}).map(([tag, counter]) => {
+    const label = outboundLabels?.[tag];
+    const names: Record<string, string> = { direct: "直连", reject: "拒绝", unmatched: "未匹配流量", dns: "上游 DNS" };
+    return { tag, ...counter, name: label?.name || (label && names[label.kind]) || tag, listener: label?.listenerName };
+  });
   const feedback = data ? instanceApplyFeedback(data) : null;
   return (
     <QueryState
@@ -1015,7 +1695,7 @@ export function InstanceObservation({ instanceId }: { instanceId: string }) {
           </div>
           {data.serviceIntent ? (
             <div
-              className="space-y-2 rounded-lg border p-3"
+              className="space-y-2 border-t pt-4"
               aria-label="持续服务授权"
             >
               <p className="text-sm font-medium">
@@ -1067,13 +1747,132 @@ export function InstanceObservation({ instanceId }: { instanceId: string }) {
               <p>{feedback.nextStep}</p>
             </Notice>
           )}
+          {coreTraffic && (
+            <section aria-label="核心流量统计" className="space-y-3 border-t pt-4">
+              <h3 className="text-sm font-medium">核心流量统计</h3>
+              <>
+                <p className="text-sm text-muted-foreground">最近采样 {dateLabel(coreTraffic.observedAt)}</p>
+                <dl className="grid grid-cols-2 gap-3 text-sm">
+                  <div><dt className="text-muted-foreground">累计上传</dt><dd className="break-words tabular-nums">{BigInt(coreTraffic.uploadBytes).toLocaleString()} B</dd></div>
+                  <div><dt className="text-muted-foreground">累计下载</dt><dd className="break-words tabular-nums">{BigInt(coreTraffic.downloadBytes).toLocaleString()} B</dd></div>
+                  <div><dt className="text-muted-foreground">采样时活跃连接</dt><dd className="tabular-nums">{coreTraffic.activeConnections.toLocaleString()}</dd></div>
+                </dl>
+                {activeListeners.length > 0 && (
+                  <DataTable
+                    rows={activeListeners}
+                    rowKey="id"
+                    columns={[
+                      { title: "监听端点", render: (_, row) => <span className="break-words">{row.name}</span> },
+                      { title: "活跃连接", render: (_, row) => <span className="tabular-nums">{row.connections.toLocaleString()}</span> },
+                      { title: "活动连接来源 IP", render: (_, row) => <span className="break-all">{row.sourceAddresses.length ? row.sourceAddresses.join("、") : "未提供"}</span> },
+                      { title: "活跃连接上传", render: (_, row) => <span className="tabular-nums">{row.traffic ? `${BigInt(row.traffic.uploadBytes).toLocaleString()} B` : "—"}</span> },
+                      { title: "活跃连接下载", render: (_, row) => <span className="tabular-nums">{row.traffic ? `${BigInt(row.traffic.downloadBytes).toLocaleString()} B` : "—"}</span> },
+                    ]}
+                  />
+                )}
+              </>
+            </section>
+          )}
+          {(xrayBalancers || singBoxBalancers) && (
+            <section aria-label="分流组状态" className="space-y-3 border-t pt-4">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h3 className="text-sm font-medium">分流组状态</h3>
+                <p className="text-xs text-muted-foreground">核心上报于 {dateLabel((singBoxBalancers ?? xrayBalancers)!.observedAt)}</p>
+              </div>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {Object.entries(singBoxBalancers?.balancers ?? xrayBalancers?.balancers ?? {}).map(([tag, selection]) => {
+                  const selected = typeof selection === "string" ? (selection ? [selection] : [])
+                    : selection.override ? [selection.override] : selection.selected ?? [];
+                  const label = selected.length
+                    ? selected.map((target: string) => balancerTargetLabels?.[target] || target).join("、")
+                    : "核心未报告首选出口";
+                  return (
+                    <div key={tag} className="min-w-0 rounded-md bg-muted/50 px-3 py-2">
+                      <p className="truncate text-sm font-medium">{balancerLabels?.[tag] || tag}</p>
+                      <p className="break-words text-sm text-muted-foreground">{label}</p>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+          {sampledTraffic && (
+            <Accordion type="single" collapsible>
+              <AccordionItem value="user-traffic">
+                <AccordionTrigger>用户流量统计</AccordionTrigger>
+                <AccordionContent className="space-y-3">
+                  <p className="text-sm text-muted-foreground">最近采样 {dateLabel(sampledTraffic.observedAt)}</p>
+                  {xrayTraffic?.onlineObservedAt && <p className="text-sm text-muted-foreground">在线地址更新于 {dateLabel(xrayTraffic.onlineObservedAt)}；地址来自核心上报，不代表设备身份</p>}
+                  <DataTable
+                    rows={trafficRows}
+                    rowKey="subject"
+                    page={trafficPage}
+                    onPageChange={setTrafficPage}
+                    empty="暂无流量记录"
+                    columns={[
+                      { title: "账号", render: (_, row) => (
+                        <span className="break-all" title={row.accountName ? row.subject : undefined}>{row.accountName || row.subject}</span>
+                      ) },
+                      { title: "监听端点", render: (_, row) => <span className="break-words">{row.listenerName || "—"}</span> },
+                      ...(xrayTraffic ? [{ title: "在线地址", render: (_: unknown, row: (typeof trafficRows)[number]) => {
+                        const addresses = xrayTraffic.onlineUsers?.[row.subject] ?? [];
+                        return <span className="break-all">{addresses.length ? addresses.map(item => item.ip).join("、") : xrayTraffic.onlineObservedAt ? "无" : "未提供"}</span>;
+                      } }] : []),
+                      { title: "累计上传", render: (_, row) => <span className="tabular-nums">{BigInt(row.uploadBytes).toLocaleString()} B</span> },
+                      { title: "累计下载", render: (_, row) => <span className="tabular-nums">{BigInt(row.downloadBytes).toLocaleString()} B</span> },
+                    ]}
+                  />
+                </AccordionContent>
+              </AccordionItem>
+              {sampledTraffic && listenerTotals.size > 0 && (
+                <AccordionItem value="listener-user-traffic">
+                  <AccordionTrigger>{singBoxUserTraffic ? "监听流量统计" : "按监听汇总用户流量"}</AccordionTrigger>
+                  <AccordionContent className="space-y-3">
+                    <p className="text-sm text-muted-foreground">最近采样 {dateLabel(sampledTraffic.observedAt)}</p>
+                    {!singBoxUserTraffic && trafficRows.some(row => !row.listenerId) && <p className="text-sm text-muted-foreground">部分记录无法关联监听，可在用户流量统计中查看</p>}
+                    <DataTable
+                      rows={[...listenerTotals.values()]}
+                      rowKey="id"
+                      page={listenerTrafficPage}
+                      onPageChange={setListenerTrafficPage}
+                      columns={[
+                        { title: "监听端点", render: (_, row) => <span className="break-words">{row.name}</span> },
+                        { title: "累计上传", render: (_, row) => <span className="tabular-nums">{row.upload.toLocaleString()} B</span> },
+                        { title: "累计下载", render: (_, row) => <span className="tabular-nums">{row.download.toLocaleString()} B</span> },
+                      ]}
+                    />
+                  </AccordionContent>
+                </AccordionItem>
+              )}
+              {sampledTraffic && outboundRows.length > 0 && (
+                <AccordionItem value="outbound-traffic">
+                  <AccordionTrigger>出口流量统计</AccordionTrigger>
+                  <AccordionContent className="space-y-3">
+<p className="text-sm text-muted-foreground">最近采样 {dateLabel(sampledTraffic.observedAt)}（仅限当前配置）</p>
+                    <DataTable
+                      rows={outboundRows}
+                      rowKey="tag"
+                      page={outboundPage}
+                      onPageChange={setOutboundPage}
+                      columns={[
+                        { title: "出口", render: (_, row) => <span className="break-all" title={row.name !== row.tag ? row.tag : undefined}>{row.name}</span> },
+                        { title: "监听端点", render: (_, row) => <span className="break-words">{row.listener || "—"}</span> },
+                        { title: "累计上传", render: (_, row) => <span className="tabular-nums">{BigInt(row.uploadBytes).toLocaleString()} B</span> },
+                        { title: "累计下载", render: (_, row) => <span className="tabular-nums">{BigInt(row.downloadBytes).toLocaleString()} B</span> },
+                      ]}
+                    />
+                  </AccordionContent>
+                </AccordionItem>
+              )}
+            </Accordion>
+          )}
           <Accordion type="multiple" defaultValue={[]} className="w-full">
             {[
               {
                 key: "details",
                 label: "\u5B9E\u4F8B\u6280\u672F\u8BE6\u60C5",
                 children: (
-                  <CodePreview content={JSON.stringify(data, null, 2)} />
+                  <CodePreview content={JSON.stringify({ ...technicalInstance, state: data.state ? technicalState : undefined }, null, 2)} />
                 ),
               },
             ].map((item) => (
@@ -1091,10 +1890,18 @@ export function InstanceObservation({ instanceId }: { instanceId: string }) {
   );
 }
 function InstanceDetail({
+  activeTab,
+  onTabChange,
+  returnLabel,
+  onOpenHost,
+  onOpenMovedCore,
+  onBackToList,
+  host,
   scopeIssue,
   readScopeIssue,
   onClose,
   onEditCore,
+  onCopyCore,
   headingRef,
   instance,
   inventory,
@@ -1102,13 +1909,26 @@ function InstanceDetail({
   inventoryReadState,
   inventoryError,
   onRefreshInventory,
+  relayEndpoint,
+  onDismissRelayEndpoint,
   editError,
   onEditEndpoint,
+  onHostCreated,
+  onCoreCreated,
+  onEndpointSaved,
 }: {
+  activeTab: "overview" | "settings" | "diagnostics" | "logs";
+  onTabChange: (tab: "overview" | "settings" | "diagnostics" | "logs") => void;
+  returnLabel: string;
+  onOpenHost: () => void;
+  onOpenMovedCore: (instance: CoreInstance) => void;
+  onBackToList: () => void;
+  host: HostRecord;
   scopeIssue: string | null;
   readScopeIssue: () => string | null;
   onClose: () => void;
   onEditCore: () => void;
+  onCopyCore: () => void;
   headingRef: RefObject<HTMLHeadingElement | null>;
   instance: CoreInstance | null;
   inventory?: Infrastructure;
@@ -1116,122 +1936,283 @@ function InstanceDetail({
   inventoryReadState: "paused" | "error" | "ready";
   inventoryError: Error | null;
   onRefreshInventory: () => void;
+  relayEndpoint: { id: string; name: string } | null;
+  onDismissRelayEndpoint: () => void;
   editError: Error | null;
-  onEditEndpoint: (endpoint: ManagedEndpoint | null) => void;
+  onEditEndpoint: (endpoint: ManagedEndpoint | null, copy?: boolean) => void;
+  onHostCreated: (host: HostRecord) => void;
+  onCoreCreated: (instance: CoreInstance) => void;
+  onEndpointSaved: (endpoint: ManagedEndpoint) => void;
 }) {
   const retained = savedListeners.filter((saved) => saved.instanceId === instance?.id);
   const endpoints = inventory?.endpoints.filter((endpoint) => endpoint.instanceId === instance?.id);
-  const deployments = inventory?.deployments.filter((deployment) =>
-    deployment.ir.programs.some((program) => program.instance.id === instance?.id),
-  );
+  const latestInstanceRef = useRef(instance);
+  latestInstanceRef.current = instance;
+  const instanceFingerprint = instance ? JSON.stringify(instance) : "";
+  const inlineCoreEntity = useMemo<InventoryEditTask | null>(() => {
+    const current = latestInstanceRef.current;
+    if (!current || activeTab !== "settings") return null;
+    return {
+      kind: "core-instances",
+      value: current,
+      id: current.id,
+      hostId: current.hostId,
+    };
+  }, [activeTab, instanceFingerprint]);
   return (
-    <section role="region" aria-label={instance ? `${inventory?.hosts.find((h) => h.id === instance.hostId)?.name || instance.hostId}的${coreName(instance)}` : undefined} className="min-w-0 space-y-5">
+    <section role="region" aria-label={instance ? `${inventory?.hosts.find((h) => h.id === instance.hostId)?.name || instance.hostId}的${coreName(instance)}` : undefined} className="core-workspace min-w-0 space-y-6">
       {instance && (
         <>
-          <header className="flex min-w-0 flex-wrap items-end justify-between gap-3 border-b pb-4">
-            <div className="min-w-0 flex-1 basis-48 space-y-2">
-              <ActionButton size="sm" leadingIcon={<ArrowLeft aria-hidden="true" />} onClick={onClose} variant="ghost" className="-ml-2">
-                返回核心列表
-              </ActionButton>
-              <h2 ref={headingRef} tabIndex={-1} className="break-words text-xl font-semibold tracking-tight outline-none focus-visible:ring-2 focus-visible:ring-ring">{coreName(instance)}</h2>
-              <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-                <span className="break-all">{instance.adapterId.replace(/^routeweaver\//, "")}</span>
-                <Badge variant="outline" className="max-w-full break-all">{instance.version}</Badge>
-                <span className="sr-only">核心配置已登记</span>
+          <header className="space-y-3 border-b pb-4">
+            <ActionButton size="sm" leadingIcon={<ArrowLeft className="size-3.5" aria-hidden="true" />} onClick={onClose} variant="ghost" className="-ml-2 h-7 px-2 text-xs text-muted-foreground hover:text-foreground">
+              {returnLabel}
+            </ActionButton>
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0 space-y-1.5">
+                <h1 ref={headingRef} tabIndex={-1} className="break-words text-2xl font-semibold tracking-tight outline-none focus-visible:ring-2 focus-visible:ring-ring">{coreName(instance)}</h1>
+                <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                  <button
+                    type="button"
+                    disabled={!!scopeIssue && !inventory?.hosts.some((candidate) => candidate.id === host.id)}
+                    onClick={onOpenHost}
+                    className="inline-flex min-h-7 items-center gap-1.5 rounded-md border bg-muted/50 px-2 py-0.5 text-xs font-medium text-foreground transition-colors hover:bg-muted hover:text-primary disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <CloudServerOutlined className="size-3 text-muted-foreground" aria-hidden="true" />
+                    <span>{host.name}</span>
+                  </button>
+                  <span className="break-all rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">{instance.adapterId.replace(/^routeweaver\//, "")}</span>
+                  <Badge variant="outline" className="max-w-full break-all font-mono text-[11px]">{instance.version}</Badge>
+                  <span className="sr-only">核心配置已保存</span>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {activeTab !== "settings" && (
+                  <ActionButton size="sm" leadingIcon={<EditOutlined aria-hidden="true" />} onClick={onEditCore} disabled={!!scopeIssue} variant="outline">编辑核心</ActionButton>
+                )}
+                <ActionButton size="sm" onClick={onCopyCore} disabled={!!scopeIssue} variant="outline">复制核心设置</ActionButton>
               </div>
             </div>
-            <ActionButton leadingIcon={<EditOutlined aria-hidden="true" />} onClick={onEditCore} disabled={!!scopeIssue} variant="outline">编辑核心</ActionButton>
           </header>
+          {inventoryReadState !== "ready" && (
+            <Notice tone={inventoryReadState === "error" ? "warning" : "info"}>
+              {inventoryReadState === "paused"
+                ? "等待网络连接，服务器清单尚未刷新。"
+                : "服务器清单刷新失败，以下保留已有记录与刚保存的配置。"}
+              {inventoryReadState === "error" && <p>{inventoryError?.message}</p>}
+              <ActionButton onClick={onRefreshInventory} variant="outline" size="sm">刷新服务器清单</ActionButton>
+            </Notice>
+          )}
+          {relayEndpoint && (
+            <Notice
+              tone="success"
+              title={`监听端点「${relayEndpoint.name}」已保存`}
+              action={
+                <div className="flex flex-wrap gap-2">
+                  <ActionButton asChild variant="outline" size="sm">
+                    <a href={`#published-routes?entryEndpoint=${encodeURIComponent(relayEndpoint.id)}`}>
+                      继续开通单机公开线路
+                    </a>
+                  </ActionButton>
+                  <ActionButton variant="ghost" size="sm" onClick={onDismissRelayEndpoint}>
+                    关闭
+                  </ActionButton>
+                </div>
+              }
+            />
+          )}
+          {scopeIssue && (
+            <Notice tone="warning" title="服务器与核心归属已变更">
+              <p>{scopeIssue}</p>
+              <div className="flex flex-wrap gap-2">
+                {inventory?.instances.some((value) => value.id === instance.id && value.hostId !== host.id) && (
+                  <ActionButton
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      const current = inventory.instances.find((value) => value.id === instance.id);
+                      if (current) onOpenMovedCore(current);
+                    }}
+                  >
+                    打开核心所在服务器
+                  </ActionButton>
+                )}
+                {returnLabel !== "返回服务器清单" && (
+                  <ActionButton variant="outline" size="sm" onClick={onBackToList}>
+                    返回服务器清单
+                  </ActionButton>
+                )}
+              </div>
+            </Notice>
+          )}
           <ErrorNotice error={editError} />
-          <div className="@container/core-layout min-w-0">
-            <div className="grid min-w-0 items-start gap-4 @min-[52rem]/core-layout:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
-              <div className="min-w-0 space-y-4">
-                <Section
-                  title="监听端点"
-                  extra={
-                    <ActionButton
-
-                      disabled={!!scopeIssue}
-                      onClick={() => onEditEndpoint(null)}
-                      variant={endpoints?.length ? "outline" : "default"}
-                    >
-                      添加监听端点
-                    </ActionButton>
-                  }
-                >
-                  {(retained.length > 0 || inventoryReadState !== "ready") && (
-                    <Notice tone={inventoryReadState === "error" ? "warning" : "info"}>
-                      {inventoryReadState === "error"
-                        ? retained.length ? "清单刷新失败，以下保留刚保存的监听端点。" : "清单刷新失败，以下为上次读取的监听端点。"
-                        : inventoryReadState === "paused"
-                          ? "等待网络连接，监听端点清单尚未刷新。"
-                          : "监听端点已保存，清单尚未包含这次更新。"}
-                      {inventoryReadState === "error" && <p>{inventoryError?.message}</p>}
-                      <ActionButton onClick={onRefreshInventory} variant="outline" size="sm">刷新监听端点清单</ActionButton>
-                    </Notice>
-                  )}
-                  {endpoints?.length === 0 && retained.length === 0 && inventoryReadState === "ready" && (
-                    <EmptyState title="此核心尚未配置监听端点。" description="添加监听端点后，可用它创建转发路径。" className="min-h-32 py-5" />
-                  )}
-                  {endpoints?.map((endpoint) => (
-                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-4" key={endpoint.id}>
-                      <div className="min-w-0 space-y-1">
-                        <h3 className="break-words text-sm font-semibold">{endpoint.name}</h3>
-                        <p className="break-all text-sm">{endpoint.connection.host}:{endpoint.connection.port}</p>
-                        <p className="text-sm text-muted-foreground">{endpoint.connection.protocol}</p>
-                      </div>
-                      <ActionButton
-
-                        disabled={!!scopeIssue}
-                        aria-label={`编辑监听端点 ${endpoint.name}`}
-                        onClick={() => onEditEndpoint(endpoint)}
-                        variant="outline"
-                      >
-                        编辑
-                      </ActionButton>
-                    </div>
-                  ))}
-                </Section>
-                {(!!deployments?.length || !!endpoints?.length) && <Section title="转发路径">
-                  {deployments?.length ? (
-                    <div className="space-y-2">
-                      {deployments.map((deployment) => (
-                        <ActionButton key={deployment.id} asChild variant="outline" className="h-auto max-w-full whitespace-normal text-left">
-                          <a href={`#routes?deployment=${encodeURIComponent(deployment.id)}`}>
-                            查看转发路径 {deployment.name}
-                          </a>
-                        </ActionButton>
-                      ))}
-                    </div>
-                  ) : endpoints?.length && !scopeIssue ? (
-                    <div className="space-y-3">
-                      <p className="text-sm text-muted-foreground">选择监听入口，继续设置流量去向。</p>
-                      {endpoints.map((endpoint) => (
-                        <ActionButton key={endpoint.id} asChild variant={endpoints.length === 1 ? "default" : "outline"} className="h-auto max-w-full whitespace-normal text-left">
-                          <a href={`#routes?entryEndpoint=${encodeURIComponent(endpoint.id)}&returnHost=${encodeURIComponent(instance.hostId)}&returnInstance=${encodeURIComponent(instance.id)}`}>
-                            用 {endpoint.name} 创建转发路径
-                          </a>
-                        </ActionButton>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="text-sm text-muted-foreground">{scopeIssue ? "请先重新选择核心所在服务器，再继续配置转发路径。" : "添加监听端点后，可用它配置转发路径。"}</p>
-                  )}
-                  {endpoints && endpoints.length > 0 && (
-                    <p className="mt-3 text-sm text-muted-foreground">保存监听端点不会修改节点。转发路径需另行检查并确认应用。</p>
-                  )}
-                </Section>}
-              </div>
-              <div className="min-w-0 space-y-4">
-                <Section title="核心安装与运行">
-                  <HostCoreInstallation key={instance.id} instance={instance} />
-                  <InstanceObservation instanceId={instance.id} />
-                </Section>
-                <AccountingRecovery instanceId={instance.id} />
-              </div>
+          <Tabs
+            value={activeTab}
+            onValueChange={(next) => onTabChange(next as "overview" | "settings" | "diagnostics" | "logs")}
+            className="min-w-0 gap-5"
+          >
+            <div className="border-b">
+              <ScrollableTabsList aria-label="核心详情" variant="line" className="gap-5 px-0">
+                <TabsTrigger value="overview">监听与运行</TabsTrigger>
+                <TabsTrigger value="settings" disabled={!!scopeIssue}>核心设置</TabsTrigger>
+                <TabsTrigger value="diagnostics">核心诊断</TabsTrigger>
+                <TabsTrigger value="logs">日志原文</TabsTrigger>
+              </ScrollableTabsList>
             </div>
-          </div>
-
+            <TabsContent value="overview" className="mt-0 space-y-4">
+              <div className="@container/core-layout min-w-0">
+                <div className="grid min-w-0 items-start gap-4 @min-[60rem]/core-layout:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
+                  <div className="min-w-0 space-y-4">
+                    <Section
+                      title="监听端点"
+                      extra={
+                        <ActionButton
+                          disabled={!!scopeIssue}
+                          onClick={() => onEditEndpoint(null)}
+                          variant={endpoints?.length ? "outline" : "default"}
+                        >
+                          添加监听端点
+                        </ActionButton>
+                      }
+                    >
+                      {(retained.length > 0 || inventoryReadState !== "ready") && (
+                        <Notice tone={inventoryReadState === "error" ? "warning" : "info"}>
+                          {inventoryReadState === "error"
+                            ? retained.length ? "清单刷新失败，以下保留刚保存的监听端点。" : "清单刷新失败，以下为上次读取的监听端点。"
+                            : inventoryReadState === "paused"
+                              ? "等待网络连接，监听端点清单尚未刷新。"
+                              : "监听端点已保存，清单尚未包含这次更新。"}
+                          {inventoryReadState === "error" && <p>{inventoryError?.message}</p>}
+                          <ActionButton onClick={onRefreshInventory} variant="outline" size="sm">刷新监听端点清单</ActionButton>
+                        </Notice>
+                      )}
+                      {endpoints?.length === 0 && retained.length === 0 && inventoryReadState === "ready" && (
+                        <EmptyState
+                          icon={<KeyOutlined aria-hidden="true" />}
+                          title="此核心尚未配置监听端点。"
+                          description="配置入站协议与监听地址后，即可在转发路径或公开线路中使用。"
+                        />
+                      )}
+                      {!!endpoints?.length && <div className="-mx-5 divide-y border-y sm:-mx-6">
+                      {endpoints.map((endpoint) => (
+                        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 sm:px-6" key={endpoint.id}>
+                          <div className="min-w-0 space-y-1.5">
+                            <h3 className="break-words text-sm font-semibold text-foreground">{endpoint.name}</h3>
+                            {endpoint.connection.protocol === "cloudflared" ? (
+                              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                                <Badge variant="secondary" className="h-5 px-1.5 font-normal">Cloudflare Tunnel</Badge>
+                                <Badge variant="outline" className="font-normal">隧道连接状态未知</Badge>
+                              </div>
+                            ) : endpoint.portForward ? (
+                              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                                <span className="break-all font-mono text-foreground">{endpoint.connection.host}:{endpoint.connection.port}</span>
+                                <span>固定目标转发至 {endpoint.portForward.host} 端口 {endpoint.portForward.port}</span>
+                              </div>
+                            ) : (
+                              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                                <Badge variant="secondary" className="h-5 px-1.5 font-mono text-[11px]">
+                                  {endpoint.tun ? "TUN" : endpoint.connection.protocol}
+                                </Badge>
+                                <span className="break-all font-mono">
+                                  {endpoint.tun?.interfaceName ?? `${endpoint.connection.host}:${endpoint.connection.port}`}
+                                </span>
+                                {endpointBoundRouteList(endpoint).slice(0, 2).map((bound) => (
+                                  <a
+                                    key={bound.id}
+                                    href="#published-routes"
+                                    aria-label={`查看线路 ${bound.name}`}
+                                    className="inline-flex items-center gap-1 rounded bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary hover:underline"
+                                  >
+                                    线路：{bound.name}
+                                  </a>
+                                ))}
+                                {endpointBoundRouteList(endpoint).length > 2 && (
+                                  <span className="text-[11px] text-muted-foreground">
+                                    +{endpointBoundRouteList(endpoint).length - 2} 条线路
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            {(!endpoint.boundRoute || endpoint.authentication === "principals") &&
+                              !scopeIssue &&
+                              !endpoint.portForward &&
+                              !endpoint.tun &&
+                              endpoint.connection.protocol !== "cloudflared" && (
+                                <ActionButton asChild variant="outline" size="sm">
+                                  <a
+                                    href={`#published-routes?entryEndpoint=${encodeURIComponent(endpoint.id)}`}
+                                    aria-label={`用 ${endpoint.name} 创建线路`}
+                                  >
+                                    创建线路
+                                  </a>
+                                </ActionButton>
+                              )}
+                            <ActionButton
+                              disabled={!!scopeIssue}
+                              aria-label={`编辑监听端点 ${endpoint.name}`}
+                              onClick={() => onEditEndpoint(endpoint)}
+                              variant="outline"
+                              size="sm"
+                            >
+                              编辑
+                            </ActionButton>
+                            {endpoint.connection.protocol !== "cloudflared" && (
+                              <ActionButton variant="ghost" disabled={!!scopeIssue}
+                                size="sm"
+                                aria-label={`复制监听端点 ${endpoint.name}`}
+                                onClick={() => onEditEndpoint(endpoint, true)}>
+                                复制
+                              </ActionButton>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                      </div>}
+                      {endpoints && endpoints.length > 0 && (
+                        <p className="mt-3 text-xs text-muted-foreground">
+                          保存端点不会立即重启节点；在「线路」中确认应用后自动编译下发。
+                        </p>
+                      )}
+                    </Section>
+                    <CoreMaterializedOutboundsSection
+                      key={instance.id}
+                      instance={instance}
+                      disabled={!!scopeIssue}
+                    />
+                  </div>
+                  <div className="min-w-0 space-y-4">
+                    <Section title="核心运行状态">
+                      <InstanceObservation instanceId={instance.id} />
+                    </Section>
+                    <AccountingRecovery instanceId={instance.id} />
+                  </div>
+                </div>
+              </div>
+            </TabsContent>
+            <TabsContent value="settings" className="mt-0">
+              {inlineCoreEntity && (
+                <InventoryEditor
+                  entity={inlineCoreEntity}
+                  inventory={inventory}
+                  presentation="inline"
+                  scopeIssue={scopeIssue || undefined}
+                  readScopeIssue={readScopeIssue}
+                  onClose={() => onTabChange("overview")}
+                  onSaved={() => onTabChange("overview")}
+                  onHostCreated={onHostCreated}
+                  onCoreCreated={onCoreCreated}
+                  onEndpointSaved={onEndpointSaved}
+                />
+              )}
+            </TabsContent>
+            <TabsContent value="diagnostics" className="mt-0">
+              <CoreDiagnosticsPanel host={host} instances={[instance]} />
+            </TabsContent>
+            <TabsContent value="logs" className="mt-0">
+              <RawCoreLogsPanel host={host} instances={[instance]} />
+            </TabsContent>
+          </Tabs>
         </>
       )}
     </section>
@@ -1312,6 +2293,7 @@ function Enrollment({
     <TaskDialog
       bodyProps={{ className: "space-y-5" }}
       title="接入服务器 Agent"
+      size="lg"
       open
       pending={mutation.isPending}
       footer={null}
@@ -1327,24 +2309,15 @@ function Enrollment({
         <>
           <Notice tone="success" title="接入凭据已创建">
             {
-              "只在此服务器配置 Agent，后续添加核心无需重新接入"
+              "每台服务器只需接入一次 Agent，后续添加核心无需重新接入"
             }
           </Notice>
-          <p className="text-sm text-muted-foreground">
-            将令牌保存到服务器的 /etc/routeweaver/agent.token，并将文件权限设为 600；ROUTEWEAVER_CONTROL_PLANE 使用控制台的 HTTPS 地址
-          </p>
-          <div className="grid gap-2 text-sm font-medium mt-5">
-            <label htmlFor={tokenId}>接入令牌</label>
-            <PasswordInput
-              id={tokenId}
-              revealLabel="接入令牌"
-              value={result.token}
-              readOnly
-              autoComplete="off"
-            />
-          </div>
-          <div className="space-y-2"><p className="text-sm font-medium">启动服务器 Agent</p><CodePreview content={`routeweaver-node-agent --mode host --service --node-id '${result.scope.nodeId}' --enrollment-epoch '${result.scope.enrollmentEpoch}' --control-plane "$ROUTEWEAVER_CONTROL_PLANE" --token-file /etc/routeweaver/agent.token --state-dir /var/lib/routeweaver/agent/${result.scope.enrollmentEpoch} --core-store /var/lib/routeweaver/cores --max-policy-lease 15m --allow-local-process --observe-node`} /></div>
-
+          <AgentDeploymentGuide
+            hostId={host.id}
+            scope={result.scope}
+            token={result.token}
+            tokenId={tokenId}
+          />
           <div className="space-y-3 border-t pt-4">
             <p className="text-sm text-muted-foreground">关闭后将清除此页显示的令牌，请先保存到对应服务器。</p>
             <ActionButton onClick={close} variant="default">关闭</ActionButton>

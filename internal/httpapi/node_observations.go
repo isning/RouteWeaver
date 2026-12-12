@@ -45,8 +45,11 @@ func (h *server) registerNodeObservationAgent(r chi.Router) {
 		writeJSON(w, 200, receipt)
 	})
 }
+
+const nodeObservabilityPath = "/admin/nodes/{nodeId}/observability"
+
 func (h *server) registerNodeObservationAdmin(r chi.Router) {
-	const base = "/admin/nodes/{nodeId}/observability"
+	const base = nodeObservabilityPath
 	r.Get(base, func(w http.ResponseWriter, r *http.Request) {
 		id := chi.URLParam(r, "nodeId")
 		state, e := h.s.NodeObservations(id)

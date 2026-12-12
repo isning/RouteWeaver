@@ -33,15 +33,15 @@ func TestFutureAnchorAdmissionSafetyHold(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if scenario == "future-finite" {
-					if got.Allowed || got.Reason != "accounting-pending" || got.ByteBudget != nil {
+				if scenario == "future-finite" || scenario == "future-unlimited" {
+					if got.Allowed || got.Reason != "not-started" || got.ByteBudget != nil {
 						t.Fatalf("unsafe grant: %+v", got)
 					}
 					var budget any
 					if err := s.Get("admission-budgets", got.LeaseID, &budget); !errors.Is(err, store.ErrNotFound) {
 						t.Fatalf("denial created budget: %v", err)
 					}
-				} else if !got.Allowed || (quota > 0 && (got.ByteBudget == nil || *got.ByteBudget != 100)) || (quota == 0 && got.ByteBudget != nil) {
+				} else if !got.Allowed || got.ByteBudget == nil || *got.ByteBudget != 100 {
 					t.Fatalf("ordinary policy changed: %+v", got)
 				}
 				var saved service.Entitlement
@@ -90,7 +90,7 @@ func TestFutureAnchorExistingBudgetSettlesBeforeSafetyHold(t *testing.T) {
 	request.AdmittedBytes = 40
 	for i := 1; i <= 2; i++ {
 		got, err := s.AcquireAdmission(scope, request, now.Add(time.Duration(i)*time.Second))
-		if err != nil || got.Allowed || got.Reason != "accounting-pending" {
+		if err != nil || got.Allowed || got.Reason != "not-started" {
 			t.Fatalf("renewal: %+v %v", got, err)
 		}
 	}
@@ -119,7 +119,7 @@ func TestFutureAnchorExistingBudgetSettlesBeforeSafetyHold(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := s.AcquireAdmission(scope, admissionRequest("entry1", "192.0.2.1", "second"), now.Add(5*time.Second))
-	if err != nil || got.Allowed || got.Reason != "accounting-pending" {
+	if err != nil || got.Allowed || got.Reason != "not-started" {
 		t.Fatalf("settlement refunded quota: %+v %v", got, err)
 	}
 	ledgerAfter, err := s.List("ledger")
@@ -149,17 +149,11 @@ func TestFutureAnchorServicePolicyFenceSharesSafetyHold(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if policy.Status != "active" {
-					t.Fatalf("fixture must retain independent validity: %+v", policy)
+				if policy.Status != "not-started" {
+					t.Fatalf("future cycle anchor must defer service: %+v", policy)
 				}
 				fence := store.ServicePolicyFence{Checks: []store.ServicePolicyCheck{{Policy: policy, RouteIDs: []string{"route"}}}, ValidUntil: now.Add(30 * time.Second)}
 				err = s.CompareServicePolicyAndPutRecords(fence, nil, nil, []store.RecordWrite{{Kind: "service-grants", ID: "one", Value: "granted"}})
-				if quota == 0 {
-					if err != nil {
-						t.Fatal(err)
-					}
-					return
-				}
 				if !errors.Is(err, store.ErrConflict) {
 					t.Fatalf("unsafe service grant: %v", err)
 				}
@@ -182,7 +176,7 @@ func TestFutureAnchorSafetyHoldReleasesWithoutPolicyRewrite(t *testing.T) {
 			}
 			request := admissionRequest("entry1", "192.0.2.1", "waiting")
 			before, err := s.AcquireAdmission(scope, request, now)
-			if err != nil || before.Allowed || before.Reason != "accounting-pending" {
+			if err != nil || before.Allowed || before.Reason != "not-started" {
 				t.Fatalf("expected hold: %+v %v", before, err)
 			}
 			after, err := s.AcquireAdmission(scope, request, ent.Cycle.Anchor)

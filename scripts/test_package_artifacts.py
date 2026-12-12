@@ -21,6 +21,8 @@ class PackageArtifactTests(unittest.TestCase):
             first = artifacts.source_manifest(root)
             (root / "bin").mkdir()
             (root / "bin/generated").write_text("irrelevant")
+            (root / "web/.vitest/json").mkdir(parents=True)
+            (root / "web/.vitest/json/output.json").write_text('{"testResults":[]}')
             self.assertEqual(artifacts.source_manifest(root), first)
             (root / "main.go").write_text("package changed\n")
             self.assertNotEqual(artifacts.source_manifest(root)["sha256"], first["sha256"])

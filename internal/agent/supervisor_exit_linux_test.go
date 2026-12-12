@@ -147,7 +147,7 @@ func supervisorExitFixture(t *testing.T, groupLeader bool, mutate func(*processR
 	if err = writeJSON(processFile(root), p); err != nil {
 		t.Fatal(err)
 	}
-	checker, err := NewNativeChecker("routeweaver/xray", "26.3.27", binary, time.Second)
+	checker, err := NewManagedXrayChecker(binary, time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}

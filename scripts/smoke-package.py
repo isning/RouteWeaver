@@ -192,21 +192,25 @@ def smoke(archive_path):
             target = (executable.parent / urllib.parse.unquote(parsed.path)).resolve()
             if not target.is_relative_to(executable.parent.resolve()) or not target.is_file():
                 raise RuntimeError(f"Packaged README has a missing local document: {parsed.path}")
+        for managed_name in ("routeweaver-xray", "routeweaver-sing-box"):
+            managed = executable.parent / managed_name
+            if not managed.is_file() or not os.access(managed, os.X_OK):
+                raise RuntimeError(f"Package is missing executable managed server core {managed_name}")
         maintenance = executable.parent / "routeweaver-notification-migrate"
         if not maintenance.is_file() or not os.access(maintenance, os.X_OK):
             raise RuntimeError("Package is missing the executable offline notification maintenance tool")
         build_info = (executable.parent / "BUILD-INFO.txt").read_text()
-        for name in ("control-plane", "node-agent", "xray", "notification-migrate"):
+        for name in ("control-plane", "node-agent", "xray", "sing-box", "notification-migrate"):
             if f"bin/routeweaver-{name}:" not in build_info:
                 raise RuntimeError(f"Package build information is missing {name}")
         environment = clean_environment(workspace)
         with server(executable, workspace, ["--demo"], environment) as client:
             page, _ = client.request("/")
             scripts = re.findall(r'src="([^"]+\.js)"', page.decode())
-            if not scripts:
+            if not any(path.startswith("/assets/") for path in scripts):
                 raise RuntimeError("Packaged shell has no JavaScript entry")
             for path in scripts:
-                if not path.startswith("/assets/"):
+                if path != "/theme-init.js" and not path.startswith("/assets/"):
                     raise RuntimeError("Unexpected external application script")
                 _, headers = client.request(path)
                 if "javascript" not in headers.get("Content-Type", ""):

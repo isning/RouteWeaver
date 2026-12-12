@@ -107,6 +107,12 @@ func (h *server) readPublicationReceipt(actor, deploymentID, operationID string)
 	}
 	return receipt, nil
 }
+
+type publicationRequestView struct {
+	Request publicationIntent `json:"request"`
+	Result  publicationResult `json:"result"`
+}
+
 func (h *server) lookupPublicationRequest(w http.ResponseWriter, r *http.Request) {
 	id, op := chi.URLParam(r, "id"), chi.URLParam(r, "operationId")
 	if !domain.ValidID(id) || !domain.ValidID(op) {
@@ -118,10 +124,7 @@ func (h *server) lookupPublicationRequest(w http.ResponseWriter, r *http.Request
 		writePublicationOperationalError(w, err)
 		return
 	}
-	writeJSON(w, 200, struct {
-		Request publicationIntent `json:"request"`
-		Result  publicationResult `json:"result"`
-	}{receipt.Request, receipt.Result})
+	writeJSON(w, 200, publicationRequestView{Request: receipt.Request, Result: receipt.Result})
 }
 
 // Return handled even for a mismatched occupied identity: it cannot be reused.

@@ -29,9 +29,11 @@ for (const width of [1440, 390]) {
     };
     const observationPath = `/admin/nodes/${hostId}/observability`;
     const fixtures: Record<string, unknown> = {
+      "/branding": { name: "RouteWeaver", timezone: "UTC+8", registration: "invite" },
       "/auth/me": { user: { id: "review-admin", name: "Review admin", role: "admin" }, csrfToken: "synthetic" },
       "/hosts": [{ id: hostId, name: hostName, address: "baseline.example.test" }],
-      "/core-instances": [{ id: "review-core", hostId, name: "采集核心", adapterId: "routeweaver/managed-xray", version: "26.3.27-rw1" }],
+      "/core-instances": [{ id: "review-core", hostId, name: "采集核心", adapterId: "routeweaver/managed-xray", version: "26.10.31-rw1" }],
+      [`/agent/hosts/${hostId}/state`]: { nodeId: hostId, phase: "unregistered" },
       "/agent/instances/review-core/state": { instanceId: "review-core", phase: "unregistered" },
       "/managed-endpoints": [], "/links": [], "/server-deployments": [],
       [observationPath]: observation,

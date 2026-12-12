@@ -83,8 +83,8 @@ for (const width of [1440, 390]) {
       id: "policy-core",
       hostId: "policy-server",
       name: "Policy core",
-      adapterId: "routeweaver/sing-box",
-      version: "1.14.4",
+      adapterId: "routeweaver/managed-sing-box",
+      version: "1.14.4-rw1",
     };
     const listener = {
       id: "policy-entry",
@@ -94,8 +94,6 @@ for (const width of [1440, 390]) {
         protocol: "socks",
         host: "127.0.0.1",
         port: 23180,
-        username: "fixture",
-        password: "synthetic-listener-only",
       },
     };
     const deployment = {
@@ -206,7 +204,7 @@ for (const width of [1440, 390]) {
     await page
       .getByRole("button", { name: "编辑转发路径 按域名转发", exact: true })
       .click();
-    const editor = page.getByRole("dialog", {
+    const editor = page.getByRole("region", {
       name: "编辑 按域名转发",
       exact: true,
     });
@@ -330,7 +328,7 @@ for (const width of [1440, 390]) {
     const upstream = editor.getByRole("combobox", { name: "条件转发入口 连接器 2 上游连接器", exact: true });
     await upstream.focus();
     await page.keyboard.press("Enter");
-    await search.fill("无上游连接器");
+    await search.fill("直接连接");
     await search.press("Enter");
     await capture(page, info, editor, connectorHost, "policy-connector-host");
     const connectionTrigger = editor.getByRole("button", { name: "条件转发入口 连接器 1 编辑连接参数", exact: true });
@@ -424,7 +422,7 @@ for (const width of [1440, 390]) {
     mutations.length = 0;
     await page.reload();
     await page.getByRole("button", { name: "编辑转发路径 编辑规则顺序", exact: true }).click();
-    const listEditor = page.getByRole("dialog", { name: "编辑 编辑规则顺序", exact: true });
+    const listEditor = page.getByRole("region", { name: "编辑 编辑规则顺序", exact: true });
     await listEditor.getByRole("button", { name: "条件转发入口 新增规则", exact: true }).click();
     await expect(listEditor.getByRole("button", { name: "保存草稿", exact: true })).toBeDisabled();
     await listEditor.getByRole("textbox", { name: "条件转发入口 规则 3 条件值", exact: true }).fill("new.example.invalid");

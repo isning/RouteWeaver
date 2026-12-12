@@ -12,12 +12,12 @@ import type { Infrastructure } from "./types";
 const key = fleetCreationStorageKey("fleet-test-admin");
 const inventory = {
   hosts: [{ id: "host", name: "服务器", address: "127.0.0.1" }],
-  instances: [{ id: "core", name: "办公核心", hostId: "host", adapterId: "routeweaver/xray", version: "26.10.31" }],
+  instances: [{ id: "core", name: "办公核心", hostId: "host", adapterId: "routeweaver/managed-xray", version: "26.10.31-rw1" }],
   deployments: ["office", "other"].map((id) => ({ id, name: id === "office" ? "办公路径" : "其他路径",
     ir: { programs: [{ instance: { id: "core" } }] } })), endpoints: [], links: [],
 } as unknown as Infrastructure;
-const target = { instanceId: "core", nodeId: "host", name: "办公核心", adapterId: "routeweaver/xray",
-  coreVersion: "26.10.31", stage: 0, affectedUsers: 0, affectedRouteIds: [], changes: [],
+const target = { instanceId: "core", nodeId: "host", name: "办公核心", adapterId: "routeweaver/managed-xray",
+  coreVersion: "26.10.31-rw1", stage: 0, affectedUsers: 0, affectedRouteIds: [], changes: [],
   supported: true, diagnostics: [], status: "planned", attempts: [], configDiff: [] };
 const plan = { fingerprint: "a".repeat(64), targets: [target], affectedUsers: 0, supported: true,
   diagnostics: [], disruption: "May restart" };

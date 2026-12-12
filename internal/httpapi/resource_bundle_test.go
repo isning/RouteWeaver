@@ -282,12 +282,108 @@ func TestRuleBundleRejectsTamperedFileAndForeignAcceptedVersion(t *testing.T) {
 	if err := s.TenantGet(a.id, "outputs", "tamper-output", &output); err != nil {
 		t.Fatal(err)
 	}
+	publicBundle := srv.URL + out["bundlePath"].(string)
+	head, err := http.DefaultClient.Head(publicBundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head.Body.Close()
+	if head.StatusCode != http.StatusOK || head.Header.Get("Content-Type") != "application/zip" {
+		t.Fatalf("valid bundle HEAD returned %d", head.StatusCode)
+	}
 	output.ResourceFiles[0].Body = []byte(`{"version":5,"rules":[{"domain":["tampered.example"]}]}`)
 	if err := s.TenantPut(a.id, "outputs", "tamper-output", output); err != nil {
 		t.Fatal(err)
 	}
+	head, err = http.DefaultClient.Head(publicBundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head.Body.Close()
+	if head.StatusCode != http.StatusUnprocessableEntity || head.Header.Get("Content-Disposition") != "" {
+		t.Fatalf("tampered bundle HEAD returned %d", head.StatusCode)
+	}
 	code, _, raw = req(t, a.c, "GET", srv.URL+out["downloadPath"].(string), "", nil)
 	if code != 422 || strings.Contains(raw, "tampered.example") {
 		t.Fatalf("tampered bytes delivered: %d %s", code, raw)
+	}
+}
+
+func TestXrayPublishesAcceptedClassicalDomainsInline(t *testing.T) {
+	for _, policy := range []string{"pinned", "follow"} {
+		t.Run(policy, func(t *testing.T) {
+			checkXrayClassicalDomainPublication(t, policy)
+		})
+	}
+}
+
+func checkXrayClassicalDomainPublication(t *testing.T, policy string) {
+	t.Helper()
+	s, srv := makeServer(t)
+	owner := inviteClient(t, s, srv, "xray-rule-owner")
+	base := srv.URL + "/api/me"
+	request := map[string]any{
+		"resource":      map[string]any{"id": "classical", "name": "Classical domains", "format": "mihomo-text", "behavior": "classical", "updatePolicy": policy},
+		"contentBase64": base64.StdEncoding.EncodeToString([]byte("DOMAIN,exact.example\nDOMAIN-SUFFIX,suffix.example\nSRC-IP-CIDR,192.0.2.0/24\nSRC-PORT,12000-12010\nDST-PORT,8443/9000-9002\n")),
+	}
+	if code, _, raw := req(t, owner.c, "POST", base+"/resources/import", owner.csrf, request); code != 201 {
+		t.Fatalf("import rule file: %d %s", code, raw)
+	}
+	p := templateTestProfile("xray-classical", render.Target{AdapterID: "xray", Version: render.ClientXrayVersion})
+	p.IR.Resources = []domain.RuleResource{{ID: "classical"}}
+	p.IR.Rules = []domain.PolicyRule{
+		{ID: "classical-rule", Match: domain.MatchExpression{Op: "resource", Value: "classical"}, Action: domain.ActionRef{Kind: "reject"}},
+	}
+	if code, _, raw := req(t, owner.c, "POST", base+"/profiles", owner.csrf, p); code != 200 {
+		t.Fatalf("save Xray draft: %d %s", code, raw)
+	}
+	if code, preview, raw := req(t, owner.c, "POST", base+"/profiles/"+p.ID+"/preview", owner.csrf, map[string]any{}); code != 200 || preview["valid"] != true {
+		t.Fatalf("preview Xray draft: %d %s", code, raw)
+	}
+	code, output, raw := req(t, owner.c, "POST", base+"/outputs", owner.csrf, map[string]any{
+		"id": "classical-xray-output", "name": "Classical Xray output", "profileId": p.ID,
+	})
+	if code != 201 || output["delivery"] == "bundle" {
+		t.Fatalf("publish Xray draft: %d %s", code, raw)
+	}
+	code, _, config := req(t, owner.c, "GET", srv.URL+output["feedPath"].(string), "", nil)
+	if code != 200 || !strings.Contains(config, "full:exact.example") || !strings.Contains(config, "domain:suffix.example") ||
+		!strings.Contains(config, "192.0.2.0/24") || !strings.Contains(config, "12000-12010") || !strings.Contains(config, "8443,9000-9002") {
+		t.Fatalf("Xray subscription did not preserve all file conditions: %d %s", code, config)
+	}
+	previewPath := base + "/profiles/" + p.ID + "/preview"
+	publishPath := base + "/outputs/classical-xray-output/publish"
+	reviewRequest := map[string]any{"outputId": "classical-xray-output"}
+	code, before, raw := req(t, owner.c, "POST", previewPath, owner.csrf, reviewRequest)
+	if code != http.StatusOK || before["previewDigest"] == nil || before["resources"] != nil {
+		t.Fatalf("review original rule file: %d %s", code, raw)
+	}
+	request["contentBase64"] = base64.StdEncoding.EncodeToString([]byte("DOMAIN,replacement.example\n"))
+	if code, _, raw := req(t, owner.c, "POST", base+"/resources/import", owner.csrf, request); code != 201 {
+		t.Fatalf("accept replacement: %d %s", code, raw)
+	}
+	code, _, after := req(t, owner.c, "GET", srv.URL+output["feedPath"].(string), "", nil)
+	if code != 200 || config != after {
+		t.Fatal("replacing the resource changed the published Xray subscription")
+	}
+	if code, _, raw := req(t, owner.c, "POST", publishPath, owner.csrf, map[string]any{"previewDigest": before["previewDigest"]}); code != http.StatusConflict {
+		t.Fatalf("publication accepted review from before replacement: %d %s", code, raw)
+	}
+	code, fresh, raw := req(t, owner.c, "POST", previewPath, owner.csrf, reviewRequest)
+	if code != http.StatusOK || fresh["previewDigest"] == nil {
+		t.Fatalf("review replacement: %d %s", code, raw)
+	}
+	if code, _, raw := req(t, owner.c, "POST", publishPath, owner.csrf, map[string]any{"previewDigest": fresh["previewDigest"]}); code != http.StatusOK {
+		t.Fatalf("republish reviewed configuration: %d %s", code, raw)
+	}
+	code, _, current := req(t, owner.c, "GET", srv.URL+output["feedPath"].(string), "", nil)
+	if code != http.StatusOK {
+		t.Fatalf("published URL changed: %d", code)
+	}
+	if policy == "pinned" && current != config {
+		t.Fatal("pinned profile did not retain the original file")
+	}
+	if policy == "follow" && (!strings.Contains(current, "full:replacement.example") || strings.Contains(current, "full:exact.example")) {
+		t.Fatal("followed profile did not publish the replacement file")
 	}
 }

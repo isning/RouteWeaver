@@ -47,8 +47,8 @@ afterEach(() => {
 });
 
 async function openDestinationEditor(
-  adapterId = "routeweaver/xray",
-  version = "26.10.31",
+  adapterId = "routeweaver/managed-xray",
+  version = "26.10.31-rw1",
   protocol = "vless",
   destinationPolicy?: ServerProgram["destinationPolicy"],
 ) {
@@ -98,7 +98,7 @@ async function openDestinationEditor(
         result = [
           {
             ...instance,
-            version: adapterId === "routeweaver/xray" ? "26.10.31" : version,
+            version: adapterId === "routeweaver/managed-xray" ? "26.10.31-rw1" : version,
           },
         ];
       else if (path.endsWith("/managed-endpoints")) result = [listener];
@@ -127,10 +127,10 @@ async function openDestinationEditor(
       name: "编辑转发路径 Private service path",
     }),
   );
-  const drawer = await screen.findByRole("dialog", {
+  const drawer = await screen.findByRole("region", {
     name: "编辑 Private service path",
   });
-  await user.click(within(drawer).getByText("高级：内部目标访问例外"));
+  await user.click(within(drawer).getByText("目标访问与直接出站"));
   const save = async () => {
     await user.click(within(drawer).getByRole("button", { name: "保存草稿" }));
     await waitFor(() => expect(saved).toHaveLength(1));
@@ -139,12 +139,16 @@ async function openDestinationEditor(
   return { user, drawer, save };
 }
 
-it.each(["vless", "vmess", "trojan", "shadowsocks"])(
-  "saves a bounded private destination exception for current stock Xray %s",
-  async (protocol) => {
+it.each([
+  ["routeweaver/managed-xray", "26.10.31-rw1", "vless"],
+  ["routeweaver/managed-xray", "26.10.31-rw1", "trojan"],
+  ["routeweaver/managed-sing-box", "1.14.4-rw1", "vless"],
+])(
+  "saves a bounded private destination exception for managed %s (%s) %s",
+  async (adapter, version, protocol) => {
     const { user, drawer, save } = await openDestinationEditor(
-      "routeweaver/xray",
-      "26.10.31",
+      adapter,
+      version,
       protocol,
     );
     await user.click(
@@ -160,18 +164,14 @@ it.each(["vless", "vmess", "trojan", "shadowsocks"])(
     await user.keyboard("{Escape}");
     const program = await save();
     expect(program.destinationPolicy).toEqual({ allowCidrs: ["127.0.0.1/32"] });
-    expect(program.instance.version).toBe("26.10.31");
+    expect(program.instance.version).toBe(version);
   },
 );
 
-it.each([
-  ["routeweaver/xray", "26.3.27", "vless"],
-  ["routeweaver/xray", "26.10.31", "socks"],
-  ["routeweaver/sing-box", "1.14.4", "vless"],
-])(
-  "does not expose stock policy for unsupported saved target %s %s %s",
-  async (adapter, version, protocol) => {
-    const { drawer } = await openDestinationEditor(adapter, version, protocol);
+it(
+  "does not expose destination policy for an unsupported adapter target",
+  async () => {
+    const { drawer } = await openDestinationEditor("routeweaver/unknown", "1.0", "vless");
     expect(
       within(drawer).queryByRole("combobox", {
         name: "Entry允许访问的内部网段",
@@ -181,9 +181,38 @@ it.each([
   },
 );
 
+it("saves Xray Freedom redirect and PROXY protocol settings on the selected listener", async () => {
+  const { user, drawer, save } = await openDestinationEditor(
+    "routeweaver/managed-xray",
+    "26.10.31-rw1",
+    "vless",
+  );
+  await user.type(
+    within(drawer).getByRole("textbox", { name: "Entry直接出站改写目标地址" }),
+    "127.0.0.1",
+  );
+  await user.type(
+    within(drawer).getByRole("spinbutton", { name: "Entry直接出站改写目标端口" }),
+    "8443",
+  );
+  const proxyVersion = within(drawer).getByRole("combobox", { name: "EntryPROXY protocol版本" });
+  await user.click(proxyVersion);
+  await user.click(await screen.findByRole("option", { name: "PROXY protocol v2" }));
+  const program = await save();
+  expect(program.xrayFreedom).toEqual({ redirectHost: "127.0.0.1", redirectPort: 8443, proxyProtocol: 2 });
+});
+
+it("saves Xray direct outbound domain resolution strategy on the selected listener", async () => {
+  const { user, drawer, save } = await openDestinationEditor("routeweaver/managed-xray", "26.10.31-rw1", "vless");
+  const strategy = within(drawer).getByRole("combobox", { name: "Entry直接出站域名解析策略" });
+  await user.click(strategy);
+  await user.click(await screen.findByRole("option", { name: /UseIPv4（仅 IPv4）/ }));
+  expect((await save()).xrayFreedom).toEqual({ domainStrategy: "UseIPv4" });
+});
+
 it.each([
-  ["routeweaver/xray", "26.10.31"],
-  ["routeweaver/managed-xray", "26.3.27-rw1"],
+  ["routeweaver/managed-xray", "26.10.31-rw1"],
+  ["routeweaver/managed-sing-box", "1.14.4-rw1"],
 ])(
   "removes the last explicit exception without a global allow for %s",
   async (adapter, version) => {

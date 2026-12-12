@@ -13,10 +13,11 @@ for (const width of [390, 1440]) {
       { id: "alice", name: "同名用户" }, { id: "bob", name: "同名用户" },
       { id: "caption-user", name: "同名用户，账号标识：bob" }, { id: "carol", name: "独立用户" },
     ].map(user => ({ ...user, enabled: true, quotaBytes: 0, usedBytes: 0 }));
-    const instance = { id: "core", hostId: "host", name: "协作核心", adapterId: "routeweaver/managed-xray", version: "26.3.27-rw1" };
+    const instance = { id: "core", hostId: "host", name: "协作核心", adapterId: "routeweaver/managed-xray", version: "26.10.31-rw1" };
     const listener = { id: "entry", name: "协作监听", instanceId: "core", connection: { protocol: "vless", host: "0.0.0.0", port: 443 } };
     const line = { id: "line", name: "账号核对线路", deploymentId: "path", endpointIds: ["entry"], publicHost: "entry.invalid", publicPort: 443, status: "draft", diagnostics: [] };
     const fixtures: Record<string, unknown> = {
+      "/api/branding": { name: "RouteWeaver", timezone: "UTC+8", registration: "invite" },
       "/api/auth/me": { user: { id: "reviewer", name: "审查管理员", role: "admin" }, csrfToken: "synthetic-only" },
       "/api/published-routes": [line], "/api/published-routes/line/resolve": line,
       "/api/hosts": [{ id: "host", name: "协作主机", address: "host.invalid" }], "/api/core-instances": [instance],

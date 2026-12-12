@@ -284,3 +284,53 @@ func TestFirstGroupPreviewRejectsInterveningLegacyUsage(t *testing.T) {
 		t.Fatalf("initial calendar changed since preview but was applied: %v", e)
 	}
 }
+
+func TestBatchProvisioningRejectsStalePolicyWithoutPartialWrites(t *testing.T) {
+	s, _, _, _, now := admissionFixture(t)
+	second := domain.User{ID: "second", Name: "Second", Enabled: true}
+	if err := s.PutUser(second); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutEntitlement(service.Entitlement{
+		UserID: second.ID, ServiceID: "plan", StartsAt: now.Add(-time.Hour),
+		Cycle: service.CyclePolicy{Mode: "none", Timezone: "UTC+8"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	policies := make([]service.EffectivePolicy, 0, 2)
+	writes := make([]store.RecordWrite, 0, 2)
+	for _, id := range []string{"account", second.ID} {
+		policy, err := s.EffectivePolicy(id, now)
+		if err != nil || policy.Status != "active" {
+			t.Fatalf("policy for %s: %+v, %v", id, policy, err)
+		}
+		policies = append(policies, policy)
+		writes = append(writes, store.RecordWrite{Kind: "provisioned", ID: id, Value: true})
+	}
+	second.Enabled = false
+	if err := s.PutUser(second); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ComparePoliciesAndPutRecords(policies, nil, writes); err != store.ErrConflict {
+		t.Fatalf("expected conflict for disabled account, got %v", err)
+	}
+	for _, write := range writes {
+		var got bool
+		if err := s.Get(write.Kind, write.ID, &got); err != store.ErrNotFound {
+			t.Fatalf("failed batch wrote %s: %v", write.ID, err)
+		}
+	}
+	second.Enabled = true
+	if err := s.PutUser(second); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ComparePoliciesAndPutRecords(policies, nil, writes); err != nil {
+		t.Fatal(err)
+	}
+	for _, write := range writes {
+		var got bool
+		if err := s.Get(write.Kind, write.ID, &got); err != nil || !got {
+			t.Fatalf("successful batch missing %s: %v", write.ID, err)
+		}
+	}
+}

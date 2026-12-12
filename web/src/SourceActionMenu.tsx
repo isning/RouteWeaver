@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Ellipsis, LoaderCircle, Pencil, RotateCw, Trash2 } from "lucide-react";
+import { Ellipsis, LoaderCircle, Pencil, Plus, RotateCw, Trash2, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -19,6 +19,11 @@ interface SourceActionMenuProps {
   refreshDisabled?: boolean;
   onEdit?: () => void;
   editDisabled?: boolean;
+  onCreateProfile?: () => void;
+  createProfileDisabled?: boolean;
+  createProfileLabel?: string;
+  onQuickSubscribe?: () => void;
+  quickSubscribeDisabled?: boolean;
 }
 
 export function SourceActionMenu({
@@ -31,6 +36,11 @@ export function SourceActionMenu({
   refreshDisabled = false,
   onEdit,
   editDisabled = false,
+  onCreateProfile,
+  createProfileDisabled = false,
+  createProfileLabel = "用此来源新建分流配置",
+  onQuickSubscribe,
+  quickSubscribeDisabled = false,
 }: SourceActionMenuProps) {
   const [open, setOpen] = useState(false);
   const [hideMenuForAction, setHideMenuForAction] = useState(false);
@@ -63,7 +73,7 @@ export function SourceActionMenu({
           ref={trigger}
           variant="ghost"
           size="icon"
-          className="size-11"
+          className="size-11 sm:size-9"
           aria-label={`更多操作 ${sourceName}`}
           // Keep the durable opener focused while deletion references are read;
           // native disabled would blur it before the confirmation captures focus.
@@ -119,6 +129,26 @@ export function SourceActionMenu({
               刷新来源
             </DropdownMenuItem>
           )}
+          {onQuickSubscribe && (
+            <DropdownMenuItem
+              aria-label={`用此来源快速生成订阅 ${sourceName}`}
+              disabled={quickSubscribeDisabled}
+              onSelect={() => select(onQuickSubscribe)}
+            >
+              <Zap aria-hidden="true" />
+              用此来源快速生成订阅
+            </DropdownMenuItem>
+          )}
+          {onCreateProfile && (
+            <DropdownMenuItem
+              aria-label={`${createProfileLabel} ${sourceName}`}
+              disabled={createProfileDisabled}
+              onSelect={() => select(onCreateProfile)}
+            >
+              <Plus aria-hidden="true" />
+              {createProfileLabel}
+            </DropdownMenuItem>
+          )}
           {onEdit && (
             <DropdownMenuItem
               aria-label={`编辑来源 ${sourceName}`}
@@ -129,7 +159,7 @@ export function SourceActionMenu({
               编辑来源
             </DropdownMenuItem>
           )}
-          {(onRefresh || onEdit) && <DropdownMenuSeparator />}
+          {(onRefresh || onQuickSubscribe || onCreateProfile || onEdit) && <DropdownMenuSeparator />}
           <DropdownMenuItem
             variant="destructive"
             disabled={deleteDisabled}

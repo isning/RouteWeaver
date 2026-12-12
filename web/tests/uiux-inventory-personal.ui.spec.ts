@@ -46,24 +46,22 @@ for (const width of [1440, 390]) for (const [route, title] of routes) {
           const evidence = inventory;
           await inventory.task(page.locator(".page-heading").getByRole("button", { name: "添加来源", exact: true }), "添加订阅来源", "add-source", async (dialog) => {
             if (width !== 390) return;
-            const mode = dialog.getByRole("combobox", { name: "更新应用方式", exact: true });
+            const mode = dialog.getByRole("switch", { name: "自动应用更新", exact: true });
             const enabled = dialog.getByRole("switch", { name: "启用来源", exact: true });
-            await evidence.tabTo(dialog, mode);
-            await expect(mode).toHaveText("自动应用");
+            await expect(mode).toHaveCount(0);
             await evidence.tabTo(dialog, enabled);
             await expect(enabled).toBeChecked();
             await expect(dialog.getByRole("textbox", { name: "来源名称", exact: true })).toHaveValue("");
             await expect(dialog.getByRole("textbox", { name: "节点链接或配置内容", exact: true })).toHaveValue("");
             const completion = dialog.getByRole("group", { name: "来源导入确认", exact: true });
-            for (const target of [mode, enabled,
-              dialog.getByText("首次导入立即可用。后续更新按此方式应用到来源，不会自动发布订阅。", { exact: true }),
+            for (const target of [enabled,
               completion,
               completion.getByText("订阅信息由平台解析并加密保存，仅供你的账号使用。", { exact: true }),
               completion.getByRole("button", { name: "取消", exact: true }),
               completion.getByRole("button", { name: "导入来源", exact: true }),
             ]) await evidence.inView(target);
-            await evidence.capture("add-source-lower", "unsubmitted-task", "Native Tab reached unchanged auto-update mode and enabled switch; complete update/publication consequence and privacy/Cancel/Import region visible inside their actual clips; source name/content remain empty", dialog);
-            evidence.interactions.push("Source lower frame: native Tab to update mode and enabled switch, unchanged values, full consequence/privacy/completion geometry; no file selection, edits or import");
+            await evidence.capture("add-source-lower", "unsubmitted-task", "Native Tab reached the enabled switch; privacy, Cancel and Import remain inside their actual clips; source name/content remain empty", dialog);
+            evidence.interactions.push("Source lower frame: native Tab to enabled switch, unchanged values, privacy and completion geometry; no file selection, edits or import");
           });
           if (width === 390) {
             const viewport = content.getByRole("region", { name: "表格滚动区域", exact: true });
@@ -85,7 +83,7 @@ for (const width of [1440, 390]) for (const [route, title] of routes) {
         }
         case "collections": {
           expect(await read(page.request, "/me/collections")).toHaveLength(1);
-          await expect(content.getByText(names.collection, { exact: true })).toBeVisible();
+          await expect(content.getByRole("cell", { name: names.collection, exact: true })).toBeVisible();
           await inventory.capture("list", "populated", "One owned collection referencing the accepted two-endpoint source");
           await inventory.task(page.locator(".page-heading").getByRole("button", { name: "新建集合", exact: true }), "新建集合", "new-collection");
           break;
@@ -115,10 +113,11 @@ for (const width of [1440, 390]) for (const [route, title] of routes) {
         }
         case "templates": {
           expect(await read(page.request, "/templates")).toHaveLength(1);
-          await expect(page.getByRole("heading", { name: names.template, exact: true })).toBeVisible();
+          const templateRow = content.getByRole("row").filter({ has: page.getByRole("cell", { name: names.template, exact: true }) });
+          await expect(templateRow).toBeVisible();
           await expect(page.getByRole("tab", { name: "模板库", exact: true })).toHaveAttribute("aria-selected", "true");
           await inventory.capture("library", "populated", "One real administrator-published processing preset");
-          await inventory.task(page.getByRole("button", { name: "查看并使用", exact: true }), names.template, "inspect-template");
+          await inventory.task(templateRow.getByRole("button", { name: "查看并使用", exact: true }), names.template, "inspect-template");
           await inventory.tab("我的引用");
           expect(await read(page.request, "/me/template-bindings")).toHaveLength(1);
           await expect(content.getByText(names.template, { exact: true })).toBeVisible();

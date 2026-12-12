@@ -1,11 +1,17 @@
 import { test } from "./native-browser";
 import { expect, type BrowserContext, type Page, type TestInfo } from "@playwright/test";
 import { randomBytes } from "node:crypto";
+const browserOrigin = process.env.ROUTEWEAVER_TEST_WEB_ORIGIN ?? "http://127.0.0.1:4173";
 async function windowRoundTrip(page: Page) {
   const cdp = await page.context().newCDPSession(page);
   const eventStart = await page.evaluate(
     () => (window as any).__focusEvents.length,
   );
+  let authReads = 0;
+  const observeAuth = (request: import("@playwright/test").Request) => {
+    if (new URL(request.url()).pathname === "/api/auth/me" && request.method() === "GET") authReads++;
+  };
+  page.on("request", observeAuth);
   try {
     const { windowId } = await cdp.send("Browser.getWindowForTarget");
     await cdp.send("Browser.setWindowBounds", {
@@ -15,28 +21,16 @@ async function windowRoundTrip(page: Page) {
     await expect
       .poll(() => page.evaluate(() => document.visibilityState))
       .toBe("hidden");
-    const read = page.waitForResponse(me);
-    await Promise.all([
-      read.then((response) => expect(response.status()).toBe(200)),
-      (async () => {
-        await cdp.send("Browser.setWindowBounds", {
-          windowId,
-          bounds: { windowState: "normal" },
-        });
-        // Restoring a shared window restores its selected tab, which these
-        // journeys changed to about:blank. Activate the app tab too; synthetic
-        // DOM focus/visibility events cannot substitute for this native action.
-        await page.bringToFront();
-        await expect
-          .poll(() =>
-            page.evaluate(() => ({
-              visible: document.visibilityState,
-              focus: document.hasFocus(),
-            })),
-          )
-          .toEqual({ visible: "visible", focus: true });
-      })(),
-    ]);
+    await cdp.send("Browser.setWindowBounds", { windowId, bounds: { windowState: "normal" } });
+    await page.bringToFront();
+    await expect.poll(() => page.evaluate(() => ({
+      visible: document.visibilityState,
+      focus: document.hasFocus(),
+    }))).toEqual({ visible: "visible", focus: true });
+    await page.evaluate(() => new Promise<void>(resolve =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    ));
+    expect(authReads).toBe(0);
     const events = await page.evaluate(
       (start) => (window as any).__focusEvents.slice(start),
       eventStart,
@@ -49,6 +43,7 @@ async function windowRoundTrip(page: Page) {
       ),
     ).toBe(true);
   } finally {
+    page.off("request", observeAuth);
     await cdp.detach();
   }
 }
@@ -83,12 +78,10 @@ async function openAccountNavigation(page: Page) {
   await expect(account(page)).toBeVisible();
 }
 const workspace = (page: Page) => page.locator("[data-session-workspace]");
-const me = (r: any) =>
-  r.url().endsWith("/api/auth/me") && r.request().method() === "GET";
 const collectionWrite = (r: any) =>
   r.url().endsWith("/api/me/collections") && r.method() === "POST";
 async function signIn(page: Page, navigate = true) {
-  if (navigate) await page.goto("http://127.0.0.1:4173/");
+  if (navigate) await page.goto(browserOrigin + "/");
   const login = page.getByRole("region", { name: "恢复登录" });
   await login.getByLabel("账号", { exact: true }).fill("routeweaver");
   await login.getByLabel("密码", { exact: true }).fill("local-demo-password");
@@ -99,7 +92,7 @@ async function signIn(page: Page, navigate = true) {
   await expect(workspace(page)).not.toHaveAttribute("inert", "");
 }
 // Native noDefaults tabs do not auto-activate for input or screenshots. Restore
-// the intended user's tab, then verify the real activation and session response;
+// the intended user's tab, then verify the real activation;
 // do not force a hidden tab's actions or synthesize focus/visibility events.
 async function activateWorkspace(page: Page, purpose: string) {
   const before = await page.evaluate(() => ({
@@ -108,25 +101,11 @@ async function activateWorkspace(page: Page, purpose: string) {
     eventStart: (window as any).__focusEvents.length,
   }));
   const wasActive = before.visible === "visible" && before.focus;
-  let authStatus: number | undefined;
-  const read = wasActive ? undefined : page.waitForResponse(me);
-  await Promise.all([
-    read?.then((response) => {
-      authStatus = response.status();
-      expect(authStatus).toBe(200);
-    }),
-    (async () => {
-      if (!wasActive) await page.bringToFront();
-      await expect
-        .poll(() =>
-          page.evaluate(() => ({
-            visible: document.visibilityState,
-            focus: document.hasFocus(),
-          })),
-        )
-        .toEqual({ visible: "visible", focus: true });
-    })(),
-  ]);
+  if (!wasActive) await page.bringToFront();
+  await expect.poll(() => page.evaluate(() => ({
+    visible: document.visibilityState,
+    focus: document.hasFocus(),
+  }))).toEqual({ visible: "visible", focus: true });
   const events = await page.evaluate(
     (start) => (window as any).__focusEvents.slice(start),
     before.eventStart,
@@ -146,7 +125,6 @@ async function activateWorkspace(page: Page, purpose: string) {
       wasActive,
       trustedFocus,
       trustedVisible,
-      authStatus,
     }),
     contentType: "application/json",
   });
@@ -161,7 +139,7 @@ async function logout(page: Page) {
   ).toBeVisible();
 }
 async function draftCollection(page: Page, value: string) {
-  await page.goto("http://127.0.0.1:4173/#collections");
+  await page.goto(browserOrigin + "/#collections");
   await page
     .locator(".page-heading")
     .getByRole("button", { name: "新建集合", exact: true })
@@ -291,7 +269,7 @@ test("real cross-tab same-account renewal retains concealed Drawer draft and nev
     if (collectionWrite(r)) writes.push(r.method());
   });
   const other = await newWorkspaceTab(context);
-  await other.goto("http://127.0.0.1:4173/");
+  await other.goto(browserOrigin + "/");
   await expect(account(other)).toBeVisible();
   await logout(other);
   await expect(workspace(page)).toHaveAttribute("hidden", "");
@@ -342,7 +320,7 @@ test("real invite signup switches identity without inheriting old account draft 
 }, info) => {
   await signIn(page);
   const oldName = await account(page).innerText();
-  await page.goto("http://127.0.0.1:4173/#users");
+  await page.goto(browserOrigin + "/#users");
   await page.getByRole("button", { name: "邀请用户", exact: true }).click();
   const invite = page.getByRole("dialog", { name: "邀请用户", exact: true });
   await invite.getByLabel("受邀人名称", { exact: true }).fill("体验账号");
@@ -359,7 +337,7 @@ test("real invite signup switches identity without inheriting old account draft 
     if (collectionWrite(r)) writes++;
   });
   const other = await newWorkspaceTab(context);
-  await other.goto("http://127.0.0.1:4173/");
+  await other.goto(browserOrigin + "/");
   await expect(account(other)).toBeVisible();
   await logout(other);
   await expect(workspace(page)).toHaveAttribute("hidden", "");
@@ -419,7 +397,7 @@ test("real file chooser and ordinary focus preserve a Modal draft without concea
   context,
 }, info) => {
   await signIn(page);
-  await page.goto("http://127.0.0.1:4173/#sources");
+  await page.goto(browserOrigin + "/#sources");
   await page
     .locator(".page-heading")
     .getByRole("button", { name: "添加来源", exact: true })
@@ -436,7 +414,7 @@ test("real file chooser and ordinary focus preserve a Modal draft without concea
   });
   const chooser = page.waitForEvent("filechooser");
   await modal
-    .getByRole("button", { name: "选择配置文件", exact: true })
+    .getByRole("button", { name: "上传文件", exact: true })
     .click();
   await (
     await chooser
@@ -453,7 +431,7 @@ test("real file chooser and ordinary focus preserve a Modal draft without concea
   ).toBeVisible();
   const repeatedChooser = page.waitForEvent("filechooser");
   await modal
-    .getByRole("button", { name: "选择配置文件", exact: true })
+    .getByRole("button", { name: "上传文件", exact: true })
     .click();
   await (
     await repeatedChooser
@@ -495,7 +473,7 @@ test("real file chooser and ordinary focus preserve a Modal draft without concea
     await page.evaluate(() => (window as any).__concealedDuringRoutine),
   ).toBe(false);
   expect(posts).toBe(0);
-  await other.goto("http://127.0.0.1:4173/");
+  await other.goto(browserOrigin + "/");
   await expect(account(other)).toBeVisible();
   await logout(other);
   await expect(workspace(page)).toHaveAttribute("hidden", "");
@@ -514,7 +492,7 @@ test("real file chooser and ordinary focus preserve a Modal draft without concea
   await expect(name).toBeFocused();
   expect(posts).toBe(0);
   await page.screenshot({
-    path: info.outputPath("source-file-modal-after-routine-check.png"),
+    path: info.outputPath("source-file-modal-after-focus-return.png"),
   });
   await evidence(info, {
     task: "file chooser and routine focus",
@@ -532,7 +510,7 @@ test("real file chooser and ordinary focus preserve a Modal draft without concea
   await other.close();
 });
 
-test("already committed save survives same-session routine recheck and is not replayed", async ({
+test("already committed save survives same-session focus return and is not replayed", async ({
   page,
   context,
 }, info) => {
@@ -572,7 +550,7 @@ test("already committed save survives same-session routine recheck and is not re
     const records = await realCollections(page);
     expect(records.filter((x: any) => x.name === name)).toHaveLength(1);
     await evidence(info, {
-      task: "in-flight write and routine identity recheck",
+      task: "in-flight write and focus return",
       realServerCommitted: true,
       deliveryDelayControlled: true,
       acceptedExactlyOnce: true,

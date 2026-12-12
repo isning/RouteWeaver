@@ -90,6 +90,10 @@ async function ownerFixture(page: Page) {
         return route.fulfill({ json: current });
       }
     } else {
+      if (path === "/api/branding")
+        return route.fulfill({ json: { name: "RouteWeaver" } });
+      if (path === "/api/me/openvpn-entries")
+        return route.fulfill({ json: [] });
       if (path === "/api/auth/me")
         return route.fulfill({
           json: {
@@ -391,7 +395,11 @@ test("late blocked access cannot restore the previous account task at 390px", as
     await openPhone(page, true);
     await expect.poll(f.reads).toBe(1);
     f.changeAccount();
-    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await page.evaluate(() => {
+      const channel = new BroadcastChannel("routeweaver-session");
+      channel.postMessage("session-changed");
+      channel.close();
+    });
     await expect(
       page.getByRole("dialog", { name: "获取「Phone」", exact: true }),
     ).toHaveCount(0);

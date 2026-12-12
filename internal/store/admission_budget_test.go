@@ -1,7 +1,9 @@
 package store_test
 
 import (
+	"context"
 	"fmt"
+	"reflect"
 	"routeweaver/internal/domain"
 	"routeweaver/internal/entrypolicy"
 	"routeweaver/internal/service"
@@ -23,6 +25,7 @@ func TestByteBudgetReservesWeightedPoolAndSettlesExactlyOnce(t *testing.T) {
 		t.Fatal(e)
 	}
 	in := admissionRequest("entry1", "192.0.2.1", "first")
+	in.DirectionsKnown = true
 	first, e := s.AcquireAdmission(scope, in, now)
 	if e != nil || !first.Allowed || first.ByteBudget == nil || *first.ByteBudget != 50 {
 		t.Fatalf("weighted reservation %+v %v", first, e)
@@ -33,6 +36,7 @@ func TestByteBudgetReservesWeightedPoolAndSettlesExactlyOnce(t *testing.T) {
 		t.Fatalf("shared quota over-reserved %+v %v", v, e)
 	}
 	in.AdmittedBytes = 20
+	in.UploadBytes, in.DownloadBytes = 8, 12
 	v, e = s.AcquireAdmission(scope, in, now.Add(time.Second))
 	if e != nil || !v.Allowed || *v.ByteBudget != 50 {
 		t.Fatalf("settled reservation %+v %v", v, e)
@@ -44,8 +48,12 @@ func TestByteBudgetReservesWeightedPoolAndSettlesExactlyOnce(t *testing.T) {
 	if e != nil || usage.RawBytes != 20 || usage.WeightedBytes != 40 {
 		t.Fatalf("replay debit %+v %v", usage, e)
 	}
+	if upload, download, known, err := s.UsageDirections(context.Background(), "account", time.Time{}, time.Time{}); err != nil || !known || upload != 8 || download != 12 {
+		t.Fatalf("admission directions %d/%d known=%v err=%v", upload, download, known, err)
+	}
 	in.Final = true
 	in.AdmittedBytes = 25
+	in.UploadBytes, in.DownloadBytes = 10, 15
 	v, e = s.AcquireAdmission(scope, in, now.Add(3*time.Second))
 	if e != nil || v.Allowed || v.Reason != "presence-closed" {
 		t.Fatalf("final %+v %v", v, e)
@@ -62,6 +70,9 @@ func TestByteBudgetReservesWeightedPoolAndSettlesExactlyOnce(t *testing.T) {
 	usage, e = s.Usage("account", time.Time{}, time.Time{})
 	if e != nil || usage.RawBytes != 25 || usage.WeightedBytes != 50 {
 		t.Fatalf("final debit %+v %v", usage, e)
+	}
+	if upload, download, known, err := s.UsageDirections(context.Background(), "account", time.Time{}, time.Time{}); err != nil || !known || upload != 10 || download != 15 {
+		t.Fatalf("final admission directions %d/%d known=%v err=%v", upload, download, known, err)
 	}
 }
 func TestExpiredBudgetCannotBeReissuedUntilFinalEvidence(t *testing.T) {
@@ -198,6 +209,16 @@ func TestBudgetPolicyChangeCannotCrossIssuedReservation(t *testing.T) {
 	if e := s.ManualReset("account", "manual reset", now.Add(time.Second)); e == nil {
 		t.Fatal("manual reset erased unresolved issued allowance")
 	}
+	if err := s.PutUser(domain.User{ID: "other", Name: "Other", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	ids := []string{"account", "other"}
+	if err := s.ManualResetBatch("operator", "batch-reset", ids, "budget fixture", now.Add(time.Second)); err == nil {
+		t.Fatal("batch reset crossed unresolved byte budget")
+	}
+	if rows, err := s.List("resets"); err != nil || len(rows) != 0 {
+		t.Fatalf("rejected batch created reset boundaries: %d %v", len(rows), err)
+	}
 	in.Final = true
 	in.AdmittedBytes = 20
 	if _, e := s.AcquireAdmission(scope, in, now.Add(2*time.Second)); e != nil {
@@ -208,6 +229,15 @@ func TestBudgetPolicyChangeCannotCrossIssuedReservation(t *testing.T) {
 	}
 	if e := s.ManualReset("account", "drained reset", now.Add(3*time.Second)); e != nil {
 		t.Fatal(e)
+	}
+	at := now.Add(4 * time.Second)
+	if err := s.ManualResetBatch("operator", "batch-reset", ids, "budget fixture", at); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range ids {
+		if boundary, err := s.LastReset(id, now, at); err != nil || !boundary.Equal(at) {
+			t.Fatalf("reset boundary missing for %s: %v %v", id, boundary, err)
+		}
 	}
 }
 
@@ -226,6 +256,7 @@ func TestIssuedBudgetsFenceQuotaReductionAndCycleChange(t *testing.T) {
 	}
 	var ent service.Entitlement
 	s.Get("entitlements", "account", &ent)
+	originalCycle := ent.Cycle
 	override := int64(50)
 	ent.QuotaOverride = &override
 	if e := s.PutEntitlement(ent); e == nil {
@@ -253,8 +284,12 @@ func TestIssuedBudgetsFenceQuotaReductionAndCycleChange(t *testing.T) {
 	if e != nil || usage.RawBytes != 25 {
 		t.Fatalf("consumption lost %+v %v", usage, e)
 	}
-	if e := s.PutEntitlement(ent); e != nil {
-		t.Fatalf("settled cycle change blocked: %v", e)
+	if e := s.PutEntitlement(ent); e == nil {
+		t.Fatal("cycle change reclassified existing usage")
+	}
+	var unchanged service.Entitlement
+	if e := s.Get("entitlements", "account", &unchanged); e != nil || !reflect.DeepEqual(unchanged.Cycle, originalCycle) {
+		t.Fatalf("rejected cycle change was persisted: %+v %v", unchanged.Cycle, e)
 	}
 }
 

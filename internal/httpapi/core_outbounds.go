@@ -1,0 +1,237 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"routeweaver/internal/domain"
+	"routeweaver/internal/render"
+)
+
+func redactCoreInstanceView(inst domain.CoreInstance) any {
+	if inst.NativeOverride != nil {
+		copied := *inst.NativeOverride
+		copied.Content = ""
+		copied.Redacted = true
+		inst.NativeOverride = &copied
+	}
+	return inst
+}
+
+func normalizeAndValidateCoreDirectPolicy(inst *domain.CoreInstance) error {
+	if inst.DestinationPolicy != nil {
+		if len(inst.DestinationPolicy.AllowCIDRs) == 0 {
+			inst.DestinationPolicy = nil
+		} else if err := domain.ValidateDestinationPolicy(inst.DestinationPolicy); err != nil {
+			return err
+		}
+	}
+	if inst.DirectOutbound != nil {
+		inst.DirectOutbound.BindInterface = strings.TrimSpace(inst.DirectOutbound.BindInterface)
+		inst.DirectOutbound.SourceAddress = strings.TrimSpace(inst.DirectOutbound.SourceAddress)
+		if inst.DirectOutbound.BindInterface == "" && inst.DirectOutbound.RoutingMark == 0 && inst.DirectOutbound.SourceAddress == "" {
+			inst.DirectOutbound = nil
+		} else {
+			if err := domain.ValidateCoreDirectOutboundOptions(inst.DirectOutbound); err != nil {
+				return err
+			}
+			if !render.IsSingBoxServerAdapter(inst.AdapterID) && !render.IsXrayServerAdapter(inst.AdapterID) {
+				return fmt.Errorf("direct outbound socket options require managed sing-box or managed Xray")
+			}
+		}
+	}
+	if inst.XrayFreedom != nil {
+		inst.XrayFreedom.DomainStrategy = strings.TrimSpace(inst.XrayFreedom.DomainStrategy)
+		if inst.XrayFreedom.ProxyProtocol == 0 && inst.XrayFreedom.DomainStrategy == "" {
+			inst.XrayFreedom = nil
+		} else {
+			if !render.IsXrayServerAdapter(inst.AdapterID) {
+				return fmt.Errorf("Xray Freedom options require managed Xray")
+			}
+			if err := domain.ValidateXrayFreedomOptions(inst.XrayFreedom); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func redactNodeView(node domain.Node) any {
+	if node.Outbound == nil {
+		return node
+	}
+	return serverSummary(node)
+}
+
+func redactNodeRecord(node domain.Node) domain.Node {
+	if node.Outbound == nil {
+		return node
+	}
+	raw, err := json.Marshal(serverSummary(node))
+	if err != nil {
+		node.Outbound = nil
+		return node
+	}
+	var redacted domain.Node
+	if json.Unmarshal(raw, &redacted) != nil {
+		node.Outbound = nil
+		return node
+	}
+	return redacted
+}
+
+func preserveServerConnectorSecrets(old, incoming domain.ServerConnector) domain.ServerConnector {
+	out := incoming
+	if out.Connection.Password == "" {
+		out.Connection.Password = old.Connection.Password
+	}
+	if out.Connection.UUID == "" {
+		out.Connection.UUID = old.Connection.UUID
+	}
+	if out.Connection.Username == "" {
+		out.Connection.Username = old.Connection.Username
+	}
+	if out.Connection.SSHPrivateKey == "" {
+		out.Connection.SSHPrivateKey = old.Connection.SSHPrivateKey
+	}
+	if out.Connection.SSHPrivateKeyPassphrase == "" {
+		out.Connection.SSHPrivateKeyPassphrase = old.Connection.SSHPrivateKeyPassphrase
+	}
+	if out.WireGuard != nil && old.WireGuard != nil {
+		wg := *out.WireGuard
+		if wg.PrivateKey == "" {
+			wg.PrivateKey = old.WireGuard.PrivateKey
+		}
+		if len(wg.Peers) > 0 && len(old.WireGuard.Peers) > 0 {
+			oldPeers := make(map[string]domain.WireGuardPeer, len(old.WireGuard.Peers))
+			for _, p := range old.WireGuard.Peers {
+				oldPeers[p.PublicKey] = p
+			}
+			peers := make([]domain.WireGuardPeer, len(wg.Peers))
+			copy(peers, wg.Peers)
+			for j := range peers {
+				if peers[j].PreSharedKey == "" {
+					if op, found := oldPeers[peers[j].PublicKey]; found {
+						peers[j].PreSharedKey = op.PreSharedKey
+					}
+				}
+			}
+			wg.Peers = peers
+		}
+		out.WireGuard = &wg
+	}
+	if out.OpenVPN != nil && old.OpenVPN != nil {
+		ov := *out.OpenVPN
+		if len(ov.StaticKey) == 0 && len(old.OpenVPN.StaticKey) > 0 {
+			ov.StaticKey = append([]string(nil), old.OpenVPN.StaticKey...)
+		}
+		if ov.TLS != nil && old.OpenVPN.TLS != nil {
+			tlsCopy := *ov.TLS
+			if len(tlsCopy.ClientKey) == 0 && len(old.OpenVPN.TLS.ClientKey) > 0 {
+				tlsCopy.ClientKey = append([]string(nil), old.OpenVPN.TLS.ClientKey...)
+			}
+			ov.TLS = &tlsCopy
+		}
+		out.OpenVPN = &ov
+	}
+	if out.OpenConnect != nil && old.OpenConnect != nil {
+		oc := *out.OpenConnect
+		if oc.Username == "" {
+			oc.Username = old.OpenConnect.Username
+		}
+		if oc.Password == "" {
+			oc.Password = old.OpenConnect.Password
+		}
+		if oc.Cookie == "" {
+			oc.Cookie = old.OpenConnect.Cookie
+		}
+		out.OpenConnect = &oc
+	}
+	if out.Tailscale != nil && old.Tailscale != nil {
+		ts := *out.Tailscale
+		if ts.AuthKey == "" {
+			ts.AuthKey = old.Tailscale.AuthKey
+		}
+		out.Tailscale = &ts
+	}
+	return out
+}
+
+func preserveNodeOutboundSecrets(existing, incoming domain.Node) domain.Node {
+	if incoming.Outbound == nil || existing.Outbound == nil {
+		return incoming
+	}
+	preserved := preserveServerConnectorSecrets(*existing.Outbound, *incoming.Outbound)
+	incoming.Outbound = &preserved
+	return incoming
+}
+
+// resolveNodeOutboundsForProgram materializes any global external Node targets
+// referenced by program's DefaultAction, Rules, Balancers, or transitive Via
+// chains into prog.Connectors.
+func resolveNodeOutboundsForProgram(prog *domain.ServerProgram, nodes map[string]domain.Node) error {
+	have := make(map[string]bool, len(prog.Connectors))
+	for _, c := range prog.Connectors {
+		have[c.ID] = true
+	}
+
+	var ensure func(id string, stack map[string]bool) error
+	ensure = func(id string, stack map[string]bool) error {
+		if id == "" || have[id] {
+			return nil
+		}
+		if stack[id] {
+			return fmt.Errorf("outbound via cycle detected at %q", id)
+		}
+		node, ok := nodes[id]
+		if !ok {
+			return fmt.Errorf("outbound target %q not found in 连接端点 or route hop", id)
+		}
+		c := node.ToServerConnector()
+		stack[id] = true
+		if c.Via != "" {
+			if err := ensure(c.Via, stack); err != nil {
+				return err
+			}
+		}
+		delete(stack, id)
+		prog.Connectors = append(prog.Connectors, c)
+		have[id] = true
+		return nil
+	}
+
+	stack := map[string]bool{}
+	for _, c := range append([]domain.ServerConnector(nil), prog.Connectors...) {
+		if c.Via != "" {
+			if err := ensure(c.Via, stack); err != nil {
+				return err
+			}
+		}
+	}
+	if prog.DefaultAction.Kind == "forward" && prog.DefaultAction.Ref != "" {
+		if err := ensure(prog.DefaultAction.Ref, stack); err != nil {
+			return err
+		}
+	}
+	for _, rule := range prog.Rules {
+		if rule.Action.Kind == "forward" && rule.Action.Ref != "" {
+			if err := ensure(rule.Action.Ref, stack); err != nil {
+				return err
+			}
+		}
+	}
+	for _, bal := range prog.Balancers {
+		for _, cid := range bal.ConnectorIDs {
+			if err := ensure(cid, stack); err != nil {
+				return err
+			}
+		}
+		if bal.FallbackID != "" {
+			if err := ensure(bal.FallbackID, stack); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}

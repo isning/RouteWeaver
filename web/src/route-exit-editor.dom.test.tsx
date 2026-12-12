@@ -73,8 +73,8 @@ function fixture() {
     id: `${host.id}-core`,
     hostId: host.id,
     adapterId:
-      host.id === "fra" ? "routeweaver/managed-xray" : "routeweaver/xray",
-    version: "26.3.27",
+      host.id === "fra" ? "routeweaver/managed-xray" : "routeweaver/managed-xray",
+    version: "26.10.31-rw1",
   }));
   const endpoints: ManagedEndpoint[] = instances.map((instance, i) => ({
     id: `${hosts[i].id}-endpoint`,
@@ -164,7 +164,7 @@ function mount(
   const data = fixture();
   if (options.mixed) {
     data.route.hops = [{kind:"managed",endpointId:"fra-endpoint"},{kind:"connector",connectorId:"prefix"},{kind:"managed",endpointId:"old-endpoint"}];
-    data.deployment.ir.programs[0].instance.version = "26.3.27-rw1";
+    data.deployment.ir.programs[0].instance.version = "26.10.31-rw1";
     data.deployment.ir.programs[0].connectors = [{id:"prefix",connection:{protocol:"socks",host:"private-prefix.invalid",port:1080,password:"must-not-show"}},{id:"bridge",via:"prefix",connection:{...data.inventory.endpoints[1].connection,host:"old.example.invalid"}}];
     data.deployment.ir.programs[0].defaultAction = {kind:"forward",ref:"bridge"};
   }
@@ -182,8 +182,8 @@ function mount(
     data.inventory.instances.push({
       id: "third-core",
       hostId: "third",
-      adapterId: "routeweaver/xray",
-      version: "26.3.27",
+      adapterId: "routeweaver/managed-xray",
+      version: "26.10.31-rw1",
     });
     data.inventory.endpoints.push({
       id: "third-endpoint",
@@ -701,8 +701,10 @@ for (const kind of ["route", "deployment"] as const) {
       </QueryClientProvider>,
     );
     const user = userEvent.setup();
+    let menuTrigger: HTMLElement | null = null;
     if (kind === "route") {
-      await user.click(await screen.findByRole("button", { name: /^更多操作 / }));
+      menuTrigger = await screen.findByRole("button", { name: /^更多操作 / });
+      await user.click(menuTrigger);
       await user.click(await screen.findByRole("menuitem", { name: "编辑" }));
     } else {
       await user.click(await screen.findByRole("button", { name: "编辑转发路径 服务器路径" }));
@@ -759,6 +761,9 @@ for (const kind of ["route", "deployment"] as const) {
         }),
       ).toBeNull(),
     );
+    if (menuTrigger) {
+      await waitFor(() => expect(document.activeElement).toBe(menuTrigger));
+    }
     expect(writes).toHaveLength(1);
   });
 }

@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"routeweaver/internal/domain"
 )
 
 // The caller supplies the exact revision it opened. This helper never reloads
@@ -47,7 +49,7 @@ func requireServerValidation(t *testing.T, client *http.Client, url, openedRevis
 }
 
 func TestServerValidationRequiresDisplayedDraftRevision(t *testing.T) {
-	f := newFleetFixture(t)
+	f := newVLESSFleetFixtureWithTLS(t, &domain.TLSOptions{Enabled: true, ServerName: "tls-entry.example"})
 	admin := operatorClient()
 	url := f.srv.URL + "/api/server-deployments/" + f.in.DeploymentID
 	code, opened, raw := req(t, admin, "GET", url+"/reveal", "", nil)
@@ -91,13 +93,14 @@ func TestServerValidationRequiresDisplayedDraftRevision(t *testing.T) {
 		t.Fatalf("changed-after-check draft was not refused: %d %s", code, raw)
 	}
 	// Secret-only drift is included even though ordinary views omit the secret.
-	programs[0].(map[string]any)["listener"].(map[string]any)["connection"].(map[string]any)["password"] = "new-private-fixture-marker"
+	programTLS := programs[0].(map[string]any)["tls"].(map[string]any)
+	programTLS["privateKeyPem"] = programTLS["privateKeyPem"].(string) + "\n"
 	code, _, raw = putAdminRecord(t, admin, url, latest["revisionToken"].(string), opened)
 	if code != 200 {
 		t.Fatal(code, raw)
 	}
 	code, rejected, raw = validateOpenedServer(t, admin, url, latest["revisionToken"].(string))
-	if code != 409 || rejected["code"] != "SERVER_DRAFT_CHANGED" || rejected["fingerprint"] != nil || strings.Contains(raw, "private-fixture-marker") {
+	if code != 409 || rejected["code"] != "SERVER_DRAFT_CHANGED" || rejected["fingerprint"] != nil || strings.Contains(raw, "PRIVATE KEY") {
 		t.Fatalf("secret-only drift escaped opened-record review: %d %s", code, raw)
 	}
 	for _, id := range f.in.TargetIDs {

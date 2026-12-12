@@ -13,8 +13,8 @@
       "id": "rw-publication-1-core",
       "name": "本地验证实例 1",
       "hostId": "rw-publication-1-host",
-      "adapterId": "routeweaver/xray",
-      "version": "26.3.27"
+      "adapterId": "routeweaver/managed-xray",
+      "version": "26.10.31-rw1"
     }
   },
   {
@@ -24,12 +24,11 @@
       "instanceId": "rw-publication-1-core",
       "name": "本地验证端点 1",
       "connection": {
-        "protocol": "socks",
+        "protocol": "vless",
         "host": "127.0.0.1",
-        "port": 22101,
-        "username": "synthetic-fixture",
-        "password": "synthetic-local-only"
-      }
+        "port": 22101
+      },
+      "authentication": "principals"
     }
   },
   {
@@ -46,8 +45,8 @@
       "id": "rw-publication-2-core",
       "name": "本地验证实例 2",
       "hostId": "rw-publication-2-host",
-      "adapterId": "routeweaver/xray",
-      "version": "26.3.27"
+      "adapterId": "routeweaver/managed-xray",
+      "version": "26.10.31-rw1"
     }
   },
   {
@@ -57,12 +56,11 @@
       "instanceId": "rw-publication-2-core",
       "name": "本地验证端点 2",
       "connection": {
-        "protocol": "socks",
+        "protocol": "vless",
         "host": "127.0.0.1",
-        "port": 22102,
-        "username": "synthetic-fixture",
-        "password": "synthetic-local-only"
-      }
+        "port": 22102
+      },
+      "authentication": "principals"
     }
   },
   {
@@ -80,20 +78,19 @@
               "id": "rw-publication-1-core",
               "name": "本地验证实例 1",
               "hostId": "rw-publication-1-host",
-              "adapterId": "routeweaver/xray",
-              "version": "26.3.27"
+              "adapterId": "routeweaver/managed-xray",
+              "version": "26.10.31-rw1"
             },
             "listener": {
               "id": "rw-publication-1-endpoint",
               "instanceId": "rw-publication-1-core",
               "name": "本地验证端点 1",
               "connection": {
-                "protocol": "socks",
+                "protocol": "vless",
                 "host": "127.0.0.1",
-                "port": 22101,
-                "username": "synthetic-fixture",
-                "password": "synthetic-local-only"
-              }
+                "port": 22101
+              },
+              "authentication": "principals"
             }
           },
           {
@@ -101,20 +98,19 @@
               "id": "rw-publication-2-core",
               "name": "本地验证实例 2",
               "hostId": "rw-publication-2-host",
-              "adapterId": "routeweaver/xray",
-              "version": "26.3.27"
+              "adapterId": "routeweaver/managed-xray",
+              "version": "26.10.31-rw1"
             },
             "listener": {
               "id": "rw-publication-2-endpoint",
               "instanceId": "rw-publication-2-core",
               "name": "本地验证端点 2",
               "connection": {
-                "protocol": "socks",
+                "protocol": "vless",
                 "host": "127.0.0.1",
-                "port": 22102,
-                "username": "synthetic-fixture",
-                "password": "synthetic-local-only"
-              }
+                "port": 22102
+              },
+              "authentication": "principals"
             }
           }
         ]

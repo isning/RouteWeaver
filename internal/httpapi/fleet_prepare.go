@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"routeweaver/internal/auth"
 	"routeweaver/internal/controlprotocol"
 	"routeweaver/internal/domain"
 	"routeweaver/internal/fleet"
@@ -17,22 +18,20 @@ import (
 )
 
 type fleetRecord struct {
-	Transitions             map[string]controlprotocol.CoreTransition `json:"transitions,omitempty"`
-	Batch                   fleet.Batch                               `json:"batch"`
-	Deployment              ServerDeployment                          `json:"deployment"`
-	Baselines               map[string]*controlprotocol.Identity      `json:"baselines"`
-	Enrollments             map[string]Enrollment                     `json:"enrollments"`
-	ContinuousAuthorityHash string                                    `json:"continuousAuthorityHash,omitempty"`
-	AuthorizationHash       string                                    `json:"authorizationHash"`
-	Requests                map[string]string                         `json:"requests"`
+	Batch                   fleet.Batch                          `json:"batch"`
+	Deployment              ServerDeployment                     `json:"deployment"`
+	Baselines               map[string]*controlprotocol.Identity `json:"baselines"`
+	Enrollments             map[string]Enrollment                `json:"enrollments"`
+	ContinuousAuthorityHash string                               `json:"continuousAuthorityHash,omitempty"`
+	AuthorizationHash       string                               `json:"authorizationHash"`
+	Requests                map[string]string                    `json:"requests"`
 }
 type preparedFleet struct {
+	Rollback                bool
 	overlay                 map[string]store.RecordWrite
 	Policies                map[string]service.EffectivePolicy
 	OwnershipWrites         map[string]instanceOwnership
 	LiveDeployment          ServerDeployment
-	Transitions             map[string]controlprotocol.CoreTransition
-	Release                 *controlprotocol.CoreRelease
 	Plan                    fleet.Plan
 	Deployment              ServerDeployment
 	Baselines               map[string]*controlprotocol.Desired
@@ -65,7 +64,7 @@ func (h *server) fleetRead(p *preparedFleet, kind, id string, out any, optional 
 	if e != nil {
 		return e
 	}
-	p.Compares = append(p.Compares, store.RecordCompare{Kind: kind, ID: id, Expected: raw})
+	p.Compares = append(p.Compares, store.RecordCompare{Kind: kind, ID: id, Expected: raw, AllowObservationHeartbeatAdvance: kind == "agent-observations"})
 	if value, ok := p.overlay[kind+"\x00"+id]; ok {
 		raw, e = json.Marshal(value.Value)
 		if e != nil {
@@ -130,7 +129,7 @@ func (h *server) prepareFleet(in fleet.Input) (preparedFleet, error) {
 }
 
 func (h *server) prepareFleetWithOverlay(in fleet.Input, writes []store.RecordWrite) (preparedFleet, error) {
-	p := preparedFleet{Policies: map[string]service.EffectivePolicy{}, OwnershipWrites: map[string]instanceOwnership{}, Plan: fleet.Plan{Input: in, Targets: []fleet.Target{}, Supported: true, Diagnostics: []string{}}, Baselines: map[string]*controlprotocol.Desired{}, Enrollments: map[string]Enrollment{}, Artifacts: map[string][]domain.Artifact{}}
+	p := preparedFleet{Rollback: in.Action == "rollback", Policies: map[string]service.EffectivePolicy{}, OwnershipWrites: map[string]instanceOwnership{}, Plan: fleet.Plan{Input: in, Targets: []fleet.Target{}, Supported: true, Diagnostics: []string{}}, Baselines: map[string]*controlprotocol.Desired{}, Enrollments: map[string]Enrollment{}, Artifacts: map[string][]domain.Artifact{}}
 	p.overlay = map[string]store.RecordWrite{}
 	for _, write := range writes {
 		key := write.Kind + "\x00" + write.ID
@@ -149,12 +148,13 @@ func (h *server) prepareFleetWithOverlay(in fleet.Input, writes []store.RecordWr
 	}
 	p.LiveDeployment = live
 	p.Deployment = live
+	historicalGeo := map[string]string{}
 	if in.Action == "rollback" {
 		var source fleetRecord
 		if e = h.fleetRead(&p, "fleet-batches", in.SourceBatchID, &source, false); e != nil {
 			return p, e
 		}
-		if source.Deployment.ID != live.ID || source.Batch.Action == "stop" || source.Batch.Action == "install" {
+		if source.Deployment.ID != live.ID || source.Batch.Action == "stop" {
 			return p, fmt.Errorf("rollback source must contain configuration for this deployment")
 		}
 		historical, err := h.fleetView(source)
@@ -165,6 +165,7 @@ func (h *server) prepareFleetWithOverlay(in fleet.Input, writes []store.RecordWr
 			verified := false
 			for _, target := range historical.Targets {
 				if target.InstanceID == id && target.Status == "succeeded" {
+					historicalGeo[id] = target.GeoDataDigest
 					verified = true
 				}
 			}
@@ -177,45 +178,19 @@ func (h *server) prepareFleetWithOverlay(in fleet.Input, writes []store.RecordWr
 		for i := range p.Deployment.IR.Programs {
 			p.Deployment.IR.Programs[i].Principals = nil
 			for _, current := range live.IR.Programs {
-				if current.Instance.ID == p.Deployment.IR.Programs[i].Instance.ID {
+				if current.Instance.ID == p.Deployment.IR.Programs[i].Instance.ID &&
+					current.Listener.ID == p.Deployment.IR.Programs[i].Listener.ID {
 					p.Deployment.IR.Programs[i].Principals = append([]domain.ServerPrincipal{}, current.Principals...)
+					break
 				}
 			}
 		}
 	}
-	if in.Action == "install" || in.Action == "upgrade" {
-		if in.TargetReleaseID == "" {
-			return p, fmt.Errorf("select a targetReleaseId from the official core catalog")
-		}
-		release, err := controlprotocol.FindInstallableCoreRelease(in.TargetReleaseID)
-		if err != nil {
-			return p, err
-		}
-		p.Release = &release
-		p.Transitions = map[string]controlprotocol.CoreTransition{}
-		// Clone before overlaying a candidate; never alter live draft state while planning.
-		raw, _ := json.Marshal(p.Deployment)
-		var candidate ServerDeployment
-		json.Unmarshal(raw, &candidate)
-		p.Deployment = candidate
-		for i := range p.Deployment.IR.Programs {
-			for _, id := range in.TargetIDs {
-				if p.Deployment.IR.Programs[i].Instance.ID == id {
-					if p.Deployment.IR.Programs[i].Instance.AdapterID != release.AdapterID {
-						return p, fmt.Errorf("release adapter differs from target; cross-adapter migration requires an explicit reviewed configuration conversion")
-					}
-					p.Deployment.IR.Programs[i].Instance.Version = release.Version
-				}
-			}
-		}
-	}
-	if in.Action != "stop" {
-		for _, program := range p.Deployment.IR.Programs {
-			for _, id := range in.TargetIDs {
-				if program.Instance.ID == id && controlprotocol.CoreActivationWithdrawn(program.Instance.AdapterID, program.Instance.Version) {
-					return p, controlprotocol.ErrCoreReleaseRetired
-				}
-			}
+	isInstDeploy := strings.HasPrefix(in.DeploymentID, "instdeploy_")
+	deploymentListeners := map[string]bool{}
+	for _, prog := range p.Deployment.IR.Programs {
+		if prog.Listener.ID != "" {
+			deploymentListeners[prog.Listener.ID] = true
 		}
 	}
 	allRoutes, e := h.fleetList(&p, "published-routes")
@@ -227,7 +202,16 @@ func (h *server) prepareFleetWithOverlay(in fleet.Input, writes []store.RecordWr
 		if e = json.Unmarshal(raw, &route); e != nil {
 			return p, e
 		}
-		if route.DeploymentID == in.DeploymentID {
+		matched := route.DeploymentID == in.DeploymentID
+		if !matched && isInstDeploy {
+			for _, epID := range route.EndpointIDs {
+				if deploymentListeners[epID] {
+					matched = true
+					break
+				}
+			}
+		}
+		if matched {
 			p.Routes = append(p.Routes, route)
 		}
 	}
@@ -247,11 +231,21 @@ func (h *server) prepareFleetWithOverlay(in fleet.Input, writes []store.RecordWr
 	}
 	allArtifacts := []domain.Artifact{}
 	if in.Action != "stop" {
+		if e = serverTLSValidityDiagnostic(p.Deployment.IR, time.Now()); e != nil {
+			return p, e
+		}
 		allArtifacts, e = render.DefaultServers().Render(p.Deployment.IR)
 		if e != nil {
 			return p, e
 		}
 		if e = h.verifyServerTLSArtifactsWithProof(p.Deployment.IR, allArtifacts, &p); e != nil {
+			return p, e
+		}
+	}
+	geo := map[string][]domain.Artifact{}
+	if in.Action != "stop" {
+		geo, e = h.xrayGeoDataForDeployment(p.Deployment.IR)
+		if e != nil {
 			return p, e
 		}
 	}
@@ -291,7 +285,6 @@ func (h *server) prepareFleetWithOverlay(in fleet.Input, writes []store.RecordWr
 		}
 		target := fleet.Target{InstanceID: id, NodeID: program.Instance.HostID, Name: program.Instance.Name, AdapterID: program.Instance.AdapterID, CoreVersion: program.Instance.Version, Stage: stages[id], Supported: true, Status: "planned", AffectedRouteIDs: []string{}, Changes: []string{}, Diagnostics: []string{}, Attempts: []fleet.Attempt{}}
 		var instance domain.CoreInstance
-		var endpoint domain.ManagedEndpoint
 		if e = h.fleetRead(&p, "core-instances", id, &instance, false); e != nil {
 			return p, e
 		}
@@ -307,17 +300,22 @@ func (h *server) prepareFleetWithOverlay(in fleet.Input, writes []store.RecordWr
 			target.CoreVersion = instance.Version
 		}
 		registered := instance
-		if p.Release != nil {
-			registered.Version = p.Release.Version
-		}
-		if registered != program.Instance {
+		if !reflect.DeepEqual(registered, program.Instance) {
 			return p, fmt.Errorf("target %s no longer matches registered instance; review inventory before rollout", id)
 		}
-		if e = h.fleetRead(&p, "managed-endpoints", program.Listener.ID, &endpoint, in.Action == "stop"); e != nil {
-			return p, e
-		}
-		if in.Action != "stop" && !reflect.DeepEqual(endpoint, program.Listener) {
-			return p, fmt.Errorf("target %s listener differs from registered inventory", id)
+		listenerIDs := map[string]bool{}
+		for _, listenerProgram := range p.Deployment.IR.Programs {
+			if listenerProgram.Instance.ID != id {
+				continue
+			}
+			listenerIDs[listenerProgram.Listener.ID] = true
+			var endpoint domain.ManagedEndpoint
+			if e = h.fleetRead(&p, "managed-endpoints", listenerProgram.Listener.ID, &endpoint, in.Action == "stop"); e != nil {
+				return p, e
+			}
+			if in.Action != "stop" && (!reflect.DeepEqual(registered, listenerProgram.Instance) || !reflect.DeepEqual(endpoint, listenerProgram.Listener)) {
+				return p, fmt.Errorf("target %s listener %s differs from registered inventory", id, listenerProgram.Listener.ID)
+			}
 		}
 		var enrollment Enrollment
 		if e = h.fleetRead(&p, "instance-enrollments", id, &enrollment, true); e != nil {
@@ -341,10 +339,6 @@ func (h *server) prepareFleetWithOverlay(in fleet.Input, writes []store.RecordWr
 			copy := old
 			p.Baselines[id] = &copy
 		}
-		if in.Action != "stop" && p.Release == nil && old.Generation > 0 && (old.AdapterID != instance.AdapterID || old.CoreVersion != instance.Version) {
-			target.Supported = false
-			target.Diagnostics = append(target.Diagnostics, "Adapter/version migration requires the verified upgrade procedure")
-		}
 		parts := []domain.Artifact{}
 		for _, a := range allArtifacts {
 			if strings.HasPrefix(a.Path, id+"/") {
@@ -363,55 +357,66 @@ func (h *server) prepareFleetWithOverlay(in fleet.Input, writes []store.RecordWr
 				target.CoreVersion = old.CoreVersion
 			}
 		}
+		if len(geo[id]) != 0 {
+			target.GeoDataDigest, e = controlprotocol.ArtifactDigest(geo[id])
+			if e != nil {
+				return p, e
+			}
+			parts = append(parts, geo[id]...)
+		}
+		if in.Action == "rollback" && historicalGeo[id] != target.GeoDataDigest {
+			target.Supported = false
+			target.Diagnostics = append(target.Diagnostics, "历史 Geo 数据与当前配置不同，请先恢复该版本的数据文件")
+		}
 		p.Artifacts[id] = parts
 		target.Changes = fleet.ChangedArtifacts(old.Artifacts, parts)
 		target.ConfigDiff = fleetConfigDiff(old.Artifacts, parts)
 		target.CurrentVersion = old.CoreVersion
-		affected := map[string]bool{}
+		affectedRoutes := map[string]string{}
 		for _, route := range p.Routes {
 			for _, endpointID := range route.EndpointIDs {
-				if endpointID == program.Listener.ID {
-					target.AffectedRouteIDs = append(target.AffectedRouteIDs, route.ID)
-					for user := range impacted[route.ID] {
-						affected[user] = true
-						allUsers[user] = true
-					}
+				if listenerIDs[endpointID] {
+					affectedRoutes[route.ID] = route.Name
 					break
 				}
 			}
 		}
-		sort.Strings(target.AffectedRouteIDs)
-		target.AffectedUsers = len(affected)
-		if in.Action == "upgrade" {
-			var state controlprotocol.State
+		var state controlprotocol.State
+		if old.RevisionID != "" {
+			if e = h.addFleetManifestRouteImpact(&p, in.DeploymentID, old.Identity(), affectedRoutes); e != nil {
+				return p, e
+			}
 			if e = h.fleetRead(&p, "agent-observations", id, &state, true); e != nil {
 				return p, e
 			}
-			from := fleetTransitionFrom(state, old, enrollment.Scope)
-			if from == nil {
-				target.Supported = false
-				target.Diagnostics = append(target.Diagnostics, "Upgrade requires an exact observed or verified stopped previous runtime identity")
-			} else if from.AdapterID == program.Instance.AdapterID && from.CoreVersion == program.Instance.Version {
-				target.Supported = false
-				target.Diagnostics = append(target.Diagnostics, "The requested version is already the observed version; use configure or start instead")
-			} else {
-				p.Transitions[id] = controlprotocol.CoreTransition{From: *from, ReleaseID: p.Release.ID, ExecutableSHA256: p.Release.ExecutableSHA256}
-				target.CurrentVersion = from.CoreVersion
+			if observed := state.Observed; observed != nil && observed.Known && observed.Scope == enrollment.Scope &&
+				state.Phase == controlprotocol.ObservedConformant && state.NativeChecked && !state.RecoveryRequired &&
+				observed.RevisionID != old.RevisionID {
+				if e = h.addFleetManifestRouteImpact(&p, in.DeploymentID, observed.Identity, affectedRoutes); e != nil {
+					return p, e
+				}
 			}
 		}
+		target.AffectedRouteNames = affectedRoutes
+		affected := map[string]bool{}
+		for routeID := range affectedRoutes {
+			target.AffectedRouteIDs = append(target.AffectedRouteIDs, routeID)
+			for user := range impacted[routeID] {
+				affected[user] = true
+				allUsers[user] = true
+			}
+		}
+		sort.Strings(target.AffectedRouteIDs)
+		target.AffectedUsers = len(affected)
 		p.Plan.Supported = p.Plan.Supported && target.Supported
 		p.Plan.Targets = append(p.Plan.Targets, target)
 	}
 	p.Plan.AffectedUsers = len(allUsers)
 	p.Plan.Disruption = "Each selected core restarts; existing connections on that core may close. Later stages wait for successful observations."
-	if in.Action == "install" {
-		p.Plan.Disruption = "Install and validate the exact official artifact in a private immutable path; do not replace or restart the active runtime."
-	}
 	if in.Action == "stop" {
 		p.Plan.Disruption = "Each selected core stops; all routes using that core become unavailable until an explicitly reviewed start."
 	}
 	p.Plan.Fingerprint = fleet.Fingerprint(struct {
-		Transitions map[string]controlprotocol.CoreTransition
 		Input       fleet.Input
 		IR          domain.ServerDeploymentIR
 		Baselines   map[string]*controlprotocol.Desired
@@ -419,13 +424,32 @@ func (h *server) prepareFleetWithOverlay(in fleet.Input, writes []store.RecordWr
 		Auth        string
 		Targets     []fleet.Target
 		Routes      []domain.PublishedRoute
-	}{p.Transitions, in, p.Deployment.IR, p.Baselines, p.Enrollments, p.AuthorizationHash, p.Plan.Targets, p.Routes})
+	}{in, p.Deployment.IR, p.Baselines, p.Enrollments, p.AuthorizationHash, p.Plan.Targets, p.Routes})
 	return p, nil
 }
 
 func (h *server) refreshFleetPrincipals(p *preparedFleet) error {
+	var users []domain.User
+	if p.Rollback {
+		records, err := h.fleetList(p, "users")
+		if err != nil {
+			return err
+		}
+		for _, raw := range records {
+			var user domain.User
+			if err := json.Unmarshal(raw, &user); err != nil {
+				return err
+			}
+			users = append(users, user)
+		}
+	}
 	for i := range p.Deployment.IR.Programs {
 		program := &p.Deployment.IR.Programs[i]
+		if p.Rollback {
+			if err := h.restoreCurrentFleetPrincipals(p, program, users); err != nil {
+				return err
+			}
+		}
 		accepted := []domain.ServerPrincipal{}
 		for _, principal := range program.Principals {
 			// Rebuild from the currently eligible grant. A removed/revoked/replaced
@@ -483,51 +507,238 @@ func (h *server) refreshFleetPrincipals(p *preparedFleet) error {
 					route = &p.Routes[n]
 				}
 			}
-			if route == nil || grant.UserID != principal.AccountID || grant.DeploymentID != p.Deployment.ID {
+			isInstDeploy := strings.HasPrefix(p.Deployment.ID, "instdeploy_")
+			grantMatchesDeployment := grant.DeploymentID == p.Deployment.ID ||
+				(isInstDeploy && grant.RouteID == principal.RouteID && grant.PublishedRouteID == principal.RouteID)
+			if route == nil || grant.UserID != principal.AccountID || !grantMatchesDeployment {
 				return fmt.Errorf("principal has no current published route grant")
 			}
 			endpoints := []domain.ManagedEndpoint{}
 			for _, id := range route.EndpointIDs {
+				found := false
 				for _, pr := range p.Deployment.IR.Programs {
 					if pr.Listener.ID == id {
 						endpoints = append(endpoints, pr.Listener)
+						found = true
+						break
+					}
+				}
+				if !found && isInstDeploy {
+					var remoteEP domain.ManagedEndpoint
+					if h.fleetRead(p, "managed-endpoints", id, &remoteEP, false) == nil {
+						endpoints = append(endpoints, remoteEP)
 					}
 				}
 			}
 			if len(endpoints) != len(route.EndpointIDs) {
 				return fmt.Errorf("historic configuration no longer contains the authorized published route")
 			}
+			if isInstDeploy && len(route.EndpointIDs) > 1 {
+				// Per-instance deployments compile only the subset of hops hosted on this
+				// core instance; validate the grant against this core's local hop directly.
+				if program.Listener.ID == route.Path.Entry {
+					if grant.RouteAction.Kind != "" {
+						principal.Action = grant.RouteAction
+					}
+					connection, err := domain.PublicPrincipalConnectionForPrograms(*route, program.Listener, p.Deployment.IR.Programs, principal)
+					if err != nil {
+						return err
+					}
+					if connectionDigest(connection) != connectionDigest(grant.Connection) {
+						return fmt.Errorf("principal credential no longer matches current grant")
+					}
+				} else {
+					var transit *TransitCredentialBinding
+					for j := range grant.TransitCredentials {
+						if grant.TransitCredentials[j].EndpointID == program.Listener.ID {
+							transit = &grant.TransitCredentials[j]
+							break
+						}
+					}
+					if transit == nil || !reflect.DeepEqual(transit.Credential, principal.Credential) {
+						continue
+					}
+					principal.Action = transit.Action
+				}
+				p.Policies[principal.AccountID] = overview.EffectivePolicy
+				accepted = append(accepted, principal)
+				continue
+			}
 			action, e := h.publishedPathActionWithProof(p.Deployment.IR, *route, endpoints, p)
 			if e != nil {
 				return e
 			}
-			principal.Action = action
-			connection, e := domain.PublicPrincipalConnection(*route, program.Listener, principal)
-			if e != nil {
-				return e
+			if program.Listener.ID == route.Path.Entry {
+				principal.Action = action
+				if grant.RouteAction.Kind != "" {
+					principal.Action = grant.RouteAction
+				}
+				if !PublishedPathPrincipalActionMatchesAtEndpoint(p.Deployment.IR, *route, program.Listener.ID, action, principal) {
+					return fmt.Errorf("entry principal has no current transit binding")
+				}
+				connection, err := domain.PublicPrincipalConnectionForPrograms(*route, program.Listener, p.Deployment.IR.Programs, principal)
+				if err != nil {
+					return err
+				}
+				if connectionDigest(connection) != connectionDigest(grant.Connection) {
+					return fmt.Errorf("principal credential no longer matches current grant")
+				}
+			} else {
+				var transit *TransitCredentialBinding
+				for j := range grant.TransitCredentials {
+					if grant.TransitCredentials[j].EndpointID == program.Listener.ID {
+						transit = &grant.TransitCredentials[j]
+						break
+					}
+				}
+				if transit == nil || !reflect.DeepEqual(transit.Credential, principal.Credential) {
+					continue
+				}
+				principal.Action = transit.Action
 			}
-			if connectionDigest(connection) != connectionDigest(grant.Connection) {
-				return fmt.Errorf("principal credential no longer matches current grant")
+			if program.Listener.ID != route.Path.Entry && !PublishedPathPrincipalActionMatchesAtEndpoint(p.Deployment.IR, *route, program.Listener.ID, action, principal) {
+				return fmt.Errorf("transit principal has no current per-user connector")
 			}
 			p.Policies[principal.AccountID] = overview.EffectivePolicy
 			accepted = append(accepted, principal)
 		}
 		program.Principals = accepted
+		usedTransit := map[string]bool{}
+		for _, principal := range accepted {
+			if transitConnector(principal.Action.Ref) {
+				usedTransit[principal.Action.Ref] = true
+			}
+		}
+		connectors := program.Connectors[:0]
+		for _, connector := range program.Connectors {
+			if !transitConnector(connector.ID) || usedTransit[connector.ID] {
+				connectors = append(connectors, connector)
+			}
+		}
+		program.Connectors = connectors
 	}
 	return nil
 }
 
-func fleetTransitionFrom(state controlprotocol.State, desired controlprotocol.Desired, scope controlprotocol.Scope) *controlprotocol.Identity {
-	if state.Desired == nil || *state.Desired != desired.Identity() || state.RecoveryRequired {
+// Rollback restores listener topology from the reviewed historic deployment,
+// but credentials come only from current, active tenant grants. This allows a
+// removed listener to regain still-authorized users without reviving old keys.
+func (h *server) restoreCurrentFleetPrincipals(p *preparedFleet, program *domain.ServerProgram, users []domain.User) error {
+	known := map[string]bool{}
+	for _, principal := range program.Principals {
+		known[principal.SubjectID] = true
+	}
+	routes := map[string]domain.PublishedRoute{}
+	for _, route := range p.Routes {
+		routes[route.ID] = route
+	}
+	for _, user := range users {
+		overview, err := h.overview(user.ID, time.Now().UTC())
+		if err != nil || overview.Status != "active" {
+			continue
+		}
+		allowedRoutes := map[string]bool{}
+		for _, route := range overview.Routes {
+			allowedRoutes[route.ID] = true
+		}
+		entries, err := h.fleetList(p, store.TenantKind(user.ID, "platform-entries"))
+		if err != nil {
+			return err
+		}
+		for _, raw := range entries {
+			var grant PublicEntryGrant
+			if err := json.Unmarshal(raw, &grant); err != nil {
+				return err
+			}
+			route, ok := routes[grant.RouteID]
+			if !ok || grant.Revoked || grant.UserID != user.ID || grant.DeploymentID != p.Deployment.ID || !allowedRoutes[route.ID] {
+				continue
+			}
+			containsEndpoint := false
+			for _, endpointID := range route.EndpointIDs {
+				containsEndpoint = containsEndpoint || endpointID == program.Listener.ID
+			}
+			if !containsEndpoint {
+				continue
+			}
+			credential := domain.PrincipalCredential{}
+			var action domain.ActionRef
+			if route.Path.Entry == program.Listener.ID {
+				credential = principalCredentialFromConnection(grant.Connection, program.Listener.Connection)
+				action = grant.RouteAction
+			} else {
+				var binding *TransitCredentialBinding
+				for j := range grant.TransitCredentials {
+					if grant.TransitCredentials[j].EndpointID == program.Listener.ID {
+						binding = &grant.TransitCredentials[j]
+						break
+					}
+				}
+				if binding == nil {
+					continue
+				}
+				credential, action = binding.Credential, binding.Action
+			}
+			if grant.SubjectID == "" || grant.CredentialVersion == "" || known[grant.SubjectID] {
+				continue
+			}
+			cycleID := "cycle_" + auth.Digest(overview.Cycle.Start.UTC().Format(time.RFC3339Nano))[:32]
+			principal := domain.ServerPrincipal{
+				SubjectID: grant.SubjectID, AccountID: user.ID, RouteID: route.ID,
+				CredentialVersion: grant.CredentialVersion, Credential: credential,
+				Action: action, PolicyRevision: p.Deployment.IR.TopologyRevision, CycleID: cycleID,
+			}
+			program.Principals = append(program.Principals, principal)
+			known[principal.SubjectID] = true
+		}
+	}
+	return nil
+}
+
+func principalCredentialFromConnection(connection, listener domain.Connection) domain.PrincipalCredential {
+	credential := domain.PrincipalCredential{UUID: connection.UUID, Username: connection.Username, Password: connection.Password, Flow: connection.Flow}
+	switch listener.Protocol {
+	case "shadowsocks":
+		credential.UUID, credential.Username, credential.Flow = "", "", ""
+		credential.Password = strings.TrimPrefix(connection.Password, listener.Password+":")
+	case "snell":
+		credential.UUID, credential.Username, credential.Flow, credential.Password = "", "", "", ""
+		if connection.Snell != nil {
+			credential.Password = connection.Snell.UserKey
+		}
+	}
+	return credential
+}
+
+func (h *server) addFleetManifestRouteImpact(p *preparedFleet, deploymentID string, identity controlprotocol.Identity, routes map[string]string) error {
+	if identity.RevisionID == "" {
 		return nil
 	}
-	if (state.Phase == controlprotocol.ObservedConformant || state.Phase == controlprotocol.ApplyFailed || state.Phase == controlprotocol.ValidationFailed || state.Phase == "installed") && state.NativeChecked && state.Observed != nil && state.Observed.Known && state.Observed.Quiescent && state.Observed.Scope == scope {
-		value := state.Observed.Identity
-		return &value
+	var manifest domain.PublishedManifest
+	if err := h.fleetRead(p, "published-manifests", identity.RevisionID, &manifest, true); err != nil {
+		return err
 	}
-	if state.Observed == nil && state.LastKnownValid != nil && state.LastKnownValid.Scope == scope && (state.Phase == "stopped" || state.Phase == controlprotocol.Blocked && state.Code == "policy_restricted") {
-		value := *state.LastKnownValid
-		return &value
+	expected := domain.DeploymentIdentity{
+		NodeID: identity.NodeID, InstanceID: identity.InstanceID, EnrollmentEpoch: identity.EnrollmentEpoch,
+		AdapterID: identity.AdapterID, CoreVersion: identity.CoreVersion, Generation: identity.Generation,
+		RevisionID: identity.RevisionID, OperationID: identity.OperationID, Digest: identity.Digest,
+	}
+	if manifest.DeploymentID != deploymentID || manifest.Identity != expected {
+		return nil
+	}
+	listeners := map[string]bool{}
+	for _, listener := range manifest.ListenerManifests() {
+		listeners[listener.Program.Listener.ID] = true
+	}
+	for _, route := range manifest.Routes {
+		for _, endpointID := range route.EndpointIDs {
+			if listeners[endpointID] {
+				if routes[route.ID] == "" {
+					routes[route.ID] = route.Name
+				}
+				break
+			}
+		}
 	}
 	return nil
 }

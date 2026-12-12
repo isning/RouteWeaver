@@ -23,14 +23,15 @@ import (
 // Inputs/Sets are legacy review metadata; current application recomputes its CAS.
 // Rejection, another fetch, or an edit replaces that bounded pending state.
 type SourceCandidate struct {
-	ID          string                   `json:"id"`
-	CreatedAt   time.Time                `json:"createdAt"`
-	Diff        SourceDiff               `json:"diff"`
-	Affected    []SourceImpact           `json:"affected"`
-	Diagnostics []importer.Diagnostic    `json:"diagnostics,omitempty"`
-	Snapshot    *domain.SourceSnapshot   `json:"snapshot,omitempty"`
-	Inputs      []sourceCandidateInput   `json:"inputs,omitempty"`
-	Sets        []store.RecordSetCompare `json:"sets,omitempty"`
+	ID                string                      `json:"id"`
+	CreatedAt         time.Time                   `json:"createdAt"`
+	Diff              SourceDiff                  `json:"diff"`
+	Affected          []SourceImpact              `json:"affected"`
+	Diagnostics       []importer.Diagnostic       `json:"diagnostics,omitempty"`
+	IdentityConflicts []importer.IdentityConflict `json:"identityConflicts,omitempty"`
+	Snapshot          *domain.SourceSnapshot      `json:"snapshot,omitempty"`
+	Inputs            []sourceCandidateInput      `json:"inputs,omitempty"`
+	Sets              []store.RecordSetCompare    `json:"sets,omitempty"`
 }
 type sourceCandidateInput struct {
 	Kind     string          `json:"kind"`
@@ -69,6 +70,82 @@ type sourceApplicationResult struct {
 	Affected       []SourceImpact `json:"affected"`
 }
 
+func resolveSourceIdentityConflicts(previous, incoming *domain.SourceSnapshot, conflicts []importer.IdentityConflict, mapping map[string]string) (*domain.SourceSnapshot, bool) {
+	if previous == nil || incoming == nil || len(conflicts) == 0 {
+		return nil, false
+	}
+	oldIDs, newIDs := map[string]bool{}, map[string]bool{}
+	for _, endpoint := range previous.Endpoints {
+		oldIDs[endpoint.ID] = true
+	}
+	for _, endpoint := range incoming.Endpoints {
+		newIDs[endpoint.ID] = true
+	}
+	expected := map[string]bool{}
+	for _, conflict := range conflicts {
+		if len(conflict.Previous) == 0 || len(conflict.Incoming) == 0 {
+			return nil, false
+		}
+		groupOld := map[string]bool{}
+		for _, endpoint := range conflict.Previous {
+			if !oldIDs[endpoint.ID] {
+				return nil, false
+			}
+			groupOld[endpoint.ID] = true
+		}
+		groupUsed := map[string]bool{}
+		for _, endpoint := range conflict.Incoming {
+			if !newIDs[endpoint.ID] || expected[endpoint.ID] {
+				return nil, false
+			}
+			expected[endpoint.ID] = true
+			previousID, supplied := mapping[endpoint.ID]
+			if !supplied {
+				return nil, false
+			}
+			if previousID != "" {
+				if !groupOld[previousID] || groupUsed[previousID] {
+					return nil, false
+				}
+				groupUsed[previousID] = true
+			}
+		}
+	}
+	if len(mapping) != len(expected) {
+		return nil, false
+	}
+	allowedOld := map[string]bool{}
+	for _, conflict := range conflicts {
+		for _, endpoint := range conflict.Previous {
+			allowedOld[endpoint.ID] = true
+		}
+	}
+	usedOld := map[string]bool{}
+	for incomingID, previousID := range mapping {
+		if !expected[incomingID] {
+			return nil, false
+		}
+		if previousID != "" {
+			if !allowedOld[previousID] || usedOld[previousID] {
+				return nil, false
+			}
+			usedOld[previousID] = true
+		}
+	}
+	copySnapshot := *incoming
+	copySnapshot.Endpoints = append([]domain.ClientEndpoint(nil), incoming.Endpoints...)
+	for i := range copySnapshot.Endpoints {
+		endpoint := &copySnapshot.Endpoints[i]
+		if previousID, ok := mapping[endpoint.ID]; ok {
+			endpoint.ID = previousID
+			for j := range endpoint.Provenance {
+				endpoint.Provenance[j].EndpointID = previousID
+			}
+		}
+	}
+	return &copySnapshot, true
+}
+
 func sourceDiff(before, after *domain.SourceSnapshot) SourceDiff {
 	diff := SourceDiff{Added: []SourceChange{}, Removed: []SourceChange{}, ConnectionChanged: []SourceChange{}, Renamed: []SourceChange{}}
 	redactLabel := sourceLabelRedactor(before, after)
@@ -97,7 +174,18 @@ func sourceDiff(before, after *domain.SourceSnapshot) SourceDiff {
 				diff.Added = append(diff.Added, change)
 				continue
 			}
-			if fields := changedConnectionFields(prior.Connection, e.Connection); len(fields) > 0 {
+			fields := changedConnectionFields(prior.Connection, e.Connection)
+			if !reflect.DeepEqual(prior.OpenVPN, e.OpenVPN) {
+				fields = append(fields, "openVpn")
+			}
+			if !reflect.DeepEqual(prior.OpenVPNDNS, e.OpenVPNDNS) {
+				fields = append(fields, "openVpnDns")
+			}
+			if !reflect.DeepEqual(prior.WireGuard, e.WireGuard) {
+				fields = append(fields, "wireGuard")
+			}
+			sort.Strings(fields)
+			if len(fields) > 0 {
 				change.Fields = fields
 				change.BeforeConnection = connectionLabel(prior)
 				diff.ConnectionChanged = append(diff.ConnectionChanged, change)
@@ -149,6 +237,12 @@ func changedConnectionFields(before, after domain.Connection) []string {
 			name := prefix + k
 			lm, lok := l[k].(map[string]any)
 			rm, rok := r[k].(map[string]any)
+			switch name {
+			case "naiveHeaders", "transport.headers", "transport.tcpHttpRequestHeaderValues",
+				"transport.tcpHttpResponseHeaderValues", "transport.tcpHttpResponseHeaders":
+				fields = append(fields, name)
+				continue
+			}
 			if lok && rok {
 				walk(name+".", lm, rm)
 			} else {
@@ -171,15 +265,45 @@ func sourceLabelRedactor(snapshots ...*domain.SourceSnapshot) func(string) strin
 		}
 		for _, e := range snapshot.Endpoints {
 			if e.Connection.Transport != nil {
+				for _, alternatives := range e.Connection.Transport.TCPHTTPRequestHeaderValues {
+					for _, secret := range alternatives {
+						if secret != "" {
+							secrets[secret] = true
+						}
+					}
+				}
 				for _, secret := range e.Connection.Transport.Headers {
 					if secret != "" {
 						secrets[secret] = true
 					}
 				}
 			}
-			credentialValues := []string{e.Connection.Username, e.Connection.Password, e.Connection.UUID}
+			for _, secret := range e.Connection.NaiveHeaders {
+				if secret != "" {
+					secrets[secret] = true
+				}
+			}
+			credentialValues := []string{e.Connection.Username, e.Connection.Password, e.Connection.UUID, e.Connection.SSHPrivateKey, e.Connection.SSHPrivateKeyPassphrase}
+			if shadow := e.Connection.ShadowTLS; shadow != nil {
+				credentialValues = append(credentialValues, shadow.Password)
+			}
+			if snell := e.Connection.Snell; snell != nil {
+				credentialValues = append(credentialValues, snell.UserKey)
+			}
 			if h := e.Connection.Hysteria2; h != nil && h.Obfs != nil {
 				credentialValues = append(credentialValues, h.Obfs.Password)
+			}
+			if h := e.Connection.Hysteria; h != nil {
+				credentialValues = append(credentialValues, h.Obfs)
+			}
+			if options := e.OpenVPN; options != nil {
+				credentialValues = append(credentialValues, options.StaticKey...)
+				if options.TLS != nil {
+					credentialValues = append(credentialValues, options.TLS.ClientKey...)
+					if options.TLS.ControlWrap != nil {
+						credentialValues = append(credentialValues, options.TLS.ControlWrap.Key...)
+					}
+				}
 			}
 			for _, secret := range credentialValues {
 				if secret != "" {
@@ -459,7 +583,7 @@ func (h *server) prepareSourceUpdate(before Source, after *Source, inputs *templ
 	}
 	// A successful explicit first import is immediately usable in either mode.
 	// Later updates obey the selected application policy, not a hidden risk gate.
-	if before.Snapshot == nil || sourceApplyMode(after.ApplyMode) == "auto" {
+	if before.Snapshot == nil || (sourceApplyMode(after.ApplyMode) == "auto" && len(after.pendingIdentityConflicts) == 0) {
 		recordSourceApplication(after, candidateSnapshot, after.Diagnostics, diff, time.Now().UTC(), sourceApplyMode(after.ApplyMode))
 		return nil
 	}
@@ -467,7 +591,17 @@ func (h *server) prepareSourceUpdate(before Source, after *Source, inputs *templ
 	if err != nil {
 		return err
 	}
-	candidate := &SourceCandidate{ID: "c_" + token, CreatedAt: time.Now().UTC(), Diff: diff, Affected: impacts, Diagnostics: after.Diagnostics, Snapshot: candidateSnapshot}
+	conflicts := after.pendingIdentityConflicts
+	for i := range conflicts {
+		for j := range conflicts[i].Previous {
+			conflicts[i].Previous[j].Name = sourceLabelRedactor(before.Snapshot)(conflicts[i].Previous[j].Name)
+		}
+		for j := range conflicts[i].Incoming {
+			conflicts[i].Incoming[j].Name = sourceLabelRedactor(candidateSnapshot)(conflicts[i].Incoming[j].Name)
+		}
+	}
+	candidate := &SourceCandidate{ID: "c_" + token, CreatedAt: time.Now().UTC(), Diff: diff, Affected: impacts, Diagnostics: after.Diagnostics, IdentityConflicts: conflicts, Snapshot: candidateSnapshot}
+	after.pendingIdentityConflicts = nil
 	encoded, err := json.Marshal(candidate)
 	if err != nil {
 		return err
@@ -496,6 +630,7 @@ func sourceView(source Source, reveal bool) Source {
 	if !reveal {
 		v.Content = ""
 		v.URL = ""
+		v.UserAgent = ""
 		if v.Snapshot != nil {
 			redactLabel := sourceLabelRedactor(v.Snapshot)
 			for i := range v.Snapshot.Endpoints {
@@ -537,10 +672,44 @@ func (h *server) sourceCandidate(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, sourceView(source, false))
 }
+
+// revealSourceSnapshot returns only the accepted node snapshot for an explicit
+// server-egress import. It intentionally omits the subscription URL and raw
+// response body, which are not needed to create server connectors.
+func (h *server) revealSourceSnapshot(w http.ResponseWriter, r *http.Request) {
+	owner := current(r).Account.ID
+	var source Source
+	if err := h.s.TenantGet(owner, "sources", chi.URLParam(r, "id"), &source); err != nil {
+		storeError(w, err)
+		return
+	}
+	if !source.Enabled {
+		fail(w, http.StatusConflict, "source is disabled; enable it before importing its accepted snapshot")
+		return
+	}
+	if source.Snapshot == nil || source.Snapshot.OwnerID != owner {
+		fail(w, http.StatusConflict, "source has no accepted snapshot owned by this account")
+		return
+	}
+	for _, endpoint := range source.Snapshot.Endpoints {
+		if endpoint.OwnerID != owner {
+			fail(w, http.StatusConflict, "source snapshot contains an endpoint owned by another account")
+			return
+		}
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	if err := h.s.Audit(owner, "source.snapshot-imported-to-server-egress", source.ID+"/"+source.Snapshot.SnapshotID); err != nil {
+		fail(w, http.StatusServiceUnavailable, "required audit unavailable")
+		return
+	}
+	writeJSON(w, http.StatusOK, source.Snapshot)
+}
+
 func (h *server) decideSourceCandidate(w http.ResponseWriter, r *http.Request) {
 	var decision struct {
-		CandidateID    string `json:"candidateId"`
-		SourceRevision string `json:"sourceRevision"`
+		CandidateID     string            `json:"candidateId"`
+		SourceRevision  string            `json:"sourceRevision"`
+		IdentityMapping map[string]string `json:"identityMapping,omitempty"`
 	}
 	if !decode(w, r, &decision) {
 		return
@@ -576,6 +745,8 @@ func (h *server) decideSourceCandidate(w http.ResponseWriter, r *http.Request) {
 	inputs.records[sourceKind+"\x00"+id] = store.RecordCompare{Kind: sourceKind, ID: id, Expected: raw}
 	applying := strings.HasSuffix(r.URL.Path, "/accept") || strings.HasSuffix(r.URL.Path, "/apply")
 	var affected []SourceImpact
+	var deploymentWrites []store.RecordWrite
+	acceptedSnapshot := candidate.Snapshot
 	if applying {
 		if !source.Enabled {
 			fail(w, 409, "source is paused; refresh after enabling it")
@@ -585,20 +756,36 @@ func (h *server) decideSourceCandidate(w http.ResponseWriter, r *http.Request) {
 			fail(w, 409, "source update is unavailable; refresh before applying")
 			return
 		}
+		if len(candidate.IdentityConflicts) > 0 {
+			var valid bool
+			acceptedSnapshot, valid = resolveSourceIdentityConflicts(source.Snapshot, candidate.Snapshot, candidate.IdentityConflicts, decision.IdentityMapping)
+			if !valid {
+				fail(w, 400, "choose one previous connection for each incoming connection")
+				return
+			}
+		} else if len(decision.IdentityMapping) > 0 {
+			fail(w, 400, "source update has no identity conflicts")
+			return
+		}
 		proposed := source
-		proposed.Snapshot = candidate.Snapshot
+		proposed.Snapshot = acceptedSnapshot
 		// Recompute current dependencies rather than requiring the former review's
 		// frozen impact list. Source and current dependency reads still commit via
 		// one CAS transaction, and no profile or published output is rewritten.
 		var err error
-		affected, _, err = h.sourceImpacts(source, proposed, inputs, sourceDiff(source.Snapshot, candidate.Snapshot))
+		affected, _, err = h.sourceImpacts(source, proposed, inputs, sourceDiff(source.Snapshot, acceptedSnapshot))
+		if err != nil {
+			storeError(w, err)
+			return
+		}
+		deploymentWrites, err = h.syncFollowedSourceDrafts(source, proposed, inputs)
 		if err != nil {
 			storeError(w, err)
 			return
 		}
 		// Current dependency labels may repeat credentials from either snapshot.
 		// Only sanitized labels and stable target identities enter the response.
-		redactLabel := sourceLabelRedactor(source.Snapshot, candidate.Snapshot)
+		redactLabel := sourceLabelRedactor(source.Snapshot, acceptedSnapshot)
 		for i := range affected {
 			affected[i].Name = redactLabel(affected[i].Name)
 			affected[i].ProfileName = redactLabel(affected[i].ProfileName)
@@ -611,7 +798,7 @@ func (h *server) decideSourceCandidate(w http.ResponseWriter, r *http.Request) {
 	}
 	source.Revision = "sr_" + revision
 	if applying {
-		recordSourceApplication(&source, candidate.Snapshot, candidate.Diagnostics, sourceDiff(source.Snapshot, candidate.Snapshot), time.Now().UTC(), "manual")
+		recordSourceApplication(&source, acceptedSnapshot, candidate.Diagnostics, sourceDiff(source.Snapshot, acceptedSnapshot), time.Now().UTC(), "manual")
 		source.LastError = ""
 		source.LastErrorCode = ""
 	} else {
@@ -619,7 +806,8 @@ func (h *server) decideSourceCandidate(w http.ResponseWriter, r *http.Request) {
 	}
 	source.Candidate = nil
 	compares, sets := inputs.compares(), inputs.sets
-	if err = h.s.CompareSetsAndPutRecords(compares, sets, []store.RecordWrite{{Kind: store.TenantKind(owner, "sources"), ID: id, Value: source}}); err != nil {
+	writes := append(deploymentWrites, store.RecordWrite{Kind: store.TenantKind(owner, "sources"), ID: id, Value: source})
+	if err = h.s.CompareSetsAndPutRecords(compares, sets, writes); err != nil {
 		if err == store.ErrConflict {
 			fail(w, 409, "source or affected selections changed while applying; refresh and try again")
 		} else {

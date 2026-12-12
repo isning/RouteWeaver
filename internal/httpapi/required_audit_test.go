@@ -30,12 +30,18 @@ func TestSecretRevealRequiresDurableAudit(t *testing.T) {
 	if err = s.TenantPut(owner.id, "sources", source.ID, source); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.Put("managed-endpoints", "endpoint", domain.ManagedEndpoint{ID: "endpoint", Connection: endpoint.Connection}); err != nil {
+	echFixture := "synthetic-ech-fixture"
+	if err = s.Put("managed-endpoints", "endpoint", domain.ManagedEndpoint{ID: "endpoint", Connection: endpoint.Connection, TLSECHKeyPEM: echFixture}); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.TenantPut(owner.id, "platform-entries", "entry", httpapi.PublicEntryGrant{ID: "entry", UserID: owner.id, Connection: endpoint.Connection}); err != nil {
 		t.Fatal(err)
 	}
+	code, _, summary := req(t, operatorClient(), "GET", srv.URL+"/api/managed-endpoints/endpoint", "", nil)
+	if code != 200 || strings.Contains(summary, echFixture) || strings.Contains(summary, "tlsEchKeyPem") {
+		t.Fatal("ordinary inventory summary disclosed ECH key material")
+	}
+
 	fault, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
@@ -65,7 +71,7 @@ func TestSecretRevealRequiresDurableAudit(t *testing.T) {
 		if response.Header.Get("Cache-Control") != "no-store" {
 			t.Errorf("reveal failure lacks no-store: %s", tc.path)
 		}
-		if code != 503 || strings.Contains(body, secret) || strings.Contains(body, "synthetic audit failure") {
+		if code != 503 || strings.Contains(body, secret) || strings.Contains(body, echFixture) || strings.Contains(body, "synthetic audit failure") {
 			t.Errorf("audit failure must withhold secret (%s): %d %s", tc.path, code, body)
 		}
 	}
@@ -73,7 +79,7 @@ func TestSecretRevealRequiresDurableAudit(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, _, body := req(t, operatorClient(), "GET", srv.URL+"/api/managed-endpoints/endpoint/reveal", "", nil)
-	if code != 200 || !strings.Contains(body, secret) {
+	if code != 200 || !strings.Contains(body, secret) || !strings.Contains(body, echFixture) {
 		t.Fatalf("audit recovery must allow reveal: %d %s", code, body)
 	}
 	events, err := s.List("audit")

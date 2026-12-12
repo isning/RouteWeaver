@@ -16,6 +16,20 @@ func TestCalendarClampingRestoresDay(t *testing.T) {
 		}
 	}
 }
+
+func TestCycleWindowSchedulesFutureAnchorForEveryMode(t *testing.T) {
+	anchor := at("2026-11-24T08:00:00+08:00")
+	for _, mode := range []string{"monthly", "anniversary", "fixed-days", "none"} {
+		t.Run(mode, func(t *testing.T) {
+			p := service.CyclePolicy{Mode: mode, Day: anchor.Day(), Days: 30, Anchor: anchor, Timezone: "UTC+8"}
+			window, err := p.Window(anchor.Add(-time.Second))
+			if err != nil || window.NextReset == nil || !window.NextReset.Equal(anchor) || !window.Start.Equal(anchor) {
+				t.Fatalf("future anchor was not scheduled: %+v %v", window, err)
+			}
+		})
+	}
+}
+
 func TestWeightedUsesIntegerCeiling(t *testing.T) {
 	n, e := service.WeightedBytes(3, 1500000)
 	if e != nil || n != 5 {

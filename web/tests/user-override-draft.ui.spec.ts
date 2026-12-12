@@ -99,6 +99,7 @@ async function fixture(page: Page, baseURL: string | undefined, scenario: Scenar
   const inherited = { ...corrected, [scenario.field]: null };
   let expectedPhase: "correction" | "inheritance" = "correction";
   const reads: Record<string, unknown> = {
+    "/api/branding": { name: "RouteWeaver", timezone: "UTC+8", registration: "invite" },
     "/api/auth/me": { user: { id: "synthetic-override-admin", name: "Synthetic admin", role: "admin" }, csrfToken: "synthetic-override-only" },
     "/api/state": { users: [user], nodes: [], routes: [], revisions: [], capabilities: [], deploymentAvailable: false },
     "/api/services": [], "/api/published-routes": [], "/api/rates": [], "/api/settings": {}, "/api/user-groups": [],
@@ -114,7 +115,7 @@ async function fixture(page: Page, baseURL: string | undefined, scenario: Scenar
     const reject = (reason: string) => { ledger.rejected.push(reason); return route.abort("blockedbyclient"); };
     if (url.origin !== origin || url.username || url.password || url.hash) return reject("external or metadata-bearing request");
     if (!url.pathname.startsWith("/api/")) {
-      const staticPath = ["/", "/favicon.ico", "/@vite/client", "/@react-refresh"].includes(url.pathname) ||
+      const staticPath = ["/", "/favicon.ico", "/theme-init.js", "/icons/app-192.png", "/@vite/client", "/@react-refresh"].includes(url.pathname) ||
         /^\/(?:src|node_modules|assets)\/[^?#]+\.(?:[cm]?[jt]sx?|css|woff2?|ttf|svg)$/.test(url.pathname);
       const staticQuery = [...url.searchParams].every(([key, value]) =>
         (key === "v" && /^[a-zA-Z0-9_-]+$/.test(value)) ||

@@ -1,7 +1,9 @@
+import { execFileSync } from "node:child_process";
 import type { Locator, Page, TestInfo } from "@playwright/test";
 import { test, expect } from "./isolated-control-plane-fixture";
 import { requireLoopback } from "./account-security-backend";
 import {
+  headers,
   names,
   read,
   seedInfrastructure,
@@ -10,8 +12,8 @@ import {
 import { settledTask } from "./ui-settled-task";
 
 // Real HTTP against one fresh normal-CLI database per case. These are synthetic
-// inventory records, not running nodes. Certificate paths are draft inputs;
-// this journey does not generate certificates, supply keys, grant users or apply.
+// inventory records, not running nodes. The short-lived fixture certificate
+// stays in memory and the isolated database. The test grants no users or runtime permissions.
 test.use({
   trace: "off",
   screenshot: "off",
@@ -67,6 +69,20 @@ for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });
     await signIn(page, baseURL, "admin");
     await seedInfrastructure(page.request, true);
+    const material = execFileSync("openssl", [
+      "req", "-x509", "-newkey", "rsa:2048", "-noenc", "-days", "1",
+      "-subj", "/CN=tls-repair.example.test",
+      "-addext", "subjectAltName=DNS:tls-repair.example.test",
+      "-keyout", "-", "-out", "-",
+    ], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    const certificatePem = material.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/u)?.[0];
+    const privateKeyPem = material.match(/-----BEGIN PRIVATE KEY-----[\s\S]+?-----END PRIVATE KEY-----/u)?.[0];
+    if (!certificatePem || !privateKeyPem) throw new Error("Synthetic certificate generation returned incomplete material");
+    const registered = await page.request.post("/api/server-tls-certificates", {
+      headers: await headers(page.request), data: { certificatePem, privateKeyPem },
+    });
+    expect(registered.status()).toBe(201);
+    const certificate: { id: string; name: string } = await registered.json();
     const id = "uiux-inventory";
     const original = await read(
       page.request,
@@ -91,7 +107,7 @@ for (const width of [1440, 390]) {
     await page.goto("/#published-routes");
     await page.getByRole("button", { name: `更多操作 ${names.line}`, exact: true }).click();
     await page.getByRole("menuitem", { name: "编辑", exact: true }).click();
-    const editor = page.getByRole("dialog", {
+    const editor = page.getByRole("region", {
       name: `编辑 ${names.line}`,
       exact: true,
     });
@@ -167,6 +183,10 @@ for (const width of [1440, 390]) {
     await endpointEditor
       .getByRole("textbox", { name: "服务器名称（SNI）", exact: true })
       .fill("tls-repair.example.test");
+    await endpointEditor.getByRole("combobox", { name: "平台证书", exact: true }).click();
+    const certificateOption = page.getByRole("option").filter({ hasText: certificate.name });
+    await expect(certificateOption).toHaveCount(1);
+    await certificateOption.click();
     const impact = responseFor(page, `/managed-endpoints/${id}/impact`, "POST");
     await endpointEditor
       .getByRole("button", { name: "保存", exact: true })
@@ -189,6 +209,7 @@ for (const width of [1440, 390]) {
       page.request,
       `/managed-endpoints/${id}/reveal`,
     );
+    expect(savedEndpoint.certificateId).toBe(certificate.id);
     expect(savedEndpoint.connection.tls).toMatchObject({
       enabled: true,
       serverName: "tls-repair.example.test",
@@ -222,7 +243,7 @@ for (const width of [1440, 390]) {
     await comparison
       .getByRole("button", { name: "保留草稿", exact: true })
       .click();
-    const pathEditor = page.getByRole("dialog", {
+    const pathEditor = page.getByRole("region", {
       name: `编辑 ${names.deployment}`,
       exact: true,
     });
@@ -252,12 +273,7 @@ for (const width of [1440, 390]) {
     ).toHaveLength(0);
     await adopt.click();
     await expect(comparison).not.toBeVisible();
-    await pathEditor
-      .getByRole("textbox", { name: "证书文件路径", exact: true })
-      .fill("tls/fixture-certificate.pem");
-    await pathEditor
-      .getByRole("textbox", { name: "私钥文件路径", exact: true })
-      .fill("tls/fixture-private-key.pem");
+    await expect(pathEditor.getByText("使用监听端点选定的平台证书", { exact: true })).toBeVisible();
     const pathSaved = responseFor(page, `/server-deployments/${id}`, "PUT");
     await pathEditor
       .getByRole("button", { name: "保存草稿", exact: true })
@@ -274,12 +290,7 @@ for (const width of [1440, 390]) {
       `/server-deployments/${id}/reveal`,
     );
     expect(savedPath.ir.programs[0].listener.connection.tls.enabled).toBe(true);
-    expect(savedPath.ir.programs[0].tls).toMatchObject({
-      certificatePath: "tls/fixture-certificate.pem",
-      keyPath: "tls/fixture-private-key.pem",
-    });
-    expect(Boolean(savedPath.ir.programs[0].tls.certificatePem)).toBe(false);
-    expect(Boolean(savedPath.ir.programs[0].tls.privateKeyPem)).toBe(false);
+    expect(savedPath.ir.programs[0].listener.certificateId).toBe(certificate.id);
     expect(
       mutations.filter(
         (value) => value.path === "/api/published-routes/preview",

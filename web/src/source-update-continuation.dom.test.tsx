@@ -46,7 +46,7 @@ const source: Source = {
         {
           id: "changed",
           name: "更改选项",
-          fields: ["password"],
+          fields: ["password", "tuic.network", "tuic.udpOverStream", "tuic.heartbeat", "transport.tcpHttpPath"],
           beforeConnection: "old-private",
           afterConnection: "new-private",
         },
@@ -174,7 +174,7 @@ it("retains only allowlisted acceptance evidence, never connection descriptions 
   ]);
   expect(receipt.diff.removed).toEqual([{ id: "missing", name: "已移除选项" }]);
   expect(receipt.diff.connectionChanged).toEqual([
-    { id: "changed", name: "更改选项", fields: ["password"] },
+    { id: "changed", name: "更改选项", fields: ["password", "tuic.network", "tuic.udpOverStream", "tuic.heartbeat", "transport.tcpHttpPath"] },
   ]);
   for (const secret of [
     "private.invalid",
@@ -223,6 +223,9 @@ it("routes duplicate names by exact object IDs and keeps unresolved group and ru
   await userEvent.click(within(dialog).getByText("查看本次更新"));
   expect(within(dialog).getByText("已移除选项")).toBeTruthy();
   expect(within(dialog).getByText("登录密码")).toBeTruthy();
+  for (const field of ["出站网络", "通过流转发 UDP", "客户端心跳间隔", "HTTP 请求路径"]) {
+    expect(within(dialog).getByText(field)).toBeTruthy();
+  }
   expect(within(dialog).getByText("失效分组")).toBeTruthy();
   expect(within(dialog).queryByText("有待发布修改")).toBeNull();
 });

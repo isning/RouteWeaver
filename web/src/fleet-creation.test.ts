@@ -13,8 +13,8 @@ const batch = () => ({
   affectedUsers: 0, supported: true, diagnostics: [], disruption: "May restart",
   targets: [
     { instanceId: "core-a", stage: 1 }, { instanceId: "core-b", stage: 0 },
-  ].map((target) => ({ ...target, nodeId: "node", name: "Core", adapterId: "routeweaver/xray",
-    coreVersion: "26.10.31", status: "planned", attempts: [], configDiff: [],
+  ].map((target) => ({ ...target, nodeId: "node", name: "Core", adapterId: "routeweaver/managed-xray",
+    coreVersion: "26.10.31-rw1", status: "planned", attempts: [], configDiff: [],
     affectedRouteIds: [], affectedUsers: 0, supported: true, diagnostics: [], changes: [] })),
 });
 const attempt = () => ({ number: 1, requestId: "request-a", status: "queued",
@@ -39,15 +39,13 @@ it.for([
   { leaseSeconds: 29 }, { leaseSeconds: 300.5 }, { leaseSeconds: "300" },
   { expectedFingerprint: "short" }, { continuousService: "true" },
   { sourceBatchId: "old" }, { targetReleaseId: "release" },
+  { action: "install" }, { action: "upgrade" },
   { deploymentId: "../path" }, { action: "stop", continuousService: true },
 ])("rejects malformed reviewed intent %j", (patch) => {
   expect(parseFleetCreation(JSON.stringify({ ...envelope, request: { ...envelope.request, ...patch } }))).toBeNull();
 });
-it("keeps explicit rollback and release identities only on their matching actions", () => {
-  for (const request of [
-    { ...envelope.request, action: "rollback", continuousService: false, sourceBatchId: "old" },
-    { ...envelope.request, action: "install", continuousService: false, targetReleaseId: "release" },
-  ]) expect(parseFleetCreation(JSON.stringify({ ...envelope, request }))).not.toBeNull();
+it("keeps explicit rollback identity only on rollback actions", () => {
+  expect(parseFleetCreation(JSON.stringify({ ...envelope, request: { ...envelope.request, action: "rollback", continuousService: false, sourceBatchId: "old" } }))).not.toBeNull();
 });
 it("matches every immutable creation field separately from mutable progress", () => {
   expect(matchFleetCreation(batch(), envelope)).not.toBeNull();
@@ -55,7 +53,7 @@ it("matches every immutable creation field separately from mutable progress", ()
   for (const patch of [
     { id: "another" }, { actorId: "admin-b" }, { deploymentId: "another" },
     { action: "start" }, { continuousService: false }, { sourceBatchId: "old" },
-    { targetReleaseId: "release" }, { fingerprint: "b".repeat(64) }, { leaseSeconds: 600 },
+    { fingerprint: "b".repeat(64) }, { leaseSeconds: 600 },
     { targetIds: ["core-b", "core-a"] }, { stages: [["core-a"], ["core-b"]] },
     { createdAt: "invalid" }, { status: null }, { targets: [] },
   ]) expect(matchFleetCreation({ ...batch(), ...patch }, envelope)).toBeNull();
@@ -89,6 +87,6 @@ it("normalizes only omitted optional defaults and rejects explicit nulls", () =>
   const omitted: Record<string, unknown> = batch();
   delete omitted.continuousService;
   expect(matchFleetCreation(omitted, defaults)).not.toBeNull();
-  for (const field of ["continuousService", "sourceBatchId", "targetReleaseId"])
+  for (const field of ["continuousService", "sourceBatchId"])
     expect(matchFleetCreation({ ...omitted, [field]: null }, defaults)).toBeNull();
 });

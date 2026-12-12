@@ -24,7 +24,7 @@ function fields(ent: Entitlement): Field[] {
         { key: "rate", label: "个人入口限速", raw: ent.entryRateBpsOverride, text: limit(ent.entryRateBpsOverride, bitrateLabel) },
         { key: "startsAt", label: "开通时间", raw: ent.startsAt, text: ent.startsAt === "0001-01-01T00:00:00Z" ? "未单独设置" : ent.startsAt },
         { key: "expiresAt", label: "到期时间", raw: ent.expiresAt, text: ent.expiresAt || "不过期" },
-        { key: "paused", label: "暂停平台服务", raw: ent.paused, text: ent.paused ? "暂停" : "不暂停" },
+        { key: "paused", label: "暂停平台服务", raw: ent.paused, text: ent.paused ? "暂停" : "正常" },
         { key: "mode", label: "账号流量周期", raw: cycle.mode, text: ({ monthly: "每月固定日", anniversary: "按周期起点日每月重置", "fixed-days": "固定天数周期", none: "不自动重置" } as Record<string, string>)[cycle.mode] ?? `未支持的规则：${cycle.mode}` },
         { key: "day", label: "每月几号", raw: cycle.day, text: parameter(cycle.mode, "monthly", cycle.day) },
         { key: "days", label: "每周期天数", raw: cycle.days, text: parameter(cycle.mode, "fixed-days", cycle.days) },

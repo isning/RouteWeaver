@@ -424,3 +424,52 @@ func TestOptionalProbeSupportsLocalHTTPWithoutMakingItMandatory(t *testing.T) {
 		t.Fatalf("optional local HTTP verification failed: %d %#v", status, checked)
 	}
 }
+
+func TestSubscriptionTemplateVerificationReachesDedicatedListener(t *testing.T) {
+	panel, dedicated := NewWithSubscriptionListener(subscriptionTestStore(t), render.Default(), Options{
+		AdminToken: subscriptionTestAdmin, SubscriptionOnlyDedicated: true,
+	})
+	feed := httptest.NewServer(dedicated)
+	t.Cleanup(feed.Close)
+	_, port, err := net.SplitHostPort(strings.TrimPrefix(feed.URL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const path = "/api/admin/subscription-origin"
+	template := "http://LOCALHOST:" + port + "/download?sub={token}"
+	code, saved := subscriptionRequest(t, panel, "PUT", path, map[string]any{
+		"linkTemplate": template, "applyImmediately": true, "expectedRevision": 0,
+	}, true)
+	if code != 200 || saved["linkTemplate"] != template || saved["verificationStatus"] != "unverified" {
+		t.Fatalf("save subscription template: %d", code)
+	}
+	code, checked := subscriptionRequest(t, panel, "POST", path+"/verify", map[string]any{"expectedRevision": saved["revision"]}, true)
+	if code != 200 || checked["linkTemplate"] != template || checked["verificationStatus"] != "verified" || checked["verifiedAt"] == nil {
+		t.Fatalf("dedicated subscription listener verification: %d, state %v", code, checked["verificationStatus"])
+	}
+}
+
+func TestSubscriptionDefaultOriginCanBeCheckedWithoutTemplate(t *testing.T) {
+	s := subscriptionTestStore(t)
+	registry := render.Default()
+	verification := newSubscriptionVerification()
+	feed := httptest.NewServer(newRouter(s, registry, Options{}, verification, true))
+	t.Cleanup(feed.Close)
+	options := Options{AdminToken: subscriptionTestAdmin, SubscriptionPublicOrigin: feed.URL}
+	panel := newWithOptions(s, registry, options, verification)
+	const path = "/api/admin/subscription-origin"
+	code, before := subscriptionRequest(t, panel, "GET", path, nil, true)
+	if code != 200 || before["probeAvailable"] != true || before["verificationStatus"] != "unverified" {
+		t.Fatalf("initial default subscription state: %d", code)
+	}
+	code, checked := subscriptionRequest(t, panel, "POST", path+"/verify", map[string]any{"expectedRevision": before["revision"]}, true)
+	if code != 200 || checked["verificationStatus"] != "verified" || checked["linkTemplate"] != "" {
+		t.Fatalf("default subscription probe: %d", code)
+	}
+	options.SubscriptionPublicOrigin = "https://other.example"
+	panel = newWithOptions(s, registry, options, verification)
+	code, changed := subscriptionRequest(t, panel, "GET", path, nil, true)
+	if code != 200 || changed["verificationStatus"] != "unverified" || changed["verifiedAt"] != nil {
+		t.Fatalf("changed default subscription reused old proof: %d", code)
+	}
+}

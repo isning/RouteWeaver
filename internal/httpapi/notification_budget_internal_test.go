@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"routeweaver/internal/backup"
 	"routeweaver/internal/domain"
 	"routeweaver/internal/notifications"
 	"routeweaver/internal/service"
 	"routeweaver/internal/store"
+	"strings"
 	"testing"
 	"time"
 )
@@ -242,5 +244,52 @@ func TestNotificationContinuationDelayYieldsAndBacksOff(t *testing.T) {
 	}
 	if got := notificationContinuationDelay(time.Second, store.ErrNotificationRebuildPending); got != time.Second {
 		t.Fatal(got)
+	}
+}
+
+func TestDailyReportIncludesScheduledBackupOutcome(t *testing.T) {
+	dir := t.TempDir()
+	s, err := store.Open(filepath.Join(dir, "db"), bytes.Repeat([]byte{80}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	h := &server{s: s, opts: Options{BackupScheduleDir: dir}}
+	n := h.notificationService()
+	settings, err := n.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hour := 12
+	settings.DailyReportUTCHour = &hour
+	if _, err := n.SaveSettings(notifications.SettingsInput{Settings: settings.Settings}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	finished := now.Add(-time.Minute)
+	complete, pending := now.Add(-24*time.Hour), now.Add(-time.Hour)
+	if err := backup.WriteScheduleSettings(dir, backup.ScheduleSettings{Paused: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := backup.WriteScheduleState(dir, backup.ScheduleState{
+		Key:      "fixture-schedule-key",
+		Complete: complete, Pending: pending,
+		LastAttempt: &backup.ScheduleAttempt{Outcome: "failed", FinishedAt: finished},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.runNotificationBatch(context.Background(), "", now, 5*time.Second, store.DefaultNotificationColdBudget()); err != nil {
+		t.Fatal(err)
+	}
+	inbox, err := n.Inbox(notifications.Recipient{ID: "operator", Role: "admin", Enabled: true}, now.Add(time.Second))
+	if err != nil || len(inbox) != 1 {
+		t.Fatalf("daily backup status report unavailable: count=%d err=%v", len(inbox), err)
+	}
+	if !strings.Contains(inbox[0].Body, "Last scheduled backup attempt failed at "+finished.Format(time.RFC3339)) ||
+		!strings.Contains(inbox[0].Body, "Last delivered backup interval: "+complete.Format(time.RFC3339)) ||
+		!strings.Contains(inbox[0].Body, "Pending backup interval: "+pending.Format(time.RFC3339)) ||
+		!strings.Contains(inbox[0].Body, "Scheduled backups paused") ||
+		strings.Contains(inbox[0].Body, "fixture-schedule-key") || strings.Contains(inbox[0].Body, dir) {
+		t.Fatal("daily report omitted the backup outcome or disclosed private schedule metadata")
 	}
 }

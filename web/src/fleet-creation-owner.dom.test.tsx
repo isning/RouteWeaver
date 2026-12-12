@@ -20,7 +20,7 @@ function accepted(body: Record<string, unknown>, actorId = "admin-a") {
     createdAt: "2026-11-07T12:00:00Z", status: "planned",
     affectedUsers: 0, supported: true, diagnostics: [], disruption: "May restart",
     targets: [{ instanceId: "core-a", stage: 0, status: "planned", attempts: [],
-      nodeId: "node", name: "Core", adapterId: "routeweaver/xray", coreVersion: "26.10.31",
+      nodeId: "node", name: "Core", adapterId: "routeweaver/managed-xray", coreVersion: "26.10.31-rw1",
       affectedRouteIds: [], affectedUsers: 0, supported: true, diagnostics: [], changes: [], configDiff: [] }] };
 }
 beforeEach(() => { sessionStorage.clear(); });

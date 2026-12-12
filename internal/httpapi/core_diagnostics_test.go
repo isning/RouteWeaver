@@ -17,7 +17,7 @@ func TestCoreDiagnosticsAuthenticatedDataPathAndRevocation(t *testing.T) {
 	user := inviteClient(t, s, srv, "diagnostic-viewer")
 	now := time.Now().UTC()
 	host := domain.Host{ID: "diag-host", Name: "Host"}
-	instance := domain.CoreInstance{ID: "diag-core", HostID: host.ID, AdapterID: "routeweaver/xray", Version: "26.3.27"}
+	instance := domain.CoreInstance{ID: "diag-core", HostID: host.ID, AdapterID: agent.ManagedXrayID, Version: agent.ManagedXrayVersion}
 	s.Put("hosts", host.ID, host)
 	s.Put("core-instances", instance.ID, instance)
 	base := srv.URL + "/api/admin/instances/" + instance.ID + "/core-diagnostics"
@@ -42,7 +42,7 @@ func TestCoreDiagnosticsAuthenticatedDataPathAndRevocation(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer tr.Close()
-	report := diagnostics.CoreReport{Scope: scope, Sequence: 1, Events: []diagnostics.CoreEvent{{AdapterID: "routeweaver/xray", Version: "26.3.27", Code: "listener_address_in_use", ObservedAt: now}}}
+	report := diagnostics.CoreReport{Scope: scope, Sequence: 1, Events: []diagnostics.CoreEvent{{AdapterID: agent.ManagedXrayID, Version: agent.ManagedXrayVersion, Code: "listener_address_in_use", ObservedAt: now}}}
 	report.Digest = diagnostics.CoreReportDigest(report)
 	if _, e = tr.ReportCoreDiagnostics(context.Background(), report); e != nil {
 		t.Fatal(e)

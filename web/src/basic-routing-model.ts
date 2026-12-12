@@ -1,4 +1,4 @@
-import { clientTarget } from "./client-targets";
+import { clientTarget, clientTargetValue, publicationClientTargets } from "./client-targets";
 import type { Overview, PlatformEntry, Profile, Source } from "./types";
 
 export const chatGPTDomains = [
@@ -159,12 +159,8 @@ export function basicSelection(profile: Profile): BasicSelection | null {
     return null;
   if (!profile.sourceIds?.length && !profile.platformEntryIds?.length)
     return null;
-  if (
-    profile.target.adapterId !== "mihomo" &&
-    profile.target.adapterId !== "sing-box"
-  )
-    return null;
-  if (profile.target.version !== clientTarget(profile.target.adapterId).version)
+  const targetValue = clientTargetValue(profile.target);
+  if (!publicationClientTargets.some(({ value, version }) => value === targetValue && version === profile.target.version))
     return null;
   if (ir.endpoints.length) {
     const selectedPlatform = selected.filter((id) =>
@@ -202,7 +198,7 @@ export function basicSelection(profile: Profile): BasicSelection | null {
   }
   return {
     name: profile.name,
-    adapterId: profile.target.adapterId,
+    adapterId: targetValue,
     chatEndpointId: selected[0],
     defaultEndpointId: selected[1],
   };

@@ -17,6 +17,7 @@ import {
   ChevronRight,
   Trash2,
   FileText,
+  Layers,
   Link,
   Plus,
   Search,
@@ -84,6 +85,7 @@ export function SourcesPage({
   acceptanceScope,
   onAccepted,
   onCreateProfile,
+  onQuickSubscribe,
 }: {
   subscriptionSetup?: boolean;
   onAdded?: (source: Source) => void;
@@ -93,6 +95,7 @@ export function SourcesPage({
   onAccepted?: (receipt: SourceAcceptanceReceipt) => void;
   // Only standalone source management can start a different configuration task.
   onCreateProfile?: (sourceId: string) => void;
+  onQuickSubscribe?: (sourceId: string) => void;
 } = {}) {
   const query = useQuery({
     queryKey: ["sources"],
@@ -279,7 +282,7 @@ export function SourcesPage({
       confirm({
         title: `删除「${source.name}」？`,
         description:
-          "删除后不再从此来源更新节点。已经下载到客户端的配置不会被收回。",
+          "删除后将停止从此来源同步节点。客户端已经拉取到的现有配置仍可继续使用，不会被收回。",
         confirmLabel: "删除来源",
         cancelLabel: "保留来源",
         destructive: true,
@@ -339,7 +342,7 @@ export function SourcesPage({
     <>
       <PageHeader
         title="订阅来源"
-        description={subscriptionSetup ? "先导入已有代理或订阅链接。导入后继续设置客户端订阅，也可以打开下方已有来源继续。" : undefined}
+        description={subscriptionSetup ? "先导入外部订阅链接或代理节点；完成后即可继续生成客户端订阅，也可直接打开下方已有来源。" : undefined}
         action={
           <ActionButton
             leadingIcon={<Plus aria-hidden="true" />}
@@ -355,7 +358,7 @@ export function SourcesPage({
       {subscriptionSetup && setupSource && !open && onCreateProfile && (
         <section aria-label="继续设置订阅" className="mb-6 space-y-3 rounded-lg border bg-card p-4">
           <h2 className="font-medium">{setupSource.snapshot ? "已导入" : "已保存来源"}「{acceptedSetupSource?.name || setupSource.name}」</h2>
-          <p className="text-sm text-muted-foreground">{setupSource.snapshot ? `导入时包含 ${setupSource.snapshot.endpoints?.length ?? 0} 个连接，尚未发布订阅。` : "导入结果尚未接受，尚未发布订阅。"}</p>
+          <p className="text-sm text-muted-foreground">{setupSource.snapshot ? `已解析 ${setupSource.snapshot.endpoints?.length ?? 0} 个节点连接，但尚未纳入客户端订阅。` : "尚未确认导入结果，也未写入客户端订阅。"}</p>
           <p role="status" className="text-sm">
             {query.isPaused ? "等待恢复连接后核对来源。"
               : query.isFetching || query.isPending ? "正在核对已导入的来源…"
@@ -409,13 +412,19 @@ export function SourcesPage({
           />}
           {!query.data?.length ? (
             inventoryReady ? <EmptyState
+              icon={<Link aria-hidden="true" />}
               title="暂无订阅来源"
+              description="导入外部订阅链接或代理节点配置，解析后供分流配置与节点集合使用。"
+              points={[
+                "拉取更新时先展示节点变更对比，经确认后再同步至现有引用",
+                "订阅链接与节点凭据仅在当前账号下加密保存，不跨账号共享",
+              ]}
               action={
                 <ActionButton
                   leadingIcon={<Plus aria-hidden="true" />}
                   disabled={application.pending || otherWritePending}
                   onClick={() => edit(null)}
-                  variant="default"
+                  variant="outline"
                 >
                   添加来源
                 </ActionButton>
@@ -482,7 +491,7 @@ export function SourcesPage({
                         !sourceStatusUnknown(s) &&
                         !sourceHasFailure(s) &&
                         s.candidate
-                          ? "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200"
+                          ? "border-warning/30 bg-warning/10 text-warning"
                           : undefined
                       }
                     >
@@ -577,6 +586,27 @@ export function SourcesPage({
                         }}
                         editDisabled={application.pending || otherWritePending}
                         onEdit={() => edit(s)}
+                        onCreateProfile={
+                          onCreateProfile && s.enabled && s.snapshot
+                            ? () => onCreateProfile(s.id)
+                            : undefined
+                        }
+                        createProfileDisabled={
+                          !inventoryReady || application.pending || otherWritePending
+                        }
+                        createProfileLabel={
+                          subscriptionSetup
+                            ? "继续设置订阅"
+                            : "用此来源新建分流配置"
+                        }
+                        onQuickSubscribe={
+                          onQuickSubscribe && s.enabled && s.snapshot
+                            ? () => onQuickSubscribe(s.id)
+                            : undefined
+                        }
+                        quickSubscribeDisabled={
+                          !inventoryReady || application.pending || otherWritePending
+                        }
                       />
                     </TableRowActions>
                   ),
@@ -655,28 +685,43 @@ export function SourcesPage({
         title={detailSource?.name}
         open={!!detail}
         footer={
-          onCreateProfile &&
+          (onCreateProfile || onQuickSubscribe) &&
           configurationSource?.enabled === true &&
           configurationSource.snapshot ? (
-            <>
-            {subscriptionSetup && configurationSource.candidate && <p className="text-sm text-muted-foreground">使用已应用版本，待审更新不会加入。</p>}
-            <ActionButton
-              disabled={!inventoryReady || application.pending || otherWritePending}
-              onClick={() => {
-                if (inventoryReady && !application.isRunning())
-                  onCreateProfile(configurationSource.id);
-              }}
-              variant="default"
-            >
-              {subscriptionSetup ? "继续设置订阅" : "用此来源新建分流配置"}
-            </ActionButton>
-            </>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+            {subscriptionSetup && configurationSource.candidate && <p className="w-full text-sm text-muted-foreground">使用已应用版本，待审更新不会加入。</p>}
+            {onQuickSubscribe && (
+              <ActionButton
+                disabled={!inventoryReady || application.pending || otherWritePending}
+                onClick={() => {
+                  if (inventoryReady && !application.isRunning())
+                    onQuickSubscribe(configurationSource.id);
+                }}
+                variant="outline"
+              >
+                用此来源快速生成订阅
+              </ActionButton>
+            )}
+            {onCreateProfile && (
+              <ActionButton
+                disabled={!inventoryReady || application.pending || otherWritePending}
+                onClick={() => {
+                  if (inventoryReady && !application.isRunning())
+                    onCreateProfile(configurationSource.id);
+                }}
+                variant="default"
+              >
+                {subscriptionSetup ? "继续设置订阅" : "用此来源新建分流配置"}
+              </ActionButton>
+            )}
+            </div>
           ) : null
         }
         onOpenChange={(nextOpen) => {
           if (!nextOpen) (() => setDetail(null))();
         }}
         size="lg"
+        bodyProps={{ className: "space-y-5" }}
       >
         {detailSource && (
           <>
@@ -871,7 +916,13 @@ function collectionRecipe(value: unknown): Collection | null {
 
 class CollectionSaveNotSentError extends Error {}
 
-export function CollectionsPage() {
+export function CollectionsPage({
+  onCreateProfile,
+  onQuickSubscribe,
+}: {
+  onCreateProfile?: (collectionId: string) => void;
+  onQuickSubscribe?: (collectionId: string) => void;
+} = {}) {
   const [collectionSearch, setCollectionSearch] = useState("");
   const [collectionPage, setCollectionPage] = useState(1);
   const collectionSearchInput = useRef<HTMLInputElement>(null);
@@ -1284,9 +1335,15 @@ export function CollectionsPage() {
         {!query.data?.length ? (
           <Section variant="plain">
             <EmptyState
+              icon={<Layers aria-hidden="true" />}
               title="暂无节点集合"
+              description="合并一个或多个订阅来源的节点，统一筛选、去重与重命名以供多份配置复用。"
+              points={[
+                "单一来源且无需筛选时，可直接在「我的订阅」中引用对应来源",
+                "上游订阅来源确认更新后，集合将按既有处理规则自动重新整理节点",
+              ]}
               action={
-                <ActionButton leadingIcon={<Plus aria-hidden="true" />} onClick={() => edit()} variant="default">
+                <ActionButton leadingIcon={<Plus aria-hidden="true" />} onClick={() => edit()} variant="outline">
                   新建集合
                 </ActionButton>
               }
@@ -1302,12 +1359,18 @@ export function CollectionsPage() {
               count={{total:query.data.length,unit:"个集合",filtered:!!collectionSearch.trim()}}
               empty={<EmptyState title="没有匹配的节点集合" action={<ActionButton variant="outline" onClick={() => { setCollectionSearch(""); setCollectionPage(1); collectionSearchInput.current?.focus(); }}>清除搜索</ActionButton>} />}
               columns={[
-                {title:"集合",render:(_,item)=><span className="font-medium wrap-anywhere">{item.name}</span>},
+                {title:"集合",render:(_,item)=><button type="button" className="table-name inline-flex min-w-0 items-center gap-2 rounded-sm text-left text-sm font-medium wrap-anywhere text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={()=>edit(item)}>{item.name}</button>},
                 {title:"来源",render:(_,item)=>`${item.sources.length} 个来源`},
                 {title:"处理步骤",render:(_,item)=>`${item.steps.length} 个聚合步骤`},
-                {title:"操作",render:(_,item)=><TableRowActions name={item.name}>
-                  <ActionButton variant="ghost" aria-label={`编辑集合 ${item.name}`} onClick={()=>edit(item)}>编辑集合</ActionButton>
-                  <ActionButton variant="ghost" className="text-muted-foreground hover:text-destructive" aria-label={`删除集合 ${item.name}`} onClick={()=>setDeleting(item)}>删除</ActionButton>
+                {title:"操作",align:"right",render:(_,item)=><TableRowActions name={item.name}>
+                  {onQuickSubscribe && (
+                    <ActionButton variant="outline" aria-label={`用集合 ${item.name} 快速生成订阅`} onClick={() => onQuickSubscribe(item.id)}>快速生成订阅</ActionButton>
+                  )}
+                  {onCreateProfile && (
+                    <ActionButton variant="outline" aria-label={`用集合 ${item.name} 新建分流配置`} onClick={() => onCreateProfile(item.id)}>新建分流配置</ActionButton>
+                  )}
+                  <ActionButton variant="ghost" aria-label={`${item.name} 编辑集合`} onClick={()=>edit(item)}>编辑集合</ActionButton>
+                  <ActionButton variant="ghost" className="text-muted-foreground hover:text-destructive" aria-label={`${item.name} 删除集合`} onClick={()=>setDeleting(item)}>删除</ActionButton>
                 </TableRowActions>},
               ]}
             />
@@ -1344,36 +1407,73 @@ export function CollectionsPage() {
             }
           })(false)
         }
-        size="lg"
+        size="xl"
+        scrollMode="auto"
         footer={
-          <ActionButton
-            className="collection-save-action"
-            aria-label="保存集合"
-            aria-describedby={!draft?.name.trim() ? nameRequirementId : undefined}
-            aria-busy={save.isPending}
-            onKeyDown={(event) => {
-              if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault();
-            }}
-            onClick={() => {
-              if (!draft || sourceOwner.current || busy() || (conflicted && !isNew) || !checkPorts()) return;
-              setError(null);
-              const owner = collectionSession.current;
-              saving.current = owner;
-              save.mutate({ value: draft, creating: isNew, owner, version: revision.current });
-            }}
-            disabled={
-              !draft?.name.trim() ||
-              !!sourceTask ||
-              (conflicted && !isNew) ||
-              reload.isPending ||
-              unavailableSources.length > 0 ||
-              missingSources.length > 0
-            }
-            variant="default"
-            pending={!!save.isPending}
-          >
-            保存集合
-          </ActionButton>
+          <div className="flex w-full flex-wrap items-center justify-end gap-2">
+            {(onCreateProfile || onQuickSubscribe) &&
+              !isNew &&
+              draft &&
+              !changed &&
+              !pending &&
+              !sourceTask &&
+              unavailableSources.length === 0 &&
+              missingSources.length === 0 && (
+                <>
+                  {onQuickSubscribe && (
+                    <ActionButton
+                      variant="outline"
+                      onClick={() => onQuickSubscribe(draft.id)}
+                    >
+                      用此集合快速生成订阅
+                    </ActionButton>
+                  )}
+                  {onCreateProfile && (
+                    <ActionButton
+                      variant="outline"
+                      onClick={() => onCreateProfile(draft.id)}
+                    >
+                      用此集合新建分流配置
+                    </ActionButton>
+                  )}
+                </>
+              )}
+            <ActionButton
+              variant="outline"
+              disabled={pending}
+              onClick={close}
+            >
+              取消
+            </ActionButton>
+            <ActionButton
+              className="collection-save-action"
+              aria-label="保存集合"
+              aria-describedby={!draft?.name.trim() ? nameRequirementId : undefined}
+              aria-busy={save.isPending}
+              onKeyDown={(event) => {
+                if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault();
+              }}
+              onClick={() => {
+                if (!draft || sourceOwner.current || busy() || (conflicted && !isNew) || !checkPorts()) return;
+                setError(null);
+                const owner = collectionSession.current;
+                saving.current = owner;
+                save.mutate({ value: draft, creating: isNew, owner, version: revision.current });
+              }}
+              disabled={
+                !draft?.name.trim() ||
+                !!sourceTask ||
+                (conflicted && !isNew) ||
+                reload.isPending ||
+                unavailableSources.length > 0 ||
+                missingSources.length > 0
+              }
+              variant="default"
+              pending={!!save.isPending}
+            >
+              保存集合
+            </ActionButton>
+          </div>
         }
       >
         {draft && (

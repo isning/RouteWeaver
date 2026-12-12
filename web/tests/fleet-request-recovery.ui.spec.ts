@@ -15,6 +15,7 @@ for (const width of [390, 1440]) {
         affectedUsers: 0, attempts: [], changes: [], diagnostics: [], affectedRouteIds: [] }],
     };
     const fixtures: Record<string, unknown> = {
+      "/api/branding": { name: "RouteWeaver", timezone: "UTC+8", registration: "invite" },
       "/api/auth/me": { user: { id: "reviewer", name: "审查管理员", role: "admin" }, csrfToken: "synthetic-only" },
       "/api/admin/fleet-batches": [batch], "/api/admin/fleet-batches/batch": batch,
       "/api/hosts": [], "/api/core-instances": [], "/api/managed-endpoints": [], "/api/links": [],

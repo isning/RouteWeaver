@@ -2,7 +2,9 @@ package render
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"io"
 	"strconv"
@@ -50,7 +52,7 @@ func InspectNodesOnly(target Target, mode OutputMode, artifacts []domain.Artifac
 	switch {
 	case target.AdapterID == "mihomo" && target.Version == MihomoVersion:
 		root, path, nameKey = "proxies", "mihomo-nodes.json", "name"
-	case target.AdapterID == "sing-box" && (target.Version == SingBoxVersion || target.Version == StockSingBoxVersion):
+	case target.AdapterID == "sing-box" && (target.Version == SingBoxVersion || target.Version == ClientSingBoxVersion):
 		root, path, nameKey = "outbounds", "sing-box-nodes.json", "tag"
 	default:
 		return fail()
@@ -74,9 +76,10 @@ func InspectNodesOnly(target Target, mode OutputMode, artifacts []domain.Artifac
 	}
 	remainingValues := maxInspectedValues
 	nodes := make([]InspectedNode, 0, len(allocations))
-	seen := map[string]bool{}
+	objects := map[string]map[string]any{}
+	order := make([]string, 0, len(allocations))
 	for d.More() {
-		if len(nodes) >= len(allocations) || len(nodes) >= MaxInspectedNodes {
+		if len(objects) >= 2*len(allocations) {
 			return fail()
 		}
 		value, err := inspectionValue(d, 2, &remainingValues)
@@ -88,16 +91,58 @@ func InspectNodesOnly(target Target, mode OutputMode, artifacts []domain.Artifac
 			return fail()
 		}
 		name, ok := obj[nameKey].(string)
-		if !ok || !inspectionName(name) {
+		if !ok || !inspectionName(name) || objects[name] != nil {
 			return fail()
 		}
+		objects[name] = obj
+		order = append(order, name)
+	}
+	if !token(json.Delim(']')) || !token(json.Delim('}')) {
+		return fail()
+	}
+	if _, err := d.Token(); err != io.EOF {
+		return fail()
+	}
+	used := map[string]bool{}
+	for _, name := range order {
 		id := names[name]
-		if id == "" || seen[id] {
-			return fail()
+		if id == "" {
+			continue
+		}
+		obj := objects[name]
+		var outer map[string]any
+		var network any
+		if present(obj, "detour") {
+			tag, valid := obj["detour"].(string)
+			outer = objects[tag]
+			if target.AdapterID != "sing-box" || obj["type"] != "shadowsocks" || !valid ||
+				outer == nil || used[tag] || names[tag] != "" || !validShadowTLSInspection(outer) ||
+				outer["server"] != obj["server"] || outer["server_port"] != obj["server_port"] {
+				return fail()
+			}
+			if value, exists := obj["network"]; exists {
+				if value != "tcp" || present(obj, "udp_over_tcp") {
+					return fail()
+				}
+				network = value
+			}
+			delete(obj, "detour")
+			delete(obj, "network")
+			used[tag] = true
 		}
 		secrets, ok := inspectionNodeShape(target.AdapterID, obj)
 		if !ok {
 			return fail()
+		}
+		if outer != nil {
+			if password, _ := outer["password"].(string); password != "" {
+				secrets = append(secrets, password)
+			}
+			delete(outer, nameKey)
+			obj["shadowtls"] = outer
+			if network != nil {
+				obj["network"] = network
+			}
 		}
 		delete(obj, nameKey)
 		canonical, err := json.Marshal(obj)
@@ -105,16 +150,31 @@ func InspectNodesOnly(target Target, mode OutputMode, artifacts []domain.Artifac
 			return fail()
 		}
 		nodes = append(nodes, InspectedNode{id: id, name: name, settings: canonical, secrets: secrets})
-		seen[id] = true
 	}
-	if !token(json.Delim(']')) || !token(json.Delim('}')) || len(nodes) != len(allocations) {
-		return fail()
-	}
-	if _, err := d.Token(); err != io.EOF {
+	if len(nodes) != len(allocations) || len(nodes)+len(used) != len(objects) {
 		return fail()
 	}
 	return nodes, nil
 }
+func validShadowTLSInspection(node map[string]any) bool {
+	if node["type"] != "shadowtls" || !keysOnly(node, "tag", "type", "server", "server_port", "version", "password", "tls") ||
+		!str(node, "server", true) || !str(node, "password", false) {
+		return false
+	}
+	tls, ok := object(node, "tls")
+	if !ok || !keysOnly(tls, "enabled", "server_name") || !truth(tls, "enabled", true) || !str(tls, "server_name", false) {
+		return false
+	}
+	version, _ := node["version"].(json.Number)
+	port, _ := node["server_port"].(json.Number)
+	versionNumber, verr := strconv.Atoi(string(version))
+	portNumber, perr := strconv.Atoi(string(port))
+	password, _ := node["password"].(string)
+	serverName, _ := tls["server_name"].(string)
+	shadow := domain.ShadowTLSClient{Version: versionNumber, Password: password, ServerName: serverName}
+	return verr == nil && perr == nil && domain.ValidateConnection(shadow.Connection(node["server"].(string), portNumber)) == nil
+}
+
 func inspectionName(s string) bool {
 	if len(s) == 0 || len(s) > 240 || strings.TrimSpace(s) == "" {
 		return false
@@ -306,15 +366,230 @@ func inspectionNodeShape(adapter string, m map[string]any) ([]string, bool) {
 		return nil, false
 	}
 	kind := m["type"].(string)
-	if (adapter == "mihomo" && kind == "socks5") || (adapter == "sing-box" && kind == "socks") {
-		allowed := []string{name, "type", "server", port, "username", "password"}
-		if adapter == "sing-box" {
-			allowed = append(allowed, "version")
-			if m["version"] != "5" {
+	if kind == "snell" {
+		if adapter != "sing-box" || !keysOnly(m, name, "type", "server", port, "version", "psk", "userkey", "reuse", "network", "obfs_mode", "obfs_host", "mode") ||
+			!str(m, "psk", true) || !optionalStrings(m, "userkey", "network", "obfs_mode", "obfs_host", "mode") {
+			return nil, false
+		}
+		version, ok := m["version"].(json.Number)
+		if !ok {
+			return nil, false
+		}
+		versionNumber, err := strconv.Atoi(string(version))
+		if err != nil {
+			return nil, false
+		}
+		var options domain.SnellOptions
+		options.Version = versionNumber
+		options.UserKey, _ = m["userkey"].(string)
+		options.Network, _ = m["network"].(string)
+		options.ObfsMode, _ = m["obfs_mode"].(string)
+		options.ObfsHost, _ = m["obfs_host"].(string)
+		options.Mode, _ = m["mode"].(string)
+		if present(m, "reuse") {
+			options.Reuse, ok = m["reuse"].(bool)
+			if !ok {
 				return nil, false
 			}
 		}
-		if !keysOnly(m, allowed...) || !optionalStrings(m, "username", "password") || present(m, "username") != present(m, "password") {
+		portNumber, _ := strconv.Atoi(string(m[port].(json.Number)))
+		connection := domain.Connection{Protocol: kind, Host: m["server"].(string), Port: portNumber,
+			Password: m["psk"].(string), Snell: &options}
+		if domain.ValidateConnection(connection) != nil {
+			return nil, false
+		}
+		protect(m, "psk", "userkey")
+		return secrets, true
+	}
+	if kind == "ssh" {
+		if adapter != "sing-box" || !keysOnly(m, name, "type", "server", port, "user", "password", "host_key", "private_key", "private_key_passphrase", "host_key_algorithms", "cipher", "mac", "kex_algorithm", "client_version") {
+			return nil, false
+		}
+		keys, ok := m["host_key"].([]any)
+		if !ok || len(keys) == 0 || !str(m, "user", true) || !optionalStrings(m, "password", "private_key", "private_key_passphrase") {
+			return nil, false
+		}
+		hostKeys := make([]string, 0, len(keys))
+		for _, value := range keys {
+			key, ok := value.(string)
+			if !ok || strings.ContainsAny(key, "\r\n") || len(strings.Fields(key)) < 2 {
+				return nil, false
+			}
+			hostKeys = append(hostKeys, key)
+		}
+		portNumber, _ := strconv.Atoi(string(m[port].(json.Number)))
+		c := domain.Connection{Protocol: kind, Host: m["server"].(string), Port: portNumber,
+			Username: m["user"].(string), SSHHostKey: strings.Join(hostKeys, "\n")}
+		c.Password, _ = m["password"].(string)
+		c.SSHPrivateKey, _ = m["private_key"].(string)
+		c.SSHPrivateKeyPassphrase, _ = m["private_key_passphrase"].(string)
+		algorithms := &domain.SSHAlgorithms{}
+		for key, destination := range map[string]*[]string{"host_key_algorithms": &algorithms.HostKeyAlgorithms,
+			"cipher": &algorithms.Ciphers, "mac": &algorithms.MACs, "kex_algorithm": &algorithms.KeyExchanges} {
+			if !present(m, key) {
+				continue
+			}
+			if !stringsArray(m, key) {
+				return nil, false
+			}
+			for _, value := range m[key].([]any) {
+				*destination = append(*destination, value.(string))
+			}
+		}
+		if !str(m, "client_version", false) {
+			return nil, false
+		}
+		algorithms.ClientVersion, _ = m["client_version"].(string)
+		c.SSHAlgorithms = algorithms
+		if domain.ValidateConnection(c) != nil {
+			return nil, false
+		}
+		protect(m, "password", "private_key", "private_key_passphrase")
+		return secrets, true
+	}
+	isUoTVersion := func(value any) bool {
+		return value == json.Number("1") || value == json.Number("2")
+	}
+	if present(m, "udp_over_tcp") {
+		option, ok := object(m, "udp_over_tcp")
+		if adapter != "sing-box" || kind != "socks" && kind != "shadowsocks" && kind != "naive" || kind == "socks" && m["version"] != "5" ||
+			!ok || !keysOnly(option, "enabled", "version") || !truth(option, "enabled", true) ||
+			!isUoTVersion(option["version"]) || present(m, "multiplex") {
+			return nil, false
+		}
+	}
+	if present(m, "udp-over-tcp") || present(m, "udp-over-tcp-version") || present(m, "udp") {
+		if adapter != "mihomo" || kind != "ss" || !truth(m, "udp-over-tcp", true) ||
+			!truth(m, "udp", true) || !isUoTVersion(m["udp-over-tcp-version"]) {
+			return nil, false
+		}
+	}
+
+	if present(m, "multiplex") {
+		mux, ok := object(m, "multiplex")
+		if adapter != "sing-box" || !has([]string{"vless", "vmess", "trojan", "shadowsocks"}, kind) ||
+			!ok || !keysOnly(mux, "enabled", "protocol", "padding", "max_connections", "min_streams", "max_streams", "brutal") ||
+			!truth(mux, "enabled", true) || !truth(mux, "padding", false) && mux["padding"] != false ||
+			!inspectionBoundedIntegers(mux, 65535, "max_connections", "min_streams", "max_streams") ||
+			present(mux, "max_streams") && (present(mux, "max_connections") || present(mux, "min_streams")) {
+			return nil, false
+		}
+		if present(mux, "brutal") {
+			brutal, ok := object(mux, "brutal")
+			if !ok || !keysOnly(brutal, "enabled", "up_mbps", "down_mbps") || !truth(brutal, "enabled", true) {
+				return nil, false
+			}
+			up, upOK := brutal["up_mbps"].(json.Number)
+			down, downOK := brutal["down_mbps"].(json.Number)
+			upMbps, upErr := strconv.Atoi(string(up))
+			downMbps, downErr := strconv.Atoi(string(down))
+			if !upOK || !downOK || upErr != nil || downErr != nil ||
+				!(domain.TCPBrutalOptions{UpMbps: upMbps, DownMbps: downMbps}).ValidBandwidth() {
+				return nil, false
+			}
+		}
+
+		if present(mux, "protocol") && mux["protocol"] != "smux" && mux["protocol"] != "yamux" && mux["protocol"] != "h2mux" {
+			return nil, false
+		}
+	}
+	if kind == "naive" {
+		tls, ok := object(m, "tls")
+		if adapter != "sing-box" || !keysOnly(m, name, "type", "server", port, "username", "password", "tls", "udp_over_tcp", "quic", "quic_congestion_control", "insecure_concurrency", "extra_headers", "stream_receive_window", "quic_session_receive_window") ||
+			!ok || !keysOnly(tls, "enabled", "server_name", "ech") || !truth(tls, "enabled", true) || !str(tls, "server_name", false) ||
+			!str(m, "username", true) || !str(m, "password", true) {
+			return nil, false
+		}
+		portNumber, _ := strconv.Atoi(string(m[port].(json.Number)))
+		serverName, _ := tls["server_name"].(string)
+		c := domain.Connection{Protocol: kind, Host: m["server"].(string), Port: portNumber,
+			Username: m["username"].(string), Password: m["password"].(string), TLS: &domain.TLSOptions{Enabled: true, ServerName: serverName}}
+		if present(tls, "ech") {
+			config, valid := singBoxInspectedECH(tls)
+			if !valid {
+				return nil, false
+			}
+			c.TLS.ECHConfig = config
+		}
+		if present(m, "extra_headers") {
+			headers, ok := object(m, "extra_headers")
+			if !ok {
+				return nil, false
+			}
+			c.NaiveHeaders = make(map[string]string, len(headers))
+			for name, value := range headers {
+				text, ok := value.(string)
+				if !ok {
+					return nil, false
+				}
+				c.NaiveHeaders[name] = text
+				protect(headers, name)
+			}
+		}
+		if !str(m, "quic_congestion_control", false) {
+			return nil, false
+		}
+		if !inspectionBoundedIntegers(m, domain.MaxNaiveReceiveWindow, "stream_receive_window", "quic_session_receive_window") {
+			return nil, false
+		}
+		if !inspectionBoundedIntegers(m, domain.MaxNaiveConcurrency, "insecure_concurrency") {
+			return nil, false
+		}
+		concurrency, _ := m["insecure_concurrency"].(json.Number)
+		tunnels, _ := strconv.ParseUint(string(concurrency), 10, 31)
+		c.NaiveConcurrency = uint32(tunnels)
+		window, _ := m["stream_receive_window"].(json.Number)
+		sessionWindow, _ := m["quic_session_receive_window"].(json.Number)
+		streamBytes, _ := strconv.ParseUint(string(window), 10, 31)
+		sessionBytes, _ := strconv.ParseUint(string(sessionWindow), 10, 31)
+		c.NaiveReceiveWindow = uint32(streamBytes)
+		c.NaiveQUICSessionReceiveWindow = uint32(sessionBytes)
+		c.NaiveQUICCongestionControl, _ = m["quic_congestion_control"].(string)
+		if present(m, "quic") {
+			var valid bool
+			c.NaiveQUIC, valid = m["quic"].(bool)
+			if !valid {
+				return nil, false
+			}
+		}
+		if domain.ValidateConnection(c) != nil {
+			return nil, false
+		}
+		protect(m, "password")
+		return secrets, true
+	}
+	if kind == "http" || (adapter == "mihomo" && kind == "socks5") || (adapter == "sing-box" && kind == "socks") {
+		allowed := []string{name, "type", "server", port, "username", "password"}
+		pairedCredentials := present(m, "username") == present(m, "password")
+		if kind == "http" {
+			allowed = append(allowed, "tls")
+			if adapter == "sing-box" && present(m, "tls") {
+				tls, ok := object(m, "tls")
+				if !ok || !keysOnly(tls, "enabled", "server_name") || !truth(tls, "enabled", true) || !str(tls, "server_name", false) {
+					return nil, false
+				}
+			}
+			if adapter == "mihomo" {
+				allowed = append(allowed, "sni")
+				if !truth(m, "tls", false) || !str(m, "sni", false) || present(m, "sni") && !present(m, "tls") {
+					return nil, false
+				}
+			}
+		} else if adapter == "sing-box" {
+			allowed = append(allowed, "version", "udp_over_tcp")
+			switch m["version"] {
+			case "5":
+			case "4", "4a":
+				allowed = append(allowed, "network")
+				if m["network"] != "tcp" {
+					return nil, false
+				}
+				pairedCredentials = !present(m, "password")
+			default:
+				return nil, false
+			}
+		}
+		if !keysOnly(m, allowed...) || !optionalStrings(m, "username", "password") || !pairedCredentials {
 			return nil, false
 		}
 		protect(m, "username", "password")
@@ -325,7 +600,7 @@ func inspectionNodeShape(adapter string, m map[string]any) ([]string, bool) {
 		if adapter == "sing-box" {
 			method = "method"
 		}
-		if !keysOnly(m, name, "type", "server", port, method, "password") || !str(m, method, true) || !str(m, "password", true) {
+		if !keysOnly(m, name, "type", "server", port, method, "password", "multiplex", "udp_over_tcp", "udp", "udp-over-tcp", "udp-over-tcp-version") || !str(m, method, true) || !str(m, "password", true) {
 			return nil, false
 		}
 		protect(m, "password")
@@ -352,21 +627,21 @@ func inspectionNodeShape(adapter string, m map[string]any) ([]string, bool) {
 			}
 			allowed = append(allowed, "tls")
 			if kind == "tuic" {
-				allowed = append(allowed, "congestion_control", "udp_relay_mode")
-				if !optionalStrings(m, "congestion_control", "udp_relay_mode") {
+				allowed = append(allowed, "congestion_control", "udp_relay_mode", "udp_over_stream", "heartbeat", "zero_rtt_handshake", "network", "initial_packet_size", "disable_path_mtu_discovery")
+				if !optionalStrings(m, "congestion_control", "udp_relay_mode", "heartbeat", "network") || !truth(m, "udp_over_stream", false) || !truth(m, "zero_rtt_handshake", false) || !truth(m, "disable_path_mtu_discovery", false) || !inspectionBoundedIntegers(m, 1452, "initial_packet_size") {
 					return nil, false
 				}
 			}
 			if kind == "hysteria2" {
-				allowed = append(allowed, "obfs", "up_mbps", "down_mbps", "server_ports", "hop_interval")
+				allowed = append(allowed, "obfs", "up_mbps", "down_mbps", "server_ports", "hop_interval", "initial_packet_size", "disable_path_mtu_discovery", "bbr_profile")
 				if present(m, "obfs") {
 					o, ok := object(m, "obfs")
-					if !ok || !keysOnly(o, "type", "password") || o["type"] != "salamander" || !str(o, "password", true) {
+					if !ok || !keysOnly(o, "type", "password", "min_packet_size", "max_packet_size") || !inspectionBoundedIntegers(o, 2048, "min_packet_size", "max_packet_size") || (o["type"] != "salamander" && o["type"] != "gecko") || !str(o, "password", true) {
 						return nil, false
 					}
 					protect(o, "password")
 				}
-				if !inspectionBoundedIntegers(m, 1000000, "up_mbps", "down_mbps") || !str(m, "hop_interval", false) || !stringsArray(m, "server_ports") {
+				if !inspectionBoundedIntegers(m, 1000000, "up_mbps", "down_mbps") || !inspectionBoundedIntegers(m, 1452, "initial_packet_size") || !truth(m, "disable_path_mtu_discovery", false) || !str(m, "hop_interval", false) || !str(m, "bbr_profile", false) || !stringsArray(m, "server_ports") {
 					return nil, false
 				}
 			}
@@ -382,12 +657,31 @@ func inspectionNodeShape(adapter string, m map[string]any) ([]string, bool) {
 				return nil, false
 			}
 			if kind == "hysteria2" {
-				allowed = append(allowed, "obfs", "obfs-password", "up", "down", "ports", "hop-interval")
+				allowed = append(allowed, "obfs", "obfs-password", "obfs-min-packet-size", "obfs-max-packet-size", "up", "down", "ports", "hop-interval")
 				if present(m, "obfs") || present(m, "obfs-password") {
-					if m["obfs"] != "salamander" || !str(m, "obfs-password", true) {
+					if (m["obfs"] != "salamander" && m["obfs"] != "gecko") || !str(m, "obfs-password", true) {
+						return nil, false
+					}
+					if m["obfs"] == "gecko" {
+						if !inspectionBoundedIntegers(m, 2048, "obfs-min-packet-size", "obfs-max-packet-size") {
+							return nil, false
+						}
+						minValue, maxValue := int64(512), int64(1200)
+						if min, ok := m["obfs-min-packet-size"].(json.Number); ok {
+							minValue, _ = min.Int64()
+						}
+						if max, ok := m["obfs-max-packet-size"].(json.Number); ok {
+							maxValue, _ = max.Int64()
+						}
+						if minValue < 1 || maxValue < minValue {
+							return nil, false
+						}
+					} else if present(m, "obfs-min-packet-size") || present(m, "obfs-max-packet-size") {
 						return nil, false
 					}
 					protect(m, "obfs-password")
+				} else if present(m, "obfs-min-packet-size") || present(m, "obfs-max-packet-size") {
+					return nil, false
 				}
 				if !inspectionBoundedIntegers(m, 1000000, "up", "down") || !inspectionBoundedIntegers(m, 86400, "hop-interval") || !str(m, "ports", false) {
 					return nil, false
@@ -426,14 +720,23 @@ func inspectionNodeShape(adapter string, m map[string]any) ([]string, bool) {
 				}
 			}
 		}
-		if !keysOnly(m, name, "type", "server", port, credential, "alterId", "cipher", "packet-encoding", "flow", "tls", serverName, "client-fingerprint", "alpn", "reality-opts", "network", "ws-opts", "grpc-opts") || !optionalStrings(m, "packet-encoding", "flow", serverName, "client-fingerprint", "network") || !truth(m, "tls", false) || !stringsArray(m, "alpn") {
+		if !keysOnly(m, name, "type", "server", port, credential, "alterId", "cipher", "packet-encoding", "flow", "tls", serverName, "client-fingerprint", "alpn", "reality-opts", "ech-opts", "network", "ws-opts", "grpc-opts") || !optionalStrings(m, "packet-encoding", "flow", serverName, "client-fingerprint", "network") || !truth(m, "tls", false) || !stringsArray(m, "alpn") {
 			return nil, false
 		}
-		for _, k := range []string{"servername", "client-fingerprint", "alpn", "reality-opts"} {
+		for _, k := range []string{"servername", "client-fingerprint", "alpn", "reality-opts", "ech-opts"} {
 			if kind != "trojan" && present(m, k) && !present(m, "tls") {
 				return nil, false
 			}
 		}
+		if present(m, "ech-opts") {
+			ech, ok := object(m, "ech-opts")
+			config, _ := ech["config"].(string)
+			if !ok || !keysOnly(ech, "enable", "config") || !truth(ech, "enable", true) ||
+				present(m, "reality-opts") || domain.ValidatePublicECHConfig(config) != nil {
+				return nil, false
+			}
+		}
+
 		if present(m, "reality-opts") {
 			r, ok := object(m, "reality-opts")
 			if !ok || !keysOnly(r, "public-key", "short-id") || !str(r, "public-key", true) || !str(r, "short-id", true) {
@@ -453,7 +756,7 @@ func inspectionNodeShape(adapter string, m map[string]any) ([]string, bool) {
 			}
 		case "ws":
 			w, ok := object(m, "ws-opts")
-			if !ok || present(m, "grpc-opts") || !keysOnly(w, "path", "headers", "v2ray-http-upgrade") || !str(w, "path", true) || !headerShape(w, "headers") || !truth(w, "v2ray-http-upgrade", false) {
+			if !ok || present(m, "grpc-opts") || !keysOnly(w, "path", "headers", "v2ray-http-upgrade", "max-early-data", "early-data-header-name") || !inspectionBoundedIntegers(w, 65535, "max-early-data") || !str(w, "early-data-header-name", false) || !str(w, "path", true) || !headerShape(w, "headers") || !truth(w, "v2ray-http-upgrade", false) {
 				return nil, false
 			}
 			protectHeaders(w)
@@ -484,14 +787,20 @@ func inspectionNodeShape(adapter string, m map[string]any) ([]string, bool) {
 				return nil, false
 			}
 		}
-		if !keysOnly(m, name, "type", "server", port, credential, "alter_id", "security", "packet_encoding", "flow", "tls", "transport") || !optionalStrings(m, "packet_encoding", "flow") {
+		if !keysOnly(m, name, "type", "server", port, credential, "alter_id", "security", "packet_encoding", "flow", "tls", "transport", "multiplex") || !optionalStrings(m, "packet_encoding", "flow") {
 			return nil, false
 		}
 		if present(m, "tls") {
 			t, ok := object(m, "tls")
-			if !ok || !keysOnly(t, "enabled", "server_name", "alpn", "utls", "reality") || !truth(t, "enabled", true) || !str(t, "server_name", false) || !stringsArray(t, "alpn") {
+			if !ok || !keysOnly(t, "enabled", "server_name", "alpn", "utls", "reality", "ech") || !truth(t, "enabled", true) || !str(t, "server_name", false) || !stringsArray(t, "alpn") {
 				return nil, false
 			}
+			if present(t, "ech") {
+				if _, valid := singBoxInspectedECH(t); !valid || present(t, "reality") {
+					return nil, false
+				}
+			}
+
 			if present(t, "utls") {
 				u, ok := object(t, "utls")
 				if !ok || !keysOnly(u, "enabled", "fingerprint") || !truth(u, "enabled", true) || !str(u, "fingerprint", true) {
@@ -513,10 +822,19 @@ func inspectionNodeShape(adapter string, m map[string]any) ([]string, bool) {
 			}
 			switch t["type"] {
 			case "ws":
-				if !keysOnly(t, "type", "path", "headers") || !str(t, "path", true) || !headerShape(t, "headers") {
+				if !keysOnly(t, "type", "path", "headers", "max_early_data", "early_data_header_name") || !inspectionBoundedIntegers(t, 65535, "max_early_data") || !str(t, "early_data_header_name", false) || !str(t, "path", true) || !headerShape(t, "headers") {
 					return nil, false
 				}
 				protectHeaders(t)
+			case "http":
+				if !keysOnly(t, "type", "path", "host", "headers", "method") || !str(t, "path", false) || !str(t, "method", false) || !stringsArray(t, "host") || !headerShape(t, "headers") {
+					return nil, false
+				}
+				protectHeaders(t)
+			case "quic":
+				if !keysOnly(t, "type") {
+					return nil, false
+				}
 			case "httpupgrade":
 				if !keysOnly(t, "type", "path", "host", "headers") || !str(t, "path", true) || !str(t, "host", true) || !headerShape(t, "headers") {
 					return nil, false
@@ -548,4 +866,23 @@ func inspectionBoundedIntegers(m map[string]any, max int, keys ...string) bool {
 		}
 	}
 	return true
+}
+
+func singBoxInspectedECH(tls map[string]any) (string, bool) {
+	ech, ok := object(tls, "ech")
+	lines, valid := ech["config"].([]any)
+	if !ok || !keysOnly(ech, "enabled", "config") || !truth(ech, "enabled", true) ||
+		!valid || !stringsArray(ech, "config") {
+		return "", false
+	}
+	pemLines := make([]string, 0, len(lines))
+	for _, line := range lines {
+		pemLines = append(pemLines, line.(string))
+	}
+	block, rest := pem.Decode([]byte(strings.Join(pemLines, "\n")))
+	if block == nil || block.Type != "ECH CONFIGS" || len(block.Headers) != 0 || len(bytes.TrimSpace(rest)) != 0 {
+		return "", false
+	}
+	config := base64.StdEncoding.EncodeToString(block.Bytes)
+	return config, domain.ValidatePublicECHConfig(config) == nil
 }

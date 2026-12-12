@@ -4,7 +4,10 @@ package agent
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"golang.org/x/sys/unix"
 	"io"
 	"os"
@@ -24,6 +27,8 @@ type processRecord struct {
 	Executable string   `json:"executable"`
 	Pending    bool     `json:"pending"`
 	Absent     bool     `json:"absent"`
+	CacheStage string   `json:"cacheStage,omitempty"`
+	CacheKey   string   `json:"cacheKey,omitempty"`
 }
 
 func processFile(root string) string { return filepath.Join(root, "owned-process.json") }
@@ -71,6 +76,22 @@ func processIdentity(pid int) (start, executable string, alive bool, err error) 
 	}
 	return fields[19], executable, true, nil
 }
+func processLeaderZombie(pid int) bool {
+	if pid <= 1 {
+		return false
+	}
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return false
+	}
+	end := strings.LastIndexByte(string(b), ')')
+	if end < 0 {
+		return false
+	}
+	fields := strings.Fields(string(b[end+1:]))
+	return len(fields) > 0 && (fields[0] == "Z" || fields[0] == "X")
+}
+
 func (s *ProcessSupervisor) matches(p processRecord) (bool, error) {
 	if p.Pending {
 		return false, ErrUnknownRuntime
@@ -93,8 +114,9 @@ func (s *ProcessSupervisor) matches(p processRecord) (bool, error) {
 		// A zombie leader still makes kill(-pgid, 0) succeed until cmd.Wait
 		// reaps it. Wait only for proven group disappearance, never interpret
 		// an existing group as safe or send a group signal. A real descendant
-		// still blocks after this bounded reaping grace period.
-		deadline := time.Now().Add(100 * time.Millisecond)
+		// still blocks after the bounded reaping grace period.
+		zombieDeadline := time.Now().Add(time.Second)
+		postReapDeadline := time.Time{}
 		for {
 			groupErr := syscall.Kill(-p.PID, 0)
 			if errors.Is(groupErr, syscall.ESRCH) {
@@ -103,7 +125,15 @@ func (s *ProcessSupervisor) matches(p processRecord) (bool, error) {
 			if groupErr != nil && !errors.Is(groupErr, syscall.EPERM) {
 				return false, groupErr
 			}
-			if !time.Now().Before(deadline) {
+			now := time.Now()
+			if processLeaderZombie(p.PID) && now.Before(zombieDeadline) {
+				time.Sleep(time.Millisecond)
+				continue
+			}
+			if postReapDeadline.IsZero() {
+				postReapDeadline = now.Add(100 * time.Millisecond)
+			}
+			if !now.Before(postReapDeadline) {
 				return false, errors.New("owned group has unobserved descendants")
 			}
 			time.Sleep(time.Millisecond)
@@ -145,6 +175,11 @@ func (s *ProcessSupervisor) Observe(ctx context.Context, root string) (Observati
 		return Observation{Known: true, Quiescent: true, Evidence: "owned_process_liveness", ObservedAt: time.Now().UTC()}, nil
 	}
 	return Observation{Identity: p.Identity, Known: true, Quiescent: true, Evidence: "owned_process_liveness", ObservedAt: time.Now().UTC()}, nil
+}
+
+func (process processRecord) epoch() string {
+	sum := sha256.Sum256(fmt.Appendf(nil, "%s:%d:%s", process.BootID, process.PID, process.StartTicks))
+	return hex.EncodeToString(sum[:])
 }
 
 // Stop checks boot ID, /proc start ticks, resolved executable and group leader
@@ -234,6 +269,7 @@ func (s *ProcessSupervisor) Stop(ctx context.Context, root string) error {
 		}
 	}
 }
+
 func (s *ProcessSupervisor) Activate(ctx context.Context, st Staged) error {
 	if err := ctx.Err(); err != nil {
 		return &NotAppliedError{Code: "cancelled_before_process_activation"}
@@ -246,10 +282,26 @@ func (s *ProcessSupervisor) Activate(ctx context.Context, st Staged) error {
 	} else if err := s.checker.Validate(ctx, st); err != nil {
 		return &NotAppliedError{Code: "validation_changed_before_activation"}
 	}
-	if err := s.Stop(ctx, st.Root); err != nil {
+	var previous processRecord
+	cacheKey := singBoxCacheKey(st.Desired)
+	cacheStage, _ := filepath.Rel(st.Root, st.Directory)
+	if !validStage(cacheStage) || cacheKey == "" {
+		cacheStage, cacheKey = "", ""
+	}
+	if cacheKey != "" {
+		_ = readJSON(processFile(st.Root), &previous)
+	}
+	owner := s
+	if st.previousOwner != nil {
+		owner = st.previousOwner
+	}
+	if err := owner.Stop(ctx, st.Root); err != nil {
 		return err
 	}
-	p := processRecord{Identity: st.Desired.Identity(), Pending: true}
+	if cacheKey != "" && previous.CacheKey == cacheKey && previous.CacheStage != cacheStage && validStage(previous.CacheStage) {
+		copySingBoxCache(filepath.Join(st.Root, previous.CacheStage), st.Directory)
+	}
+	p := processRecord{Identity: st.Desired.Identity(), Pending: true, CacheStage: cacheStage, CacheKey: cacheKey}
 	if err := writeJSON(processFile(st.Root), p); err != nil {
 		return err
 	}
@@ -356,6 +408,35 @@ func (s *ProcessSupervisor) Activate(ctx context.Context, st Staged) error {
 		return errors.New("owned process exited during startup")
 	case <-timer.C:
 	}
+	ports := singBoxListenerReadiness(st.Desired)
+	if !ports.empty() {
+		timeout := time.NewTimer(5 * time.Second)
+		defer timeout.Stop()
+		poll := time.NewTicker(25 * time.Millisecond)
+		defer poll.Stop()
+		for !processOwnsListeners(p.PID, ports) {
+			var startupErr error
+			select {
+			case <-ctx.Done():
+				startupErr = ctx.Err()
+			case <-done:
+				if err := s.recordStartupAbsence(st.Root, p); err != nil {
+					return err
+				}
+				return errors.New("owned process exited before configured listeners were ready")
+			case <-timeout.C:
+				startupErr = errors.New("owned process did not open all configured listeners")
+			case <-poll.C:
+				continue
+			}
+			cleanup()
+			if err := s.recordStartupAbsence(st.Root, p); err != nil {
+				return err
+			}
+			return startupErr
+		}
+	}
+
 	alive, err = s.matches(p)
 	if err != nil || !alive {
 		return ErrUnknownRuntime

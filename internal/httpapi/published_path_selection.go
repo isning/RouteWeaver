@@ -92,7 +92,7 @@ func (h *server) preparePathSelection(actor, id string, in pathSelectionInput) (
 			return out, exitBlocked("PATH_SELECTION_UNSUPPORTED", "请选择已保存配置的完整默认路径。")
 		}
 		for _, principal := range p.Principals {
-			if principal.RouteID == id && principal.Action != action {
+			if principal.RouteID == id && !PublishedPathPrincipalActionMatches(deployment.IR, out.route, action, principal) {
 				return out, exitBlocked("PATH_SELECTION_PRINCIPAL_CHANGED", "已保存的用户入口与所选路径不一致，请先核对转发设置。")
 			}
 		}

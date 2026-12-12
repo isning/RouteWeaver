@@ -15,13 +15,13 @@ export function SearchField({ value, onValueChange, className, ref, disabled, ..
   const input = useRef<HTMLInputElement>(null);
   useImperativeHandle(ref, () => input.current!);
   return (
-    <InputGroup className={cn("resource-search h-auto min-h-11 bg-background", className)}>
+    <InputGroup className={cn("resource-search h-auto min-h-11 sm:min-h-9", className)}>
       <InputGroupAddon><Search aria-hidden="true" /></InputGroupAddon>
       <InputGroupInput enterKeyHint="search" {...props} ref={input} value={value} disabled={disabled}
         onChange={(event) => onValueChange(event.target.value)}
-        className="h-auto min-h-11 [&::-webkit-search-cancel-button]:appearance-none" />
+        className="h-auto min-h-11 sm:min-h-9 [&::-webkit-search-cancel-button]:appearance-none" />
       {value && <InputGroupAddon align="inline-end" className="py-0 pr-0">
-        <InputGroupButton size="icon-sm" className="min-h-11 min-w-11" aria-label="清除搜索输入" disabled={disabled}
+        <InputGroupButton size="icon-sm" className="min-h-11 sm:min-h-8 min-w-11 sm:min-w-8" aria-label="清除搜索输入" disabled={disabled}
           onClick={() => { onValueChange(""); input.current?.focus(); }}>
           <X aria-hidden="true" />
         </InputGroupButton>
@@ -55,7 +55,7 @@ export function ResourceToolbar({ label, search, filters, summary, className }: 
 
 export function ToolbarFilter({ label, controlId, children }: { label: string; controlId: string; children: ReactNode }) {
   return <div data-slot="toolbar-filter" className="grid min-w-0 flex-1 basis-40 gap-1.5 text-sm font-medium sm:grid-cols-[auto_minmax(0,1fr)] sm:gap-2">
-    <label htmlFor={controlId} className="sm:flex sm:min-h-11 sm:items-center sm:self-start">{label}</label>
+    <label htmlFor={controlId} className="sm:flex sm:min-h-9 sm:items-center sm:self-start">{label}</label>
     <div className="min-w-0">{children}</div>
   </div>;
 }

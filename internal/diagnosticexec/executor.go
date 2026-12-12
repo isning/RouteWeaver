@@ -225,6 +225,7 @@ func (e *Executor) Execute(parent context.Context, j diagnostics.Job) (out diagn
 		return
 	}
 	defer response.Body.Close()
+	out.HTTPStatus = response.StatusCode
 	if j.Kind == "upload" {
 		var writeErr error
 		select {
@@ -243,7 +244,6 @@ func (e *Executor) Execute(parent context.Context, j diagnostics.Job) (out diagn
 		}
 		out.BytesSent = payload.sent.Load()
 	}
-	out.HTTPStatus = response.StatusCode
 	out.Phase = "http"
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		out.Code = "http_rejected"

@@ -225,3 +225,161 @@ it("shows the Agent's installation error detail as reported", async () => {
   expect(within(notice).getByText("read core archive: unexpected EOF")).toBeTruthy();
   expect(within(notice).queryByText("Agent 未能获取或验证核心安装包。")).toBeNull();
 });
+
+it("shows exact user traffic counters and their sampling time", async () => {
+  const state = response("observed_conformant");
+  state.state!.xrayTraffic = {
+    observedAt: "2026-11-19T10:00:00Z",
+    onlineObservedAt: "2026-11-19T10:00:00Z",
+    onlineUsers: { "opaque-user": [{ ip: "198.51.100.14", lastSeen: "2026-11-19T09:59:59Z" }] },
+    totals: { "opaque-user": { uploadBytes: "9007199254740993", downloadBytes: "17" }, "historical-user": { uploadBytes: "0", downloadBytes: "0" } },
+  };
+  state.xrayTrafficLabels = { "opaque-user": { accountName: "Test account", listenerName: "West listener" } };
+  mount(state);
+  fireEvent.click(await screen.findByRole("button", { name: "用户流量统计" }));
+  expect(screen.getByText(/最近采样/)).toBeTruthy();
+  expect(screen.getByText("Test account")).toBeTruthy();
+  expect(screen.getByText("West listener")).toBeTruthy();
+  expect(screen.getByText("historical-user")).toBeTruthy();
+  expect(screen.getByText(/在线地址更新于/)).toBeTruthy();
+  expect(screen.getByText("198.51.100.14")).toBeTruthy();
+  expect(screen.getByText(BigInt("9007199254740993").toLocaleString() + " B")).toBeTruthy();
+  expect(screen.getByText("17 B")).toBeTruthy();
+});
+
+it("shows outbound counters for the applied configuration", async () => {
+  const state = response("observed_conformant");
+  state.state!.xrayTraffic = {
+    observedAt: "2026-11-19T10:00:00Z",
+    totals: {},
+    outbounds: { "rw-1-rw-direct": { uploadBytes: "32", downloadBytes: "64" } },
+  };
+  state.xrayOutboundLabels = { "rw-1-rw-direct": { kind: "direct", listenerName: "West listener" } };
+  mount(state);
+  fireEvent.click(await screen.findByRole("button", { name: "出口流量统计" }));
+  expect(screen.getByText(/当前配置/)).toBeTruthy();
+  expect(screen.getByText("直连")).toBeTruthy();
+  expect(screen.getByText("West listener")).toBeTruthy();
+  expect(screen.getByText("32 B")).toBeTruthy();
+  expect(screen.getByText("64 B")).toBeTruthy();
+});
+
+it("aggregates only the subjects assigned to each listener", async () => {
+  const state = response("observed_conformant");
+  state.state!.xrayTraffic = {
+    observedAt: "2026-11-19T10:00:00Z",
+    totals: {
+      first: { uploadBytes: "9007199254740993", downloadBytes: "7" },
+      second: { uploadBytes: "2", downloadBytes: "3" },
+      separate: { uploadBytes: "10", downloadBytes: "20" },
+      historical: { uploadBytes: "500", downloadBytes: "500" },
+    },
+  };
+  state.xrayTrafficLabels = {
+    first: { listenerId: "west", listenerName: "West" },
+    second: { listenerId: "west", listenerName: "West" },
+    separate: { listenerId: "east", listenerName: "East" },
+  };
+  mount(state);
+  fireEvent.click(await screen.findByRole("button", { name: "按监听汇总用户流量" }));
+  const west = screen.getByRole("row", { name: /West/ });
+  expect(within(west).getByText(BigInt("9007199254740995").toLocaleString() + " B")).toBeTruthy();
+  expect(within(west).getByText("10 B")).toBeTruthy();
+  expect(within(screen.getByRole("row", { name: /East/ })).getByText("20 B")).toBeTruthy();
+  expect(screen.queryByText("500 B")).toBeNull();
+});
+
+it("shows the latest sing-box core totals and active connections", async () => {
+  const state = response("observed_conformant");
+  state.state!.coreTraffic = {
+    observedAt: "2026-11-19T10:00:00Z",
+    uploadBytes: "9007199254740993",
+    downloadBytes: "64",
+    activeConnections: 3,
+    connectionsByListener: { west: 2, internal: 1 },
+    activeTrafficByListener: { west: { uploadBytes: "12", downloadBytes: "24" } },
+    sourceAddressesByListener: { west: ["192.0.2.18"] },
+  };
+  state.coreTrafficListenerLabels = { west: "West listener" };
+  mount(state);
+  const stats = await screen.findByRole("region", { name: "核心流量统计" });
+  expect(within(stats).getByText(/最近采样/)).toBeTruthy();
+  expect(within(stats).getByText("采样时活跃连接")).toBeTruthy();
+  expect(within(stats).getByText("3")).toBeTruthy();
+  const listener = within(stats).getByRole("row", { name: /West listener.*2/ });
+  expect(within(listener).getByText("12 B")).toBeTruthy();
+  expect(within(listener).getByText("24 B")).toBeTruthy();
+  expect(within(listener).getByText("192.0.2.18")).toBeTruthy();
+  expect(within(stats).getByText("活动连接来源 IP")).toBeTruthy();
+  expect(within(stats).queryByText("internal")).toBeNull();
+  expect(within(stats).getByText(BigInt("9007199254740993").toLocaleString() + " B")).toBeTruthy();
+  expect(within(stats).getByText("64 B")).toBeTruthy();
+});
+
+it("shows Xray core-reported health group selection using published labels", async () => {
+  const state = response("observed_conformant");
+  state.state!.xrayBalancers = {
+    observedAt: "2026-11-19T10:00:00Z",
+    balancers: { "rw-balance-auto": { selected: ["west"] } },
+  };
+  state.balancerLabels = { "rw-balance-auto": "自动选择" };
+  state.balancerTargetLabels = { west: "west.example:443" };
+  mount(state);
+  const group = await screen.findByRole("region", { name: "分流组状态" });
+  expect(within(group).getByText("自动选择")).toBeTruthy();
+  expect(within(group).getByText("west.example:443")).toBeTruthy();
+  expect(within(group).getByText(/核心上报于/)).toBeTruthy();
+});
+
+it("does not infer an active target when Xray reports no preferred selection", async () => {
+  const state = response("observed_conformant");
+  state.state!.xrayBalancers = {
+    observedAt: "2026-11-19T10:00:00Z",
+    balancers: { "rw-balance-auto": {} },
+  };
+  state.balancerLabels = { "rw-balance-auto": "自动选择" };
+  mount(state);
+  const group = await screen.findByRole("region", { name: "分流组状态" });
+  expect(within(group).getByText("核心未报告首选出口")).toBeTruthy();
+});
+
+it("shows sing-box urltest selection and leaves an unselected group unknown", async () => {
+  const state = response("observed_conformant");
+  state.state!.singBoxBalancers = {
+    observedAt: "2026-11-19T10:00:00Z",
+    balancers: { "rw-balance-auto": "west", "rw-balance-backup": "" },
+  };
+  state.balancerLabels = { "rw-balance-auto": "自动选择", "rw-balance-backup": "故障转移" };
+  state.balancerTargetLabels = { west: "west.example:443" };
+  mount(state);
+  const group = await screen.findByRole("region", { name: "分流组状态" });
+  expect(within(group).getByText("west.example:443")).toBeTruthy();
+  expect(within(group).getByText("故障转移")).toBeTruthy();
+  expect(within(group).getByText("核心未报告首选出口")).toBeTruthy();
+});
+
+it("shows sing-box user and native listener totals alongside outbound statistics", async () => {
+  const state = response("observed_conformant");
+  state.state!.singBoxUserTraffic = {
+    observedAt: "2026-11-19T10:00:00Z",
+    users: { subject: { uploadBytes: "9007199254740993", downloadBytes: "17" } },
+    listeners: { west: { uploadBytes: "101", downloadBytes: "102" } },
+    outbounds: { "rw-direct": { uploadBytes: "201", downloadBytes: "202" } },
+  };
+  state.singBoxUserTrafficLabels = { subject: { accountName: "Test account", listenerId: "west", listenerName: "West" } };
+  state.singBoxListenerTrafficLabels = { west: "West" };
+  state.singBoxOutboundTrafficLabels = { "rw-direct": { kind: "direct", listenerName: "West" } };
+  mount(state);
+
+  fireEvent.click(await screen.findByRole("button", { name: "用户流量统计" }));
+  expect(screen.getByText("Test account")).toBeTruthy();
+  expect(screen.getByText(BigInt("9007199254740993").toLocaleString() + " B")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "监听流量统计" }));
+  expect(screen.getByText("102 B")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "按监听汇总用户流量" })).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "出口流量统计" }));
+  expect(screen.getByText("直连")).toBeTruthy();
+  expect(screen.getByText("202 B")).toBeTruthy();
+});

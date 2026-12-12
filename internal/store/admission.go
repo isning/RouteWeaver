@@ -26,6 +26,7 @@ type EntryAdmissionBinding struct {
 	RouteID           string `json:"routeId"`
 	GrantID           string `json:"grantId"`
 	CredentialVersion string `json:"credentialVersion"`
+	TransitRelay      bool   `json:"transitRelay,omitempty"`
 }
 type AdmissionScope = domain.InstanceScope
 type AdmissionRequest = entrypolicy.AdmissionRequest
@@ -83,7 +84,7 @@ func (s *Store) SetEntryAdmissionBinding(v EntryAdmissionBinding) error {
 	if grant.Revoked || grant.UserID != v.UserID || grant.RouteID != v.RouteID || grant.CredentialVersion != v.CredentialVersion {
 		return fmt.Errorf("entry binding requires the current owned public credential grant")
 	}
-	if instance.AdapterID == "routeweaver/managed-xray" && (grant.PublishedRouteID != v.RouteID || grant.SubjectID != v.SubjectID || grant.DeploymentID == "") {
+	if domain.IsManagedServerAdapter(instance.AdapterID) && (grant.PublishedRouteID != v.RouteID || grant.SubjectID != v.SubjectID || grant.DeploymentID == "") {
 		return fmt.Errorf("managed entry requires its published principal grant; legacy grants cannot activate it")
 	}
 	return s.PutImmutable(record.Kind, record.ID, record.Value)
@@ -163,7 +164,7 @@ func (s *Store) admissionEligibility(tx *sql.Tx, binding EntryAdmissionBinding, 
 	if err = s.getTx(tx, "core-instances", binding.InstanceID, &instance); err != nil {
 		return
 	}
-	if instance.AdapterID == "routeweaver/managed-xray" && (grant.PublishedRouteID != binding.RouteID || grant.SubjectID != binding.SubjectID || grant.DeploymentID == "") {
+	if domain.IsManagedServerAdapter(instance.AdapterID) && (grant.PublishedRouteID != binding.RouteID || grant.SubjectID != binding.SubjectID || grant.DeploymentID == "") {
 		reason = "deployment-unverified"
 		return
 	}
@@ -226,6 +227,12 @@ func (s *Store) AcquireAdmission(scope AdmissionScope, in AdmissionRequest, now 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	decision := AdmissionDecision{}
+	if in.DirectionsKnown && (in.AdmittedBytes < in.UploadBytes || in.AdmittedBytes-in.UploadBytes != in.DownloadBytes) {
+		return decision, ErrAdmissionEvidence
+	}
+	if !in.DirectionsKnown && (in.UploadBytes != 0 || in.DownloadBytes != 0) {
+		return decision, ErrAdmissionEvidence
+	}
 	for _, id := range []string{in.EntryID, in.SubjectID, in.CredentialVersion, in.PresenceID} {
 		if !domain.ValidID(id) {
 			return decision, fmt.Errorf("valid admission identities required")
@@ -275,6 +282,38 @@ func (s *Store) AcquireAdmission(scope AdmissionScope, in AdmissionRequest, now 
 	sum := sha256.Sum256(identity)
 	leaseID := hex.EncodeToString(sum[:])
 	decision.LeaseID = leaseID
+	deny := func(reason string) (AdmissionDecision, error) { decision.Reason = reason; return decision, tx.Commit() }
+	if binding.TransitRelay {
+		if in.Final {
+			return deny("presence-closed")
+		}
+		reason, _, _, _, expiry, e := s.admissionEligibility(tx, binding, now)
+		if e != nil {
+			return decision, e
+		}
+		if reason != "" {
+			return deny(reason)
+		}
+		until := now.Add(entrypolicy.MaxLease)
+		var enrollment struct {
+			ExpiresAt time.Time `json:"expiresAt"`
+		}
+		if e = s.getTx(tx, "instance-enrollments", scope.InstanceID, &enrollment); e != nil {
+			return decision, e
+		}
+		if enrollment.ExpiresAt.Before(until) {
+			until = enrollment.ExpiresAt
+		}
+		if expiry != nil && expiry.Before(until) {
+			until = *expiry
+		}
+		if e = tx.Commit(); e != nil {
+			return decision, e
+		}
+		decision.Allowed = true
+		decision.ExpiresAt = until
+		return decision, nil
+	}
 	var previous admissionLease
 	if e = s.getTx(tx, "entry-admission-leases", leaseID, &previous); e == nil {
 		if previous.Binding != binding || previous.ClientIP != canonical {
@@ -310,13 +349,15 @@ func (s *Store) AcquireAdmission(scope AdmissionScope, in AdmissionRequest, now 
 		}
 		return decision, ErrAdmissionEvidence
 	} else if in.Final {
-		budget = admissionBudget{OutputID: binding.OutputID, OutputRevision: binding.OutputRevision, LeaseID: leaseID, AccountID: binding.UserID, RouteID: binding.RouteID, Closed: true, IssuedAt: now, ExpiresAt: now, LastSettlement: now}
+		budget = admissionBudget{OutputID: binding.OutputID, OutputRevision: binding.OutputRevision, LeaseID: leaseID, AccountID: binding.UserID, RouteID: binding.RouteID, Closed: true, IssuedAt: now, ExpiresAt: now, LastSettlement: now, DirectionsKnown: in.DirectionsKnown}
 		if e = s.putTx(tx, "admission-budgets", leaseID, budget); e != nil {
 			return decision, e
 		}
 		previous = admissionLease{ID: leaseID, Scope: scope, Binding: binding, ClientIP: canonical, PresenceID: in.PresenceID, ExpiresAt: now}
 	}
-	deny := func(reason string) (AdmissionDecision, error) { decision.Reason = reason; return decision, tx.Commit() }
+	if budget.LeaseID == "" {
+		budget.DirectionsKnown = in.DirectionsKnown
+	}
 	if in.Final {
 		previous.ExpiresAt = now
 		if e = s.putTx(tx, "entry-admission-leases", leaseID, previous); e != nil {

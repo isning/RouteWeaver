@@ -1,3 +1,8 @@
+import type { QuickSubscriptionSeed } from "./QuickSubscriptionDialog";
+import { WireGuardClients } from "./WireGuardClients";
+import type { AccessSubscription as AccessSubscriptionComponent } from "./SubscriptionAccess";
+import { previewUsesBundle, PublicationTechnicalPreview } from "./SubscriptionPreview";
+export { previewUsesBundle, PublicationTechnicalPreview } from "./SubscriptionPreview";
 import { SubscriptionStart } from "./ui-patterns/subscription-start";
 import { IndependentOutputCreate, IndependentOutputTasks } from "./IndependentOutputPublication";
 import {
@@ -9,7 +14,7 @@ import { WorkspaceFrame } from "@/ui-patterns/workspace-frame";
 import { useSubscriptionRotationState } from "./subscription-rotation-state";
 import { groupSubscriptionInventory, type SubscriptionStatusFilter, type SubscriptionCheckFilter } from "./subscription-inventory";
 import { ResourceToolbar, SearchField, ToolbarFilter } from "@/ui-patterns/resource-toolbar";
-import type { MouseEvent, ReactNode } from "react";
+import type { ComponentProps, MouseEvent, ReactNode } from "react";
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -45,6 +50,7 @@ import { useConfirm } from "@/ui-patterns/confirmations";
 import { toast } from "sonner";
 import { ActionButton } from "@/ui-patterns/actions";
 import { Badge } from "@/components/ui/badge";
+import { Switch } from "@/components/ui/switch";
 import {
   CalendarClock,
   ShieldCheck,
@@ -55,9 +61,12 @@ import {
   LoaderCircle,
   Plus,
   Search,
+  Trash2,
+  Upload,
+  Zap,
 } from "lucide-react";
 import { revealFocusedPolicyModalControl } from "./drawer-control-visibility";
-import { policyStatus } from "./access-policy-model";
+import { policyStatusLabel } from "./access-policy-model";
 import { WORKSPACE_NAVIGATION_EVENT } from "./workspace-history";
 import { useWorkspaceViewEntry } from "./useWorkspaceViewEntry";
 import {
@@ -77,7 +86,7 @@ import {
   ProfileValidationNotice,
   type MissingActionReference,
 } from "./profile-validation";
-import { clientTarget, clientTargets, clientTargetValue } from "./client-targets";
+import { clientTarget, publicationClientTargets, clientTargetValue } from "./client-targets";
 import {
   Suspense,
   type ComponentRef,
@@ -89,6 +98,7 @@ import {
   useState,
 } from "react";
 import { lazyPage } from "./PageBoundary";
+import { useOptionalSessionAccess } from "./SessionBoundary";
 import { RoutingReview, RoutingSummaryView } from "./RoutingSummary";
 import { NodeChanges } from "./NodeChanges";
 import { SemanticOutputChanges } from "./SemanticOutputChanges";
@@ -130,16 +140,47 @@ import {
 const SubscriptionEditor = lazyPage(() =>
   import("./Profiles").then((module) => ({ default: module.ProfileEditor })),
 );
+const NativeProfileImportDialog = lazyPage(() =>
+  import("./NativeProfileImportDialog").then((module) => ({
+    default: module.NativeProfileImportDialog,
+  })),
+);
+const LazyAccessSubscription = lazyPage(() =>
+  import("./SubscriptionAccess").then((module) => ({
+    default: module.AccessSubscription,
+  })),
+);
+const LazyUpdateOutput = lazyPage(() =>
+  import("./SubscriptionAccess").then((module) => ({ default: module.UpdateOutput })),
+);
+const LazyQuickSubscriptionDialog = lazyPage(() =>
+  import("./QuickSubscriptionDialog").then((module) => ({
+    default: module.QuickSubscriptionDialog,
+  })),
+);
+
+function DeferredAccessSubscription(props: ComponentProps<typeof AccessSubscriptionComponent>) {
+  const [opened, setOpened] = useState(false);
+  if (props.output && !opened) setOpened(true);
+  if (!props.output && !opened) return null;
+  return (
+    <Suspense fallback={<LoadingState layout="form" label="正在打开订阅" />}>
+      <LazyAccessSubscription {...props} />
+    </Suspense>
+  );
+}
 export type SubscriptionView = "overview" | "profiles" | "outputs";
 export type SourceProfileEntry = {
   token: string;
-  sourceId: string;
+  sourceId?: string;
+  collectionId?: string;
+  quick?: boolean;
 };
+type MyOpenVPNEntry = { id: string; name: string };
 // Account authorization is not a client subscription's publication lifecycle.
 function OverviewPolicyStatus({ value }: { value?: string }) {
   if (value === "active") return null;
-  if (!value || !Object.hasOwn(policyStatus, value)) return <Status value={value} />;
-  return <Badge variant="secondary">{policyStatus[value]}</Badge>;
+  return <Badge variant="secondary">{policyStatusLabel(value)}</Badge>;
 }
 
 function OutputComparisonLine({
@@ -226,6 +267,7 @@ export function SubscriptionsPage({
   sourceDraft?: SourceProfileEntry;
   onSourceDraftConsumed?: (token: string) => void;
 }) {
+  const isAdmin = useOptionalSessionAccess()?.snapshot.session?.user.role === "admin";
   const usageDetailsId = useId();
   const availableRoutesId = useId();
   const workspaceHistory = useContext(WorkspaceHistoryContext);
@@ -237,6 +279,9 @@ export function SubscriptionsPage({
   );
   const [selectedID, setSelectedID] = useState<string | undefined>(
     scope.get("output") || scope.get("outputId") || undefined,
+  );
+  const [requestedAccessID, setRequestedAccessID] = useState<string | undefined>(
+    () => scope.get("access") || undefined,
   );
   const [listContext, updateListContext] = useSubscriptionContext(profileScope);
   const { search, status, checkFilter, page, linkPages } = listContext;
@@ -321,6 +366,9 @@ export function SubscriptionsPage({
     returnToDetail?: boolean;
     focusName?: boolean;
   } | null>(null);
+  const [nativeImportOpen, setNativeImportOpen] = useState(false);
+  const [nativeImportFormat, setNativeImportFormat] = useState<"mihomo" | "sing-box" | "xray">("mihomo");
+  const [quickSubSeed, setQuickSubSeed] = useState<QuickSubscriptionSeed | null>(null);
   const client = useQueryClient();
   const rotation = useSubscriptionRotationState(client);
   const message = toast,
@@ -335,16 +383,32 @@ export function SubscriptionsPage({
     replaceView(destination, () => {
       editSequence.current++;
       detailReady.current = false;
-      setEditor(
-        sourceDraft?.token === sourceDraftToken
-          ? {
-              profile: { ...emptyProfile(), sourceIds: [sourceDraft.sourceId] },
-              isNew: true,
-              dirty: true,
-              focusName: true,
-            }
-          : null,
-      );
+      if (sourceDraft?.token === sourceDraftToken && sourceDraft.quick) {
+        setQuickSubSeed({
+          sourceId: sourceDraft.sourceId,
+          collectionId: sourceDraft.collectionId,
+        });
+      } else {
+        setEditor(
+          sourceDraft?.token === sourceDraftToken
+            ? {
+                profile: {
+                  ...emptyProfile(),
+                  ...(sourceDraft.collectionId
+                    ? { collectionId: sourceDraft.collectionId, sourceIds: [] }
+                    : {
+                        sourceIds: sourceDraft.sourceId
+                          ? [sourceDraft.sourceId]
+                          : [],
+                      }),
+                },
+                isNew: true,
+                dirty: true,
+                focusName: true,
+              }
+            : null,
+        );
+      }
       onSourceDraftConsumed?.(sourceDraftToken);
     });
   }, [sourceDraftToken, sourceDraft, onSourceDraftConsumed, replaceView]);
@@ -357,10 +421,61 @@ export function SubscriptionsPage({
     queryKey: ["outputs"],
     queryFn: () => list<Output>("/me/outputs"),
   });
+  useEffect(() => {
+    if (
+      !requestedAccessID ||
+      !outputs.isSuccess ||
+      outputs.isFetching ||
+      editor ||
+      updating ||
+      completedAccess
+    )
+      return;
+    const target = requestedAccessID;
+    const params = new URLSearchParams(location.hash.split("?")[1] || "");
+    params.delete("access");
+    const destination = `${location.hash.split("?")[0] || "#subscriptions"}${params.size ? `?${params}` : ""}`;
+    replaceView(destination, () => {
+      setRequestedAccessID(undefined);
+      const found = (outputs.data || []).find(
+        (output) => output.id === target && output.status === "published",
+      );
+      if (found) {
+        setActionError(null);
+        setAccessID(found.id);
+      } else {
+        setActionError(
+          new Error("所选客户端订阅当前不可获取链接，请在下方核对订阅状态。"),
+        );
+      }
+    });
+  }, [
+    requestedAccessID,
+    outputs.isSuccess,
+    outputs.isFetching,
+    outputs.data,
+    editor,
+    updating,
+    completedAccess,
+    replaceView,
+  ]);
+  const openvpnEntries = useQuery({
+    queryKey: ["openvpn-entries"],
+    queryFn: () => list<MyOpenVPNEntry>("/me/openvpn-entries"),
+  });
   const profiles = useQuery({
     queryKey: ["profiles"],
     queryFn: () => list<Profile>("/me/profiles"),
   });
+  const openvpnProfileEndpoints = (profiles.data ?? []).flatMap((profile) =>
+    (profile.ir?.endpoints ?? [])
+      .filter((endpoint) => endpoint.connection.protocol === "openvpn" && endpoint.origin !== "platform-entry")
+      .map((endpoint) => ({
+        profileId: profile.id,
+        endpointId: endpoint.id,
+        name: `${profile.name}，${endpoint.name}`,
+      })),
+  );
   const comparisons = useOutputComparisonChecks(
     JSON.stringify([
       profileScope,
@@ -502,6 +617,7 @@ export function SubscriptionsPage({
       setSelectedID(
         params.get("output") || params.get("outputId") || undefined,
       );
+      setRequestedAccessID(params.get("access") || undefined);
     };
     if (!workspaceHistory) window.addEventListener("hashchange", syncScope);
     window.addEventListener(WORKSPACE_NAVIGATION_EVENT, syncScope);
@@ -559,10 +675,14 @@ export function SubscriptionsPage({
     retry: false,
     networkMode: "always",
     onMutate: ({ id }) => invalidateOutputPublication(client, id),
-    onSettled: (_result, _error, { id }) => {
+    onSettled: (_result, _error, { id, operation }) => {
       invalidateOutputPublication(client, id);
       client.invalidateQueries({ queryKey: ["outputs"], exact: true });
-      client.invalidateQueries({ queryKey: ["outputs", id, "status"], exact: true });
+      if (operation === "delete") {
+        client.removeQueries({ queryKey: ["outputs", id] });
+      } else {
+        client.invalidateQueries({ queryKey: ["outputs", id, "status"], exact: true });
+      }
     },
     mutationFn: async ({
       id,
@@ -572,7 +692,7 @@ export function SubscriptionsPage({
       own,
     }: {
       id: string;
-      operation: "rotate" | "revoke";
+      operation: "rotate" | "revoke" | "delete";
       output: Output;
       accessRevision: string;
       sequence: number;
@@ -580,9 +700,16 @@ export function SubscriptionsPage({
     }) => {
       // Recheck the captured view/account lease AFTER onMutate's async boundary.
       if (!own())
-        throw new Error("此操作已离开当前订阅，请重新打开订阅。");
+        throw new Error("已离开当前订阅，请重新打开后再试。");
       if (!hasAccessRevision(accessRevision))
         throw new Error("无法确认当前订阅访问版本。请刷新订阅后重新打开确认。");
+      if (operation === "delete") {
+        await request(`/me/outputs/${encodeURIComponent(id)}`, {
+          method: "DELETE",
+          headers: { "If-Match": accessRevision },
+        });
+        return accessMetadata(output);
+      }
       const init = { method: "POST", headers: { "If-Match": accessRevision } };
       if (operation !== "rotate") {
         const result = await request<Output>(`/me/outputs/${id}/${operation}`, init);
@@ -623,6 +750,11 @@ export function SubscriptionsPage({
       client.removeQueries({ queryKey: ["output-access", variables.id] });
       variables.own(() => {
         setActionError(null);
+        if (variables.operation === "delete") {
+          if (selectedID === variables.id) updateScope("output", undefined);
+          message.success("订阅已删除");
+          return;
+        }
         if (
           variables.operation === "rotate" &&
           variables.sequence === checkSequence.current
@@ -638,14 +770,52 @@ export function SubscriptionsPage({
         client.removeQueries({ queryKey: ["output-access", variables.id] });
         variables.own(() =>
           setActionError(new Error(
-            "订阅访问方式已变化，本次操作未执行。请刷新订阅后重新打开确认。",
+            "订阅访问方式已变化，本次操作未执行。请刷新订阅后重试。",
           )),
         );
       } else if (variables.operation !== "rotate")
         variables.own(() => setActionError(error));
     },
   });
-  const manage = (output: Output, operation: "rotate" | "revoke") => {
+  const deleteProfileMutation = useMutation({
+    retry: false,
+    mutationFn: async (profile: Profile) => {
+      await request(`/me/profiles/${encodeURIComponent(profile.id)}`, {
+        method: "DELETE",
+      });
+      return profile;
+    },
+    onSuccess: (deleted) => {
+      setActionError(null);
+      if (profileScope === deleted.id) updateScope("profile", undefined);
+      void client.invalidateQueries({ queryKey: ["profiles"] });
+      void client.invalidateQueries({ queryKey: ["outputs"] });
+      message.success("分流配置已删除");
+    },
+    onError: (error) => {
+      setActionError(error as Error);
+    },
+  });
+  const confirmDeleteProfile = (profile: Profile) => {
+    const hasActiveOutputs = allOutputs.some(
+      (o) => o.profileId === profile.id && o.status !== "revoked",
+    );
+    if (hasActiveOutputs) {
+      toast.error("请先删除或撤销此配置下的已发布客户端订阅，再删除分流配置。");
+      return;
+    }
+    confirm({
+      title: `删除配置「${profile.name}」？`,
+      description: "删除后不可恢复。已下载到客户端的配置不受影响。",
+      confirmLabel: "删除配置",
+      cancelLabel: "取消",
+      destructive: true,
+      onConfirm: async () => {
+        await deleteProfileMutation.mutateAsync(profile);
+      },
+    });
+  };
+  const manage = (output: Output, operation: "rotate" | "revoke" | "delete") => {
     if (operation === "rotate" && rotation.scope.snapshot().has(output.id))
       return;
     // Capture a primitive at opening, never substitute background-refreshed consent.
@@ -662,14 +832,30 @@ export function SubscriptionsPage({
     const own = (complete?: () => void) =>
       sequence === checkSequence.current && replaceView(origin, complete);
     confirm({
-      title: operation === "revoke" ? `撤销「${output.name}」？` : `更换「${output.name}」的订阅链接？`,
-      description: operation === "revoke"
-        ? "此链接将停止获取更新。已下载的配置不会被收回，其他订阅保留原状。"
-        : output.delivery === "bundle"
-          ? "旧下载链接将失效。配置包内容不变，无需因此重新导入；已下载的配置无法收回。"
-          : "旧链接将停止获取更新，需要在客户端替换链接。已经下载的配置无法收回。",
-      confirmLabel: operation === "revoke" ? "撤销订阅" : "更换链接",
-      cancelLabel: operation === "revoke" ? "保留" : "保留旧链接",
+      title:
+        operation === "delete"
+          ? `删除「${output.name}」？`
+          : operation === "revoke"
+            ? `撤销「${output.name}」？`
+            : `更换「${output.name}」的订阅链接？`,
+      description:
+        operation === "delete"
+          ? "此订阅及其客户端链接将立即删除，客户端无法再获取更新。关联的分流配置不会被删除。"
+          : operation === "revoke"
+            ? "此链接将立即失效，客户端无法再获取更新。已下载的配置无法收回，其他订阅不受影响。"
+            : output.delivery === "bundle"
+              ? "旧下载链接将失效。配置包内容不变，无需因此重新导入；已下载的配置无法收回。"
+              : "旧链接将停止获取更新，需要在客户端替换链接。已经下载的配置无法收回。",
+      confirmLabel:
+        operation === "delete"
+          ? "删除订阅"
+          : operation === "revoke"
+            ? "撤销订阅"
+            : "更换链接",
+      cancelLabel:
+        operation === "delete" || operation === "revoke"
+          ? "保留"
+          : "保留旧链接",
       destructive: true,
       onConfirm: async () => {
         if (!own()) return;
@@ -714,7 +900,7 @@ export function SubscriptionsPage({
           { signal },
         );
         if (checkedInputs !== outputInputSequence(client, output.profileId))
-          throw new Error("已保存输入已变化，请重新核对。");
+          throw new Error("关联配置或来源已变化，请重新核对。");
         return { ...result, checkedInputs };
       } catch (error) {
         if (!signal.aborted)
@@ -954,6 +1140,14 @@ export function SubscriptionsPage({
       disabled: output.status === "revoked" || !!checkingID,
       onClick: () => manage(output, "revoke"),
     },
+    {
+      key: "delete",
+      label: "删除订阅",
+      icon: <Trash2 aria-hidden="true" />,
+      danger: true,
+      disabled: !!checkingID || rotation.states.has(output.id),
+      onClick: () => manage(output, "delete"),
+    },
   ];
   if (editor)
     return (
@@ -976,7 +1170,7 @@ export function SubscriptionsPage({
       </Suspense>
     );
   const availableRoutes = !!data?.routes?.length && (
-          <section aria-labelledby={availableRoutesId} className="available-routes min-w-0 rounded-xl border bg-card p-4">
+          <section aria-labelledby={availableRoutesId} className="available-routes min-w-0 rounded-lg border bg-card p-4">
             <h2 id={availableRoutesId} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-base font-semibold tracking-tight">平台提供的线路 <span className="text-xs font-normal tabular-nums text-muted-foreground">{data.routes.length} 条</span></h2>
             <ul className="route-options mt-2 divide-y divide-border">
               {data.routes.map((route) => (
@@ -993,6 +1187,19 @@ export function SubscriptionsPage({
                 </li>
               ))}
             </ul>
+            {!hasInventory && (
+              <div className="mt-3 border-t pt-3">
+                <ActionButton
+                  size="sm"
+                  variant="outline"
+                  className="w-full"
+                  disabled={!!opening}
+                  onClick={() => void edit()}
+                >
+                  使用平台线路新建配置
+                </ActionButton>
+              </div>
+            )}
           </section>
         );
   const serviceContext = (
@@ -1005,7 +1212,7 @@ export function SubscriptionsPage({
           retry={() => query.refetch()}
         >
           {data && (
-            <Card className="subscription-usage @container/usage gap-0 rounded-xl border bg-card p-4 shadow-none ring-0">
+            <Card className="subscription-usage @container/usage gap-0 rounded-lg border bg-card p-4 shadow-none ring-0">
               <h2 className="sr-only">平台服务用量</h2>
               <div className="grid min-w-0 gap-3">
                 <div className="min-w-0">
@@ -1045,7 +1252,9 @@ export function SubscriptionsPage({
                   )}
                   {data.status === "paused" && (
                     <p className="mt-3 text-sm text-muted-foreground">
-                      如需恢复平台服务，请联系管理员检查服务授权。
+                      {isAdmin
+                        ? "平台服务已暂停，可前往「用户」检查服务授权。"
+                        : "如需恢复平台服务，请联系管理员检查服务授权。"}
                     </p>
                   )}
                 </div>
@@ -1100,6 +1309,39 @@ export function SubscriptionsPage({
         header={<PageHeader
           title="我的订阅"
           action={
+            <div className="flex flex-wrap gap-2">
+            <WireGuardClients />
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <ActionButton
+                  data-return-focus="import-native-profile"
+                  leadingIcon={<Upload aria-hidden="true" />}
+                  variant="outline"
+                  disabled={!!opening}
+                >
+                  导入配置
+                </ActionButton>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={() => { setNativeImportFormat("mihomo"); setNativeImportOpen(true); }}>
+                  Mihomo 配置
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => { setNativeImportFormat("sing-box"); setNativeImportOpen(true); }}>
+                  sing-box 配置
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => { setNativeImportFormat("xray"); setNativeImportOpen(true); }}>
+                  Xray 配置
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <ActionButton
+              variant="outline"
+              leadingIcon={<Zap aria-hidden="true" />}
+              disabled={!!opening}
+              onClick={() => setQuickSubSeed({})}
+            >
+              快速生成订阅
+            </ActionButton>
             <ActionButton
               className="subscription-create-action"
               data-return-focus="new-profile"
@@ -1110,12 +1352,59 @@ export function SubscriptionsPage({
             >
               新建分流配置
             </ActionButton>
+            </div>
           }
         />}
       >
+      {nativeImportOpen && (
+        <Suspense fallback={<LoadingState layout="form" label="正在打开导入配置" />}>
+          <NativeProfileImportDialog
+            open
+            format={nativeImportFormat}
+            onOpenChange={setNativeImportOpen}
+            onImported={(profile) => {
+              const trigger = document.activeElement;
+              editorReturnPending.current = trigger instanceof HTMLElement && !!inventoryRoot.current?.contains(trigger);
+              detailReady.current = false;
+              setNativeImportOpen(false);
+              setEditor({ profile, isNew: true, dirty: true });
+            }}
+          />
+        </Suspense>
+      )}
       <ErrorNotice error={detailOutput ? null : editError || actionError} />
+      {((openvpnEntries.isSuccess && openvpnEntries.data.length > 0) || openvpnProfileEndpoints.length > 0) && (
+        <Card aria-labelledby="openvpn-downloads-title">
+          <CardHeader>
+            <CardTitle id="openvpn-downloads-title">OpenVPN 连接</CardTitle>
+            <CardDescription>配置文件可能包含登录凭据或客户端密钥，请妥善保管</CardDescription>
+          </CardHeader>
+          <CardContent className="divide-y border-t px-0 [&>*]:px-(--card-spacing)">
+            {(openvpnEntries.data ?? []).map((entry) => (
+              <div key={`entry:${entry.id}`} className="flex min-w-0 items-center justify-between gap-3 py-2.5">
+                <span className="min-w-0 truncate font-medium">{entry.name}</span>
+                <ActionButton asChild variant="outline" className="shrink-0">
+                  <a href={`/api/me/openvpn-entries/${encodeURIComponent(entry.id)}/download`} download>
+                    <Download aria-hidden="true" />下载 .ovpn
+                  </a>
+                </ActionButton>
+              </div>
+            ))}
+            {openvpnProfileEndpoints.map((endpoint) => (
+              <div key={`profile:${endpoint.profileId}:${endpoint.endpointId}`} className="flex min-w-0 items-center justify-between gap-3 py-2.5">
+                <span className="min-w-0 truncate font-medium">{endpoint.name}</span>
+                <ActionButton asChild variant="outline" className="shrink-0">
+                  <a href={`/api/me/profiles/${encodeURIComponent(endpoint.profileId)}/openvpn-endpoints/${encodeURIComponent(endpoint.endpointId)}/download`} download>
+                    <Download aria-hidden="true" />下载 .ovpn
+                  </a>
+                </ActionButton>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
       {profileScope && (
-        <div className="subscription-scope space-y-4" role="status">
+        <div className="subscription-scope flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/30 px-4 py-2.5 text-sm" role="status">
           <span>
             当前配置：
             <strong>
@@ -1124,6 +1413,7 @@ export function SubscriptionsPage({
             </strong>
           </span>
           <ActionButton
+            size="sm"
             onClick={() => updateScope("profile", undefined)}
             variant="outline"
           >
@@ -1136,7 +1426,7 @@ export function SubscriptionsPage({
         !profiles.isError &&
         !scopedProfile && (
           <Notice tone="warning" title="此分流配置不可用">
-            {"保留所请求的范围；仍可访问的客户端订阅列在下方。"}
+            {"未自动切换到其他配置；下方仅列出仍可访问的客户端订阅。"}
           </Notice>
         )}
       {selectedID &&
@@ -1159,7 +1449,7 @@ export function SubscriptionsPage({
               </ActionButton>
             }
           >
-            {"没有自动切换到其他订阅。清除订阅选择后，仍保留当前配置范围。"}
+            {"未自动切换到其他订阅；清除选择后仍留在当前配置下。"}
           </Notice>
         )}
       {(profiles.isError || outputs.isError) && (
@@ -1196,7 +1486,6 @@ export function SubscriptionsPage({
           )}
         </div>
       )}
-      <IndependentOutputTasks />
       {hasInventory && (
         <ResourceToolbar className="subscription-inventory-tools" label="查找配置与订阅" search={
           <SearchField
@@ -1264,6 +1553,7 @@ export function SubscriptionsPage({
       <div className="@container/subscription-tasks min-w-0">
       <div className={cn("grid min-w-0 items-start gap-6", view === "overview" && availableRoutes && "@min-[62rem]/subscription-tasks:grid-cols-[minmax(0,1fr)_16rem]")}>
       <div className="subscription-task-main min-w-0 space-y-6">
+      <IndependentOutputTasks search={search} statusFilter={status} />
       <section
         aria-label={
           view === "outputs" ? "客户端订阅清单" : "分流配置与客户端订阅"
@@ -1282,7 +1572,7 @@ export function SubscriptionsPage({
           );
           return (
             <article
-              className="surface subscription-configuration @container/configuration overflow-hidden rounded-xl border bg-card"
+              className="surface subscription-configuration @container/configuration overflow-hidden rounded-lg border bg-card"
               key={id}
               aria-label={
                 profile ? `分流配置 ${profile.name}` : `关联配置不可用 ${id}`
@@ -1298,11 +1588,11 @@ export function SubscriptionsPage({
                   </h2>
                   <p className="text-xs text-muted-foreground">
                     <Metadata>
-                      <MetadataItem>
-                        {profile
-                          ? "已保存的分流配置"
-                          : "配置暂不可编辑；保留独立订阅的访问与管理"}
-                      </MetadataItem>
+                      {!profile && (
+                        <MetadataItem>
+                          关联配置暂不可编辑，仍可获取和管理下方订阅
+                        </MetadataItem>
+                      )}
                       <MetadataItem>
                         {outputs.isPending || outputs.isError
                           ? "关联订阅待核对"
@@ -1371,6 +1661,19 @@ export function SubscriptionsPage({
                             label: "\u4EC5\u67E5\u770B\u6B64\u914D\u7F6E",
                             onClick: () => updateScope("profile", id),
                           },
+                          {
+                            key: "delete-profile",
+                            label: "删除配置",
+                            icon: <Trash2 aria-hidden="true" />,
+                            danger: true,
+                            disabled:
+                              outputs.isPending ||
+                              outputs.isError ||
+                              !!opening ||
+                              !!checkingID ||
+                              deleteProfileMutation.isPending,
+                            onClick: () => confirmDeleteProfile(profile),
+                          },
                         ].map((item) => (
                           <DropdownMenuItem
                             key={item.key}
@@ -1428,13 +1731,16 @@ export function SubscriptionsPage({
                             </ActionButton>
                             <div className="subscription-client-meta mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                               {output.status === "published" ? (
-                                <span className="subscription-publication-state text-xs text-muted-foreground">
+                                <span className="subscription-publication-state inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                                  <span aria-hidden="true" className="size-1.5 rounded-full bg-success" />
                                   已发布
                                 </span>
                               ) : (
                                 <Status value={output.status} />
                               )}
-                              <span>{output.target.adapterId}</span>
+                              <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+                                {output.target.adapterId}
+                              </span>
                               <span>
                                 {output.mode === "nodes-only"
                                   ? "纯节点"
@@ -1531,7 +1837,7 @@ export function SubscriptionsPage({
                   <p className="subscription-no-links p-4 text-sm text-muted-foreground">
                     {group.totalLinks
                       ? "没有匹配的客户端订阅。"
-                      : "尚未关联客户端订阅。继续配置，或将已保存内容发布到客户端。"}
+                      : "尚未关联客户端订阅。"}
                   </p>
                 )}
                 {links.length > 5 && (
@@ -1578,7 +1884,8 @@ export function SubscriptionsPage({
                     onClick={() =>
                       setPublication({ id: newID("publication"), profile })
                     }
-                    variant="link"
+                    variant="outline"
+                    size="sm"
                   >
                     新增客户端订阅
                   </ActionButton>
@@ -1593,8 +1900,12 @@ export function SubscriptionsPage({
           !profiles.isError &&
           !outputs.isError && (
             !needle && !hasFilter && !profileScope && !hasInventory ? (
-              <SubscriptionStart onImport={onStartProxySubscription} onConfigure={() => void edit()} />
-            ) : <Section className={!needle && !hasFilter && !profileScope && onStartProxySubscription ? "[&_[data-slot=empty-content]]:max-w-2xl" : undefined}>
+              <SubscriptionStart
+                onQuickCreate={() => setQuickSubSeed({})}
+                onImport={onStartProxySubscription}
+                onConfigure={() => void edit()}
+              />
+            ) : <Section variant="plain" className={!needle && !hasFilter && !profileScope && onStartProxySubscription ? "[&_[data-slot=empty-content]]:max-w-2xl" : undefined}>
               <EmptyState
                 title={
                   needle || hasFilter
@@ -1604,13 +1915,9 @@ export function SubscriptionsPage({
                       : "暂无订阅"
                 }
                 description={
-                  hasFilter
-                    ? "试试其他状态或清除筛选。"
-                    : needle
-                      ? "试试配置名、客户端订阅名或目标客户端。"
-                    : profileScope
-                      ? "未切换到其他配置，可返回全部配置继续查找。"
-                      : undefined
+                  !needle && !hasFilter && profileScope
+                    ? "未自动切换到其他配置。"
+                    : undefined
                 }
                 action={
                   needle || hasFilter ? (
@@ -1623,14 +1930,20 @@ export function SubscriptionsPage({
                     >
                       {hasFilter ? "清除筛选" : "清除搜索"}
                     </ActionButton>
+                  ) : profileScope ? (
+                    <ActionButton
+                      onClick={() => updateScope("profile", undefined)}
+                      variant="outline"
+                    >
+                      查看全部配置
+                    </ActionButton>
                   ) : !profileScope && onStartProxySubscription ? (
-                    <div className="grid w-full min-w-0 gap-3 text-left sm:grid-cols-2">
-                      <div className="space-y-3 rounded-lg border bg-card p-4">
+                    <div className="mx-auto w-full max-w-md min-w-0 text-left">
+                      <div className="space-y-3 rounded-lg border bg-muted/30 p-4">
                         <h3 className="font-medium">我已有代理连接或订阅链接</h3>
                         <p className="text-sm text-muted-foreground">导入来源，再选择流量去向和客户端。</p>
                         <ActionButton onClick={onStartProxySubscription} variant="default">用已有代理生成订阅</ActionButton>
                       </div>
-
                     </div>
                   ) : undefined
                 }
@@ -1680,7 +1993,7 @@ export function SubscriptionsPage({
           {rotation.states.has(detailOutput.id) && (
             <Notice tone="warning" title={rotation.states.get(detailOutput.id) === "pending"
               ? "正在更换订阅链接" : "链接更换结果尚未确认"}>
-              旧链接可能已失效。查看当前访问方式只能获取当前订阅，不能确认上次更换是否完成；请勿重复更换。
+              旧链接可能已失效。「查看当前访问方式」仅展示目前可用的链接，不能确认上次更换是否完成；请勿重复更换。
             </Notice>
           )}
           <div className="space-y-3 rounded-lg bg-muted/50 p-4">
@@ -1872,26 +2185,51 @@ export function SubscriptionsPage({
         onClose={() => setPublication(null)}
       />
       {updating && (
-        <UpdateOutput
-          key={updating.id}
-          output={updating}
-          openingTrigger={updateOpeningTrigger.current}
-          autoInspect
-          profileName={updatingProfile?.name}
-          usesAcceptedSources={
-            !!(
-              updatingProfile?.sourceIds?.length ||
-              updatingProfile?.collectionId
-            )
-          }
-          onPublished={(result, replaced) => {
-            if (replaced || result.delivery === "bundle")
-              setCompletedAccess({ output: result, replacement: replaced ? "publication" : undefined });
-          }}
-          onClose={() => setUpdating(null)}
-        />
+        <Suspense fallback={<LoadingState layout="form" label="正在打开订阅更新" />}>
+          <LazyUpdateOutput
+            key={updating.id}
+            output={updating}
+            openingTrigger={updateOpeningTrigger.current}
+            autoInspect
+            profileName={updatingProfile?.name}
+            usesAcceptedSources={
+              !!(
+                updatingProfile?.sourceIds?.length ||
+                updatingProfile?.collectionId
+              )
+            }
+            onPublished={(result, replaced) => {
+              if (replaced || result.delivery === "bundle")
+                setCompletedAccess({ output: result, replacement: replaced ? "publication" : undefined });
+            }}
+            onClose={() => setUpdating(null)}
+          />
+        </Suspense>
       )}
-      <AccessSubscription
+      {quickSubSeed && (
+        <Suspense fallback={<LoadingState layout="form" label="正在打开快速生成订阅" />}>
+          <LazyQuickSubscriptionDialog
+            open
+            seed={quickSubSeed}
+            onClose={() => setQuickSubSeed(null)}
+            onPublished={(output) => {
+              setQuickSubSeed(null);
+              setCompletedAccess({ output });
+            }}
+            onOpenFullEditor={(draft, persisted) => {
+              setQuickSubSeed(null);
+              setEditor({
+                profile: draft,
+                isNew: !persisted,
+                dirty: true,
+                focusName: !draft.name.trim(),
+              });
+            }}
+            onImportSource={onStartProxySubscription}
+          />
+        </Suspense>
+      )}
+      <DeferredAccessSubscription
         output={completedAccess?.output || access || null}
         rotationUncertain={rotation.states.get((completedAccess?.output || access)?.id || "") === "unknown"}
         replacement={completedAccess?.replacement}
@@ -1915,58 +2253,6 @@ export function OutputsPage() {
 }
 // Delivery is derived from the checked candidate, never the cached Output or
 // the mere presence of a remote rule-file reference.
-function previewUsesBundle(preview?: Preview | null) {
-  return (
-    preview?.valid === true &&
-    typeof preview.previewDigest === "string" &&
-    preview.previewDigest.length > 0 &&
-    Array.isArray(preview.resources) &&
-    preview.resources.some(
-      (resource) =>
-        resource?.location === "local" &&
-        typeof resource.acceptedVersion === "string" &&
-        resource.acceptedVersion.length > 0,
-    )
-  );
-}
-function PublicationTechnicalPreview({
-  artifacts,
-  label = "技术配置（可选查看）",
-}: {
-  artifacts: Preview["artifacts"];
-  label?: string;
-}) {
-  if (!artifacts?.length) return null;
-  return (
-    <Accordion type="multiple">
-      {[
-        {
-          key: "technical",
-          label,
-          children: artifacts.map((artifact) => (
-            <div key={artifact.path}>
-              <h4>{artifact.path}</h4>
-              <CodePreview content={redact(artifact.content)} />
-            </div>
-          )),
-        },
-      ].map((section) => (
-        <AccordionItem
-          key={section.key}
-          value={String(section.key)}
-          disabled={
-            "collapsible" in section && section.collapsible === "disabled"
-          }
-        >
-          <AccordionTrigger>{section.label}</AccordionTrigger>
-          <AccordionContent forceMount className="data-[state=closed]:hidden">
-            {section.children}
-          </AccordionContent>
-        </AccordionItem>
-      ))}
-    </Accordion>
-  );
-}
 type PublicationProfileRead = {
   state: "ready" | "pending" | "paused" | "error" | "missing";
   retry: () => void;
@@ -1997,6 +2283,7 @@ export function PublishOutput({
   onRepair?: (issue: MissingActionReference) => void;
   suspended?: boolean;
 }) {
+  const isAdmin = useOptionalSessionAccess()?.snapshot.session?.user.role === "admin";
   const [form] = useForm();
   const client = useQueryClient();
   const message = toast;
@@ -2049,11 +2336,15 @@ export function PublishOutput({
   const meteringReason = {
     not_platform_only: "外部或混合来源不支持按订阅单独计量。",
     entry_limit: "单份订阅最多支持 16 条平台线路，请减少所选线路。",
-    authorization_required: "请管理员先允许所选线路创建独立计量订阅。",
+    authorization_required: isAdmin
+      ? "请先在「线路」中允许所选线路创建独立计量订阅。"
+      : "请管理员先允许所选线路创建独立计量订阅。",
     authorization_unavailable: "线路授权暂不可用，请稍后重新检查。",
     service_inactive: "当前服务不可用，请先恢复服务后重新检查。",
     route_not_ready: "所选线路尚未准备好，请待线路配置完成后重新检查。",
-    capacity_reached: "独立订阅数量已达上限，请停用不再使用的订阅或联系管理员。",
+    capacity_reached: isAdmin
+      ? "独立订阅数量已达上限，请停用不再使用的订阅或调整配额。"
+      : "独立订阅数量已达上限，请停用不再使用的订阅或联系管理员。",
     unavailable: "暂时无法确认独立计量是否可用，请重新检查。",
   };
 
@@ -2428,7 +2719,7 @@ export function PublishOutput({
             )}
             <div className="flex flex-wrap justify-end gap-2">
               <ActionButton
-                className="min-h-11"
+                className="min-h-11 sm:min-h-9"
                 disabled={busy}
                 onClick={onClose}
                 variant="outline"
@@ -2437,7 +2728,7 @@ export function PublishOutput({
               </ActionButton>
               {preview?.previewDigest && !pendingCreation && (
                 <ActionButton
-                  className="min-h-11"
+                  className="min-h-11 sm:min-h-9"
                   disabled={locked || !presentation.writeReady}
                   onClick={checkPublication}
                   variant="outline"
@@ -2448,7 +2739,7 @@ export function PublishOutput({
               {pendingCreation ? (
                 <ActionButton
                   key="retry-publication"
-                  className="min-h-11"
+                  className="min-h-11 sm:min-h-9"
                   disabled={busy || !presentation.writeReady}
                   aria-label="重试上次发布"
                   aria-busy={mutation.isPending}
@@ -2478,7 +2769,7 @@ export function PublishOutput({
                     // Ignore the continuation of a double-click on Check.
                     if (event.detail <= 1) form.submit();
                   }}
-                  className="h-auto min-h-11 max-w-full whitespace-normal wrap-anywhere"
+                  className="h-auto min-h-11 sm:min-h-9 max-w-full whitespace-normal wrap-anywhere"
                   aria-label={`创建并发布「${reviewedCreation?.name || "新订阅"}」`}
                   aria-busy={mutation.isPending}
                   disabled={
@@ -2493,7 +2784,7 @@ export function PublishOutput({
               ) : (
                 <ActionButton
                   key="check-publication"
-                  className="min-h-11"
+                  className="min-h-11 sm:min-h-9"
                   aria-label="检查发布内容"
                   aria-busy={inspect.isPending}
                   disabled={locked || !presentation.writeReady}
@@ -2628,7 +2919,7 @@ export function PublishOutput({
             rules={[{ required: true }]}
             trigger="onValueChange"
           >
-            <ChoiceSelect disabled={locked} options={clientTargets} />
+            <ChoiceSelect disabled={locked} options={publicationClientTargets} />
           </AppField>
           <AppField
             name="mode"
@@ -2684,7 +2975,7 @@ export function PublishOutput({
           )}
         </AppForm>
       </TaskDialog>
-      <AccessSubscription output={created} onClose={() => setCreated(null)} />
+      <DeferredAccessSubscription output={created} onClose={() => setCreated(null)} />
     </>
   );
 }
@@ -2718,1191 +3009,3 @@ function accessMetadata(output: Output): Output {
     publishedAt: output.publishedAt,
   };
 }
-function accessOutputIdentity(output: Output) {
-  return JSON.stringify([
-    output.id,
-    output.revision,
-    output.accessRevision,
-    output.profileId,
-    output.target.adapterId,
-    output.target.version,
-    output.mode,
-    output.status,
-  ]);
-}
-export function AccessSubscription(props: {
-  output: Output | null;
-  onClose: () => void;
-  replacement?: "rotation" | "publication";
-  rotationUncertain?: boolean;
-}) {
-  // Task ownership ends immediately, while AntD retains its supported exit
-  // lifecycle to restore the trigger. A reopened task gets fresh read ownership.
-  const [surface, setSurface] = useState({
-    output: props.output,
-    open: !!props.output,
-    generation: 0,
-  });
-  let current = surface;
-  if (
-    props.output &&
-    (!surface.open || props.output.id !== surface.output?.id)
-  ) {
-    current = {
-      output: props.output,
-      open: true,
-      generation: surface.generation + 1,
-    };
-    setSurface(current);
-  } else if (props.output && props.output !== surface.output) {
-    current = { ...surface, output: props.output };
-    setSurface(current);
-  } else if (!props.output && surface.open) {
-    current = { ...surface, open: false };
-    setSurface(current);
-  }
-  if (!current.output) return null;
-  return (
-    <OutputAccessTask
-      key={current.generation}
-      {...props}
-      output={props.output || current.output}
-      open={current.open}
-      onExited={() =>
-        setSurface((latest) =>
-          latest.generation === current.generation && !latest.open
-            ? { ...latest, output: null }
-            : latest,
-        )
-      }
-    />
-  );
-}
-function OutputAccessTask({
-  output: initialOutput,
-  open,
-  onExited,
-  onClose,
-  replacement,
-  rotationUncertain = false,
-}: {
-  output: Output;
-  open: boolean;
-  onExited: () => void;
-  onClose: () => void;
-  replacement?: "rotation" | "publication";
-  rotationUncertain?: boolean;
-}) {
-  const [output, setOutput] = useState(initialOutput);
-  const [readOwner] = useState(() => newID("output-access"));
-  const [readGeneration, setReadGeneration] = useState(0);
-  const [review, setReview] = useState(false);
-  const recoveryButton = useRef<HTMLButtonElement>(null);
-  // A nested review hides/reopens this surface. rc-dialog would recapture the
-  // detached review button as its trigger; keep this task's original trigger.
-  const [openingTrigger] = useState(() =>
-    document.activeElement instanceof HTMLElement &&
-    document.activeElement !== document.body
-      ? document.activeElement
-      : null,
-  );
-  const surfaceContent = useRef<HTMLDivElement>(null);
-  const accessState = useRef<HTMLDivElement>(null);
-  const returnToRecovery = useRef(false);
-  const published = useRef(false);
-  const [contentPublished, setContentPublished] = useState(false);
-  const active = useRef(open);
-  active.current = open;
-  const surfaceShown = useRef(false);
-  const inputIdentity = accessOutputIdentity(initialOutput);
-  const latestIdentity = useRef(inputIdentity);
-  latestIdentity.current = inputIdentity;
-  const [seenIdentity, setSeenIdentity] = useState(inputIdentity);
-  if (seenIdentity !== inputIdentity) {
-    setSeenIdentity(inputIdentity);
-    setOutput(initialOutput);
-    setContentPublished(false);
-    setReview(false);
-    setReadGeneration((generation) => generation + 1);
-    returnToRecovery.current = false;
-  }
-  useEffect(() => {
-    active.current = open;
-    return () => {
-      active.current = false;
-    };
-  }, []);
-  useEffect(() => {
-    if (!open && review && !surfaceShown.current) onExited();
-  }, [open, review]);
-  const message = toast;
-  const query = useQuery({
-    queryKey: [
-      "output-access",
-      output.id,
-      output.revision,
-      output.accessRevision,
-      readOwner,
-      readGeneration,
-    ],
-    queryFn: async () => {
-      const result = await request<{
-        feedURL?: string;
-        feedPath?: string;
-        delivery?: "feed" | "bundle";
-        bundleURL?: string;
-        bundlePath?: string;
-        downloadPath?: string;
-      }>(`/me/outputs/${output!.id}/access`);
-      if (
-        result.delivery === "bundle"
-          ? !result.downloadPath
-          : !result.feedURL && !result.feedPath
-      )
-        throw new Error("暂时无法获取订阅链接，请重试。");
-      return result;
-    },
-    enabled: open,
-    staleTime: 0,
-    gcTime: 0,
-    retry: false,
-  });
-  const errorCode =
-    query.error instanceof APIError && query.error.status === 409
-      ? (
-          query.error.details as
-            | {
-                code?: string;
-              }
-            | undefined
-        )?.code
-      : undefined;
-  const readiness =
-    errorCode === "OUTPUT_ENTRY_UNCONFIRMED" ||
-    errorCode === "OUTPUT_REPUBLISH_REQUIRED"
-      ? errorCode
-      : undefined;
-  const paused = query.fetchStatus === "paused";
-  const accessReady = query.isSuccess && query.fetchStatus === "idle";
-  const path = accessReady
-    ? query.data?.feedURL || query.data?.feedPath
-    : undefined;
-  const url = path ? new URL(path, location.origin).href : undefined;
-  const bundle = accessReady && query.data?.delivery === "bundle";
-  const bundleDownload = bundle
-    ? `/api/me/outputs/${encodeURIComponent(output.id)}/bundle`
-    : undefined;
-  const tokenDownload = usesTokenAuthentication();
-  const [downloading, setDownloading] = useState(false);
-  const downloadPending = useRef<AbortController | null>(null);
-  const downloadLifetime = useRef({ active: false, epoch: 0 });
-  // A harmless background refetch does not revoke an already authorized read.
-  // A rejected read or changed delivery does, even without opening recovery.
-  const downloadUnavailable = query.isError ||
-    (query.isSuccess && query.data?.delivery !== "bundle");
-  useLayoutEffect(() => {
-    const lifetime = downloadLifetime.current;
-    lifetime.active = open && !review && !downloadUnavailable;
-    if (lifetime.active) setDownloading(!!downloadPending.current);
-    return () => {
-      // Revoke during commit, before passive cleanup or promise continuations.
-      // A return to the same inputs never revives an earlier download.
-      lifetime.active = false;
-      lifetime.epoch++;
-      const pending = downloadPending.current;
-      downloadPending.current = null;
-      pending?.abort();
-    };
-  }, [open, review, inputIdentity, readGeneration, downloadUnavailable]);
-  const downloadBundle = async () => {
-    if (!active.current || review || !bundle || downloadPending.current) return;
-    const owner = downloadLifetime.current.epoch;
-    const ownsDownload = () =>
-      active.current && downloadLifetime.current.active &&
-      downloadLifetime.current.epoch === owner;
-    if (!ownsDownload()) return;
-    const controller = new AbortController();
-    downloadPending.current = controller;
-    setDownloading(true);
-    try {
-      const result = await requestOutputBundle(output.id, controller.signal);
-      if (!ownsDownload()) return;
-      result.assertCurrent();
-      const objectURL = URL.createObjectURL(result.blob);
-      const link = document.createElement("a");
-      try {
-        link.href = objectURL;
-        link.download = `${output.name || "config"}.zip`;
-        document.body.appendChild(link);
-        link.click();
-      } finally {
-        link.remove();
-        setTimeout(() => URL.revokeObjectURL(objectURL), 1000);
-      }
-    } catch (error) {
-      if (ownsDownload()) message.error(error instanceof APIError && error.status === 401
-        ? "无法下载配置包，请确认登录状态后重试。"
-        : "配置包未下载成功，请重试。");
-    } finally {
-      // An obsolete completion must not release a newer request's busy state.
-      if (downloadPending.current === controller) {
-        downloadPending.current = null;
-        if (ownsDownload()) setDownloading(false);
-      }
-    }
-  };
-  const accessDelivery = accessReady
-    ? query.data?.delivery || output?.delivery
-    : output?.delivery;
-  const copyLink = useRef<HTMLInputElement>(null);
-  const copyGeneration = useRef(0);
-  // Keep a pending copy through a same-link background check, but expire its
-  // feedback when access changes. A submitted clipboard write cannot be recalled.
-  const copyPath = query.isSuccess
-    ? query.data?.feedURL || query.data?.feedPath
-    : undefined;
-  useLayoutEffect(
-    () => () => {
-      copyGeneration.current++;
-    },
-    [open, review, inputIdentity, readGeneration, copyPath, query.data?.delivery],
-  );
-  const copy = async (event: MouseEvent<HTMLButtonElement>) => {
-    if (!active.current || review || bundle || !url) return;
-    const trigger = event.currentTarget;
-    const generation = copyGeneration.current;
-    const ownsFeedback = () =>
-      active.current && copyGeneration.current === generation;
-    try {
-      await navigator.clipboard.writeText(url);
-      if (ownsFeedback()) message.success("订阅链接已复制");
-    } catch {
-      if (!ownsFeedback()) return;
-      if (document.activeElement === trigger) copyLink.current?.focus();
-      message.warning("自动复制未成功，请选中订阅链接手动复制。");
-    }
-  };
-  return (
-    <>
-      <TaskDialog
-        title={output ? `获取「${output.name}」` : "获取订阅"}
-        open={open && !review}
-        footer={null}
-        onOpenChange={(nextOpen) => {
-          if (!nextOpen)
-            (() => {
-              if (active.current) onClose();
-            })();
-        }}
-        onReady={() =>
-          ((visible) => {
-            surfaceShown.current = visible;
-            if (!visible) return;
-            const restore = returnToRecovery.current;
-            returnToRecovery.current = false;
-            if (
-              restore &&
-              readiness === "OUTPUT_REPUBLISH_REQUIRED" &&
-              !query.isFetching
-            )
-              recoveryButton.current?.focus({ preventScroll: true });
-          })(true)
-        }
-        onClosed={() => {
-          if (open) return;
-          const focused = document.activeElement;
-          if (
-            openingTrigger?.isConnected &&
-            !openingTrigger.closest("[inert]") &&
-            !openingTrigger.matches(":disabled") &&
-            (focused === document.body ||
-              surfaceContent.current?.contains(focused))
-          )
-            openingTrigger.focus({ preventScroll: true });
-          onExited();
-        }}
-        size={url && !bundle ? "lg" : "md"}
-        contentRef={surfaceContent}
-        contentProps={{
-          onPointerDownCapture: () => {
-            returnToRecovery.current = false;
-          },
-          onKeyDownCapture: () => {
-            returnToRecovery.current = false;
-          },
-        }}
-      >
-        <div inert={!open} className="space-y-4">
-          {rotationUncertain && (
-            <Notice tone="warning" title="链接更换结果尚未确认">
-              此处只显示当前可获取的访问方式，不能确认上次更换是否完成，也不能确认旧链接仍有效。请勿重复更换。
-            </Notice>
-          )}
-          {replacement && !rotationUncertain && (
-            <Notice
-              tone="success"
-              title={
-                accessDelivery === "feed" ? "新链接已生成" : "访问凭据已更换"
-              }
-            >
-              {accessDelivery === "bundle"
-                ? replacement === "rotation" && !contentPublished
-                  ? "旧下载链接已失效。配置包内容不变，无需因此重新导入。其他订阅保留原状。"
-                  : "旧下载链接已失效，请重新下载配置包并导入客户端。其他订阅保留原状。"
-                : accessDelivery === "feed"
-                  ? "旧链接已失效，请将新链接重新添加到客户端。其他订阅保留原状。"
-                  : "旧链接已失效，请获取最新订阅内容并更新客户端。其他订阅保留原状。"}
-            </Notice>
-          )}
-          {paused && (
-            <Notice role="status" tone="warning" title="当前离线">
-              {"恢复网络后会继续获取订阅。"}
-            </Notice>
-          )}
-          <div
-            ref={accessState}
-            className="output-access-state space-y-4"
-            role="region"
-            aria-label="订阅获取状态"
-            aria-busy={query.isFetching}
-            tabIndex={-1}
-          >
-            <QueryState
-              loading={query.isFetching}
-              error={
-                paused || readiness
-                  ? null
-                  : query.error
-                    ? new Error("暂时无法获取此订阅，请稍后重试。")
-                    : null
-              }
-              retry={() => {
-                if (active.current) void query.refetch();
-              }}
-            >
-              {readiness && !query.isFetching && !paused && (
-                <Notice
-                  tone="warning"
-                  className="output-access-notice mb-4"
-                  role="status"
-                  aria-live="polite"
-                  title={
-                    readiness === "OUTPUT_ENTRY_UNCONFIRMED"
-                      ? "平台入口尚未确认可用"
-                      : "此订阅需要更新"
-                  }
-                  action={
-                    readiness === "OUTPUT_ENTRY_UNCONFIRMED" ? (
-                      <ActionButton
-                        onClick={() => {
-                          if (!active.current) return;
-                          accessState.current?.focus({ preventScroll: true });
-                          void query.refetch();
-                        }}
-                        variant="default"
-                      >
-                        重新核对
-                      </ActionButton>
-                    ) : (
-                      <ActionButton
-                        ref={recoveryButton}
-                        onClick={() => {
-                          if (!active.current) return;
-                          published.current = false;
-                          setReview(true);
-                        }}
-                        variant="default"
-                      >
-                        检查更新
-                      </ActionButton>
-                    )
-                  }
-                />
-              )}
-              {bundleDownload && (
-                <div className="space-y-4 [&>h3]:font-semibold">
-                  <h3>配置与规则文件包</h3>
-                  <p>
-                    这份配置引用私有规则文件，需要一起下载。解压后保留文件夹结构，将配置与
-                    rules 文件夹放在客户端配置目录。
-                  </p>
-                  {tokenDownload ? (
-                    <ActionButton
-                      variant="default"
-                      disabled={downloading}
-                      aria-busy={downloading}
-                      onClick={() => void downloadBundle()}
-                    >
-                      <Download aria-hidden="true" />
-                      下载配置与规则文件
-                    </ActionButton>
-                  ) : (
-                    <ActionButton variant="default" asChild={true}>
-                      <a
-                        href={bundleDownload}
-                        download={`${output?.name || "config"}.zip`}
-                      >
-                        <Download aria-hidden="true" />
-                        下载配置与规则文件
-                      </a>
-                    </ActionButton>
-                  )}
-                  <p className="access-note text-sm text-muted-foreground">
-                    配置包包含连接凭据与私有规则，请仅导入可信客户端。配置内容更新后需重新下载整个配置包。
-                  </p>
-                </div>
-              )}
-              {url && !bundle && (
-                <div className="space-y-5">
-                  <div className="access-client flex items-center gap-3 rounded-lg bg-muted/50 p-4">
-                    <Link
-                      aria-hidden="true"
-                      className="size-5 shrink-0 text-muted-foreground"
-                    />
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <h3 className="font-semibold wrap-anywhere">
-                        {output?.target?.adapterId}
-                      </h3>
-                      <p className="text-sm text-muted-foreground">
-                        {output?.mode === "nodes-only"
-                          ? "纯节点输出"
-                          : "完整客户端配置"}
-                      </p>
-                    </div>
-                    <Badge className="shrink-0" variant="secondary">
-                      已发布
-                    </Badge>
-                  </div>
-                  <div className="grid items-start gap-5 sm:grid-cols-[minmax(0,1fr)_auto]">
-                    <div className="min-w-0 space-y-4">
-                      <label className="standalone-label grid min-w-0 gap-2 text-sm font-medium">
-                        你的订阅链接
-                        <Input
-                          ref={copyLink}
-                          value={url}
-                          readOnly
-                          aria-label="订阅链接"
-                          onFocus={(e) => e.target.select()}
-                        />
-                      </label>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <ActionButton
-                          leadingIcon={<Copy aria-hidden="true" />}
-                          onClick={copy}
-                          variant="default"
-                        >
-                          复制订阅链接
-                        </ActionButton>
-                        <ActionButton variant="outline" asChild={true}>
-                          <a
-                            href={url}
-                            download={`${output?.name || "config"}.${output?.target.adapterId === "mihomo" ? "yaml" : "json"}`}
-                          >
-                            {<Download aria-hidden="true" />}
-                            下载配置
-                          </a>
-                        </ActionButton>
-                      </div>
-                      <p className="access-note text-sm leading-relaxed text-muted-foreground">
-                        链接包含访问凭据，请仅添加到你信任的客户端。
-                      </p>
-                    </div>
-                    <figure className="mx-auto space-y-2 sm:mx-0">
-                      <figcaption className="text-center text-sm text-muted-foreground">
-                        用另一台设备扫码
-                      </figcaption>
-                      <div className="qr-container flex justify-center rounded-lg border bg-white p-4">
-                        <SubscriptionQRCode value={url} />
-                      </div>
-                    </figure>
-                  </div>
-                </div>
-              )}
-            </QueryState>
-          </div>
-        </div>
-      </TaskDialog>
-      {open && review && (
-        <UpdateOutput
-          key={seenIdentity}
-          output={output}
-          autoInspect
-          onPublished={(result) => {
-            if (!active.current || latestIdentity.current !== seenIdentity)
-              return;
-            published.current = true;
-            setContentPublished(true);
-            returnToRecovery.current = false;
-            setOutput(result);
-            setReadGeneration((generation) => generation + 1);
-          }}
-          onClose={() => {
-            if (!active.current || latestIdentity.current !== seenIdentity)
-              return;
-            returnToRecovery.current = !published.current;
-            setReview(false);
-          }}
-        />
-      )}
-    </>
-  );
-}
-export function UpdateOutput({
-  output,
-  onClose,
-  onPublished,
-  autoInspect = false,
-  profileName,
-  usesAcceptedSources = false,
-  repairProfile,
-  onRepair,
-  suspended = false,
-  openingTrigger,
-}: {
-  output: Output;
-  repairProfile?: Profile;
-  onRepair?: (issue: MissingActionReference) => void;
-  suspended?: boolean;
-  openingTrigger?: HTMLElement | null;
-  profileName?: string;
-  usesAcceptedSources?: boolean;
-  onClose: () => void;
-  onPublished?: (output: Output, replaced: boolean) => void;
-  autoInspect?: boolean;
-}) {
-  const client = useQueryClient(),
-    message = toast;
-  type Inspection = {
-    id: string;
-    name: string;
-    profileId: string;
-    target: Output["target"];
-    mode: string;
-    generation: number;
-  };
-  type Review = Inspection & {
-    preview: Preview;
-    link?: "preserve" | "replace";
-  };
-  type Approval = Inspection & {
-    digest: string;
-    link: "preserve" | "replace";
-  };
-  const [review, setReview] = useState<Review | null>(null);
-  const [error, setError] = useState<Error | null>(null);
-  const [closing, setClosing] = useState(false);
-  const closingGeneration = useRef<number | null>(null);
-  const surfaceContent = useRef<HTMLDivElement>(null);
-  const focusOutputID = useRef(output.id);
-  const returnFocusTarget = useRef<HTMLElement | null>(
-    openingTrigger !== undefined
-      ? openingTrigger
-      : document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null,
-  );
-  const generation = useRef(0);
-  const active = useRef(false);
-  const writing = useRef(false);
-  const current = (attempt: Inspection) =>
-    active.current && attempt.generation === generation.current;
-  const inspect = useMutation({
-    mutationFn: (attempt: Inspection) =>
-      post<Preview>(`/me/profiles/${attempt.profileId}/preview`, {
-        outputId: attempt.id,
-        target: attempt.target,
-        mode: attempt.mode,
-      }),
-    onSuccess: (value, attempt) => {
-      if (!current(attempt)) return;
-      if (
-        !value ||
-        typeof value !== "object" ||
-        value.outputId !== attempt.id ||
-        value.previewScope !== "output-update" ||
-        typeof value.previewDigest !== "string" ||
-        !/^[a-f0-9]{64}$/.test(value.previewDigest)
-      ) {
-        setError(new Error("检查结果与此订阅不匹配，请重新检查。"));
-        return;
-      }
-      const effect = value.publicationEffect;
-      const link =
-        effect?.version === 1 &&
-        (effect.link === "preserve" || effect.link === "replace")
-          ? effect.link
-          : undefined;
-      setReview({ ...attempt, preview: value, link });
-    },
-    onError: (failure, attempt) => {
-      if (current(attempt)) setError(failure);
-    },
-  });
-  const publish = useMutation({
-    onMutate: (approved: Approval) =>
-      invalidateOutputPublication(client, approved.id),
-    onSettled: (_result, _failure, approved) => {
-      // The write belongs to its approved output, even after the UI task expires.
-      invalidateOutputPublication(client, approved.id);
-      client.invalidateQueries({ queryKey: ["outputs"], exact: true });
-      client.invalidateQueries({
-        queryKey: ["outputs", approved.id, "status"],
-        exact: true,
-      });
-      if (current(approved)) writing.current = false;
-    },
-    mutationFn: (approved: Approval) =>
-      post<Output>(`/me/outputs/${approved.id}/publish`, {
-        previewDigest: approved.digest,
-      }),
-    onSuccess: (result, approved) => {
-      if (!current(approved)) return;
-      message.success(`「${approved.name}」已更新，其他客户端订阅保留原版本`);
-      active.current = false;
-      generation.current++;
-      onPublished?.(result, approved.link === "replace");
-      onClose();
-    },
-    onError: (failure, approved) => {
-      if (!current(approved)) return;
-      setError(failure);
-      if (failure instanceof APIError && failure.status === 409)
-        setReview(null);
-    },
-  });
-  const check = () => {
-    if (!active.current || writing.current) return;
-    generation.current++;
-    setReview(null);
-    setError(null);
-    publish.reset();
-    inspect.mutate({
-      id: output.id,
-      name: output.name,
-      profileId: output.profileId,
-      target: { ...output.target },
-      mode: output.mode,
-      generation: generation.current,
-    });
-  };
-  useLayoutEffect(() => {
-    closingGeneration.current = null;
-    setClosing(false);
-    if (focusOutputID.current !== output.id) {
-      returnFocusTarget.current = openingTrigger || null;
-      focusOutputID.current = output.id;
-    }
-    generation.current++;
-    active.current = !suspended;
-    writing.current = false;
-    inspect.reset();
-    publish.reset();
-    setReview(null);
-    setError(null);
-    if (!suspended && autoInspect) {
-      // A committed opening owns one inspection. React StrictMode replays the
-      // setup/cleanup pair; do not dispatch an obsolete request during that
-      // replay or race a newer authoritative result against a second preview.
-      const openingGeneration = generation.current;
-      queueMicrotask(() => {
-        if (active.current && generation.current === openingGeneration) check();
-      });
-    }
-    return () => {
-      active.current = false;
-      generation.current++;
-    };
-  }, [
-    output.id,
-    output.profileId,
-    output.target.adapterId,
-    output.target.version,
-    output.mode,
-    suspended,
-  ]);
-  const close = () => {
-    if (!active.current || writing.current) return;
-    // Consent expires now; keep only the closing surface through its lifecycle.
-    active.current = false;
-    generation.current++;
-    closingGeneration.current = generation.current;
-    setClosing(true);
-  };
-  const preview = review?.preview;
-  const bundlePreview = previewUsesBundle(preview);
-  const unknownEffect = preview?.valid === true && !review?.link;
-  const label =
-    review?.link === "replace"
-      ? bundlePreview
-        ? "重新发布配置包"
-        : "重新发布并生成新链接"
-      : "确认更新";
-  const confirm = () => {
-    if (
-      !review?.link ||
-      !preview?.previewDigest ||
-      preview.valid !== true ||
-      !current(review) ||
-      inspect.isPending ||
-      writing.current
-    )
-      return;
-    writing.current = true;
-    setError(null);
-    // Primitive effect and digest are copied at the explicit approval event.
-    publish.mutate({
-      id: review.id,
-      name: review.name,
-      profileId: review.profileId,
-      target: { ...review.target },
-      mode: review.mode,
-      generation: review.generation,
-      digest: preview.previewDigest,
-      link: review.link,
-    });
-  };
-  return (
-    <TaskDialog
-      title={
-        <span aria-label={`检查订阅更新「${review?.name || output.name}」`}>
-          检查订阅更新
-        </span>
-      }
-      className="update-output-review"
-      scrollMode="auto"
-      bodyProps={{ className: "space-y-5" }}
-      open={!suspended && !closing}
-      footer={
-        <div
-          className="update-output-decision min-w-0 w-full space-y-3 text-left wrap-anywhere"
-          role="group"
-          aria-label="更新确认"
-        >
-          <p>
-            更新订阅：<strong>{review?.name || output.name}</strong>
-          </p>
-          {review?.link && preview?.valid === true && (
-            <p>
-              {bundlePreview
-                ? `${review.link === "replace" ? "重新发布将更换访问凭据。" : ""}发布后仅提供配置与规则文件包，请下载并导入客户端。其他订阅保留原状。`
-                : review.link === "replace"
-                  ? "发布后请在客户端换用新链接，其他订阅保留原状。"
-                  : "沿用当前链接，其他订阅保留原状。"}
-            </p>
-          )}
-          <div className="flex flex-wrap justify-end gap-2">
-            <ActionButton
-              className="min-h-11"
-              disabled={publish.isPending}
-              onClick={close}
-              variant="outline"
-            >
-              取消
-            </ActionButton>
-            <ActionButton
-              className="h-auto min-h-11 max-w-full whitespace-normal wrap-anywhere"
-              aria-label={`${label}「${review?.name || output.name}」`}
-              aria-busy={publish.isPending}
-              disabled={
-                !review?.link ||
-                !preview?.previewDigest ||
-                preview.valid !== true ||
-                inspect.isPending
-              }
-              onClick={confirm}
-              variant="default"
-              pending={!!publish.isPending}
-            >
-              {label}
-            </ActionButton>
-          </div>
-        </div>
-      }
-      onOpenChange={(nextOpen) => {
-        if (!nextOpen) close();
-      }}
-      onClosed={() => {
-        if (
-          !closing ||
-          suspended ||
-          closingGeneration.current !== generation.current
-        )
-          return;
-        closingGeneration.current = null;
-        const target = returnFocusTarget.current;
-        const focused = document.activeElement;
-        if (
-          target &&
-          target !== document.body &&
-          target.isConnected &&
-          !target.closest('[hidden], [inert], [aria-hidden="true"]') &&
-          !target.matches(':disabled, [aria-disabled="true"]') &&
-          target.checkVisibility?.() !== false &&
-          getComputedStyle(target).visibility !== "hidden" &&
-          (focused === document.body ||
-            surfaceContent.current?.contains(focused))
-        ) {
-          target.focus({ preventScroll: true });
-        }
-        // A parent may open the next task; never restore the old trigger after it.
-        onClose();
-      }}
-      size="lg"
-      contentRef={surfaceContent}
-    >
-      <ProfileValidationNotice
-        error={error}
-        ir={repairProfile?.ir}
-        onRepair={onRepair}
-        publicationTarget={output.target}
-      />
-      <div className="update-output-identity space-y-2 rounded-lg border bg-muted/30 p-4 wrap-anywhere">
-        <p className="update-output-name text-lg font-semibold">
-          订阅：<strong>{review?.name || output.name}</strong>
-        </p>
-        {profileName && <p>分流配置：{profileName}</p>}
-        <p>
-          <Metadata>
-            <MetadataItem>{output.target.adapterId} {output.target.version}</MetadataItem>
-            <MetadataItem>{output.mode === "nodes-only" ? "纯节点" : "完整配置"}</MetadataItem>
-          </Metadata>
-        </p>
-      </div>
-      {unknownEffect && (
-        <Notice tone="error" title="无法确认链接变化，请重新检查。" />
-      )}
-      <div className="update-output-status flex flex-wrap items-center justify-between gap-3 rounded-lg bg-muted/50 p-4">
-        {preview && (
-          <p role="status">
-            {preview.valid === true
-              ? "兼容检查通过。"
-              : "兼容检查未通过，已发布内容保留原版本。"}
-          </p>
-        )}
-        <ActionButton
-          disabled={publish.isPending}
-          onClick={check}
-          variant="outline"
-          pending={!!inspect.isPending}
-        >
-          {preview ? "重新检查" : "预览此订阅更新"}
-        </ActionButton>
-      </div>
-      {preview && (
-        <div className="update-output-evidence space-y-3">
-          {output.mode !== "nodes-only" && (
-            <SemanticOutputChanges
-              value={preview.semanticChanges}
-              unchangedContext={
-                usesAcceptedSources
-                  ? "比较使用当前已应用的来源内容；手动模式的更新需先应用到来源，再重新比较。"
-                  : undefined
-              }
-            />
-          )}
-          {output.mode === "nodes-only" && preview.nodeChanges ? (
-            <NodeChanges value={preview.nodeChanges} />
-          ) : (
-            <RoutingReview
-              decisionReview
-              companionCategories={
-                output.mode !== "nodes-only"
-                  ? { groups: true, nodes: true }
-                  : undefined
-              }
-              published={preview.publishedRoutingSummary}
-              candidate={preview.routingSummary}
-              publishedIntent={preview.publishedRoutingIntent}
-              candidateIntent={preview.routingIntent}
-            />
-          )}
-          {output.mode !== "nodes-only" && (
-            <SemanticOutputChanges
-              value={preview.semanticChanges}
-              unchangedOnly
-            />
-          )}
-          {preview.diagnostics?.map((d, i) => (
-            <Notice
-              key={i}
-              tone={preview.valid === false ? "warning" : "info"}
-              title={d}
-            />
-          ))}
-          {preview.valid === true &&
-            preview.platformEntryRefresh?.version === 1 &&
-            Number.isSafeInteger(preview.platformEntryRefresh.count) &&
-            preview.platformEntryRefresh.count > 0 && (
-              <p>
-                将采用 {preview.platformEntryRefresh.count}{" "}
-                个平台入口的最新连接信息。
-              </p>
-            )}
-          <PublicationTechnicalPreview
-            artifacts={preview.artifacts}
-            label="查看待发布技术配置"
-          />
-        </div>
-      )}
-    </TaskDialog>
-  );
-}
-/** One explicit publication target for a shared Profile; missing context never means create. */
-export function ProfilePublicationDialog({
-  profile,
-  preferredOutput,
-  onClose,
-  onPublished,
-  onRepair,
-  suspended = false,
-}: {
-  profile: Profile;
-  preferredOutput?: Output;
-  onClose: () => void;
-  onPublished?: (output: Output, created: boolean, replaced?: boolean) => void;
-  onRepair?: (issue: MissingActionReference) => void;
-  suspended?: boolean;
-}) {
-  const query = useQuery({
-    queryKey: ["outputs"],
-    queryFn: () => list<Output>("/me/outputs"),
-    staleTime: 0,
-  });
-  const [target, setTarget] = useState<string | undefined>(preferredOutput?.id);
-  const [review, setReview] = useState<Output | "new" | null>(null);
-  const chooserOwner = useRef({ profile, preferredOutput });
-  if (
-    chooserOwner.current.profile !== profile ||
-    chooserOwner.current.preferredOutput !== preferredOutput
-  )
-    chooserOwner.current = { profile, preferredOutput };
-  const owner = chooserOwner.current;
-  const [entry] = useState(() => ({ owner, opener: document.activeElement }));
-  const chooserSurface = useRef<HTMLDivElement>(null);
-  const [closing, setClosing] = useState<{
-    owner: typeof owner;
-    panel: HTMLElement | null;
-    hash: string;
-    finish: () => void;
-  } | null>(null);
-  const closeClaim = useRef<typeof closing>(null);
-  const active = useRef(true);
-  const liveChooser = useRef({ owner, suspended, review });
-  liveChooser.current = { owner, suspended, review };
-  useLayoutEffect(() => {
-    active.current = true;
-    return () => {
-      active.current = false;
-      closeClaim.current = null;
-    };
-  }, []);
-  const chooserClosing = closing?.owner === owner;
-  const closeChooser = () => {
-    if (
-      !active.current ||
-      liveChooser.current.owner !== owner ||
-      liveChooser.current.suspended ||
-      liveChooser.current.review ||
-      closeClaim.current?.owner === owner
-    )
-      return;
-    const task = {
-      owner,
-      panel:
-        chooserSurface.current?.closest<HTMLElement>('[role="dialog"]') || null,
-      hash: window.location.hash,
-      finish: onClose,
-    };
-    closeClaim.current = task;
-    setClosing(task);
-  };
-  const paused = query.fetchStatus === "paused";
-  const links = (Array.isArray(query.data) ? query.data : []).filter(
-    (output) => output.profileId === profile.id,
-  );
-  const targetsReady =
-    query.isFetchedAfterMount &&
-    query.isSuccess &&
-    query.fetchStatus === "idle";
-  const enterFirstCreation =
-    !review &&
-    !chooserClosing &&
-    !suspended &&
-    targetsReady &&
-    links.length === 0 &&
-    !preferredOutput &&
-    !target;
-  useEffect(() => {
-    // Render the confirmed first form immediately; retain its session so a
-    // later list refresh cannot replace it or erase the user's choices.
-    if (enterFirstCreation && closeClaim.current?.owner !== owner)
-      setReview("new");
-  }, [enterFirstCreation, owner]);
-  const selectedOutput = links.find((output) => output.id === target);
-  const preferredUnavailable =
-    preferredOutput &&
-    targetsReady &&
-    !links.some((output) => output.id === preferredOutput.id);
-  if (review === "new" || enterFirstCreation)
-    return (
-      <PublishOutput
-        profile={profile}
-        onClose={onClose}
-        onPublished={(output) => onPublished?.(output, true)}
-        onRepair={onRepair}
-        suspended={suspended}
-      />
-    );
-  if (review)
-    return (
-      <UpdateOutput
-        output={review}
-        profileName={profile.name}
-        usesAcceptedSources={
-          !!(profile.sourceIds?.length || profile.collectionId)
-        }
-        repairProfile={profile}
-        onRepair={onRepair}
-        suspended={suspended}
-        onClose={onClose}
-        onPublished={(output, replaced) =>
-          onPublished?.(output, false, replaced)
-        }
-        autoInspect
-      />
-    );
-  return (
-    <TaskDialog
-      title="选择客户端订阅"
-      open={!suspended && !chooserClosing}
-      footer={null}
-      onOpenChange={(nextOpen) => {
-        if (!nextOpen) closeChooser();
-      }}
-      onClosed={() => {
-        const task = closing;
-        if (
-          !task ||
-          !active.current ||
-          closeClaim.current !== task ||
-          liveChooser.current.owner !== task.owner ||
-          liveChooser.current.review
-        )
-          return;
-        closeClaim.current = null;
-        const focused = document.activeElement;
-        const opener = entry.opener;
-        // Only this explicit cancellation can return the exact entry focus.
-        // Suspended parents and newer controls retain their own focus handoff.
-        if (
-          !liveChooser.current.suspended &&
-          entry.owner === task.owner &&
-          window.location.hash === task.hash &&
-          document.hasFocus() &&
-          document.visibilityState === "visible" &&
-          (focused === document.body ||
-            (focused instanceof Node && task.panel?.contains(focused))) &&
-          opener instanceof HTMLElement &&
-          opener !== document.body &&
-          opener.isConnected &&
-          !opener.closest('[hidden], [inert], [aria-hidden="true"]') &&
-          !opener.matches(':disabled, [aria-disabled="true"]') &&
-          opener.getClientRects().length > 0 &&
-          !["hidden", "collapse"].includes(getComputedStyle(opener).visibility)
-        )
-          opener.focus();
-        task.finish();
-      }}
-      contentRef={chooserSurface}
-      size="md"
-    >
-      <p>
-        分流配置：<strong>{profile.name}</strong>
-      </p>
-      <p role="status">草稿已保存</p>
-      {paused && (
-        <Notice role="status" tone="warning" title="当前离线">
-          {"恢复网络后会继续读取客户端订阅。"}
-        </Notice>
-      )}
-      {preferredUnavailable && (
-        <Notice
-          tone="warning"
-          title={`「${preferredOutput.name}」已不在此配置的订阅列表中`}
-        >
-          {"请重新选择发布目标。未自动新增或切换到其他订阅。"}
-        </Notice>
-      )}
-      <QueryState
-        loading={query.isFetching}
-        error={paused ? null : query.error}
-        retry={() => query.refetch()}
-      >
-        {targetsReady && (
-          <RadioGroup
-            aria-label="本次发布目标"
-            value={target}
-            disabled={chooserClosing}
-            onValueChange={(value) =>
-              ((event) => {
-                if (closeClaim.current?.owner !== owner)
-                  setTarget(event.target.value);
-              })({ target: { value } })
-            }
-          >
-            <div className="grid w-full gap-3">
-              {links.map((output) => (
-                <Label
-                  key={output.id}
-                  className="flex min-w-0 cursor-pointer items-start gap-3 rounded-lg border p-4 leading-relaxed wrap-anywhere has-[[data-state=checked]]:border-primary has-[[data-state=checked]]:bg-accent/50"
-                >
-                  <RadioGroupItem value={output.id} />
-                  <span className="min-w-0 space-y-1">
-                    <span className="block font-medium">更新「{output.name}」</span>{" "}
-                    <Metadata className="text-sm font-normal text-muted-foreground">
-                      <MetadataItem>{output.target.adapterId}</MetadataItem>
-                      <MetadataItem>{output.mode === "nodes-only" ? "纯节点" : "完整配置"}</MetadataItem>
-                      {output.status === "revoked" && <MetadataItem>已撤销（需重新发布）</MetadataItem>}
-                    </Metadata>
-                  </span>
-                </Label>
-              ))}
-              <Label className="flex cursor-pointer items-start gap-3 rounded-lg border p-4 leading-relaxed has-[[data-state=checked]]:border-primary has-[[data-state=checked]]:bg-accent/50">
-                <RadioGroupItem value={"new"} />
-                创建新的客户端订阅
-              </Label>
-            </div>
-          </RadioGroup>
-        )}
-      </QueryState>
-      <div className="form-footer mt-6 flex flex-wrap items-center justify-end gap-2">
-        <ActionButton
-          disabled={chooserClosing}
-          onClick={closeChooser}
-          variant="outline"
-        >
-          返回编辑
-        </ActionButton>
-        <ActionButton
-          disabled={
-            chooserClosing ||
-            (target !== "new" && !selectedOutput) ||
-            !targetsReady
-          }
-          onClick={() => {
-            if (closeClaim.current?.owner === owner) return;
-            closeClaim.current = null;
-            const chosen = links.find((output) => output.id === target);
-            if (target === "new") setReview("new");
-            else if (chosen) setReview(chosen);
-          }}
-          variant="default"
-        >
-          检查所选订阅
-        </ActionButton>
-      </div>
-    </TaskDialog>
-  );
-}
-
-

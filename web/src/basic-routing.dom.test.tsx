@@ -283,7 +283,7 @@ it("does not require a private airport when a platform route is available", asyn
       .body.sourceIds,
   ).toEqual([]);
 });
-it("allows a private-airport-only draft without platform entitlement", async () => {
+it("reviews an Xray draft using only a private source", async () => {
   const original = fetch;
   vi.stubGlobal(
     "fetch",
@@ -295,14 +295,15 @@ it("allows a private-airport-only draft without platform entitlement", async () 
   );
   mount();
   await screen.findByRole("combobox", { name: "ChatGPT 使用的线路" });
+  await select("使用的客户端", "Xray 26.3.27");
   await select("ChatGPT 使用的线路", "Tokyo 来源 My airport");
   await select("其他流量使用的线路", "Tokyo 来源 My airport");
   await userEvent.click(screen.getByRole("button", { name: "保存并查看修改" }));
-  await screen.findByRole("region", { name: "发布前确认" });
-  expect(
-    requests.find((r) => r.method === "POST" && r.path.endsWith("/profiles"))!
-      .body.platformEntryIds,
-  ).toEqual([]);
+  const review = await screen.findByRole("region", { name: "发布前确认" });
+  expect(within(review).getByText("Xray 26.3.27")).toBeTruthy();
+  const saved = requests.find((r) => r.method === "POST" && r.path.endsWith("/profiles"))!.body;
+  expect(saved.platformEntryIds).toEqual([]);
+  expect(saved.target).toEqual({ adapterId: "xray", version: "26.3.27" });
 });
 it("invalidates a review after selection changes and retains edits when closing is canceled", async () => {
   mount();

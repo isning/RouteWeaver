@@ -352,5 +352,89 @@
     "rule": "generic-api-key",
     "lineSHA256": "9a6c5f60dfc9d62a1527a075e3bf8bf0ccc12e0d713e256091a874322a00f9ab",
     "reason": "Official golang.org/x/oauth2 v0.38.0 module checksum, independently matched against go mod download and sum.golang.org; not a credential."
+  },
+  {
+    "path": "cmd/control-plane/migration_draft_test.go",
+    "rule": "generic-api-key",
+    "lineSHA256": "1bbfec760e010515083059942262a782fc117154b61cc97c6dfb0a4a4d779da5",
+    "reason": "Shadowsocks credentials stored only in the ephemeral local SQLite migration test fixture."
+  },
+  {
+    "path": "cmd/control-plane/migration_draft_test.go",
+    "rule": "generic-api-key",
+    "lineSHA256": "1e835155b0cf9245ce6bf96aeac90d40c53b229d17c9be8a76303d2100c163aa",
+    "reason": "Shadowsocks credentials stored only in the ephemeral local SQLite migration test fixture."
+  },
+  {
+    "path": "cmd/control-plane/migration_draft_test.go",
+    "rule": "generic-api-key",
+    "lineSHA256": "416b8914d86c8301b81c1c329adf62c9be067021b0a4a25a31731e3c77a4233a",
+    "reason": "Two-line assertion over Hysteria and Shadowsocks fixture credentials imported from the ephemeral local SQLite migration test database; the values are not used against an external service."
+  },
+  {
+    "path": "cmd/control-plane/migration_draft_test.go",
+    "rule": "generic-api-key",
+    "lineSHA256": "436a4154fe79dc488dfcc7cc0077d29482eb877aea71cca41caa0ddecc221537",
+    "reason": "Credential assigned to an in-memory migration test draft; no external service is contacted."
+  },
+  {
+    "path": "cmd/control-plane/migration_draft_test.go",
+    "rule": "generic-api-key",
+    "lineSHA256": "4820608fa9beae2fd7b69c2f5413b09d3bc3a137f5bf99ca5ea4202880144818",
+    "reason": "Shadowsocks credentials stored only in the ephemeral local SQLite migration test fixture."
+  },
+  {
+    "path": "cmd/control-plane/migration_draft_test.go",
+    "rule": "generic-api-key",
+    "lineSHA256": "77cc64c948c4b68a255ed8481b8b22efbbcc94428f125175bc3df2d304e27ffe",
+    "reason": "Template used to seed protocol records in an ephemeral local SQLite migration test; its credentials are fixture data, not external credentials."
+  },
+  {
+    "path": "cmd/control-plane/migration_draft_test.go",
+    "rule": "generic-api-key",
+    "lineSHA256": "9b1a8fb31f15943a4431e6c27960372d70ff08b6f50f1cba5cfaa47948c477d2",
+    "reason": "Credential assigned to an in-memory migration test draft; no external service is contacted."
+  },
+  {
+    "path": "cmd/control-plane/migration_draft_test.go",
+    "rule": "generic-api-key",
+    "lineSHA256": "e4b3b4ff80867a31135977a432851fe862d7bb9162cc9a6df95c48d040be04e3",
+    "reason": "Shadowsocks credentials stored only in the ephemeral local SQLite migration test fixture."
+  },
+  {
+    "path": "cmd/control-plane/migration_draft_test.go",
+    "rule": "generic-api-key",
+    "lineSHA256": "edc4fdaa055460c3ccaf42f0290e3b63c7381a83f694c7baf2b565be802505a3",
+    "reason": "Hysteria test fixture value asserted after importing an ephemeral migration database; not used against an external service."
+  },
+  {
+    "path": "go.sum",
+    "rule": "generic-api-key",
+    "lineSHA256": "bb4ec7f3a86d2d47d90c699acc150b3ff349cb231764ff74d33e13d8aa0b5a9a",
+    "reason": "Go module checksum metadata; not a credential."
+  },
+  {
+    "path": "internal/httpapi/port_forward_test.go",
+    "rule": "generic-api-key",
+    "lineSHA256": "f752b5cb9434fcba20f1bd0c94a81d6b663fb932df5d996b1d1f00875b00775a",
+    "reason": "The credentialVersion field is a non-secret version label in a local test request; the historical literal is no longer present in the worktree."
+  },
+  {
+    "path": "internal/httpapi/server_redaction_test.go",
+    "rule": "generic-api-key",
+    "lineSHA256": "1e9f5e8bf434fe46a908681faf4f558f7d3b7ee53d2f00f64a54362f0317e83d",
+    "reason": "Deterministic Shadowsocks password fixture used only by a local redaction test; the historical literal is no longer present in the worktree."
+  },
+  {
+    "path": "runtimes/sing-box/go.sum",
+    "rule": "generic-api-key",
+    "lineSHA256": "26967ee7e7030d377c1ecb063ba25bdcbcaed831464d793f06d15cd375a9f351",
+    "reason": "Go dependency module checksum, not a credential; exact line is reviewed."
+  },
+  {
+    "path": "runtimes/sing-box/go.sum",
+    "rule": "generic-api-key",
+    "lineSHA256": "9a6c5f60dfc9d62a1527a075e3bf8bf0ccc12e0d713e256091a874322a00f9ab",
+    "reason": "Go dependency module checksum, not a credential; exact line is reviewed."
   }
 ]

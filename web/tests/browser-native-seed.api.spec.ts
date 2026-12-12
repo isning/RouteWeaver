@@ -14,7 +14,7 @@ test("native browser fixture produces a real queued managed publication", async 
       await admin.get(`/api/server-deployments/${draft.id}`)
     ).json();
     expect(opened.diagnostics).toEqual([
-      "MANAGED_PRINCIPALS_REQUIRED: authenticated VLESS principals required",
+      "MANAGED_PRINCIPALS_REQUIRED: authenticated Xray principals required",
     ]);
     const session = await (await admin.get("/api/auth/me")).json();
     const checked = await admin.post(

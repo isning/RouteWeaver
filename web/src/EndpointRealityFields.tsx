@@ -24,10 +24,10 @@ function RealityGroup({ title, label, icon, status, children }: {
   children: ReactNode;
 }) {
   return (
-    <section aria-label={label || title} className="min-w-0 space-y-4 rounded-xl border bg-card p-3 sm:p-4">
+    <section aria-label={label || title} className="min-w-0 space-y-4 rounded-lg border bg-muted/20 p-3.5 sm:p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h4 className="flex min-w-0 items-center gap-2 text-sm font-semibold">
-          <span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground [&>svg]:size-4">
+          <span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-lg border bg-background text-muted-foreground [&>svg]:size-4">
             {icon}
           </span>
           {title}
@@ -50,7 +50,7 @@ export function EndpointRealityFields({ required, allowMultipleSNI }: { required
   const publicKey = useWatch(["connection", "tls", "reality", "publicKey"], { form, preserve: true });
   const additionalShortIDs = useWatch(["realityServer", "shortIds"], { form, preserve: true }) || [];
   const count = new Set([primaryShortID, ...additionalShortIDs].filter(Boolean)).size;
-  const preset = port === 443 && realityTargetHosts.includes(host) ? host : undefined;
+  const preset = (port ?? 443) === 443 && realityTargetHosts.includes(host) ? host : undefined;
   const setDefaultFingerprint = () => {
     const field = ["connection", "tls", "fingerprint"];
     if (!form.getFieldValue(field)) form.setFieldValue(field, "chrome");
@@ -84,11 +84,15 @@ export function EndpointRealityFields({ required, allowMultipleSNI }: { required
           onValueChange={(host) => {
             if (!host) return;
             const targetPath = ["realityServer", "handshakeServer"];
-            if (form.getFieldValue(targetPath) !== host)
+            const sniPath = ["connection", "tls", "serverName"];
+            if (form.getFieldValue(targetPath) !== host) {
               form.setFieldValue(["realityServer", "serverNames"], []);
+              form.setFieldValue(sniPath, host);
+            } else if (!form.getFieldValue(sniPath)) {
+              form.setFieldValue(sniPath, host);
+            }
             form.setFieldValue(targetPath, host);
             form.setFieldValue(["realityServer", "handshakePort"], 443);
-            form.setFieldValue(["connection", "tls", "serverName"], host);
             setDefaultFingerprint();
           }}
         />
@@ -97,11 +101,15 @@ export function EndpointRealityFields({ required, allowMultipleSNI }: { required
             rules={[{ required, message: "请选择或填写握手目标" }]}>
             <Input placeholder="www.microsoft.com" />
           </AppField>
-          <AppField name={["realityServer", "handshakePort"]} label="握手端口"
+          <AppField name={["realityServer", "handshakePort"]} label="握手端口" trigger="onValueChange"
             rules={[{ type: "integer", min: 1, max: 65535, message: "端口应在 1–65535 之间" }]}>
-            <NumericInput placeholder="443" />
+            <NumericInput placeholder="443" min={1} max={65535} precision={0} />
           </AppField>
         </div>
+        <AppField name={["realityServer", "maxTimeDifferenceMs"]} label="允许的最大时差（毫秒）" trigger="onValueChange"
+          rules={[{ type: "integer", min: 0, max: 9223372036854, message: "请输入有效的非负毫秒数" }]}>
+          <NumericInput placeholder="留空表示不检查" />
+        </AppField>
         <AppField name={["connection", "tls", "serverName"]} label="服务器名称（SNI）">
           <Input placeholder="example.com" />
         </AppField>
@@ -113,7 +121,7 @@ export function EndpointRealityFields({ required, allowMultipleSNI }: { required
                 <AppField
                   name={["realityServer", "serverNames"]}
                   label="添加允许的 SNI"
-                  description="填写握手目标证书覆盖的其他域名"
+                  description="须在握手目标证书覆盖范围内"
                   trigger="onValueChange"
                   getValueProps={(values: string[] | undefined) => ({ value: values?.filter((name) => name !== primarySNI) })}
                   rules={[{ validator: (_, values: string[] | undefined) =>

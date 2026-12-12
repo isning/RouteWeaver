@@ -24,6 +24,7 @@ async function setup(page: Page, refreshJourney = false) {
   const unexpected: string[] = [];
   const refreshRequests: string[] = [];
   const responses: Record<string, unknown> = {
+    "/api/branding": { name: "RouteWeaver", timezone: "UTC+8", registration: "invite" },
     "/api/auth/me": {
       user: { id: "list-review", name: "列表审查管理员", role: "admin" },
       csrfToken: "synthetic",

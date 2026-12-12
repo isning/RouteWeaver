@@ -99,6 +99,7 @@ async function installFixture(page: Page, info: TestInfo, kind: Kind) {
   const context = kind === "service" ? plan.context() : person.context();
   const contextPath = `/api/access-policy/edit-context/${context.target.kind}/${context.target.id}`;
   const fixtures: Record<string, unknown> = {
+    "/api/branding": { name: "RouteWeaver", registration: "invite", timezone: "UTC+8" },
     "/api/auth/me": {
       user: { id: "recovery-admin", name: "授权管理员", role: "admin" },
       csrfToken: "synthetic-policy-recovery",
