@@ -135,8 +135,6 @@ var subscriptionTemplateHandlers = []struct {
 	{"happ", (*server).feedHapp},
 }
 
-var compiledSubscriptionTemplates subscriptionTemplateRegexCache
-
 func (c *subscriptionTemplateRegexCache) get(revision uint64, linkTemplate string) []compiledSubscriptionTemplateVariant {
 	key := subscriptionTemplateCacheKey{revision: revision, template: linkTemplate}
 	c.mu.RLock()
@@ -207,7 +205,7 @@ func (h *server) tryCustomSubscriptionFeed(w http.ResponseWriter, r *http.Reques
 	if r.URL.RawQuery != "" {
 		actual += "?" + r.URL.Query().Encode()
 	}
-	for _, variant := range compiledSubscriptionTemplates.get(record.Revision, record.LinkTemplate) {
+	for _, variant := range h.subscriptionTemplates.get(record.Revision, record.LinkTemplate) {
 		candidateActual := actual
 		if variant.suffix == "" && hasFormatQuery && !variant.hasFormatQuery {
 			candidateActual = actualWithoutFormat

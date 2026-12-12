@@ -181,6 +181,9 @@ func safeXrayField(key string) string {
 }
 
 func validateXrayServerPatchScope(patch map[string]any) error {
+	if err := rejectXrayDuplicateKeysCI(patch, ""); err != nil {
+		return err
+	}
 	for key := range patch {
 		lower := strings.ToLower(key)
 		switch lower {
@@ -217,13 +220,52 @@ func rejectXrayNilValues(value any, path string) error {
 	return nil
 }
 
-func lookupFieldCI(obj map[string]any, target string) (any, bool) {
-	for k, v := range obj {
-		if strings.ToLower(k) == target {
-			return v, true
+func rejectXrayDuplicateKeysCI(value any, path string) error {
+	switch v := value.(type) {
+	case map[string]any:
+		seen := make(map[string]string, len(v))
+		for key, child := range v {
+			lower := strings.ToLower(key)
+			next := path + "/" + safeXrayField(key)
+			if _, dup := seen[lower]; dup {
+				return serverNativeError("SYNTAX", next, "duplicate case-insensitive JSON object key")
+			}
+			seen[lower] = key
+			if err := rejectXrayDuplicateKeysCI(child, next); err != nil {
+				return err
+			}
+		}
+	case []any:
+		for i, item := range v {
+			if err := rejectXrayDuplicateKeysCI(item, fmt.Sprintf("%s/%d", path, i)); err != nil {
+				return err
+			}
 		}
 	}
-	return nil, false
+	return nil
+}
+
+func lookupFieldKeyCI(obj map[string]any, target string) (string, any, bool) {
+	var foundKey string
+	var foundVal any
+	found := false
+	for k, v := range obj {
+		if strings.ToLower(k) == target {
+			if found {
+				if k < foundKey {
+					foundKey, foundVal = k, v
+				}
+				continue
+			}
+			foundKey, foundVal, found = k, v, true
+		}
+	}
+	return foundKey, foundVal, found
+}
+
+func lookupFieldCI(obj map[string]any, target string) (any, bool) {
+	_, v, ok := lookupFieldKeyCI(obj, target)
+	return v, ok
 }
 
 func walkXrayServerSafetyTree(value any, path string, inOutboundSettings bool) error {
@@ -307,6 +349,9 @@ func validateXrayNativeSockopt(raw any, path string) error {
 	if !ok {
 		return serverNativeError("SYNTAX", path, "sockopt must be a JSON object")
 	}
+	if err := rejectXrayDuplicateKeysCI(obj, path); err != nil {
+		return err
+	}
 	for key, val := range obj {
 		next := path + "/" + safeField(key)
 		if err := rejectXrayNilValues(val, next); err != nil {
@@ -330,6 +375,9 @@ func validateXrayNativeFinalMask(raw any, path string) error {
 	obj, ok := raw.(map[string]any)
 	if !ok {
 		return serverNativeError("SYNTAX", path, "finalmask must be a JSON object")
+	}
+	if err := rejectXrayDuplicateKeysCI(obj, path); err != nil {
+		return err
 	}
 	for key, val := range obj {
 		if err := rejectXrayNilValues(val, path+"/"+safeXrayField(key)); err != nil {
@@ -478,11 +526,15 @@ func composeXrayDNSBase(base map[string]any, raw any) {
 		patchDNS["tag"] = tag
 	}
 	baseServers, _ := baseDNS["servers"].([]any)
-	patchServers, hasServers := patchDNS["servers"].([]any)
-	if hasServers && len(baseServers) > 0 {
+	serversKey, rawPatchServers, hasServersKey := lookupFieldKeyCI(patchDNS, "servers")
+	patchServers, hasServers := rawPatchServers.([]any)
+	if hasServersKey && hasServers && len(baseServers) > 0 {
 		combined := make([]any, 0, len(baseServers)+len(patchServers))
 		combined = append(combined, baseServers...)
 		combined = append(combined, patchServers...)
+		if serversKey != "servers" {
+			delete(patchDNS, serversKey)
+		}
 		patchDNS["servers"] = combined
 	}
 }
@@ -493,7 +545,7 @@ func composeXrayRouting(base map[string]any, raw any, ruleMode string) error {
 		return serverNativeError("SYNTAX", "/routing", "routing must be a JSON object")
 	}
 	baseRouting, _ := base["routing"].(map[string]any)
-	if rawBalancers, exists := patchRouting["balancers"]; exists && rawBalancers != nil {
+	if balKey, rawBalancers, exists := lookupFieldKeyCI(patchRouting, "balancers"); exists && rawBalancers != nil {
 		patchBalancers, ok := rawBalancers.([]any)
 		if !ok {
 			return serverNativeError("SYNTAX", "/routing/balancers", "routing.balancers must be a JSON array")
@@ -505,8 +557,10 @@ func composeXrayRouting(base map[string]any, raw any, ruleMode string) error {
 		occupied := map[string]bool{}
 		for _, item := range baseBalancers {
 			if m, ok := item.(map[string]any); ok {
-				if tag, _ := m["tag"].(string); tag != "" {
-					occupied[tag] = true
+				if rawTag, ok := lookupFieldCI(m, "tag"); ok {
+					if tag, _ := rawTag.(string); tag != "" {
+						occupied[tag] = true
+					}
 				}
 			}
 		}
@@ -517,8 +571,9 @@ func composeXrayRouting(base map[string]any, raw any, ruleMode string) error {
 			if !ok {
 				return serverNativeError("SYNTAX", fmt.Sprintf("/routing/balancers/%d", i), "each balancer must be a JSON object")
 			}
-			tag, ok := m["tag"].(string)
-			if !ok || !domain.ValidID(tag) {
+			rawTag, hasTag := lookupFieldCI(m, "tag")
+			tag, ok := rawTag.(string)
+			if !hasTag || !ok || !domain.ValidID(tag) {
 				return serverNativeError("IDENTITY_CONFLICT", fmt.Sprintf("/routing/balancers/%d/tag", i), "every balancer requires a valid unique tag")
 			}
 			if occupied[tag] || seen[tag] {
@@ -527,10 +582,13 @@ func composeXrayRouting(base map[string]any, raw any, ruleMode string) error {
 			seen[tag] = true
 			combined = append(combined, m)
 		}
+		if balKey != "balancers" {
+			delete(patchRouting, balKey)
+		}
 		patchRouting["balancers"] = combined
 	}
 
-	rawRules, exists := patchRouting["rules"]
+	rulesKey, rawRules, exists := lookupFieldKeyCI(patchRouting, "rules")
 	if !exists {
 		return nil
 	}
@@ -550,6 +608,9 @@ func composeXrayRouting(base map[string]any, raw any, ruleMode string) error {
 	var generatedRules []any
 	if baseRouting != nil {
 		generatedRules, _ = baseRouting["rules"].([]any)
+	}
+	if rulesKey != "rules" {
+		delete(patchRouting, rulesKey)
 	}
 	patchRouting["rules"] = combineServerXrayRules(generatedRules, userRules, ruleMode)
 	return nil
@@ -692,45 +753,66 @@ func validateXrayMergedReferencesAndCycles(doc map[string]any, checkDeployedRefs
 	}
 	balancers := map[string]bool{}
 	routing, _ := doc["routing"].(map[string]any)
-	if rawBal, ok := routing["balancers"].([]any); ok {
-		for i, item := range rawBal {
-			m, _ := item.(map[string]any)
-			if tag, _ := m["tag"].(string); tag != "" {
-				balancers[tag] = true
-			}
-			if fb, ok := m["fallbackTag"].(string); ok && fb != "" {
-				if _, exists := outbounds[fb]; !exists {
-					return serverNativeError("REFERENCE", fmt.Sprintf("/routing/balancers/%d/fallbackTag", i), "balancer fallbackTag references missing outbound "+fb)
+	if rawBalVal, _ := lookupFieldCI(routing, "balancers"); rawBalVal != nil {
+		if rawBal, ok := rawBalVal.([]any); ok {
+			for i, item := range rawBal {
+				m, _ := item.(map[string]any)
+				if rawTag, _ := lookupFieldCI(m, "tag"); rawTag != nil {
+					if tag, _ := rawTag.(string); tag != "" {
+						balancers[tag] = true
+					}
 				}
-			}
-			if selectors, ok := m["selector"].([]any); ok {
-				for j, rawPrefix := range selectors {
-					prefix, _ := rawPrefix.(string)
-					if !hasOutboundPrefix(outbounds, prefix) {
-						return serverNativeError("REFERENCE", fmt.Sprintf("/routing/balancers/%d/selector/%d", i, j), "balancer selector matches no configured outbound")
+				if rawFB, _ := lookupFieldCI(m, "fallbacktag"); rawFB != nil {
+					if fb, ok := rawFB.(string); ok && fb != "" {
+						if _, exists := outbounds[fb]; !exists {
+							return serverNativeError("REFERENCE", fmt.Sprintf("/routing/balancers/%d/fallbackTag", i), "balancer fallbackTag references missing outbound "+fb)
+						}
+					}
+				}
+				if rawSel, _ := lookupFieldCI(m, "selector"); rawSel != nil {
+					if selectors, ok := rawSel.([]any); ok {
+						for j, rawPrefix := range selectors {
+							prefix, _ := rawPrefix.(string)
+							if !hasOutboundPrefix(outbounds, prefix) {
+								return serverNativeError("REFERENCE", fmt.Sprintf("/routing/balancers/%d/selector/%d", i, j), "balancer selector matches no configured outbound")
+							}
+						}
 					}
 				}
 			}
 		}
 	}
-	if rawRules, ok := routing["rules"].([]any); ok {
-		for i, item := range rawRules {
-			m, _ := item.(map[string]any)
-			if tag, ok := m["outboundTag"].(string); ok && tag != "" {
-				if _, exists := outbounds[tag]; !exists {
-					return serverNativeError("REFERENCE", fmt.Sprintf("/routing/rules/%d/outboundTag", i), "rule outboundTag references missing outbound "+tag)
+	if rawRulesVal, _ := lookupFieldCI(routing, "rules"); rawRulesVal != nil {
+		if rawRules, ok := rawRulesVal.([]any); ok {
+			for i, item := range rawRules {
+				m, _ := item.(map[string]any)
+				if rawOutTag, _ := lookupFieldCI(m, "outboundtag"); rawOutTag != nil {
+					if tag, ok := rawOutTag.(string); ok && tag != "" {
+						if _, exists := outbounds[tag]; !exists {
+							return serverNativeError("REFERENCE", fmt.Sprintf("/routing/rules/%d/outboundTag", i), "rule outboundTag references missing outbound "+tag)
+						}
+					}
 				}
-			}
-			if tag, ok := m["balancerTag"].(string); ok && tag != "" {
-				if !balancers[tag] {
-					return serverNativeError("REFERENCE", fmt.Sprintf("/routing/rules/%d/balancerTag", i), "rule balancerTag references missing balancer "+tag)
+				if rawBalTag, _ := lookupFieldCI(m, "balancertag"); rawBalTag != nil {
+					if tag, ok := rawBalTag.(string); ok && tag != "" {
+						if !balancers[tag] {
+							return serverNativeError("REFERENCE", fmt.Sprintf("/routing/rules/%d/balancerTag", i), "rule balancerTag references missing balancer "+tag)
+						}
+					}
 				}
-			}
-			if rawInTags, ok := m["inboundTag"].([]any); ok {
-				for _, rawTag := range rawInTags {
-					inTag, _ := rawTag.(string)
-					if inTag != "" && !inbounds[inTag] {
-						return serverNativeError("REFERENCE", fmt.Sprintf("/routing/rules/%d/inboundTag", i), "rule inboundTag references missing inbound "+inTag)
+				if rawInVal, _ := lookupFieldCI(m, "inboundtag"); rawInVal != nil {
+					var rawInTags []any
+					switch v := rawInVal.(type) {
+					case []any:
+						rawInTags = v
+					case string:
+						rawInTags = []any{v}
+					}
+					for _, rawTag := range rawInTags {
+						inTag, _ := rawTag.(string)
+						if inTag != "" && !inbounds[inTag] {
+							return serverNativeError("REFERENCE", fmt.Sprintf("/routing/rules/%d/inboundTag", i), "rule inboundTag references missing inbound "+inTag)
+						}
 					}
 				}
 			}

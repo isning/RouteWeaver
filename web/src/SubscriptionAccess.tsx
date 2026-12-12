@@ -179,7 +179,7 @@ function OutputDevicePolicy({ output }: { output: Output }) {
                     {query.data.deviceLimit > 0 ? `，当前限额 ${query.data.deviceLimit} 个` : "，当前不限标识数"}
                   </p>
                 )}
-                {query.data && devices.length > 0 ? (
+                {query.data && devices.length > 0 && (
                   <ul className="divide-y rounded-lg border">
                     {devices.map((device) => (
                 <li key={device.id} className="flex flex-wrap items-center justify-between gap-3 p-3">
@@ -193,7 +193,7 @@ function OutputDevicePolicy({ output }: { output: Output }) {
                 </li>
               ))}
                   </ul>
-                ) : query.isSuccess ? null : null}
+                )}
               </>
             );
           })()}

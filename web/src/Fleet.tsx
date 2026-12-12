@@ -67,6 +67,7 @@ import type { Infrastructure } from "./types";
 import { useDiscardConfirmation } from "./useDiscardConfirmation";
 const base = "/admin/fleet-batches";
 const emptyInventory: Infrastructure = { hosts: [], instances: [], endpoints: [], links: [], deployments: [] };
+const isForwardingPathDeployment = (id: string) => id.startsWith("path_") || id.startsWith("instdeploy_");
 function serviceConsequence(
   input: Pick<FleetInput, "action" | "continuousService">,
 ): ReactNode {
@@ -595,7 +596,7 @@ export function FleetPlanForm({
               <ActionButton variant="outline" asChild>
                 <a
                   href={
-                    deploymentId.startsWith("path_")
+                    isForwardingPathDeployment(deploymentId)
                       ? "#published-routes"
                       : `#routes?deployment=${encodeURIComponent(deploymentId)}`
                   }
@@ -1579,7 +1580,7 @@ export function FleetBatchDetail({
               等待确认或结果不明的实例不会自动重试。请先查看对应实例的实际运行状态。
               <a
                 href={
-                  batch.deploymentId.startsWith("path_")
+                  isForwardingPathDeployment(batch.deploymentId)
                     ? "#published-routes"
                     : `#routes?deployment=${encodeURIComponent(batch.deploymentId)}`
                 }

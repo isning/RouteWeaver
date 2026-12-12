@@ -791,62 +791,49 @@ func (h *server) saveForwardingPath(w http.ResponseWriter, r *http.Request) {
 
 	fp.UpdatedAt = time.Now().UTC()
 	writes := []store.RecordWrite{{Kind: "forwarding-paths", ID: fp.ID, Value: fp}}
+	var removals []store.RecordDelete
 
-	// Inspect any existing published-routes and historical legacy routes projection
-	// before committing so we can atomically clean up stale projections.
-	var stalePubRaw, staleLegacyRaw json.RawMessage
-	var removeStalePub, removeStaleLegacy bool
+	// Inspect and fence any existing published-routes and historical legacy routes
+	// projection before committing so writes and stale removals happen atomically.
 	if fp.Exposure == domain.ForwardingPathExposurePublic {
 		pubRoute := fp.ToPublishedRoute()
 		writes = append(writes, store.RecordWrite{Kind: "published-routes", ID: pubRoute.ID, Value: pubRoute})
 	} else {
-		if err := h.s.Get("published-routes", fp.ID, &stalePubRaw); err == nil {
+		var stalePubRaw json.RawMessage
+		if err := h.fleetRead(proof, "published-routes", fp.ID, &stalePubRaw, true); err != nil {
+			storeError(w, err)
+			return
+		}
+		if len(stalePubRaw) > 0 {
 			var pr domain.PublishedRoute
 			if err := json.Unmarshal(stalePubRaw, &pr); err != nil {
 				storeError(w, err)
 				return
 			}
 			if pr.DeploymentID == domain.PathDeploymentID(fp.ID) {
-				removeStalePub = true
+				removals = append(removals, store.RecordDelete{Kind: "published-routes", ID: fp.ID})
 			}
-		} else if !errors.Is(err, store.ErrNotFound) {
-			storeError(w, err)
-			return
 		}
 	}
-	if err := h.s.Get("routes", fp.ID, &staleLegacyRaw); err == nil {
+	var staleLegacyRaw json.RawMessage
+	if err := h.fleetRead(proof, "routes", fp.ID, &staleLegacyRaw, true); err != nil {
+		storeError(w, err)
+		return
+	}
+	if len(staleLegacyRaw) > 0 {
 		var legacy domain.Route
 		if err := json.Unmarshal(staleLegacyRaw, &legacy); err != nil {
 			storeError(w, err)
 			return
 		}
 		if legacy.Engine == "managed-server" {
-			removeStaleLegacy = true
+			removals = append(removals, store.RecordDelete{Kind: "routes", ID: fp.ID})
 		}
-	} else if !errors.Is(err, store.ErrNotFound) {
-		storeError(w, err)
-		return
 	}
 
-	if err := h.s.CompareSetsAndPutRecords(proof.Compares, proof.Sets, writes); err != nil {
+	if err := h.s.CompareSetsAndMutateRecords(proof.Compares, proof.Sets, writes, removals); err != nil {
 		storeError(w, err)
 		return
-	}
-	if removeStalePub || removeStaleLegacy {
-		var removals []store.RecordDelete
-		cleanupCompares := []store.RecordCompare{{Kind: "forwarding-paths", ID: fp.ID, Expected: fp}}
-		if removeStalePub {
-			removals = append(removals, store.RecordDelete{Kind: "published-routes", ID: fp.ID})
-			cleanupCompares = append(cleanupCompares, store.RecordCompare{Kind: "published-routes", ID: fp.ID, Expected: stalePubRaw})
-		}
-		if removeStaleLegacy {
-			removals = append(removals, store.RecordDelete{Kind: "routes", ID: fp.ID})
-			cleanupCompares = append(cleanupCompares, store.RecordCompare{Kind: "routes", ID: fp.ID, Expected: staleLegacyRaw})
-		}
-		if err := h.s.CompareSetsAndRemoveRecords(removals, cleanupCompares, nil); err != nil && !errors.Is(err, store.ErrNotFound) {
-			storeError(w, err)
-			return
-		}
 	}
 	h.s.Audit(current(r).Account.ID, "forwarding-path.saved", fp.ID)
 	raw, _ := json.Marshal(fp)

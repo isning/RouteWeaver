@@ -978,6 +978,78 @@ func validSingBoxTLSAdvanced(tls map[string]any) bool {
 	return true
 }
 
+func optionalBools(m map[string]any, keys ...string) bool {
+	for _, k := range keys {
+		if v, exists := m[k]; exists {
+			if _, ok := v.(bool); !ok {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func optionalUint64s(m map[string]any, keys ...string) bool {
+	for _, k := range keys {
+		if v, exists := m[k]; exists {
+			n, ok := v.(json.Number)
+			if !ok {
+				return false
+			}
+			if _, err := strconv.ParseUint(string(n), 10, 64); err != nil {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func optionalInt64s(m map[string]any, keys ...string) bool {
+	for _, k := range keys {
+		if v, exists := m[k]; exists {
+			n, ok := v.(json.Number)
+			if !ok {
+				return false
+			}
+			if _, err := strconv.ParseInt(string(n), 10, 64); err != nil {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func optionalStringArrays(m map[string]any, keys ...string) bool {
+	for _, k := range keys {
+		if !stringsArray(m, k) {
+			return false
+		}
+	}
+	return true
+}
+
+func uint8Array(m map[string]any, k string) bool {
+	v, ok := m[k]
+	if !ok {
+		return true
+	}
+	a, ok := v.([]any)
+	if !ok {
+		return false
+	}
+	for _, x := range a {
+		n, ok := x.(json.Number)
+		if !ok {
+			return false
+		}
+		val, err := strconv.Atoi(string(n))
+		if err != nil || val < 0 || val > 255 {
+			return false
+		}
+	}
+	return true
+}
+
 func inspectionEndpointShape(m map[string]any) ([]string, bool) {
 	if !str(m, "tag", true) || !str(m, "type", true) {
 		return nil, false
@@ -998,20 +1070,173 @@ func inspectionEndpointShape(m map[string]any) ([]string, bool) {
 	}
 	switch m["type"] {
 	case "wireguard":
-		protect(m, "private_key")
-		if peers, ok := m["peers"].([]any); ok {
-			for _, rawPeer := range peers {
-				if peer, ok := rawPeer.(map[string]any); ok {
-					protect(peer, "pre_shared_key")
-				}
+		if !keysOnly(m, "type", "tag", "system", "address", "private_key", "peers", "mtu") ||
+			!present(m, "address") || !stringsArray(m, "address") ||
+			!str(m, "private_key", true) ||
+			!inspectionBoundedIntegers(m, 65535, "mtu") {
+			return nil, false
+		}
+		if present(m, "system") {
+			if b, ok := m["system"].(bool); !ok || b {
+				return nil, false
 			}
+		}
+		peers, ok := m["peers"].([]any)
+		if !ok || len(peers) == 0 {
+			return nil, false
+		}
+		protect(m, "private_key")
+		for _, rawPeer := range peers {
+			peer, ok := rawPeer.(map[string]any)
+			if !ok ||
+				!keysOnly(peer, "public_key", "address", "port", "allowed_ips", "reserved", "pre_shared_key", "persistent_keepalive_interval") ||
+				!str(peer, "public_key", true) || !str(peer, "address", true) ||
+				!portValue(peer["port"]) ||
+				!present(peer, "allowed_ips") || !stringsArray(peer, "allowed_ips") ||
+				!uint8Array(peer, "reserved") ||
+				!str(peer, "pre_shared_key", false) ||
+				!inspectionBoundedIntegers(peer, 65535, "persistent_keepalive_interval") {
+				return nil, false
+			}
+			protect(peer, "pre_shared_key")
 		}
 		return secrets, true
 	case "openvpn-client":
+		if !keysOnly(m,
+			"type", "tag", "server", "server_port", "servers", "username", "password", "detour",
+			"disable_tcp_keep_alive", "tcp_fast_open", "tcp_keep_alive", "tcp_keep_alive_interval",
+			"connect_timeout", "udp_fragment", "bind_interface", "inet4_bind_address", "inet6_bind_address",
+			"bind_address_no_port", "protect_path", "routing_mark", "reuse_addr", "netns", "tcp_multi_path",
+			"network_strategy", "network_type", "fallback_network_type", "fallback_delay", "domain_resolver",
+			"udp_mapping", "udp_filtering", "udp_nat_max",
+			"mode", "network", "name", "system", "mtu", "remote_random",
+			"address", "peer_address", "peer_address_ipv6", "topology",
+			"auth_retry", "static_challenge", "static_challenge_echo",
+			"static_key", "static_key_path", "key_direction", "tls",
+			"cipher", "data_ciphers", "data_ciphers_fallback", "auth",
+			"mss_fix", "mss_fix_disabled", "mss_fix_mode", "fragment",
+			"replay_window", "replay_window_time",
+			"compression", "compression_lzo", "allow_compression",
+			"route_no_pull", "pull_filters", "routes", "route_gateway", "route_metric",
+			"redirect_gateway", "redirect_gateway_flags", "redirect_private", "block_ipv6",
+			"ping_interval", "ping_restart", "ping_restart_disabled",
+			"renegotiate_interval", "renegotiate_disabled", "renegotiate_bytes", "renegotiate_packets",
+			"tls_timeout", "handshake_window", "explicit_exit_notify", "udp_timeout",
+		) {
+			return nil, false
+		}
+		hasServer := present(m, "server")
+		hasServers := present(m, "servers")
+		if hasServer == hasServers {
+			return nil, false
+		}
+		if hasServer {
+			if !str(m, "server", true) || !portValue(m["server_port"]) {
+				return nil, false
+			}
+		} else {
+			if present(m, "server_port") {
+				return nil, false
+			}
+			servers, ok := m["servers"].([]any)
+			if !ok || len(servers) == 0 {
+				return nil, false
+			}
+			for _, rawSrv := range servers {
+				srv, ok := rawSrv.(map[string]any)
+				if !ok || !keysOnly(srv, "server", "server_port", "network") ||
+					!str(srv, "server", true) || !str(srv, "network", false) ||
+					(present(srv, "server_port") && !portValue(srv["server_port"])) {
+					return nil, false
+				}
+			}
+		}
+		if !optionalStrings(m,
+			"username", "password", "detour",
+			"tcp_keep_alive", "tcp_keep_alive_interval", "connect_timeout",
+			"bind_interface", "inet4_bind_address", "inet6_bind_address",
+			"protect_path", "routing_mark", "netns", "network_strategy", "fallback_delay",
+			"udp_mapping", "udp_filtering",
+			"mode", "network", "name", "peer_address", "peer_address_ipv6", "topology",
+			"auth_retry", "static_challenge", "static_key_path", "key_direction",
+			"cipher", "data_ciphers_fallback", "auth", "mss_fix_mode",
+			"replay_window_time", "compression", "compression_lzo", "allow_compression",
+			"route_gateway", "ping_interval", "ping_restart", "renegotiate_interval",
+			"tls_timeout", "handshake_window", "udp_timeout",
+		) || !optionalBools(m,
+			"disable_tcp_keep_alive", "tcp_fast_open", "udp_fragment",
+			"bind_address_no_port", "reuse_addr", "tcp_multi_path",
+			"system", "remote_random", "static_challenge_echo", "mss_fix_disabled",
+			"route_no_pull", "redirect_gateway", "redirect_private", "block_ipv6",
+			"ping_restart_disabled", "renegotiate_disabled",
+		) || !optionalUint64s(m,
+			"udp_nat_max", "mtu", "mss_fix", "fragment", "replay_window",
+			"renegotiate_bytes", "renegotiate_packets", "explicit_exit_notify",
+		) || !optionalInt64s(m, "route_metric") || !optionalStringArrays(m,
+			"network_type", "fallback_network_type", "address", "static_key",
+			"data_ciphers", "routes", "redirect_gateway_flags",
+		) {
+			return nil, false
+		}
+		if present(m, "pull_filters") {
+			filters, ok := m["pull_filters"].([]any)
+			if !ok {
+				return nil, false
+			}
+			for _, rawPF := range filters {
+				pf, ok := rawPF.(map[string]any)
+				if !ok || !keysOnly(pf, "action", "text") || !str(pf, "action", true) || !str(pf, "text", true) {
+					return nil, false
+				}
+			}
+		}
+		if present(m, "domain_resolver") {
+			dr, ok := object(m, "domain_resolver")
+			if !ok ||
+				!keysOnly(dr, "server", "timeout", "strategy", "disable_cache", "disable_optimistic_cache", "rewrite_ttl", "client_subnet", "disableCache", "disableOptimisticCache", "rewriteTtl", "clientSubnet") ||
+				!str(dr, "server", true) ||
+				!optionalStrings(dr, "timeout", "strategy", "client_subnet", "clientSubnet") ||
+				!optionalBools(dr, "disable_cache", "disable_optimistic_cache", "disableCache", "disableOptimisticCache") ||
+				!optionalUint64s(dr, "rewrite_ttl", "rewriteTtl") {
+				return nil, false
+			}
+		}
 		protect(m, "password", "static_key")
-		if tls, ok := object(m, "tls"); ok {
-			protect(tls, "key")
-			if cw, ok := object(tls, "control_wrap"); ok {
+		if present(m, "tls") {
+			tls, ok := object(m, "tls")
+			if !ok ||
+				!keysOnly(tls,
+					"server_name", "server_name_type",
+					"certificate", "certificate_path",
+					"client_certificate", "client_certificate_path",
+					"client_key", "client_key_path",
+					"peer_fingerprint", "crl_path",
+					"remote_certificate_ku", "remote_certificate_eku", "remote_certificate_tls",
+					"certificate_profile", "ns_certificate_type",
+					"version_min", "version_max", "cipher", "groups", "control_wrap",
+				) ||
+				!optionalStrings(tls,
+					"server_name", "server_name_type",
+					"certificate_path", "client_certificate_path", "client_key_path", "crl_path",
+					"remote_certificate_eku", "remote_certificate_tls",
+					"certificate_profile", "ns_certificate_type",
+					"version_min", "version_max", "cipher", "groups",
+				) ||
+				!optionalStringArrays(tls,
+					"certificate", "client_certificate", "client_key", "peer_fingerprint", "remote_certificate_ku",
+				) {
+				return nil, false
+			}
+			protect(tls, "client_key")
+			if present(tls, "control_wrap") {
+				cw, ok := object(tls, "control_wrap")
+				if !ok ||
+					!keysOnly(cw, "type", "key", "key_path", "direction", "force_cookie") ||
+					!optionalStrings(cw, "type", "key_path", "direction") ||
+					!stringsArray(cw, "key") ||
+					!optionalBools(cw, "force_cookie") {
+					return nil, false
+				}
 				protect(cw, "key")
 			}
 		}

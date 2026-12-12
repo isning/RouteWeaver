@@ -1578,7 +1578,7 @@ func TestForwardingPathLifecycleInvariants(t *testing.T) {
 			if err := json.Unmarshal(body, &res); err != nil {
 				t.Fatal(err)
 			}
-		} else if resp.StatusCode != 204 {
+		} else if resp.StatusCode != 204 && resp.StatusCode != 409 {
 			t.Fatalf("service-heartbeat HTTP %d: %s", resp.StatusCode, string(body))
 		}
 		return resp.StatusCode, res
@@ -1617,7 +1617,7 @@ func TestForwardingPathLifecycleInvariants(t *testing.T) {
 	}
 
 	// Invariant 1b (P0 security fence): Pausing userB must block heartbeat renewal
-	// and transition agent-service-intents to review_required.
+	// and transition agent-service-intents to review_required with PolicyRefresh == nil.
 	if err := f.s.PutEntitlement(service.Entitlement{
 		UserID:           userB.id,
 		StartsAt:         time.Now().Add(-time.Hour),
@@ -1639,12 +1639,15 @@ func TestForwardingPathLifecycleInvariants(t *testing.T) {
 	if err := f.s.Put("agent-service-intents", "core-us", renewIntent); err != nil {
 		t.Fatal(err)
 	}
-	_, _ = sendHB(true, issuedAt, controlprotocol.Observation{
+	pauseCode, pauseRes := sendHB(true, issuedAt, controlprotocol.Observation{
 		Identity:   desiredBeforeHB.Identity(),
 		Known:      true,
 		Quiescent:  true,
 		ObservedAt: time.Now().UTC(),
 	})
+	if pauseCode != 204 || pauseRes.PolicyRefresh != nil {
+		t.Fatalf("expected 204 with nil PolicyRefresh when applied principal userB is paused, got HTTP %d: %+v", pauseCode, pauseRes)
+	}
 	var afterPauseIntent map[string]any
 	if err := f.s.Get("agent-service-intents", "core-us", &afterPauseIntent); err != nil || afterPauseIntent["status"] != "review_required" {
 		t.Fatalf("expected review_required when applied principal userB is paused, got: %+v", afterPauseIntent)

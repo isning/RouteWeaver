@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -685,5 +686,216 @@ func TestNetworkMonitorCapsRetryAfterAndRunsBoundedConcurrency(t *testing.T) {
 	}
 	if created.Load() != 3 || maxInFlight.Load() < 2 {
 		t.Fatalf("expected bounded concurrency of 3 hosts in one batch, got created=%d maxInFlight=%d", created.Load(), maxInFlight.Load())
+	}
+}
+
+func TestNetworkMonitorClearsPinOnProbeMismatch(t *testing.T) {
+	s := subscriptionTestStore(t)
+	host := domain.Host{ID: "pin-mismatch-host", Name: "Pin Mismatch", Address: "8.8.8.8"}
+	if err := s.Put("hosts", host.ID, host); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	monitor := networkMonitor{
+		HostID:          host.ID,
+		Enabled:         true,
+		Queued:          true,
+		IntervalMinutes: 5,
+		Target:          "8.8.8.8",
+		Protocol:        "tcp",
+		Port:            443,
+		Probes:          []networkProbeSelection{{ID: "custom", Name: "Beijing CT", Country: "CN", City: "Beijing", ASN: 4134}},
+		ProbePins:       map[string]string{"custom": "stale-mismatch-pin"},
+	}
+	if err := s.Put(networkMonitorKind, host.ID, monitor); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodPost {
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "mismatch-measurement"})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id": "mismatch-measurement", "target": "8.8.8.8", "status": "finished",
+			"results": []any{map[string]any{
+				"probe":  globalpingLocation{Country: "CN", City: "Shanghai", ASN: 4134},
+				"result": map[string]any{"status": "finished", "stats": map[string]any{"avg": 18, "rcv": 3, "total": 3, "loss": 0}},
+			}},
+		})
+	}))
+	defer srv.Close()
+	g := &globalpingClient{base: srv.URL, client: srv.Client(), now: func() time.Time { return now }}
+	if err := runNetworkMonitorBatch(context.Background(), s, g, now); err != nil {
+		t.Fatal(err)
+	}
+	var after networkMonitor
+	if err := s.Get(networkMonitorKind, host.ID, &after); err != nil {
+		t.Fatal(err)
+	}
+	if after.ProbePins["custom"] != "" {
+		t.Fatalf("stale pin was not cleared after probe-mismatch: %+v", after.ProbePins)
+	}
+}
+
+func TestNetworkMonitorSiblingRateLimitDoesNotContaminateHealthyHost(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		retryAfterSeconds int
+		wantHealthyDelay  time.Duration
+	}{
+		{name: "short-retry-after-preserves-interval", retryAfterSeconds: 30, wantHealthyDelay: 5 * time.Minute},
+		{name: "long-retry-after-pushes-next-check", retryAfterSeconds: 600, wantHealthyDelay: 10 * time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := subscriptionTestStore(t)
+			now := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+			hosts := []struct {
+				id     string
+				target string
+			}{
+				{id: "healthy-host", target: "8.8.8.8"},
+				{id: "limited-host", target: "1.1.1.1"},
+			}
+			for i, h := range hosts {
+				if err := s.Put("hosts", h.id, domain.Host{ID: h.id, Name: h.id, Address: h.target}); err != nil {
+					t.Fatal(err)
+				}
+				checkAt := now.Add(-time.Duration(2-i) * time.Minute)
+				m := networkMonitor{
+					HostID: h.id, Enabled: true, IntervalMinutes: 5, Target: h.target, Protocol: "tcp", Port: 443,
+					NextCheckAt: &checkAt,
+					Probes:      []networkProbeSelection{{ID: "p1", Name: "P1", Country: "CN", City: "Beijing", ASN: 4134}},
+				}
+				if err := s.Put(networkMonitorKind, h.id, m); err != nil {
+					t.Fatal(err)
+				}
+			}
+			rateLimitRecorded := make(chan struct{})
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if r.Method == http.MethodPost {
+					var body struct {
+						Target string `json:"target"`
+					}
+					_ = json.NewDecoder(r.Body).Decode(&body)
+					if body.Target == "1.1.1.1" {
+						w.Header().Set("Retry-After", strconv.Itoa(tc.retryAfterSeconds))
+						w.WriteHeader(http.StatusTooManyRequests)
+						close(rateLimitRecorded)
+						return
+					}
+					w.WriteHeader(http.StatusAccepted)
+					_ = json.NewEncoder(w).Encode(map[string]any{"id": "healthy-meas"})
+					return
+				}
+				select {
+				case <-rateLimitRecorded:
+				case <-time.After(2 * time.Second):
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"id": "healthy-meas", "target": "8.8.8.8", "status": "finished",
+					"results": []any{map[string]any{
+						"probe":  globalpingLocation{Country: "CN", City: "Beijing", ASN: 4134},
+						"result": map[string]any{"status": "finished", "stats": map[string]any{"avg": 15, "rcv": 3, "total": 3, "loss": 0}},
+					}},
+				})
+			}))
+			defer srv.Close()
+			g := &globalpingClient{base: srv.URL, client: srv.Client(), now: func() time.Time { return now }}
+			if err := runNetworkMonitorBatch(context.Background(), s, g, now); err != nil {
+				t.Fatal(err)
+			}
+			var healthy, limited networkMonitor
+			if err := s.Get(networkMonitorKind, "healthy-host", &healthy); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Get(networkMonitorKind, "limited-host", &limited); err != nil {
+				t.Fatal(err)
+			}
+			if healthy.ErrorCode != "" {
+				t.Fatalf("healthy host contaminated with ErrorCode=%q", healthy.ErrorCode)
+			}
+			wantHealthyNext := now.Add(tc.wantHealthyDelay)
+			if healthy.NextCheckAt == nil || !healthy.NextCheckAt.Equal(wantHealthyNext) {
+				t.Fatalf("healthy host NextCheckAt=%v, want %v", healthy.NextCheckAt, wantHealthyNext)
+			}
+			if limited.ErrorCode != "rate-limited" {
+				t.Fatalf("limited host ErrorCode=%q, want rate-limited", limited.ErrorCode)
+			}
+			wantLimitedNext := now.Add(time.Duration(tc.retryAfterSeconds) * time.Second)
+			if limited.NextCheckAt == nil || !limited.NextCheckAt.Equal(wantLimitedNext) {
+				t.Fatalf("limited host NextCheckAt=%v, want %v", limited.NextCheckAt, wantLimitedNext)
+			}
+		})
+	}
+}
+
+func TestNetworkMonitorBatchClaimConflictDoesNotStrandClaimedMonitors(t *testing.T) {
+	s := subscriptionTestStore(t)
+	now := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	for i := 1; i <= 3; i++ {
+		id := fmt.Sprintf("conflict-host-%d", i)
+		if err := s.Put("hosts", id, domain.Host{ID: id, Name: id, Address: "8.8.8.8"}); err != nil {
+			t.Fatal(err)
+		}
+		checkAt := now.Add(-time.Duration(4-i) * time.Minute)
+		m := networkMonitor{
+			HostID: id, Enabled: true, IntervalMinutes: 5, Target: "8.8.8.8", Protocol: "tcp", Port: 443,
+			NextCheckAt: &checkAt,
+			Probes:      []networkProbeSelection{{ID: "p1", Name: "P1", Country: "CN", City: "Beijing", ASN: 4134}},
+		}
+		if err := s.Put(networkMonitorKind, id, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var seq atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodPost {
+			id := fmt.Sprintf("conflict-m-%d", seq.Add(1))
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": id})
+			return
+		}
+		id := strings.TrimPrefix(r.URL.Path, "/measurements/")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id": id, "target": "8.8.8.8", "status": "finished",
+			"results": []any{map[string]any{
+				"probe":  globalpingLocation{Country: "CN", City: "Beijing", ASN: 4134},
+				"result": map[string]any{"status": "finished", "stats": map[string]any{"avg": 12, "rcv": 3, "total": 3, "loss": 0}},
+			}},
+		})
+	}))
+	defer srv.Close()
+	g := &globalpingClient{base: srv.URL, client: srv.Client(), now: func() time.Time { return now }}
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			errs[idx] = runNetworkMonitorBatch(context.Background(), s, g, now)
+		}(i)
+	}
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("batch %d returned unexpected error: %v", i, err)
+		}
+	}
+	for i := 1; i <= 3; i++ {
+		id := fmt.Sprintf("conflict-host-%d", i)
+		var m networkMonitor
+		if err := s.Get(networkMonitorKind, id, &m); err != nil {
+			t.Fatal(err)
+		}
+		if m.StartedAt != nil {
+			t.Fatalf("host %s was stranded with StartedAt=%v", id, m.StartedAt)
+		}
+		if len(m.History) != 1 {
+			t.Fatalf("host %s expected 1 history round, got %d", id, len(m.History))
+		}
 	}
 }

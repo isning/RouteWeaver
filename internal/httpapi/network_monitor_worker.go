@@ -471,6 +471,7 @@ func runNetworkMonitorBatch(ctx context.Context, s *store.Store, g *globalpingCl
 		current    networkMonitor
 		probeCount int
 	}
+	var claimErr error
 	batch := make([]claimedMonitor, 0, maxConcurrentNetworkMonitors)
 	for _, m := range monitors {
 		if ctx.Err() != nil {
@@ -478,7 +479,11 @@ func runNetworkMonitorBatch(ctx context.Context, s *store.Store, g *globalpingCl
 		}
 		if len(m.PendingAlerts) > 0 {
 			if err := flushNetworkAlerts(s, m); err != nil {
-				return err
+				if errors.Is(err, store.ErrConflict) {
+					continue
+				}
+				claimErr = err
+				break
 			}
 			continue
 		}
@@ -494,7 +499,11 @@ func runNetworkMonitorBatch(ctx context.Context, s *store.Store, g *globalpingCl
 			m.NextCheckAt = &next
 			m.Revision++
 			if err := s.CompareAndPutRecords([]store.RecordCompare{{Kind: networkMonitorKind, ID: m.HostID, Expected: previous}}, []store.RecordWrite{{Kind: networkMonitorKind, ID: m.HostID, Value: m}}); err != nil {
-				return err
+				if errors.Is(err, store.ErrConflict) {
+					continue
+				}
+				claimErr = err
+				break
 			}
 			continue
 		}
@@ -513,7 +522,11 @@ func runNetworkMonitorBatch(ctx context.Context, s *store.Store, g *globalpingCl
 			m.NextCheckAt = nil
 			m.Revision++
 			if err := saveNetworkMonitor(s, host, previous, m); err != nil {
-				return err
+				if errors.Is(err, store.ErrConflict) {
+					continue
+				}
+				claimErr = err
+				break
 			}
 			continue
 		}
@@ -525,7 +538,11 @@ func runNetworkMonitorBatch(ctx context.Context, s *store.Store, g *globalpingCl
 			m.ErrorCode = "rate-limited"
 			m.Revision++
 			if err := saveNetworkMonitor(s, host, previous, m); err != nil {
-				return err
+				if errors.Is(err, store.ErrConflict) {
+					continue
+				}
+				claimErr = err
+				break
 			}
 			continue
 		}
@@ -535,7 +552,11 @@ func runNetworkMonitorBatch(ctx context.Context, s *store.Store, g *globalpingCl
 		}
 		until, err := reserveNetworkBudget(s, now, probeCount)
 		if err != nil {
-			return err
+			if errors.Is(err, store.ErrConflict) {
+				continue
+			}
+			claimErr = err
+			break
 		}
 		if !until.IsZero() {
 			m.NextCheckAt = &until
@@ -543,7 +564,11 @@ func runNetworkMonitorBatch(ctx context.Context, s *store.Store, g *globalpingCl
 			m.ErrorCode = "budget-exhausted"
 			m.Revision++
 			if err := saveNetworkMonitor(s, host, previous, m); err != nil {
-				return err
+				if errors.Is(err, store.ErrConflict) {
+					continue
+				}
+				claimErr = err
+				break
 			}
 			continue
 		}
@@ -553,16 +578,22 @@ func runNetworkMonitorBatch(ctx context.Context, s *store.Store, g *globalpingCl
 		m.LastRequestedAt = &started
 		m.Revision++
 		if err := saveNetworkMonitor(s, host, previous, m); err != nil {
-			return err
+			if errors.Is(err, store.ErrConflict) {
+				continue
+			}
+			claimErr = err
+			break
 		}
 		var claimed networkMonitor
 		// Freeze the pre-result maps and slices: CAS compares the claimed record.
 		snapshot, err := json.Marshal(m)
 		if err != nil {
-			return err
+			claimErr = err
+			break
 		}
 		if err = json.Unmarshal(snapshot, &claimed); err != nil {
-			return err
+			claimErr = err
+			break
 		}
 		batch = append(batch, claimedMonitor{host: host, claimed: claimed, current: m, probeCount: probeCount})
 		if len(batch) >= maxConcurrentNetworkMonitors {
@@ -570,7 +601,7 @@ func runNetworkMonitorBatch(ctx context.Context, s *store.Store, g *globalpingCl
 		}
 	}
 	if len(batch) == 0 {
-		return nil
+		return claimErr
 	}
 	runOne := func(item claimedMonitor) error {
 		m, host, claimed, probeCount := item.current, item.host, item.claimed, item.probeCount
@@ -595,7 +626,7 @@ func runNetworkMonitorBatch(ctx context.Context, s *store.Store, g *globalpingCl
 				stop()
 				if observation.Status == "up" || observation.Status == "down" {
 					m.ProbePins[probe.ID] = observation.MeasurementID
-				} else if pin != "" && (observation.Code == "pinned-probe-unavailable" || observation.Code == "no-probe") {
+				} else if pin != "" && (observation.Code == "pinned-probe-unavailable" || observation.Code == "no-probe" || observation.Code == "probe-mismatch") {
 					delete(m.ProbePins, probe.ID)
 				}
 				results = append(results, observation)
@@ -647,14 +678,25 @@ func runNetworkMonitorBatch(ctx context.Context, s *store.Store, g *globalpingCl
 		if len(m.History) > networkHistoryLimit {
 			m.History = append([]networkRound(nil), m.History[len(m.History)-networkHistoryLimit:]...)
 		}
+		rateLimited := false
+		for _, obs := range results {
+			if obs.Code == "rate-limited" {
+				rateLimited = true
+				break
+			}
+		}
 		m.StartedAt = nil
 		m.ErrorCode = ""
 		next := finished.Add(time.Duration(m.IntervalMinutes) * time.Minute)
 		m.NextCheckAt = &next
 		if finished.Before(blockedUntil) {
-			m.ErrorCode = "rate-limited"
 			nextBlocked := blockedUntil
-			m.NextCheckAt = &nextBlocked
+			if rateLimited {
+				m.ErrorCode = "rate-limited"
+				m.NextCheckAt = &nextBlocked
+			} else if nextBlocked.After(next) {
+				m.NextCheckAt = &nextBlocked
+			}
 		}
 		updateNetworkIncidents(&m, host, round)
 		m.Revision++
@@ -667,7 +709,7 @@ func runNetworkMonitorBatch(ctx context.Context, s *store.Store, g *globalpingCl
 		return nil
 	}
 	if len(batch) == 1 {
-		return runOne(batch[0])
+		return errors.Join(claimErr, runOne(batch[0]))
 	}
 	errs := make([]error, len(batch))
 	var wg sync.WaitGroup
@@ -679,7 +721,7 @@ func runNetworkMonitorBatch(ctx context.Context, s *store.Store, g *globalpingCl
 		}(i, item)
 	}
 	wg.Wait()
-	return errors.Join(errs...)
+	return errors.Join(claimErr, errors.Join(errs...))
 }
 func updateNetworkIncidents(m *networkMonitor, host domain.Host, round networkRound) {
 	if m.Failures == nil {

@@ -737,3 +737,131 @@ func TestServerSingBoxNativeRejectsInsecureTLSAndOrdersMandatoryRulesFirst(t *te
 		})
 	}
 }
+
+func TestServerSingBoxNativeLogicalAuthUserRejectAndMultiSniffOrder(t *testing.T) {
+	hasNestedAuthUser := func(raw any) bool {
+		var walk func(any) bool
+		walk = func(v any) bool {
+			m, ok := v.(map[string]any)
+			if !ok {
+				return false
+			}
+			if m["auth_user"] != nil {
+				return true
+			}
+			if nested, ok := m["rules"].([]any); ok {
+				for _, child := range nested {
+					if walk(child) {
+						return true
+					}
+				}
+			}
+			return false
+		}
+		return walk(raw)
+	}
+
+	for _, mode := range []string{"prepend", "append", "replace"} {
+		t.Run(mode, func(t *testing.T) {
+			p1 := managedSingBoxProgram("socks")
+			p1.Instance.ID = "core-sb-logical"
+			p1.Listener.ID = "entry-a"
+			p1.Listener.InstanceID = p1.Instance.ID
+			p1.Listener.Connection.Port = 19401
+			p1.Listener.Sniff = true
+			p1.Rules = []domain.PolicyRule{{
+				ID: "block-logical-or",
+				Match: domain.MatchExpression{
+					Op: "or",
+					Children: []domain.MatchExpression{
+						{Op: "domain", Value: "blocked-a.example"},
+						{Op: "domain", Value: "blocked-b.example"},
+					},
+				},
+				Action: domain.ActionRef{Kind: "reject"},
+			}}
+			p1.Instance.NativeOverride = &domain.NativeServerOverride{
+				SchemaVersion: "1",
+				RuleMode:      mode,
+				Content: `{
+					"outbounds": [{"type": "socks", "tag": "custom-out", "server": "198.51.100.11", "server_port": 1080}],
+					"route": {"rules": [{"domain": ["custom.example"], "action": "route", "outbound": "custom-out"}]}
+				}`,
+			}
+
+			p2 := managedSingBoxProgram("socks")
+			p2.Instance = p1.Instance
+			p2.Listener.ID = "entry-b"
+			p2.Listener.InstanceID = p1.Instance.ID
+			p2.Listener.Connection.Port = 19402
+			p2.Listener.Sniff = true
+			p2.Principals[0].SubjectID = "sub_carol_sb_logical"
+			p2.Principals[0].AccountID = "carol"
+			p2.Principals[0].Credential = domain.PrincipalCredential{Username: "sub_carol_sb_logical", Password: "pw-3"}
+			p2.Principals[1].SubjectID = "sub_dave_sb_logical"
+			p2.Principals[1].AccountID = "dave"
+			p2.Principals[1].Credential = domain.PrincipalCredential{Username: "sub_dave_sb_logical", Password: "pw-4"}
+
+			artifacts, err := render.DefaultServers().Render(domain.ServerDeploymentIR{
+				SchemaVersion:    "1.0",
+				ID:               "sb-logical-order-" + mode,
+				TopologyRevision: "r1",
+				Programs:         []domain.ServerProgram{p1, p2},
+			})
+			if err != nil {
+				t.Fatalf("render failed: %v", err)
+			}
+			var doc map[string]any
+			if err := json.Unmarshal([]byte(artifacts[0].Content), &doc); err != nil {
+				t.Fatal(err)
+			}
+			rules := doc["route"].(map[string]any)["rules"].([]any)
+
+			sniffIndices := []int{}
+			logicalRejectIdx := -1
+			firstCatchAllPrincipalIdx := -1
+			firstMandatoryIdx := -1
+			lastMandatoryIdx := -1
+			userIdx := -1
+
+			for i, raw := range rules {
+				r := raw.(map[string]any)
+				if r["action"] == "sniff" {
+					sniffIndices = append(sniffIndices, i)
+					continue
+				}
+				if hasNestedAuthUser(r) {
+					if firstMandatoryIdx == -1 {
+						firstMandatoryIdx = i
+					}
+					lastMandatoryIdx = i
+					if r["type"] == "logical" && r["action"] == "reject" && logicalRejectIdx == -1 {
+						logicalRejectIdx = i
+					}
+					if r["type"] != "logical" && r["auth_user"] != nil && r["outbound"] != nil && firstCatchAllPrincipalIdx == -1 {
+						firstCatchAllPrincipalIdx = i
+					}
+				}
+				if r["outbound"] == "custom-out" && userIdx == -1 {
+					userIdx = i
+				}
+			}
+
+			if len(sniffIndices) != 2 {
+				t.Fatalf("mode %s: expected 2 sniff rules in head, got indices %v in %#v", mode, sniffIndices, rules)
+			}
+			if firstMandatoryIdx == -1 || sniffIndices[len(sniffIndices)-1] >= firstMandatoryIdx {
+				t.Fatalf("mode %s: expected all sniff rules (%v) before first mandatory rule (%d): %#v", mode, sniffIndices, firstMandatoryIdx, rules)
+			}
+			if logicalRejectIdx == -1 {
+				t.Fatalf("mode %s: logical auth_user reject rule was dropped: %#v", mode, rules)
+			}
+			if firstCatchAllPrincipalIdx == -1 || logicalRejectIdx >= firstCatchAllPrincipalIdx {
+				t.Fatalf("mode %s: logical reject rule (%d) must precede catch-all principal route rule (%d): %#v", mode, logicalRejectIdx, firstCatchAllPrincipalIdx, rules)
+			}
+			if userIdx == -1 || lastMandatoryIdx >= userIdx {
+				t.Fatalf("mode %s: expected all mandatory rules (last=%d) before custom user rule (%d): %#v", mode, lastMandatoryIdx, userIdx, rules)
+			}
+		})
+	}
+}

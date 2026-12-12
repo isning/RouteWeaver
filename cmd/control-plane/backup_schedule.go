@@ -181,9 +181,9 @@ func runBackupScheduleLoop(ctx context.Context, interval time.Duration, now func
 			}
 		}
 		if !config.Paused && !state.Pending.IsZero() && (retryAfter.IsZero() || !now().UTC().Before(retryAfter)) {
-			attemptStarted := now().UTC()
 			err := run(state.Pending)
 			if err == nil || ctx.Err() == nil {
+				finishedAt := now().UTC()
 				outcome := "failed"
 				slot := state.Pending
 				if err == nil {
@@ -193,9 +193,9 @@ func runBackupScheduleLoop(ctx context.Context, interval time.Duration, now func
 					retryAfter = time.Time{}
 				} else {
 					consecutiveFailures++
-					retryAfter = attemptStarted.Add(backupRetryBackoff(consecutiveFailures))
+					retryAfter = finishedAt.Add(backupRetryBackoff(consecutiveFailures))
 				}
-				state.LastAttempt = &backup.ScheduleAttempt{FinishedAt: now().UTC(), Outcome: outcome}
+				state.LastAttempt = &backup.ScheduleAttempt{FinishedAt: finishedAt, Outcome: outcome}
 				if saveErr := save(state); saveErr != nil {
 					return fmt.Errorf("save backup attempt: %w", saveErr)
 				}

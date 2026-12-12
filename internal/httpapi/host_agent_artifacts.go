@@ -407,8 +407,8 @@ while [ "$#" -gt 0 ]; do
 done
 
 case "$TOKEN_FILE" in
-  ""|*"'"*|*[[:cntrl:]]*)
-    echo "invalid --token-file path (must not be empty or contain single quotes or control characters)" >&2
+  ""|*"'"*|*'\'*|*'%%'*|*[[:cntrl:]]*)
+    echo "invalid --token-file path (must not be empty or contain single quotes, backslashes, percent signs, or control characters)" >&2
     exit 2
     ;;
 esac

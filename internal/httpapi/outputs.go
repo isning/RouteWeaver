@@ -405,31 +405,18 @@ func (h *server) registerOutputs(r chi.Router) {
 				storeError(w, err)
 				return
 			}
-			currentOutput := v
-			if v.TokenDigest != "" {
-				revoked := v
-				revoked.Status = "revoked"
-				revoked.Token = ""
-				revoked.TokenDigest = ""
-				if e := h.s.CompareInputsAndPutWithToken(outputKind, v.ID, v, revoked, "feeds", v.TokenDigest, "", "", []store.RecordCompare{{Kind: intentKind, ID: id, Expected: expectedIntent}}, nil); e != nil {
-					outputAccessMutationError(w, e)
-					return
-				}
-				currentOutput = revoked
+			var optionalDeletes []store.RecordDelete
+			if hasDevices {
+				optionalDeletes = append(optionalDeletes, store.RecordDelete{Kind: devicesKind, ID: v.ID})
 			}
-			removals := []store.RecordDelete{{Kind: outputKind, ID: v.ID}}
-			compares := []store.RecordCompare{
-				{Kind: outputKind, ID: v.ID, Expected: currentOutput},
+			if hasIntent {
+				optionalDeletes = append(optionalDeletes, store.RecordDelete{Kind: intentKind, ID: id})
+			}
+			extraCompares := []store.RecordCompare{
 				{Kind: intentKind, ID: id, Expected: expectedIntent},
 				{Kind: devicesKind, ID: v.ID, Expected: expectedDevices},
 			}
-			if hasDevices {
-				removals = append(removals, store.RecordDelete{Kind: devicesKind, ID: v.ID})
-			}
-			if hasIntent {
-				removals = append(removals, store.RecordDelete{Kind: intentKind, ID: id})
-			}
-			if e := h.s.CompareSetsAndRemoveRecords(removals, compares, nil); e != nil {
+			if e := h.s.CompareInputsAndRemoveWithToken(outputKind, v.ID, v, "feeds", v.TokenDigest, optionalDeletes, extraCompares, nil); e != nil {
 				outputAccessMutationError(w, e)
 				return
 			}

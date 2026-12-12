@@ -430,15 +430,34 @@ func combineClientSingBoxRules(generated, userRules []any, ruleMode string) []an
 	return append(out, after...)
 }
 
+func singBoxRuleHasAuthUser(item any) bool {
+	m, ok := item.(map[string]any)
+	if !ok {
+		return false
+	}
+	if m["auth_user"] != nil {
+		return true
+	}
+	switch nested := m["rules"].(type) {
+	case []any:
+		for _, child := range nested {
+			if singBoxRuleHasAuthUser(child) {
+				return true
+			}
+		}
+	case []map[string]any:
+		for _, child := range nested {
+			if singBoxRuleHasAuthUser(child) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func combineServerSingBoxRules(generated, userRules []any, ruleMode string) []any {
 	var head, body, tail, mandatory []any
 	work := append([]any{}, generated...)
-	if len(work) > 0 {
-		if first, ok := work[0].(map[string]any); ok && first["action"] == "sniff" {
-			head = append(head, work[0])
-			work = work[1:]
-		}
-	}
 	if len(work) > 0 {
 		if last, ok := work[len(work)-1].(map[string]any); ok && len(last) == 1 && last["action"] == "reject" {
 			tail = append(tail, work[len(work)-1])
@@ -446,7 +465,11 @@ func combineServerSingBoxRules(generated, userRules []any, ruleMode string) []an
 		}
 	}
 	for _, item := range work {
-		if m, ok := item.(map[string]any); ok && m["auth_user"] != nil {
+		if m, ok := item.(map[string]any); ok && m["action"] == "sniff" {
+			head = append(head, item)
+			continue
+		}
+		if singBoxRuleHasAuthUser(item) {
 			mandatory = append(mandatory, item)
 			continue
 		}

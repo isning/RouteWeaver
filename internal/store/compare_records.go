@@ -36,6 +36,38 @@ func (s *Store) CompareSetsAndPutRecords(compares []RecordCompare, sets []Record
 	return s.compareSetsAndPutRecords(compares, sets, writes, nil)
 }
 
+// CompareSetsAndMutateRecords atomically verifies all compares and set
+// memberships, writes records, and removes specified records in one write
+// transaction. Every removal must exist; if a compare, set, or removal fails,
+// no changes are committed.
+func (s *Store) CompareSetsAndMutateRecords(compares []RecordCompare, sets []RecordSetCompare, writes []RecordWrite, removals []RecordDelete) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, e := s.beginWriteTx()
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	if e = s.compareRecordsTx(tx, compares, sets); e != nil {
+		return e
+	}
+	for _, w := range writes {
+		if e = s.putTx(tx, w.Kind, w.ID, w.Value); e != nil {
+			return e
+		}
+	}
+	for _, r := range removals {
+		n, err := s.deleteTx(tx, r.Kind, r.ID)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return ErrNotFound
+		}
+	}
+	return tx.Commit()
+}
+
 func (s *Store) compareSetsAndPutRecords(compares []RecordCompare, sets []RecordSetCompare, writes []RecordWrite, fence *ServicePolicyFence) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

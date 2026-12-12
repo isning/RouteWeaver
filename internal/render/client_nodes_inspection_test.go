@@ -6,6 +6,7 @@ import (
 	"encoding/pem"
 	"routeweaver/internal/domain"
 	"routeweaver/internal/render"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -299,4 +300,156 @@ func TestInspectNodesOnlyExtendedProtocols(t *testing.T) {
 	if got, err := render.InspectNodesOnly(mhTarget, render.NodesOnly, []domain.Artifact{{Path: "mihomo-nodes.json", Content: string(mhECHDoc)}}, allocs); err != nil || len(got) != 3 {
 		t.Fatalf("expected mihomo ech-opts on hysteria2/anytls/tuic to pass inspection, got len=%d err=%v", len(got), err)
 	}
+}
+
+func TestInspectNodesOnlyEndpointsValidationAndSecrets(t *testing.T) {
+	sbTarget := render.Target{AdapterID: "sing-box", Version: render.ClientSingBoxVersion}
+	wgPriv := base64.StdEncoding.EncodeToString(make([]byte, 32))
+	wgPub := base64.StdEncoding.EncodeToString(make([]byte, 32))
+	wgPSK := base64.StdEncoding.EncodeToString(bytesRepeat(0x42, 32))
+
+	t.Run("valid-openvpn-client-and-wireguard-protected-strings", func(t *testing.T) {
+		ovpnCertPEM, ovpnKeyPEM := serverCertificate(t, "vpn.example")
+		ovpnCertLines := strings.Split(strings.TrimSpace(ovpnCertPEM), "\n")
+		ovpnKeyLines := strings.Split(strings.TrimSpace(ovpnKeyPEM), "\n")
+		ovpnKeySecretLine := ovpnKeyLines[1]
+		profile := domain.ClientProfileIR{
+			SchemaVersion: "1.0",
+			ID:            "inspect-endpoints",
+			Name:          "Inspect Endpoints",
+			OwnerID:       "owner-1",
+			Revision:      "1",
+			Endpoints: []domain.ClientEndpoint{
+				{
+					ID:         "wg1",
+					OwnerID:    "owner-1",
+					Origin:     "imported",
+					Name:       "WG Node",
+					Connection: domain.Connection{Protocol: "wireguard", Host: "198.51.100.1", Port: 51820},
+					WireGuard: &domain.WireGuardOptions{
+						PrivateKey: wgPriv,
+						Addresses:  []string{"10.0.0.2/32"},
+						MTU:        1420,
+						Peers: []domain.WireGuardPeer{{
+							PublicKey:                  wgPub,
+							PreSharedKey:               wgPSK,
+							Endpoint:                   "198.51.100.1:51820",
+							AllowedIPs:                 []string{"0.0.0.0/0"},
+							PersistentKeepaliveSeconds: 25,
+						}},
+					},
+				},
+				{
+					ID:      "ovpn1",
+					OwnerID: "owner-1",
+					Origin:  "imported",
+					Name:    "OpenVPN TLS Node",
+					Connection: domain.Connection{
+						Protocol: "openvpn",
+						Host:     "198.51.100.50",
+						Port:     1194,
+						Username: "ovpn-user",
+						Password: "ovpn-secret-password",
+					},
+					OpenVPN: &domain.OpenVPNClientOptions{
+						Mode:    "tls",
+						Network: "udp",
+						Address: []string{"10.8.0.2/24"},
+						TLS: &domain.OpenVPNClientTLS{
+							ServerName:        "vpn.example",
+							PeerFingerprint:   []string{strings.Repeat("a", 64)},
+							ClientCertificate: ovpnCertLines,
+							ClientKey:         ovpnKeyLines,
+							ControlWrap: &domain.OpenVPNControlWrap{
+								Type: "tls_crypt",
+								Key:  []string{"-----BEGIN OpenVPN Static key V1-----", "OVPN_CTRL_WRAP_SECRET", "-----END OpenVPN Static key V1-----"},
+							},
+						},
+					},
+				},
+			},
+			DefaultAction: domain.ActionRef{Kind: "direct"},
+		}
+		res, err := render.DefaultClients().Render(profile, sbTarget, render.NodesOnly)
+		if err != nil {
+			t.Fatalf("render failed: %v", err)
+		}
+		inspected, err := render.InspectNodesOnly(sbTarget, render.NodesOnly, res.Artifacts, res.NameAllocations)
+		if err != nil {
+			t.Fatalf("InspectNodesOnly failed: %v", err)
+		}
+		if len(inspected) != 2 {
+			t.Fatalf("expected 2 inspected endpoints, got %d", len(inspected))
+		}
+		byID := map[string]render.InspectedNode{}
+		for _, n := range inspected {
+			byID[n.ID()] = n
+		}
+		wgSecrets := byID["wg1"].ProtectedStrings()
+		if !slices.Contains(wgSecrets, wgPriv) || !slices.Contains(wgSecrets, wgPSK) {
+			t.Fatalf("wireguard ProtectedStrings missing secrets: %#v", wgSecrets)
+		}
+		ovpnSecrets := byID["ovpn1"].ProtectedStrings()
+		for _, want := range []string{"ovpn-secret-password", ovpnKeySecretLine, "OVPN_CTRL_WRAP_SECRET"} {
+			if !slices.Contains(ovpnSecrets, want) {
+				t.Fatalf("openvpn-client ProtectedStrings missing %q: %#v", want, ovpnSecrets)
+			}
+		}
+	})
+
+	t.Run("negative-rejections", func(t *testing.T) {
+		allocs := map[string]domain.NameAllocation{"ep1": {OutputName: "ep1"}}
+		cases := []struct {
+			name string
+			body string
+		}{
+			{
+				name: "openvpn-tls-insecure",
+				body: `{"endpoints":[{"type":"openvpn-client","tag":"ep1","server":"198.51.100.50","server_port":1194,"tls":{"server_name":"vpn.example","insecure":true}}]}`,
+			},
+			{
+				name: "openvpn-unknown-top-field",
+				body: `{"endpoints":[{"type":"openvpn-client","tag":"ep1","server":"198.51.100.50","server_port":1194,"extra_unknown":true}]}`,
+			},
+			{
+				name: "openvpn-unknown-tls-field",
+				body: `{"endpoints":[{"type":"openvpn-client","tag":"ep1","server":"198.51.100.50","server_port":1194,"tls":{"unknown_key":"val"}}]}`,
+			},
+			{
+				name: "openvpn-bad-port-type",
+				body: `{"endpoints":[{"type":"openvpn-client","tag":"ep1","server":"198.51.100.50","server_port":"1194"}]}`,
+			},
+			{
+				name: "wireguard-unknown-top-field",
+				body: `{"endpoints":[{"type":"wireguard","tag":"ep1","system":false,"address":["10.0.0.2/32"],"private_key":"` + wgPriv + `","peers":[{"public_key":"` + wgPub + `","address":"198.51.100.1","port":51820,"allowed_ips":["0.0.0.0/0"]}],"extra":1}]}`,
+			},
+			{
+				name: "wireguard-unknown-peer-field",
+				body: `{"endpoints":[{"type":"wireguard","tag":"ep1","system":false,"address":["10.0.0.2/32"],"private_key":"` + wgPriv + `","peers":[{"public_key":"` + wgPub + `","address":"198.51.100.1","port":51820,"allowed_ips":["0.0.0.0/0"],"evil":true}]}]}`,
+			},
+			{
+				name: "wireguard-system-true",
+				body: `{"endpoints":[{"type":"wireguard","tag":"ep1","system":true,"address":["10.0.0.2/32"],"private_key":"` + wgPriv + `","peers":[{"public_key":"` + wgPub + `","address":"198.51.100.1","port":51820,"allowed_ips":["0.0.0.0/0"]}]}]}`,
+			},
+			{
+				name: "wireguard-bad-mtu-type",
+				body: `{"endpoints":[{"type":"wireguard","tag":"ep1","system":false,"address":["10.0.0.2/32"],"private_key":"` + wgPriv + `","mtu":"1420","peers":[{"public_key":"` + wgPub + `","address":"198.51.100.1","port":51820,"allowed_ips":["0.0.0.0/0"]}]}]}`,
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				if _, err := render.InspectNodesOnly(sbTarget, render.NodesOnly, []domain.Artifact{{Path: "sing-box-nodes.json", Content: tc.body}}, allocs); err == nil {
+					t.Fatalf("expected %s to be rejected by InspectNodesOnly", tc.name)
+				}
+			})
+		}
+	})
+}
+
+func bytesRepeat(b byte, n int) []byte {
+	out := make([]byte, n)
+	for i := range out {
+		out[i] = b
+	}
+	return out
 }

@@ -291,7 +291,7 @@ func TestHostAgentInstallScriptRejectsUnsafeTokenFile(t *testing.T) {
 	if err := os.WriteFile(scriptPath, script, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for _, bad := range []string{"/tmp/bad'quote", "/tmp/bad\nline", "/tmp/bad\rline"} {
+	for _, bad := range []string{"/tmp/bad'quote", "/tmp/bad\nline", "/tmp/bad\rline", `/tmp/bad\slash`, "/tmp/bad%n"} {
 		cmd := exec.Command("/bin/sh", scriptPath, "--control-plane", "https://panel.example.com", "--token-file", bad)
 		out, err := cmd.CombinedOutput()
 		if err == nil {

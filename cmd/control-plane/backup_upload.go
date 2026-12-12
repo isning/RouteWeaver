@@ -52,27 +52,41 @@ func runBackupUpload(ctx context.Context, args []string, stdin io.Reader, getenv
 	limits := backup.DefaultLimits()
 	limits.Duration = *timeout
 	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() > limits.ArchiveBytes {
+	if err != nil || !info.Mode().IsRegular() || !os.SameFile(sourceInfo, info) || info.Size() > limits.ArchiveBytes {
 		return errors.New("source must be a regular backup file within the archive limit")
 	}
 	ctx, cancel := context.WithTimeout(ctx, *timeout)
 	defer cancel()
+	// Copy once into a private spool so concurrent modifications to the source file
+	// cannot alter bytes between local verification and the write-once remote PUT.
+	spool, err := os.CreateTemp("", "routeweaver-backup-upload-*")
+	if err != nil {
+		return fmt.Errorf("create upload spool: %w", err)
+	}
+	spoolPath := spool.Name()
+	defer func() {
+		_ = spool.Close()
+		_ = os.Remove(spoolPath)
+	}()
 	digest := sha256.New()
-	n, err := io.Copy(digest, io.LimitReader(file, limits.ArchiveBytes+1))
+	n, err := io.Copy(io.MultiWriter(spool, digest), io.LimitReader(file, limits.ArchiveBytes+1))
 	if err != nil || n > limits.ArchiveBytes {
 		return errors.New("backup archive exceeds the upload limit or could not be read")
 	}
-	if _, err := file.Seek(0, io.SeekStart); err != nil {
+	if postInfo, statErr := file.Stat(); statErr != nil || !os.SameFile(info, postInfo) || postInfo.Size() != n || !postInfo.ModTime().Equal(info.ModTime()) {
+		return errors.New("backup archive changed while preparing upload")
+	}
+	if _, err := spool.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
-	prepared, err := backup.PreviewStream(ctx, io.LimitReader(file, n), password, limits)
+	prepared, err := backup.PreviewStream(ctx, io.LimitReader(spool, n), password, limits)
 	if err != nil {
 		return fmt.Errorf("backup verification failed: %w", err)
 	}
 	if err := prepared.Close(); err != nil {
 		return err
 	}
-	if _, err := file.Seek(0, io.SeekStart); err != nil {
+	if _, err := spool.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -89,7 +103,7 @@ func runBackupUpload(ctx context.Context, args []string, stdin io.Reader, getenv
 		}
 		return req, nil
 	}
-	req, err := makeRequest(http.MethodPut, io.LimitReader(file, n))
+	req, err := makeRequest(http.MethodPut, io.LimitReader(spool, n))
 	if err != nil {
 		return err
 	}

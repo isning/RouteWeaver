@@ -51,6 +51,14 @@ type subscriptionOriginView struct {
 var allowNonPublicSubscriptionOriginForTest bool
 
 func CanonicalSubscriptionOrigin(raw string) (string, error) {
+	return canonicalSubscriptionOrigin(raw, true)
+}
+
+func canonicalFallbackSubscriptionOrigin(raw string) (string, error) {
+	return canonicalSubscriptionOrigin(raw, false)
+}
+
+func canonicalSubscriptionOrigin(raw string, requirePublicHost bool) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return "", nil
@@ -66,7 +74,7 @@ func CanonicalSubscriptionOrigin(raw string) (string, error) {
 	if err != nil {
 		return "", errors.New("invalid subscription address")
 	}
-	if !allowNonPublicSubscriptionOriginForTest {
+	if requirePublicHost && !allowNonPublicSubscriptionOriginForTest {
 		parsedOrigin, parseErr := url.Parse(origin)
 		if parseErr != nil || resources.PublicHostname(parsedOrigin.Hostname()) != nil {
 			return "", errors.New("subscription origin must use a public hostname or IP address")
@@ -317,10 +325,22 @@ func (h *server) writeOutputAccess(w http.ResponseWriter, v Output) {
 		return
 	}
 	origin := record.EffectiveOrigin
+	usingPublicOriginFallback := false
 	if origin == "" {
-		origin = h.defaultSubscriptionOrigin()
+		if h.opts.SubscriptionPublicOrigin != "" {
+			origin = h.opts.SubscriptionPublicOrigin
+		} else {
+			origin = h.opts.PublicOrigin
+			usingPublicOriginFallback = true
+		}
 	}
-	if _, err := CanonicalSubscriptionOrigin(origin); err != nil {
+	var originErr error
+	if usingPublicOriginFallback {
+		_, originErr = canonicalFallbackSubscriptionOrigin(origin)
+	} else {
+		_, originErr = CanonicalSubscriptionOrigin(origin)
+	}
+	if originErr != nil {
 		fail(w, 500, "invalid subscription origin")
 		return
 	}

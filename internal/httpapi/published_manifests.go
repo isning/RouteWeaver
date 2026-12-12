@@ -105,10 +105,12 @@ func (h *server) preparePublishedManifest(proof *preparedFleet, deployment Serve
 		return domain.PublishedManifest{}, e
 	}
 	isInstDeploy := strings.HasPrefix(deployment.ID, "instdeploy_")
-	deploymentListeners := map[string]bool{}
-	for _, p := range deployment.IR.Programs {
-		if p.Listener.ID != "" {
-			deploymentListeners[p.Listener.ID] = true
+	var pathRevisions map[string]string
+	if isInstDeploy {
+		var err error
+		pathRevisions, err = h.computeDeploymentPathRevisions(proof, deployment)
+		if err != nil {
+			return domain.PublishedManifest{}, err
 		}
 	}
 	routes := []domain.PublishedRoute{}
@@ -119,12 +121,7 @@ func (h *server) preparePublishedManifest(proof *preparedFleet, deployment Serve
 		}
 		matched := route.DeploymentID == deployment.ID
 		if !matched && isInstDeploy {
-			for _, epID := range route.EndpointIDs {
-				if deploymentListeners[epID] {
-					matched = true
-					break
-				}
-			}
+			matched = pathRevisions[route.ID] != ""
 		}
 		if matched {
 			routes = append(routes, route)
@@ -148,6 +145,8 @@ func (h *server) preparePublishedManifest(proof *preparedFleet, deployment Serve
 				if err := h.fleetRead(proof, "managed-endpoints", id, &remoteEP, false); err == nil {
 					endpoints = append(endpoints, remoteEP)
 					found = true
+				} else if !errors.Is(err, store.ErrNotFound) {
+					return domain.PublishedManifest{}, err
 				}
 			}
 			if !found {
@@ -169,14 +168,6 @@ func (h *server) preparePublishedManifest(proof *preparedFleet, deployment Serve
 					}
 				}
 			}
-		}
-	}
-	var pathRevisions map[string]string
-	if isInstDeploy {
-		var err error
-		pathRevisions, err = h.computeDeploymentPathRevisions(proof, deployment)
-		if err != nil {
-			return domain.PublishedManifest{}, err
 		}
 	}
 	var programs []domain.ServerProgram

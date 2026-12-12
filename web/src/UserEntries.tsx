@@ -465,8 +465,10 @@ function UserEntryTask({
                                 href={
                                   !open || pending
                                     ? undefined
-                                    : g.publishedRouteId.startsWith("path_") || g.deploymentId?.startsWith("path_")
-                                      ? `#published-routes?line=${encodeURIComponent(g.publishedRouteId)}&user=${encodeURIComponent(user!.id)}`
+                                    : g.publishedRouteId.startsWith("path_") ||
+                                        g.deploymentId?.startsWith("path_") ||
+                                        g.deploymentId?.startsWith("instdeploy_")
+                                      ? `#published-routes?line=${encodeURIComponent(g.publishedRouteId)}`
                                       : `#routes?${g.deploymentId ? `deployment=${encodeURIComponent(g.deploymentId)}&` : ""}line=${encodeURIComponent(g.publishedRouteId)}&user=${encodeURIComponent(user!.id)}`
                                 }
                                 aria-disabled={!open || pending}

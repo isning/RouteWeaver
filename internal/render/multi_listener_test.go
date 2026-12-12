@@ -1640,3 +1640,183 @@ func TestMultiListenerXrayBalancersAndSingBoxOutboundsAndDefaultResolver(t *test
 		}
 	})
 }
+
+type xrayDomainStrategyTestAdapter struct {
+	render.ManagedXrayServer
+	strategies map[string]string
+}
+
+func (a xrayDomainStrategyTestAdapter) RenderServer(p domain.ServerProgram) (any, error) {
+	raw, err := a.ManagedXrayServer.RenderServer(p)
+	if err != nil {
+		return nil, err
+	}
+	if ds, ok := a.strategies[p.Listener.ID]; ok {
+		doc := raw.(map[string]any)
+		routing := doc["routing"].(map[string]any)
+		routing["domainStrategy"] = ds
+	}
+	return raw, nil
+}
+
+func TestMultiListenerXrayRejectsConflictingDomainStrategyAndObservatory(t *testing.T) {
+	makePair := func() (domain.ServerProgram, domain.ServerProgram) {
+		p1 := managedXrayOverrideProgram("socks")
+		p1.Instance.ID = "core-xray-conflict"
+		p1.Listener.ID = "entry-a"
+		p1.Listener.InstanceID = p1.Instance.ID
+		p1.Listener.Connection.Port = 19501
+		p1.Connectors = []domain.ServerConnector{
+			{ID: "c1", Connection: domain.Connection{Protocol: "socks", Host: "198.51.100.1", Port: 1080}},
+			{ID: "c2", Connection: domain.Connection{Protocol: "socks", Host: "198.51.100.2", Port: 1080}},
+		}
+
+		p2 := managedXrayOverrideProgram("socks")
+		p2.Instance = p1.Instance
+		p2.Listener.ID = "entry-b"
+		p2.Listener.InstanceID = p1.Instance.ID
+		p2.Listener.Connection.Port = 19502
+		p2.Principals[0].SubjectID = "sub_carol_conflict"
+		p2.Principals[0].AccountID = "carol"
+		p2.Principals[0].Credential = domain.PrincipalCredential{Username: "sub_carol_conflict", Password: "pw-3"}
+		p2.Principals[1].SubjectID = "sub_dave_conflict"
+		p2.Principals[1].AccountID = "dave"
+		p2.Principals[1].Credential = domain.PrincipalCredential{Username: "sub_dave_conflict", Password: "pw-4"}
+		p2.Connectors = []domain.ServerConnector{
+			{ID: "c3", Connection: domain.Connection{Protocol: "socks", Host: "198.51.100.3", Port: 1080}},
+			{ID: "c4", Connection: domain.Connection{Protocol: "socks", Host: "198.51.100.4", Port: 1080}},
+		}
+		return p1, p2
+	}
+
+	t.Run("conflicting-observatory-probeUrl", func(t *testing.T) {
+		p1, p2 := makePair()
+		p1.Balancers = []domain.ServerBalancer{{
+			ID: "pool", Name: "Pool", Kind: "url-test", ConnectorIDs: []string{"c1", "c2"},
+			ProbeURL: "https://probe-a.example/health", IntervalSeconds: 30,
+		}}
+		p1.DefaultAction = domain.ActionRef{Kind: "balancer", Ref: "pool"}
+		p2.Balancers = []domain.ServerBalancer{{
+			ID: "pool", Name: "Pool", Kind: "url-test", ConnectorIDs: []string{"c3", "c4"},
+			ProbeURL: "https://probe-b.example/health", IntervalSeconds: 30,
+		}}
+		p2.DefaultAction = domain.ActionRef{Kind: "balancer", Ref: "pool"}
+
+		_, err := render.DefaultServers().Render(domain.ServerDeploymentIR{
+			SchemaVersion: "1.0", ID: "xray-obs-url-conflict", TopologyRevision: "r1",
+			Programs: []domain.ServerProgram{p1, p2},
+		})
+		if err == nil || !strings.Contains(err.Error(), "conflicting Xray observatory probeUrl") {
+			t.Fatalf("expected conflicting observatory probeUrl error, got %v", err)
+		}
+	})
+
+	t.Run("conflicting-observatory-probeInterval", func(t *testing.T) {
+		p1, p2 := makePair()
+		p1.Balancers = []domain.ServerBalancer{{
+			ID: "pool", Name: "Pool", Kind: "url-test", ConnectorIDs: []string{"c1", "c2"},
+			ProbeURL: "https://probe.example/health", IntervalSeconds: 30,
+		}}
+		p1.DefaultAction = domain.ActionRef{Kind: "balancer", Ref: "pool"}
+		p2.Balancers = []domain.ServerBalancer{{
+			ID: "pool", Name: "Pool", Kind: "url-test", ConnectorIDs: []string{"c3", "c4"},
+			ProbeURL: "https://probe.example/health", IntervalSeconds: 60,
+		}}
+		p2.DefaultAction = domain.ActionRef{Kind: "balancer", Ref: "pool"}
+
+		_, err := render.DefaultServers().Render(domain.ServerDeploymentIR{
+			SchemaVersion: "1.0", ID: "xray-obs-interval-conflict", TopologyRevision: "r1",
+			Programs: []domain.ServerProgram{p1, p2},
+		})
+		if err == nil || !strings.Contains(err.Error(), "conflicting Xray observatory probeInterval") {
+			t.Fatalf("expected conflicting observatory probeInterval error, got %v", err)
+		}
+	})
+
+	t.Run("conflicting-burstObservatory-pingConfig", func(t *testing.T) {
+		p1, p2 := makePair()
+		p1.Balancers = []domain.ServerBalancer{{
+			ID: "pool", Name: "Pool", Kind: "url-test", Strategy: "leastLoad", ConnectorIDs: []string{"c1", "c2"},
+			ProbeURL: "https://probe-a.example/health", IntervalSeconds: 30,
+		}}
+		p1.DefaultAction = domain.ActionRef{Kind: "balancer", Ref: "pool"}
+		p2.Balancers = []domain.ServerBalancer{{
+			ID: "pool", Name: "Pool", Kind: "url-test", Strategy: "leastLoad", ConnectorIDs: []string{"c3", "c4"},
+			ProbeURL: "https://probe-b.example/health", IntervalSeconds: 30,
+		}}
+		p2.DefaultAction = domain.ActionRef{Kind: "balancer", Ref: "pool"}
+
+		_, err := render.DefaultServers().Render(domain.ServerDeploymentIR{
+			SchemaVersion: "1.0", ID: "xray-burst-conflict", TopologyRevision: "r1",
+			Programs: []domain.ServerProgram{p1, p2},
+		})
+		if err == nil || !strings.Contains(err.Error(), "conflicting Xray burstObservatory pingConfig") {
+			t.Fatalf("expected conflicting burstObservatory pingConfig error, got %v", err)
+		}
+	})
+
+	t.Run("conflicting-observatory-and-burstObservatory", func(t *testing.T) {
+		p1, p2 := makePair()
+		p1.Balancers = []domain.ServerBalancer{{
+			ID: "pool", Name: "Pool", Kind: "url-test", ConnectorIDs: []string{"c1", "c2"},
+			ProbeURL: "https://probe-a.example/health", IntervalSeconds: 30,
+		}}
+		p1.DefaultAction = domain.ActionRef{Kind: "balancer", Ref: "pool"}
+		p2.Balancers = []domain.ServerBalancer{{
+			ID: "pool", Name: "Pool", Kind: "url-test", Strategy: "leastLoad", ConnectorIDs: []string{"c3", "c4"},
+			ProbeURL: "https://probe-b.example/health", IntervalSeconds: 30,
+		}}
+		p2.DefaultAction = domain.ActionRef{Kind: "balancer", Ref: "pool"}
+
+		_, err := render.DefaultServers().Render(domain.ServerDeploymentIR{
+			SchemaVersion: "1.0", ID: "xray-obs-burst-conflict", TopologyRevision: "r1",
+			Programs: []domain.ServerProgram{p1, p2},
+		})
+		if err == nil || !strings.Contains(err.Error(), "conflicting Xray observatory probeUrl and burstObservatory destination") {
+			t.Fatalf("expected conflicting observatory vs burstObservatory error, got %v", err)
+		}
+	})
+
+	t.Run("conflicting-non-AsIs-domainStrategy", func(t *testing.T) {
+		p1, p2 := makePair()
+		p1.Connectors, p2.Connectors = nil, nil
+		reg := render.NewServers(xrayDomainStrategyTestAdapter{
+			strategies: map[string]string{
+				"entry-a": "IPIfNonMatch",
+				"entry-b": "IPOnDemand",
+			},
+		})
+		_, err := reg.Render(domain.ServerDeploymentIR{
+			SchemaVersion: "1.0", ID: "xray-ds-conflict", TopologyRevision: "r1",
+			Programs: []domain.ServerProgram{p1, p2},
+		})
+		if err == nil || !strings.Contains(err.Error(), "conflicting Xray routing domainStrategy") {
+			t.Fatalf("expected conflicting domainStrategy error, got %v", err)
+		}
+	})
+
+	t.Run("non-conflicting-AsIs-and-IPIfNonMatch-domainStrategy", func(t *testing.T) {
+		p1, p2 := makePair()
+		p1.Connectors, p2.Connectors = nil, nil
+		reg := render.NewServers(xrayDomainStrategyTestAdapter{
+			strategies: map[string]string{
+				"entry-a": "AsIs",
+				"entry-b": "IPIfNonMatch",
+			},
+		})
+		artifacts, err := reg.Render(domain.ServerDeploymentIR{
+			SchemaVersion: "1.0", ID: "xray-ds-ok", TopologyRevision: "r1",
+			Programs: []domain.ServerProgram{p1, p2},
+		})
+		if err != nil {
+			t.Fatalf("expected AsIs + IPIfNonMatch to merge cleanly, got %v", err)
+		}
+		var doc map[string]any
+		if err := json.Unmarshal([]byte(artifacts[0].Content), &doc); err != nil {
+			t.Fatal(err)
+		}
+		if got := doc["routing"].(map[string]any)["domainStrategy"]; got != "IPIfNonMatch" {
+			t.Fatalf("expected merged domainStrategy IPIfNonMatch, got %#v", got)
+		}
+	})
+}

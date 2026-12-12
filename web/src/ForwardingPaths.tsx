@@ -814,6 +814,7 @@ export function ForwardingPathsPage() {
     connectorId: string;
   } | null>(null);
   const consumedEntryParam = useRef<string | null>(null);
+  const consumedLineParam = useRef<string | null>(null);
   const pathsQuery = useQuery({
     queryKey: ["forwarding-paths"],
     queryFn: () => list<ForwardingPathRecord>("/forwarding-paths"),
@@ -875,6 +876,19 @@ export function ForwardingPathsPage() {
       exitRules: [],
     });
   }, [inventory.endpoints, inventory.instances, inventory.hosts]);
+
+  // Support deep link from UserEntries: #published-routes?line=<pathId>
+  useEffect(() => {
+    const queryPart = location.hash.split("?")[1];
+    if (!queryPart || !paths.length) return;
+    const params = new URLSearchParams(queryPart);
+    const line = params.get("line");
+    if (!line || consumedLineParam.current === line) return;
+    const target = paths.find((p) => p.id === line);
+    if (!target) return;
+    consumedLineParam.current = line;
+    setPrincipalsTargetId(target.id);
+  }, [paths]);
 
   const pendingInstances = useMemo(
     () => instanceDeployments.filter((d) => d.status === "pending" || d.status === "error"),
@@ -1849,6 +1863,7 @@ export function ForwardingPathsPage() {
       </QueryState>
 
       <PathPrincipalsDialog
+        key={principalsTargetId ?? "closed"}
         pathRecord={principalsTarget}
         open={!!principalsTarget}
         onClose={() => setPrincipalsTargetId(null)}

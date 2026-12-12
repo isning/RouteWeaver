@@ -337,6 +337,10 @@ func (s *ProcessSupervisor) Activate(ctx context.Context, st Staged) error {
 		}
 		cmd.ExtraFiles = processIO.ExtraFiles
 	}
+	var afterStart func()
+	if processIO != nil && processIO.AfterStart != nil {
+		afterStart = processIO.AfterStart
+	}
 	done, startErr := startLockedProcess(cmd, func() {
 		_ = stdoutDiagnostic.Close()
 		_ = stdoutRaw.Close()
@@ -345,7 +349,7 @@ func (s *ProcessSupervisor) Activate(ctx context.Context, st Staged) error {
 		if processIO != nil && processIO.OnExit != nil {
 			processIO.OnExit()
 		}
-	})
+	}, afterStart)
 	if startErr != nil {
 		if processIO != nil && processIO.OnExit != nil {
 			processIO.OnExit()
@@ -355,9 +359,6 @@ func (s *ProcessSupervisor) Activate(ctx context.Context, st Staged) error {
 		p.Absent = true
 		_ = writeJSON(processFile(st.Root), p)
 		return errors.New("owned process launch failed")
-	}
-	if processIO != nil && processIO.AfterStart != nil {
-		processIO.AfterStart()
 	}
 	// Until the durable identity is complete, terminate only the direct child
 	// handle we just created if setup fails. Never leave an untracked success.
@@ -458,7 +459,7 @@ func (s *ProcessSupervisor) recordStartupAbsence(root string, p processRecord) e
 // goroutine so Linux PR_SET_PDEATHSIG is bound to a thread that lives for the
 // entire lifetime of the child and cannot be spuriously triggered by Go M
 // thread recycling.
-func startLockedProcess(cmd *exec.Cmd, onExit func()) (<-chan error, error) {
+func startLockedProcess(cmd *exec.Cmd, onExit func(), afterStart ...func()) (<-chan error, error) {
 	started := make(chan error, 1)
 	done := make(chan error, 1)
 	go func() {
@@ -467,6 +468,11 @@ func startLockedProcess(cmd *exec.Cmd, onExit func()) (<-chan error, error) {
 		if err := cmd.Start(); err != nil {
 			started <- err
 			return
+		}
+		for _, fn := range afterStart {
+			if fn != nil {
+				fn()
+			}
 		}
 		started <- nil
 		err := cmd.Wait()

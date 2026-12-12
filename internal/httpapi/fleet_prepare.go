@@ -188,10 +188,10 @@ func (h *server) prepareFleetWithOverlay(in fleet.Input, writes []store.RecordWr
 		}
 	}
 	isInstDeploy := strings.HasPrefix(in.DeploymentID, "instdeploy_")
-	deploymentListeners := map[string]bool{}
-	for _, prog := range p.Deployment.IR.Programs {
-		if prog.Listener.ID != "" {
-			deploymentListeners[prog.Listener.ID] = true
+	if isInstDeploy && in.Action != "stop" {
+		p.PathRevisions, e = h.computeDeploymentPathRevisions(&p, p.Deployment)
+		if e != nil {
+			return p, e
 		}
 	}
 	allRoutes, e := h.fleetList(&p, "published-routes")
@@ -205,21 +205,10 @@ func (h *server) prepareFleetWithOverlay(in fleet.Input, writes []store.RecordWr
 		}
 		matched := route.DeploymentID == in.DeploymentID
 		if !matched && isInstDeploy {
-			for _, epID := range route.EndpointIDs {
-				if deploymentListeners[epID] {
-					matched = true
-					break
-				}
-			}
+			matched = p.PathRevisions[route.ID] != ""
 		}
 		if matched {
 			p.Routes = append(p.Routes, route)
-		}
-	}
-	if isInstDeploy && in.Action != "stop" {
-		p.PathRevisions, e = h.computeDeploymentPathRevisions(&p, p.Deployment)
-		if e != nil {
-			return p, e
 		}
 	}
 	// Principal eligibility and resolved forwarding-path inputs form one authority

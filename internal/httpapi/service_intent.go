@@ -3,7 +3,6 @@ package httpapi
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"github.com/go-chi/chi/v5"
 	"math"
@@ -421,11 +420,7 @@ func (h *server) processInstanceDeploymentServiceHeartbeat(
 		store.RecordCompare{Kind: "agent-service-receipts", ID: desired.InstanceID, Expected: receipt},
 	)
 	commitWithFence := func(f store.ServicePolicyFence, writes []store.RecordWrite) error {
-		err := h.s.CompareServicePolicyAndPutRecords(f, compares, prepared.Sets, writes)
-		if errors.Is(err, store.ErrConflict) {
-			return h.blockService(intent, desired, "review_required")
-		}
-		return err
+		return h.s.CompareServicePolicyAndPutRecords(f, compares, prepared.Sets, writes)
 	}
 	if !live {
 		if intent.AutomaticAttempts >= 3 {
@@ -612,9 +607,6 @@ func (h *server) requeueInstanceDeploymentTarget(
 			{Kind: "agent-service-intents", ID: d.InstanceID, Value: nextIntent},
 		}, nil
 	})
-	if errors.Is(err, store.ErrConflict) {
-		return h.blockService(intent, desired, "review_required")
-	}
 	return err
 }
 

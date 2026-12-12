@@ -520,3 +520,38 @@ func TestSubscriptionDefaultOriginCanBeCheckedWithoutTemplate(t *testing.T) {
 		t.Fatalf("changed default subscription reused old proof: %d", code)
 	}
 }
+
+func TestWriteOutputAccessAllowsPrivatePublicOriginFallback(t *testing.T) {
+	s := subscriptionTestStore(t)
+	now := time.Now().UTC()
+	h := NewWithOptions(s, render.Default(), Options{
+		AdminToken:   subscriptionTestAdmin,
+		PublicOrigin: "https://192.168.1.10",
+	})
+	token, err := auth.Token()
+	if err != nil {
+		t.Fatal(err)
+	}
+	output := Output{ID: "lan-feed", Name: "LAN feed", Status: "published", Token: token, TokenDigest: auth.Digest(token), Artifacts: []domain.Artifact{{Content: `{"fixture":true}`}}}
+	if err = s.PutUser(domain.User{ID: "operator", Name: "Operator", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Put("accounts", "operator", store.Account{ID: "operator", Name: "Operator", Role: "admin"}); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Put("entitlements", "operator", service.Entitlement{UserID: "operator", StartsAt: now.Add(-time.Hour), Cycle: service.CyclePolicy{Mode: "none", Anchor: now.Add(-time.Hour)}}); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.CompareAndPutWithToken(store.TenantKind("operator", "outputs"), output.ID, nil, output, "feeds", "", output.TokenDigest, "operator/"+output.ID); err != nil {
+		t.Fatal(err)
+	}
+	code, access := subscriptionRequest(t, h, "GET", "/api/me/outputs/lan-feed/access", nil, true)
+	if code != 200 || access["feedURL"] != "https://192.168.1.10/feed/"+token {
+		t.Fatalf("private PublicOrigin fallback failed: %d %#v", code, access)
+	}
+	// Explicitly configuring a non-public subscription origin must still be rejected.
+	code, _ = subscriptionRequest(t, h, "PUT", "/api/admin/subscription-origin", map[string]any{"origin": "https://192.168.1.10", "expectedRevision": 0}, true)
+	if code != 400 {
+		t.Fatalf("explicit private subscription origin accepted: %d", code)
+	}
+}

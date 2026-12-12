@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -217,7 +218,7 @@ func TestHostDriverRestartsCrashedWorkerWithBackoff(t *testing.T) {
 	defer cancel()
 	tr := &hostFixtureTransport{updates: make(chan hostFixtureUpdate, 8), calls: make(chan int, 16)}
 	attempts := make(chan int, 8)
-	var count int
+	var count atomic.Int32
 	done := make(chan error, 1)
 	go func() {
 		done <- RunHostDriver(ctx, tr, HostDriverOptions{
@@ -226,9 +227,9 @@ func TestHostDriverRestartsCrashedWorkerWithBackoff(t *testing.T) {
 			PollInterval:    2 * time.Millisecond,
 			ShutdownTimeout: time.Second,
 			StartInstance: func(ctx context.Context, a controlprotocol.HostAssignment) error {
-				count++
-				attempts <- count
-				if count < 3 {
+				n := count.Add(1)
+				attempts <- int(n)
+				if n < 3 {
 					return errors.New("synthetic crash")
 				}
 				<-ctx.Done()
@@ -251,7 +252,7 @@ func TestHostDriverRestartsCrashedWorkerWithBackoff(t *testing.T) {
 		case <-tr.calls:
 			tr.updates <- hostFixtureUpdate{manifest: hostTestManifest(hostTestAssignment("a"))}
 		case <-deadline.C:
-			t.Fatalf("crashed worker did not recover with backoff (attempts=%d)", count)
+			t.Fatalf("crashed worker did not recover with backoff (attempts=%d)", count.Load())
 		}
 	}
 }

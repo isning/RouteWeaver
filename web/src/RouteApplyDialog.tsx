@@ -108,13 +108,6 @@ export function RouteApplyDialog({
     }
   }, [fingerprintKey]);
 
-  const handleClose = () => {
-    setDeployError(null);
-    setDeployResult(null);
-    operationIdRef.current = null;
-    onClose();
-  };
-
   const deployMutation = useMutation({
     mutationFn: async () => {
       const lease = Number.parseInt(leaseSeconds.trim(), 10);
@@ -165,9 +158,18 @@ export function RouteApplyDialog({
     },
   });
 
+  const handleClose = () => {
+    if (deployMutation.isPending) return;
+    setDeployError(null);
+    setDeployResult(null);
+    operationIdRef.current = null;
+    onClose();
+  };
+
   return (
     <TaskDialog
       open={open}
+      pending={deployMutation.isPending}
       onOpenChange={(next) => {
         if (!next) handleClose();
       }}

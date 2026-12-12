@@ -161,10 +161,12 @@ func (s *Store) CloseSupersededInstanceBudgets(instance string, activatedAt, now
 		}
 		req := AdmissionRequest{
 			AdmittedBytes:   b.SettledRaw,
-			UploadBytes:     b.SettledUpload,
-			DownloadBytes:   b.SettledDownload,
 			DirectionsKnown: b.DirectionsKnown,
 			Final:           true,
+		}
+		if b.DirectionsKnown {
+			req.UploadBytes = b.SettledUpload
+			req.DownloadBytes = b.SettledDownload
 		}
 		if err := s.settleAdmissionBudgetWithSource(tx, &b, req, now, "generation-superseded"); err != nil {
 			if errors.Is(err, ErrAdmissionEvidence) || errors.Is(err, ErrConflict) {

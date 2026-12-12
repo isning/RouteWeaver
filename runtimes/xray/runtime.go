@@ -358,8 +358,10 @@ type flow struct {
 	admitted      uint64
 	upload        uint64
 	download      uint64
-	renewNow      chan struct{}
-	budgetChanged chan struct{}
+	renewNow       chan struct{}
+	budgetChanged  chan struct{}
+	renewEpoch     uint64
+	renewCompleted uint64
 	link          *transport.Link
 	cleanup       func()
 	closed        bool
@@ -471,6 +473,8 @@ func (f *flow) renew() {
 		}
 		ask, cancel := context.WithTimeout(f.ctx, min(2*time.Second, left))
 		f.mu.Lock()
+		f.renewEpoch++
+		startedEpoch := f.renewEpoch
 		request := f.request
 		request.AdmittedBytes = f.admitted
 		request.UploadBytes = f.upload
@@ -507,6 +511,7 @@ func (f *flow) renew() {
 		budgetValid := lease.ByteBudget == nil || (*lease.ByteBudget > f.admitted && (f.lease.ByteBudget == nil || *lease.ByteBudget >= *f.lease.ByteBudget))
 		if same && budgetValid {
 			f.lease = lease
+			f.renewCompleted = startedEpoch
 			close(f.budgetChanged)
 			f.budgetChanged = make(chan struct{})
 		}
@@ -582,7 +587,8 @@ func (f *flow) reserveExactBytes(exact int32, upload bool) error {
 		return nil
 	}
 	need := uint64(exact)
-	waitedForRenew := false
+	var waitEpoch uint64
+	waitingForRenew := false
 	for {
 		f.mu.Lock()
 		if f.closed || f.ctx.Err() != nil {
@@ -592,9 +598,13 @@ func (f *flow) reserveExactBytes(exact int32, upload bool) error {
 		if f.lease.ByteBudget != nil {
 			left := *f.lease.ByteBudget - f.admitted
 			if left < need {
-				if waitedForRenew {
+				if waitingForRenew && f.renewCompleted > waitEpoch {
 					f.mu.Unlock()
 					return errors.New("managed byte budget exceeded")
+				}
+				if !waitingForRenew {
+					waitEpoch = f.renewEpoch
+					waitingForRenew = true
 				}
 				ch := f.budgetChanged
 				f.mu.Unlock()
@@ -607,7 +617,6 @@ func (f *flow) reserveExactBytes(exact int32, upload bool) error {
 					return f.ctx.Err()
 				case <-ch:
 				}
-				waitedForRenew = true
 				continue
 			}
 		}

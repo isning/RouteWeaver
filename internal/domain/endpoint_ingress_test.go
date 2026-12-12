@@ -1,6 +1,7 @@
 package domain_test
 
 import (
+	"strings"
 	"testing"
 
 	"routeweaver/internal/domain"
@@ -153,7 +154,7 @@ func TestEndpointIngressEdgeTLSProtocolAllowlist(t *testing.T) {
 			t.Errorf("expected edge TLS to be rejected for protocol %q", proto)
 		}
 	}
-	allowed := []string{"vless", "vmess", "trojan", "http", "anytls"}
+	allowed := []string{"vless", "vmess", "trojan", "http", "anytls", "naive"}
 	for _, proto := range allowed {
 		conn := domain.Connection{Protocol: proto, Host: "127.0.0.1", Port: 443}
 		auth := "principals"
@@ -176,7 +177,12 @@ func TestEndpointIngressEdgeTLSProtocolAllowlist(t *testing.T) {
 				}},
 			},
 		}
-		if err := domain.ValidateServerListener(prog); err != nil {
+		err := domain.ValidateServerListener(prog)
+		if proto == "naive" {
+			if err != nil && strings.Contains(err.Error(), "edge TLS termination") {
+				t.Errorf("expected edge TLS to be allowed for protocol %q, got %v", proto, err)
+			}
+		} else if err != nil {
 			t.Errorf("expected edge TLS to be allowed for protocol %q, got %v", proto, err)
 		}
 	}

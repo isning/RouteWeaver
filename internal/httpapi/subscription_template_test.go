@@ -820,12 +820,18 @@ func TestSubscriptionTemplateRejectsXHwidHeadersAndCachesRegexes(t *testing.T) {
 		}
 	}
 	tmpl := "https://sub.example.com/custom/{token}"
-	first := compiledSubscriptionTemplates.get(101, tmpl)
-	second := compiledSubscriptionTemplates.get(101, tmpl)
+	srvA := &server{}
+	srvB := &server{}
+	first := srvA.subscriptionTemplates.get(101, tmpl)
+	second := srvA.subscriptionTemplates.get(101, tmpl)
 	if len(first) == 0 || len(first) != len(second) || first[0].pattern != second[0].pattern {
 		t.Fatal("compiled template regexes were not cached for the same revision")
 	}
-	third := compiledSubscriptionTemplates.get(102, tmpl)
+	other := srvB.subscriptionTemplates.get(101, "https://other.example.com/custom/{token}")
+	if len(other) == 0 || srvA.subscriptionTemplates.get(101, tmpl)[0].pattern != first[0].pattern {
+		t.Fatal("separate server instances must not thrash each other's template regex cache")
+	}
+	third := srvA.subscriptionTemplates.get(102, tmpl)
 	if third[0].pattern == first[0].pattern {
 		t.Fatal("compiled template cache did not refresh on revision change")
 	}

@@ -74,6 +74,7 @@ type server struct {
 	mu                       sync.Mutex
 	attempts                 map[string]attempt
 	subscriptionVerification *subscriptionVerification
+	subscriptionTemplates    subscriptionTemplateRegexCache
 }
 type attempt struct {
 	Count int

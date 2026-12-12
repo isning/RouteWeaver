@@ -26,6 +26,9 @@ func TestBackupScheduleRetriesOldIntervalBeforeRunningNext(t *testing.T) {
 		backupScheduleState{}, func(state backupScheduleState) error {
 			if state.LastAttempt != nil {
 				results = append(results, state.LastAttempt.Outcome)
+				if state.LastAttempt.Outcome == "failed" {
+					clock = clock.Add(backupRetryBackoff(1))
+				}
 			}
 			return nil
 		}, defaultScheduleSettings, func(slot time.Time) error {
@@ -211,5 +214,56 @@ func TestBackupScheduleExponentialBackoffOnFailure(t *testing.T) {
 	want := []time.Time{base, base.Add(2 * time.Minute), base.Add(6 * time.Minute)}
 	if !reflect.DeepEqual(attemptTimes, want) {
 		t.Fatalf("retry attempt times %v, want %v", attemptTimes, want)
+	}
+}
+
+func TestBackupScheduleRetryBackoffMeasuredFromCompletionTime(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	base := time.Date(2026, 11, 19, 8, 0, 0, 0, time.UTC)
+	clock := base
+	ticks := make(chan time.Time, 8)
+	for i := 0; i < 4; i++ {
+		ticks <- base
+	}
+	var attemptTimes []time.Time
+	var lastFinished time.Time
+	step := 0
+	err := runBackupScheduleLoop(ctx, time.Hour, func() time.Time { return clock }, ticks, io.Discard,
+		backupScheduleState{}, func(state backupScheduleState) error {
+			if state.LastAttempt != nil {
+				lastFinished = state.LastAttempt.FinishedAt
+			}
+			return nil
+		}, func() (backup.ScheduleSettings, error) {
+			if step > 0 {
+				clock = clock.Add(time.Minute)
+			}
+			step++
+			if step > 4 {
+				cancel()
+			}
+			return backup.ScheduleSettings{}, nil
+		}, func(slot time.Time) error {
+			attemptTimes = append(attemptTimes, clock)
+			if len(attemptTimes) == 1 {
+				// Simulate a 5-minute run before failing.
+				clock = clock.Add(5 * time.Minute)
+				return errors.New("slow remote timeout")
+			}
+			cancel()
+			return nil
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Attempt 1 starts at T+0m and finishes at T+5m. Backoff (2m) must anchor to T+5m,
+	// so T+6m is skipped and attempt 2 runs at T+7m.
+	want := []time.Time{base, base.Add(7 * time.Minute)}
+	if !reflect.DeepEqual(attemptTimes, want) {
+		t.Fatalf("retry attempt times %v, want %v", attemptTimes, want)
+	}
+	if !lastFinished.Equal(base.Add(7 * time.Minute)) {
+		t.Fatalf("last finishedAt = %v, want %v", lastFinished, base.Add(7*time.Minute))
 	}
 }

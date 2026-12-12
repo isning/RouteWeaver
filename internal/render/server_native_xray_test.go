@@ -391,3 +391,158 @@ func TestServerXrayNativeCaseInsensitiveAndNullDeletionAndMandatoryOrder(t *test
 		})
 	}
 }
+
+func TestServerXrayNativeDuplicateCIKeysAndCanonicalComposition(t *testing.T) {
+	baseInstance := func(content string) domain.CoreInstance {
+		return domain.CoreInstance{
+			ID:        "core-ci-dup",
+			HostID:    "host-1",
+			AdapterID: render.ServerAdapterManagedXray,
+			Version:   render.ManagedXrayVersion,
+			NativeOverride: &domain.NativeServerOverride{
+				SchemaVersion: "1",
+				RuleMode:      "prepend",
+				Content:       content,
+			},
+		}
+	}
+
+	dupCases := []struct {
+		name    string
+		content string
+	}{
+		{
+			name:    "finalmask-type-and-TYPE",
+			content: `{"outbounds": [{"tag": "o1", "protocol": "vless", "streamSettings": {"finalmask": {"udp": [{"type": "none", "TYPE": "xdns"}]}}}]}`,
+		},
+		{
+			name:    "sockopt-dialerProxy-and-DIALERPROXY",
+			content: `{"outbounds": [{"tag": "hop", "protocol": "socks"}, {"tag": "o1", "protocol": "socks", "streamSettings": {"sockopt": {"dialerProxy": "hop", "DIALERPROXY": "rw-direct"}}}]}`,
+		},
+		{
+			name:    "routing-rules-and-RULES",
+			content: `{"routing": {"rules": [], "RULES": []}}`,
+		},
+		{
+			name:    "dns-servers-and-SERVERS",
+			content: `{"dns": {"servers": ["198.51.100.53"], "SERVERS": ["198.51.100.54"]}}`,
+		},
+		{
+			name:    "balancer-tag-and-TAG",
+			content: `{"routing": {"balancers": [{"tag": "b1", "TAG": "b2", "selector": ["rw-"]}]}}`,
+		},
+	}
+	for _, tc := range dupCases {
+		t.Run("dup/"+tc.name, func(t *testing.T) {
+			err := render.ValidateCoreSettings(baseInstance(tc.content))
+			if err == nil || !strings.Contains(err.Error(), "SERVER_NATIVE_SYNTAX") {
+				t.Fatalf("expected SERVER_NATIVE_SYNTAX for duplicate CI keys, got %v", err)
+			}
+		})
+	}
+
+	t.Run("ci-dns-servers-and-routing-rules-preserved-and-canonicalized", func(t *testing.T) {
+		p := managedXrayOverrideProgram("vless")
+		p.Instance.DNSUpstream = domain.CoreDNSUpstream{Address: "192.0.2.53", Transport: "udp"}
+		p.Instance.NativeOverride = &domain.NativeServerOverride{
+			SchemaVersion: "1",
+			RuleMode:      "replace",
+			Content: `{
+				"dns": {"SERVERS": ["198.51.100.53"]},
+				"outbounds": [{"tag": "custom-out", "protocol": "socks", "settings": {"servers": [{"address": "198.51.100.11", "port": 1080}]}}],
+				"routing": {
+					"BALANCERS": [{"TAG": "b1", "SELECTOR": ["custom-out"], "FALLBACKTAG": "custom-out"}],
+					"RULES": [{"type": "field", "domain": ["domain:custom.example"], "BALANCERTAG": "b1"}]
+				}
+			}`,
+		}
+		artifacts, err := render.DefaultServers().Render(domain.ServerDeploymentIR{
+			SchemaVersion:    "1.0",
+			ID:               "xray-ci-canonical",
+			TopologyRevision: "r1",
+			Programs:         []domain.ServerProgram{p},
+		})
+		if err != nil {
+			t.Fatalf("render failed: %v", err)
+		}
+		var doc map[string]any
+		if err := json.Unmarshal([]byte(artifacts[0].Content), &doc); err != nil {
+			t.Fatal(err)
+		}
+		dnsObj := doc["dns"].(map[string]any)
+		if _, hasUpper := dnsObj["SERVERS"]; hasUpper {
+			t.Fatalf("expected SERVERS to be canonicalized to servers: %#v", dnsObj)
+		}
+		if servers, _ := dnsObj["servers"].([]any); len(servers) < 2 {
+			t.Fatalf("expected base and custom DNS servers combined, got %#v", servers)
+		}
+		routing := doc["routing"].(map[string]any)
+		if _, hasUpper := routing["RULES"]; hasUpper {
+			t.Fatalf("expected RULES to be canonicalized to rules: %#v", routing)
+		}
+		if _, hasUpper := routing["BALANCERS"]; hasUpper {
+			t.Fatalf("expected BALANCERS to be canonicalized to balancers: %#v", routing)
+		}
+		rules := routing["rules"].([]any)
+		var seenSys, seenMandatoryUser, seenCustom bool
+		for _, raw := range rules {
+			r := raw.(map[string]any)
+			if in, _ := r["inboundTag"].([]any); len(in) == 1 && in[0] == "rw:dns-upstream" {
+				seenSys = true
+			}
+			if u, _ := r["user"].([]any); len(u) > 0 {
+				seenMandatoryUser = true
+			}
+			if r["BALANCERTAG"] == "b1" {
+				seenCustom = true
+			}
+		}
+		if !seenSys || !seenMandatoryUser || !seenCustom {
+			t.Fatalf("expected system DNS, mandatory user, and custom rules preserved (sys=%v user=%v custom=%v): %#v", seenSys, seenMandatoryUser, seenCustom, rules)
+		}
+	})
+
+	refCases := []struct {
+		name    string
+		content string
+	}{
+		{
+			name:    "ci-rule-outboundTag-missing",
+			content: `{"routing": {"RULES": [{"type": "field", "domain": ["domain:x.example"], "OUTBOUNDTAG": "missing-out"}]}}`,
+		},
+		{
+			name:    "ci-rule-balancerTag-missing",
+			content: `{"routing": {"RULES": [{"type": "field", "domain": ["domain:x.example"], "BALANCERTAG": "missing-bal"}]}}`,
+		},
+		{
+			name:    "ci-rule-inboundTag-missing",
+			content: `{"routing": {"RULES": [{"type": "field", "INBOUNDTAG": ["missing-in"], "outboundTag": "rw-direct"}]}}`,
+		},
+		{
+			name:    "ci-balancer-fallbackTag-missing",
+			content: `{"routing": {"BALANCERS": [{"TAG": "b1", "SELECTOR": ["rw-"], "FALLBACKTAG": "missing-fb"}]}}`,
+		},
+		{
+			name:    "ci-balancer-selector-missing",
+			content: `{"routing": {"BALANCERS": [{"TAG": "b1", "SELECTOR": ["missing-prefix"]}]}}`,
+		},
+	}
+	for _, tc := range refCases {
+		t.Run("ref/"+tc.name, func(t *testing.T) {
+			p := managedXrayOverrideProgram("vless")
+			p.Instance.NativeOverride = &domain.NativeServerOverride{
+				SchemaVersion: "1",
+				Content:       tc.content,
+			}
+			_, err := render.DefaultServers().Render(domain.ServerDeploymentIR{
+				SchemaVersion:    "1.0",
+				ID:               "xray-ci-ref-" + tc.name,
+				TopologyRevision: "r1",
+				Programs:         []domain.ServerProgram{p},
+			})
+			if err == nil || !strings.Contains(err.Error(), "SERVER_NATIVE_REFERENCE") {
+				t.Fatalf("expected SERVER_NATIVE_REFERENCE, got %v", err)
+			}
+		})
+	}
+}

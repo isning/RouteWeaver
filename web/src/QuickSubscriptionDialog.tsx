@@ -132,6 +132,7 @@ export function QuickSubscriptionDialog({
     const seedKey = `${seed?.sourceId || ""}:${seed?.collectionId || ""}`;
     if (initializedSeedKey.current === seedKey) return;
     initializedSeedKey.current = seedKey;
+    cleanupOrphanProfile();
     profileIdRef.current = newID("profile");
     outputIdRef.current = newID("output");
     setSavedProfile(null);

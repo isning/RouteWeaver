@@ -307,8 +307,12 @@ func (r *ServerRegistry) renderInstanceListeners(ir domain.ServerDeploymentIR) (
 		}
 		balancerTags := map[string]string{}
 		if !singbox {
-			if config.Routing.DomainStrategy != "" && (xrayDomainStrategy == "" || xrayDomainStrategy == "AsIs") {
-				xrayDomainStrategy = config.Routing.DomainStrategy
+			if ds := config.Routing.DomainStrategy; ds != "" {
+				if xrayDomainStrategy == "" || xrayDomainStrategy == "AsIs" {
+					xrayDomainStrategy = ds
+				} else if ds != "AsIs" && ds != xrayDomainStrategy {
+					return nil, fmt.Errorf("core %q has conflicting Xray routing domainStrategy across listeners (%q vs %q)", instance.ID, xrayDomainStrategy, ds)
+				}
 			}
 			for _, bal := range config.Routing.Balancers {
 				bTag, ok := bal["tag"].(string)
@@ -354,17 +358,29 @@ func (r *ServerRegistry) renderInstanceListeners(ir domain.ServerDeploymentIR) (
 			if config.BurstObservatory != nil {
 				collectObsSelectors(config.BurstObservatory)
 				xrayNeedsBurst = true
-				if pc, ok := config.BurstObservatory["pingConfig"].(map[string]any); ok && xrayBurstPingConfig == nil {
-					xrayBurstPingConfig = pc
+				if pc, ok := config.BurstObservatory["pingConfig"].(map[string]any); ok {
+					if xrayBurstPingConfig == nil {
+						xrayBurstPingConfig = pc
+					} else if !reflect.DeepEqual(xrayBurstPingConfig, pc) {
+						return nil, fmt.Errorf("core %q has conflicting Xray burstObservatory pingConfig across listeners", instance.ID)
+					}
 				}
 			}
 			if config.Observatory != nil {
 				collectObsSelectors(config.Observatory)
-				if u, ok := config.Observatory["probeUrl"].(string); ok && xrayObsURL == "" {
-					xrayObsURL = u
+				if u, ok := config.Observatory["probeUrl"].(string); ok && u != "" {
+					if xrayObsURL == "" {
+						xrayObsURL = u
+					} else if u != xrayObsURL {
+						return nil, fmt.Errorf("core %q has conflicting Xray observatory probeUrl across listeners (%q vs %q)", instance.ID, xrayObsURL, u)
+					}
 				}
-				if iv, ok := config.Observatory["probeInterval"].(string); ok && xrayObsInterval == "" {
-					xrayObsInterval = iv
+				if iv, ok := config.Observatory["probeInterval"].(string); ok && iv != "" {
+					if xrayObsInterval == "" {
+						xrayObsInterval = iv
+					} else if iv != xrayObsInterval {
+						return nil, fmt.Errorf("core %q has conflicting Xray observatory probeInterval across listeners (%q vs %q)", instance.ID, xrayObsInterval, iv)
+					}
 				}
 			}
 		}
@@ -422,6 +438,14 @@ func (r *ServerRegistry) renderInstanceListeners(ir domain.ServerDeploymentIR) (
 			}
 			slices.Sort(subjectSelector)
 			if xrayNeedsBurst {
+				if xrayBurstPingConfig != nil {
+					if dest, _ := xrayBurstPingConfig["destination"].(string); xrayObsURL != "" && dest != "" && dest != xrayObsURL {
+						return nil, fmt.Errorf("core %q has conflicting Xray observatory probeUrl and burstObservatory destination across listeners (%q vs %q)", instance.ID, xrayObsURL, dest)
+					}
+					if iv, _ := xrayBurstPingConfig["interval"].(string); xrayObsInterval != "" && iv != "" && iv != xrayObsInterval {
+						return nil, fmt.Errorf("core %q has conflicting Xray observatory probeInterval and burstObservatory interval across listeners (%q vs %q)", instance.ID, xrayObsInterval, iv)
+					}
+				}
 				merged["burstObservatory"] = map[string]any{
 					"subjectSelector": subjectSelector,
 					"pingConfig":      xrayBurstPingConfig,

@@ -15,7 +15,7 @@ func (s *Store) SwapToken(kind, oldDigest, newDigest, recordID string) error {
 	}
 	defer tx.Rollback()
 	if oldDigest != "" {
-		if _, e = tx.Exec(`DELETE FROM token_index WHERE kind=? AND digest=?`, kind, oldDigest); e != nil {
+		if _, e = tx.Exec(`DELETE FROM token_index WHERE kind=? AND digest=? AND record_id=?`, kind, oldDigest, recordID); e != nil {
 			return e
 		}
 	}
@@ -49,7 +49,11 @@ func (s *Store) PutWithToken(kind, id string, value any, indexKind, oldDigest, n
 		return e
 	}
 	if oldDigest != "" {
-		if _, e = tx.Exec(`DELETE FROM token_index WHERE kind=? AND digest=?`, indexKind, oldDigest); e != nil {
+		delRecordID := recordID
+		if delRecordID == "" {
+			delRecordID = tokenRecordID(kind, id)
+		}
+		if _, e = tx.Exec(`DELETE FROM token_index WHERE kind=? AND digest=? AND record_id=?`, indexKind, oldDigest, delRecordID); e != nil {
 			return e
 		}
 	}
@@ -85,7 +89,11 @@ func (s *Store) CompareInputsAndPutWithToken(kind, id string, expected, value an
 		return e
 	}
 	if oldDigest != "" {
-		if _, e = tx.Exec(`DELETE FROM token_index WHERE kind=? AND digest=?`, indexKind, oldDigest); e != nil {
+		delRecordID := recordID
+		if delRecordID == "" {
+			delRecordID = tokenRecordID(kind, id)
+		}
+		if _, e = tx.Exec(`DELETE FROM token_index WHERE kind=? AND digest=? AND record_id=?`, indexKind, oldDigest, delRecordID); e != nil {
 			return e
 		}
 	}
@@ -100,6 +108,13 @@ func (s *Store) CompareInputsAndPutWithToken(kind, id string, expected, value an
 // CompareAndRemoveWithToken atomically removes a record, optional companion
 // records, and its bearer token index entry while fencing the expected value.
 func (s *Store) CompareAndRemoveWithToken(kind, id string, expected any, indexKind, oldDigest string, optionalDeletes []RecordDelete) error {
+	return s.CompareInputsAndRemoveWithToken(kind, id, expected, indexKind, oldDigest, optionalDeletes, nil, nil)
+}
+
+// CompareInputsAndRemoveWithToken atomically verifies the record, extra
+// compares, and set memberships, then removes the record, optional companion
+// records, and its bearer token index entry in a single write transaction.
+func (s *Store) CompareInputsAndRemoveWithToken(kind, id string, expected any, indexKind, oldDigest string, optionalDeletes []RecordDelete, inputs []RecordCompare, sets []RecordSetCompare) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	tx, e := s.beginWriteTx()
@@ -107,7 +122,8 @@ func (s *Store) CompareAndRemoveWithToken(kind, id string, expected any, indexKi
 		return e
 	}
 	defer tx.Rollback()
-	if e = s.compareRecordsTx(tx, []RecordCompare{{Kind: kind, ID: id, Expected: expected}}, nil); e != nil {
+	compares := append([]RecordCompare{{Kind: kind, ID: id, Expected: expected}}, inputs...)
+	if e = s.compareRecordsTx(tx, compares, sets); e != nil {
 		return e
 	}
 	n, e := s.deleteTx(tx, kind, id)
