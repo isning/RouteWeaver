@@ -2334,6 +2334,7 @@ export function PublishOutput({
   const independent = metering?.required === true || (metering?.required !== false && platformOnly);
   const independentReady = metering?.required === true && metering.available === true;
   const meteringReason = {
+    not_required: "当前线路无需按订阅单独计量。",
     not_platform_only: "外部或混合来源不支持按订阅单独计量。",
     entry_limit: "单份订阅最多支持 16 条平台线路，请减少所选线路。",
     authorization_required: isAdmin

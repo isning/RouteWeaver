@@ -950,3 +950,38 @@ func TestShadowTLSClientProfileKeepsTransportPrivateToEndpoint(t *testing.T) {
 		t.Fatal("unsupported adapter flattened the wrapped endpoint")
 	}
 }
+
+func TestClientRenderDoesNotHTMLEscapeRouteNames(t *testing.T) {
+	p := domain.ClientProfileIR{
+		ID: "prof-arrow", OwnerID: "alice", Name: "Arrow Profile", Revision: "1", SchemaVersion: "1.0",
+		Endpoints: []domain.ClientEndpoint{{
+			ID:      "ep-arrow",
+			Name:    "DE->UK GTT Hysteria2 & Direct <Fast>",
+			OwnerID: "alice",
+			Origin:  "platform-entry",
+			Connection: domain.Connection{
+				Protocol: "hysteria2",
+				Host:     "38.59.228.190",
+				Port:     443,
+				Password: "synthetic-password",
+				TLS:      &domain.TLSOptions{Enabled: true, ServerName: "38.59.228.190"},
+			},
+		}},
+		DefaultAction: domain.ActionRef{Kind: "endpoint", Ref: "ep-arrow"},
+	}
+	res, err := render.DefaultClients().Render(p, render.Target{AdapterID: "mihomo", Version: render.MihomoVersion}, render.FullConfig)
+	if err != nil {
+		t.Fatalf("render mihomo failed: %v", err)
+	}
+	content := res.Artifacts[0].Content
+	if strings.Contains(content, `\u003e`) || strings.Contains(content, `\u003c`) || strings.Contains(content, `\u0026`) {
+		t.Fatalf("rendered config HTML-escaped route name characters: %s", content)
+	}
+	if !strings.Contains(content, "DE->UK GTT Hysteria2 & Direct <Fast>") {
+		t.Fatalf("expected unescaped route name in rendered config: %s", content)
+	}
+	var parsed map[string]any
+	if err := yaml.Unmarshal([]byte(content), &parsed); err != nil {
+		t.Fatalf("rendered Mihomo config failed YAML parse: %v", err)
+	}
+}

@@ -56,10 +56,11 @@ func (h *server) routeServerDeploymentID(proof *preparedFleet, route domain.Publ
 
 // requiresIndependentMetering checks whether a platform-only profile must go
 // through per-output independent credential provisioning. ForwardingPath-backed
-// entries share operator-provisioned per-account principals by default unless
-// an administrator has explicitly enabled a PrincipalDelegation covering them.
-// Legacy ServerDeployment-owned routes continue to require independent metering.
-func (h *server) requiresIndependentMetering(owner string, p Profile, inputs *templateInputs, now time.Time) (bool, error) {
+// entries use per-account principals managed on ForwardingPath / InstanceDeployment
+// and never couple to legacy ServerDeployment PrincipalDelegation records.
+// Legacy ServerDeployment-owned routes (without a ForwardingPath) continue to
+// require independent metering.
+func (h *server) requiresIndependentMetering(owner string, p Profile, inputs *templateInputs) (bool, error) {
 	if !platformOnlyProfile(p) {
 		return false, nil
 	}
@@ -81,22 +82,6 @@ func (h *server) requiresIndependentMetering(owner string, p Profile, inputs *te
 			}
 			return false, err
 		}
-		candidates := []string{g.DeploymentID}
-		var route domain.PublishedRoute
-		if h.s.Get("published-routes", g.RouteID, &route) == nil {
-			if eff := h.routeServerDeploymentID(nil, route); eff != "" && !containsID(candidates, eff) {
-				candidates = append(candidates, eff)
-			}
-		}
-		for _, depID := range candidates {
-			if depID == "" {
-				continue
-			}
-			var cap principalDelegation
-			if h.s.Get("principal-delegations", depID, &cap) == nil && cap.Enabled && now.Before(cap.ExpiresAt) && containsID(cap.AllowedRouteIDs, g.RouteID) {
-				return true, nil
-			}
-		}
 	}
 	return false, nil
 }
@@ -116,7 +101,7 @@ func (h *server) independentMeteringEligibility(owner string, in outputCreationR
 		return result
 	}
 	now := time.Now().UTC()
-	required, err := h.requiresIndependentMetering(owner, p, nil, now)
+	required, err := h.requiresIndependentMetering(owner, p, nil)
 	if err != nil {
 		return result
 	}

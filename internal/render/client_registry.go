@@ -1,6 +1,7 @@
 package render
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"routeweaver/internal/domain"
@@ -279,11 +280,14 @@ func clientResult(path string, config any, p domain.ClientProfileIR, names map[s
 	if err := budget.tree(config, "generated-base"); err != nil {
 		return ClientResult{}, err
 	}
-	b, err := json.MarshalIndent(config, "", "  ")
-	if err != nil {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(config); err != nil {
 		return ClientResult{}, err
 	}
-	content := string(b) + "\n"
+	content := buf.String()
 	if err := budget.artifact(content, "generated-base"); err != nil {
 		return ClientResult{}, err
 	}

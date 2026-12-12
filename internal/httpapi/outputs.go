@@ -240,7 +240,7 @@ func (h *server) registerOutputs(r chi.Router) {
 			storeError(w, err)
 			return
 		}
-		if required, err := h.requiresIndependentMetering(owner, creationProfile, inputs, time.Now().UTC()); err != nil {
+		if required, err := h.requiresIndependentMetering(owner, creationProfile, inputs); err != nil {
 			storeError(w, err)
 			return
 		} else if required {

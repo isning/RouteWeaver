@@ -88,10 +88,20 @@ func (h *server) registerTenant(r chi.Router) {
 			writeJSON(w, 200, v)
 		})
 		r.Get("/platform-entries", func(w http.ResponseWriter, r *http.Request) {
-			all, e := h.s.TenantList(current(r).Account.ID, "platform-entries")
+			owner := current(r).Account.ID
+			all, e := h.s.TenantList(owner, "platform-entries")
 			if e != nil {
 				fail(w, 500, "cannot list entries")
 				return
+			}
+			overview, e := h.overviewContext(r.Context(), owner, time.Now().UTC())
+			if e != nil {
+				storeError(w, e)
+				return
+			}
+			entitled := make(map[string]bool, len(overview.Routes))
+			for _, route := range overview.Routes {
+				entitled[route.ID] = true
 			}
 			out := []map[string]any{}
 			for _, b := range all {
@@ -99,11 +109,33 @@ func (h *server) registerTenant(r chi.Router) {
 				if json.Unmarshal(b, &v) != nil {
 					continue
 				}
-				if _, e := h.resolveEntry(current(r).Account.ID, v.ID); e != nil {
+				if v.Revoked || v.OutputID != "" || v.UserID != owner || !entitled[v.RouteID] {
 					continue
 				}
-				out = append(out, map[string]any{"id": v.ID, "name": v.Name, "routeId": v.RouteID, "credentialVersion": v.CredentialVersion, "status": "configured-unverified"})
+				if v.StaticPrincipal && overview.EffectivePolicy.RequiresRuntimeLimits() {
+					continue
+				}
+				status := "configured-unverified"
+				if v.PublishedRouteID != "" {
+					status = "pending-deployment"
+					if _, err := h.effectivePublishedGrant(v); err == nil {
+						status = "effective"
+					}
+				} else {
+					var published domain.PublishedRoute
+					if err := h.s.Get("published-routes", v.RouteID, &published); err == nil {
+						status = "pending-deployment"
+					}
+				}
+				out = append(out, map[string]any{
+					"id":                v.ID,
+					"name":              v.Name,
+					"routeId":           v.RouteID,
+					"credentialVersion": v.CredentialVersion,
+					"status":            status,
+				})
 			}
+			w.Header().Set("Cache-Control", "no-store")
 			writeJSON(w, 200, out)
 		})
 		r.Get("/capabilities", func(w http.ResponseWriter, r *http.Request) {

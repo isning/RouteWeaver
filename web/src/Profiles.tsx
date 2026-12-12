@@ -413,7 +413,8 @@ export function ProfileEditor({
       rate <= 1000000000
         ? `额度倍率 ${(rate / 1000000).toLocaleString("zh-CN", { maximumFractionDigits: 6 })}×`
         : "倍率暂不可用";
-    return `${route?.name ? `${route.name} 的` : ""}${multiplier}${(entries.data || []).filter((other) => other.name === entry.name).length > 1 ? `，入口 ${entry.id}` : ""}`;
+    const pendingSuffix = entry.status === "pending-deployment" ? "（待同步生效）" : "";
+    return `${route?.name ? `${route.name} 的` : ""}${multiplier}${(entries.data || []).filter((other) => other.name === entry.name).length > 1 ? `，入口 ${entry.id}` : ""}${pendingSuffix}`;
   };
   const includeChosenEntries = (references: ActionRef[]) => {
     const ids = references
