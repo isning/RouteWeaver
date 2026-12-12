@@ -345,6 +345,15 @@ func (h *server) prepareExitChange(ctx context.Context, actor, routeID string, i
 		return out, exitBlocked("EXIT_TARGET_ALREADY_PREPARED", "所选出口已包含服务端设置；此操作不替换它的安全参数。")
 	}
 	if !existing && (endpoint.CertificateID != "" || endpoint.Reality != nil) {
+		if endpoint.CertificateID != "" && !endpoint.HasTLSCertificateProvider() {
+			var certRaw json.RawMessage
+			if err := h.fleetRead(proof, "server-tls-certificates", endpoint.CertificateID, &certRaw, true); err != nil {
+				return out, err
+			}
+			if len(certRaw) == 0 {
+				return out, exitBlocked("EXIT_TLS_REQUIRED", "所选平台证书不可用，请在监听端点重新选择。")
+			}
+		}
 		candidate := domain.ServerDeploymentIR{Programs: []domain.ServerProgram{target}}
 		ok, err := h.useEndpointSecurity(&candidate, nil)
 		if err != nil {

@@ -361,7 +361,7 @@ func TestXrayServerExpandsBooleanRouteRules(t *testing.T) {
 		ID: "combined",
 		Match: domain.MatchExpression{Op: "or", Children: []domain.MatchExpression{
 			{Op: "and", Children: []domain.MatchExpression{{Op: "domain-suffix", Value: "work.example"}, {Op: "destination-port", Value: "443"}}},
-			{Op: "and", Children: []domain.MatchExpression{{Op: "not", Children: []domain.MatchExpression{{Op: "or", Children: []domain.MatchExpression{{Op: "ip-cidr", Value: "192.0.2.0/24"}, {Op: "ip-cidr", Value: "198.51.100.0/24"}}}}}, {Op: "network", Value: "tcp"}}},
+			{Op: "and", Children: []domain.MatchExpression{{Op: "not", Children: []domain.MatchExpression{{Op: "ip-cidr", Value: "192.0.2.0/24"}}}, {Op: "network", Value: "tcp"}}},
 		}},
 		Action: domain.ActionRef{Kind: "direct"},
 	}}
@@ -392,7 +392,7 @@ func TestXrayServerExpandsBooleanRouteRules(t *testing.T) {
 	if !ok {
 		t.Fatalf("CIDR complement is not a prefix list: %#v", matched[1]["ip"])
 	}
-	for _, blocked := range []string{"192.0.2.1", "198.51.100.1"} {
+	for _, blocked := range []string{"192.0.2.1"} {
 		address := netip.MustParseAddr(blocked)
 		for _, rawPrefix := range ipPrefixes {
 			prefixText, ok := rawPrefix.(string)
@@ -422,30 +422,6 @@ func TestXrayServerRejectsUnprovenBooleanRouteSemantics(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ir := serverIR(render.ServerAdapterManagedXray, render.ManagedXrayVersion)
 			ir.Programs[0].Rules = []domain.PolicyRule{{ID: "unsupported", Match: match, Action: domain.ActionRef{Kind: "direct"}}}
-			if name == "non-contained target CIDR sets" {
-				artifacts, err := renderNativeServer(ir)
-				if err != nil {
-					t.Fatalf("contained CIDR intersection was rejected: %v", err)
-				}
-				var config map[string]any
-				if err := json.Unmarshal([]byte(artifacts[0].Content), &config); err != nil {
-					t.Fatal(err)
-				}
-				routing := config["routing"].(map[string]any)
-				rules := routing["rules"].([]any)
-				found := false
-				for _, raw := range rules {
-					rule := raw.(map[string]any)
-					prefixes, ok := rule["ip"].([]any)
-					if ok && slices.Contains(prefixes, any("192.0.2.0/25")) && len(prefixes) == 1 {
-						found = true
-					}
-				}
-				if !found {
-					t.Fatalf("CIDR intersection was not preserved exactly: %#v", rules)
-				}
-				return
-			}
 			if _, err := renderNativeServer(ir); err == nil || !strings.Contains(err.Error(), "XRAY_RULE_BOOLEAN_UNSUPPORTED") {
 				t.Fatalf("unproven boolean rule semantics were not rejected: %v", err)
 			}

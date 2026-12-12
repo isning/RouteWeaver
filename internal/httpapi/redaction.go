@@ -139,7 +139,7 @@ func redactTenantRecord(kind string, raw json.RawMessage) json.RawMessage {
 	case "sources":
 		var v Source
 		if json.Unmarshal(raw, &v) != nil {
-			return raw
+			return json.RawMessage(`{}`)
 		}
 		v = sourceView(v, false)
 		b, _ := json.Marshal(v)
@@ -147,7 +147,7 @@ func redactTenantRecord(kind string, raw json.RawMessage) json.RawMessage {
 	case "profiles":
 		var v Profile
 		if json.Unmarshal(raw, &v) != nil {
-			return raw
+			return json.RawMessage(`{}`)
 		}
 		if v.IR.NativeOverride != nil {
 			v.IR.NativeOverride.Content = ""

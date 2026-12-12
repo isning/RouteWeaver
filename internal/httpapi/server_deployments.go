@@ -54,7 +54,10 @@ func (h *server) registerServerAdmin(r chi.Router) {
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
-		h.s.Audit(current(r).Account.ID, "core-instance.native.reveal", id)
+		if e := h.s.Audit(current(r).Account.ID, "core-instance.native.reveal", id); e != nil {
+			fail(w, 503, "required audit unavailable")
+			return
+		}
 		if instance.NativeOverride != nil {
 			copied := *instance.NativeOverride
 			copied.Redacted = false

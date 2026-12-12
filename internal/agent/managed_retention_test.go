@@ -524,3 +524,41 @@ func TestManagedRetirementRejectsStaleLiveZeroSnapshot(t *testing.T) {
 	child.Close()
 	<-done
 }
+
+func TestManagedRetentionCompactsTransitRelayBindingsWithoutDeadlock(t *testing.T) {
+	root := t.TempDir()
+	spool, err := OpenMeterSpool(filepath.Join(root, "spool"), testDesired(t, 1).Scope, "retention")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer spool.Close()
+	now := time.Now().UTC()
+	baseline := retentionSnapshot(now, "epoch-transit", 2, 0)
+	baseline.Counters[0].TransitRelay = true
+	final := retentionSnapshot(now.Add(time.Second), "epoch-transit", 2, 42)
+	final.Counters[0].TransitRelay = true
+	writeRetentionSnapshot(t, root, "baseline", baseline)
+	writeRetentionSnapshot(t, root, "final", final)
+
+	// First collect ingests only non-TransitRelay counters (cursor for counter[1]).
+	if err = CollectManagedCounters(context.Background(), root, spool, false); err != nil {
+		t.Fatal(err)
+	}
+	ackRetention(t, spool)
+	// Second collect queues terminal custody evidence.
+	if err = CollectManagedCounters(context.Background(), root, spool, false); err != nil {
+		t.Fatal(err)
+	}
+	ackRetention(t, spool)
+	// Third collect compacts and deletes journal files without deadlocking on counter[0].
+	if err = CollectManagedCounters(context.Background(), root, spool, false); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(ManagedJournalDirectory(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("expected transit-relay epoch to compact cleanly, found %d files", len(entries))
+	}
+}

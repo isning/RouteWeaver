@@ -161,7 +161,7 @@ func TestOutputReviewFencesOwnedResourceAndGrantInputs(t *testing.T) {
 				change = func() (int, map[string]any, string) {
 					resource.Revision = "2"
 					resource.Digest = "sha256:" + strings.Repeat("1", 64)
-					return req(t, u.c, "PUT", srv.URL+"/api/me/resources/work", u.csrf, resource)
+					return putCurrentProfileDraft(t, u, srv.URL+"/api/me/resources/work", resource)
 				}
 			} else {
 				if err := s.Put("routes", "route", domain.Route{ID: "route", Name: "Assigned route", UserIDs: []string{u.id}}); err != nil {

@@ -32,7 +32,7 @@ type SessionView struct {
 
 func (s *Store) verifyAccount(id, password, code string, now time.Time) (Account, Account, error) {
 	var a Account
-	if e := s.get("accounts", id, &a); e != nil {
+	if e := s.Get("accounts", id, &a); e != nil {
 		return a, a, ErrCredentials
 	}
 	updated, expected, e := s.authenticate(a.Username, password, code, now)
@@ -94,8 +94,6 @@ func newSecuritySession(a Account, now time.Time) (Session, string, error) {
 }
 
 func (s *Store) ChangePassword(id, digest, currentPassword, newPassword, code string, now time.Time) (Account, Session, string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	a, expected, e := s.verifyAccount(id, currentPassword, code, now)
 	if e != nil {
 		return Account{}, Session{}, "", e
@@ -113,6 +111,8 @@ func (s *Store) ChangePassword(id, digest, currentPassword, newPassword, code st
 	if e != nil {
 		return a, Session{}, "", e
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	tx, e := s.beginWriteTx()
 	if e != nil {
 		return a, Session{}, "", e
@@ -227,12 +227,12 @@ func (s *Store) RevokeSession(owner, currentDigest, id string, now time.Time) (b
 	return false, ErrNotFound
 }
 func (s *Store) RevokeOtherSessions(owner, digest, password, code string, now time.Time) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	a, expected, e := s.verifyAccount(owner, password, code, now)
 	if e != nil {
 		return e
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	tx, e := s.beginWriteTx()
 	if e != nil {
 		return e
@@ -257,8 +257,6 @@ func (s *Store) RevokeOtherSessions(owner, digest, password, code string, now ti
 }
 
 func (s *Store) AccountSecurity(actor, digest, target string, in SecurityAction, now time.Time) (Account, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	a, expected, e := s.verifyAccount(actor, in.CurrentPassword, in.TOTP, now)
 	if e != nil {
 		return Account{}, e
@@ -277,6 +275,8 @@ func (s *Store) AccountSecurity(actor, digest, target string, in SecurityAction,
 			return Account{}, fmt.Errorf("%w: %v", ErrInvalidSecurityAction, e)
 		}
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	tx, e := s.beginWriteTx()
 	if e != nil {
 		return Account{}, e

@@ -383,8 +383,22 @@ func decodeMihomoDocument(data []byte) (map[string]json.RawMessage, error) {
 	return root, nil
 }
 
+const (
+	maxMihomoYAMLDepth = 64
+	maxMihomoYAMLNodes = 20000
+)
+
 func validateMihomoYAMLNode(node *yaml.Node) error {
+	nodes := 0
+	return validateMihomoYAMLNodeBounded(node, 0, &nodes)
+}
+
+func validateMihomoYAMLNodeBounded(node *yaml.Node, depth int, nodes *int) error {
 	if node == nil || node.Kind == yaml.AliasNode {
+		return ErrInput
+	}
+	*nodes++
+	if depth > maxMihomoYAMLDepth || *nodes > maxMihomoYAMLNodes {
 		return ErrInput
 	}
 	if node.Kind == yaml.MappingNode {
@@ -401,7 +415,7 @@ func validateMihomoYAMLNode(node *yaml.Node) error {
 		}
 	}
 	for _, child := range node.Content {
-		if err := validateMihomoYAMLNode(child); err != nil {
+		if err := validateMihomoYAMLNodeBounded(child, depth+1, nodes); err != nil {
 			return err
 		}
 	}

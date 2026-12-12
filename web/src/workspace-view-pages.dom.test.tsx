@@ -11,7 +11,6 @@ import {
 import userEvent from "@testing-library/user-event";
 import { UIProviders } from "./ui-patterns/providers";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { PublishedRoutesPage } from "./PublishedRoutes";
 import { ServerRoutesPage } from "./ServerRoutes";
 import { WorkspaceHistoryContext } from "./SubscriptionContext";
 import {
@@ -119,30 +118,6 @@ function mount(hash: string, node: React.ReactNode) {
     </WorkspaceHistoryContext.Provider>,
   );
 }
-it("opening a public line, choosing its user, and closing keep entry proof without reopening the local drawer", async () => {
-  mount("#published-routes", <PublishedRoutesPage />);
-  const length = history.length;
-  const position = history.state.routeweaverPosition;
-  await userEvent.click(
-    await screen.findByRole("button", { name: "Office line" }),
-  );
-  const drawer = await screen.findByRole("dialog", { name: "Office line" });
-  expect(location.hash).toBe("#published-routes?line=line");
-  expect(history.state.routeweaverPosition).toBe(position);
-  await userEvent.click(
-    await within(drawer).findByRole("combobox", { name: "线路使用用户" }),
-  );
-  await userEvent.click(
-    await screen.findByRole("option", { name: "Alice" }),
-  );
-  expect(location.hash).toBe("#published-routes?line=line&user=alice");
-  expect(screen.getByRole("dialog", { name: "Office line" })).toBe(drawer);
-  await userEvent.click(within(drawer).getByRole("button", { name: "关闭" }));
-  expect(location.hash).toBe("#published-routes");
-  expect(history.state.routeweaverEntry).toBeTruthy();
-  expect(history.state.routeweaverPosition).toBe(position);
-  expect(history.length).toBe(length);
-});
 it("closing a scoped server path keeps its line/user return context and position proof", async () => {
   mount("#routes?deployment=path&line=line&user=alice", <ServerRoutesPage />);
   const position = history.state.routeweaverPosition;
@@ -153,26 +128,8 @@ it("closing a scoped server path keeps its line/user return context and position
   expect(history.state.routeweaverPosition).toBe(position);
 });
 
-it.each(["#published-routes", "#published-routes?line=missing"])(
-  "does not keep an old line detail after accepted scope %s",
-  async (destination) => {
-    mount("#published-routes?line=line", <PublishedRoutesPage />);
-    await screen.findByRole("dialog", { name: "Office line" });
-    await act(async () => controller!.navigate(destination));
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "Office line" })).toBeNull(),
-    );
-    expect(location.hash).toBe(destination);
-  },
-);
 
 it.each([
-  [
-    "#published-routes?line=line",
-    "#published-routes?line=line&user=alice",
-    "Office line",
-    <PublishedRoutesPage />,
-  ],
   [
     "#routes?deployment=path&line=line",
     "#routes?deployment=path&line=line&user=alice",

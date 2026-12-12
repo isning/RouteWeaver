@@ -397,7 +397,30 @@ func (SingBoxClient) renderClient(p domain.ClientProfileIR, target Target, mode 
 			dnsServers = append(dnsServers, server)
 		}
 	}
-	dnsServers = append(dnsServers, openVPNDNSServers...)
+	usedDNSTags := map[string]bool{}
+	for _, server := range dnsServers {
+		if value, ok := server.(map[string]any); ok {
+			if tag, ok := value["tag"].(string); ok {
+				usedDNSTags[tag] = true
+			}
+		}
+	}
+	for _, server := range openVPNDNSServers {
+		if value, ok := server.(map[string]any); ok {
+			if baseTag, ok := value["tag"].(string); ok {
+				tag := baseTag
+				for suffix := 2; usedDNSTags[tag]; suffix++ {
+					tag = fmt.Sprintf("%s-%d", baseTag, suffix)
+				}
+				if openVPNDefaultDNS == baseTag {
+					openVPNDefaultDNS = tag
+				}
+				value["tag"] = tag
+				usedDNSTags[tag] = true
+			}
+		}
+		dnsServers = append(dnsServers, server)
+	}
 	if openVPNDefaultDNS != "" {
 		finalDNS = openVPNDefaultDNS
 	}

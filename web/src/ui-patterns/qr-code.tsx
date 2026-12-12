@@ -40,7 +40,7 @@ export function SubscriptionQRCode({ value }: { value: string }) {
           </div>
         }
       >
-        <QRCode value={value} size={180} color="#224e43" />
+        <QRCode value={value} size={180} fgColor="#224e43" />
       </Suspense>
     </QRBoundary>
   );

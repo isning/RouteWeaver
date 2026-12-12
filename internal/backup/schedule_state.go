@@ -23,18 +23,35 @@ type ScheduleAttempt struct {
 	Outcome    string    `json:"outcome"`
 }
 
+func openScheduleFile(dir, name string, invalidErr error) (*os.File, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	before, err := root.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !before.Mode().IsRegular() || before.Size() > 4096 {
+		return nil, invalidErr
+	}
+	file, err := root.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	after, err := file.Stat()
+	if err != nil || !after.Mode().IsRegular() || after.Size() > 4096 || !os.SameFile(before, after) {
+		file.Close()
+		return nil, invalidErr
+	}
+	return file, nil
+}
+
 // ReadScheduleState reads the worker's last atomically published progress.
 func ReadScheduleState(dir string) (ScheduleState, error) {
 	var state ScheduleState
-	path := filepath.Join(dir, ScheduleStateFile)
-	info, err := os.Lstat(path)
-	if err != nil {
-		return state, err
-	}
-	if !info.Mode().IsRegular() || info.Size() > 4096 {
-		return state, errors.New("invalid backup schedule state")
-	}
-	input, err := os.Open(path)
+	input, err := openScheduleFile(dir, ScheduleStateFile, errors.New("invalid backup schedule state"))
 	if err != nil {
 		return state, err
 	}
@@ -71,7 +88,7 @@ func (s ScheduleSettings) Validate() error {
 
 func ReadScheduleSettings(dir string) (ScheduleSettings, error) {
 	var settings ScheduleSettings
-	file, err := os.Open(filepath.Join(dir, scheduleSettingsFile))
+	file, err := openScheduleFile(dir, scheduleSettingsFile, errors.New("invalid backup schedule settings"))
 	if errors.Is(err, os.ErrNotExist) {
 		return settings, nil
 	}

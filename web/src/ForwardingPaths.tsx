@@ -74,6 +74,7 @@ import {
   sanitizeEndpointIngresses,
 } from "./endpoint-ingresses";
 import { dateLabel, newID } from "./model";
+import { WORKSPACE_NAVIGATION_EVENT } from "./workspace-history";
 import type {
   CoreInstance,
   EndpointIngress,
@@ -283,7 +284,10 @@ function EndpointQuickAdjustDialog({
   onClose: () => void;
   onSaved: () => void;
 }) {
-  const [revealed, setRevealed] = useState<ManagedEndpoint | null>(endpoint);
+  const [revealed, setRevealed] = useState<ManagedEndpoint | null>(null);
+  const [revealState, setRevealState] = useState<"loading" | "ready" | "error">("loading");
+  const [revealError, setRevealError] = useState<Error | null>(null);
+  const [revealRetry, setRevealRetry] = useState(0);
   const [name, setName] = useState(endpoint?.name || "");
   const [port, setPort] = useState(endpoint ? String(endpoint.connection.port) : "");
   const [sni, setSni] = useState(endpoint?.connection.tls?.serverName || "");
@@ -299,7 +303,9 @@ function EndpointQuickAdjustDialog({
   useEffect(() => {
     if (!open || !endpoint) return;
     let active = true;
-    setRevealed(endpoint);
+    setRevealed(null);
+    setRevealState("loading");
+    setRevealError(null);
     setName(endpoint.name);
     setPort(String(endpoint.connection.port));
     setSni(endpoint.connection.tls?.serverName || "");
@@ -312,16 +318,22 @@ function EndpointQuickAdjustDialog({
       .then((full) => {
         if (!active) return;
         setRevealed(full);
+        setName(full.name);
+        setPort(String(full.connection.port));
+        setSni(full.connection.tls?.serverName || "");
         setIngresses(full.ingresses ? structuredClone(full.ingresses) : []);
         setDisableDefaultIngress(Boolean(full.disableDefaultIngress));
+        setRevealState("ready");
       })
-      .catch(() => {
-        // Fallback to inventory view when reveal is stubbed or unavailable.
+      .catch((err: unknown) => {
+        if (!active) return;
+        setRevealError(err instanceof Error ? err : new Error("读取端点完整配置失败"));
+        setRevealState("error");
       });
     return () => {
       active = false;
     };
-  }, [open, endpoint]);
+  }, [open, endpoint?.id, revealRetry]);
 
   const base = revealed || endpoint;
   const allowEdge = endpointSupportsEdgeTLS(
@@ -352,7 +364,7 @@ function EndpointQuickAdjustDialog({
     : true;
 
   const handleSave = async () => {
-    if (!base) return;
+    if (!revealed || saving) return;
     setError(null);
     if (!name.trim()) {
       setError(new Error("请输入端点名称。"));
@@ -372,17 +384,17 @@ function EndpointQuickAdjustDialog({
     setSaving(true);
     try {
       const updated = endpointIntent({
-        ...base,
+        ...revealed,
         name: name.trim(),
         ingresses: cleanedIngresses,
         disableDefaultIngress: nextDisableDefault ? true : undefined,
         connection: {
-          ...base.connection,
+          ...revealed.connection,
           port: parsedPortNum,
-          tls: base.connection.tls
+          tls: revealed.connection.tls
             ? {
-                ...base.connection.tls,
-                serverName: sni.trim() || base.connection.tls.serverName,
+                ...revealed.connection.tls,
+                serverName: sni.trim() || revealed.connection.tls.serverName,
               }
             : sni.trim()
               ? { enabled: true, serverName: sni.trim() }
@@ -390,18 +402,18 @@ function EndpointQuickAdjustDialog({
         },
       });
       const impact = await request<{ reviewToken?: string }>(
-        `/managed-endpoints/${encodeURIComponent(base.id)}/impact`,
+        `/managed-endpoints/${encodeURIComponent(revealed.id)}/impact`,
         {
           method: "POST",
-          headers: { "If-Match": base.revisionToken || "" },
+          headers: { "If-Match": revealed.revisionToken || "" },
           body: JSON.stringify(updated),
         },
       );
-      await request(`/managed-endpoints/${encodeURIComponent(base.id)}`, {
+      await request(`/managed-endpoints/${encodeURIComponent(revealed.id)}`, {
         method: "PUT",
         body: JSON.stringify(updated),
         headers: {
-          "If-Match": base.revisionToken || "",
+          "If-Match": revealed.revisionToken || "",
           "X-Endpoint-Impact": impact.reviewToken || "",
         },
       });
@@ -418,6 +430,7 @@ function EndpointQuickAdjustDialog({
   return (
     <TaskDialog
       open={open && !!endpoint}
+      pending={saving}
       onOpenChange={(next) => {
         if (!next) onClose();
       }}
@@ -429,13 +442,35 @@ function EndpointQuickAdjustDialog({
           <ActionButton variant="outline" onClick={onClose} disabled={saving}>
             取消
           </ActionButton>
-          <ActionButton pending={saving} onClick={() => void handleSave()}>
+          <ActionButton
+            pending={saving}
+            disabled={revealState !== "ready" || saving}
+            onClick={() => void handleSave()}
+          >
             保存端点配置
           </ActionButton>
         </>
       }
     >
       <div className="space-y-4">
+        {revealState === "loading" && (
+          <Notice tone="info" title="正在读取端点完整配置，加载完成后可保存。" />
+        )}
+        {revealState === "error" && (
+          <Notice
+            tone="error"
+            title={revealError?.message || "读取端点完整配置失败"}
+            action={
+              <ActionButton
+                variant="outline"
+                size="sm"
+                onClick={() => setRevealRetry((n) => n + 1)}
+              >
+                重试加载
+              </ActionButton>
+            }
+          />
+        )}
         <ErrorNotice error={error} />
         <div className="space-y-1.5">
           <label className="text-sm font-medium" htmlFor="quick-ep-name">
@@ -664,23 +699,29 @@ function EndpointQuickAdjustDialog({
 
 function PathPrincipalsDialog({
   pathRecord,
+  initialAccountId,
   open,
   onClose,
   onChanged,
   onApplyNow,
 }: {
   pathRecord: ForwardingPathRecord | null;
+  initialAccountId?: string;
   open: boolean;
   onClose: () => void;
   onChanged: () => void;
   onApplyNow: (instanceIds: string[]) => void;
 }) {
-  const [accountId, setAccountId] = useState("");
+  const [accountId, setAccountId] = useState(initialAccountId || "");
   const [error, setError] = useState<Error | null>(null);
   const [busy, setBusy] = useState(false);
 
+  useEffect(() => {
+    if (open && initialAccountId) setAccountId(initialAccountId);
+  }, [open, initialAccountId]);
+
   const stateQuery = useQuery({
-    queryKey: ["admin-state"],
+    queryKey: ["admin-state-users"],
     queryFn: () => request<State>("/state"),
     enabled: open,
   });
@@ -808,6 +849,8 @@ export function ForwardingPathsPage() {
   const [saveError, setSaveError] = useState<Error | null>(null);
   const [adjustEndpoint, setAdjustEndpoint] = useState<ManagedEndpoint | null>(null);
   const [principalsTargetId, setPrincipalsTargetId] = useState<string | null>(null);
+  const [principalsInitialAccountId, setPrincipalsInitialAccountId] = useState("");
+  const [navHash, setNavHash] = useState(() => location.hash);
   const [applyInstanceIds, setApplyInstanceIds] = useState<string[] | null>(null);
   const [inlineOutboundDialog, setInlineOutboundDialog] = useState<{
     program: ServerProgram;
@@ -849,13 +892,31 @@ export function ForwardingPathsPage() {
     deployments: [],
   };
   const instanceDeployments = instanceDeploymentsQuery.data || [];
+  useEffect(() => {
+    const syncHash = () => setNavHash(location.hash);
+    window.addEventListener(WORKSPACE_NAVIGATION_EVENT, syncHash);
+    window.addEventListener("hashchange", syncHash);
+    return () => {
+      window.removeEventListener(WORKSPACE_NAVIGATION_EVENT, syncHash);
+      window.removeEventListener("hashchange", syncHash);
+    };
+  }, []);
+
   // Support deep link from Server page: #published-routes?entryEndpoint=<id>
   useEffect(() => {
-    const queryPart = location.hash.split("?")[1];
-    if (!queryPart || !inventory.endpoints.length) return;
+    const queryPart = navHash.split("?")[1];
+    if (!queryPart) {
+      consumedEntryParam.current = null;
+      return;
+    }
+    if (!inventory.endpoints.length) return;
     const params = new URLSearchParams(queryPart);
     const entryEndpoint = params.get("entryEndpoint") || params.get("quickEndpoint");
-    if (!entryEndpoint || consumedEntryParam.current === entryEndpoint) return;
+    if (!entryEndpoint) {
+      consumedEntryParam.current = null;
+      return;
+    }
+    if (consumedEntryParam.current === entryEndpoint) return;
     const ep = inventory.endpoints.find((e) => e.id === entryEndpoint);
     if (!ep) return;
     consumedEntryParam.current = entryEndpoint;
@@ -875,20 +936,31 @@ export function ForwardingPathsPage() {
       exitActionValue: "direct",
       exitRules: [],
     });
-  }, [inventory.endpoints, inventory.instances, inventory.hosts]);
+  }, [navHash, inventory.endpoints, inventory.instances, inventory.hosts]);
 
-  // Support deep link from UserEntries: #published-routes?line=<pathId>
+  // Support deep link from UserEntries / PolicyUserEntryTask: #published-routes?line=<pathId>&user=<accountId>
   useEffect(() => {
-    const queryPart = location.hash.split("?")[1];
-    if (!queryPart || !paths.length) return;
+    const queryPart = navHash.split("?")[1];
+    if (!queryPart) {
+      consumedLineParam.current = null;
+      return;
+    }
+    if (!paths.length) return;
     const params = new URLSearchParams(queryPart);
     const line = params.get("line");
-    if (!line || consumedLineParam.current === line) return;
+    const user = params.get("user") || "";
+    if (!line) {
+      consumedLineParam.current = null;
+      return;
+    }
+    const key = `${line} ${user}`;
+    if (consumedLineParam.current === key) return;
     const target = paths.find((p) => p.id === line);
     if (!target) return;
-    consumedLineParam.current = line;
+    consumedLineParam.current = key;
+    setPrincipalsInitialAccountId(user);
     setPrincipalsTargetId(target.id);
-  }, [paths]);
+  }, [navHash, paths]);
 
   const pendingInstances = useMemo(
     () => instanceDeployments.filter((d) => d.status === "pending" || d.status === "error"),
@@ -1814,7 +1886,10 @@ export function ForwardingPathsPage() {
                       variant="ghost"
                       size="sm"
                       leadingIcon={<Users className="size-3.5" aria-hidden="true" />}
-                      onClick={() => setPrincipalsTargetId(r.id)}
+                      onClick={() => {
+                        setPrincipalsInitialAccountId("");
+                        setPrincipalsTargetId(r.id);
+                      }}
                     >
                       {r.principalCount} 个账号
                     </ActionButton>
@@ -1863,10 +1938,14 @@ export function ForwardingPathsPage() {
       </QueryState>
 
       <PathPrincipalsDialog
-        key={principalsTargetId ?? "closed"}
+        key={`${principalsTargetId ?? "closed"}:${principalsInitialAccountId}`}
         pathRecord={principalsTarget}
+        initialAccountId={principalsInitialAccountId}
         open={!!principalsTarget}
-        onClose={() => setPrincipalsTargetId(null)}
+        onClose={() => {
+          setPrincipalsTargetId(null);
+          setPrincipalsInitialAccountId("");
+        }}
         onChanged={invalidateAll}
         onApplyNow={(ids) => setApplyInstanceIds(ids)}
       />

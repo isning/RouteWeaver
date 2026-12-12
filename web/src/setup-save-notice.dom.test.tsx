@@ -8,7 +8,6 @@ import { toast, Toaster } from "sonner";
 import { ConfirmationProvider } from "./ui-patterns/confirmations";
 import { ServersPage } from "./Infrastructure";
 import { ServerRoutesPage } from "./ServerRoutes";
-import { PublishedRoutesPage } from "./PublishedRoutes";
 import type { CoreInstance, HostRecord, ManagedEndpoint, ServerDeployment } from "./types";
 
 const json = (value: unknown) => new Response(JSON.stringify(value), {
@@ -204,23 +203,19 @@ function routeAPI() {
   }));
 }
 
-it.each(["server", "public"] as const)("keeps the %s save result in its detail, not in a reopened task or another page", async (kind) => {
+it("keeps the server save result in its detail, not in a reopened task or another page", async () => {
   routeAPI();
-  const title = kind === "server" ? "测试转发路径" : "测试公开线路";
-  const editLabel = kind === "server" ? "编辑转发路径" : "编辑线路";
-  const saveLabel = kind === "server" ? "保存草稿" : "保存公开线路";
-  const acknowledgment = kind === "server" ? "转发路径草稿已保存" : "线路已保存";
-  history.replaceState(null, "", kind === "server" ? "#routes?deployment=path" : "#published-routes?line=line");
-  const view = mountPage(kind === "server" ? <ServerRoutesPage /> : <PublishedRoutesPage />);
+  const title = "测试转发路径";
+  const editLabel = "编辑转发路径";
+  const saveLabel = "保存草稿";
+  const acknowledgment = "转发路径草稿已保存";
+  history.replaceState(null, "", "#routes?deployment=path");
+  const view = mountPage(<ServerRoutesPage />);
   const user = userEvent.setup();
   const detail = within(await screen.findByRole("dialog", { name: title }));
   await user.click(detail.getByRole("button", { name: editLabel }));
   for (let saveNumber = 0; saveNumber < 2; saveNumber++) {
     const editor = within(await screen.findByRole("region", { name: `编辑 ${title}` }));
-    if (kind === "public") {
-      await user.click(editor.getByRole("button", { name: "检查公开线路" }));
-      await editor.findByText("路径检查完成", { exact: true });
-    }
     await user.click(editor.getByRole("button", { name: saveLabel }));
     const savedDialog = await screen.findByRole("dialog", { name: title });
     const saved = within(savedDialog);

@@ -60,3 +60,41 @@ func TestJournalBaselineAndQuiescentFinalLifecycle(t *testing.T) {
 		t.Fatalf("Finish failed: %v", err)
 	}
 }
+
+func TestBeginJournalFailsClosedWhenRunningMarkerExists(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "journal")
+	b := entrypolicy.Binding{
+		SubjectID:         "sub_a",
+		AccountID:         "acct_a",
+		RouteID:           "route_a",
+		EntryID:           "entry_a",
+		InboundTag:        "entry_a",
+		CredentialVersion: "v1",
+		PolicyRevision:    "p1",
+		CycleID:           "c1",
+	}
+	snap1 := entrypolicy.Snapshot{
+		LedgerMode:     "admission-budget",
+		ObservedAt:     time.Now().UTC(),
+		AdapterID:      AdapterID,
+		RuntimeVersion: Version,
+		CounterEpoch:   "epoch111111111111111111111111111",
+		ActiveFlows:    0,
+		Counters:       []entrypolicy.Counter{{CounterEpoch: "epoch111111111111111111111111111", Binding: b, MeasurementLayer: entrypolicy.MeasurementLayer}},
+	}
+	j1, err := BeginJournal(dir, snap1)
+	if err != nil {
+		t.Fatalf("first BeginJournal failed: %v", err)
+	}
+	defer func() { _ = j1.root.Close() }()
+
+	snap2 := snap1
+	snap2.CounterEpoch = "epoch222222222222222222222222222"
+	snap2.Counters = []entrypolicy.Counter{{CounterEpoch: snap2.CounterEpoch, Binding: b, MeasurementLayer: entrypolicy.MeasurementLayer}}
+	if _, err := BeginJournal(dir, snap2); err == nil {
+		t.Fatal("expected BeginJournal to fail closed when running.json already exists")
+	}
+	if _, err := os.Stat(filepath.Join(dir, snap2.CounterEpoch+".baseline.json")); !os.IsNotExist(err) {
+		t.Fatalf("failed BeginJournal must not write new baseline, stat err=%v", err)
+	}
+}

@@ -359,18 +359,39 @@ func (s *Store) updateUsersBatch(actor string, ids []string, action string, upda
 func (s *Store) PutRoute(v domain.Route) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st, e := s.state()
+	tx, e := s.beginWriteTx()
 	if e != nil {
 		return e
 	}
-	if e = domain.ValidateRoute(v, st.Nodes); e != nil {
+	defer tx.Rollback()
+	rawNodes, e := s.listTx(tx, "nodes")
+	if e != nil {
 		return e
 	}
-	if _, e = domain.SubscriptionName(v, st.Nodes); e != nil {
+	nodes := make([]domain.Node, 0, len(rawNodes))
+	for _, b := range rawNodes {
+		var n domain.Node
+		if e = json.Unmarshal(b, &n); e != nil {
+			return e
+		}
+		nodes = append(nodes, n)
+	}
+	if e = domain.ValidateRoute(v, nodes); e != nil {
 		return e
 	}
-	users := map[string]bool{}
-	for _, u := range st.Users {
+	if _, e = domain.SubscriptionName(v, nodes); e != nil {
+		return e
+	}
+	rawUsers, e := s.listTx(tx, "users")
+	if e != nil {
+		return e
+	}
+	users := make(map[string]bool, len(rawUsers))
+	for _, b := range rawUsers {
+		var u domain.User
+		if e = json.Unmarshal(b, &u); e != nil {
+			return e
+		}
 		users[u.ID] = true
 	}
 	seen := map[string]bool{}
@@ -380,7 +401,10 @@ func (s *Store) PutRoute(v domain.Route) error {
 		}
 		seen[id] = true
 	}
-	return s.put("routes", v.ID, v)
+	if e = s.putTx(tx, "routes", v.ID, v); e != nil {
+		return e
+	}
+	return tx.Commit()
 }
 func (s *Store) Delete(kind, id string) error {
 	s.mu.Lock()
@@ -388,16 +412,25 @@ func (s *Store) Delete(kind, id string) error {
 	if kind != "nodes" && kind != "users" && kind != "routes" {
 		return fmt.Errorf("unsupported resource")
 	}
-	st, e := s.state()
+	tx, e := s.beginWriteTx()
 	if e != nil {
 		return e
 	}
-	for _, r := range st.Routes {
-		refs := r.Hops
-		if kind == "users" {
-			refs = r.UserIDs
+	defer tx.Rollback()
+	if kind != "routes" {
+		rawRoutes, e := s.listTx(tx, "routes")
+		if e != nil {
+			return e
 		}
-		if kind != "routes" {
+		for _, b := range rawRoutes {
+			var r domain.Route
+			if e = json.Unmarshal(b, &r); e != nil {
+				return e
+			}
+			refs := r.Hops
+			if kind == "users" {
+				refs = r.UserIDs
+			}
 			for _, ref := range refs {
 				if ref == id {
 					return fmt.Errorf("resource is referenced by route %s", r.ID)
@@ -405,11 +438,6 @@ func (s *Store) Delete(kind, id string) error {
 			}
 		}
 	}
-	tx, e := s.beginWriteTx()
-	if e != nil {
-		return e
-	}
-	defer tx.Rollback()
 	n, e := s.deleteTx(tx, kind, id)
 	if e != nil {
 		return e

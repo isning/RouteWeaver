@@ -41,6 +41,9 @@ func compileDestinationPolicy(p entrypolicy.DestinationPolicy) (compiledDestinat
 		if err != nil {
 			return compiledDestinationPolicy{}, err
 		}
+		if prefix.Bits() == 0 {
+			return compiledDestinationPolicy{}, errors.New("wildcard destination CIDR is forbidden")
+		}
 		prefixes = append(prefixes, prefix.Masked())
 	}
 	return compiledDestinationPolicy{allowCIDRs: prefixes}, nil
@@ -51,6 +54,9 @@ func (p compiledDestinationPolicy) allows(ip netip.Addr) bool {
 		return false
 	}
 	ip = ip.Unmap()
+	if ip.IsUnspecified() || ip.IsMulticast() {
+		return false
+	}
 	for _, prefix := range p.allowCIDRs {
 		if prefix.Contains(ip) {
 			return true

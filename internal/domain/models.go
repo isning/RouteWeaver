@@ -83,13 +83,63 @@ func ValidateNode(n Node) error {
 		if sc.Via == n.ID {
 			return fmt.Errorf("outbound via cannot reference itself")
 		}
+		special := 0
 		if sc.WireGuard != nil {
+			special++
+		}
+		if sc.OpenVPN != nil {
+			special++
+		}
+		if sc.OpenConnect != nil {
+			special++
+		}
+		if sc.Tailscale != nil {
+			special++
+		}
+		if special > 1 {
+			return fmt.Errorf("outbound cannot combine multiple tunnel endpoint configurations")
+		}
+		if sc.OpenVPNDNS != nil && sc.OpenVPN == nil {
+			return fmt.Errorf("OpenVPN DNS options require OpenVPN settings")
+		}
+		if sc.WireGuard != nil {
+			if sc.Connection.Protocol != "" && sc.Connection.Protocol != "wireguard" {
+				return fmt.Errorf("WireGuard settings require WireGuard protocol")
+			}
 			return ValidateWireGuard(*sc.WireGuard)
 		}
-		if sc.OpenVPN == nil && sc.OpenConnect == nil && sc.Tailscale == nil {
+		if sc.OpenVPN != nil || sc.Connection.Protocol == "openvpn" {
+			if sc.OpenVPN == nil || sc.Connection.Protocol != "openvpn" {
+				return fmt.Errorf("OpenVPN outbound requires OpenVPN protocol and settings")
+			}
+			return ValidateClientEndpointConnection(ClientEndpoint{
+				Connection: sc.Connection,
+				OpenVPN:    sc.OpenVPN,
+				OpenVPNDNS: sc.OpenVPNDNS,
+			})
+		}
+		if sc.OpenConnect != nil || sc.Connection.Protocol == "openconnect" {
+			if sc.OpenConnect == nil || sc.Connection.Protocol != "openconnect" {
+				return fmt.Errorf("OpenConnect outbound requires OpenConnect protocol and settings")
+			}
+			if err := ValidateConnection(sc.Connection); err != nil {
+				return err
+			}
+			if sc.OpenConnect.Server == "" {
+				return fmt.Errorf("OpenConnect server URL required")
+			}
+			if sc.OpenConnect.AllowInsecureCrypto || sc.OpenConnect.TLS.Insecure {
+				return fmt.Errorf("OpenConnect insecure TLS and crypto options are unsupported")
+			}
+			return nil
+		}
+		if sc.Tailscale != nil || sc.Connection.Protocol == "tailscale" {
+			if sc.Tailscale == nil || sc.Connection.Protocol != "tailscale" {
+				return fmt.Errorf("Tailscale outbound requires Tailscale protocol and settings")
+			}
 			return ValidateConnection(sc.Connection)
 		}
-		return nil
+		return ValidateConnection(sc.Connection)
 	}
 	if n.Port < 1 || n.Port > 65535 {
 		return fmt.Errorf("port must be 1–65535")

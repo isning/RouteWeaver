@@ -37,13 +37,28 @@ func (h *server) verifyServerTLSArtifactsWithProof(ir domain.ServerDeploymentIR,
 	if err != nil {
 		return err
 	}
+	listenerIDs := map[string]bool{}
+	for _, program := range ir.Programs {
+		if program.Listener.ID != "" {
+			listenerIDs[program.Listener.ID] = true
+		}
+	}
+	isInstDeploy := strings.HasPrefix(ir.ID, "instdeploy_")
 	routes := []domain.PublishedRoute{}
 	for _, raw := range rawRoutes {
 		var route domain.PublishedRoute
 		if err := json.Unmarshal(raw, &route); err != nil {
 			return err
 		}
-		if route.DeploymentID == ir.ID {
+		matched := route.DeploymentID == ir.ID
+		if !matched && isInstDeploy {
+			if proof != nil && len(proof.PathRevisions) > 0 {
+				matched = proof.PathRevisions[route.ID] != ""
+			} else if route.Path.Entry != "" && listenerIDs[route.Path.Entry] {
+				matched = true
+			}
+		}
+		if matched {
 			routes = append(routes, route)
 		}
 	}
@@ -162,7 +177,7 @@ func (h *server) serverTLSNamesWithProof(ir domain.ServerDeploymentIR, program d
 		names[listener.TLS.ServerName] = true
 	}
 	for _, route := range routes {
-		if route.Path.Entry == program.Listener.ID && listener.TLS.ServerName == "" {
+		if route.Path.Entry == program.Listener.ID && listener.TLS.ServerName == "" && route.PublicHost != "" {
 			names[route.PublicHost] = true
 		}
 	}

@@ -177,7 +177,6 @@ export type SourceProfileEntry = {
   collectionId?: string;
   quick?: boolean;
 };
-type MyOpenVPNEntry = { id: string; name: string };
 // Account authorization is not a client subscription's publication lifecycle.
 function OverviewPolicyStatus({ value }: { value?: string }) {
   if (value === "active") return null;
@@ -460,17 +459,13 @@ export function SubscriptionsPage({
     completedAccess,
     replaceView,
   ]);
-  const openvpnEntries = useQuery({
-    queryKey: ["openvpn-entries"],
-    queryFn: () => list<MyOpenVPNEntry>("/me/openvpn-entries"),
-  });
   const profiles = useQuery({
     queryKey: ["profiles"],
     queryFn: () => list<Profile>("/me/profiles"),
   });
   const openvpnProfileEndpoints = (profiles.data ?? []).flatMap((profile) =>
     (profile.ir?.endpoints ?? [])
-      .filter((endpoint) => endpoint.connection.protocol === "openvpn" && endpoint.origin !== "platform-entry")
+      .filter((endpoint) => endpoint.connection.protocol === "openvpn" && endpoint.origin === "imported")
       .map((endpoint) => ({
         profileId: profile.id,
         endpointId: endpoint.id,
@@ -1374,23 +1369,13 @@ export function SubscriptionsPage({
         </Suspense>
       )}
       <ErrorNotice error={detailOutput ? null : editError || actionError} />
-      {((openvpnEntries.isSuccess && openvpnEntries.data.length > 0) || openvpnProfileEndpoints.length > 0) && (
+      {openvpnProfileEndpoints.length > 0 && (
         <Card aria-labelledby="openvpn-downloads-title">
           <CardHeader>
             <CardTitle id="openvpn-downloads-title">OpenVPN 连接</CardTitle>
             <CardDescription>配置文件可能包含登录凭据或客户端密钥，请妥善保管</CardDescription>
           </CardHeader>
           <CardContent className="divide-y border-t px-0 [&>*]:px-(--card-spacing)">
-            {(openvpnEntries.data ?? []).map((entry) => (
-              <div key={`entry:${entry.id}`} className="flex min-w-0 items-center justify-between gap-3 py-2.5">
-                <span className="min-w-0 truncate font-medium">{entry.name}</span>
-                <ActionButton asChild variant="outline" className="shrink-0">
-                  <a href={`/api/me/openvpn-entries/${encodeURIComponent(entry.id)}/download`} download>
-                    <Download aria-hidden="true" />下载 .ovpn
-                  </a>
-                </ActionButton>
-              </div>
-            ))}
             {openvpnProfileEndpoints.map((endpoint) => (
               <div key={`profile:${endpoint.profileId}:${endpoint.endpointId}`} className="flex min-w-0 items-center justify-between gap-3 py-2.5">
                 <span className="min-w-0 truncate font-medium">{endpoint.name}</span>

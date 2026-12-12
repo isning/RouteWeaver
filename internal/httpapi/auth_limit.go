@@ -86,8 +86,8 @@ func (h *server) allowAuth(r *http.Request, purpose, account string) bool {
 	account = strings.ToLower(strings.TrimSpace(account))
 	// Separate anonymous login/invite and authenticated security budgets so an
 	// unauthenticated attacker cannot exhaust an administrator's recovery actions.
-	keys := []string{purpose + ":global", purpose + ":source:" + source, purpose + ":pair:" + source + ":" + auth.Digest(account)}
-	limits := []int{1000, 200, 20}
+	keys := []string{purpose + ":source:" + source, purpose + ":pair:" + source + ":" + auth.Digest(account)}
+	limits := []int{200, 20}
 	if account != "" {
 		keys = append(keys, purpose+":account:"+auth.Digest(account))
 		limits = append(limits, 100)

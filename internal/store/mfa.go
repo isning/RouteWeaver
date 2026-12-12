@@ -8,10 +8,8 @@ import (
 )
 
 func (s *Store) BeginMFA(id, password string, now time.Time) (string, string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	var a Account
-	if e := s.get("accounts", id, &a); e != nil {
+	if e := s.Get("accounts", id, &a); e != nil {
 		return "", "", e
 	}
 	if a.Role != "admin" || a.Disabled || a.Retired || !auth.CheckPassword(a.PasswordHash, password) {
@@ -27,6 +25,8 @@ func (s *Store) BeginMFA(id, password string, now time.Time) (string, string, er
 	}
 	a.PendingTOTPSecret = secret
 	a.PendingTOTPExpires = now.Add(10 * time.Minute)
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return secret, uri, s.updateAuthenticatedAccount(expected, a)
 }
 func (s *Store) EnableMFA(id, code string, now time.Time) (Account, Session, string, error) {

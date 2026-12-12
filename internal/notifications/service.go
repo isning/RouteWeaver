@@ -410,13 +410,6 @@ func (s *Service) Dispatch(ctx context.Context, recipients []Recipient, now time
 // DispatchBounded is the worker's larger, time-bounded drain budget. Channel
 // authorization and per-message leases remain identical to ordinary dispatch.
 func (s *Service) DispatchBounded(ctx context.Context, recipients []Recipient, now time.Time, maxRounds int) error {
-	if maxRounds < 3 || maxRounds > 1000 {
-		return fmt.Errorf("dispatch round budget must be 3–1000")
-	}
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	started := time.Now()
-	deadline, _ := ctx.Deadline()
 	external := maxRounds / 10
 	if external < 1 {
 		external = 1
@@ -425,7 +418,13 @@ func (s *Service) DispatchBounded(ctx context.Context, recipients []Recipient, n
 		name   string
 		rounds int
 	}{{"in-app", 0}, {"email", external}, {"webhook", external}, {"discord", external}, {"telegram", external}}
-	channels = channels[:min(maxRounds, len(channels))]
+	if maxRounds < len(channels) || maxRounds > 1000 {
+		return fmt.Errorf("dispatch round budget must be 5-1000")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	started := time.Now()
+	deadline, _ := ctx.Deadline()
 	channels[0].rounds = maxRounds - (len(channels)-1)*external
 	perChannel := time.Until(deadline) / time.Duration(len(channels))
 	if perChannel <= 0 {
@@ -567,7 +566,8 @@ func (s *Service) dispatchWithClockBudget(ctx context.Context, recipients []Reci
 			sendErr = s.transport.Send(sendCtx, delivery.Channel, event, config, secrets)
 			cancel()
 		}
-		err = s.update(Scope{Context: ctx, EventIDs: []string{delivery.EventID}}, func(st *State) error {
+		commitCtx, cancelCommit := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		err = s.update(Scope{Context: commitCtx, EventIDs: []string{delivery.EventID}}, func(st *State) error {
 			k := deliveryKey(delivery.EventID, delivery.Channel)
 			d, ok := st.Deliveries[k]
 			if !ok || d.LeaseToken != delivery.LeaseToken {
@@ -608,6 +608,7 @@ func (s *Service) dispatchWithClockBudget(ctx context.Context, recipients []Reci
 			st.Deliveries[k] = d
 			return nil
 		})
+		cancelCommit()
 		if err != nil {
 			return err
 		}

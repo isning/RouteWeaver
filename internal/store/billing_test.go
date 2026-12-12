@@ -132,3 +132,52 @@ func TestMeterGigabyteAtDoubleRateDebitsOnceAndKeepsHistoricalRate(t *testing.T)
 		})
 	}
 }
+
+func TestRecordMeterValidatesDirectionalByteInvariants(t *testing.T) {
+	s, e := store.Open(filepath.Join(t.TempDir(), "db"), bytes.Repeat([]byte{9}, 32))
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer s.Close()
+	if e = s.PutUser(domain.User{ID: "u", Name: "User", Enabled: true}); e != nil {
+		t.Fatal(e)
+	}
+	now := time.Now().UTC()
+	for i, bad := range []store.MeterBatch{
+		{UserID: "u", RouteID: "r", MeterID: "m", Epoch: "e", Sequence: 1, RawBytes: 10, UploadBytes: -1, DownloadBytes: 11, DirectionsKnown: true, ObservedAt: now},
+		{UserID: "u", RouteID: "r", MeterID: "m", Epoch: "e", Sequence: 2, RawBytes: 10, UploadBytes: 4, DownloadBytes: 5, DirectionsKnown: true, ObservedAt: now},
+		{UserID: "u", RouteID: "r", MeterID: "m", Epoch: "e", Sequence: 3, RawBytes: 10, UploadBytes: 4, DownloadBytes: 0, DirectionsKnown: false, ObservedAt: now},
+		{UserID: "u", RouteID: "r", MeterID: "m", Epoch: "e", Sequence: 4, RawBytes: 10, UploadBytes: 0, DownloadBytes: 6, DirectionsKnown: false, ObservedAt: now},
+	} {
+		if err := s.RecordMeter(bad); err == nil {
+			t.Fatalf("case %d: invalid directional meter batch accepted: %+v", i, bad)
+		}
+	}
+	good := store.MeterBatch{UserID: "u", RouteID: "r", MeterID: "m", Epoch: "e", Sequence: 5, RawBytes: 10, UploadBytes: 4, DownloadBytes: 6, DirectionsKnown: true, ObservedAt: now}
+	if err := s.RecordMeter(good); err != nil {
+		t.Fatalf("valid directional meter batch rejected: %v", err)
+	}
+}
+
+func TestPutServicePlanRejectsUnknownRouteAndAuditIDsAreUnique(t *testing.T) {
+	s, e := store.Open(filepath.Join(t.TempDir(), "db"), bytes.Repeat([]byte{10}, 32))
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer s.Close()
+	if err := s.PutServicePlan(service.Plan{ID: "p", Name: "Plan", RouteIDs: []string{"missing-route"}}); err == nil {
+		t.Fatal("service plan with unknown route accepted")
+	}
+	for range 20 {
+		if err := s.Audit("admin", "test.event", "target"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	audits, err := s.List("audit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(audits) != 20 {
+		t.Fatalf("expected 20 distinct audit records, got %d", len(audits))
+	}
+}

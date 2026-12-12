@@ -998,6 +998,9 @@ function Workspace() {
           ![
             "profiles",
             "outputs",
+            "routes",
+            "forwarding-paths",
+            "deployments",
             ...personal.map((item) => item.id),
             ...admin.map((item) => item.id),
           ].includes(route)
@@ -1420,13 +1423,17 @@ function Login(props: {
   onSuccess: (s: Session) => void;
   initialError: Error | null;
 }) {
+  const [initialInvite] = useState(
+    () => new URLSearchParams(location.search).get("invite") || "",
+  );
   const [mode, setMode] = useState<LoginMode>(
-    new URLSearchParams(location.search).has("invite") ? "invite" : "login",
+    () => (new URLSearchParams(location.search).has("invite") ? "invite" : "login"),
   );
   return (
     <LoginForm
       key={mode}
       {...props}
+      initialInvite={initialInvite}
       mode={mode}
       changeMode={(next) => {
         setToken("");
@@ -1438,11 +1445,13 @@ function Login(props: {
 function LoginForm({
   onSuccess,
   initialError,
+  initialInvite,
   mode,
   changeMode,
 }: {
   onSuccess: (s: Session) => void;
   initialError: Error | null;
+  initialInvite: string;
   mode: LoginMode;
   changeMode: (mode: LoginMode) => void;
 }) {
@@ -1492,8 +1501,9 @@ function LoginForm({
   }, []);
   useLayoutEffect(() => {
     const params = new URLSearchParams(location.search);
-    if (params.has("oidc")) {
+    if (params.has("oidc") || params.has("invite")) {
       params.delete("oidc");
+      params.delete("invite");
       const query = params.toString();
       history.replaceState(history.state, "", `${location.pathname}${query ? `?${query}` : ""}${location.hash}`);
     }
@@ -1663,10 +1673,7 @@ function LoginForm({
               username: "",
               password: "",
               totp: "",
-              token:
-                mode === "invite"
-                  ? new URLSearchParams(location.search).get("invite") || ""
-                  : "",
+              token: mode === "invite" ? initialInvite : "",
             }}
             disabled={busy}
             aria-busy={busy}

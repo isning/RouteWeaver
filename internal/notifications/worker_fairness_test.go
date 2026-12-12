@@ -5,6 +5,7 @@ import (
 	"errors"
 	"routeweaver/internal/notifications"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -71,8 +72,9 @@ func TestBoundedWorkerSlowEmailDoesNotStarveInboxOrWebhook(t *testing.T) {
 	if state.Deliveries["200-webhook/webhook"].Status != "accepted" || calls["webhook"] != 1 {
 		t.Fatalf("slow email starved independent webhook: %+v calls=%+v", state.Deliveries, calls)
 	}
-	if state.Deliveries["000-email/email"].Status == "accepted" || state.Deliveries["000-email/email"].Attempts != 1 {
-		t.Fatalf("cancelled email falsely marked successful: %+v", state.Deliveries)
+	emailDelivery := state.Deliveries["000-email/email"]
+	if emailDelivery.Status != "retrying" || emailDelivery.Attempts != 1 || emailDelivery.LeaseToken != "" || !emailDelivery.LeaseUntil.IsZero() {
+		t.Fatalf("timed-out email did not persist retry status and clear lease: %+v", emailDelivery)
 	}
 	if err = n.DispatchBounded(context.Background(), []notifications.Recipient{admin}, time.Now().UTC(), 1000); err != nil {
 		t.Fatal(err)
@@ -175,5 +177,20 @@ func testBotProviderNotifications(t *testing.T, channel string) {
 			return item.Channel == channel && item.Status == "cancelled" && item.Attempts == 0
 		}) {
 		t.Fatalf("queued reminder was not cancelled after authorization changed: %d records, %d sends, %v", len(outbox), len(kinds), err)
+	}
+}
+
+func TestDispatchBoundedRejectsInsufficientRoundBudget(t *testing.T) {
+	db := repo(t)
+	n := notifications.New(db, nil)
+	admin := notifications.Recipient{ID: "operator", Role: "admin", Enabled: true}
+	for _, rounds := range []int{0, 3, 4, 1001} {
+		err := n.DispatchBounded(context.Background(), []notifications.Recipient{admin}, time.Now().UTC(), rounds)
+		if err == nil || !strings.Contains(err.Error(), "5-1000") {
+			t.Fatalf("rounds=%d: expected 5-1000 error, got %v", rounds, err)
+		}
+	}
+	if err := n.DispatchBounded(context.Background(), []notifications.Recipient{admin}, time.Now().UTC(), 5); err != nil {
+		t.Fatalf("rounds=5 rejected: %v", err)
 	}
 }

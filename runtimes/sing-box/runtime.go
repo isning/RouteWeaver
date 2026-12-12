@@ -158,6 +158,10 @@ func New(native []byte, d entrypolicy.Descriptor, a entrypolicy.Admission, opts 
 		rcancel()
 		return nil, fmt.Errorf("decode sing-box config: %w", err)
 	}
+	if err := validateCompiledOptions(sbOptions); err != nil {
+		rcancel()
+		return nil, err
+	}
 	sbOptions.Log = safeLogOptions(sbOptions.Log)
 
 	instance, err := box.New(box.Options{
@@ -215,6 +219,15 @@ func (r *Runtime) Close() error {
 	}
 	r.mu.Unlock()
 
+	r.diagMu.Lock()
+	diagCancels := make([]context.CancelFunc, 0, len(r.diagCancels))
+	for _, cancel := range r.diagCancels {
+		diagCancels = append(diagCancels, cancel)
+	}
+	r.diagMu.Unlock()
+	for _, cancel := range diagCancels {
+		cancel()
+	}
 	for _, f := range active {
 		f.close()
 	}
@@ -238,7 +251,7 @@ func (r *Runtime) RevokeAccount(accountID string) {
 	r.revoked[accountID] = true
 	active := make([]*flow, 0, len(r.flows))
 	for f := range r.flows {
-		if f.binding.AccountID == accountID || f.lease.AccountID == accountID {
+		if f.binding.AccountID == accountID {
 			active = append(active, f)
 		}
 	}
@@ -458,6 +471,8 @@ type flow struct {
 	generation        uint64
 	timer             *time.Timer
 	budgetChanged     chan struct{}
+	renewEpoch        uint64
+	renewCompleted    uint64
 	closed            bool
 	finishFn          func()
 	killFn            func()
@@ -491,7 +506,7 @@ func (f *flow) endIO() {
 }
 
 func (f *flow) setExpiry(ttl time.Duration) bool {
-	if ttl <= 0 {
+	if ttl <= 0 || f.closed {
 		return false
 	}
 	f.deadline = time.Now().Add(ttl)
@@ -502,7 +517,7 @@ func (f *flow) setExpiry(ttl time.Duration) bool {
 	}
 	f.timer = time.AfterFunc(ttl, func() {
 		f.mu.Lock()
-		expired := f.generation == gen
+		expired := !f.closed && f.generation == gen
 		f.mu.Unlock()
 		if expired {
 			f.close()
@@ -613,6 +628,8 @@ func (f *flow) renew() {
 			f.close()
 			return
 		}
+		f.renewEpoch++
+		startedEpoch := f.renewEpoch
 		req := f.request
 		req.UploadBytes = f.committedUpload
 		req.DownloadBytes = f.committedDownload
@@ -626,7 +643,12 @@ func (f *flow) renew() {
 
 		if f.ctx.Err() != nil {
 			if err == nil && lease.Allowed {
-				f.runtime.release(lease.LeaseID)
+				f.mu.Lock()
+				same := lease.LeaseID == f.lease.LeaseID
+				f.mu.Unlock()
+				if !same {
+					f.runtime.release(lease.LeaseID)
+				}
 			}
 			return
 		}
@@ -650,9 +672,17 @@ func (f *flow) renew() {
 
 		f.mu.Lock()
 		same := lease.LeaseID == f.lease.LeaseID
-		budgetValid := lease.ByteBudget == nil || (*lease.ByteBudget >= f.admitted && (f.lease.ByteBudget == nil || *lease.ByteBudget >= *f.lease.ByteBudget))
+		if f.closed {
+			f.mu.Unlock()
+			if !same {
+				f.runtime.release(lease.LeaseID)
+			}
+			return
+		}
+		budgetValid := lease.ByteBudget == nil || (*lease.ByteBudget > f.admitted && (f.lease.ByteBudget == nil || *lease.ByteBudget >= *f.lease.ByteBudget))
 		if same && budgetValid {
 			f.lease = lease
+			f.renewCompleted = startedEpoch
 			close(f.budgetChanged)
 			f.budgetChanged = make(chan struct{})
 			if !f.setExpiry(ttl) {
@@ -761,7 +791,8 @@ func (f *flow) reserveExact(exact int, upload bool) error {
 		return nil
 	}
 	need := uint64(exact)
-	waitedForRenew := false
+	var waitEpoch uint64
+	waitingForRenew := false
 	for {
 		f.mu.Lock()
 		if f.closed || f.ctx.Err() != nil {
@@ -771,10 +802,14 @@ func (f *flow) reserveExact(exact int, upload bool) error {
 		if f.lease.ByteBudget != nil {
 			left := *f.lease.ByteBudget - f.admitted
 			if left < need {
-				if waitedForRenew {
+				if waitingForRenew && f.renewCompleted > waitEpoch {
 					f.mu.Unlock()
 					go f.close()
 					return errors.New("byte budget insufficient for datagram")
+				}
+				if !waitingForRenew {
+					waitEpoch = f.renewEpoch
+					waitingForRenew = true
 				}
 				ch := f.budgetChanged
 				f.mu.Unlock()
@@ -787,7 +822,6 @@ func (f *flow) reserveExact(exact int, upload bool) error {
 					return f.ctx.Err()
 				case <-ch:
 				}
-				waitedForRenew = true
 				continue
 			}
 		}

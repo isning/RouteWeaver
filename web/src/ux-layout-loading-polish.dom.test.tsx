@@ -23,7 +23,6 @@ import { FleetPage } from "./Fleet";
 import { ServersPage } from "./Infrastructure";
 import { NotificationsAdminPage } from "./Notifications";
 import { OverviewPage } from "./OverviewPage";
-import { PublishedRoutesPage } from "./PublishedRoutes";
 import { RateSettings } from "./Rates";
 import { SubscriptionDeliverySettings } from "./SubscriptionDeliverySettings";
 import { TemplatesPage } from "./Templates";
@@ -330,69 +329,6 @@ describe("UX layout and loading polish", () => {
     await screen.findByText("线路扣量倍率");
     expect(rateView.container.querySelector('[data-slot="card"] [data-slot="card"]')).toBeNull();
     rateView.unmount();
-
-    history.replaceState(null, "", "#published-routes");
-    const user = userEvent.setup();
-    const route = {
-      id: "pr-1",
-      name: "日本直出",
-      deploymentId: "dep-1",
-      endpointIds: ["ep-1"],
-      publicHost: "edge.example",
-      publicPort: 443,
-      revisionToken: "rev-1",
-    };
-    const dep = {
-      id: "dep-1",
-      name: "路径 1",
-      revisionToken: "dep-rev-1",
-      ir: {
-        schemaVersion: "1.0",
-        id: "dep-1",
-        topologyRevision: "top-1",
-        programs: [
-          {
-            instance: { id: "core-1", hostId: "host-1", name: "Xray 1", adapterId: "routeweaver/managed-xray", version: "26.10.31-rw1" },
-            listener: { id: "ep-1", instanceId: "core-1", name: "VLESS 443", authentication: "principals", connection: { protocol: "vless", host: "edge.example", port: 443 } },
-            egress: [],
-            rules: [],
-            resources: [],
-          },
-        ],
-      },
-    };
-    mountWithFetch(<PublishedRoutesPage />, (pathname) => {
-      if (pathname === "/api/hosts") return json([{ id: "host-1", name: "东京一区", address: "198.51.100.10", tags: [] }]);
-      if (pathname === "/api/core-instances") return json([dep.ir.programs[0].instance]);
-      if (pathname === "/api/managed-endpoints") return json([dep.ir.programs[0].listener]);
-      if (pathname === "/api/server-deployments") return json([dep]);
-      if (pathname === "/api/published-routes") return json([route]);
-      if (pathname === `/api/published-routes/${route.id}/resolve`) {
-        return json({ ...route, pendingChanges: true });
-      }
-      if (pathname === "/api/state") {
-        return json({
-          users: [{ id: "u-alice", name: "Alice", enabled: true, quotaBytes: 0 }],
-          nodes: [],
-          routes: [],
-          services: [],
-          capabilities: [],
-        });
-      }
-      if (pathname === "/api/users/u-alice/effective-policy") {
-        return json({ status: "active", routeIds: ["pr-1"], quotaBytes: 0, provenance: {} });
-      }
-      if (pathname === "/api/users/u-alice/entries") return json([]);
-      return json([]);
-    });
-
-    await user.click(await screen.findByRole("button", { name: "日本直出" }));
-    const dialog = await screen.findByRole("dialog", { name: "日本直出" });
-    expect(within(dialog).getByRole("list", { name: "线路三步开通清单" })).toBeTruthy();
-    await user.click(within(dialog).getByLabelText("线路使用用户"));
-    await user.click(await screen.findByRole("option", { name: /Alice/ }));
-    await within(dialog).findByText("已获准使用此线路");
-    expect(dialog.querySelector('[data-slot="card"] [data-slot="card"]')).toBeNull();
   });
 
   it("unifies InstanceDetail into 4 tabs and saves inline core settings without a modal", async () => {

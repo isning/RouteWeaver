@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"filippo.io/age"
+	"os"
 	"path/filepath"
 	"routeweaver/internal/backup"
 	"routeweaver/internal/store"
@@ -146,4 +147,24 @@ func encryptFixture(t *testing.T, plain []byte, work int) []byte {
 		t.Fatal(err)
 	}
 	return out.Bytes()
+}
+
+func TestScheduleStateAndSettingsRejectSymlinks(t *testing.T) {
+	dir := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "target.json")
+	if err := os.WriteFile(outside, []byte(`{"key":"k","complete":"2026-01-01T00:00:00Z"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, backup.ScheduleStateFile)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := backup.ReadScheduleState(dir); err == nil {
+		t.Fatal("symlink schedule state accepted")
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, ".routeweaver-backup-schedule-settings.json")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := backup.ReadScheduleSettings(dir); err == nil {
+		t.Fatal("symlink schedule settings accepted")
+	}
 }

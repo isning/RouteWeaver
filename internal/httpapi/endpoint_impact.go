@@ -326,10 +326,16 @@ func (h *server) saveReviewedEndpoint(r *http.Request, v domain.ManagedEndpoint)
 		if err := proof.read(h.s, "core-instances", v.InstanceID, &instance); err != nil {
 			return err
 		}
+		if err := validateProtocolEndpointTarget(v, instance); err != nil {
+			return err
+		}
 		if err := validateFallbackListenerReferences(&proof, h.s, v, instance); err != nil {
 			return err
 		}
 		if err := render.ValidateListenerNetworkOptions(v, instance); err != nil {
+			return err
+		}
+		if err := render.ValidateEndpointReality(v, instance); err != nil {
 			return err
 		}
 		return h.s.CompareSetsAndPutRecords(proof.compares, proof.sets, []store.RecordWrite{{Kind: "managed-endpoints", ID: v.ID, Value: v}})

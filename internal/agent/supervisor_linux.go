@@ -324,12 +324,19 @@ func (s *ProcessSupervisor) Activate(ctx context.Context, st Staged) error {
 		cmd.Stdout = io.MultiWriter(cmd.Stdout, stdoutRaw)
 		cmd.Stderr = io.MultiWriter(cmd.Stderr, stderrRaw)
 	}
+	closeLogWriters := func() {
+		_ = stdoutDiagnostic.Close()
+		_ = stdoutRaw.Close()
+		_ = stderrRaw.Close()
+		_ = stderrDiagnostic.Close()
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 	var processIO *ProcessIO
 	if s.checker.commands.PrepareProcess != nil {
 		var setupErr error
 		processIO, setupErr = s.checker.commands.PrepareProcess(st)
 		if setupErr != nil {
+			closeLogWriters()
 			p.Pending = false
 			p.Absent = true
 			_ = writeJSON(processFile(st.Root), p)
@@ -342,15 +349,13 @@ func (s *ProcessSupervisor) Activate(ctx context.Context, st Staged) error {
 		afterStart = processIO.AfterStart
 	}
 	done, startErr := startLockedProcess(cmd, func() {
-		_ = stdoutDiagnostic.Close()
-		_ = stdoutRaw.Close()
-		_ = stderrRaw.Close()
-		_ = stderrDiagnostic.Close()
+		closeLogWriters()
 		if processIO != nil && processIO.OnExit != nil {
 			processIO.OnExit()
 		}
 	}, afterStart)
 	if startErr != nil {
+		closeLogWriters()
 		if processIO != nil && processIO.OnExit != nil {
 			processIO.OnExit()
 		}

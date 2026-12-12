@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"reflect"
 	"routeweaver/internal/domain"
 	"routeweaver/internal/service"
 	"time"
@@ -71,7 +70,7 @@ func (s *Store) ComparePolicyAndPutAttributedRecords(expected service.EffectiveP
 	if err != nil {
 		return err
 	}
-	if actual.Status != "active" || !reflect.DeepEqual(actual, expected) {
+	if actual.Status != "active" || !effectivePolicyEqual(actual, expected) {
 		return ErrConflict
 	}
 	if err = s.compareRecordsTx(tx, compares, nil); err != nil {
@@ -207,7 +206,7 @@ func (s *Store) CompareAttributedServicePolicyAndGenerateRecords(fence ServicePo
 	ownerFenced := false
 	for _, c := range fence.Checks {
 		if c.Policy.UserID == ownerPolicy.UserID {
-			if !reflect.DeepEqual(c.Policy, ownerPolicy) {
+			if !effectivePolicyEqual(c.Policy, ownerPolicy) {
 				return nil, ErrConflict
 			}
 			routes := map[string]bool{}

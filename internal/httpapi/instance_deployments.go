@@ -398,10 +398,23 @@ func (h *server) deployInstanceDeployments(w http.ResponseWriter, r *http.Reques
 		fail(w, 400, "valid operationId, leaseSeconds (30-3600), and expectedFingerprints are required")
 		return
 	}
+	actor := current(r).Account.ID
+	reqDigest, err := instanceDeployRequestDigest(actor, in)
+	if err != nil {
+		fail(w, 500, "cannot hash deploy request")
+		return
+	}
 	receiptID := "instdeploy_" + in.OperationID
-	var priorReceipt instanceDeployResponse
+	var priorReceipt instanceDeployReceipt
 	if err := h.s.Get("publication-receipts", receiptID, &priorReceipt); err == nil {
-		writeJSON(w, 200, priorReceipt)
+		if priorReceipt.RequestDigest != reqDigest {
+			writeJSON(w, http.StatusConflict, map[string]any{
+				"code":   "PUBLICATION_OPERATION_REUSED",
+				"detail": "此下发操作 ID 已被不同的请求参数占用，请使用新的 operationId 重试",
+			})
+			return
+		}
+		writeJSON(w, 200, priorReceipt.Response)
 		return
 	} else if !errors.Is(err, store.ErrNotFound) {
 		storeError(w, err)
@@ -474,6 +487,31 @@ func (h *server) deployInstanceDeployments(w http.ResponseWriter, r *http.Reques
 		var ownerRaw json.RawMessage
 		var ownerExpected any
 		if err := h.s.Get("instance-owners", id, &ownerRaw); err == nil {
+			var owner instanceOwner
+			if err := json.Unmarshal(ownerRaw, &owner); err != nil {
+				storeError(w, err)
+				return
+			}
+			if (owner.Unconfigured && owner.DeploymentID != "") || (!owner.Unconfigured && owner.DeploymentID == "") {
+				writeJSON(w, 200, instanceDeployResponse{
+					OperationID: in.OperationID,
+					Status:      "definitively-rejected",
+					Code:        "INSTANCE_OWNERSHIP_CONFLICT",
+					Detail:      fmt.Sprintf("实例 %s 的所有权记录无效，请先核查实例部署历史", id),
+					Instances:   []publicationInstance{},
+				})
+				return
+			}
+			if owner.DeploymentID != "" && owner.DeploymentID != compiled.DeploymentID {
+				writeJSON(w, 200, instanceDeployResponse{
+					OperationID: in.OperationID,
+					Status:      "definitively-rejected",
+					Code:        "INSTANCE_OWNERSHIP_CONFLICT",
+					Detail:      fmt.Sprintf("实例 %s 已被部署 %s 占用，无法被 %s 覆盖", id, owner.DeploymentID, compiled.DeploymentID),
+					Instances:   []publicationInstance{},
+				})
+				return
+			}
 			ownerExpected = ownerRaw
 		} else if !errors.Is(err, store.ErrNotFound) {
 			storeError(w, err)
@@ -482,6 +520,19 @@ func (h *server) deployInstanceDeployments(w http.ResponseWriter, r *http.Reques
 		if !seenCompare["instance-owners\x00"+id] {
 			seenCompare["instance-owners\x00"+id] = true
 			allCompares = append(allCompares, store.RecordCompare{Kind: "instance-owners", ID: id, Expected: ownerExpected})
+		}
+
+		var prevDepRaw json.RawMessage
+		var prevDepExpected any
+		if err := h.s.Get("server-deployments", compiled.DeploymentID, &prevDepRaw); err == nil {
+			prevDepExpected = prevDepRaw
+		} else if !errors.Is(err, store.ErrNotFound) {
+			storeError(w, err)
+			return
+		}
+		if !seenCompare["server-deployments\x00"+compiled.DeploymentID] {
+			seenCompare["server-deployments\x00"+compiled.DeploymentID] = true
+			allCompares = append(allCompares, store.RecordCompare{Kind: "server-deployments", ID: compiled.DeploymentID, Expected: prevDepExpected})
 		}
 
 		var prevServiceRaw json.RawMessage
@@ -652,8 +703,7 @@ func (h *server) deployInstanceDeployments(w http.ResponseWriter, r *http.Reques
 		Status:      "publication-accepted",
 		Instances:   make([]publicationInstance, 0, len(instanceIDs)),
 	}
-	actor := current(r).Account.ID
-	_, err := h.s.CompareSetsAndGenerateRecords("agent-desired", instanceIDs, allCompares, allSets, func(generations map[string]uint64) ([]store.RecordWrite, error) {
+	_, err = h.s.CompareSetsAndGenerateRecords("agent-desired", instanceIDs, allCompares, allSets, func(generations map[string]uint64) ([]store.RecordWrite, error) {
 		result.Instances = result.Instances[:0]
 		writes := []store.RecordWrite{}
 		for _, id := range instanceIDs {
@@ -699,12 +749,22 @@ func (h *server) deployInstanceDeployments(w http.ResponseWriter, r *http.Reques
 			})
 		}
 		writes = append(writes, routeSyncWrites...)
-		writes = append(writes, store.RecordWrite{Kind: "publication-receipts", ID: receiptID, Value: result})
+		writes = append(writes, store.RecordWrite{Kind: "publication-receipts", ID: receiptID, Value: instanceDeployReceipt{
+			RequestDigest: reqDigest,
+			Response:      result,
+		}})
 		return writes, nil
 	})
 	if err != nil {
 		if h.s.Get("publication-receipts", receiptID, &priorReceipt) == nil {
-			writeJSON(w, 200, priorReceipt)
+			if priorReceipt.RequestDigest != reqDigest {
+				writeJSON(w, http.StatusConflict, map[string]any{
+					"code":   "PUBLICATION_OPERATION_REUSED",
+					"detail": "此下发操作 ID 已被不同的请求参数占用，请使用新的 operationId 重试",
+				})
+				return
+			}
+			writeJSON(w, 200, priorReceipt.Response)
 			return
 		}
 		if errors.Is(err, store.ErrConflict) {
@@ -722,4 +782,30 @@ func (h *server) deployInstanceDeployments(w http.ResponseWriter, r *http.Reques
 	}
 	h.s.Audit(current(r).Account.ID, "instance-deployment.queued", in.OperationID)
 	writeJSON(w, 200, result)
+}
+
+type instanceDeployReceipt struct {
+	RequestDigest string                 `json:"requestDigest"`
+	Response      instanceDeployResponse `json:"response"`
+}
+
+func instanceDeployRequestDigest(actor string, in instanceDeployRequest) (string, error) {
+	payload := struct {
+		Actor                string            `json:"actor"`
+		ExpectedFingerprints map[string]string `json:"expectedFingerprints"`
+		LeaseSeconds         int               `json:"leaseSeconds"`
+		AccessAllowed        bool              `json:"accessAllowed"`
+		QuotaCertain         bool              `json:"quotaCertain"`
+	}{
+		Actor:                actor,
+		ExpectedFingerprints: in.ExpectedFingerprints,
+		LeaseSeconds:         in.LeaseSeconds,
+		AccessAllowed:        *in.AccessAllowed,
+		QuotaCertain:         *in.QuotaCertain,
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return "", err
+	}
+	return auth.Digest(string(raw)), nil
 }

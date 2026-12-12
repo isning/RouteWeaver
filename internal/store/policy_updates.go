@@ -226,9 +226,15 @@ func (s *Store) putBudgetPolicy(kind, id string, value any) error {
 	if _, e = tx.Exec(`UPDATE counters SET value=value WHERE kind='admission-lock'`); e != nil {
 		return e
 	}
+	if kind == "services" {
+		v := value.(service.Plan)
+		if _, _, value, e = s.policyChangeRecord(tx, service.PolicyChange{Service: &v}); e != nil {
+			return e
+		}
+	}
 	if kind == "entitlements" {
 		v := value.(service.Entitlement)
-		if _, _, _, e = s.policyChangeRecord(tx, service.PolicyChange{Entitlement: &v}); e != nil {
+		if _, _, value, e = s.policyChangeRecord(tx, service.PolicyChange{Entitlement: &v}); e != nil {
 			return e
 		}
 	}

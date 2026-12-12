@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"syscall"
 	"testing"
@@ -179,4 +180,100 @@ func TestStartLockedProcessRunsAndExitsCleanly(t *testing.T) {
 	default:
 		t.Fatal("onExit callback was not invoked")
 	}
+}
+
+func TestSupervisorActivateClosesLogWritersOnSetupAndStartError(t *testing.T) {
+	d := nativeDesired(t, ManagedXrayID, ManagedXrayVersion)
+	rawLogs, err := OpenRawCoreLogs(d.Scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	diag, err := OpenCoreDiagnostics(t.TempDir(), d.Scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	makeBin := func(t *testing.T) string {
+		t.Helper()
+		bin := filepath.Join(t.TempDir(), "ephemeral-bin")
+		if err := os.WriteFile(bin, []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		return bin
+	}
+
+	// Case 1: PrepareProcess fails (setupErr != nil)
+	t.Run("setupErr", func(t *testing.T) {
+		root := t.TempDir()
+		stageDir := filepath.Join(root, "stage-1")
+		if err := os.MkdirAll(stageDir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		checker, err := NewManagedXrayChecker(makeBin(t), time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checker.commands.ValidateArgs = func(Staged) []string { return nil }
+		checker.commands.RunArgs = func(Staged) []string { return nil }
+		checker.commands.PrepareProcess = func(Staged) (*ProcessIO, error) { return nil, os.ErrPermission }
+		sup, err := NewProcessSupervisor(checker, SupervisorOptions{
+			AllowLocalProcess: true,
+			StartupGrace:      time.Millisecond,
+			StopTimeout:       time.Second,
+			CoreDiagnostics:   diag,
+			RawCoreLogs:       rawLogs,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := sup.Activate(context.Background(), Staged{Root: root, Directory: stageDir, Desired: d}); err == nil {
+			t.Fatal("expected PrepareProcess error")
+		}
+		rawLogs.mu.Lock()
+		leaked := len(rawLogs.writers)
+		rawLogs.mu.Unlock()
+		if leaked != 0 {
+			t.Fatalf("leaked %d RawCoreLogs writers on setupErr", leaked)
+		}
+	})
+
+	// Case 2: cmd.Start fails (startErr != nil)
+	t.Run("startErr", func(t *testing.T) {
+		root := t.TempDir()
+		stageDir := filepath.Join(root, "stage-1")
+		if err := os.MkdirAll(stageDir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		bin := makeBin(t)
+		checker, err := NewManagedXrayChecker(bin, time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checker.commands.ValidateArgs = func(Staged) []string { return nil }
+		checker.commands.RunArgs = func(Staged) []string { return nil }
+		checker.commands.PrepareProcess = func(Staged) (*ProcessIO, error) {
+			// Remove binary after Validate succeeds so cmd.Start fails.
+			_ = os.Remove(bin)
+			return &ProcessIO{}, nil
+		}
+		sup, err := NewProcessSupervisor(checker, SupervisorOptions{
+			AllowLocalProcess: true,
+			StartupGrace:      time.Millisecond,
+			StopTimeout:       time.Second,
+			CoreDiagnostics:   diag,
+			RawCoreLogs:       rawLogs,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := sup.Activate(context.Background(), Staged{Root: root, Directory: stageDir, Desired: d}); err == nil {
+			t.Fatal("expected startErr")
+		}
+		rawLogs.mu.Lock()
+		leaked := len(rawLogs.writers)
+		rawLogs.mu.Unlock()
+		if leaked != 0 {
+			t.Fatalf("leaked %d RawCoreLogs writers on startErr", leaked)
+		}
+	})
 }

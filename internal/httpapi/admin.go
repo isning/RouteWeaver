@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"github.com/go-chi/chi/v5"
 	"net/http"
 	"routeweaver/internal/domain"
@@ -377,16 +378,17 @@ func (h *server) registerAdmin(r chi.Router) {
 			return
 		}
 		v.UserID = id
-		var previous service.Entitlement
-		previousErr := h.s.Get("entitlements", id, &previous)
-		if previousErr != nil && previousErr != store.ErrNotFound {
-			storeError(w, previousErr)
+		now := time.Now().UTC()
+		opened, openErr := h.s.EntitlementPolicyEditContext(id, now)
+		if openErr != nil {
+			storeError(w, openErr)
 			return
 		}
-		var u domain.User
-		if e := h.s.Get("users", id, &u); e != nil {
-			storeError(w, e)
-			return
+		var previous service.Entitlement
+		previousErr := store.ErrNotFound
+		if opened.Precondition.Exists && opened.Record != nil && opened.Record.Entitlement != nil {
+			previous = *opened.Record.Entitlement
+			previousErr = nil
 		}
 		if v.Cycle.Mode == "" && previousErr == nil {
 			v.Cycle = previous.Cycle
@@ -434,7 +436,21 @@ func (h *server) registerAdmin(r chi.Router) {
 			fail(w, 400, "invalid expiry or quota")
 			return
 		}
-		if e := h.s.PutEntitlement(v); e != nil {
+		change := service.PolicyChange{Entitlement: &v}
+		preview, e := h.s.PreviewPolicyEdit(change, opened.Precondition, now)
+		if e != nil {
+			if errors.Is(e, store.ErrPolicyEditBaselineChanged) {
+				fail(w, http.StatusConflict, "entitlement modified concurrently; reload and retry")
+				return
+			}
+			storeError(w, e)
+			return
+		}
+		if _, e := h.s.ApplyPolicyChange(change, preview.Revision, now); e != nil {
+			if errors.Is(e, store.ErrConflict) || errors.Is(e, store.ErrPolicyEditBaselineChanged) {
+				fail(w, http.StatusConflict, "entitlement modified concurrently; reload and retry")
+				return
+			}
 			storeError(w, e)
 			return
 		}

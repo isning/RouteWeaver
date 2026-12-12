@@ -179,8 +179,8 @@ export function ServerRoutesPage({
     queryFn: loadInfrastructure,
   });
   const workspace = useContext(WorkspaceHistoryContext);
-  const openPublishedRouteCreator = (deploymentId: string) => {
-    const destination = `#published-routes?createDeployment=${encodeURIComponent(deploymentId)}`;
+  const openPublishedRouteCreator = (_deploymentId?: string) => {
+    const destination = "#published-routes";
     if (workspace?.current) workspace.current.navigate(destination);
     else location.hash = destination;
   };
@@ -2369,9 +2369,7 @@ function PublicationNotice({
         )}
         {!onReload && (
           <ActionButton className="min-h-11 sm:min-h-9" variant="outline" asChild>
-            <a
-              href={`#routes?deployment=${encodeURIComponent(owner.envelope.deploymentId)}`}
-            >
+            <a href="#published-routes">
               继续处理该转发路径
             </a>
           </ActionButton>
@@ -2638,9 +2636,7 @@ function ServerRouteDetail({
           )}
           {!returnHref && !onlyEntrySetup && canCreatePublishedRouteFromDeployment(deployment) && (
             <ActionButton variant="outline" asChild>
-              <a
-                href={`#published-routes?createDeployment=${encodeURIComponent(deployment.id)}`}
-              >
+              <a href="#published-routes">
                 配置公开线路
               </a>
             </ActionButton>
@@ -2807,7 +2803,7 @@ function ServerRouteDetail({
                       href={coreWorkspaceHash(
                         p.instance.hostId,
                         p.instance.id,
-                        `#routes?deployment=${encodeURIComponent(deployment.id)}`,
+                        "#published-routes",
                       )}
                       className="text-primary underline-offset-4 hover:underline"
                     >

@@ -38,13 +38,6 @@ func verifyExplicitPublishedPath(ir domain.ServerDeploymentIR, route domain.Publ
 		if len(p.Rules) > 0 {
 			return entryAction, fmt.Errorf("selected path requires unconditional transit")
 		}
-		if i > 0 {
-			for _, principal := range p.Principals {
-				if principal.RouteID == route.ID && principal.Action != (domain.ActionRef{Kind: "direct"}) {
-					return entryAction, fmt.Errorf("terminal transit principal must use direct egress")
-				}
-			}
-		}
 		connectors, defaultAction, err := publishedProgramConnectors(p)
 		if err != nil {
 			return entryAction, err
@@ -74,6 +67,13 @@ func verifyExplicitPublishedPath(ir domain.ServerDeploymentIR, route domain.Publ
 			}
 		} else if previous != "" {
 			selected = domain.ActionRef{Kind: "forward", Ref: previous}
+		}
+		if i > 0 {
+			for _, principal := range p.Principals {
+				if principal.RouteID == route.ID && principal.Action != selected {
+					return entryAction, fmt.Errorf("transit principal action does not match the selected forwarding action")
+				}
+			}
 		}
 		// Only a managed ingress may select a route by principal instead of
 		// its global fallback. Every later program must actually take this path.

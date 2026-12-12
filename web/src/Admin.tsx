@@ -270,6 +270,9 @@ export function AdminPage({ page: selectedPage }: { page: Page }) {
         ...current, [kind]: current[kind].filter(record => record.id !== id),
       }));
       void client.invalidateQueries({ queryKey: ["admin-state"], exact: true });
+      if (kind === "nodes") {
+        void client.invalidateQueries({ queryKey: ["nodes"] });
+      }
       message.success("已删除");
     },
     onError: setError,
@@ -2014,8 +2017,10 @@ function EntityEditor({
       ? sameCreatedNode(attempt.record as NodeRecord, current as NodeRecord)
       : sameCreatedUser(attempt.record as UserRecord, current as UserRecord);
   const refreshNodeCreation = () => {
-    if (creationOwner.current?.task.kind === "nodes")
+    if (creationOwner.current?.task.kind === "nodes") {
       client.invalidateQueries({ queryKey: ["admin-state"] });
+      client.invalidateQueries({ queryKey: ["nodes"] });
+    }
   };
   const mutation = useMutation({
     mutationFn: ({
@@ -2064,6 +2069,9 @@ function EntityEditor({
     onSuccess: (saved, { task, creationAttempt }) => {
       client.invalidateQueries({ queryKey: ["admin-state"] });
       client.invalidateQueries({ queryKey: ["effective-policy"] });
+      if (task.kind === "nodes") {
+        client.invalidateQueries({ queryKey: ["nodes"] });
+      }
       if (!active.current || owner.current !== task) return;
       if (creationAttempt) {
         if (!ownsCreation(creationAttempt)) return;

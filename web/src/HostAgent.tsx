@@ -98,7 +98,7 @@ export function hostAgentStartCommand(
     : '"$ROUTEWEAVER_CONTROL_PLANE"';
   const loopbackFlag =
     normalized?.ok && normalized.loopbackHttp ? " --allow-loopback-http" : "";
-  return `routeweaver-node-agent --mode host --service --node-id '${scope.nodeId}' --enrollment-epoch '${scope.enrollmentEpoch}' --control-plane ${originArg} --token-file /etc/routeweaver/agent.token --state-dir /var/lib/routeweaver/agent/${scope.enrollmentEpoch} --managed-xray-binary /usr/local/bin/routeweaver-xray --managed-sing-box-binary /usr/local/bin/routeweaver-sing-box --max-policy-lease 15m --allow-local-process --observe-node${loopbackFlag}`;
+  return `routeweaver-node-agent --mode host --service --node-id ${quoteShellSingle(scope.nodeId)} --enrollment-epoch ${quoteShellSingle(scope.enrollmentEpoch)} --control-plane ${originArg} --token-file /etc/routeweaver/agent.token --state-dir ${quoteShellSingle(`/var/lib/routeweaver/agent/${scope.enrollmentEpoch}`)} --managed-xray-binary /usr/local/bin/routeweaver-xray --managed-sing-box-binary /usr/local/bin/routeweaver-sing-box --max-policy-lease 15m --allow-local-process --observe-node${loopbackFlag}`;
 }
 
 /** Build a one-click shell command that saves the scoped token, installs verified binaries, and starts systemd. */

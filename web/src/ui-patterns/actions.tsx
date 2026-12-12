@@ -2,6 +2,7 @@ import {
   cloneElement,
   isValidElement,
   type ComponentProps,
+  type MouseEvent,
   type ReactNode,
   type ReactElement,
 } from "react";
@@ -38,6 +39,7 @@ export function ActionButton({
       href?: string;
       role?: string;
       tabIndex?: number;
+      onClick?: (event: MouseEvent<HTMLElement>) => void;
     }>;
     const blockedLink = child.type === "a" && (disabled || pending);
     return (
@@ -45,7 +47,11 @@ export function ActionButton({
         {...props}
         className={cn(density, className)}
         asChild
-        disabled={disabled || pending}
+        disabled={
+          child.type === "a"
+            ? undefined
+            : disabled || (pending && !keepFocusableWhilePending)
+        }
         aria-disabled={
           disabled || pending || props["aria-disabled"] || undefined
         }
@@ -61,14 +67,28 @@ export function ActionButton({
       >
         {cloneElement(
           child,
-          blockedLink
-            ? {
-                href: undefined,
-                role: child.props.role ?? "link",
-                tabIndex:
-                  pending && keepFocusableWhilePending && !disabled ? 0 : -1,
-              }
-            : {},
+          {
+            ...(blockedLink
+              ? {
+                  href: undefined,
+                  role: child.props.role ?? "link",
+                  tabIndex:
+                    pending && keepFocusableWhilePending && !disabled ? 0 : -1,
+                }
+              : {}),
+            ...(child.props.onClick
+              ? {
+                  onClick: (event: MouseEvent<HTMLElement>) => {
+                    if (disabled || pending) {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      return;
+                    }
+                    child.props.onClick?.(event);
+                  },
+                }
+              : {}),
+          },
           pending ? <span className="inline-flex motion-safe:animate-in motion-safe:fade-in-0 motion-safe:duration-150"><Spinner aria-hidden="true" /></span> : leadingIcon,
           pending && pendingLabel ? pendingLabel : child.props.children,
         )}

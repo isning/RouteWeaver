@@ -8,7 +8,9 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/pem"
+	"encoding/json"
 	"fmt"
+	"math"
 	"net"
 	"net/netip"
 	"net/url"
@@ -977,10 +979,15 @@ func validateMasqueConnection(c Connection) error {
 		if options.Authority != "" && (len(options.Authority) > 1024 || strings.ContainsAny(options.Authority, "/\\?#@\r\n\x00") || strings.IndexFunc(options.Authority, func(r rune) bool { return r <= 32 || r == 127 }) >= 0) {
 			return fmt.Errorf("invalid MASQUE authority")
 		}
+		seenHeaders := make(map[string]bool, len(options.Headers))
 		for name, value := range options.Headers {
 			key := strings.ToLower(name)
+			if seenHeaders[key] {
+				return fmt.Errorf("duplicate MASQUE request header")
+			}
+			seenHeaders[key] = true
 			if !naiveHeaderName.MatchString(name) || strings.ContainsAny(value, "\r\n\x00") || len(value) > 4096 ||
-				key == "host" || key == "capsule-protocol" || key == "authorization" || key == "user-agent" && value != "chrome" && value != "firefox" && value != "safari" && value != "edge" && value != "curl" && value != "golang" {
+				key == "host" || key == "capsule-protocol" || key == "authorization" || key == "proxy-authorization" || key == "user-agent" && value != "chrome" && value != "firefox" && value != "safari" && value != "edge" && value != "curl" && value != "golang" {
 				return fmt.Errorf("invalid or reserved MASQUE request header")
 			}
 		}
@@ -1009,6 +1016,9 @@ func ValidateFinalMask(options *FinalMaskOptions) error {
 		if len(item.Settings) > 32 {
 			return fmt.Errorf("FinalMask TCP settings contain too many fields")
 		}
+		if err := validateFinalMaskMap(item.Settings); err != nil {
+			return fmt.Errorf("invalid FinalMask TCP settings: %w", err)
+		}
 	}
 	for _, item := range options.UDP {
 		switch item.Type {
@@ -1019,6 +1029,9 @@ func ValidateFinalMask(options *FinalMaskOptions) error {
 		if len(item.Settings) > 32 {
 			return fmt.Errorf("FinalMask UDP settings contain too many fields")
 		}
+		if err := validateFinalMaskMap(item.Settings); err != nil {
+			return fmt.Errorf("invalid FinalMask UDP settings: %w", err)
+		}
 	}
 	allowed := map[string]bool{"congestion": true, "bbrProfile": true, "debug": true, "brutalUp": true, "brutalDown": true, "brutalDisableLossCompensation": true, "udpHop": true, "initStreamReceiveWindow": true, "maxStreamReceiveWindow": true, "initConnectionReceiveWindow": true, "maxConnectionReceiveWindow": true, "maxIdleTimeout": true, "keepAlivePeriod": true, "disablePathMTUDiscovery": true, "disableChromeParrot": true, "disableGSO": true, "maxIncomingStreams": true, "disableStatelessReset": true}
 	for key := range options.QUICParams {
@@ -1026,7 +1039,81 @@ func ValidateFinalMask(options *FinalMaskOptions) error {
 			return fmt.Errorf("unsupported FinalMask QUIC parameter %q", key)
 		}
 	}
+	if err := validateFinalMaskMap(options.QUICParams); err != nil {
+		return fmt.Errorf("invalid FinalMask QUIC parameters: %w", err)
+	}
 	return nil
+}
+
+func validateFinalMaskMap(m map[string]any) error {
+	if len(m) == 0 {
+		return nil
+	}
+	nodes := 0
+	return validateFinalMaskValue(m, 0, &nodes)
+}
+
+func validateFinalMaskValue(v any, depth int, nodes *int) error {
+	*nodes++
+	if depth > 8 || *nodes > 256 {
+		return fmt.Errorf("settings exceed maximum nesting depth or size")
+	}
+	switch val := v.(type) {
+	case bool:
+		return nil
+	case string:
+		if len(val) > 4096 || strings.ContainsRune(val, 0) {
+			return fmt.Errorf("invalid string value")
+		}
+		return nil
+	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, json.Number:
+		return nil
+	case float32:
+		if math.IsNaN(float64(val)) || math.IsInf(float64(val), 0) {
+			return fmt.Errorf("non-finite numeric value")
+		}
+		return nil
+	case float64:
+		if math.IsNaN(val) || math.IsInf(val, 0) {
+			return fmt.Errorf("non-finite numeric value")
+		}
+		return nil
+	case []string:
+		if len(val) > 64 {
+			return fmt.Errorf("list exceeds maximum length")
+		}
+		for _, item := range val {
+			if err := validateFinalMaskValue(item, depth+1, nodes); err != nil {
+				return err
+			}
+		}
+		return nil
+	case []any:
+		if len(val) > 64 {
+			return fmt.Errorf("list exceeds maximum length")
+		}
+		for _, item := range val {
+			if err := validateFinalMaskValue(item, depth+1, nodes); err != nil {
+				return err
+			}
+		}
+		return nil
+	case map[string]any:
+		if len(val) > 32 {
+			return fmt.Errorf("object exceeds maximum field count")
+		}
+		for k, item := range val {
+			if k == "" || len(k) > 128 || strings.ContainsRune(k, 0) {
+				return fmt.Errorf("invalid setting key")
+			}
+			if err := validateFinalMaskValue(item, depth+1, nodes); err != nil {
+				return err
+			}
+		}
+		return nil
+	default:
+		return fmt.Errorf("unsupported setting value type %T", v)
+	}
 }
 
 func ValidateFilter(f EndpointFilter) error {
@@ -1615,7 +1702,7 @@ func ValidateRuleResource(r RuleResource) error {
 	}
 	switch r.Location {
 	case "local":
-		if r.Path == "" || r.Path == "." || strings.Contains(r.Path, "\\") || path.IsAbs(r.Path) || path.Clean(r.Path) != r.Path || strings.HasPrefix(r.Path, "../") || r.URL != "" {
+		if r.Path == "" || r.Path == "." || r.Path == ".." || strings.Contains(r.Path, "\\") || path.IsAbs(r.Path) || path.Clean(r.Path) != r.Path || strings.HasPrefix(r.Path, "../") || r.URL != "" {
 			return fmt.Errorf("resource path must be a safe relative path")
 		}
 	case "remote":
@@ -1631,6 +1718,9 @@ func ValidateRuleResource(r RuleResource) error {
 		}
 	default:
 		return fmt.Errorf("resource location must be local or remote")
+	}
+	if len(r.Variants) > 0 && (r.Location == "local" || r.UpdatePolicy == "pinned") {
+		return fmt.Errorf("resource variants apply only to remote follow resources")
 	}
 	if len(r.Variants) > 8 {
 		return fmt.Errorf("resource variants exceed maximum of 8")

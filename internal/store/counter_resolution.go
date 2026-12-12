@@ -84,7 +84,7 @@ func (s *Store) EstablishCounterBaseline(instance, receiptID, digest, actor, rea
 	if strings.TrimSpace(reason) == "" || len(reason) > 1024 || actor == "" {
 		return result, fmt.Errorf("an actor and bounded explanation are required")
 	}
-	tx, e := s.db.Begin()
+	tx, e := s.beginWriteTx()
 	if e != nil {
 		return result, e
 	}

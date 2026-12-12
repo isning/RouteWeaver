@@ -1777,6 +1777,7 @@ function PublishTemplate({
     },
     onSuccess: () => {
       client.invalidateQueries({ queryKey: ["templates"] });
+      client.invalidateQueries({ queryKey: ["template-versions"] });
       if (!active.current) return;
       message.success("模板新版本已发布");
       setOpen(false);

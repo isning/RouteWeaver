@@ -113,7 +113,7 @@ func (s *Store) Rates() ([]service.Rate, error) {
 func (s *Store) RecordMeter(m MeterBatch) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !domain.ValidID(m.UserID) || !domain.ValidID(m.RouteID) || !domain.ValidID(m.MeterID) || !domain.ValidID(m.Epoch) || m.Sequence == 0 || m.RawBytes < 0 || m.ProviderBytes < 0 || m.ObservedAt.IsZero() || m.ObservedAt.After(time.Now().Add(5*time.Minute)) {
+	if !domain.ValidID(m.UserID) || !domain.ValidID(m.RouteID) || !domain.ValidID(m.MeterID) || !domain.ValidID(m.Epoch) || m.Sequence == 0 || m.RawBytes < 0 || m.ProviderBytes < 0 || m.UploadBytes < 0 || m.DownloadBytes < 0 || (m.DirectionsKnown && (m.RawBytes < m.UploadBytes || m.RawBytes-m.UploadBytes != m.DownloadBytes)) || (!m.DirectionsKnown && (m.UploadBytes != 0 || m.DownloadBytes != 0)) || m.ObservedAt.IsZero() || m.ObservedAt.After(time.Now().Add(5*time.Minute)) {
 		return fmt.Errorf("invalid measured usage")
 	}
 	tx, e := s.beginWriteTx()

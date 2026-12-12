@@ -221,26 +221,10 @@ func (h *server) reconcileForwardingPathOutputIfEligible(owner string, out *Outp
 	if out == nil || out.Status != "published" || out.Token == "" || len(out.PlatformDependencies) == 0 {
 		return false
 	}
-	now := time.Now().UTC()
-	if desiredRaws, err := h.s.List("agent-desired"); err == nil {
-		for _, dRaw := range desiredRaws {
-			var d controlprotocol.Desired
-			if json.Unmarshal(dRaw, &d) != nil || d.InstanceID == "" {
-				continue
-			}
-			var obs controlprotocol.State
-			if h.s.Get("agent-observations", d.InstanceID, &obs) == nil &&
-				obs.Phase == controlprotocol.ObservedConformant &&
-				obs.NativeChecked &&
-				!obs.RecoveryRequired &&
-				obs.Observed != nil &&
-				obs.Observed.Identity == d.Identity() {
-				h.closeSupersededBudgetsForDesired(d, now)
-			}
-		}
-	}
-	needsRefresh := false
-	for _, dep := range out.PlatformDependencies {
+	grants := make([]PublicEntryGrant, len(out.PlatformDependencies))
+	fpRoutes := map[string]domain.ForwardingPath{}
+	fpInstanceIDs := map[string]bool{}
+	for i, dep := range out.PlatformDependencies {
 		var g PublicEntryGrant
 		if h.s.TenantGet(owner, "platform-entries", dep.ID, &g) != nil {
 			return false
@@ -248,13 +232,48 @@ func (h *server) reconcileForwardingPathOutputIfEligible(owner string, out *Outp
 		if g.Revoked || g.RouteID != dep.RouteID || g.CredentialVersion != dep.CredentialVersion || g.PublishedRouteID == "" {
 			return false
 		}
+		grants[i] = g
+		if _, seen := fpRoutes[dep.RouteID]; !seen {
+			var fp domain.ForwardingPath
+			if h.s.Get("forwarding-paths", dep.RouteID, &fp) == nil {
+				fpRoutes[dep.RouteID] = fp
+				for _, epID := range fp.ManagedEndpointIDs() {
+					var ep domain.ManagedEndpoint
+					if h.s.Get("managed-endpoints", epID, &ep) == nil && ep.InstanceID != "" {
+						fpInstanceIDs[ep.InstanceID] = true
+					}
+				}
+			}
+		}
+	}
+	if len(fpRoutes) == 0 {
+		return false
+	}
+	now := time.Now().UTC()
+	for instID := range fpInstanceIDs {
+		var d controlprotocol.Desired
+		if h.s.Get("agent-desired", instID, &d) != nil || d.InstanceID == "" {
+			continue
+		}
+		var obs controlprotocol.State
+		if h.s.Get("agent-observations", instID, &obs) == nil &&
+			obs.Phase == controlprotocol.ObservedConformant &&
+			obs.NativeChecked &&
+			!obs.RecoveryRequired &&
+			obs.Observed != nil &&
+			obs.Observed.Identity == d.Identity() {
+			h.closeSupersededBudgetsForDesired(d, now)
+		}
+	}
+	needsRefresh := false
+	for i, dep := range out.PlatformDependencies {
+		g := grants[i]
 		resolved, err := h.probeEffectivePublishedGrant(g)
 		if err != nil {
 			return false
 		}
 		if connectionDigest(resolved) != dep.ConnectionDigest {
-			var fp domain.ForwardingPath
-			if h.s.Get("forwarding-paths", dep.RouteID, &fp) != nil {
+			if _, ok := fpRoutes[dep.RouteID]; !ok {
 				return false
 			}
 			needsRefresh = true

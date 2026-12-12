@@ -375,11 +375,18 @@ export function MultiChoice<V extends Value = string>({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const reopeningRetainedContent = useRef(false);
   useImperativeHandle(ref, () => triggerRef.current!, []);
   const [query, setQuery] = useState("");
+  const [activeValue, setActiveValue] = useState<string>();
+  const [activeItemId, setActiveItemId] = useState<string>();
+  const activeItemRef = useCallback((element: HTMLDivElement | null) => {
+    setActiveItemId(element?.id);
+  }, []);
   const value = providedValue ?? [];
   const choices = flat(options);
+  const hasSearch = searchable || creatable || choices.length > 40;
   const { visible, total } = boundedOptions(options, query);
   const visibleValues = bulkActions
     ? new Set(flat(visible).filter((option) => !option.disabled).map((option) => option.value))
@@ -387,6 +394,11 @@ export function MultiChoice<V extends Value = string>({
   const selectedValues = new Set(value);
   const addableValues = [...visibleValues].filter((id) => !selectedValues.has(id));
   const changeOpen = (next: boolean) => {
+    if (next && !hasSearch) {
+      const firstSelected = value.find((v) => choices.some((c) => c.value === v));
+      setActiveValue(firstSelected !== undefined ? JSON.stringify(firstSelected) : undefined);
+      if (firstSelected === undefined) setActiveItemId(undefined);
+    }
     reopeningRetainedContent.current =
       next && !open && !!contentRef.current?.isConnected;
     setOpen(next);
@@ -407,7 +419,7 @@ export function MultiChoice<V extends Value = string>({
       reopening &&
       document.activeElement === triggerRef.current
     )
-      inputRef.current?.focus();
+      (inputRef.current ?? listRef.current)?.focus();
   }, [open]);
   useEffect(() => {
     if (disabled && open) changeOpen(false);
@@ -450,6 +462,12 @@ export function MultiChoice<V extends Value = string>({
           align="start"
           aria-hidden={!open || undefined}
           inert={!open}
+          onOpenAutoFocus={(event) => {
+            if (!hasSearch) {
+              event.preventDefault();
+              listRef.current?.focus();
+            }
+          }}
           onCloseAutoFocus={(event) => {
             // A same-content reopen can retain Radix's outside-interaction
             // flag. Restore this trigger only while this picker still owns
@@ -473,8 +491,14 @@ export function MultiChoice<V extends Value = string>({
               triggerRef.current.focus();
           }}
         >
-          <Command className="min-h-0" label="搜索选项" shouldFilter={false}>
-            {(searchable || creatable || choices.length > 40) && (
+          <Command
+            className="min-h-0"
+            label="搜索选项"
+            shouldFilter={false}
+            value={!hasSearch ? activeValue ?? "" : undefined}
+            onValueChange={!hasSearch ? setActiveValue : undefined}
+          >
+            {hasSearch && (
               <CommandInput
                 ref={inputRef}
                 aria-label="搜索选项"
@@ -497,70 +521,81 @@ export function MultiChoice<V extends Value = string>({
                 </Button>
               </div>
             )}
-            <CommandList aria-label="候选项">
-              <CommandEmpty>没有匹配的选项</CommandEmpty>
-              {visible.map((group, i) => (
-                <CommandGroup
-                  key={i}
-                  heading={"options" in group ? group.label : undefined}
-                >
-                  {("options" in group ? group.options : [group]).map(
-                    (option) => (
-                      <CommandItem
-                        key={String(option.value)}
-                        value={`${option.value} ${option.searchText ?? (typeof option.label === "string" ? option.label : "")}`}
-                        aria-label={option["aria-label"]}
-                        disabled={disabled || option.disabled}
-                        onSelect={() => toggle(option.value)}
-                      >
-                        <Check
-                          className={cn(
-                            "size-4",
-                            value.includes(option.value)
-                              ? "opacity-100"
-                              : "opacity-0",
-                          )}
-                          aria-hidden="true"
-                        />
-                        <span className="min-w-0 wrap-anywhere">
-                          <span>{option.label}</span>
-                          {option.description && (
-                            <span className="block text-xs text-muted-foreground">
-                              {option.description}
-                            </span>
-                          )}
-                        </span>
-                      </CommandItem>
-                    ),
-                  )}
-                </CommandGroup>
-              ))}
-              {creatable &&
-                query.trim() &&
-                !choices.some((o) => String(o.value) === query.trim()) &&
-                !value.includes(query.trim() as V) && (
-                  <CommandGroup>
-                    <CommandItem
-                      value={query}
-                      disabled={disabled}
-                      onSelect={() => {
-                        if (disabled) return;
-                        onValueChange?.([...value, query.trim() as V]);
-                        setQuery("");
-                      }}
-                    >
-                      添加“{query.trim()}”
-                    </CommandItem>
+            <CommandList
+              asChild
+              ref={listRef}
+              label={!hasSearch ? aria["aria-label"] ?? "候选项" : "候选项"}
+              aria-labelledby={!hasSearch ? aria["aria-labelledby"] : undefined}
+              className={!hasSearch ? "focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring" : undefined}
+            >
+              <ChoiceListSurface {...(!hasSearch ? { "aria-activedescendant": activeItemId } : {})}>
+                <CommandEmpty>没有匹配的选项</CommandEmpty>
+                {visible.map((group, i) => (
+                  <CommandGroup
+                    key={i}
+                    heading={"options" in group ? group.label : undefined}
+                  >
+                    {("options" in group ? group.options : [group]).map(
+                      (option) => (
+                        <CommandItem
+                          key={String(option.value)}
+                          ref={!hasSearch && activeValue === JSON.stringify(option.value)
+                            ? activeItemRef
+                            : undefined}
+                          value={hasSearch ? `${option.value} ${option.searchText ?? (typeof option.label === "string" ? option.label : "")}` : JSON.stringify(option.value)}
+                          aria-label={option["aria-label"]}
+                          disabled={disabled || option.disabled}
+                          onSelect={() => toggle(option.value)}
+                        >
+                          <Check
+                            className={cn(
+                              "size-4",
+                              value.includes(option.value)
+                                ? "opacity-100"
+                                : "opacity-0",
+                            )}
+                            aria-hidden="true"
+                          />
+                          <span className="min-w-0 wrap-anywhere">
+                            <span>{option.label}</span>
+                            {option.description && (
+                              <span className="block text-xs text-muted-foreground">
+                                {option.description}
+                              </span>
+                            )}
+                          </span>
+                        </CommandItem>
+                      ),
+                    )}
                   </CommandGroup>
+                ))}
+                {creatable &&
+                  query.trim() &&
+                  !choices.some((o) => String(o.value) === query.trim()) &&
+                  !value.includes(query.trim() as V) && (
+                    <CommandGroup>
+                      <CommandItem
+                        value={query}
+                        disabled={disabled}
+                        onSelect={() => {
+                          if (disabled) return;
+                          onValueChange?.([...value, query.trim() as V]);
+                          setQuery("");
+                        }}
+                      >
+                        添加“{query.trim()}”
+                      </CommandItem>
+                    </CommandGroup>
+                  )}
+                {total > 40 && (
+                  <div
+                    role="status"
+                    className="px-3 py-2 text-xs text-muted-foreground"
+                  >
+                    显示前 40 项，共 {total} 项；输入名称或标识继续搜索。
+                  </div>
                 )}
-              {total > 40 && (
-                <div
-                  role="status"
-                  className="px-3 py-2 text-xs text-muted-foreground"
-                >
-                  显示前 40 项，共 {total} 项；输入名称或标识继续搜索。
-                </div>
-              )}
+              </ChoiceListSurface>
             </CommandList>
           </Command>
         </PopoverContent>

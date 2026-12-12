@@ -375,7 +375,7 @@ func (h *server) registerOutputs(r chi.Router) {
 		if v.Attribution != nil {
 			outputKind := store.TenantKind(owner, "outputs")
 			intentKind := store.TenantKind(owner, "output-attribution-intents")
-			devicesKind := store.TenantKind(owner, "output-devices")
+			devicesKind := subscriptionDeviceKind(owner)
 			var intentRaw json.RawMessage
 			var expectedIntent any
 			hasIntent := false
@@ -422,7 +422,7 @@ func (h *server) registerOutputs(r chi.Router) {
 			}
 		} else {
 			optionalDeletes := []store.RecordDelete{
-				{Kind: store.TenantKind(owner, "output-devices"), ID: v.ID},
+				{Kind: subscriptionDeviceKind(owner), ID: v.ID},
 			}
 			if e := h.s.CompareAndRemoveWithToken(store.TenantKind(owner, "outputs"), v.ID, v, "feeds", v.TokenDigest, optionalDeletes); e != nil {
 				outputAccessMutationError(w, e)

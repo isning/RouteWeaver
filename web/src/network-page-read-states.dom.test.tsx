@@ -9,7 +9,7 @@ import App from "./App";
 const clients: QueryClient[] = [];
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
 beforeAll(async () => {
-  await Promise.all([import("./Infrastructure"), import("./ForwardingPaths"), import("./PublishedRoutes"), import("./Fleet")]);
+  await Promise.all([import("./Infrastructure"), import("./ForwardingPaths"), import("./Fleet")]);
 });
 afterEach(() => {
   cleanup(); clients.splice(0).forEach((client) => client.clear());

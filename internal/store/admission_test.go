@@ -34,6 +34,7 @@ func admissionFixture(t *testing.T) (*store.Store, string, []byte, store.Admissi
 	if e := s.PutUser(domain.User{ID: "account", Name: "Fixture", Enabled: true, QuotaBytes: 1000}); e != nil {
 		t.Fatal(e)
 	}
+	put("routes", "route", domain.Route{ID: "route", Name: "Route"})
 	put("services", "plan", service.Plan{ID: "plan", Name: "Plan", QuotaBytes: 0, RouteIDs: []string{"route"}, OnlineIPLimit: 1, EntryRateBPS: 1024})
 	put("entitlements", "account", service.Entitlement{UserID: "account", ServiceID: "plan", StartsAt: now.Add(-time.Hour), Cycle: service.CyclePolicy{Mode: "none", Timezone: "UTC+8"}})
 	for _, entry := range []string{"entry1", "entry2"} {

@@ -151,7 +151,9 @@ function DecisionDialog({
     } catch (cause) {
       if (latest.current.open)
         setError(
-          cause instanceof Error ? cause.message : "操作未完成，请重试。",
+          cause instanceof Error && cause.message.trim()
+            ? cause.message
+            : "操作未完成，请重试。",
         );
     } finally {
       running.current = false;

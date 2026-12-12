@@ -172,7 +172,7 @@ func validateAnyTLSPaddingScheme(endpoint ManagedEndpoint) error {
 			min, max, ok := strings.Cut(part, "-")
 			low, lowErr := strconv.ParseUint(min, 10, 16)
 			high, highErr := strconv.ParseUint(max, 10, 16)
-			if !ok || lowErr != nil || highErr != nil || low == 0 || high == 0 {
+			if !ok || lowErr != nil || highErr != nil || low == 0 || high == 0 || low > high {
 				return invalid
 			}
 		}

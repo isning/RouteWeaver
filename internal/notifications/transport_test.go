@@ -20,6 +20,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"routeweaver/internal/resources"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -316,6 +317,17 @@ func TestSMTPSTARTTLSAuthenticatesOnlyAfterVerifiedUpgrade(t *testing.T) {
 	<-done
 }
 
+type validatingRoundTripper struct {
+	next http.RoundTripper
+}
+
+func (v validatingRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
+	if err := resources.ValidateHTTPSURL(r.URL.String()); err != nil {
+		return nil, err
+	}
+	return v.next.RoundTrip(r)
+}
+
 func TestDiscordWebhookHTTPSDelivery(t *testing.T) {
 	cert, roots := certificate(t, "discord.com")
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -326,25 +338,25 @@ func TestDiscordWebhookHTTPSDelivery(t *testing.T) {
 			} `json:"allowed_mentions"`
 		}
 		if r.Method != http.MethodPost || r.URL.Path != "/api/webhooks/123/fixture-only" ||
-			r.URL.Query().Get("wait") != "true" || json.NewDecoder(r.Body).Decode(&payload) != nil ||
+			r.URL.RawQuery != "" || json.NewDecoder(r.Body).Decode(&payload) != nil ||
 			payload.Content != "Fixture\nHello @everyone" || payload.AllowedMentions.Parse == nil ||
 			len(payload.AllowedMentions.Parse) != 0 {
 			t.Error("invalid Discord request")
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		w.WriteHeader(http.StatusOK)
+		w.WriteHeader(http.StatusNoContent)
 	}))
 	srv.TLS = &tls.Config{Certificates: []tls.Certificate{cert}}
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
 	transport := NewSecureTransport()
-	transport.client = &http.Client{Transport: &http.Transport{
+	transport.client = &http.Client{Transport: validatingRoundTripper{next: &http.Transport{
 		TLSClientConfig: &tls.Config{RootCAs: roots},
 		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, network, srv.Listener.Addr().String())
 		},
-	}}
+	}}}
 	settings := DefaultState().Settings
 	settings.Discord.Enabled = true
 	event := Event{EventID: "fixture", Title: "Fixture", Body: "Hello @everyone"}
@@ -405,6 +417,10 @@ func TestBotRateLimitResponseFormats(t *testing.T) {
 		{"discord header", "90", `{"retry_after":65.125}`, 90 * time.Second},
 		{"telegram body", "", `{"ok":false,"parameters":{"retry_after":120}}`, 2 * time.Minute},
 		{"invalid value", "NaN", `{"retry_after":-1}`, 0},
+		{"clamped body", "", `{"retry_after":172800}`, 24 * time.Hour},
+		{"clamped header", "172800", `{}`, 24 * time.Hour},
+		{"past http date", time.Now().UTC().Add(-time.Hour).Format(http.TimeFormat), `{}`, 0},
+		{"far future http date", time.Now().UTC().Add(48 * time.Hour).Format(http.TimeFormat), `{}`, 24 * time.Hour},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
 			response := &http.Response{Header: make(http.Header), Body: io.NopCloser(strings.NewReader(fixture.body))}

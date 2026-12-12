@@ -1092,6 +1092,7 @@ func (h *server) compileInstanceDeploymentWithInventory(instanceID string, inv *
 		res.Status = "error"
 		return res, nil
 	}
+	proof.PathRevisions = res.PathRevisions
 	if err := h.verifyServerTLSArtifactsWithProof(ir, rendered, proof); err != nil {
 		var refusal *publicationRefusal
 		if errors.As(err, &refusal) {

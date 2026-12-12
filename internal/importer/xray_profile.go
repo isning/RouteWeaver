@@ -536,7 +536,7 @@ func parseXrayProfileMatch(defaultOp, value string) (domain.MatchExpression, err
 				return domain.MatchExpression{}, ErrInput
 			}
 		}
-		return domain.MatchExpression{Op: "domain", Value: value}, nil
+		return domain.MatchExpression{Op: "domain-keyword", Value: value}, nil
 	default:
 		return domain.MatchExpression{}, ErrInput
 	}

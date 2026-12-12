@@ -98,6 +98,92 @@ func preserveServerConnectorSecrets(old, incoming domain.ServerConnector) domain
 	if out.Connection.SSHPrivateKeyPassphrase == "" {
 		out.Connection.SSHPrivateKeyPassphrase = old.Connection.SSHPrivateKeyPassphrase
 	}
+	if out.Connection.Hysteria2 != nil && old.Connection.Hysteria2 != nil &&
+		out.Connection.Hysteria2.Obfs != nil && old.Connection.Hysteria2.Obfs != nil &&
+		out.Connection.Hysteria2.Obfs.Password == "" {
+		h2 := *out.Connection.Hysteria2
+		obfs := *h2.Obfs
+		obfs.Password = old.Connection.Hysteria2.Obfs.Password
+		h2.Obfs = &obfs
+		out.Connection.Hysteria2 = &h2
+	}
+	if out.Connection.ShadowTLS != nil && old.Connection.ShadowTLS != nil &&
+		out.Connection.ShadowTLS.Password == "" {
+		st := *out.Connection.ShadowTLS
+		st.Password = old.Connection.ShadowTLS.Password
+		out.Connection.ShadowTLS = &st
+	}
+	if out.Connection.TLS != nil && old.Connection.TLS != nil &&
+		out.Connection.TLS.Reality != nil && old.Connection.TLS.Reality != nil &&
+		out.Connection.TLS.Reality.ShortID == "" {
+		tlsCopy := *out.Connection.TLS
+		reality := *tlsCopy.Reality
+		reality.ShortID = old.Connection.TLS.Reality.ShortID
+		tlsCopy.Reality = &reality
+		out.Connection.TLS = &tlsCopy
+	}
+	if out.Connection.Snell != nil && old.Connection.Snell != nil &&
+		out.Connection.Snell.UserKey == "" {
+		snell := *out.Connection.Snell
+		snell.UserKey = old.Connection.Snell.UserKey
+		out.Connection.Snell = &snell
+	}
+	if len(out.Connection.NaiveHeaders) == 0 && len(old.Connection.NaiveHeaders) > 0 {
+		m := make(map[string]string, len(old.Connection.NaiveHeaders))
+		for k, v := range old.Connection.NaiveHeaders {
+			m[k] = v
+		}
+		out.Connection.NaiveHeaders = m
+	}
+	if out.Connection.Masque != nil && old.Connection.Masque != nil &&
+		len(out.Connection.Masque.Headers) == 0 && len(old.Connection.Masque.Headers) > 0 {
+		mq := *out.Connection.Masque
+		m := make(map[string]string, len(old.Connection.Masque.Headers))
+		for k, v := range old.Connection.Masque.Headers {
+			m[k] = v
+		}
+		mq.Headers = m
+		out.Connection.Masque = &mq
+	}
+	if out.Connection.Transport != nil && old.Connection.Transport != nil {
+		tr := *out.Connection.Transport
+		changed := false
+		if len(tr.Headers) == 0 && len(old.Connection.Transport.Headers) > 0 {
+			m := make(map[string]string, len(old.Connection.Transport.Headers))
+			for k, v := range old.Connection.Transport.Headers {
+				m[k] = v
+			}
+			tr.Headers = m
+			changed = true
+		}
+		if len(tr.TCPHTTPResponseHeaders) == 0 && len(old.Connection.Transport.TCPHTTPResponseHeaders) > 0 {
+			m := make(map[string]string, len(old.Connection.Transport.TCPHTTPResponseHeaders))
+			for k, v := range old.Connection.Transport.TCPHTTPResponseHeaders {
+				m[k] = v
+			}
+			tr.TCPHTTPResponseHeaders = m
+			changed = true
+		}
+		if len(tr.TCPHTTPRequestHeaderValues) == 0 && len(old.Connection.Transport.TCPHTTPRequestHeaderValues) > 0 {
+			m := make(map[string][]string, len(old.Connection.Transport.TCPHTTPRequestHeaderValues))
+			for k, v := range old.Connection.Transport.TCPHTTPRequestHeaderValues {
+				m[k] = append([]string(nil), v...)
+			}
+			tr.TCPHTTPRequestHeaderValues = m
+			changed = true
+		}
+		if len(tr.TCPHTTPResponseHeaderValues) == 0 && len(old.Connection.Transport.TCPHTTPResponseHeaderValues) > 0 {
+			m := make(map[string][]string, len(old.Connection.Transport.TCPHTTPResponseHeaderValues))
+			for k, v := range old.Connection.Transport.TCPHTTPResponseHeaderValues {
+				m[k] = append([]string(nil), v...)
+			}
+			tr.TCPHTTPResponseHeaderValues = m
+			changed = true
+		}
+		if changed {
+			out.Connection.Transport = &tr
+		}
+	}
 	if out.WireGuard != nil && old.WireGuard != nil {
 		wg := *out.WireGuard
 		if wg.PrivateKey == "" {
@@ -131,6 +217,12 @@ func preserveServerConnectorSecrets(old, incoming domain.ServerConnector) domain
 			if len(tlsCopy.ClientKey) == 0 && len(old.OpenVPN.TLS.ClientKey) > 0 {
 				tlsCopy.ClientKey = append([]string(nil), old.OpenVPN.TLS.ClientKey...)
 			}
+			if tlsCopy.ControlWrap != nil && old.OpenVPN.TLS.ControlWrap != nil &&
+				len(tlsCopy.ControlWrap.Key) == 0 && len(old.OpenVPN.TLS.ControlWrap.Key) > 0 {
+				cw := *tlsCopy.ControlWrap
+				cw.Key = append([]string(nil), old.OpenVPN.TLS.ControlWrap.Key...)
+				tlsCopy.ControlWrap = &cw
+			}
 			ov.TLS = &tlsCopy
 		}
 		out.OpenVPN = &ov
@@ -145,6 +237,52 @@ func preserveServerConnectorSecrets(old, incoming domain.ServerConnector) domain
 		}
 		if oc.Cookie == "" {
 			oc.Cookie = old.OpenConnect.Cookie
+		}
+		if old.OpenConnect.Token != nil {
+			if oc.Token == nil {
+				tok := *old.OpenConnect.Token
+				oc.Token = &tok
+			} else {
+				tok := *oc.Token
+				if tok.Secret == "" {
+					tok.Secret = old.OpenConnect.Token.Secret
+				}
+				if tok.PIN == "" {
+					tok.PIN = old.OpenConnect.Token.PIN
+				}
+				if tok.Password == "" {
+					tok.Password = old.OpenConnect.Token.Password
+				}
+				oc.Token = &tok
+			}
+		}
+		if len(oc.TLS.ClientKey) == 0 && len(old.OpenConnect.TLS.ClientKey) > 0 {
+			oc.TLS.ClientKey = append([]string(nil), old.OpenConnect.TLS.ClientKey...)
+		}
+		if oc.TLS.ClientKeyPassword == "" {
+			oc.TLS.ClientKeyPassword = old.OpenConnect.TLS.ClientKeyPassword
+		}
+		if len(oc.TLS.MCAKey) == 0 && len(old.OpenConnect.TLS.MCAKey) > 0 {
+			oc.TLS.MCAKey = append([]string(nil), old.OpenConnect.TLS.MCAKey...)
+		}
+		if oc.TLS.MCAKeyPassword == "" {
+			oc.TLS.MCAKeyPassword = old.OpenConnect.TLS.MCAKeyPassword
+		}
+		if len(oc.FormEntries) > 0 && len(old.OpenConnect.FormEntries) > 0 {
+			oldForms := make(map[string]string, len(old.OpenConnect.FormEntries))
+			for _, fe := range old.OpenConnect.FormEntries {
+				oldForms[fe.FormID+"\x00"+fe.SubmissionKey+"\x00"+fe.Name] = fe.Value
+			}
+			entries := make([]domain.OpenConnectFormEntry, len(oc.FormEntries))
+			copy(entries, oc.FormEntries)
+			for j := range entries {
+				if entries[j].Value == "" {
+					if prevVal, ok := oldForms[entries[j].FormID+"\x00"+entries[j].SubmissionKey+"\x00"+entries[j].Name]; ok {
+						entries[j].Value = prevVal
+					}
+				}
+			}
+			oc.FormEntries = entries
 		}
 		out.OpenConnect = &oc
 	}

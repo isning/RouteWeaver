@@ -47,12 +47,29 @@ func (r *Runtime) RunDiagnostic(ctx context.Context, j diagnostics.Job) (diagnos
 	if r == nil || j.ManagedPath == nil {
 		return diagnostics.Result{}, diagnostics.ErrNotStarted
 	}
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return diagnostics.Result{}, diagnostics.ErrNotStarted
+	}
+	r.pending.Add(1)
+	r.mu.Unlock()
+	defer r.pending.Done()
+
 	if _, ok := r.routeOutbound(j.ManagedPath.EntryEndpointID, j.ManagedPath.RouteID); !ok {
 		return diagnostics.Result{}, diagnostics.ErrNotStarted
 	}
 	key := j.ID + "\x00" + j.AttemptID
-	diagCtx, cancel := context.WithCancel(ctx)
+	diagCtx, cancel := context.WithCancel(r.ctx)
+	stopParent := context.AfterFunc(ctx, cancel)
+	defer stopParent()
+
 	r.diagMu.Lock()
+	if _, exists := r.diagCancels[key]; exists {
+		r.diagMu.Unlock()
+		cancel()
+		return diagnostics.Result{}, errors.New("diagnostic job attempt already running")
+	}
 	r.diagCancels[key] = cancel
 	r.diagMu.Unlock()
 	defer func() {

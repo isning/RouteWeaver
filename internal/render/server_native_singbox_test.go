@@ -721,18 +721,32 @@ func TestServerSingBoxNativeRejectsInsecureTLSAndOrdersMandatoryRulesFirst(t *te
 				t.Fatal(err)
 			}
 			rules := doc["route"].(map[string]any)["rules"].([]any)
-			lastMandatory, firstUser := -1, -1
+			lastGuard, firstCatchAll, lastCatchAll, firstUser := -1, -1, -1, -1
 			for i, raw := range rules {
 				r := raw.(map[string]any)
 				if r["auth_user"] != nil {
-					lastMandatory = i
+					if r["action"] == "reject" {
+						lastGuard = i
+					} else {
+						if firstCatchAll == -1 {
+							firstCatchAll = i
+						}
+						lastCatchAll = i
+					}
 				}
 				if r["outbound"] == "custom-out" && firstUser == -1 {
 					firstUser = i
 				}
 			}
-			if lastMandatory == -1 || firstUser == -1 || lastMandatory >= firstUser {
-				t.Fatalf("mode %s: expected all mandatory auth_user rules before custom user rules (lastMandatory=%d, firstUser=%d): %#v", mode, lastMandatory, firstUser, rules)
+			if lastGuard == -1 || firstCatchAll == -1 || firstUser == -1 || lastGuard >= firstUser {
+				t.Fatalf("mode %s: expected mandatory auth_user guard rules before custom user rules (lastGuard=%d, firstUser=%d): %#v", mode, lastGuard, firstUser, rules)
+			}
+			if mode == "prepend" {
+				if firstUser >= firstCatchAll {
+					t.Fatalf("mode prepend: expected custom user rules before catch-all principal rules (firstUser=%d, firstCatchAll=%d): %#v", firstUser, firstCatchAll, rules)
+				}
+			} else if lastCatchAll >= firstUser {
+				t.Fatalf("mode %s: expected catch-all principal rules before custom user rules (lastCatchAll=%d, firstUser=%d): %#v", mode, lastCatchAll, firstUser, rules)
 			}
 		})
 	}
@@ -820,8 +834,9 @@ func TestServerSingBoxNativeLogicalAuthUserRejectAndMultiSniffOrder(t *testing.T
 			sniffIndices := []int{}
 			logicalRejectIdx := -1
 			firstCatchAllPrincipalIdx := -1
+			lastCatchAllPrincipalIdx := -1
 			firstMandatoryIdx := -1
-			lastMandatoryIdx := -1
+			lastGuardIdx := -1
 			userIdx := -1
 
 			for i, raw := range rules {
@@ -834,12 +849,16 @@ func TestServerSingBoxNativeLogicalAuthUserRejectAndMultiSniffOrder(t *testing.T
 					if firstMandatoryIdx == -1 {
 						firstMandatoryIdx = i
 					}
-					lastMandatoryIdx = i
 					if r["type"] == "logical" && r["action"] == "reject" && logicalRejectIdx == -1 {
 						logicalRejectIdx = i
 					}
-					if r["type"] != "logical" && r["auth_user"] != nil && r["outbound"] != nil && firstCatchAllPrincipalIdx == -1 {
-						firstCatchAllPrincipalIdx = i
+					if r["type"] != "logical" && r["auth_user"] != nil && r["outbound"] != nil {
+						if firstCatchAllPrincipalIdx == -1 {
+							firstCatchAllPrincipalIdx = i
+						}
+						lastCatchAllPrincipalIdx = i
+					} else {
+						lastGuardIdx = i
 					}
 				}
 				if r["outbound"] == "custom-out" && userIdx == -1 {
@@ -859,8 +878,15 @@ func TestServerSingBoxNativeLogicalAuthUserRejectAndMultiSniffOrder(t *testing.T
 			if firstCatchAllPrincipalIdx == -1 || logicalRejectIdx >= firstCatchAllPrincipalIdx {
 				t.Fatalf("mode %s: logical reject rule (%d) must precede catch-all principal route rule (%d): %#v", mode, logicalRejectIdx, firstCatchAllPrincipalIdx, rules)
 			}
-			if userIdx == -1 || lastMandatoryIdx >= userIdx {
-				t.Fatalf("mode %s: expected all mandatory rules (last=%d) before custom user rule (%d): %#v", mode, lastMandatoryIdx, userIdx, rules)
+			if userIdx == -1 || lastGuardIdx == -1 || lastGuardIdx >= userIdx {
+				t.Fatalf("mode %s: expected all mandatory guard rules (last=%d) before custom user rule (%d): %#v", mode, lastGuardIdx, userIdx, rules)
+			}
+			if mode == "prepend" {
+				if userIdx >= firstCatchAllPrincipalIdx {
+					t.Fatalf("mode prepend: expected custom user rule (%d) before catch-all principal route rule (%d): %#v", userIdx, firstCatchAllPrincipalIdx, rules)
+				}
+			} else if lastCatchAllPrincipalIdx >= userIdx {
+				t.Fatalf("mode %s: expected catch-all principal rules (last=%d) before custom user rule (%d): %#v", mode, lastCatchAllPrincipalIdx, userIdx, rules)
 			}
 		})
 	}

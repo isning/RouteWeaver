@@ -455,8 +455,33 @@ func singBoxRuleHasAuthUser(item any) bool {
 	return false
 }
 
+func isSingBoxCatchAllPrincipalRule(item any) bool {
+	m, ok := item.(map[string]any)
+	if !ok || m["action"] == "reject" || m["type"] == "logical" {
+		return false
+	}
+	hasUser := false
+	switch u := m["auth_user"].(type) {
+	case []string:
+		hasUser = len(u) > 0
+	case []any:
+		hasUser = len(u) > 0
+	}
+	if !hasUser {
+		return false
+	}
+	for key := range m {
+		switch key {
+		case "inbound", "auth_user", "action", "outbound":
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 func combineServerSingBoxRules(generated, userRules []any, ruleMode string) []any {
-	var head, body, tail, mandatory []any
+	var head, body, tail, mandatoryGuards, principalCatchAll []any
 	work := append([]any{}, generated...)
 	if len(work) > 0 {
 		if last, ok := work[len(work)-1].(map[string]any); ok && len(last) == 1 && last["action"] == "reject" {
@@ -470,21 +495,28 @@ func combineServerSingBoxRules(generated, userRules []any, ruleMode string) []an
 			continue
 		}
 		if singBoxRuleHasAuthUser(item) {
-			mandatory = append(mandatory, item)
+			if isSingBoxCatchAllPrincipalRule(item) {
+				principalCatchAll = append(principalCatchAll, item)
+			} else {
+				mandatoryGuards = append(mandatoryGuards, item)
+			}
 			continue
 		}
 		body = append(body, item)
 	}
 	out := append([]any{}, head...)
-	out = append(out, mandatory...)
+	out = append(out, mandatoryGuards...)
 	switch ruleMode {
 	case "prepend":
 		out = append(out, userRules...)
+		out = append(out, principalCatchAll...)
 		out = append(out, body...)
 	case "append":
+		out = append(out, principalCatchAll...)
 		out = append(out, body...)
 		out = append(out, userRules...)
 	case "replace":
+		out = append(out, principalCatchAll...)
 		out = append(out, userRules...)
 	}
 	return append(out, tail...)

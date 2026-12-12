@@ -182,6 +182,10 @@ func (h *server) registerSubscriptionOriginAdmin(r chi.Router) {
 			fail(w, 409, "settings changed; reload before saving")
 			return
 		}
+		if in.ApplyImmediately && origin != "" && origin != v.EffectiveOrigin {
+			fail(w, 400, "custom subscription origin must be verified before activation")
+			return
+		}
 		if in.LinkTemplate != nil {
 			if !in.ApplyImmediately {
 				fail(w, 400, "save link templates directly")

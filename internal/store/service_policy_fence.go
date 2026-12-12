@@ -3,7 +3,6 @@ package store
 import (
 	"database/sql"
 	"encoding/json"
-	"reflect"
 	"routeweaver/internal/domain"
 	"routeweaver/internal/service"
 	"time"
@@ -46,7 +45,7 @@ func (s *Store) checkServicePolicyFenceTx(tx *sql.Tx, fence ServicePolicyFence) 
 		if err != nil {
 			return err
 		}
-		if actual.Status != "active" || !reflect.DeepEqual(actual, check.Policy) {
+		if actual.Status != "active" || !effectivePolicyEqual(actual, check.Policy) {
 			return ErrConflict
 		}
 		for _, route := range check.RouteIDs {

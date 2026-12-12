@@ -104,3 +104,22 @@ func TestDestinationCustomDNSResolutionAndPolicyFilter(t *testing.T) {
 		t.Fatal("expected poisoned private DNS answer to be blocked")
 	}
 }
+
+func TestDestinationPolicyRejectsWildcardCIDRAndUnspecifiedMulticast(t *testing.T) {
+	for _, wildcard := range []string{"0.0.0.0/0", "::/0"} {
+		if _, err := compileDestinationPolicy(entrypolicy.DestinationPolicy{AllowCIDRs: []string{wildcard}}); err == nil {
+			t.Fatalf("expected wildcard CIDR %s to be rejected", wildcard)
+		}
+	}
+	policy, err := compileDestinationPolicy(entrypolicy.DestinationPolicy{
+		AllowCIDRs: []string{"0.0.0.0/8", "224.0.0.0/4", "::/64", "ff00::/8"},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error compiling non-wildcard CIDRs: %v", err)
+	}
+	for _, addr := range []string{"0.0.0.0", "::", "224.0.0.1", "ff02::1"} {
+		if policy.allows(netip.MustParseAddr(addr)) {
+			t.Fatalf("expected %s to be denied even when covered by AllowCIDRs", addr)
+		}
+	}
+}

@@ -438,7 +438,15 @@ func provisionTransitBinding(ir *domain.ServerDeploymentIR, route domain.Publish
 	}
 	entryAction = domain.ActionRef{Kind: "forward", Ref: connector.ID}
 	principal.Credential = credential
-	principal.Action = domain.ActionRef{Kind: "direct"}
+	targetAction := targetProgram.DefaultAction
+	if targetAction.Kind == "" {
+		if len(targetProgram.Egress) > 0 {
+			targetAction = domain.ActionRef{Kind: "forward", Ref: fmt.Sprintf("egress-%d", len(targetProgram.Egress))}
+		} else {
+			targetAction = domain.ActionRef{Kind: "direct"}
+		}
+	}
+	principal.Action = targetAction
 	principal.TransitRelay = true
 	targetProgram.Principals = append(targetProgram.Principals, principal)
 	binding := &TransitCredentialBinding{EndpointID: target.ID, Credential: credential, Action: principal.Action}

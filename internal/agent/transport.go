@@ -71,7 +71,7 @@ func NewHTTPTransport(o HTTPTransportOptions) (*HTTPTransport, error) {
 	if o.RequestTimeout <= 0 || o.RequestTimeout > time.Minute || o.MaxAttempts < 1 || o.MaxAttempts > 5 || o.Backoff <= 0 || o.Backoff > 10*time.Second {
 		return nil, errors.New("explicit bounded transport timeout and retry policy required")
 	}
-	tr := &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: o.RequestTimeout, KeepAlive: 30 * time.Second}).DialContext, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: o.RootCAs}, TLSHandshakeTimeout: o.RequestTimeout, ResponseHeaderTimeout: o.RequestTimeout, IdleConnTimeout: 30 * time.Second, MaxIdleConns: 2, MaxIdleConnsPerHost: 2, MaxConnsPerHost: 2, MaxResponseHeaderBytes: 32 << 10}
+	tr := &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: o.RequestTimeout, KeepAlive: 30 * time.Second}).DialContext, ForceAttemptHTTP2: true, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: o.RootCAs}, TLSHandshakeTimeout: o.RequestTimeout, ResponseHeaderTimeout: o.RequestTimeout, IdleConnTimeout: 30 * time.Second, MaxIdleConns: 16, MaxIdleConnsPerHost: 8, MaxConnsPerHost: 16, MaxResponseHeaderBytes: 32 << 10}
 	client := &http.Client{Transport: tr, Timeout: o.RequestTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	return &HTTPTransport{base: strings.TrimRight(u.String(), "/"), token: o.Token, scope: o.Scope, client: client, transport: tr, attempts: o.MaxAttempts, backoff: o.Backoff}, nil
 }

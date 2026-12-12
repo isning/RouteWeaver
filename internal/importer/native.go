@@ -858,7 +858,7 @@ func fromSingBox(raw []byte) (candidate, error) {
 				MinPacketSize int    `json:"min_packet_size"`
 				MaxPacketSize int    `json:"max_packet_size"`
 			}
-			if json.Unmarshal(n.Obfs, &obfs) != nil {
+			if strictDecode(n.Obfs, &obfs) != nil {
 				return candidate{}, ErrInput
 			}
 			h.Obfs = &domain.ObfuscationOptions{Type: obfs.Type, Password: obfs.Password, MinPacketSize: obfs.MinPacketSize, MaxPacketSize: obfs.MaxPacketSize}
@@ -1022,22 +1022,17 @@ func fromSingBoxOpenVPNEndpoint(raw []byte) (candidate, error) {
 func singBoxCamelCase(value map[string]json.RawMessage) ([]byte, error) {
 	converted := make(map[string]json.RawMessage, len(value))
 	for key, item := range value {
-		name := key
-		if key == "netns" {
-			name = "networkNamespace"
-		} else {
-			parts := strings.Split(key, "_")
-			var builder strings.Builder
-			builder.WriteString(parts[0])
-			for _, part := range parts[1:] {
-				if part == "" {
-					return nil, ErrInput
-				}
-				builder.WriteString(strings.ToUpper(part[:1]))
-				builder.WriteString(part[1:])
+		parts := strings.Split(key, "_")
+		var builder strings.Builder
+		builder.WriteString(parts[0])
+		for _, part := range parts[1:] {
+			if part == "" {
+				return nil, ErrInput
 			}
-			name = builder.String()
+			builder.WriteString(strings.ToUpper(part[:1]))
+			builder.WriteString(part[1:])
 		}
+		name := builder.String()
 		trimmed := bytes.TrimSpace(item)
 		if len(trimmed) > 0 && trimmed[0] == '{' {
 			var nested map[string]json.RawMessage

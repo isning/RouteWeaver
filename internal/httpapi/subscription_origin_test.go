@@ -389,21 +389,22 @@ func TestSubscriptionOriginUsesOnlyExplicitDefaultAndAdminMayMaintainIt(t *testi
 	}
 }
 
-func TestSubscriptionOriginCanApplyImmediatelyWithoutOptionalProbe(t *testing.T) {
+func TestSubscriptionOriginRejectsApplyImmediatelyForUnverifiedCustomOrigin(t *testing.T) {
 	h := NewWithOptions(subscriptionTestStore(t), render.Default(), Options{AdminToken: subscriptionTestAdmin})
 	path := "/api/admin/subscription-origin"
-	code, saved := subscriptionRequest(t, h, "PUT", path, map[string]any{"origin": "https://subscription.example.com", "expectedRevision": 0, "applyImmediately": true}, true)
-	if code != 200 || saved["effectiveOrigin"] != "https://subscription.example.com" || saved["verificationStatus"] != "unverified" {
-		t.Fatalf("direct save requires probe or failed: %d %#v", code, saved)
+	code, rejected := subscriptionRequest(t, h, "PUT", path, map[string]any{"origin": "https://subscription.example.com", "expectedRevision": 0, "applyImmediately": true}, true)
+	if code != 400 {
+		t.Fatalf("expected 400 rejecting unverified applyImmediately origin, got %d %#v", code, rejected)
 	}
-	if saved["effectiveRevision"] != saved["configuredRevision"] {
-		t.Fatal("saved domain not active")
+	code, staged := subscriptionRequest(t, h, "PUT", path, map[string]any{"origin": "https://subscription.example.com", "expectedRevision": 0, "applyImmediately": false}, true)
+	if code != 200 || staged["effectiveOrigin"] != "" || staged["draftOrigin"] != "https://subscription.example.com" {
+		t.Fatalf("staging draft origin failed: %d %#v", code, staged)
 	}
-	code, _ = subscriptionRequest(t, h, "PUT", path, map[string]any{"origin": "https://other.example.com", "expectedRevision": 0, "applyImmediately": true}, true)
+	code, _ = subscriptionRequest(t, h, "PUT", path, map[string]any{"origin": "https://other.example.com", "expectedRevision": 0, "applyImmediately": false}, true)
 	if code != 409 {
 		t.Fatal("stale save accepted")
 	}
-	code, reset := subscriptionRequest(t, h, "PUT", path, map[string]any{"origin": "", "expectedRevision": saved["revision"], "applyImmediately": true}, true)
+	code, reset := subscriptionRequest(t, h, "PUT", path, map[string]any{"origin": "", "expectedRevision": staged["revision"], "applyImmediately": true}, true)
 	if code != 200 || reset["effectiveOrigin"] != "" {
 		t.Fatalf("reset to default failed: %d %#v", code, reset)
 	}
@@ -460,13 +461,17 @@ func TestOptionalProbeSupportsLocalHTTPWithoutMakingItMandatory(t *testing.T) {
 	fixture := httptest.NewServer(handler)
 	defer fixture.Close()
 	path := "/api/admin/subscription-origin"
-	status, saved := subscriptionRequest(t, handler, "PUT", path, map[string]any{"origin": fixture.URL, "expectedRevision": 0, "applyImmediately": true}, true)
-	if status != 200 || saved["effectiveOrigin"] != fixture.URL {
-		t.Fatal("HTTP loopback origin rejected")
+	status, saved := subscriptionRequest(t, handler, "PUT", path, map[string]any{"origin": fixture.URL, "expectedRevision": 0, "applyImmediately": false}, true)
+	if status != 200 || saved["draftOrigin"] != fixture.URL {
+		t.Fatalf("HTTP loopback origin rejected: %d %#v", status, saved)
 	}
 	status, checked := subscriptionRequest(t, handler, "POST", path+"/verify", map[string]any{"expectedRevision": saved["revision"]}, true)
-	if status != 200 || checked["verificationStatus"] != "verified" || checked["effectiveOrigin"] != fixture.URL {
-		t.Fatalf("optional local HTTP verification failed: %d %#v", status, checked)
+	if status != 200 || checked["verificationStatus"] != "verified" {
+		t.Fatalf("local HTTP verification failed: %d %#v", status, checked)
+	}
+	status, activated := subscriptionRequest(t, handler, "POST", path+"/activate", map[string]any{"expectedRevision": checked["revision"]}, true)
+	if status != 200 || activated["effectiveOrigin"] != fixture.URL {
+		t.Fatalf("local HTTP activation failed: %d %#v", status, activated)
 	}
 }
 

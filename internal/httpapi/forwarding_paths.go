@@ -539,15 +539,7 @@ func mergePreservedHopSecrets(existing, incoming domain.ForwardingPath) domain.F
 		for j := range hop.Connectors {
 			seenIDs[hop.Connectors[j].ID] = true
 			if old, found := existingConnByID[hop.Connectors[j].ID]; found {
-				if hop.Connectors[j].Connection.Password == "" {
-					hop.Connectors[j].Connection.Password = old.Connection.Password
-				}
-				if hop.Connectors[j].Connection.UUID == "" {
-					hop.Connectors[j].Connection.UUID = old.Connection.UUID
-				}
-				if hop.Connectors[j].Connection.Username == "" {
-					hop.Connectors[j].Connection.Username = old.Connection.Username
-				}
+				hop.Connectors[j] = preserveServerConnectorSecrets(old, hop.Connectors[j])
 			}
 		}
 		for _, c := range prior.Connectors {
@@ -796,6 +788,11 @@ func (h *server) saveForwardingPath(w http.ResponseWriter, r *http.Request) {
 	// Inspect and fence any existing published-routes and historical legacy routes
 	// projection before committing so writes and stale removals happen atomically.
 	if fp.Exposure == domain.ForwardingPathExposurePublic {
+		var existingPubRaw json.RawMessage
+		if err := h.fleetRead(proof, "published-routes", fp.ID, &existingPubRaw, true); err != nil {
+			storeError(w, err)
+			return
+		}
 		pubRoute := fp.ToPublishedRoute()
 		writes = append(writes, store.RecordWrite{Kind: "published-routes", ID: pubRoute.ID, Value: pubRoute})
 	} else {
@@ -980,6 +977,8 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 		return
 	}
 	usedCredOwners := map[string]map[string]string{} // endpointId -> credKey -> "pathId\x00subjectId"
+	siblingRawByID := map[string]json.RawMessage{}
+	siblingEndpointsByID := map[string][]string{}
 	recordCredOwner := func(endpointID, credKey, ownerKey string) {
 		if endpointID == "" || credKey == "" {
 			return
@@ -998,10 +997,12 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 		if other.ID == "" {
 			continue
 		}
+		siblingRawByID[other.ID] = pRaw
 		for _, hop := range other.Hops {
 			if hop.Kind != domain.PublishedHopManaged || hop.EndpointID == "" {
 				continue
 			}
+			siblingEndpointsByID[other.ID] = append(siblingEndpointsByID[other.ID], hop.EndpointID)
 			ep, ok := endpoints[hop.EndpointID]
 			if !ok {
 				continue
@@ -1458,6 +1459,54 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 			}
 			compares = append(compares, store.RecordCompare{Kind: "published-routes", ID: fp.ID, Expected: expectedRoute})
 			writes = append(writes, store.RecordWrite{Kind: "published-routes", ID: fp.ID, Value: fp.ToPublishedRoute()})
+		}
+	}
+
+	targetPathSet := make(map[string]bool, len(pathIDs))
+	for _, pid := range pathIDs {
+		targetPathSet[pid] = true
+	}
+	affectedEndpointSet := map[string]bool{}
+	for _, pid := range pathIDs {
+		for _, epID := range siblingEndpointsByID[pid] {
+			affectedEndpointSet[epID] = true
+		}
+	}
+	fencedCompare := make(map[string]bool, len(compares))
+	for _, c := range compares {
+		fencedCompare[c.Kind+"\x00"+c.ID] = true
+	}
+	for epID := range affectedEndpointSet {
+		k := "managed-endpoints\x00" + epID
+		if fencedCompare[k] {
+			continue
+		}
+		var epRaw json.RawMessage
+		if err := h.s.Get("managed-endpoints", epID, &epRaw); err != nil {
+			storeError(w, err)
+			return
+		}
+		fencedCompare[k] = true
+		compares = append(compares, store.RecordCompare{Kind: "managed-endpoints", ID: epID, Expected: epRaw})
+	}
+	for otherID, otherRaw := range siblingRawByID {
+		if targetPathSet[otherID] {
+			continue
+		}
+		sharesEndpoint := false
+		for _, epID := range siblingEndpointsByID[otherID] {
+			if affectedEndpointSet[epID] {
+				sharesEndpoint = true
+				break
+			}
+		}
+		if !sharesEndpoint {
+			continue
+		}
+		k := "forwarding-paths\x00" + otherID
+		if !fencedCompare[k] {
+			fencedCompare[k] = true
+			compares = append(compares, store.RecordCompare{Kind: "forwarding-paths", ID: otherID, Expected: otherRaw})
 		}
 	}
 

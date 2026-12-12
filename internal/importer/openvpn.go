@@ -300,7 +300,7 @@ func parseOpenVPN(data []byte) ([]candidate, error) {
 			if err != nil {
 				return nil, fmt.Errorf("%w: invalid %s at line %d", ErrInput, fields[0], index+1)
 			}
-			if fields[0] == "reneg-bytes" {
+			if strings.ToLower(fields[0]) == "reneg-bytes" {
 				options.RenegotiateBytes = &value
 			} else {
 				options.RenegotiatePackets = &value
@@ -417,7 +417,7 @@ func parseOpenVPN(data []byte) ([]candidate, error) {
 			if err != nil {
 				return nil, err
 			}
-			switch fields[0] {
+			switch strings.ToLower(fields[0]) {
 			case "compress":
 				options.Compression = value
 			case "comp-lzo":
@@ -577,6 +577,9 @@ func parseOpenVPNIPv4Route(fields []string) (netip.Prefix, error) {
 		return netip.Prefix{}, fmt.Errorf("unsupported route arguments")
 	}
 	if prefix, err := netip.ParsePrefix(fields[0]); err == nil {
+		if len(fields) != 1 {
+			return netip.Prefix{}, fmt.Errorf("unsupported route arguments")
+		}
 		if !prefix.Addr().Is4() {
 			return netip.Prefix{}, fmt.Errorf("route requires IPv4")
 		}

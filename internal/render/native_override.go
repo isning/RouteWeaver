@@ -274,6 +274,11 @@ func validateNativeScope(target Target, patch map[string]any) error {
 				if has([]string{"password", "passwd", "username", "uuid", "privatekey", "secret", "token", "authorization", "headers", "httpheaders", "clientsecret", "accesskey", "key", "keypath", "clientkey", "clientkeypath", "clientcertificate", "clientcertificatepath"}, lower) {
 					return nativeError("CREDENTIAL_FIELD", path+"/"+safeField(key), "native extensions cannot introduce credentials or authentication headers")
 				}
+				if lower == "insecure" {
+					if enabled, ok := value.(bool); ok && enabled {
+						return nativeError("PROTECTED_FIELD", path+"/"+safeField(key), "insecure TLS is unsupported")
+					}
+				}
 				if err := walk(value, path+"/"+safeField(key)); err != nil {
 					return err
 				}

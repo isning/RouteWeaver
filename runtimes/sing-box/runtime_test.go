@@ -993,3 +993,94 @@ func TestWrapMeteredConnPreservesWriteCloserAndFinishPreservesPooledConn(t *test
 		_ = wrapped
 	})
 }
+
+func TestFlowReserveExactSurvivesSpuriousReconcileWakeAndZeroHeadroomTerminates(t *testing.T) {
+	var budget atomic.Uint64
+	budget.Store(50)
+	var calls atomic.Int32
+	adm := &funcAdmission{
+		acquire: func(ctx context.Context, req entrypolicy.AdmissionRequest) (entrypolicy.Lease, error) {
+			if req.Final {
+				return entrypolicy.Lease{Allowed: true}, nil
+			}
+			n := calls.Add(1)
+			b := budget.Load()
+			if n == 2 {
+				b = 500
+				budget.Store(b)
+			}
+			return entrypolicy.Lease{
+				Allowed:    true,
+				LeaseID:    "lease-udp-1",
+				AccountID:  "acct_alice",
+				RouteID:    "route_a",
+				ExpiresAt:  time.Now().Add(10 * time.Second),
+				ByteBudget: &b,
+			}, nil
+		},
+	}
+	rctx, rcancel := context.WithCancel(context.Background())
+	defer rcancel()
+	r := &Runtime{
+		ctx:       rctx,
+		cancel:    rcancel,
+		admission: adm,
+		revoked:   make(map[string]bool),
+		flows:     make(map[*flow]struct{}),
+		buckets:   make(map[string]*rateBucket),
+		counters:  make(map[string]*counter),
+	}
+	binding := entrypolicy.Binding{
+		SubjectID: "sub_alice", AccountID: "acct_alice", RouteID: "route_a",
+		EntryID: "entry-1", InboundTag: "entry-1", CredentialVersion: "cv1",
+		PolicyRevision: "pr1", CycleID: "cy1",
+	}
+	f, err := r.openFlow(context.Background(), binding, "127.0.0.1", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		f.close()
+		r.settlements.Wait()
+	}()
+
+	// Trigger a spurious budgetChanged wake from reconcileTransfer while reserveExact waits.
+	go func() {
+		time.Sleep(10 * time.Millisecond)
+		f.reconcileTransfer(10, 0, true)
+	}()
+	if err := f.reserveExact(200, true); err != nil {
+		t.Fatalf("reserveExact should survive spurious reconcileTransfer wake and succeed after renew: %v", err)
+	}
+
+	// Zero-headroom renewal must terminate the flow cleanly.
+	budget.Store(200)
+	select {
+	case f.renewNow <- struct{}{}:
+	default:
+	}
+	select {
+	case <-f.ctx.Done():
+	case <-time.After(2 * time.Second):
+		t.Fatal("zero-headroom renewal did not terminate flow")
+	}
+}
+
+type funcAdmission struct {
+	acquire func(context.Context, entrypolicy.AdmissionRequest) (entrypolicy.Lease, error)
+	release func(context.Context, string) error
+}
+
+func (a *funcAdmission) Acquire(ctx context.Context, req entrypolicy.AdmissionRequest) (entrypolicy.Lease, error) {
+	if a.acquire != nil {
+		return a.acquire(ctx, req)
+	}
+	return entrypolicy.Lease{}, nil
+}
+
+func (a *funcAdmission) Release(ctx context.Context, leaseID string) error {
+	if a.release != nil {
+		return a.release(ctx, leaseID)
+	}
+	return nil
+}

@@ -108,7 +108,7 @@ func TestReviewedOutputCreationFencesInputsAndPublishesExactArtifact(t *testing.
 			case "resource":
 				resource.Revision = "2"
 				resource.Digest = "sha256:" + strings.Repeat("1", 64)
-				code, _, raw = req(t, u.c, "PUT", srv.URL+"/api/me/resources/work", u.csrf, resource)
+				code, _, raw = putCurrentProfileDraft(t, u, srv.URL+"/api/me/resources/work", resource)
 			case "name":
 				draft["name"] = "Different"
 			case "id":

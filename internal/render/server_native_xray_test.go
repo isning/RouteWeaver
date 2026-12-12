@@ -375,18 +375,32 @@ func TestServerXrayNativeCaseInsensitiveAndNullDeletionAndMandatoryOrder(t *test
 				t.Fatal(err)
 			}
 			rules := doc["routing"].(map[string]any)["rules"].([]any)
-			lastMandatory, firstUser := -1, -1
+			lastGuard, firstCatchAll, lastCatchAll, firstUser := -1, -1, -1, -1
 			for i, raw := range rules {
 				r := raw.(map[string]any)
 				if r["user"] != nil {
-					lastMandatory = i
+					if r["outboundTag"] == "rw-reject" {
+						lastGuard = i
+					} else {
+						if firstCatchAll == -1 {
+							firstCatchAll = i
+						}
+						lastCatchAll = i
+					}
 				}
 				if r["outboundTag"] == "custom-out" && firstUser == -1 {
 					firstUser = i
 				}
 			}
-			if lastMandatory == -1 || firstUser == -1 || lastMandatory >= firstUser {
-				t.Fatalf("mode %s: expected all mandatory user rules before custom user rules (lastMandatory=%d, firstUser=%d): %#v", mode, lastMandatory, firstUser, rules)
+			if lastGuard == -1 || firstCatchAll == -1 || firstUser == -1 || lastGuard >= firstUser {
+				t.Fatalf("mode %s: expected mandatory guard rules before custom user rules (lastGuard=%d, firstUser=%d): %#v", mode, lastGuard, firstUser, rules)
+			}
+			if mode == "prepend" {
+				if firstUser >= firstCatchAll {
+					t.Fatalf("mode prepend: expected custom user rules before catch-all principal rules (firstUser=%d, firstCatchAll=%d): %#v", firstUser, firstCatchAll, rules)
+				}
+			} else if lastCatchAll >= firstUser {
+				t.Fatalf("mode %s: expected catch-all principal rules before custom user rules (lastCatchAll=%d, firstUser=%d): %#v", mode, lastCatchAll, firstUser, rules)
 			}
 		})
 	}

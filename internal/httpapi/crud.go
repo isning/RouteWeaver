@@ -96,16 +96,33 @@ type RouteOutput struct{ Body domain.Route }
 
 func registerCRUD(api huma.API, s *store.Store, registry *render.Registry) {
 	putNode := func(v domain.Node) (*NodeOutput, error) {
-		if v.Outbound != nil {
-			var existing domain.Node
-			if err := s.Get("nodes", v.ID, &existing); err == nil {
+		var existingRaw json.RawMessage
+		var expected any
+		if err := s.Get("nodes", v.ID, &existingRaw); err == nil {
+			expected = existingRaw
+			if v.Outbound != nil {
+				var existing domain.Node
+				if err := json.Unmarshal(existingRaw, &existing); err != nil {
+					return nil, huma.Error500InternalServerError("cannot decode existing node")
+				}
 				v = preserveNodeOutboundSecrets(existing, v)
 			}
+		} else if !errors.Is(err, store.ErrNotFound) {
+			return nil, huma.Error500InternalServerError("cannot load node")
 		}
-		if e := s.PutNode(v); e != nil {
+		if e := domain.ValidateNode(v); e != nil {
 			return nil, huma.Error400BadRequest(e.Error())
 		}
 		v.Status = "unregistered"
+		if e := s.CompareAndPutRecords(
+			[]store.RecordCompare{{Kind: "nodes", ID: v.ID, Expected: expected}},
+			[]store.RecordWrite{{Kind: "nodes", ID: v.ID, Value: v}},
+		); e != nil {
+			if errors.Is(e, store.ErrConflict) {
+				return nil, huma.Error409Conflict("node modified concurrently; reload and retry")
+			}
+			return nil, huma.Error500InternalServerError(e.Error())
+		}
 		v = redactNodeRecord(v)
 		return &NodeOutput{Body: v}, nil
 	}
@@ -241,26 +258,75 @@ func registerCRUD(api huma.API, s *store.Store, registry *render.Registry) {
 		kind := kind
 		huma.Delete(api, "/"+kind+"/{id}", func(ctx context.Context, in *IDInput) (*MessageOutput, error) {
 			if kind == "nodes" {
-				if pathRaws, err := s.List("forwarding-paths"); err == nil {
-					for _, raw := range pathRaws {
-						var fp domain.ForwardingPath
-						if json.Unmarshal(raw, &fp) != nil {
-							continue
+				var nodeRaw json.RawMessage
+				if err := s.Get("nodes", in.ID, &nodeRaw); err != nil {
+					if errors.Is(err, store.ErrNotFound) {
+						return nil, huma.Error404NotFound("not found")
+					}
+					return nil, huma.Error500InternalServerError("cannot load node")
+				}
+				compares := []store.RecordCompare{{Kind: "nodes", ID: in.ID, Expected: nodeRaw}}
+				var sets []store.RecordSetCompare
+
+				routeRaws, err := s.List("routes")
+				if err != nil {
+					return nil, huma.Error500InternalServerError("cannot check routes")
+				}
+				routeIDs := make([]string, 0, len(routeRaws))
+				for _, raw := range routeRaws {
+					var rt domain.Route
+					if err := json.Unmarshal(raw, &rt); err != nil {
+						return nil, huma.Error500InternalServerError("cannot decode route")
+					}
+					if rt.ID != "" {
+						routeIDs = append(routeIDs, rt.ID)
+						compares = append(compares, store.RecordCompare{Kind: "routes", ID: rt.ID, Expected: raw})
+					}
+					for _, ref := range rt.Hops {
+						if ref == in.ID {
+							return nil, huma.Error409Conflict(fmt.Sprintf("resource is referenced by route %s", rt.ID))
 						}
-						for _, hop := range fp.Hops {
-							if hop.ConnectorID == in.ID || hop.DefaultAction.Ref == in.ID {
-								return nil, huma.Error409Conflict(fmt.Sprintf("此连接端点正被线路「%s」使用，请先从线路移除后再删除", fp.Name))
-							}
-							for _, rule := range hop.Rules {
-								if rule.Action.Ref == in.ID {
-									return nil, huma.Error409Conflict(fmt.Sprintf("此连接端点正被线路「%s」的分流规则使用，请先移除后再删除", fp.Name))
-								}
+					}
+				}
+				sets = append(sets, store.RecordSetCompare{Kind: "routes", IDs: routeIDs})
+
+				pathRaws, err := s.List("forwarding-paths")
+				if err != nil {
+					return nil, huma.Error500InternalServerError("cannot check forwarding paths")
+				}
+				pathIDs := make([]string, 0, len(pathRaws))
+				for _, raw := range pathRaws {
+					var fp domain.ForwardingPath
+					if err := json.Unmarshal(raw, &fp); err != nil {
+						return nil, huma.Error500InternalServerError("cannot decode forwarding path")
+					}
+					if fp.ID != "" {
+						pathIDs = append(pathIDs, fp.ID)
+						compares = append(compares, store.RecordCompare{Kind: "forwarding-paths", ID: fp.ID, Expected: raw})
+					}
+					for _, hop := range fp.Hops {
+						if hop.ConnectorID == in.ID || hop.DefaultAction.Ref == in.ID {
+							return nil, huma.Error409Conflict(fmt.Sprintf("此连接端点正被线路「%s」使用，请先从线路移除后再删除", fp.Name))
+						}
+						for _, rule := range hop.Rules {
+							if rule.Action.Ref == in.ID {
+								return nil, huma.Error409Conflict(fmt.Sprintf("此连接端点正被线路「%s」的分流规则使用，请先移除后再删除", fp.Name))
 							}
 						}
 					}
 				}
-			}
-			if e := s.Delete(kind, in.ID); e != nil {
+				sets = append(sets, store.RecordSetCompare{Kind: "forwarding-paths", IDs: pathIDs})
+
+				if e := s.CompareSetsAndRemoveRecords([]store.RecordDelete{{Kind: "nodes", ID: in.ID}}, compares, sets); e != nil {
+					if errors.Is(e, store.ErrNotFound) {
+						return nil, huma.Error404NotFound("not found")
+					}
+					if errors.Is(e, store.ErrConflict) {
+						return nil, huma.Error409Conflict("node or referencing paths changed concurrently; retry")
+					}
+					return nil, huma.Error500InternalServerError(e.Error())
+				}
+			} else if e := s.Delete(kind, in.ID); e != nil {
 				if e == store.ErrNotFound {
 					return nil, huma.Error404NotFound("not found")
 				}

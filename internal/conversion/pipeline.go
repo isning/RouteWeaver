@@ -198,7 +198,7 @@ func apply(nodes []domain.ClientEndpoint, s domain.ProcessingStep) ([]domain.Cli
 			if s.Override.Port != nil {
 				e.Connection.Port = *s.Override.Port
 			}
-			if err := domain.ValidateConnection(e.Connection); err != nil {
+			if err := domain.ValidateClientEndpointConnection(*e); err != nil {
 				return nil, fmt.Errorf("invalid connection override: %w", err)
 			}
 		}
@@ -213,9 +213,10 @@ func apply(nodes []domain.ClientEndpoint, s domain.ProcessingStep) ([]domain.Cli
 func connectionKey(e domain.ClientEndpoint) string {
 	b, _ := json.Marshal(struct {
 		Connection domain.Connection
+		WireGuard  *domain.WireGuardOptions
 		OpenVPN    *domain.OpenVPNClientOptions
 		OpenVPNDNS *domain.OpenVPNDNSOptions
-	}{e.Connection, e.OpenVPN, e.OpenVPNDNS})
+	}{e.Connection, e.WireGuard, e.OpenVPN, e.OpenVPNDNS})
 	return string(b)
 }
 func clone(nodes []domain.ClientEndpoint) []domain.ClientEndpoint {
@@ -235,6 +236,37 @@ func clone(nodes []domain.ClientEndpoint) []domain.ClientEndpoint {
 				h.Obfs = &obfs
 			}
 			out[i].Connection.Hysteria2 = &h
+		}
+		if out[i].Connection.Hysteria != nil {
+			h := *out[i].Connection.Hysteria
+			h.Network = append([]string(nil), h.Network...)
+			h.ServerPorts = append([]string(nil), h.ServerPorts...)
+			out[i].Connection.Hysteria = &h
+		}
+		if out[i].Connection.Snell != nil {
+			snell := *out[i].Connection.Snell
+			out[i].Connection.Snell = &snell
+		}
+		if out[i].Connection.Masque != nil {
+			m := *out[i].Connection.Masque
+			m.RemoteDNS = append([]string(nil), m.RemoteDNS...)
+			m.Headers = maps.Clone(m.Headers)
+			out[i].Connection.Masque = &m
+		}
+		if wg := out[i].WireGuard; wg != nil {
+			copied := *wg
+			copied.Addresses = append([]string(nil), wg.Addresses...)
+			if len(wg.Peers) > 0 {
+				copied.Peers = make([]domain.WireGuardPeer, len(wg.Peers))
+				for j, peer := range wg.Peers {
+					peer.AllowedIPs = append([]string(nil), peer.AllowedIPs...)
+					peer.Reserved = append([]int(nil), peer.Reserved...)
+					copied.Peers[j] = peer
+				}
+			} else if wg.Peers != nil {
+				copied.Peers = []domain.WireGuardPeer{}
+			}
+			out[i].WireGuard = &copied
 		}
 		if out[i].Connection.TLS != nil {
 			tls := *out[i].Connection.TLS
@@ -348,6 +380,23 @@ func stage(scope, sourceID, stepID string, before, after []domain.ClientEndpoint
 		s.Endpoints[i].Connection.Password = ""
 		if h := s.Endpoints[i].Connection.Hysteria2; h != nil && h.Obfs != nil {
 			h.Obfs.Password = ""
+		}
+		if h := s.Endpoints[i].Connection.Hysteria; h != nil {
+			h.Obfs = ""
+		}
+		if snell := s.Endpoints[i].Connection.Snell; snell != nil {
+			snell.UserKey = ""
+		}
+		if m := s.Endpoints[i].Connection.Masque; m != nil {
+			m.Headers = nil
+		}
+		s.Endpoints[i].Connection.SSHPrivateKey = ""
+		s.Endpoints[i].Connection.SSHPrivateKeyPassphrase = ""
+		if wg := s.Endpoints[i].WireGuard; wg != nil {
+			wg.PrivateKey = ""
+			for j := range wg.Peers {
+				wg.Peers[j].PreSharedKey = ""
+			}
 		}
 		if options := s.Endpoints[i].OpenVPN; options != nil {
 			options.StaticKey = nil

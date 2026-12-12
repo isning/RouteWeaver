@@ -13,7 +13,6 @@ import { NotificationsAdminPage } from "./Notifications";
 import { AdminPage } from "./Admin";
 import { AccountSecurityPage } from "./AccountSecurity";
 import { ServerRoutesPage } from "./ServerRoutes";
-import { BasicRouting } from "./BasicRouting";
 import { RateSettings } from "./Rates";
 import { UserGroups } from "./AccessPolicy";
 import { NodeObservation } from "./NodeObservation";
@@ -307,23 +306,6 @@ const activePanels = [
       />
     ),
   ],
-  ["basic selection directories", () => <BasicRouting {...basicProps} />],
-  [
-    "basic profile reveal",
-    () => (
-      <BasicRouting
-        {...basicProps}
-        output={{
-          id: "client",
-          name: "Client",
-          profileId: "profile",
-          status: "published",
-          target: emptyProfile().target,
-          mode: "full",
-        }}
-      />
-    ),
-  ],
 ] as const;
 it.each(activePanels)(
   "does not render an offline %s read as empty or unknown content",
@@ -342,37 +324,6 @@ it.each(activePanels)(
     );
     expect(await screen.findByText("等待网络连接")).toBeTruthy();
     expect(screen.queryByRole("status", { name: "正在加载" })).toBeNull();
-    expect(fetcher).not.toHaveBeenCalled();
-  },
-);
-it.each([false, true])(
-  "keeps a disabled basic-profile reveal out of loading (supplied initial=%s)",
-  (supplied) => {
-    onlineManager.setOnline(false);
-    const fetcher = vi.fn();
-    vi.stubGlobal("fetch", fetcher);
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
-    });
-    clients.push(client);
-    client.setQueryData(["platform-entries"], []);
-    client.setQueryData(["sources"], []);
-    client.setQueryData(["overview"], { routes: [] });
-    render(
-      <QueryClientProvider client={client}>
-        <UIProviders>
-          <BasicRouting
-            {...basicProps}
-            initial={supplied ? emptyProfile() : undefined}
-          />
-        </UIProviders>
-      </QueryClientProvider>,
-    );
-    expect(
-      screen.getByRole("heading", { name: supplied ? "调整分流" : "设置订阅" }),
-    ).toBeTruthy();
-    expect(screen.queryByRole("status", { name: "正在加载" })).toBeNull();
-    expect(screen.queryByText("等待网络连接")).toBeNull();
     expect(fetcher).not.toHaveBeenCalled();
   },
 );

@@ -188,7 +188,7 @@ func (h *server) registerTenant(r chi.Router) {
 					return
 				}
 				if e := h.deleteTenant(current(r).Account.ID, kind, chi.URLParam(r, "id")); e != nil {
-					fail(w, 409, e.Error())
+					storeError(w, e)
 					return
 				}
 				writeJSON(w, 200, map[string]bool{"ok": true})
@@ -583,11 +583,31 @@ func (h *server) saveResource(w http.ResponseWriter, r *http.Request) {
 		storeError(w, e)
 		return
 	}
-	if e := h.s.TenantPut(owner, "resources", v.ID, v); e != nil {
+	kind := store.TenantKind(owner, "resources")
+	expected, err := h.expectedRecord(r, kind, v.ID)
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	if expected.Expected != nil {
+		if raw, ok := expected.Expected.(json.RawMessage); ok {
+			var existing domain.RuleResource
+			if err := json.Unmarshal(raw, &existing); err != nil {
+				storeError(w, err)
+				return
+			}
+			if existing.AcceptedVersion != "" || existing.Location == "local" || existing.Visibility != "public" || existing.UpdatePolicy == "pinned" {
+				fail(w, 422, "private, local, or pinned files must be updated through the accepted file endpoint")
+				return
+			}
+		}
+	}
+	if e := h.s.CompareAndPutRecords([]store.RecordCompare{*expected}, []store.RecordWrite{{Kind: kind, ID: v.ID, Value: v}}); e != nil {
 		storeError(w, e)
 		return
 	}
-	writeJSON(w, 200, v)
+	raw, _ := json.Marshal(v)
+	writeJSON(w, 200, h.tenantRecordView(owner, "resources", raw, false))
 }
 
 // collectionDependencies exposes only owner-scoped identities. This preview is not
@@ -637,7 +657,7 @@ func (h *server) deleteTenant(owner, kind, id string) error {
 			}
 			for _, s := range v.Sources {
 				if s.SourceID == id {
-					return fmt.Errorf("source is referenced by collection %s", v.Name)
+					return conflictError{fmt.Sprintf("source is referenced by collection %s", v.Name)}
 				}
 			}
 		}
@@ -658,17 +678,17 @@ func (h *server) deleteTenant(owner, kind, id string) error {
 			}
 			for _, ref := range p.SourceIDs {
 				if kind == "sources" && ref == id {
-					return fmt.Errorf("source is referenced by profile %s", p.Name)
+					return conflictError{fmt.Sprintf("source is referenced by profile %s", p.Name)}
 				}
 			}
 			for _, ref := range p.IR.Resources {
 				if kind == "resources" && ref.ID == id {
-					return fmt.Errorf("resource is referenced by profile %s", p.Name)
+					return conflictError{fmt.Sprintf("resource is referenced by profile %s", p.Name)}
 				}
 			}
 		}
 		if len(collectionDependents) > 0 {
-			return fmt.Errorf("集合仍被以下配置引用，无法删除：%s", strings.Join(collectionDependents, "、"))
+			return conflictError{fmt.Sprintf("集合仍被以下配置引用，无法删除：%s", strings.Join(collectionDependents, "、"))}
 		}
 	}
 	if kind == "profiles" {
@@ -682,7 +702,7 @@ func (h *server) deleteTenant(owner, kind, id string) error {
 				return e
 			}
 			if o.ProfileID == id && o.Status != "revoked" {
-				return fmt.Errorf("profile has an active subscription; revoke it before deleting")
+				return conflictError{"profile has an active subscription; revoke it before deleting"}
 			}
 		}
 	}
@@ -701,3 +721,8 @@ func (h *server) deleteTenant(owner, kind, id string) error {
 	}
 	return h.s.CompareSetsAndRemoveRecords(removals, inputs.compares(), inputs.sets)
 }
+
+type conflictError struct{ msg string }
+
+func (e conflictError) Error() string { return e.msg }
+func (e conflictError) Unwrap() error { return store.ErrConflict }

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -189,8 +190,9 @@ type AuditEvent struct {
 }
 
 func (s *Store) Audit(actor, action, target string) error {
-	id := fmt.Sprintf("%d", time.Now().UnixNano())
-	return s.Put("audit", id, AuditEvent{id, actor, action, target, time.Now().UTC()})
+	now := time.Now().UTC()
+	id := fmt.Sprintf("%d-%s", now.UnixNano(), rand.Text())
+	return s.Put("audit", id, AuditEvent{id, actor, action, target, now})
 }
 
 // PutImmutable accepts an identical retry but rejects reuse of a durable event ID.

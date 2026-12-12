@@ -2,12 +2,18 @@ package managedsingbox
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 	"regexp"
 	"strings"
+
+	"github.com/sagernet/sing-box/include"
+	"github.com/sagernet/sing-box/option"
+	sjson "github.com/sagernet/sing/common/json"
 
 	"routeweaver/internal/entrypolicy"
 )
@@ -84,8 +90,14 @@ func DecodeDescriptor(r io.Reader) (entrypolicy.Descriptor, error) {
 
 // Validate checks a native sing-box JSON document against entry-policy.json fail-closed.
 func Validate(raw []byte, d entrypolicy.Descriptor) error {
-	_, err := parseAndValidate(raw, d)
-	return err
+	if _, err := parseAndValidate(raw, d); err != nil {
+		return err
+	}
+	sbOptions, err := sjson.UnmarshalExtendedContext[option.Options](include.Context(context.Background()), raw)
+	if err != nil {
+		return fmt.Errorf("decode sing-box config: %w", err)
+	}
+	return validateCompiledOptions(sbOptions)
 }
 
 func parseAndValidate(raw []byte, d entrypolicy.Descriptor) (*parsedConfig, error) {
@@ -110,6 +122,10 @@ func parseAndValidate(raw []byte, d entrypolicy.Descriptor) (*parsedConfig, erro
 		}
 	}
 	if err := d.DestinationDNS.Validate(); err != nil {
+		return nil, err
+	}
+
+	if err := validateNoDuplicateOrCaseVariantJSONKeys(raw); err != nil {
 		return nil, err
 	}
 
@@ -184,6 +200,9 @@ func validateNativeSafety(doc map[string]any) error {
 	if exp, ok := doc["experimental"].(map[string]any); ok {
 		if exp["v2ray_api"] != nil {
 			return errors.New("managed sing-box forbids experimental.v2ray_api")
+		}
+		if exp["clash_api"] != nil {
+			return errors.New("managed sing-box forbids experimental.clash_api")
 		}
 	}
 	if err := forbidTreeMPTCP(doc); err != nil {
@@ -356,6 +375,11 @@ func validateRuleObject(raw any, path string, bindings map[string]entrypolicy.Bi
 	if addr, _ := obj["override_address"].(string); addr != "" {
 		return fmt.Errorf("%s forbids override_address", path)
 	}
+	if obj["override_port"] != nil {
+		if num, ok := obj["override_port"].(json.Number); !ok || num.String() != "0" {
+			return fmt.Errorf("%s forbids override_port", path)
+		}
+	}
 	action, _ := obj["action"].(string)
 	if action == "resolve" {
 		return fmt.Errorf("%s forbids resolve rule action", path)
@@ -501,6 +525,250 @@ func stringSlice(v any) []string {
 			}
 		}
 		return out
+	}
+	return nil
+}
+
+func validateNoDuplicateOrCaseVariantJSONKeys(raw []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	tok, err := dec.Token()
+	if err != nil {
+		return fmt.Errorf("invalid sing-box JSON: %w", err)
+	}
+	if err := validateJSONToken(dec, tok); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return errors.New("trailing sing-box JSON content")
+	}
+	return nil
+}
+
+func validateJSONToken(dec *json.Decoder, tok json.Token) error {
+	delim, ok := tok.(json.Delim)
+	if !ok {
+		return nil
+	}
+	switch delim {
+	case '{':
+		seen := make(map[string]struct{})
+		for dec.More() {
+			kTok, err := dec.Token()
+			if err != nil {
+				return fmt.Errorf("invalid sing-box JSON: %w", err)
+			}
+			key, ok := kTok.(string)
+			if !ok {
+				return errors.New("invalid sing-box JSON object key")
+			}
+			lower := strings.ToLower(key)
+			if _, dup := seen[lower]; dup {
+				return fmt.Errorf("duplicate or case-variant JSON key %q", key)
+			}
+			seen[lower] = struct{}{}
+			vTok, err := dec.Token()
+			if err != nil {
+				return fmt.Errorf("invalid sing-box JSON: %w", err)
+			}
+			if err := validateJSONToken(dec, vTok); err != nil {
+				return err
+			}
+		}
+		if _, err := dec.Token(); err != nil {
+			return fmt.Errorf("invalid sing-box JSON: %w", err)
+		}
+	case '[':
+		for dec.More() {
+			vTok, err := dec.Token()
+			if err != nil {
+				return fmt.Errorf("invalid sing-box JSON: %w", err)
+			}
+			if err := validateJSONToken(dec, vTok); err != nil {
+				return err
+			}
+		}
+		if _, err := dec.Token(); err != nil {
+			return fmt.Errorf("invalid sing-box JSON: %w", err)
+		}
+	}
+	return nil
+}
+
+func validateCompiledOptions(opts option.Options) error {
+	if opts.Experimental != nil {
+		if opts.Experimental.V2RayAPI != nil {
+			return errors.New("managed sing-box forbids experimental.v2ray_api")
+		}
+		if opts.Experimental.ClashAPI != nil {
+			return errors.New("managed sing-box forbids experimental.clash_api")
+		}
+	}
+	if err := forbidCompiledTCPMultiPath(reflect.ValueOf(opts)); err != nil {
+		return err
+	}
+	for i, in := range opts.Inbounds {
+		if in.Type != "shadowtls" && !allowedMultiPrincipalInbounds[in.Type] {
+			return fmt.Errorf("inbound[%d] %s type %q is unsupported on managed sing-box", i, in.Tag, in.Type)
+		}
+		if lw, ok := in.Options.(option.ListenOptionsWrapper); ok {
+			lo := lw.TakeListenOptions()
+			if lo.TCPMultiPath {
+				return errors.New("managed sing-box forbids tcp_multi_path")
+			}
+			if lo.SniffOverrideDestination {
+				return fmt.Errorf("inbound %s forbids sniff_override_destination", in.Tag)
+			}
+			if in.Type == "shadowtls" && lo.Detour == "" {
+				return fmt.Errorf("shadowtls inbound %s requires explicit detour target", in.Tag)
+			}
+			if in.Type != "shadowtls" && lo.Detour != "" {
+				return fmt.Errorf("authenticated inbound %s must not set detour", in.Tag)
+			}
+		}
+		if ss, ok := in.Options.(*option.ShadowsocksInboundOptions); ok && len(ss.Destinations) > 0 {
+			return errors.New("shadowsocks relay destinations are unsupported on managed sing-box")
+		}
+		if err := validateCompiledInboundTransport(in.Tag, in.Options); err != nil {
+			return err
+		}
+	}
+	for i, out := range opts.Outbounds {
+		if dw, ok := out.Options.(option.DialerOptionsWrapper); ok {
+			if dw.TakeDialerOptions().TCPMultiPath {
+				return errors.New("managed sing-box forbids tcp_multi_path")
+			}
+		}
+		if out.Type == "direct" {
+			if d, ok := out.Options.(*option.DirectOutboundOptions); ok {
+				if d.OverrideAddress != "" {
+					return fmt.Errorf("outbound[%d] managed sing-box forbids direct override_address", i)
+				}
+				if d.OverridePort != 0 {
+					return fmt.Errorf("outbound[%d] managed sing-box forbids direct override_port", i)
+				}
+			}
+		}
+	}
+	if opts.Route != nil {
+		for i, rule := range opts.Route.Rules {
+			if err := validateCompiledRule(rule, fmt.Sprintf("route.rules[%d]", i)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func validateCompiledInboundTransport(tag string, rawOpts any) error {
+	if rawOpts == nil {
+		return nil
+	}
+	v := reflect.ValueOf(rawOpts)
+	for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
+		if v.IsNil() {
+			return nil
+		}
+		v = v.Elem()
+	}
+	if v.Kind() != reflect.Struct {
+		return nil
+	}
+	var tr *option.V2RayTransportOptions
+	var mux *option.InboundMultiplexOptions
+	if f := v.FieldByName("Transport"); f.IsValid() && f.CanInterface() {
+		tr, _ = f.Interface().(*option.V2RayTransportOptions)
+	}
+	if f := v.FieldByName("Multiplex"); f.IsValid() && f.CanInterface() {
+		mux, _ = f.Interface().(*option.InboundMultiplexOptions)
+	}
+	if tr == nil {
+		return nil
+	}
+	trType := strings.ToLower(tr.Type)
+	if trType == "http" || trType == "grpc" {
+		return fmt.Errorf("inbound %s: X-Forwarded-For spoofable http/grpc ingress transports are forbidden", tag)
+	}
+	if (trType == "ws" || trType == "httpupgrade") && mux != nil && mux.Enabled {
+		return fmt.Errorf("inbound %s: multiplex combined with ws/httpupgrade ingress transport is forbidden", tag)
+	}
+	return nil
+}
+
+func validateCompiledRule(rule option.Rule, path string) error {
+	if rule.Type == "logical" || len(rule.LogicalOptions.Rules) > 0 {
+		if err := validateCompiledRuleAction(rule.LogicalOptions.RuleAction, path); err != nil {
+			return err
+		}
+		for i, child := range rule.LogicalOptions.Rules {
+			if err := validateCompiledRule(child, fmt.Sprintf("%s.rules[%d]", path, i)); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return validateCompiledRuleAction(rule.DefaultOptions.RuleAction, path)
+}
+
+func validateCompiledRuleAction(action option.RuleAction, path string) error {
+	if strings.EqualFold(action.Action, "resolve") {
+		return fmt.Errorf("%s forbids resolve rule action", path)
+	}
+	for _, ro := range []option.RawRouteOptionsActionOptions{
+		action.RouteOptions.RawRouteOptionsActionOptions,
+		option.RawRouteOptionsActionOptions(action.RouteOptionsOptions),
+		action.BypassOptions.RawRouteOptionsActionOptions,
+	} {
+		if ro.OverrideAddress != "" {
+			return fmt.Errorf("%s forbids override_address", path)
+		}
+		if ro.OverridePort != 0 {
+			return fmt.Errorf("%s forbids override_port", path)
+		}
+	}
+	return nil
+}
+
+func forbidCompiledTCPMultiPath(v reflect.Value) error {
+	if !v.IsValid() {
+		return nil
+	}
+	switch v.Kind() {
+	case reflect.Pointer, reflect.Interface:
+		if v.IsNil() {
+			return nil
+		}
+		return forbidCompiledTCPMultiPath(v.Elem())
+	case reflect.Struct:
+		t := v.Type()
+		for i := 0; i < v.NumField(); i++ {
+			field := t.Field(i)
+			fv := v.Field(i)
+			if field.Name == "TCPMultiPath" && fv.Kind() == reflect.Bool && fv.Bool() {
+				return errors.New("managed sing-box forbids tcp_multi_path")
+			}
+			if !field.IsExported() {
+				continue
+			}
+			if err := forbidCompiledTCPMultiPath(fv); err != nil {
+				return err
+			}
+		}
+	case reflect.Slice, reflect.Array:
+		if v.Type().Elem().Kind() == reflect.Uint8 {
+			return nil
+		}
+		for i := 0; i < v.Len(); i++ {
+			if err := forbidCompiledTCPMultiPath(v.Index(i)); err != nil {
+				return err
+			}
+		}
+	case reflect.Map:
+		iter := v.MapRange()
+		for iter.Next() {
+			if err := forbidCompiledTCPMultiPath(iter.Value()); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

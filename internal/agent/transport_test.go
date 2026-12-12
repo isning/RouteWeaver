@@ -140,3 +140,26 @@ func TestOutboundTransportRejectsUnknownWireBehaviorAndWrongMeterReceipt(t *test
 		t.Fatal("wrong meter receipt accepted")
 	}
 }
+
+func TestNewHTTPTransportEnablesHTTP2AndConcurrencyPool(t *testing.T) {
+	d := testDesired(t, 1)
+	tr, err := NewHTTPTransport(HTTPTransportOptions{
+		BaseURL:           "http://127.0.0.1:18080",
+		Token:             "fixture",
+		Scope:             d.Scope,
+		AllowLoopbackHTTP: true,
+		RequestTimeout:    time.Second,
+		MaxAttempts:       1,
+		Backoff:           time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tr.Close()
+	if !tr.transport.ForceAttemptHTTP2 {
+		t.Fatal("expected ForceAttemptHTTP2 to be true")
+	}
+	if tr.transport.MaxConnsPerHost < 16 || tr.transport.MaxIdleConnsPerHost < 8 {
+		t.Fatalf("expected increased connection pool, got MaxConnsPerHost=%d MaxIdleConnsPerHost=%d", tr.transport.MaxConnsPerHost, tr.transport.MaxIdleConnsPerHost)
+	}
+}

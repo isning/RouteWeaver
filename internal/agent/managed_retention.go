@@ -189,6 +189,9 @@ func (s *MeterSpool) compactManagedJournal(ctx context.Context, root string) err
 				return errors.New("managed final binding mismatch")
 			}
 			delete(counters, key)
+			if c.TransitRelay {
+				continue
+			}
 			keys = append(keys, key)
 			cursor, exists := s.disk.ManagedSources[key]
 			if !exists || cursor.Value != c.CumulativeBytes || cursor.ObservedAt.After(final.ObservedAt) {
@@ -261,7 +264,7 @@ func (s *MeterSpool) resumeManagedRetirement(ctx context.Context, dir *os.Root, 
 	if intent.Directory != dir.Name() || intent.Acked > s.disk.Acked {
 		return errors.New("managed retirement scope or receipt mismatch")
 	}
-	if !journalEpoch.MatchString(intent.Epoch) || len(intent.Keys) == 0 || len(intent.Keys) > 1000 || !validTerminalDigest(intent.BaselineDigest) || !validTerminalDigest(intent.FinalDigest) {
+	if !journalEpoch.MatchString(intent.Epoch) || len(intent.Keys) > 1000 || !validTerminalDigest(intent.BaselineDigest) || !validTerminalDigest(intent.FinalDigest) {
 		return errors.New("invalid managed retirement intent")
 	}
 	// A WAL is not itself permission to invent a receipt. The map may be
@@ -338,12 +341,15 @@ func (s *MeterSpool) resumeManagedRetirement(ctx context.Context, dir *os.Root, 
 		}
 		evidence := entrypolicy.TerminalEvidence{Version: entrypolicy.TerminalCustodyVersion, NodeID: s.disk.Scope.NodeID, InstanceID: s.disk.Scope.InstanceID, EnrollmentEpoch: s.disk.Scope.EnrollmentEpoch, RuntimeEpoch: intent.Epoch, Baseline: baseline, Final: final}
 		evidence.Digest = evidence.ComputeDigest()
-		if evidence.Validate() != nil || evidence.Digest != intent.Custody.EvidenceDigest || len(intent.Keys) != len(final.Counters) {
-			return errors.New("retirement files differ from acknowledged terminal proof")
-		}
 		keys := map[string]bool{}
 		for _, c := range final.Counters {
+			if c.TransitRelay {
+				continue
+			}
 			keys[meterSourceKey(c)] = true
+		}
+		if evidence.Validate() != nil || evidence.Digest != intent.Custody.EvidenceDigest || len(intent.Keys) != len(keys) {
+			return errors.New("retirement files differ from acknowledged terminal proof")
 		}
 		for _, key := range intent.Keys {
 			if !keys[key] {

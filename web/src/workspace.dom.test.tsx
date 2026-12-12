@@ -1250,40 +1250,6 @@ it("requires explicit diagnostic confirmation and keeps a rejected submission un
   sessionStorage.clear();
 });
 
-it("shows the last effective public address separately from pending draft changes", async () => {
-  const { PublishedRoutesPage } = await import("./PublishedRoutes");
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url) =>
-      String(url).endsWith("/published-routes")
-        ? json([
-            {
-              id: "route",
-              name: "Public route",
-              deploymentId: "deployment",
-              endpointIds: [],
-              publicHost: "draft.example.com",
-              publicPort: 23456,
-              status: "effective",
-              pendingChanges: true,
-              effective: {
-                publicHost: "active.example.com",
-                publicPort: 443,
-                endpointIds: [],
-                fingerprint: "applied",
-              },
-              diagnostics: [],
-            },
-          ])
-        : json([]),
-    ),
-  );
-  mount(<PublishedRoutesPage />);
-  expect(await screen.findByText("草稿待应用")).toBeTruthy();
-  expect(screen.getByText("active.example.com:443")).toBeTruthy();
-  expect(screen.queryByText("draft.example.com:23456")).toBeNull();
-});
-
 it("retries only explicitly selected known-failed fleet targets and never repeats a successful target", async () => {
   const { FleetBatchDetail } = await import("./Fleet");
   const targets = [

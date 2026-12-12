@@ -145,7 +145,11 @@ func validateMihomoDNSServer(server, path, field string, names map[string]bool, 
 	for _, option := range strings.Split(parsed.Fragment, "&") {
 		key, value, assignment := strings.Cut(option, "=")
 		switch key {
-		case "h3", "skip-cert-verify", "ecs-override", "disable-ipv4", "disable-ipv6":
+		case "skip-cert-verify":
+			if !assignment || value != "false" {
+				return nativeError("PROTECTED_FIELD", path, "skip-cert-verify is unsupported")
+			}
+		case "h3", "ecs-override", "disable-ipv4", "disable-ipv6":
 			if assignment && value != "true" && value != "false" {
 				return nativeError("DNS_SYNTAX", path, "DNS option must be boolean")
 			}

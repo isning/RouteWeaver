@@ -281,16 +281,6 @@ func run() error {
 			return fmt.Errorf("initialize administrator: %w", e)
 		}
 	}
-	if migrated, migErr := httpapi.MigrateLegacyForwardingPaths(s); migErr != nil {
-		log.Printf("warning: legacy forwarding path migration encountered an error: %v", migErr)
-	} else if migrated > 0 {
-		log.Printf("Migrated %d legacy published route(s) into declarative forwarding paths", migrated)
-	}
-	if ingMigrated, ingErr := httpapi.MigrateForwardingPathIngresses(s); ingErr != nil {
-		log.Printf("warning: forwarding path ingress migration encountered an error: %v", ingErr)
-	} else if ingMigrated > 0 {
-		log.Printf("Migrated %d forwarding path(s) onto (endpointId, ingressId) 2-tuple ingresses", ingMigrated)
-	}
 	restoreDir, e := filepath.Abs(filepath.Join(filepath.Dir(*dbPath), "restore-staging"))
 	if e != nil {
 		return fmt.Errorf("resolve restore directory: %w", e)

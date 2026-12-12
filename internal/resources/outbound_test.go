@@ -21,6 +21,12 @@ func TestOutboundPolicyRejectsUnsafeDestinationAndIgnoresProxy(t *testing.T) {
 	if e := resources.ValidateHTTPSURL("https://notifications.example.com/events"); e != nil {
 		t.Fatal(e)
 	}
+	if e := resources.ValidateHTTPSURL("https://discord.com/api/webhooks/123/fixture-only"); e != nil {
+		t.Fatal(e)
+	}
+	if e := resources.ValidateHTTPSURL("https://discord.com/api/webhooks/123/fixture-only?wait=true"); e == nil {
+		t.Fatal("Discord query URL unexpectedly accepted")
+	}
 	var calls atomic.Int32
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1); w.WriteHeader(200) }))
 	defer proxy.Close()

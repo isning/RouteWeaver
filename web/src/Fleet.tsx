@@ -67,7 +67,6 @@ import type { Infrastructure } from "./types";
 import { useDiscardConfirmation } from "./useDiscardConfirmation";
 const base = "/admin/fleet-batches";
 const emptyInventory: Infrastructure = { hosts: [], instances: [], endpoints: [], links: [], deployments: [] };
-const isForwardingPathDeployment = (id: string) => id.startsWith("path_") || id.startsWith("instdeploy_");
 function serviceConsequence(
   input: Pick<FleetInput, "action" | "continuousService">,
 ): ReactNode {
@@ -594,13 +593,7 @@ export function FleetPlanForm({
             title="此转发路径有提交结果待处理"
             action={
               <ActionButton variant="outline" asChild>
-                <a
-                  href={
-                    isForwardingPathDeployment(deploymentId)
-                      ? "#published-routes"
-                      : `#routes?deployment=${encodeURIComponent(deploymentId)}`
-                  }
-                >
+                <a href="#published-routes">
                   确认该次提交结果
                 </a>
               </ActionButton>
@@ -1578,13 +1571,7 @@ export function FleetBatchDetail({
             </Section>
             <p className="muted text-sm text-muted-foreground">
               等待确认或结果不明的实例不会自动重试。请先查看对应实例的实际运行状态。
-              <a
-                href={
-                  isForwardingPathDeployment(batch.deploymentId)
-                    ? "#published-routes"
-                    : `#routes?deployment=${encodeURIComponent(batch.deploymentId)}`
-                }
-              >
+              <a href="#published-routes">
                 查看路径与实例状态
               </a>
             </p>

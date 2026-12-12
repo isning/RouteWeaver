@@ -258,11 +258,24 @@ func (h *server) xrayGeoDataForDeployment(ir domain.ServerDeploymentIR) (map[str
 		if !render.IsXrayServerAdapter(program.Instance.AdapterID) {
 			continue
 		}
+		neededOps := map[string]bool{}
+		var walkMatch func(expr domain.MatchExpression)
+		walkMatch = func(expr domain.MatchExpression) {
+			if expr.Op == "geoip" || expr.Op == "geosite" {
+				neededOps[expr.Op] = true
+			}
+			for _, child := range expr.Children {
+				walkMatch(child)
+			}
+		}
 		for _, rule := range program.Rules {
-			if rule.Match.Op != "geoip" && rule.Match.Op != "geosite" {
+			walkMatch(rule.Match)
+		}
+		for _, op := range []string{"geoip", "geosite"} {
+			if !neededOps[op] {
 				continue
 			}
-			name := rule.Match.Op + ".dat"
+			name := op + ".dat"
 			instance := program.Instance.ID
 			hasFile := false
 			for _, artifact := range result[instance] {

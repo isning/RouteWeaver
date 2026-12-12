@@ -311,7 +311,6 @@ func walkXrayServerSafetyTree(value any, path string, inOutboundSettings bool) e
 				if err := validateXrayNativeFinalMask(child, next); err != nil {
 					return err
 				}
-				continue
 			case "target", "dest", "address", "listen":
 				if s, ok := child.(string); ok && (strings.HasPrefix(s, "/") || strings.HasPrefix(s, "@")) {
 					return serverNativeError("PROTECTED_FIELD", next, "Unix domain socket targets are unsupported on managed Xray")
@@ -617,7 +616,7 @@ func composeXrayRouting(base map[string]any, raw any, ruleMode string) error {
 }
 
 func combineServerXrayRules(generated, userRules []any, ruleMode string) []any {
-	var head, body, mandatory, tail []any
+	var head, body, mandatoryGuards, principalCatchAll, tail []any
 	for _, item := range generated {
 		rule, ok := item.(map[string]any)
 		if !ok {
@@ -629,7 +628,11 @@ func combineServerXrayRules(generated, userRules []any, ruleMode string) []any {
 			continue
 		}
 		if isXrayMandatoryUserRule(rule) {
-			mandatory = append(mandatory, item)
+			if isXrayCatchAllPrincipalRule(rule) {
+				principalCatchAll = append(principalCatchAll, item)
+			} else {
+				mandatoryGuards = append(mandatoryGuards, item)
+			}
 			continue
 		}
 		if isXrayDefaultTailRule(rule) {
@@ -639,18 +642,35 @@ func combineServerXrayRules(generated, userRules []any, ruleMode string) []any {
 		body = append(body, item)
 	}
 	out := append([]any{}, head...)
-	out = append(out, mandatory...)
+	out = append(out, mandatoryGuards...)
 	switch ruleMode {
 	case "prepend":
 		out = append(out, userRules...)
+		out = append(out, principalCatchAll...)
 		out = append(out, body...)
 	case "append":
+		out = append(out, principalCatchAll...)
 		out = append(out, body...)
 		out = append(out, userRules...)
 	case "replace":
+		out = append(out, principalCatchAll...)
 		out = append(out, userRules...)
 	}
 	return append(out, tail...)
+}
+
+func isXrayCatchAllPrincipalRule(rule map[string]any) bool {
+	if !isXrayMandatoryUserRule(rule) || rule["outboundTag"] == "rw-reject" {
+		return false
+	}
+	for key := range rule {
+		switch key {
+		case "type", "inboundTag", "user", "outboundTag", "balancerTag":
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func isXraySystemDNSRule(rule map[string]any) bool {

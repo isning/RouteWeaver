@@ -119,6 +119,12 @@ func validateOpenConnectConnector(connector domain.ServerConnector, instance dom
 			}
 		}
 	}
+	if options.AllowInsecureCrypto {
+		return fmt.Errorf("OpenConnect allowInsecureCrypto is unsupported")
+	}
+	if options.TLS.Insecure {
+		return fmt.Errorf("OpenConnect insecure TLS is unsupported")
+	}
 	if (options.TLS.ClientCertificatePath == "") != (options.TLS.ClientKeyPath == "") || len(options.TLS.ClientCertificate) != 0 && len(options.TLS.ClientKey) == 0 || len(options.TLS.ClientKey) != 0 && len(options.TLS.ClientCertificate) == 0 {
 		return fmt.Errorf("OpenConnect client certificate and key must be provided together")
 	}

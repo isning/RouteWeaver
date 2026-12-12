@@ -24,7 +24,6 @@ import { ServersPage } from "./Infrastructure";
 import { NotificationsAdminPage } from "./Notifications";
 import { OverviewPage } from "./OverviewPage";
 import { ProfileEditor } from "./Profiles";
-import { PublishedRoutesPage } from "./PublishedRoutes";
 import { CollectionsPage, SourcesPage } from "./Sources";
 import { SubscriptionsPage } from "./Subscriptions";
 import { TemplatesPage } from "./Templates";
@@ -240,71 +239,6 @@ describe("UI polish & workflow simplifications", () => {
     const user = userEvent.setup();
     await user.click(nameBtn);
     expect(await screen.findByRole("dialog", { name: "Asia Nodes" })).toBeTruthy();
-  });
-
-  it("prefills #published-routes?createDeployment=<id> cleanly without stale-source warnings", async () => {
-    location.hash = "#published-routes?createDeployment=dep-1";
-    mount(<PublishedRoutesPage />, {
-      "/api/published-routes": { body: [] },
-      "/api/hosts": {
-        body: [{ id: "h1", name: "FRA Edge", address: "127.0.0.1" }],
-      },
-      "/api/core-instances": {
-        body: [{ id: "c1", hostId: "h1", adapterId: "xray", version: "1.8" }],
-      },
-      "/api/managed-endpoints": {
-        body: [
-          {
-            id: "ep1",
-            name: "VLESS In",
-            instanceId: "c1",
-            connection: { protocol: "vless", host: "0.0.0.0", port: 20443 },
-          },
-        ],
-      },
-      "/api/server-deployments": {
-        body: [
-          {
-            id: "dep-1",
-            name: "EU Direct",
-            revisionToken: "rev-1",
-            ir: {
-              schemaVersion: 1,
-              programs: [
-                {
-                  instance: {
-                    id: "c1",
-                    hostId: "h1",
-                    adapterId: "xray",
-                    version: "1.8",
-                  },
-                  listener: {
-                    id: "ep1",
-                    name: "VLESS In",
-                    instanceId: "c1",
-                    connection: {
-                      protocol: "vless",
-                      host: "0.0.0.0",
-                      port: 20443,
-                    },
-                    authentication: "principals",
-                  },
-                },
-              ],
-            },
-          },
-        ],
-      },
-    });
-
-    const dialog = await screen.findByRole("region", { name: "配置公开线路" });
-    expect(
-      (within(dialog).getByLabelText("对外域名或 IP") as HTMLInputElement).value,
-    ).toBe("127.0.0.1");
-    expect(
-      (within(dialog).getByLabelText("对外端口") as HTMLInputElement).value,
-    ).toBe("20443");
-    expect(within(dialog).queryByText(/转发路径已变化/)).toBeNull();
   });
 
   it("opens global quick-jump palette with Ctrl+K, filters by capability keywords, and navigates", async () => {
@@ -546,99 +480,6 @@ describe("UI polish & workflow simplifications", () => {
     await screen.findByRole("textbox", { name: "配置名称" });
     await screen.findByRole("combobox", { name: "复用节点集合" });
     expect(location.hash).toBe("#subscriptions");
-  });
-
-  it("allows Managed-Xray deployment route prefill and closes cleanly on Cancel without edits", async () => {
-    location.hash = "#published-routes?createDeployment=dep-managed";
-    mount(<PublishedRoutesPage />, {
-      "/api/published-routes": { body: [] },
-      "/api/hosts": {
-        body: [{ id: "h1", name: "FRA Managed", address: "127.0.0.1" }],
-      },
-      "/api/core-instances": {
-        body: [
-          {
-            id: "c1",
-            hostId: "h1",
-            adapterId: "routeweaver/managed-xray",
-            version: "26.10.31-rw1",
-          },
-        ],
-      },
-      "/api/managed-endpoints": {
-        body: [
-          {
-            id: "ep1",
-            name: "VLESS Entry",
-            instanceId: "c1",
-            connection: { protocol: "vless", host: "0.0.0.0", port: 23456 },
-            authentication: "principals",
-          },
-        ],
-      },
-      "/api/server-deployments": {
-        body: [
-          {
-            id: "dep-managed",
-            name: "Managed Path",
-            status: "draft",
-            revisionToken: "rev-managed",
-            diagnostics: [
-              "MANAGED_PRINCIPALS_REQUIRED: authenticated VLESS, VMess or Trojan TCP/TLS principals required",
-            ],
-            ir: {
-              schemaVersion: "1.0",
-              id: "dep-managed",
-              topologyRevision: "t1",
-              programs: [
-                {
-                  instance: {
-                    id: "c1",
-                    hostId: "h1",
-                    adapterId: "routeweaver/managed-xray",
-                    version: "26.10.31-rw1",
-                  },
-                  listener: {
-                    id: "ep1",
-                    name: "VLESS Entry",
-                    instanceId: "c1",
-                    connection: { protocol: "vless", host: "0.0.0.0", port: 23456 },
-                    authentication: "principals",
-                  },
-                },
-              ],
-            },
-          },
-        ],
-      },
-    });
-
-    const dialog = await screen.findByRole("region", { name: "配置公开线路" });
-    expect(
-      (within(dialog).getByLabelText("对外域名或 IP") as HTMLInputElement).value,
-    ).toBe("127.0.0.1");
-    expect(
-      (within(dialog).getByLabelText("对外端口") as HTMLInputElement).value,
-    ).toBe("23456");
-
-    const user = userEvent.setup();
-    await user.click(within(dialog).getByRole("button", { name: "取消" }));
-    await waitFor(() =>
-      expect(screen.queryByRole("alertdialog", { name: "放弃未保存的公开线路修改？" })).toBeNull(),
-    );
-    await waitFor(() =>
-      expect(screen.queryByRole("region", { name: "配置公开线路" })).toBeNull(),
-    );
-
-    await user.click(
-      await screen.findByRole("button", { name: "配置公开线路" }),
-    );
-    const reopened = await screen.findByRole("region", { name: "配置公开线路" });
-    await user.type(within(reopened).getByLabelText("线路名称"), "EU Line");
-    await user.click(within(reopened).getByRole("button", { name: "取消" }));
-    expect(
-      await screen.findByRole("alertdialog", { name: "放弃未保存的公开线路修改？" }),
-    ).toBeTruthy();
   });
 
   it("retires ProfileEditor local discard confirmation when navigation review or unmount runs", async () => {

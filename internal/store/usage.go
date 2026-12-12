@@ -1,7 +1,6 @@
 package store
 
 import (
-	"database/sql"
 	"fmt"
 	"routeweaver/internal/domain"
 )
@@ -14,33 +13,23 @@ func (s *Store) RecordUsage(userID, batchID string, bytes int64) error {
 	if !domain.ValidID(batchID) || bytes < 0 {
 		return fmt.Errorf("valid batch id and non-negative bytes required")
 	}
-	st, e := s.state()
+	tx, e := s.beginWriteTx()
 	if e != nil {
 		return e
 	}
-	var user *domain.User
-	for i := range st.Users {
-		if st.Users[i].ID == userID {
-			user = &st.Users[i]
-		}
-	}
-	if user == nil {
-		return ErrNotFound
+	defer tx.Rollback()
+	var user domain.User
+	if e = s.getTx(tx, "users", userID, &user); e != nil {
+		return e
 	}
 	key := userID + ":" + batchID
-	var old []byte
-	e = s.db.QueryRow(`SELECT data FROM records WHERE kind='usage' AND id=?`, key).Scan(&old)
-	if e == nil {
-		var recorded int64
-		if e = s.open("usage", key, old, &recorded); e != nil {
-			return e
-		}
+	var recorded int64
+	if e = s.getTx(tx, "usage", key, &recorded); e == nil {
 		if recorded != bytes {
 			return fmt.Errorf("batch id already has different amount")
 		}
 		return nil
-	}
-	if e != sql.ErrNoRows {
+	} else if e != ErrNotFound {
 		return e
 	}
 	if !user.Enabled {
@@ -53,23 +42,10 @@ func (s *Store) RecordUsage(userID, batchID string, bytes int64) error {
 		return fmt.Errorf("quota exceeded")
 	}
 	user.UsedBytes += bytes
-	ub, e := s.seal("users", userID, user)
-	if e != nil {
+	if e = s.putTx(tx, "usage", key, bytes); e != nil {
 		return e
 	}
-	bb, e := s.seal("usage", key, bytes)
-	if e != nil {
-		return e
-	}
-	tx, e := s.db.Begin()
-	if e != nil {
-		return e
-	}
-	defer tx.Rollback()
-	if _, e = tx.Exec(`INSERT INTO records(kind,id,data) VALUES('usage',?,?)`, key, bb); e != nil {
-		return e
-	}
-	if _, e = tx.Exec(`UPDATE records SET data=? WHERE kind='users' AND id=?`, ub, userID); e != nil {
+	if e = s.putTx(tx, "users", userID, user); e != nil {
 		return e
 	}
 	if e = s.invalidateQuotaAccountTx(tx, userID); e != nil {

@@ -123,7 +123,7 @@ func (t *SecureTransport) discord(ctx context.Context, event Event, endpoint str
 	if err != nil {
 		return fmt.Errorf("invalid Discord notification payload")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint+"?wait=true", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("invalid Discord request")
 	}
@@ -137,7 +137,7 @@ func (t *SecureTransport) discord(ctx context.Context, event Event, endpoint str
 		return notificationRateLimit(response)
 	}
 	io.Copy(io.Discard, io.LimitReader(response.Body, 8<<10))
-	if response.StatusCode != http.StatusOK {
+	if response.StatusCode != http.StatusNoContent && response.StatusCode != http.StatusOK {
 		return fmt.Errorf("Discord rejected notification (HTTP %d)", response.StatusCode)
 	}
 	return nil
@@ -192,6 +192,8 @@ type rateLimited struct {
 
 func (rateLimited) Error() string { return "notification channel rate limited" }
 
+const maxRateLimitWait = 24 * time.Hour
+
 func notificationRateLimit(response *http.Response) error {
 	var result struct {
 		RetryAfter float64 `json:"retry_after"`
@@ -205,8 +207,16 @@ func notificationRateLimit(response *http.Response) error {
 		if seconds, err := strconv.ParseFloat(header, 64); err == nil {
 			wait = max(wait, retryAfterSeconds(seconds))
 		} else if until, err := http.ParseTime(header); err == nil {
-			wait = max(wait, time.Until(until))
+			if delta := time.Until(until); delta > 0 {
+				wait = max(wait, delta)
+			}
 		}
+	}
+	if wait < 0 {
+		wait = 0
+	}
+	if wait > maxRateLimitWait {
+		wait = maxRateLimitWait
 	}
 	return rateLimited{wait: wait}
 }
@@ -215,10 +225,14 @@ func retryAfterSeconds(seconds float64) time.Duration {
 	if !(seconds > 0) || math.IsInf(seconds, 0) {
 		return 0
 	}
-	if seconds >= float64(math.MaxInt64/int64(time.Second)) {
-		return time.Duration(math.MaxInt64)
+	if seconds >= maxRateLimitWait.Seconds() {
+		return maxRateLimitWait
 	}
-	return time.Duration(math.Ceil(seconds*1000)) * time.Millisecond
+	wait := time.Duration(math.Ceil(seconds*1000)) * time.Millisecond
+	if wait > maxRateLimitWait {
+		return maxRateLimitWait
+	}
+	return wait
 }
 
 func (t *SecureTransport) email(ctx context.Context, event Event, settings EmailSettings, password string) error {

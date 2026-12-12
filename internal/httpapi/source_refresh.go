@@ -136,7 +136,7 @@ func resolveSourceIdentityConflicts(previous, incoming *domain.SourceSnapshot, c
 	copySnapshot.Endpoints = append([]domain.ClientEndpoint(nil), incoming.Endpoints...)
 	for i := range copySnapshot.Endpoints {
 		endpoint := &copySnapshot.Endpoints[i]
-		if previousID, ok := mapping[endpoint.ID]; ok {
+		if previousID, ok := mapping[endpoint.ID]; ok && previousID != "" {
 			endpoint.ID = previousID
 			for j := range endpoint.Provenance {
 				endpoint.Provenance[j].EndpointID = previousID

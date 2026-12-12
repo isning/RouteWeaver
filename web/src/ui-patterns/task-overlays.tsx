@@ -161,13 +161,15 @@ export function useTaskOverlayFocus(
     return () => { mounted.current = false; };
   }, []);
   latest.current = props;
-  if (props.open && !previouslyOpen.current) {
-    opener.current =
-      props.returnFocus === undefined
-        ? captureTaskReturnFocus()
-        : props.returnFocus;
-  }
-  previouslyOpen.current = props.open;
+  useLayoutEffect(() => {
+    if (props.open && !previouslyOpen.current) {
+      opener.current =
+        props.returnFocus === undefined
+          ? captureTaskReturnFocus()
+          : props.returnFocus;
+    }
+    previouslyOpen.current = props.open;
+  }, [props.open, props.returnFocus]);
   const onOpenAutoFocus = useCallback((event: FocusEvent) => {
     const initial = latest.current.initialFocus?.();
     if (
@@ -597,14 +599,16 @@ export function TaskPage({
   const openingFocusActiveRef = useRef(false);
   const returnFocusPendingRef = useRef(false);
   const pendingTimerRef = useRef<number | null>(null);
-  const previouslyOpenRenderRef = useRef(false);
-  if (open && !previouslyOpenRenderRef.current) {
-    openerRef.current =
-      focus.returnFocus === undefined
-        ? captureTaskReturnFocus()
-        : focus.returnFocus;
-  }
-  previouslyOpenRenderRef.current = open;
+  const previouslyOpenRef = useRef(false);
+  useLayoutEffect(() => {
+    if (open && !previouslyOpenRef.current) {
+      openerRef.current =
+        focus.returnFocus === undefined
+          ? captureTaskReturnFocus()
+          : focus.returnFocus;
+    }
+    previouslyOpenRef.current = open;
+  }, [open, focus.returnFocus]);
   const latest = useRef({ ...focus, onOpenChange, open });
   latest.current = { ...focus, onOpenChange, open };
 

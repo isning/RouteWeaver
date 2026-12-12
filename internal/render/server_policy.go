@@ -564,16 +564,6 @@ func xrayPolicyMatchesPolarity(m domain.MatchExpression, negate bool) ([]map[str
 						if previous, exists := merged[key]; exists {
 							leftValues, leftOK := previous.([]string)
 							rightValues, rightOK := value.([]string)
-							if key == "ip" && leftOK && rightOK {
-								if intersection, supported := intersectXrayCIDRValues(leftValues, rightValues); supported {
-									merged[key] = intersection
-									continue
-								}
-								if allXrayInverseValues(leftValues) && allXrayInverseValues(rightValues) {
-									merged[key] = append(leftValues, rightValues...)
-									continue
-								}
-							}
 							if leftOK && rightOK {
 								intersection, supported := intersectXrayFieldValues(key, leftValues, rightValues)
 								if supported {
@@ -983,18 +973,6 @@ func uniqueStrings(values []string) []string {
 	return result
 }
 
-func allXrayInverseValues(values []string) bool {
-	if len(values) == 0 {
-		return false
-	}
-	for _, value := range values {
-		if !strings.HasPrefix(value, "!") {
-			return false
-		}
-	}
-	return true
-}
-
 func xrayPolicyInverseMatch(m domain.MatchExpression) ([]map[string]any, error) {
 	switch m.Op {
 	case "network":
@@ -1079,67 +1057,7 @@ func inverseXrayCIDR(value string) ([]string, error) {
 	return result, nil
 }
 
-func intersectXrayCIDRValues(left, right []string) ([]string, bool) {
-	leftPrefixes := make([]netip.Prefix, len(left))
-	rightPrefixes := make([]netip.Prefix, len(right))
-	for i, value := range left {
-		prefix, err := netip.ParsePrefix(value)
-		if err != nil {
-			return nil, false
-		}
-		leftPrefixes[i] = prefix.Masked()
-	}
-	for i, value := range right {
-		prefix, err := netip.ParsePrefix(value)
-		if err != nil {
-			return nil, false
-		}
-		rightPrefixes[i] = prefix.Masked()
-	}
-	intersections := make([]netip.Prefix, 0)
-	for _, a := range leftPrefixes {
-		for _, b := range rightPrefixes {
-			if a.Addr().Is4() != b.Addr().Is4() {
-				continue
-			}
-			switch {
-			case a.Bits() <= b.Bits() && a.Contains(b.Addr()):
-				intersections = append(intersections, b)
-			case b.Bits() <= a.Bits() && b.Contains(a.Addr()):
-				intersections = append(intersections, a)
-			}
-		}
-	}
-	intersections = normalizeXrayCIDRPrefixes(intersections)
-	result := make([]string, len(intersections))
-	for i, prefix := range intersections {
-		result[i] = prefix.String()
-	}
-	return result, true
-}
 
-func normalizeXrayCIDRPrefixes(prefixes []netip.Prefix) []netip.Prefix {
-	sort.Slice(prefixes, func(i, j int) bool {
-		if cmp := prefixes[i].Addr().Compare(prefixes[j].Addr()); cmp != 0 {
-			return cmp < 0
-		}
-		return prefixes[i].Bits() < prefixes[j].Bits()
-	})
-	result := make([]netip.Prefix, 0, len(prefixes))
-	for _, candidate := range prefixes {
-		covered := false
-		for _, existing := range result {
-			if existing.Addr().Is4() == candidate.Addr().Is4() && existing.Bits() <= candidate.Bits() && existing.Contains(candidate.Addr()) {
-				covered = true
-				break
-			}
-		}
-		if !covered {
-			result = append(result, candidate)
-		}
-	}
-	return result
-}
 
 func singboxRuleSets(resources []domain.RuleResource) ([]any, bool, error) {
 	sets := []any{}

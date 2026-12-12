@@ -3,6 +3,7 @@ package managedsingbox
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"time"
@@ -49,15 +50,18 @@ func BeginJournal(dir string, baseline entrypolicy.Snapshot) (*Journal, error) {
 		return nil, err
 	}
 	j := &Journal{root: root, epoch: baseline.CounterEpoch}
-	if err = j.writePrivate(j.epoch+".baseline.json", baseline); err != nil {
-		_ = root.Close()
-		return nil, err
-	}
 	marker := struct {
 		CounterEpoch string    `json:"counterEpoch"`
 		StartedAt    time.Time `json:"startedAt"`
 	}{CounterEpoch: j.epoch, StartedAt: time.Now().UTC()}
-	if err = j.writePrivate("running.json", marker); err != nil {
+	if err = j.createExclusive("running.json", marker); err != nil {
+		_ = root.Close()
+		if errors.Is(err, os.ErrExist) {
+			return nil, fmt.Errorf("unclean or concurrent runtime epoch requires reconciliation: %w", err)
+		}
+		return nil, err
+	}
+	if err = j.writePrivate(j.epoch+".baseline.json", baseline); err != nil {
 		_ = root.Close()
 		return nil, err
 	}
@@ -83,7 +87,30 @@ func (j *Journal) Finish(final entrypolicy.Snapshot) error {
 	if err := j.root.Remove("running.json"); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	return nil
+	return j.syncDir()
+}
+
+func (j *Journal) createExclusive(name string, v any) error {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	f, err := j.root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	if _, err = f.Write(raw); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err = f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err = f.Close(); err != nil {
+		return err
+	}
+	return j.syncDir()
 }
 
 func (j *Journal) writePrivate(name string, v any) error {
@@ -107,5 +134,21 @@ func (j *Journal) writePrivate(name string, v any) error {
 	if err = f.Close(); err != nil {
 		return err
 	}
-	return j.root.Rename(tmp, name)
+	if err = j.root.Rename(tmp, name); err != nil {
+		return err
+	}
+	return j.syncDir()
+}
+
+func (j *Journal) syncDir() error {
+	d, err := j.root.Open(".")
+	if err != nil {
+		return err
+	}
+	syncErr := d.Sync()
+	closeErr := d.Close()
+	if syncErr != nil {
+		return syncErr
+	}
+	return closeErr
 }

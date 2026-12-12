@@ -159,3 +159,94 @@ func TestManagedDiagnosticsExecutesViaConnectorAndHonorsCancel(t *testing.T) {
 		t.Fatalf("unexpected post-cancel status: %#v", out)
 	}
 }
+
+func TestManagedDiagnosticsRejectsDuplicateAndCancelsOnClose(t *testing.T) {
+	started := make(chan struct{}, 1)
+	slowSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		<-r.Context().Done()
+	}))
+	defer slowSrv.Close()
+
+	cfg := map[string]any{
+		"inbounds": []any{
+			map[string]any{
+				"type": "socks", "tag": "entry-1", "listen": "127.0.0.1", "listen_port": 0,
+				"users": []any{map[string]any{"username": "sub_alice", "password": "pw"}},
+			},
+		},
+		"outbounds": []any{map[string]any{"type": "direct", "tag": "conn-direct"}},
+		"route": map[string]any{
+			"final": "conn-direct",
+			"rules": []any{map[string]any{"inbound": []string{"entry-1"}, "auth_user": []string{"sub_alice"}, "action": "route", "outbound": "conn-direct"}},
+		},
+	}
+	raw, _ := json.Marshal(cfg)
+	desc := baseDescriptor()
+	desc.DestinationPolicy = entrypolicy.DestinationPolicy{AllowCIDRs: []string{"127.0.0.1/32"}}
+
+	r, err := New(raw, desc, &testAdmission{}, Options{
+		DiagnosticLoopbackTargets: map[string]string{"slow": slowSrv.URL},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Start(); err != nil {
+		t.Fatal(err)
+	}
+
+	scope := domain.InstanceScope{NodeID: "node-1", InstanceID: "core-1", EnrollmentEpoch: "epoch-1"}
+	req := diagnostics.Request{
+		PathMode: "managed_route", PublishedRouteID: "route_a", ID: "job-dup",
+		TargetID: "slow", InstanceID: "core-1", Kind: "connectivity", TimeoutSeconds: 5,
+	}
+	target := diagnostics.Target{ID: "slow", Name: "slow", NodeID: "node-1", URL: slowSrv.URL, Methods: []string{"connectivity"}}
+	job, err := diagnostics.NewJob(req, target, scope, "admin", time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	job.Status = "running"
+	job.AttemptID = "att-dup"
+	job.ManagedPath = &diagnostics.ManagedPath{
+		RouteID: "route_a", DeploymentID: "dep-1", Fingerprint: hex64("fp"),
+		EntryEndpointID: "entry-1", ExitEndpointID: "entry-1", ConnectorID: "conn-direct",
+		Hops: []diagnostics.PathHop{{
+			EndpointID: "entry-1",
+			Identity: domain.DeploymentIdentity{
+				NodeID: "node-1", InstanceID: "core-1", EnrollmentEpoch: "epoch-1",
+				RevisionID: "rev-1", Generation: 1, Digest: hex64("dep"),
+			},
+		}},
+	}
+
+	done := make(chan diagnostics.Result, 1)
+	go func() {
+		out, _ := r.RunDiagnostic(context.Background(), job)
+		done <- out
+	}()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("diagnostic request did not reach target")
+	}
+
+	// Duplicate key must be rejected.
+	if _, err := r.RunDiagnostic(context.Background(), job); err == nil {
+		t.Fatal("expected duplicate diagnostic attempt to be rejected")
+	}
+
+	// Close must cancel active diagnostic and wait for it.
+	if err := r.Close(); err != nil {
+		t.Fatalf("Close failed: %v", err)
+	}
+	out := <-done
+	if out.Status == "succeeded" {
+		t.Fatalf("expected canceled diagnostic on Close, got %#v", out)
+	}
+	if _, err := r.RunDiagnostic(context.Background(), job); !errors.Is(err, diagnostics.ErrNotStarted) {
+		t.Fatalf("expected ErrNotStarted after Close, got %v", err)
+	}
+}

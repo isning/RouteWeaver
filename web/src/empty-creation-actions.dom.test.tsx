@@ -12,7 +12,6 @@ import userEvent from "@testing-library/user-event";
 import { UIProviders } from "./ui-patterns/providers";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ResourcesPage } from "./Resources";
-import { PublishedRoutesPage } from "./PublishedRoutes";
 
 const clients: QueryClient[] = [];
 beforeEach(() => {
@@ -98,55 +97,6 @@ it.each(["file", "reference"] as const)(
     await waitFor(() => expect(document.activeElement).toBe(action));
   },
 );
-it.each([false, true])(
-  "offers one contextual line creation action with transfer path %s",
-  async (hasPath) => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(
-        async (url: string) =>
-          new Response(
-            JSON.stringify(
-              url.endsWith("/server-deployments") && hasPath
-                ? [
-                    {
-                      id: "path",
-                      name: "Office path",
-                      status: "draft",
-                      ir: { id: "path", programs: [] },
-                    },
-                  ]
-                : [],
-            ),
-            { headers: { "Content-Type": "application/json" } },
-          ),
-      ),
-    );
-    mount(<PublishedRoutesPage />);
-    await screen.findByText("暂无线路");
-    const user = userEvent.setup();
-    const action = screen.getByRole(hasPath ? "button" : "link", {
-      name: hasPath ? "配置公开线路" : "创建转发路径",
-    });
-    await user.tab();
-    expect(document.activeElement).toBe(action);
-    if (!hasPath) {
-      expect(action.getAttribute("href")).toBe("#routes");
-      expect(screen.getByText("需先建立服务器转发路径。")).toBeTruthy();
-    } else {
-      await user.keyboard("{Enter}");
-      await screen.findByRole("region", { name: "配置公开线路" });
-      await user.keyboard("{Escape}");
-      await waitFor(() =>
-        expect(
-          screen.queryByRole("region", { name: "配置公开线路" }),
-        ).toBeNull(),
-      );
-      await waitFor(() => expect(document.activeElement).toBe(action));
-    }
-  },
-);
-
 it("keeps resource creation in the populated list and after a read failure", async () => {
   let failed = false;
   vi.stubGlobal(

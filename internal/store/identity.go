@@ -215,12 +215,14 @@ var ErrMFARequired = fmt.Errorf("invalid credentials")
 // Password verification stays outside the SQLite writer reservation. Every
 // caller must compare expected inside its eventual security-state transaction.
 func (s *Store) authenticate(username, password, totp string, now time.Time) (account, expected Account, err error) {
+	s.mu.Lock()
 	var id string
 	e := s.db.QueryRow(`SELECT account_id FROM identities WHERE username=?`, username).Scan(&id)
 	var a Account
 	if e == nil {
 		e = s.get("accounts", id, &a)
 	}
+	s.mu.Unlock()
 	passwordOK := auth.CheckPassword(a.PasswordHash, password)
 	if e != nil || a.Disabled || a.Retired || !passwordOK {
 		return Account{}, Account{}, fmt.Errorf("invalid credentials")
@@ -239,22 +241,22 @@ func (s *Store) authenticate(username, password, totp string, now time.Time) (ac
 	return a, expected, nil
 }
 func (s *Store) Authenticate(username, password, code string, now time.Time) (Account, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	a, expected, e := s.authenticate(username, password, code, now)
 	if e != nil {
 		return a, e
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	e = s.updateAuthenticatedAccount(expected, a)
 	return a, e
 }
 func (s *Store) Login(username, password, code string, now time.Time) (Account, Session, string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	a, expected, e := s.authenticate(username, password, code, now)
 	if e != nil {
 		return a, Session{}, "", e
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	session, token, e := s.commitSession(expected, a, now, false)
 	return a, session, token, e
 }

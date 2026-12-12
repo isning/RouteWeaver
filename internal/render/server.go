@@ -1893,7 +1893,14 @@ func renderXrayServer(p domain.ServerProgram) (any, error) {
 				rule := maps.Clone(entry.(map[string]any))
 				rule["user"] = userRule["user"]
 				if rule["outboundTag"] != "rw-reject" {
-					rule["outboundTag"] = userRule["outboundTag"]
+					delete(rule, "outboundTag")
+					delete(rule, "balancerTag")
+					if tag, ok := userRule["outboundTag"]; ok {
+						rule["outboundTag"] = tag
+					}
+					if tag, ok := userRule["balancerTag"]; ok {
+						rule["balancerTag"] = tag
+					}
 				}
 				rules = append(rules, rule)
 			}

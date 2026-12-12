@@ -185,3 +185,66 @@ func TestConfigValidationRejections(t *testing.T) {
 		})
 	}
 }
+
+func TestConfigValidationDuplicateCaseVariantAndCompiledOptions(t *testing.T) {
+	d := baseDescriptor()
+	cases := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{
+			name: "duplicate-key",
+			raw:  `{"inbounds":[{"type":"vless","tag":"entry-1","tag":"entry-1","listen":"127.0.0.1","listen_port":10001,"users":[{"name":"sub_alice","uuid":"00000000-0000-4000-8000-000000000001"}]}],"outbounds":[{"type":"direct","tag":"rw-direct"}],"route":{"rules":[{"inbound":["entry-1"],"auth_user":["sub_alice"],"action":"route","outbound":"rw-direct"}]}}`,
+			want: "duplicate or case-variant JSON key",
+		},
+		{
+			name: "case-variant-duplicate-key",
+			raw:  `{"inbounds":[{"type":"vless","tag":"entry-1","listen":"127.0.0.1","listen_port":10001,"transport":{"type":"ws","Type":"http"},"users":[{"name":"sub_alice","uuid":"00000000-0000-4000-8000-000000000001"}]}],"outbounds":[{"type":"direct","tag":"rw-direct"}],"route":{"rules":[{"inbound":["entry-1"],"auth_user":["sub_alice"],"action":"route","outbound":"rw-direct"}]}}`,
+			want: "duplicate or case-variant JSON key",
+		},
+		{
+			name: "clash-api-lowercase",
+			raw:  `{"experimental":{"clash_api":{"external_controller":"127.0.0.1:9090"}},"inbounds":[{"type":"vless","tag":"entry-1","listen":"127.0.0.1","listen_port":10001,"users":[{"name":"sub_alice","uuid":"00000000-0000-4000-8000-000000000001"}]}],"outbounds":[{"type":"direct","tag":"rw-direct"}],"route":{"rules":[{"inbound":["entry-1"],"auth_user":["sub_alice"],"action":"route","outbound":"rw-direct"}]}}`,
+			want: "clash_api",
+		},
+		{
+			name: "clash-api-mixed-case",
+			raw:  `{"Experimental":{"Clash_API":{"external_controller":"127.0.0.1:9090"}},"inbounds":[{"type":"vless","tag":"entry-1","listen":"127.0.0.1","listen_port":10001,"users":[{"name":"sub_alice","uuid":"00000000-0000-4000-8000-000000000001"}]}],"outbounds":[{"type":"direct","tag":"rw-direct"}],"route":{"rules":[{"inbound":["entry-1"],"auth_user":["sub_alice"],"action":"route","outbound":"rw-direct"}]}}`,
+			want: "clash_api",
+		},
+		{
+			name: "mixed-case-http-transport",
+			raw:  `{"inbounds":[{"type":"vless","tag":"entry-1","listen":"127.0.0.1","listen_port":10001,"Transport":{"type":"http"},"users":[{"name":"sub_alice","uuid":"00000000-0000-4000-8000-000000000001"}]}],"outbounds":[{"type":"direct","tag":"rw-direct"}],"route":{"rules":[{"inbound":["entry-1"],"auth_user":["sub_alice"],"action":"route","outbound":"rw-direct"}]}}`,
+			want: "http/grpc",
+		},
+		{
+			name: "mixed-case-ws-multiplex",
+			raw:  `{"inbounds":[{"type":"vless","tag":"entry-1","listen":"127.0.0.1","listen_port":10001,"Transport":{"type":"ws"},"Multiplex":{"Enabled":true},"users":[{"name":"sub_alice","uuid":"00000000-0000-4000-8000-000000000001"}]}],"outbounds":[{"type":"direct","tag":"rw-direct"}],"route":{"rules":[{"inbound":["entry-1"],"auth_user":["sub_alice"],"action":"route","outbound":"rw-direct"}]}}`,
+			want: "multiplex",
+		},
+		{
+			name: "mixed-case-tcp-multi-path",
+			raw:  `{"inbounds":[{"type":"vless","tag":"entry-1","listen":"127.0.0.1","listen_port":10001,"users":[{"name":"sub_alice","uuid":"00000000-0000-4000-8000-000000000001"}]}],"outbounds":[{"type":"direct","tag":"rw-direct","TCP_Multi_Path":true}],"route":{"rules":[{"inbound":["entry-1"],"auth_user":["sub_alice"],"action":"route","outbound":"rw-direct"}]}}`,
+			want: "tcp_multi_path",
+		},
+		{
+			name: "mixed-case-route-override-address",
+			raw:  `{"inbounds":[{"type":"vless","tag":"entry-1","listen":"127.0.0.1","listen_port":10001,"users":[{"name":"sub_alice","uuid":"00000000-0000-4000-8000-000000000001"}]}],"outbounds":[{"type":"direct","tag":"rw-direct"}],"route":{"rules":[{"action":"route-options","Override_Address":"1.2.3.4"},{"inbound":["entry-1"],"auth_user":["sub_alice"],"action":"route","outbound":"rw-direct"}]}}`,
+			want: "override_address",
+		},
+		{
+			name: "mixed-case-resolve-action",
+			raw:  `{"inbounds":[{"type":"vless","tag":"entry-1","listen":"127.0.0.1","listen_port":10001,"users":[{"name":"sub_alice","uuid":"00000000-0000-4000-8000-000000000001"}]}],"outbounds":[{"type":"direct","tag":"rw-direct"}],"Route":{"rules":[{"action":"resolve"},{"inbound":["entry-1"],"auth_user":["sub_alice"],"action":"route","outbound":"rw-direct"}]}}`,
+			want: "resolve",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := Validate([]byte(tc.raw), d)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected error containing %q, got %v", tc.want, err)
+			}
+		})
+	}
+}

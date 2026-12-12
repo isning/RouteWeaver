@@ -517,7 +517,9 @@ func (f *flow) renew() {
 		}
 		f.mu.Unlock()
 		if !same || !budgetValid {
-			f.runtime.release(lease.LeaseID)
+			if !same {
+				f.runtime.release(lease.LeaseID)
+			}
 			f.close()
 			return
 		}
