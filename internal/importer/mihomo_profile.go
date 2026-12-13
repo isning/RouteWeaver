@@ -95,6 +95,7 @@ type mihomoProfileGroup struct {
 	Icon       string   `json:"icon"`
 	Hidden     bool     `json:"hidden"`
 	IncludeAll bool     `json:"include-all"`
+	Use        []string `json:"use"`
 }
 
 // ParseMihomoProfile converts proxy definitions, proxy groups and the ordered
@@ -109,9 +110,7 @@ func ParseMihomoProfile(req ClientProfileImportRequest) (domain.ClientProfileIR,
 	if err != nil {
 		return profile, nil, err
 	}
-	if len(root["proxy-providers"]) != 0 {
-		return profile, nil, fmt.Errorf("%w: proxy-providers require external node refresh and cannot be resolved during file import", ErrInput)
-	}
+	proxyProvidersOmitted := len(root["proxy-providers"]) != 0
 	providers, err := MihomoRuleProviders(req.Content)
 	if err != nil {
 		return profile, nil, err
@@ -210,6 +209,12 @@ func ParseMihomoProfile(req ClientProfileImportRequest) (domain.ClientProfileIR,
 			}
 			group.Members = append(group.Members, action)
 		}
+		if len(imported.Use) > 0 {
+			proxyProvidersOmitted = true
+			if len(group.Members) == 0 && group.Dynamic == nil {
+				group.Members = []domain.ActionRef{{Kind: "direct"}}
+			}
+		}
 		profile.Groups = append(profile.Groups, group)
 	}
 
@@ -293,6 +298,9 @@ func ParseMihomoProfile(req ClientProfileImportRequest) (domain.ClientProfileIR,
 		warnings = append(warnings, Diagnostic{
 			Code: "profile-presentation", Message: "策略组的显示设置未导入。", Sections: []string{"策略组外观"},
 		})
+	}
+	if proxyProvidersOmitted {
+		warnings = append(warnings, Diagnostic{Code: "profile-options", Message: "部分 proxy-providers 无法静态展开，已忽略。", Sections: []string{"proxy-providers"}})
 	}
 	if err := domain.ValidateClientProfile(profile); err != nil {
 		return domain.ClientProfileIR{}, nil, fmt.Errorf("%w: imported routing profile is invalid", ErrInput)

@@ -26,10 +26,16 @@ func TestParseXrayProfileImportsSingleDNSUpstream(t *testing.T) {
 }
 
 func TestParseXrayProfileRejectsDNSSelectionItCannotPreserve(t *testing.T) {
+	multi := `{"outbounds":[{"tag":"direct","protocol":"freedom","settings":{}}],"dns":{"servers":["1.1.1.1","8.8.8.8"]}}`
+	profile, _, err := ParseXrayProfile(ClientProfileImportRequest{
+		ProfileID: "xray-dns-import", Name: "DNS", OwnerID: "alice", Revision: "r1", Content: []byte(multi),
+	})
+	if err != nil || profile.Runtime.DNS == nil || len(profile.Runtime.DNS.Servers) == 0 || profile.Runtime.DNS.Servers[0].Address != "1.1.1.1" {
+		t.Fatalf("expected multi-server Xray DNS to take first server as primary: err=%v runtime=%+v", err, profile.Runtime)
+	}
 	cases := []struct {
 		name, config string
 	}{
-		{"ordered fallback", `{"servers":["1.1.1.1","8.8.8.8"]}`},
 		{"domain selector", `{"servers":[{"address":"1.1.1.1","domains":["domain:example.org"]}]}`},
 		{"response IP selector", `{"servers":[{"address":"1.1.1.1","expectedIPs":["geoip:private"]}]}`},
 	}

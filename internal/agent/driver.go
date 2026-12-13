@@ -82,7 +82,6 @@ func RunDriver(parent context.Context, r *Reconciler, tr ControlPlaneTransport, 
 		}
 		defer broker.Close()
 	}
-	meterErrors := make(chan error, 1)
 	// Recovery is observational. Unknown native completion stays blocked; the
 	// running loop can retry observation, never replay the uncertain mutation.
 	deliveries := make(chan desiredDelivery)
@@ -190,7 +189,9 @@ func RunDriver(parent context.Context, r *Reconciler, tr ControlPlaneTransport, 
 					if report.err != nil {
 						reportError(report.err)
 					} else if report.state.Desired != nil {
-						reportError(tr.ReportObservation(ctx, scope, report.state))
+						obsCtx, obsCancel := context.WithTimeout(ctx, 2*time.Second)
+						reportError(tr.ReportObservation(obsCtx, scope, report.state))
+						obsCancel()
 					}
 				case <-ctx.Done():
 					return
@@ -215,6 +216,7 @@ func RunDriver(parent context.Context, r *Reconciler, tr ControlPlaneTransport, 
 			return
 		}
 		var nextHeartbeat time.Time
+		var nextLiveCollect time.Time
 		tick := time.NewTicker(o.PollInterval)
 		defer tick.Stop()
 		for {
@@ -223,18 +225,20 @@ func RunDriver(parent context.Context, r *Reconciler, tr ControlPlaneTransport, 
 			}
 			if managed {
 				state := r.State()
-				live := state.Observed != nil && IsManagedAdapter(state.Observed.AdapterID)
+				now := time.Now()
+				live := state.Observed != nil && IsManagedAdapter(state.Observed.AdapterID) && !now.Before(nextLiveCollect)
 				if err := CollectManagedCounters(ctx, r.Root(), meter, live); err != nil {
 					// Parent cancellation interrupts live collection normally. The
 					// fresh shutdown collection below must still succeed on its own.
 					if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
 						return
 					}
-					select {
-					case meterErrors <- err:
-					default:
+					if !isTransientManagedMeterError(err) {
+						reportError(err)
 					}
-					return
+				}
+				if live {
+					nextLiveCollect = time.Now().Add(5 * time.Second)
 				}
 			}
 			if o.NodeObserver != nil {
@@ -320,15 +324,17 @@ func RunDriver(parent context.Context, r *Reconciler, tr ControlPlaneTransport, 
 			}
 		}
 	}()
-	leaseTick := time.NewTicker(o.LeaseInterval)
+	leaseInterval := o.LeaseInterval
+	if r.options.FailOpenOnLeaseExpiry && leaseInterval < 5*time.Second {
+		leaseInterval = 5 * time.Second
+	}
+	leaseTick := time.NewTicker(leaseInterval)
 	defer leaseTick.Stop()
 	var collectionErr error
 loop:
 	for {
 		select {
 		case <-ctx.Done():
-			break loop
-		case collectionErr = <-meterErrors:
 			break loop
 		case delivery := <-deliveries:
 			st, _ := r.Submit(ctx, delivery.desired)
@@ -356,31 +362,27 @@ loop:
 	}
 	cancel()
 	var workerErr error
-	select {
-	case <-desiredDone:
-	case <-time.After(5 * time.Second):
-		workerErr = errors.New("desired poller did not quiesce on cancellation")
+	quiesceTimer := time.NewTimer(5 * time.Second)
+	defer quiesceTimer.Stop()
+	waiters := []struct {
+		ch  <-chan struct{}
+		msg string
+	}{
+		{desiredDone, "desired poller did not quiesce on cancellation"},
+		{workerDone, "transport did not quiesce on cancellation"},
+		{diagnosticDone, "diagnostics did not quiesce on cancellation"},
+		{coreDiagnosticDone, "core diagnostics did not quiesce on cancellation"},
+		{rawDone, "raw core logs did not quiesce"},
 	}
-	select {
-	case <-workerDone:
-	case <-time.After(5 * time.Second):
-		workerErr = errors.New("transport did not quiesce on cancellation")
+	for _, w := range waiters {
+		select {
+		case <-w.ch:
+		case <-quiesceTimer.C:
+			workerErr = errors.New(w.msg)
+			goto quiesceDone
+		}
 	}
-	select {
-	case <-diagnosticDone:
-	case <-time.After(5 * time.Second):
-		workerErr = errors.New("diagnostics did not quiesce on cancellation")
-	}
-	select {
-	case <-coreDiagnosticDone:
-	case <-time.After(5 * time.Second):
-		workerErr = errors.New("core diagnostics did not quiesce on cancellation")
-	}
-	select {
-	case <-rawDone:
-	case <-time.After(5 * time.Second):
-		workerErr = errors.New("raw core logs did not quiesce")
-	}
+quiesceDone:
 	stopCtx, stopCancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer stopCancel()
 	final, stopErr := r.StopOwned(stopCtx)

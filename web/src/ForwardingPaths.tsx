@@ -401,21 +401,9 @@ function EndpointQuickAdjustDialog({
               : undefined,
         },
       });
-      const impact = await request<{ reviewToken?: string }>(
-        `/managed-endpoints/${encodeURIComponent(revealed.id)}/impact`,
-        {
-          method: "POST",
-          headers: { "If-Match": revealed.revisionToken || "" },
-          body: JSON.stringify(updated),
-        },
-      );
       await request(`/managed-endpoints/${encodeURIComponent(revealed.id)}`, {
         method: "PUT",
         body: JSON.stringify(updated),
-        headers: {
-          "If-Match": revealed.revisionToken || "",
-          "X-Endpoint-Impact": impact.reviewToken || "",
-        },
       });
       toast.success("端点与接入入口配置已更新，确认应用后将同步下发至共享核心。");
       onSaved();
@@ -1079,17 +1067,12 @@ export function ForwardingPathsPage() {
         })),
         preserveExistingSecrets: !current.isNew,
       };
-      const headers: Record<string, string> = {};
-      if (!current.isNew && current.revisionToken) {
-        headers["If-Match"] = current.revisionToken;
-      }
       const url = current.isNew
         ? "/forwarding-paths"
         : `/forwarding-paths/${encodeURIComponent(current.id)}`;
       const saved = await request<ForwardingPathRecord>(url, {
         method: current.isNew ? "POST" : "PUT",
         body: JSON.stringify(payload),
-        headers,
       });
       return { saved, applyAfter };
     },

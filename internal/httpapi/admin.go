@@ -379,16 +379,11 @@ func (h *server) registerAdmin(r chi.Router) {
 		}
 		v.UserID = id
 		now := time.Now().UTC()
-		opened, openErr := h.s.EntitlementPolicyEditContext(id, now)
-		if openErr != nil {
-			storeError(w, openErr)
-			return
-		}
 		var previous service.Entitlement
-		previousErr := store.ErrNotFound
-		if opened.Precondition.Exists && opened.Record != nil && opened.Record.Entitlement != nil {
-			previous = *opened.Record.Entitlement
-			previousErr = nil
+		previousErr := h.s.Get("entitlements", id, &previous)
+		if previousErr != nil && !errors.Is(previousErr, store.ErrNotFound) {
+			storeError(w, previousErr)
+			return
 		}
 		if v.Cycle.Mode == "" && previousErr == nil {
 			v.Cycle = previous.Cycle
@@ -441,20 +436,7 @@ func (h *server) registerAdmin(r chi.Router) {
 			return
 		}
 		change := service.PolicyChange{Entitlement: &v}
-		preview, e := h.s.PreviewPolicyEdit(change, opened.Precondition, now)
-		if e != nil {
-			if errors.Is(e, store.ErrPolicyEditBaselineChanged) {
-				fail(w, http.StatusConflict, "entitlement modified concurrently; reload and retry")
-				return
-			}
-			storeError(w, e)
-			return
-		}
-		if _, e := h.s.ApplyPolicyChange(change, preview.Revision, now); e != nil {
-			if errors.Is(e, store.ErrConflict) || errors.Is(e, store.ErrPolicyEditBaselineChanged) {
-				fail(w, http.StatusConflict, "entitlement modified concurrently; reload and retry")
-				return
-			}
+		if _, e := h.applyPolicyChangeLWW(change, now); e != nil {
 			storeError(w, e)
 			return
 		}
@@ -532,6 +514,29 @@ type OverviewRoute struct {
 	RateMicros int64  `json:"rateMicros"`
 }
 
+func (h *server) userWeightedUsageContext(ctx context.Context, id string, now time.Time) (int64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	policy, e := h.s.EffectivePolicy(id, now)
+	if e != nil {
+		return 0, e
+	}
+	cycle, e := policy.Entitlement.Cycle.Window(now)
+	if e != nil {
+		return 0, e
+	}
+	cycle.Start, e = h.s.LastReset(id, cycle.Start, now)
+	if e != nil {
+		return 0, e
+	}
+	usage, e := h.s.UsageContext(ctx, id, cycle.Start, now.Add(time.Nanosecond))
+	if e != nil {
+		return 0, e
+	}
+	return usage.WeightedBytes, nil
+}
+
 func (h *server) overview(id string, now time.Time) (Overview, error) {
 	return h.overviewContext(context.Background(), id, now)
 }
@@ -581,9 +586,6 @@ func (h *server) overviewContext(ctx context.Context, id string, now time.Time) 
 	v.AccountingPending, e = h.s.HasAccountingHold(id)
 	if e != nil {
 		return v, e
-	}
-	if v.Status == "active" && v.AccountingPending {
-		v.Status = "accounting-pending"
 	}
 	st, e := h.s.State()
 	if e != nil {

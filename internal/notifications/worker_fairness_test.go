@@ -6,16 +6,20 @@ import (
 	"routeweaver/internal/notifications"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
 
 func TestBoundedWorkerSlowEmailDoesNotStarveInboxOrWebhook(t *testing.T) {
 	db := repo(t)
+	var callsMu sync.Mutex
 	calls := map[string]int{}
 	emailStarted := make(chan struct{})
 	n := notifications.New(db, clockDelivery(func(ctx context.Context, channel string, event notifications.Event, settings notifications.Settings, secrets notifications.Secrets) error {
+		callsMu.Lock()
 		calls[channel]++
+		callsMu.Unlock()
 		if channel == "email" {
 			close(emailStarted)
 			<-ctx.Done()

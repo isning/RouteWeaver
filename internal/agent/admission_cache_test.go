@@ -196,3 +196,66 @@ func TestCachedAdmissionLocalBindingsZeroSyncRPCAndFailOpen(t *testing.T) {
 	}
 	close(upstream.blockCh)
 }
+
+func TestCachedAdmissionGenerationDropsStaleRefreshAndBoundsMemory(t *testing.T) {
+	block := make(chan struct{})
+	upstream := &stubAdmission{allowed: false, accountID: "acct-race", blockCh: block}
+	cache := NewCachedAdmission(upstream, 10*time.Minute)
+	defer cache.Close()
+	baseNow := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	cache.now = func() time.Time { return baseNow }
+
+	binding := []entrypolicy.Binding{{
+		EntryID:           "entry-1",
+		SubjectID:         "sub-race",
+		AccountID:         "acct-race",
+		RouteID:           "route-1",
+		CredentialVersion: "v1",
+	}}
+	cache.SyncBindings(binding)
+
+	req := entrypolicy.AdmissionRequest{
+		EntryID: "entry-1", SubjectID: "sub-race", CredentialVersion: "v1", ClientIP: "1.1.1.1", PresenceID: "p-race",
+	}
+	// Triggers background refreshAsync that blocks on `block` and will return Allowed=false.
+	if lease, err := cache.Acquire(context.Background(), req); err != nil || !lease.Allowed {
+		t.Fatalf("cold local binding failed: %+v %v", lease, err)
+	}
+	// Wait until refreshAsync is in-flight.
+	for upstream.acquireHits.Load() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+
+	// Revoke and then re-enable via SyncBindings (bumping generation).
+	cache.InvalidateAccount("acct-race")
+	cache.SyncBindings(binding)
+
+	// Unblock the stale refreshAsync returning Allowed=false; it must be discarded.
+	close(block)
+	time.Sleep(30 * time.Millisecond)
+
+	// Account must remain allowed because the stale denial belonged to an older generation.
+	lease, err := cache.Acquire(context.Background(), req)
+	if err != nil || !lease.Allowed {
+		t.Fatalf("stale refreshAsync overwrote newer generation: lease=%+v err=%v", lease, err)
+	}
+
+	// Verify capacity bounds for entries and synthetic maps.
+	cache.maxEntries = 10
+	cache.maxSynthetic = 10
+	for i := 0; i < 30; i++ {
+		r := req
+		r.ClientIP = fmt.Sprintf("10.0.0.%d", i)
+		r.PresenceID = fmt.Sprintf("pres-%d", i)
+		if _, err := cache.Acquire(context.Background(), r); err != nil {
+			t.Fatalf("bounded acquire %d failed: %v", i, err)
+		}
+	}
+	cache.mu.Lock()
+	entriesLen := len(cache.entries)
+	syntheticLen := len(cache.synthetic)
+	cache.mu.Unlock()
+	if entriesLen > 10 || syntheticLen > 10 {
+		t.Fatalf("cache maps exceeded bounds: entries=%d synthetic=%d", entriesLen, syntheticLen)
+	}
+}

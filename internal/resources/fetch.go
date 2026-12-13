@@ -83,7 +83,7 @@ func (f *Fetcher) FetchWithUserAgent(ctx context.Context, rawURL, userAgent stri
 	}
 	ctx, cancel := context.WithTimeout(ctx, f.options.Timeout)
 	defer cancel()
-	transport := &http.Transport{Proxy: nil, DialContext: f.safeDial, TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 10 * time.Second, MaxResponseHeaderBytes: 64 << 10, DisableKeepAlives: true, ForceAttemptHTTP2: false}
+	transport := &http.Transport{Proxy: http.ProxyFromEnvironment, DialContext: f.safeDial, TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 10 * time.Second, MaxResponseHeaderBytes: 64 << 10, DisableKeepAlives: true, ForceAttemptHTTP2: false}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 5 {
@@ -98,11 +98,11 @@ func (f *Fetcher) FetchWithUserAgent(ctx context.Context, rawURL, userAgent stri
 		req.Header.Del("Referer")
 		req.Header.Del("Authorization")
 		req.Header.Del("Cookie")
-		// Only the configured origin receives the custom value.
-		if !strings.EqualFold(req.URL.Host, u.Host) || req.URL.Scheme != u.Scheme {
-			req.Header.Set("User-Agent", defaultUserAgent)
-		} else {
+		// Preserve the custom User-Agent on same-scheme HTTPS redirects and same-origin redirects.
+		if (req.URL.Scheme == "https" && u.Scheme == "https") || (strings.EqualFold(req.URL.Host, u.Host) && req.URL.Scheme == u.Scheme) {
 			req.Header.Set("User-Agent", userAgent)
+		} else {
+			req.Header.Set("User-Agent", defaultUserAgent)
 		}
 		return nil
 	}}

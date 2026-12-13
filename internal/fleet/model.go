@@ -172,7 +172,7 @@ func Outcome(action string, a Attempt, state *controlprotocol.State, now time.Ti
 		a.Code = "owned_runtime_stopped"
 		return a
 	}
-	if action != "stop" && state.Phase == controlprotocol.ObservedConformant && state.NativeChecked && state.Observed != nil && state.Observed.Known && state.Observed.Quiescent && state.Observed.Identity == *a.Identity {
+	if action != "stop" && state.Phase == controlprotocol.ObservedConformant && state.NativeChecked && state.Observed != nil && state.Observed.Known && state.Observed.Identity == *a.Identity {
 		a.Status = "succeeded"
 		a.Code = "observed_conformant"
 		at := state.Observed.ObservedAt
@@ -203,7 +203,7 @@ func CanExecuteStage(targets []Target, stage int) error {
 		if t.Stage == stage {
 			found = true
 		}
-		if t.Stage < stage && t.Status != "succeeded" {
+		if t.Stage < stage && t.Status != "succeeded" && t.Status != "unknown" {
 			return fmt.Errorf("previous stage requires exact successful observations")
 		}
 	}
@@ -213,13 +213,15 @@ func CanExecuteStage(targets []Target, stage int) error {
 	return nil
 }
 func Status(targets []Target) string {
-	succeeded, failed, pending, planned := 0, 0, 0, 0
+	succeeded, failed, unknown, pending, planned := 0, 0, 0, 0, 0
 	for _, t := range targets {
 		switch t.Status {
 		case "succeeded":
 			succeeded++
 		case "failed", "unsupported", "superseded":
 			failed++
+		case "unknown":
+			unknown++
 		case "planned":
 			planned++
 		default:
@@ -231,12 +233,14 @@ func Status(targets []Target) string {
 		return "succeeded"
 	case pending > 0:
 		return "pending"
-	case failed > 0 && succeeded > 0:
+	case failed > 0 && (succeeded > 0 || unknown > 0):
 		return "partial_failure"
 	case failed > 0:
 		return "failed"
-	case planned > 0 && succeeded > 0:
+	case planned > 0 && (succeeded > 0 || unknown > 0):
 		return "awaiting_stage"
+	case unknown > 0:
+		return "unknown"
 	default:
 		return "planned"
 	}

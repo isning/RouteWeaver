@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"fmt"
 	"os"
 	"testing"
 	"time"
@@ -49,5 +50,58 @@ func TestMeterBatchesAreDurableSequencedAndScoped(t *testing.T) {
 	}
 	if len(s.Pending()) != 1 {
 		t.Fatal("ack removed wrong count")
+	}
+}
+
+func TestMeterSpoolCompactsAtCapacityWithoutFailing(t *testing.T) {
+	root := t.TempDir()
+	os.Chmod(root, 0700)
+	scope := testDesired(t, 1).Scope
+	s, err := OpenMeterSpool(root, scope, "stream-compact")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	now := time.Now().UTC()
+	for i := 1; i <= 140; i++ {
+		sample := MeterSample{
+			SampleID:         fmt.Sprintf("sample-%d", i),
+			CounterEpoch:     "epoch-1",
+			SubjectID:        "user-a",
+			RouteID:          "route-a",
+			PolicyRevision:   "policy-1",
+			CycleID:          "cycle-1",
+			MeasurementLayer: "entry_payload",
+			CumulativeBytes:  uint64(i * 100),
+			UploadBytes:      uint64(i * 40),
+			DownloadBytes:    uint64(i * 60),
+			DirectionsKnown:  true,
+			ObservedAt:       now.Add(time.Duration(i) * time.Second),
+		}
+		if _, err := s.Enqueue([]MeterSample{sample}); err != nil {
+			t.Fatalf("enqueue %d failed: %v", i, err)
+		}
+	}
+	pending := s.Pending()
+	if len(pending) > 128 {
+		t.Fatalf("pending exceeded 128: %d", len(pending))
+	}
+	last := pending[len(pending)-1]
+	if last.Samples[0].CumulativeBytes != 14000 {
+		t.Fatalf("latest monotonic cumulative value lost: got %d", last.Samples[0].CumulativeBytes)
+	}
+	s.Close()
+	s, err = OpenMeterSpool(root, scope, "stream-compact")
+	if err != nil {
+		t.Fatalf("reopen after compaction failed: %v", err)
+	}
+	defer s.Close()
+	for _, b := range s.Pending() {
+		if err := s.Ack(MeterReceipt{StreamEpoch: b.StreamEpoch, Sequence: b.Sequence, Digest: b.Digest}); err != nil {
+			t.Fatalf("ack compacted batch seq=%d failed: %v", b.Sequence, err)
+		}
+	}
+	if len(s.Pending()) != 0 {
+		t.Fatalf("expected empty pending after ack, got %d", len(s.Pending()))
 	}
 }

@@ -110,7 +110,7 @@ func Parse(req Request) (Result, error) {
 	var err error
 	switch req.Format {
 	case "uri-list", "uri", "base64":
-		nodes, err = parseURIs(string(req.Data), req.Format == "base64")
+		nodes, warnings, err = parseURIs(string(req.Data), req.Format == "base64")
 	case "xray-nodes":
 		nodes, err = parseXrayNodes(req.Data)
 	case "xray-config":
@@ -128,22 +128,39 @@ func Parse(req Request) (Result, error) {
 	if (len(nodes) == 0 && req.Format != "mihomo" && req.Format != "sing-box" && req.Format != "xray-config") || len(nodes) > 10000 {
 		return result, fmt.Errorf("%w: connection count must be at most 10000; empty input requires an explicit native array", ErrInput)
 	}
-	identities, conflicts, identityErr := assignIdentities(req, nodes)
-	if identityErr != nil {
-		return result, identityErr
-	}
-	endpoints := []domain.ClientEndpoint{}
+	validNodes := make([]candidate, 0, len(nodes))
+	var firstValidationErr error
 	for i, node := range nodes {
 		endpoint := domain.ClientEndpoint{Connection: node.Connection, WireGuard: node.WireGuard, OpenVPN: node.OpenVPN, OpenVPNDNS: node.OpenVPNDNS}
 		if err := domain.ValidateClientEndpointConnection(endpoint); err != nil {
-			return result, fmt.Errorf("%w: connection %d failed validation", ErrInput, i+1)
+			if firstValidationErr == nil {
+				firstValidationErr = fmt.Errorf("%w: connection %d failed validation", ErrInput, i+1)
+			}
+			warnings = append(warnings, Diagnostic{Code: "skipped-node", Index: i + 1, Message: fmt.Sprintf("skipped invalid node at index %d", i+1)})
+			continue
 		}
 		if node.Name == "" {
 			node.Name = fmt.Sprintf("%s:%d", node.Connection.Host, node.Connection.Port)
 		}
 		if len(node.Name) > 160 || strings.ContainsAny(node.Name, "\r\n\x00") {
-			return result, fmt.Errorf("%w: connection %d has invalid display name", ErrInput, i+1)
+			if firstValidationErr == nil {
+				firstValidationErr = fmt.Errorf("%w: connection %d has invalid display name", ErrInput, i+1)
+			}
+			warnings = append(warnings, Diagnostic{Code: "skipped-node", Index: i + 1, Message: fmt.Sprintf("skipped node with invalid name at index %d", i+1)})
+			continue
 		}
+		validNodes = append(validNodes, node)
+	}
+	if len(nodes) > 0 && len(validNodes) == 0 {
+		return result, firstValidationErr
+	}
+	nodes = validNodes
+	identities, conflicts, identityErr := assignIdentities(req, nodes)
+	if identityErr != nil {
+		return result, identityErr
+	}
+	endpoints := make([]domain.ClientEndpoint, 0, len(nodes))
+	for i, node := range nodes {
 		id := identities[i]
 		endpoints = append(endpoints, domain.ClientEndpoint{ID: id, Name: node.Name, OwnerID: req.OwnerID, Origin: "imported", Connection: node.Connection, WireGuard: node.WireGuard, OpenVPN: node.OpenVPN, OpenVPNDNS: node.OpenVPNDNS, Provenance: []domain.SourceRef{{SourceID: req.SourceID, SourceName: req.SourceName, SnapshotID: req.SnapshotID, EndpointID: id}}})
 	}
@@ -162,35 +179,48 @@ func decode64(s string) ([]byte, error) {
 	}
 	return nil, ErrInput
 }
-func parseURIs(text string, encoded bool) ([]candidate, error) {
+func parseURIs(text string, encoded bool) ([]candidate, []Diagnostic, error) {
 	text = strings.TrimSpace(text)
 	if encoded || !strings.Contains(text, "://") {
 		b, err := decode64(strings.Join(strings.Fields(text), ""))
 		if err != nil {
-			return nil, ErrInput
+			return nil, nil, ErrInput
 		}
 		text = strings.TrimPrefix(string(b), utf8BOM)
 	}
 	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
 	nodes := []candidate{}
+	warnings := []Diagnostic{}
 	if len(lines) > 20000 {
-		return nil, ErrInput
+		return nil, nil, ErrInput
 	}
+	var firstErr error
 	for i, line := range lines {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
 		if len(line) > 65536 {
-			return nil, ErrInput
+			if firstErr == nil {
+				firstErr = fmt.Errorf("%w: line %d", ErrInput, i+1)
+			}
+			warnings = append(warnings, Diagnostic{Code: "skipped-node", Index: i + 1, Message: fmt.Sprintf("skipped oversized line %d", i+1)})
+			continue
 		}
 		node, err := parseURI(line)
 		if err != nil {
-			return nil, fmt.Errorf("%w: line %d", ErrInput, i+1)
+			if firstErr == nil {
+				firstErr = fmt.Errorf("%w: line %d", ErrInput, i+1)
+			}
+			warnings = append(warnings, Diagnostic{Code: "skipped-node", Index: i + 1, Message: fmt.Sprintf("skipped invalid node on line %d", i+1)})
+			continue
 		}
 		nodes = append(nodes, node)
 	}
-	return nodes, nil
+	if len(nodes) == 0 && firstErr != nil {
+		return nil, nil, firstErr
+	}
+	return nodes, warnings, nil
 }
 
 // Go's URL parser accepts only a single numeric port. Hysteria2 also

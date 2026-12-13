@@ -154,12 +154,7 @@ function GroupPolicyDraft({ context, seed, retained, discardRetained, acceptLate
         if (!context.record && seed) policy.clearError();
     }, [context, seed]);
     useEffect(() => () => { latestGeneration.current++; latestController.current?.abort(); }, []);
-    useEffect(() => {
-        if (policy.error instanceof APIError && policy.error.status === 409)
-            setConflicted(true);
-    }, [policy.error]);
-    const baselineConflictVisible = policy.error instanceof APIError && policy.error.status === 409 &&
-        typeof policy.error.details === "object" && policy.error.details !== null && "code" in policy.error.details && policy.error.details.code === "POLICY_EDIT_BASELINE_CHANGED";
+    const baselineConflictVisible = false;
     // The guarded group task owns this exact store-conflict response. Other
     // statuses/envelopes and latest-version read errors keep their own message.
     const stalePolicyConflict = policy.error instanceof APIError && policy.error.status === 409 &&

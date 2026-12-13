@@ -91,8 +91,10 @@ func TestHostDriverOwnsMultipleCoresAndDoesNotRestartOnVersionMetadata(t *testin
 	if scope := hostTestReceive(t, stopped); scope.InstanceID != "b" {
 		t.Fatal("removed core stopped the wrong worker")
 	}
-	hostTestReceive(t, tr.calls)
-	tr.updates <- hostFixtureUpdate{err: &TransportError{Status: 401, Code: "revoked"}}
+	for i := 0; i < 3; i++ {
+		hostTestReceive(t, tr.calls)
+		tr.updates <- hostFixtureUpdate{err: &TransportError{Status: 401, Code: "revoked"}}
+	}
 	if err := hostTestReceive(t, done); err == nil {
 		t.Fatal("revoked host kept running")
 	}
@@ -255,4 +257,77 @@ func TestHostDriverRestartsCrashedWorkerWithBackoff(t *testing.T) {
 			t.Fatalf("crashed worker did not recover with backoff (attempts=%d)", count.Load())
 		}
 	}
+}
+
+func TestHostDriverTransientAuthFailureAndFailOpenExpiredManifest(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	tr := &hostFixtureTransport{updates: make(chan hostFixtureUpdate, 8), calls: make(chan int, 16)}
+	started, stopped := make(chan struct{}, 2), make(chan struct{}, 2)
+	observeErrs := make(chan error, 8)
+	done := make(chan error, 1)
+	go func() {
+		done <- RunHostDriver(ctx, tr, HostDriverOptions{
+			NodeID:                "host",
+			EnrollmentEpoch:       "host-epoch",
+			PollInterval:          20 * time.Millisecond,
+			ShutdownTimeout:       time.Second,
+			FailOpenOnLeaseExpiry: true,
+			ObserveHost: func(octx context.Context) error {
+				select {
+				case observeErrs <- octx.Err():
+				default:
+				}
+				return nil
+			},
+			StartInstance: func(ctx context.Context, a controlprotocol.HostAssignment) error {
+				started <- struct{}{}
+				<-ctx.Done()
+				stopped <- struct{}{}
+				return nil
+			},
+		})
+	}()
+
+	// Deliver an already-expired manifest under FailOpenOnLeaseExpiry: must be accepted
+	// and ObserveHost must get a non-expired context.
+	expired := hostTestManifest(hostTestAssignment("a"))
+	expired.ExpiresAt = time.Now().Add(-time.Minute)
+	hostTestReceive(t, tr.calls)
+	tr.updates <- hostFixtureUpdate{manifest: expired}
+	hostTestReceive(t, started)
+	if err := hostTestReceive(t, observeErrs); err != nil {
+		t.Fatalf("ObserveHost received expired context under fail-open: %v", err)
+	}
+
+	// Two consecutive 401s must NOT stop cores; a subsequent success resets the counter.
+	for i := 0; i < 2; i++ {
+		hostTestReceive(t, tr.calls)
+		tr.updates <- hostFixtureUpdate{err: &TransportError{Status: 401, Code: "transient"}}
+	}
+	hostTestReceive(t, tr.calls)
+	tr.updates <- hostFixtureUpdate{manifest: expired}
+	select {
+	case <-stopped:
+		t.Fatal("transient 401s stopped running core")
+	default:
+	}
+
+	// Two more 401s after reset still must NOT stop cores.
+	for i := 0; i < 2; i++ {
+		hostTestReceive(t, tr.calls)
+		tr.updates <- hostFixtureUpdate{err: &TransportError{Status: 403, Code: "transient"}}
+	}
+	hostTestReceive(t, tr.calls)
+	select {
+	case <-stopped:
+		t.Fatal("counter was not reset after successful fetch")
+	default:
+	}
+	// Third consecutive 403 triggers stopAll.
+	tr.updates <- hostFixtureUpdate{err: &TransportError{Status: 403, Code: "revoked"}}
+	if err := hostTestReceive(t, done); err == nil {
+		t.Fatal("3 consecutive 401/403 did not stop host driver")
+	}
+	hostTestReceive(t, stopped)
 }

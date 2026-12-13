@@ -26,28 +26,52 @@ func (a XrayClient) RenderClient(p domain.ClientProfileIR, target Target, mode O
 }
 
 func (XrayClient) renderClient(p domain.ClientProfileIR, target Target, mode OutputMode, names map[string]string, budget *renderBudget) (ClientResult, error) {
-	if target.Version != ClientXrayVersion {
-		for i, endpoint := range p.Endpoints {
-			if endpoint.Connection.Protocol == "masque" {
-				return ClientResult{}, fmt.Errorf("endpoints[%d]: MASQUE_TARGET_UNSUPPORTED: select Xray %s", i, ClientXrayVersion)
+	filtered := make([]domain.ClientEndpoint, 0, len(p.Endpoints))
+	var firstErr error
+	for i, endpoint := range p.Endpoints {
+		if target.Version != ClientXrayVersion && endpoint.Connection.Protocol == "masque" {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("endpoints[%d]: MASQUE_TARGET_UNSUPPORTED: select Xray %s", i, ClientXrayVersion)
 			}
+			continue
 		}
-	}
-	if target.Version == HistoricalClientXrayVersion {
-		for i, endpoint := range p.Endpoints {
+		if target.Version == HistoricalClientXrayVersion {
 			if transport := endpoint.Connection.Transport; transport != nil {
 				if transport.FinalMask != nil {
-					return ClientResult{}, fmt.Errorf("endpoints[%d]: FINALMASK_TARGET_UNSUPPORTED: select Xray %s", i, ClientXrayVersion)
+					if firstErr == nil {
+						firstErr = fmt.Errorf("endpoints[%d]: FINALMASK_TARGET_UNSUPPORTED: select Xray %s", i, ClientXrayVersion)
+					}
+					continue
 				}
 				if transport.Type == "mkcp" {
-					return ClientResult{}, fmt.Errorf("endpoints[%d]: MKCP_TRANSPORT_TARGET_UNSUPPORTED: select Xray %s", i, ClientXrayVersion)
+					if firstErr == nil {
+						firstErr = fmt.Errorf("endpoints[%d]: MKCP_TRANSPORT_TARGET_UNSUPPORTED: select Xray %s", i, ClientXrayVersion)
+					}
+					continue
 				}
 				if transport.XHTTPMultiplex != nil {
-					return ClientResult{}, fmt.Errorf("endpoints[%d]: XHTTP_MULTIPLEX_TARGET_UNSUPPORTED: select Xray %s", i, ClientXrayVersion)
+					if firstErr == nil {
+						firstErr = fmt.Errorf("endpoints[%d]: XHTTP_MULTIPLEX_TARGET_UNSUPPORTED: select Xray %s", i, ClientXrayVersion)
+					}
+					continue
 				}
 			}
 		}
+		if !supportsXrayClientOutbound(endpoint.Connection) {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("endpoints[%d]: XRAY_ENDPOINT_UNSUPPORTED: endpoint cannot be exported", i)
+			}
+			continue
+		}
+		filtered = append(filtered, endpoint)
 	}
+	if len(p.Endpoints) > 0 && len(filtered) == 0 {
+		if firstErr != nil {
+			return ClientResult{}, firstErr
+		}
+		return ClientResult{}, fmt.Errorf("XRAY_CONFIGURATION_UNSUPPORTED: no compatible endpoints for Xray")
+	}
+	p.Endpoints = filtered
 	var filename, body string
 	if mode == NodesOnly {
 		filename, body = "xray-nodes.json", XrayNodeConfigs(p, names)
@@ -75,7 +99,7 @@ func (XrayClient) renderClient(p domain.ClientProfileIR, target Target, mode Out
 // nodes-only publication. Each configuration has one local SOCKS listener and
 // one outbound; no routing policy or fallback is inferred.
 func XrayNodeConfigs(profile domain.ClientProfileIR, names map[string]string) string {
-	if profile.NativeOverride != nil || len(profile.Endpoints) == 0 || len(profile.Endpoints) > 256 {
+	if profile.NativeOverride != nil || len(profile.Endpoints) == 0 {
 		return ""
 	}
 	inbound := map[string]any{
@@ -88,7 +112,7 @@ func XrayNodeConfigs(profile domain.ClientProfileIR, names map[string]string) st
 		connection := endpoint.Connection
 		name := names[endpoint.ID]
 		if name == "" || !supportsXrayClientOutbound(connection) {
-			return ""
+			continue
 		}
 		doc := map[string]any{
 			"remarks":   name,
@@ -98,10 +122,13 @@ func XrayNodeConfigs(profile domain.ClientProfileIR, names map[string]string) st
 		}
 		encoded, err := marshalCompactJSONNoHTMLEscape(doc)
 		if err != nil || size+len(encoded)+1 > maxXrayNodesBytes {
-			return ""
+			continue
 		}
 		configs = append(configs, encoded)
 		size += len(encoded) + 1
+	}
+	if len(configs) == 0 {
+		return ""
 	}
 	body, err := marshalCompactJSONNoHTMLEscape(configs)
 	if err != nil {

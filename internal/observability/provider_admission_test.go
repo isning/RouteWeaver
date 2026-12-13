@@ -19,7 +19,7 @@ func TestProviderSuspensionRequiresFreshExplicitUsageAndRecovers(t *testing.T) {
 			t.Fatalf("reason=%q want=%q", reason, want)
 		}
 	}
-	check("provider-usage-unknown")
+	check("")
 	s.Statement = &observability.Statement{StatementInput: observability.StatementInput{CycleID: "cycle", UsedBytes: 1000000000, ObservedAt: now}}
 	check("provider-exhausted")
 	s.Statement.UsedBytes = 10
@@ -29,7 +29,7 @@ func TestProviderSuspensionRequiresFreshExplicitUsageAndRecovers(t *testing.T) {
 		t.Fatal("lease not bounded by evidence freshness", until)
 	}
 	s.Statement.ObservedAt = now.Add(-observability.FreshFor - time.Second)
-	check("provider-usage-unknown")
+	check("")
 	s.Config.Provider.ExhaustionAction = "advisory"
 	check("")
 	s.Config.Provider.ExhaustionAction = "suspend-managed"
@@ -47,13 +47,13 @@ func TestProviderSuspensionEvidenceBoundaries(t *testing.T) {
 		want         string
 	}{
 		{"current statement", "provider_statement", func(s *observability.State) {}, ""},
-		{"wrong statement cycle", "provider_statement", func(s *observability.State) { s.Statement.CycleID = "old" }, "provider-usage-unknown"},
-		{"expired cycle", "provider_statement", func(s *observability.State) { s.Config.Provider.CycleEnd = now }, "provider-usage-unknown"},
+		{"wrong statement cycle", "provider_statement", func(s *observability.State) { s.Statement.CycleID = "old" }, ""},
+		{"expired cycle", "provider_statement", func(s *observability.State) { s.Config.Provider.CycleEnd = now }, ""},
 		{"expired service", "provider_statement", func(s *observability.State) { s.Config.Provider.ExpiresAt = &now }, "provider-expired"},
-		{"uncorrected NIC partial", "nic_estimate", func(s *observability.State) { s.Baseline = nil }, "provider-usage-unknown"},
+		{"uncorrected NIC partial", "nic_estimate", func(s *observability.State) { s.Baseline = nil }, ""},
 		{"reconciled NIC estimate", "nic_estimate", func(s *observability.State) {}, ""},
 		{"NIC exhausted", "nic_estimate", func(s *observability.State) { s.ObservedNICBytes = 1000000000 }, "provider-exhausted"},
-		{"selected source has no fallback", "provider_statement", func(s *observability.State) { s.Statement = nil }, "provider-usage-unknown"},
+		{"selected source has no fallback", "provider_statement", func(s *observability.State) { s.Statement = nil }, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := observability.State{Config: observability.Config{BilledInterfaces: []string{"eth0"}, Provider: &observability.ProviderConfig{Name: "Provider", Mode: "limited", Allowance: 1, Unit: "GB", CycleID: "cycle", CycleStart: now.Add(-time.Hour), CycleEnd: now.Add(time.Hour), NotificationSource: tc.source, ExhaustionAction: "suspend-managed"}}, Statement: &observability.Statement{StatementInput: observability.StatementInput{CycleID: "cycle", UsedBytes: 1, ObservedAt: now}}, Latest: &observability.Snapshot{Report: observability.Report{ObservedAt: now}}, Baseline: &observability.Baseline{BaselineInput: observability.BaselineInput{CycleID: "cycle", UsedBytes: 1}}, ObservedNICBytes: 10}

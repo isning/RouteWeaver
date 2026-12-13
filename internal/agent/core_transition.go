@@ -11,7 +11,7 @@ func (r *Reconciler) validateTransitionLocked(d Desired) error {
 	}
 	if previousPolicy := r.disk.LatestPolicy; previousPolicy != nil {
 		now := r.options.Now()
-		if leaseDecision(*previousPolicy, now, r.disk.LastWallTime, r.options.MaxLease) != "allowed" && leaseDecision(d.Lease, now, r.disk.LastWallTime, r.options.MaxLease) == "allowed" && !d.Lease.IssuedAt.After(r.disk.PolicyIssuedHighWater) {
+		if r.evaluateLease(*previousPolicy, now) != "allowed" && r.evaluateLease(d.Lease, now) == "allowed" && !d.Lease.IssuedAt.After(r.disk.PolicyIssuedHighWater) {
 			return errors.New("restoring access requires a newly issued current policy lease after the accepted denial")
 		}
 	}

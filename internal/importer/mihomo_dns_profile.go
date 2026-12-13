@@ -32,9 +32,6 @@ func parseMihomoProfileDNS(raw json.RawMessage, profileID string) (*domain.DNSIn
 	if !enabled || len(nameservers) == 0 {
 		return nil, false, nil, nil
 	}
-	if len(nameservers) != 1 {
-		return nil, false, nil, fmt.Errorf("%w: multiple Mihomo default DNS servers cannot be represented without changing selection behavior", ErrInput)
-	}
 
 	intent := &domain.DNSIntent{}
 	resolverBySource := make(map[string]domain.DNSResolver)
@@ -57,6 +54,9 @@ func parseMihomoProfileDNS(raw json.RawMessage, profileID string) (*domain.DNSIn
 	intent.Final = primary.ID
 
 	var omissions []Diagnostic
+	if len(nameservers) > 1 {
+		omissions = append(omissions, Diagnostic{Code: "profile-options", Message: "多个默认 DNS 服务器仅导入首项作为主解析器。", Sections: []string{"DNS 运行选项"}})
+	}
 	if policyRaw := object["nameserver-policy"]; len(policyRaw) > 0 {
 		var policies map[string]json.RawMessage
 		if json.Unmarshal(policyRaw, &policies) != nil || policies == nil || len(policies) > 10000 {
@@ -77,7 +77,7 @@ func parseMihomoProfileDNS(raw json.RawMessage, profileID string) (*domain.DNSIn
 			var server string
 			if json.Unmarshal(policies[selector], &server) != nil {
 				var servers []string
-				if json.Unmarshal(policies[selector], &servers) != nil || len(servers) != 1 {
+				if json.Unmarshal(policies[selector], &servers) != nil || len(servers) == 0 {
 					omittedPolicy = true
 					continue
 				}

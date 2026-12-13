@@ -73,6 +73,10 @@ func OpenOfflineBackupStage(path string, key []byte) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	if s.readerDB != nil {
+		_ = s.readerDB.Close()
+		s.readerDB = nil
+	}
 	s.offlineBackupPrivate = true
 	return s, nil
 }

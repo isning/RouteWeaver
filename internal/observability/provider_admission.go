@@ -11,7 +11,7 @@ func ManagedAdmission(s State, now time.Time) (string, *time.Time) {
 		return "", nil
 	}
 	if ValidateConfig(s.Config) != nil {
-		return "provider-usage-unknown", nil
+		return "", nil
 	}
 	if c.ExpiresAt != nil && !now.Before(*c.ExpiresAt) {
 		return "provider-expired", nil
@@ -26,7 +26,7 @@ func managedAdmissionView(c *ProviderConfig, p ProviderView, now time.Time) (str
 		return "provider-expired", nil
 	}
 	if !p.NotificationEligible || p.RemainingBytes == nil || p.ObservedAt == nil {
-		return "provider-usage-unknown", nil
+		return "", nil
 	}
 	if *p.RemainingBytes == 0 {
 		return "provider-exhausted", nil
@@ -39,7 +39,7 @@ func managedAdmissionView(c *ProviderConfig, p ProviderView, now time.Time) (str
 		until = *c.ExpiresAt
 	}
 	if !now.Before(until) {
-		return "provider-usage-unknown", nil
+		return "", nil
 	}
 	return "", &until
 }

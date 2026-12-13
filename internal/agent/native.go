@@ -8,6 +8,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync"
+	"syscall"
 	"time"
 )
 
@@ -197,10 +199,43 @@ func verifyExecutableDigest(filename, expected string) error {
 	return nil
 }
 
+type executableDigestKey struct {
+	path    string
+	dev     uint64
+	ino     uint64
+	mtimeNS int64
+	size    int64
+}
+
+var executableDigestCache = struct {
+	mu      sync.RWMutex
+	entries map[executableDigestKey]string
+}{
+	entries: make(map[executableDigestKey]string),
+}
+
 func executableDigest(filename string) (string, error) {
 	info, err := os.Lstat(filename)
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0022 != 0 || info.Size() > 128<<20 {
 		return "", errors.New("immutable core executable is missing, unsafe or changed")
+	}
+	var key executableDigestKey
+	hasKey := false
+	if st, ok := info.Sys().(*syscall.Stat_t); ok && st != nil {
+		key = executableDigestKey{
+			path:    filename,
+			dev:     uint64(st.Dev),
+			ino:     uint64(st.Ino),
+			mtimeNS: info.ModTime().UnixNano(),
+			size:    info.Size(),
+		}
+		hasKey = true
+		executableDigestCache.mu.RLock()
+		cached, hit := executableDigestCache.entries[key]
+		executableDigestCache.mu.RUnlock()
+		if hit {
+			return cached, nil
+		}
 	}
 	f, err := os.Open(filename)
 	if err != nil {
@@ -211,5 +246,14 @@ func executableDigest(filename string) (string, error) {
 	if _, err = io.Copy(hash, io.LimitReader(f, 128<<20+1)); err != nil {
 		return "", err
 	}
-	return hex.EncodeToString(hash.Sum(nil)), nil
+	digest := hex.EncodeToString(hash.Sum(nil))
+	if hasKey {
+		executableDigestCache.mu.Lock()
+		if len(executableDigestCache.entries) >= 256 {
+			executableDigestCache.entries = make(map[executableDigestKey]string)
+		}
+		executableDigestCache.entries[key] = digest
+		executableDigestCache.mu.Unlock()
+	}
+	return digest, nil
 }

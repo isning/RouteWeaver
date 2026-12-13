@@ -69,18 +69,6 @@ func (h *server) registerAgent(r chi.Router) {
 		if !ok {
 			return
 		}
-		var v controlprotocol.Desired
-		if e := h.s.Get("agent-desired", enrollment.Scope.InstanceID, &v); e == store.ErrNotFound {
-			w.WriteHeader(204)
-			return
-		} else if e != nil {
-			fail(w, 500, "cannot read desired state")
-			return
-		}
-		if v.Scope != enrollment.Scope {
-			fail(w, 409, "desired state belongs to another enrollment")
-			return
-		}
 		after, e := strconv.ParseUint(r.URL.Query().Get("after"), 10, 64)
 		if r.URL.Query().Get("after") == "" {
 			after = 0
@@ -90,23 +78,49 @@ func (h *server) registerAgent(r chi.Router) {
 			fail(w, 400, "invalid generation")
 			return
 		}
-		if v.Generation <= after {
-			if waitStr := r.URL.Query().Get("wait"); waitStr != "" {
-				if waitDur, err := time.ParseDuration(waitStr); err == nil && waitDur > 0 {
-					if waitDur > 25*time.Second {
-						waitDur = 25 * time.Second
-					}
-					h.wakeup.waitDesired(r.Context(), enrollment.Scope.InstanceID, waitDur)
-					if e := h.s.Get("agent-desired", enrollment.Scope.InstanceID, &v); e == nil && v.Scope == enrollment.Scope && v.Generation > after {
-						writeJSON(w, 200, v)
-						return
-					}
+		var waitDur time.Duration
+		if waitStr := r.URL.Query().Get("wait"); waitStr != "" {
+			if d, err := time.ParseDuration(waitStr); err == nil && d > 0 {
+				if d > 25*time.Second {
+					d = 25 * time.Second
 				}
+				waitDur = d
 			}
-			w.WriteHeader(204)
+		}
+		seq := h.wakeup.desiredVersion(enrollment.Scope.InstanceID)
+		var v controlprotocol.Desired
+		if e := h.s.Get("agent-desired", enrollment.Scope.InstanceID, &v); e == nil {
+			if v.Scope != enrollment.Scope {
+				fail(w, 409, "desired state belongs to another enrollment")
+				return
+			}
+			if v.Generation > after {
+				writeJSON(w, 200, v)
+				return
+			}
+		} else if e != store.ErrNotFound {
+			fail(w, 500, "cannot read desired state")
 			return
 		}
-		writeJSON(w, 200, v)
+		if waitDur > 0 {
+			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(waitDur + 15*time.Second))
+			deadline := time.Now().Add(waitDur)
+			for {
+				remaining := time.Until(deadline)
+				if remaining <= 0 {
+					break
+				}
+				if !h.wakeup.waitDesiredSince(r.Context(), enrollment.Scope.InstanceID, seq, remaining) {
+					break
+				}
+				seq = h.wakeup.desiredVersion(enrollment.Scope.InstanceID)
+				if e := h.s.Get("agent-desired", enrollment.Scope.InstanceID, &v); e == nil && v.Scope == enrollment.Scope && v.Generation > after {
+					writeJSON(w, 200, v)
+					return
+				}
+			}
+		}
+		w.WriteHeader(204)
 	})
 	r.Post("/agent/instances/{instanceId}/observations", func(w http.ResponseWriter, r *http.Request) {
 		enrollment, ok := h.agentIdentity(w, r)
@@ -146,7 +160,6 @@ func (h *server) registerAgent(r chi.Router) {
 			fail(w, 500, "cannot persist observation")
 			return
 		}
-		h.wakeup.notifyObservation(enrollment.Scope.InstanceID)
 		w.WriteHeader(204)
 	})
 	r.Post("/agent/instances/{instanceId}/meter-batches", func(w http.ResponseWriter, r *http.Request) {

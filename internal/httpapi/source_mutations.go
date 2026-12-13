@@ -55,16 +55,7 @@ func knownSourceFailureCode(code string) bool {
 }
 
 func (h *server) saveSource(w http.ResponseWriter, r *http.Request) {
-	createOnly := false
-	if r.Method == http.MethodPost {
-		if conditions, supplied := r.Header["If-None-Match"]; supplied {
-			if len(conditions) != 1 || strings.Trim(conditions[0], " \t") != "*" {
-				writeJSON(w, http.StatusBadRequest, map[string]string{"code": "SOURCE_CREATION_PRECONDITION_INVALID", "detail": "source creation requires a single If-None-Match: * precondition"})
-				return
-			}
-			createOnly = true
-		}
-	}
+
 	owner := current(r).Account.ID
 	var input struct {
 		Source
@@ -93,18 +84,8 @@ func (h *server) saveSource(w http.ResponseWriter, r *http.Request) {
 		storeError(w, err)
 		return
 	}
-	// A guarded stable-ID retry must not replace a newer source or fetch its
-	// submitted URL. A missing record remains fenced as expected-absent at commit.
-	if createOnly && err == nil {
-		writeJSON(w, http.StatusPreconditionFailed, map[string]string{"code": "SOURCE_CREATION_CONFLICT", "detail": "source already exists; reopen it before saving"})
-		return
-	}
 	if err == nil && json.Unmarshal(raw, &old) != nil {
 		fail(w, 500, "cannot read source")
-		return
-	}
-	if v.Revision != "" && v.Revision != old.Revision {
-		fail(w, 409, "source changed; reopen it before saving")
 		return
 	}
 	if chi.URLParam(r, "id") != "" && err == store.ErrNotFound {
@@ -144,7 +125,7 @@ func (h *server) saveSource(w http.ResponseWriter, r *http.Request) {
 	if v.Format == "" {
 		v.Format = "auto"
 	}
-	h.applySourceInput(w, r, raw, old, v)
+	h.applySourceInput(w, r, raw, old, v, false)
 }
 func (h *server) refreshSource(w http.ResponseWriter, r *http.Request) {
 	var raw json.RawMessage
@@ -162,18 +143,14 @@ func (h *server) refreshSource(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "source applyMode must be auto or manual")
 		return
 	}
-	if !v.Enabled {
-		fail(w, 409, "source is paused; enable it before refreshing")
-		return
-	}
 	old := v
 	v.Candidate = nil
 	v.LastError = ""
-	h.applySourceInput(w, r, raw, old, v)
+	h.applySourceInput(w, r, raw, old, v, true)
 }
-func (h *server) applySourceInput(w http.ResponseWriter, r *http.Request, raw json.RawMessage, old, v Source) {
+func (h *server) applySourceInput(w http.ResponseWriter, r *http.Request, raw json.RawMessage, old, v Source, forceFetch bool) {
 
-	v, status, err := h.executeSourceInput(r, raw, old, v)
+	v, status, err := h.executeSourceInput(r, raw, old, v, forceFetch)
 	if err != nil {
 		if errors.Is(err, store.ErrConflict) {
 			fail(w, 409, "source or affected selections changed while checking; retry with the current source")
@@ -188,7 +165,7 @@ func (h *server) applySourceInput(w http.ResponseWriter, r *http.Request, raw js
 	}
 	writeJSON(w, status, sourceView(v, false))
 }
-func (h *server) executeSourceInput(r *http.Request, raw json.RawMessage, old, v Source) (Source, int, error) {
+func (h *server) executeSourceInput(r *http.Request, raw json.RawMessage, old, v Source, forceFetch bool) (Source, int, error) {
 	// Never trust submitted or previously persisted failure classification. Each
 	// attempt, including pause and success, derives its own server-owned state.
 	v.LastErrorCode = ""
@@ -205,7 +182,7 @@ func (h *server) executeSourceInput(r *http.Request, raw json.RawMessage, old, v
 	v.Revision = "sr_" + revision
 	status := http.StatusOK
 	var deploymentWrites []store.RecordWrite
-	if v.Enabled {
+	if v.Enabled || forceFetch {
 		checked := time.Now().UTC()
 		v.CheckedAt = &checked
 		err = h.parseSource(r, &v)
@@ -231,7 +208,7 @@ func (h *server) executeSourceInput(r *http.Request, raw json.RawMessage, old, v
 		v.CheckedAt = old.CheckedAt
 	}
 	writes := append(deploymentWrites, store.RecordWrite{Kind: store.TenantKind(v.OwnerID, "sources"), ID: v.ID, Value: v})
-	if err := h.s.CompareSetsAndPutRecords(inputs.compares(), inputs.sets, writes); err != nil {
+	if err := h.s.CompareAndPutRecords(nil, writes); err != nil {
 		return v, 0, err
 	}
 	return v, status, nil
@@ -313,7 +290,7 @@ func (h *server) refreshDueSubscriptions(ctx context.Context, now time.Time) {
 			attempt, cancel := context.WithTimeout(ctx, 20*time.Second)
 			request, err := http.NewRequestWithContext(attempt, http.MethodGet, "http://localhost/", nil)
 			if err == nil {
-				_, _, _ = h.executeSourceInput(request, raw, before, source)
+				_, _, _ = h.executeSourceInput(request, raw, before, source, false)
 			}
 			cancel()
 		}

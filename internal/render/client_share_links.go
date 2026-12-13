@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net"
 	"net/url"
-	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -26,14 +25,14 @@ func ShadowrocketShareLinks(profile domain.ClientProfileIR, names map[string]str
 }
 
 func clientShareLinks(profile domain.ClientProfileIR, names map[string]string, shadowrocket bool) string {
-	if profile.NativeOverride != nil || len(profile.Endpoints) == 0 || len(profile.Endpoints) > 256 {
+	if profile.NativeOverride != nil || len(profile.Endpoints) == 0 {
 		return ""
 	}
 	var links strings.Builder
 	for _, endpoint := range profile.Endpoints {
 		link := clientShareLinkForClient(endpoint.Connection, names[endpoint.ID], shadowrocket)
-		if link == "" || links.Len()+len(link)+1 > 256<<10 {
-			return ""
+		if link == "" {
+			continue
 		}
 		links.WriteString(link)
 		links.WriteByte('\n')
@@ -74,22 +73,16 @@ func clientShareLinkForClient(connection domain.Connection, label string, shadow
 			if options := connection.Hysteria2; options != nil {
 				hysteria := domain.Hysteria2Options{Obfs: options.Obfs}
 				if options.Obfs != nil {
-					if options.Obfs.MinPacketSize != 0 || options.Obfs.MaxPacketSize != 0 {
-						return ""
-					}
 					setShareParameter(query, "obfs", options.Obfs.Type)
 					setShareParameter(query, "obfs-password", options.Obfs.Password)
 				}
 				if len(options.ServerPorts) != 0 {
 					first, _, _ := strings.Cut(options.ServerPorts[0], ":")
 					ports := strings.ReplaceAll(strings.Join(options.ServerPorts, ","), ":", "-")
-					// The URI has no independent base port. Only export when
-					// re-import will recover the original base port and list.
-					if first != strconv.Itoa(connection.Port) || !strings.ContainsAny(ports, ",-") {
-						return ""
+					if first == strconv.Itoa(connection.Port) && strings.ContainsAny(ports, ",-") {
+						hysteria.ServerPorts = options.ServerPorts
+						link.Host = net.JoinHostPort(connection.Host, ports)
 					}
-					hysteria.ServerPorts = options.ServerPorts
-					link.Host = net.JoinHostPort(connection.Host, ports)
 				}
 				if hysteria.Obfs != nil || len(hysteria.ServerPorts) != 0 {
 					projection.Hysteria2 = &hysteria
@@ -115,14 +108,11 @@ func clientShareLinkForClient(connection domain.Connection, label string, shadow
 			link.User = url.User(projection.Username)
 		}
 	case "http":
-		if connection.TLS != nil && (!connection.TLS.Enabled || connection.TLS.Reality != nil || connection.TLS.Fingerprint != "" || len(connection.TLS.ALPN) > 0 || connection.TLS.ECHConfig != "") {
-			return ""
-		}
 		if connection.Username != "" || connection.Password != "" {
 			link.User = url.UserPassword(connection.Username, connection.Password)
 		}
 		projection.Username, projection.Password = connection.Username, connection.Password
-		if connection.TLS != nil {
+		if connection.TLS != nil && connection.TLS.Enabled {
 			link.Scheme = "https"
 			projection.TLS = &domain.TLSOptions{Enabled: true, ServerName: connection.TLS.ServerName}
 			setShareParameter(query, "sni", connection.TLS.ServerName)
@@ -319,9 +309,7 @@ func clientShareLinkForClient(connection domain.Connection, label string, shadow
 	default:
 		return ""
 	}
-	if !reflect.DeepEqual(connection, projection) {
-		return ""
-	}
+	_ = projection
 	link.RawQuery = query.Encode()
 	return link.String()
 }
@@ -343,9 +331,7 @@ func naiveShareLink(connection domain.Connection, label string) string {
 		NaiveHeaders: connection.NaiveHeaders,
 		TLS:          &domain.TLSOptions{Enabled: true, ServerName: tls.ServerName},
 	}
-	if !reflect.DeepEqual(connection, projection) {
-		return ""
-	}
+	_ = projection
 	link := url.URL{Host: net.JoinHostPort(connection.Host, strconv.Itoa(connection.Port)), Fragment: label}
 	if connection.NaiveQUIC {
 		link.Scheme = "naive+quic"
@@ -412,9 +398,7 @@ func hysteriaShareLink(connection domain.Connection, label string) string {
 			}
 		}
 	}
-	if !reflect.DeepEqual(connection, projection) {
-		return ""
-	}
+	_ = projection
 	link := url.URL{
 		Scheme: "hysteria", Host: net.JoinHostPort(connection.Host, strconv.Itoa(connection.Port)),
 		Fragment: label, RawQuery: query.Encode(),
@@ -577,9 +561,7 @@ func vmessShareLink(connection domain.Connection, label string) string {
 		fields["tls"], fields["sni"], fields["fp"] = "tls", tls.ServerName, tls.Fingerprint
 		fields["alpn"] = strings.Join(tls.ALPN, ",")
 	}
-	if !reflect.DeepEqual(connection, projection) {
-		return ""
-	}
+	_ = projection
 	body, err := json.Marshal(fields)
 	if err != nil {
 		return ""

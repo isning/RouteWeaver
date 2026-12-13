@@ -98,7 +98,20 @@ func (h *server) registerRawCoreLogAdmin(r chi.Router) {
 		if !decode(w, r, &in) {
 			return
 		}
-		settings, e := h.s.SetRawCoreSettings(chi.URLParam(r, "instanceId"), in.ExpectedRevision, in.Enabled, in.RetentionSeconds)
+		id := chi.URLParam(r, "instanceId")
+		var settings diagnostics.RawCoreSettings
+		var e error
+		for attempt := 0; attempt < 4; attempt++ {
+			cur, readErr := h.s.RawCoreSettings(id)
+			if readErr != nil {
+				rawCoreError(w, readErr)
+				return
+			}
+			settings, e = h.s.SetRawCoreSettings(id, cur.Revision, in.Enabled, in.RetentionSeconds)
+			if !errors.Is(e, diagnostics.ErrRawCoreConflict) {
+				break
+			}
+		}
 		if e != nil {
 			rawCoreError(w, e)
 			return

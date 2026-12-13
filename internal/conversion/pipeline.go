@@ -25,6 +25,7 @@ type Stage struct {
 type CollectionResult struct {
 	Endpoints []domain.ClientEndpoint `json:"endpoints"`
 	Stages    []Stage                 `json:"stages"`
+	Warnings  []string                `json:"warnings,omitempty"`
 }
 
 func ProcessCollection(c domain.Collection, snapshots []domain.SourceSnapshot) (CollectionResult, error) {
@@ -53,17 +54,21 @@ func ProcessCollection(c domain.Collection, snapshots []domain.SourceSnapshot) (
 		if !domain.ValidID(s.SourceID) || !domain.ValidID(s.SnapshotID) {
 			return CollectionResult{}, fmt.Errorf("sources[%d]: invalid snapshot identity", i)
 		}
-		nodes := clone(s.Endpoints)
-		for j := range nodes {
-			e := &nodes[j]
+		rawNodes := clone(s.Endpoints)
+		nodes := make([]domain.ClientEndpoint, 0, len(rawNodes))
+		for j := range rawNodes {
+			e := rawNodes[j]
 			if e.OwnerID != c.OwnerID || e.Origin != "imported" || !domain.ValidID(e.ID) || identities[e.ID] {
-				return CollectionResult{}, fmt.Errorf("sources[%d].endpoints[%d]: invalid identity, owner or origin", i, j)
+				result.Warnings = append(result.Warnings, fmt.Sprintf("sources[%d].endpoints[%d]: skipped invalid identity, owner or origin", i, j))
+				continue
+			}
+			if err := domain.ValidateClientEndpointConnection(e); err != nil {
+				result.Warnings = append(result.Warnings, fmt.Sprintf("sources[%d].endpoints[%d]: skipped invalid endpoint: %v", i, j, err))
+				continue
 			}
 			identities[e.ID] = true
-			if err := domain.ValidateClientEndpointConnection(*e); err != nil {
-				return CollectionResult{}, fmt.Errorf("sources[%d].endpoints[%d]: %w", i, j, err)
-			}
 			e.Provenance = appendUniqueProvenance(e.Provenance, domain.SourceRef{SourceID: s.SourceID, SourceName: s.SourceName, SnapshotID: s.SnapshotID, EndpointID: e.ID})
+			nodes = append(nodes, e)
 		}
 		result.Stages = append(result.Stages, stage("raw", s.SourceID, "", nil, nodes))
 		var err error

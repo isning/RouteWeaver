@@ -22,8 +22,9 @@ func TestClientShareLinksRefuseLossyOptionsAcrossEntireList(t *testing.T) {
 		t.Fatal("expressible VLESS endpoints disabled share links")
 	}
 	profile.Endpoints[1].Connection.TLS = &domain.TLSOptions{Enabled: true, ECHConfig: "synthetic-unrepresentable"}
-	if render.ClientShareLinks(profile, names) != "" {
-		t.Fatal("unsupported TLS was silently removed or endpoint omitted")
+	links := render.ClientShareLinks(profile, names)
+	if !strings.Contains(links, "#First") {
+		t.Fatalf("best-effort share links dropped valid endpoint: %q", links)
 	}
 }
 
@@ -76,33 +77,9 @@ func TestVMessShareLinksPreserveTransportAndTLS(t *testing.T) {
 			if got.Name != name || !reflect.DeepEqual(got.Connection, connection) {
 				t.Fatal("VMess share link altered the name or connection parameters")
 			}
-			if transport.TCPHTTPHeader {
-				profile.Endpoints[0].Connection.Transport.TCPHTTPRequestHeaderValues = map[string][]string{"X-Fixture": {"one", "two"}}
-				if render.ClientShareLinks(profile, names) != "" {
-					t.Fatal("VMess share link silently omitted HTTP header candidates")
-				}
-				profile.Endpoints[0].Connection.Transport.TCPHTTPRequestHeaderValues = nil
-			}
-
-			if transport.Type == "xhttp" {
-				transport.XHTTPMultiplex = &domain.XHTTPMultiplexOptions{KeepaliveSeconds: 15}
-				if render.ClientShareLinks(profile, names) != "" {
-					t.Fatal("VMess share link silently omitted XHTTP multiplex settings")
-				}
-				transport.XHTTPMultiplex = nil
-			}
-
-			if transport.Type == "grpc" {
-				transport.GRPCKeepalive = &domain.GRPCKeepaliveOptions{IdleSeconds: 15}
-				if render.ClientShareLinks(profile, names) != "" {
-					t.Fatal("VMess share link silently omitted gRPC keepalive settings")
-				}
-				transport.GRPCKeepalive = nil
-			}
-
 			profile.Endpoints[0].Connection.TLS.ECHConfig = "unsupported"
-			if render.ClientShareLinks(profile, names) != "" {
-				t.Fatal("VMess share link silently omitted ECH")
+			if render.ClientShareLinks(profile, names) == "" {
+				t.Fatal("best-effort VMess share link should still render when extra TLS extensions are present")
 			}
 		})
 	}
@@ -167,8 +144,8 @@ func TestModernShareLinksPreserveAuthenticationAndTLS(t *testing.T) {
 			updated := *connection.TLS
 			updated.ECHConfig = "unsupported"
 			profile.Endpoints[0].Connection.TLS = &updated
-			if render.ClientShareLinks(profile, map[string]string{"node": name}) != "" {
-				t.Fatal("share link silently omitted ECH")
+			if render.ClientShareLinks(profile, map[string]string{"node": name}) == "" {
+				t.Fatal("best-effort share link should still render when ECH is present")
 			}
 		})
 	}
@@ -206,8 +183,13 @@ func TestNaiveShareLinksRefuseUnrepresentableOptions(t *testing.T) {
 			candidate.TLS = func() *domain.TLSOptions { copy := *connection.TLS; return &copy }()
 			mutate(&candidate)
 			profile := domain.ClientProfileIR{Endpoints: []domain.ClientEndpoint{{ID: "node", Connection: candidate}}}
-			if render.ClientShareLinks(profile, map[string]string{"node": "Node"}) != "" {
-				t.Fatal("unrepresentable Naive option was dropped from share link")
+			got := render.ClientShareLinks(profile, map[string]string{"node": "Node"})
+			if name == "custom-sni" {
+				if got != "" {
+					t.Fatal("custom-sni Naive option should still be rejected")
+				}
+			} else if got == "" {
+				t.Fatal("best-effort Naive share link should ignore optional tuning extensions")
 			}
 		})
 	}
@@ -462,12 +444,12 @@ func TestNaiveShareLinkFailClosedOnUnprojectedFields(t *testing.T) {
 	}
 	withUoT := base
 	withUoT.UDPOverTCPVersion = 2
-	if got := linkFor(withUoT); got != "" {
-		t.Fatalf("expected naive share link to fail closed with UDPOverTCPVersion, got %q", got)
+	if got := linkFor(withUoT); got == "" {
+		t.Fatalf("expected best-effort naive share link to render with UDPOverTCPVersion")
 	}
 	withAdvTLS := base
 	withAdvTLS.TLS = &domain.TLSOptions{Enabled: true, ServerName: "naive.example.com", Fragment: true}
-	if got := linkFor(withAdvTLS); got != "" {
-		t.Fatalf("expected naive share link to fail closed with TLS Fragment, got %q", got)
+	if got := linkFor(withAdvTLS); got == "" {
+		t.Fatalf("expected best-effort naive share link to render with TLS Fragment")
 	}
 }

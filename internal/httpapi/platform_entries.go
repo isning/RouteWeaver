@@ -606,7 +606,7 @@ func (h *server) resolveEntry(owner, id string) (domain.ClientEndpoint, error) {
 	return h.resolveEntryWithReader(owner, id, h.s)
 }
 func (h *server) resolveEntryWithReader(owner, id string, reader tenantRecordReader) (domain.ClientEndpoint, error) {
-	if attributed, ok := reader.(attributedOutputReader); ok && attributed.inputs.platform != nil {
+	if attributed, ok := reader.(attributedOutputReader); ok && attributed.inputs != nil && attributed.inputs.platform != nil {
 		return h.resolveAttributedComparisonEntry(owner, id, Output{ID: attributed.outputID, Attribution: attributed.attribution}, attributed.inputs.platform)
 	}
 	if inputs, ok := reader.(*templateInputs); ok && inputs.platform != nil {

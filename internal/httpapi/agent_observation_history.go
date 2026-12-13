@@ -61,8 +61,9 @@ func (h *server) recordAgentObservation(desired controlprotocol.Desired, enrollm
 	if err := h.s.CompareAndPutRecords(compares, writes); err != nil {
 		return err
 	}
+	h.wakeup.notifyObservation(desired.InstanceID)
 	if state.Phase == controlprotocol.ObservedConformant && state.NativeChecked && !state.RecoveryRequired {
-		h.reconcileAppliedInstanceDeployment(desired)
+		h.closeSupersededBudgetsForDesired(desired, time.Now().UTC())
 	}
 	return nil
 }

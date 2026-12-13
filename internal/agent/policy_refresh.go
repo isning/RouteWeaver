@@ -58,7 +58,7 @@ func (r *Reconciler) ApplyPolicyRefresh(ctx context.Context, update controlproto
 			return r.out(errors.New("service intent changed without new generation"))
 		}
 	}
-	if update.Lease.Revision != r.effectivePolicy().Lease.Revision || !update.Lease.IssuedAt.After(r.disk.PolicyIssuedHighWater) || leaseDecision(update.Lease, r.options.Now(), r.disk.LastWallTime, r.options.MaxLease) != "allowed" {
+	if update.Lease.Revision != r.effectivePolicy().Lease.Revision || !update.Lease.IssuedAt.After(r.disk.PolicyIssuedHighWater) || r.evaluateLease(update.Lease, r.options.Now()) != "allowed" {
 		return r.out(ErrLeaseBlocked)
 	}
 	oldRefresh, oldLatest, oldHigh := r.disk.PolicyRefresh, r.disk.LatestPolicy, r.disk.PolicyIssuedHighWater

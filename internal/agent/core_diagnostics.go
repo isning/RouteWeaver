@@ -21,6 +21,7 @@ type CoreDiagnostics struct {
 	flushMu          sync.Mutex
 	root             string
 	lock             *os.File
+	closed           bool
 	scope            Scope
 	queue            []diagnostics.CoreEvent
 	omitted, dropped uint32
@@ -78,17 +79,26 @@ func OpenCoreDiagnostics(root string, scope Scope) (*CoreDiagnostics, error) {
 	}
 	return w, nil
 }
+func (w *CoreDiagnostics) releaseLock() error {
+	w.mu.Lock()
+	lock := w.lock
+	w.lock = nil
+	w.mu.Unlock()
+	if lock == nil {
+		return nil
+	}
+	return unlockRoot(lock)
+}
+
 func (w *CoreDiagnostics) Close() error {
+	w.mu.Lock()
+	w.closed = true
+	w.mu.Unlock()
 	if !w.flushMu.TryLock() {
 		return errors.New("core diagnostic delivery has not quiesced")
 	}
 	defer w.flushMu.Unlock()
-	if w.lock == nil {
-		return nil
-	}
-	e := unlockRoot(w.lock)
-	w.lock = nil
-	return e
+	return w.releaseLock()
 }
 func coreCount(n *uint32) {
 	if *n < diagnostics.CoreCounterLimit {
@@ -188,8 +198,21 @@ func (b *coreLineWriter) Close() error {
 
 func (w *CoreDiagnostics) Flush(ctx context.Context, tr CoreDiagnosticTransport) error {
 	w.flushMu.Lock()
-	defer w.flushMu.Unlock()
-	if w.lock == nil || tr == nil {
+	defer func() {
+		w.flushMu.Unlock()
+		w.mu.Lock()
+		needRelease := w.closed && w.lock != nil
+		w.mu.Unlock()
+		if needRelease {
+			w.flushMu.Lock()
+			_ = w.releaseLock()
+			w.flushMu.Unlock()
+		}
+	}()
+	w.mu.Lock()
+	closed := w.closed || w.lock == nil
+	w.mu.Unlock()
+	if closed || tr == nil {
 		return errors.New("core diagnostics closed or missing transport")
 	}
 	if w.disk.Pending == nil {

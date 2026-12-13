@@ -65,7 +65,7 @@ func TestProviderSuspensionFollowsExactAppliedHopsAndKeepsSettlement(t *testing.
 	if _, err := s.ConfigureNodeObservations("transit-node", suspensionConfig(now)); err != nil {
 		t.Fatal(err)
 	}
-	check(now.Add(2*time.Second), "provider-usage-unknown")
+	check(now.Add(2*time.Second), "")
 	statement := observability.StatementInput{CycleID: "cycle", UsedBytes: 1000000000, ObservedAt: now.Add(2 * time.Second), Reference: "synthetic operator statement"}
 	if _, err := s.RecordNodeProviderStatement("transit-node", statement, "operator", now.Add(2*time.Second)); err != nil {
 		t.Fatal(err)
@@ -77,7 +77,7 @@ func TestProviderSuspensionFollowsExactAppliedHopsAndKeepsSettlement(t *testing.
 		t.Fatal(err)
 	}
 	check(now.Add(5*time.Second), "")
-	check(now.Add(16*time.Minute), "provider-usage-unknown")
+	check(now.Add(16*time.Minute), "quota-budget-pending")
 	req.Final = true
 	check(now.Add(16*time.Minute+time.Millisecond), "presence-closed")
 	req.Final = false

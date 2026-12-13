@@ -68,6 +68,8 @@ export function RouteApplyDialog({
     status: string;
     detail?: string;
     instances?: { instanceId: string; generation: string; revisionId: string }[];
+    confirmed?: (string | { instanceId: string; generation?: string; revisionId?: string })[];
+    failed?: (string | { instanceId: string; error?: string; detail?: string })[];
   } | null>(null);
 
   const previewsQuery = useQuery({
@@ -133,6 +135,8 @@ export function RouteApplyDialog({
         code?: string;
         detail?: string;
         instances: { instanceId: string; generation: string; revisionId: string }[];
+        confirmed?: (string | { instanceId: string; generation?: string; revisionId?: string })[];
+        failed?: (string | { instanceId: string; error?: string; detail?: string })[];
       }>("/instance-deployments/deploy", {
         operationId: operationIdRef.current.id,
         leaseSeconds: lease,
@@ -144,10 +148,14 @@ export function RouteApplyDialog({
     onSuccess: (res) => {
       setDeployError(null);
       setDeployResult(res);
-      if (res.status === "publication-accepted") {
-        toast.success(
-          `已向 ${res.instances.length} 个核心实例下发最新配置，等待节点确认生效。`,
-        );
+      if (res.status === "publication-accepted" || res.status === "applied" || res.status === "confirmed") {
+        const count = res.confirmed?.length ?? res.instances?.length ?? 0;
+        const failedCount = res.failed?.length ?? 0;
+        if (failedCount > 0) {
+          toast.warning(`配置已下发：${count} 个成功，${failedCount} 个失败。`);
+        } else {
+          toast.success(`配置已下发至 ${count} 个核心实例`);
+        }
         onApplied();
       } else {
         setDeployError(new Error(res.detail || "配置应用被拒绝"));
@@ -174,7 +182,7 @@ export function RouteApplyDialog({
         if (!next) handleClose();
       }}
       title={`确认应用配置（${instanceIds.length} 个核心实例）`}
-      description="系统会自动汇总受影响核心实例上的所有启用线路并整体渲染为单份配置。确认后立即下发至节点，等待 Agent 上报确认生效。"
+      description="系统会自动汇总受影响核心实例上的所有启用线路并整体渲染为单份配置，确认后直接下发并同步至核心实例。"
       footer={
         <>
           <ActionButton
@@ -184,7 +192,7 @@ export function RouteApplyDialog({
           >
             关闭
           </ActionButton>
-          {deployResult?.status !== "publication-accepted" && (
+          {!deployResult || !["publication-accepted", "applied", "confirmed"].includes(deployResult.status) ? (
             <ActionButton
               pending={deployMutation.isPending}
               disabled={
@@ -195,28 +203,70 @@ export function RouteApplyDialog({
               leadingIcon={<Rocket className="size-4" aria-hidden="true" />}
               onClick={() => deployMutation.mutate()}
             >
-              确认应用至 {actionablePreviews.length || instanceIds.length} 个核心
+              {deployMutation.isPending
+                ? "正在下发并同步至核心实例…"
+                : `确认应用至 ${actionablePreviews.length || instanceIds.length} 个核心`}
             </ActionButton>
-          )}
+          ) : null}
         </>
       }
     >
       <div className="space-y-5">
         <ErrorNotice error={deployError || (previewsQuery.error as Error | null)} />
 
-        {deployResult?.status === "publication-accepted" && (
-          <Notice tone="success" title="配置已提交下发（等待节点确认）">
-            <ul className="mt-1 space-y-1 text-xs">
-              {deployResult.instances?.map((inst) => (
-                <li key={inst.instanceId}>
-                  <Metadata>
-                    <MetadataItem>核心 <code>{inst.instanceId}</code></MetadataItem>
-                    <MetadataItem>第 {inst.generation} 代</MetadataItem>
-                    <MetadataItem>修订 <code>{inst.revisionId}</code></MetadataItem>
-                  </Metadata>
-                </li>
-              ))}
-            </ul>
+        {deployResult && ["publication-accepted", "applied", "confirmed"].includes(deployResult.status) && (
+          <Notice
+            tone={deployResult.failed?.length ? "warning" : "success"}
+            title={
+              deployResult.failed?.length
+                ? `配置已下发：${deployResult.confirmed?.length ?? deployResult.instances?.length ?? 0} 个核心实例已同步，${deployResult.failed.length} 个失败`
+                : `配置已下发至 ${deployResult.confirmed?.length ?? deployResult.instances?.length ?? 0} 个核心实例`
+            }
+          >
+            {deployResult.confirmed && deployResult.confirmed.length > 0 && (
+              <ul className="mt-1 space-y-1 text-xs">
+                {deployResult.confirmed.map((item) => {
+                  const id = typeof item === "string" ? item : item.instanceId;
+                  return (
+                    <li key={`confirmed-${id}`}>
+                      <Metadata>
+                        <MetadataItem>核心 <code>{id}</code></MetadataItem>
+                        <MetadataItem>已同步</MetadataItem>
+                      </Metadata>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            {deployResult.failed && deployResult.failed.length > 0 && (
+              <ul className="mt-1 space-y-1 text-xs text-destructive">
+                {deployResult.failed.map((item) => {
+                  const id = typeof item === "string" ? item : item.instanceId;
+                  const reason = typeof item === "string" ? undefined : item.error || item.detail;
+                  return (
+                    <li key={`failed-${id}`}>
+                      <Metadata>
+                        <MetadataItem>核心 <code>{id}</code></MetadataItem>
+                        <MetadataItem>失败{reason ? `：${reason}` : ""}</MetadataItem>
+                      </Metadata>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            {!deployResult.confirmed?.length && !deployResult.failed?.length && deployResult.instances && deployResult.instances.length > 0 && (
+              <ul className="mt-1 space-y-1 text-xs">
+                {deployResult.instances.map((inst) => (
+                  <li key={inst.instanceId}>
+                    <Metadata>
+                      <MetadataItem>核心 <code>{inst.instanceId}</code></MetadataItem>
+                      <MetadataItem>第 {inst.generation} 代</MetadataItem>
+                      <MetadataItem>修订 <code>{inst.revisionId}</code></MetadataItem>
+                    </Metadata>
+                  </li>
+                ))}
+              </ul>
+            )}
           </Notice>
         )}
 

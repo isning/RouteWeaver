@@ -182,6 +182,10 @@ func runHostInstance(ctx context.Context, root string, o HostServiceOptions, a c
 		}
 		defer worker.Close()
 	}
-	_, err = RunDriver(ctx, reconciler, transport, meter, DriverOptions{CoreDiagnostics: diagnostics, RawCoreLogs: raw, Diagnostics: worker, PollInterval: time.Second, LeaseInterval: 250 * time.Millisecond, Continuous: true, AdmissionCacheTTL: o.AdmissionCacheTTL, OnTransportError: o.OnError})
+	leaseInterval := 250 * time.Millisecond
+	if o.FailOpenOnLeaseExpiry {
+		leaseInterval = 5 * time.Second
+	}
+	_, err = RunDriver(ctx, reconciler, transport, meter, DriverOptions{CoreDiagnostics: diagnostics, RawCoreLogs: raw, Diagnostics: worker, PollInterval: time.Second, LeaseInterval: leaseInterval, Continuous: true, AdmissionCacheTTL: o.AdmissionCacheTTL, OnTransportError: o.OnError})
 	return err
 }

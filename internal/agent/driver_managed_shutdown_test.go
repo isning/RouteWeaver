@@ -224,9 +224,15 @@ func testDriverManagedCollectionShutdown(t *testing.T, initialFailure, finalFail
 		}
 	}
 	tr := &shutdownCollectionTransport{driverTransport: driverTransport{desired: &d}}
+	transportErrs := make(chan error, 8)
 	started = true
 	go func() {
-		state, err := RunDriver(ctx, r, tr, spool, DriverOptions{Continuous: true, PollInterval: time.Millisecond, LeaseInterval: time.Millisecond})
+		state, err := RunDriver(ctx, r, tr, spool, DriverOptions{Continuous: true, PollInterval: time.Millisecond, LeaseInterval: time.Millisecond, OnTransportError: func(e error) {
+			select {
+			case transportErrs <- e:
+			default:
+			}
+		}})
 		done <- shutdownCollectionResult{state: state, err: err}
 	}()
 	wait := func(ch <-chan struct{}, message string) {
@@ -237,7 +243,24 @@ func testDriverManagedCollectionShutdown(t *testing.T, initialFailure, finalFail
 			t.Fatal(message)
 		}
 	}
-	if !initialFailure {
+	if initialFailure {
+		// Runtime collection failure must only report via OnTransportError and never kill the running proxy.
+		select {
+		case gotErr := <-transportErrs:
+			var syntax *json.SyntaxError
+			if !errors.As(gotErr, &syntax) {
+				t.Fatalf("unexpected runtime collection error: %v", gotErr)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("runtime collection failure was not reported")
+		}
+		select {
+		case res := <-done:
+			t.Fatalf("driver exited and stopped proxy on runtime collection error: %+v", res)
+		case <-time.After(30 * time.Millisecond):
+		}
+		cancel()
+	} else {
 		wait(fixture.collecting, "driver did not enter live counter collection")
 		wait(fixture.observing, "driver did not enter the observation barrier")
 		cancel()
@@ -277,9 +300,7 @@ func testDriverManagedCollectionShutdown(t *testing.T, initialFailure, finalFail
 		if !errors.As(result.err, &syntax) {
 			t.Fatalf("genuine journal failure was lost: %v", result.err)
 		}
-		if initialFailure && ctx.Err() != nil {
-			t.Fatal("collection failure only surfaced after parent cancellation")
-		}
+
 	} else {
 		if result.err != nil {
 			t.Fatalf("parent cancellation became a collection failure: %v", result.err)

@@ -62,6 +62,10 @@ func installNotificationReadObserver(t *testing.T, s *Store) *notificationReadOb
 		db.Close()
 		t.Fatal(err)
 	}
+	if s.readerDB != nil {
+		_ = s.readerDB.Close()
+		s.readerDB = nil
+	}
 	s.db = db
 	return o
 }

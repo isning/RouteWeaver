@@ -61,7 +61,7 @@ type hostWorkerResult struct {
 }
 
 func validateHostAssignments(m controlprotocol.HostAssignments, o HostDriverOptions) error {
-	if m.NodeID != o.NodeID || m.EnrollmentEpoch != o.EnrollmentEpoch || !time.Now().Before(m.ExpiresAt) || m.Instances == nil || len(m.Instances) > controlprotocol.MaxHostInstances {
+	if m.NodeID != o.NodeID || m.EnrollmentEpoch != o.EnrollmentEpoch || (!o.FailOpenOnLeaseExpiry && !time.Now().Before(m.ExpiresAt)) || m.Instances == nil || len(m.Instances) > controlprotocol.MaxHostInstances {
 		return errors.New("host assignment scope invalid or expired")
 	}
 	seen := map[string]bool{}
@@ -126,6 +126,7 @@ func RunHostDriver(parent context.Context, tr HostControlPlaneTransport, o HostD
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	var expires time.Time
+	consecutiveAuthFailures := 0
 	for {
 		select {
 		case <-ctx.Done():
@@ -166,11 +167,33 @@ func RunHostDriver(parent context.Context, tr HostControlPlaneTransport, o HostD
 			if err != nil {
 				var failure *TransportError
 				if errors.As(err, &failure) && (failure.Status == 401 || failure.Status == 403) {
-					stopErr := stopAll()
-					if stopErr != nil {
-						return stopErr
+					consecutiveAuthFailures++
+					if o.OnTransportError != nil {
+						o.OnTransportError(err)
 					}
-					return errors.New("host agent authorization revoked or expired")
+					if consecutiveAuthFailures >= 3 {
+						stopErr := stopAll()
+						if stopErr != nil {
+							return stopErr
+						}
+						return errors.New("host agent authorization revoked or expired")
+					}
+					if ctx.Err() != nil {
+						return stopAll()
+					}
+					if !o.FailOpenOnLeaseExpiry && !expires.IsZero() && !time.Now().Before(expires) {
+						return stopAll()
+					}
+					if o.FailOpenOnLeaseExpiry {
+						timer.Reset(o.PollInterval)
+					} else {
+						if o.FailOpenOnLeaseExpiry {
+				timer.Reset(o.PollInterval)
+			} else {
+				timer.Reset(hostPollDelay(o.PollInterval, expires))
+			}
+					}
+					continue
 				}
 				if ctx.Err() != nil {
 					return stopAll()
@@ -189,6 +212,7 @@ func RunHostDriver(parent context.Context, tr HostControlPlaneTransport, o HostD
 				}
 				continue
 			}
+			consecutiveAuthFailures = 0
 			if err = validateHostAssignments(manifest, o); err != nil {
 				if o.OnTransportError != nil {
 					o.OnTransportError(err)
@@ -205,7 +229,13 @@ func RunHostDriver(parent context.Context, tr HostControlPlaneTransport, o HostD
 			}
 			expires = manifest.ExpiresAt
 			if o.ObserveHost != nil {
-				observationCtx, stopObservation := context.WithDeadline(ctx, expires)
+				var observationCtx context.Context
+				var stopObservation context.CancelFunc
+				if o.FailOpenOnLeaseExpiry {
+					observationCtx, stopObservation = context.WithTimeout(ctx, 5*time.Second)
+				} else {
+					observationCtx, stopObservation = context.WithDeadline(ctx, expires)
+				}
 				err := o.ObserveHost(observationCtx)
 				stopObservation()
 				if err != nil && o.OnTransportError != nil {

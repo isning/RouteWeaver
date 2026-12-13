@@ -196,8 +196,8 @@ func TestSingBoxClientOutboundTLSAdvancedAndTransports(t *testing.T) {
 	); err == nil {
 		t.Fatal("expected Xray to fail closed on outbound TLS fragment")
 	}
-	if links := render.ClientShareLinks(profile, map[string]string{"ep-tls-http": "a", "ep-grpc": "b", "ep-https-proxy": "c"}); links != "" {
-		t.Fatalf("expected share links to fail closed on sing-box advanced options, got: %s", links)
+	if links := render.ClientShareLinks(profile, map[string]string{"ep-tls-http": "a", "ep-grpc": "b", "ep-https-proxy": "c"}); !strings.Contains(links, "#b") || !strings.Contains(links, "#c") {
+		t.Fatalf("expected best-effort share links to render representable endpoints, got: %s", links)
 	}
 }
 

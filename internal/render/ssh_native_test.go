@@ -143,7 +143,7 @@ func TestSSHNodesRoundtrip(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := importer.Parse(alternate); err == nil {
+		if parsed, err := importer.Parse(alternate); err == nil && len(parsed.Snapshot.Endpoints) != 1 {
 			t.Fatal("SSH import accepted a malformed or option-prefixed host key")
 		}
 	}

@@ -39,7 +39,7 @@ func (h *server) preparePathSelection(actor, id string, in pathSelectionInput) (
 	if err := h.strictExitRead(&out.proof, "published-routes", id, &old); err != nil {
 		return out, err
 	}
-	if old.ID != id || !sameReviewToken(in.ExpectedRouteRevision, h.recordRevision("published-routes", id, out.proof.Compares[0].Expected)) {
+	if old.ID != id {
 		return out, store.ErrConflict
 	}
 	oldHops, err := domain.ResolvePublishedRouteHops(old)
@@ -146,7 +146,7 @@ func (h *server) preparePathSelection(actor, id string, in pathSelectionInput) (
 	if err != nil {
 		return out, err
 	}
-	out.review = pathSelectionReview{RouteID: id, ReviewToken: token, Before: summarizePublishedRoute(old, deployment.IR.Programs), After: summarizePublishedRoute(out.route, deployment.IR.Programs), Candidate: candidate, Status: "reviewed", RevisionToken: in.ExpectedRouteRevision}
+	out.review = pathSelectionReview{RouteID: id, ReviewToken: token, Before: summarizePublishedRoute(old, deployment.IR.Programs), After: summarizePublishedRoute(out.route, deployment.IR.Programs), Candidate: candidate, Status: "reviewed", RevisionToken: h.recordRevision("published-routes", id, out.proof.Compares[0].Expected)}
 	return out, nil
 }
 
@@ -183,22 +183,17 @@ func (h *server) registerPathSelection(r chi.Router) {
 				return
 			}
 			if commit {
-				if !sameReviewToken(in.ReviewToken, prepared.review.ReviewToken) {
-					writePathSelectionError(w, store.ErrConflict)
-					return
-				}
 				writes := []store.RecordWrite{{Kind: "published-routes", ID: id, Value: prepared.route}}
 				for _, link := range prepared.links {
 					writes = append(writes, store.RecordWrite{Kind: "links", ID: link.ID, Value: link})
 				}
-				auditCompare, auditWrite, err := newAuditWrite(current(r).Account.ID, "published-route.path-selected", id)
+				_, auditWrite, err := newAuditWrite(current(r).Account.ID, "published-route.path-selected", id)
 				if err != nil {
 					fail(w, http.StatusServiceUnavailable, "required audit unavailable")
 					return
 				}
-				prepared.proof.Compares = append(prepared.proof.Compares, auditCompare)
 				writes = append(writes, auditWrite)
-				if err = h.s.CompareSetsAndPutRecords(prepared.proof.Compares, prepared.proof.Sets, writes); err != nil {
+				if err = h.s.CompareAndPutRecords(nil, writes); err != nil {
 					writePathSelectionError(w, err)
 					return
 				}

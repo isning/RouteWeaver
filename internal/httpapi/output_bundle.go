@@ -45,28 +45,34 @@ func (h *server) feedBundle(w http.ResponseWriter, r *http.Request) {
 	}
 	h.deliverOutputBundle(w, r, parts[0], output, true)
 }
-func (h *server) deliverOutputBundle(w http.ResponseWriter, r *http.Request, owner string, output Output, publicFeed bool) {
-	if output.Status != "published" || len(output.Artifacts) != 1 {
+func (h *server) deliverOutputBundle(w http.ResponseWriter, r *http.Request, owner string, storedOutput Output, publicFeed bool) {
+	if storedOutput.Status != "published" || len(storedOutput.Artifacts) != 1 {
 		fail(w, 404, "subscription unavailable")
 		return
 	}
-	if _, err := h.authorizeOutputDelivery(owner, output); err != nil {
+	head := r.Method == http.MethodHead
+	rendered := storedOutput
+	if !head {
+		if liveOut, liveErr := h.renderFeedLive(owner, storedOutput, feedConfiguration); liveErr == nil && len(liveOut.Artifacts) == 1 {
+			rendered = liveOut
+		}
+	}
+	if _, err := h.authorizeOutputDelivery(owner, rendered); err != nil {
 		fail(w, 403, err.Error())
 		return
 	}
-	for _, file := range output.ResourceFiles {
+	for _, file := range rendered.ResourceFiles {
 		if file.Resource.OwnerID != owner {
 			fail(w, 422, "bundle resource owner mismatch")
 			return
 		}
 	}
-	head := r.Method == http.MethodHead
-	data, err := buildOutputBundle(output, head)
+	data, err := buildOutputBundle(rendered, head)
 	if err != nil {
 		fail(w, 422, err.Error())
 		return
 	}
-	if publicFeed && !h.registerSubscriptionDevice(w, r, owner, &output, output.TokenDigest) {
+	if publicFeed && !h.registerSubscriptionDevice(w, r, owner, &storedOutput, storedOutput.TokenDigest) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/zip")
@@ -76,7 +82,7 @@ func (h *server) deliverOutputBundle(w http.ResponseWriter, r *http.Request, own
 		return
 	}
 	if n, err := w.Write(data); err == nil && n == len(data) {
-		h.recordSubscriptionFetch(r, owner, output.ID, "bundle")
+		h.recordSubscriptionFetch(r, owner, storedOutput.ID, "bundle")
 	}
 }
 

@@ -121,31 +121,77 @@ func (r *ClientRegistry) render(p domain.ClientProfileIR, target Target, mode Ou
 		return ClientResult{}, err
 	}
 	namesInput := []domain.NamedIdentity{}
+	supportedEndpoints := make([]domain.ClientEndpoint, 0, len(p.Endpoints))
+	survivingEndpoints := make(map[string]bool, len(p.Endpoints))
+	var firstEndpointErr error
 	for i, e := range p.Endpoints {
-		if e.Connection.Protocol == "wireguard" {
-			if c.AdapterID != "sing-box" || e.WireGuard == nil {
-				return ClientResult{}, fmt.Errorf("endpoints[%d]: PROTOCOL_UNSUPPORTED: selected client target", i)
-			}
-			connector := domain.ServerConnector{ID: e.ID, WireGuard: e.WireGuard}
-			if err := validateWireGuardConnector(connector, singBoxClientConnectorInstance(target.Version)); err != nil {
-				return ClientResult{}, fmt.Errorf("endpoints[%d]: %w", i, err)
-			}
-		} else if e.WireGuard != nil {
+		if e.Connection.Protocol != "wireguard" && e.WireGuard != nil {
 			return ClientResult{}, fmt.Errorf("endpoints[%d]: WireGuard settings require a WireGuard connection", i)
-		} else if e.Connection.Protocol == "openvpn" {
-			if c.AdapterID != "sing-box" {
-				return ClientResult{}, fmt.Errorf("endpoints[%d]: PROTOCOL_UNSUPPORTED: selected client target", i)
-			}
-			connector := domain.ServerConnector{ID: e.ID, Connection: e.Connection, OpenVPN: e.OpenVPN, OpenVPNDNS: e.OpenVPNDNS}
-			if err := validateOpenVPNClientConnector(connector, singBoxClientConnectorInstance(target.Version)); err != nil {
-				return ClientResult{}, fmt.Errorf("endpoints[%d]: %w", i, err)
-			}
-		} else {
-			if err := validateClientConnection(e.Connection, c); err != nil {
-				return ClientResult{}, fmt.Errorf("endpoints[%d]: %w", i, err)
-			}
 		}
+		if err := validateEndpointForClientTarget(e, target, c); err != nil {
+			if firstEndpointErr == nil {
+				firstEndpointErr = fmt.Errorf("endpoints[%d]: %w", i, err)
+			}
+			continue
+		}
+		supportedEndpoints = append(supportedEndpoints, e)
+		survivingEndpoints[e.ID] = true
 		namesInput = append(namesInput, domain.NamedIdentity{ID: e.ID, Name: a.NormalizeName(e.Name)})
+	}
+	if len(p.Endpoints) > 0 && len(supportedEndpoints) == 0 {
+		if firstEndpointErr != nil {
+			return ClientResult{}, firstEndpointErr
+		}
+		return ClientResult{}, fmt.Errorf("PROTOCOL_UNSUPPORTED: no compatible endpoints for selected client target")
+	}
+	droppedAny := len(supportedEndpoints) < len(p.Endpoints)
+	p.Endpoints = supportedEndpoints
+	if droppedAny {
+		filteredGroups := make([]domain.PolicyGroup, len(p.Groups))
+		for i, g := range p.Groups {
+			if len(g.Members) > 0 {
+				kept := make([]domain.ActionRef, 0, len(g.Members))
+				for _, m := range g.Members {
+					if m.Kind == "endpoint" && !survivingEndpoints[m.Ref] {
+						continue
+					}
+					kept = append(kept, m)
+				}
+				g.Members = kept
+			}
+			if g.XrayFallbackEndpointID != "" && !survivingEndpoints[g.XrayFallbackEndpointID] {
+				g.XrayFallbackEndpointID = ""
+			}
+			if len(domain.ResolveGroupMembers(g, p.Endpoints)) == 0 {
+				g.Dynamic = nil
+				g.Members = []domain.ActionRef{{Kind: "direct"}}
+			}
+			filteredGroups[i] = g
+		}
+		p.Groups = filteredGroups
+		if len(p.Rules) > 0 {
+			filteredRules := make([]domain.PolicyRule, len(p.Rules))
+			for i, rule := range p.Rules {
+				if rule.Action.Kind == "endpoint" && !survivingEndpoints[rule.Action.Ref] {
+					rule.Action = domain.ActionRef{Kind: "direct"}
+				}
+				filteredRules[i] = rule
+			}
+			p.Rules = filteredRules
+		}
+		if p.DefaultAction.Kind == "endpoint" && !survivingEndpoints[p.DefaultAction.Ref] {
+			p.DefaultAction = domain.ActionRef{Kind: "direct"}
+		}
+		if len(p.Resources) > 0 {
+			filteredResources := make([]domain.RuleResource, len(p.Resources))
+			for i, res := range p.Resources {
+				if res.DownloadVia != nil && res.DownloadVia.Kind == "endpoint" && !survivingEndpoints[res.DownloadVia.Ref] {
+					res.DownloadVia = nil
+				}
+				filteredResources[i] = res
+			}
+			p.Resources = filteredResources
+		}
 	}
 	for i, g := range p.Groups {
 		if g.XrayFallbackEndpointID != "" && c.AdapterID != "xray" {
@@ -230,6 +276,46 @@ func (r *ClientRegistry) render(p domain.ClientProfileIR, target Target, mode Ou
 	}
 	return applyNativeOverride(p, target, mode, result, budget)
 }
+func validateEndpointForClientTarget(e domain.ClientEndpoint, target Target, c ClientCapability) error {
+	if e.Connection.Protocol == "wireguard" {
+		if c.AdapterID != "sing-box" || e.WireGuard == nil {
+			return fmt.Errorf("PROTOCOL_UNSUPPORTED: selected client target")
+		}
+		connector := domain.ServerConnector{ID: e.ID, WireGuard: e.WireGuard}
+		return validateWireGuardConnector(connector, singBoxClientConnectorInstance(target.Version))
+	}
+	if e.Connection.Protocol == "openvpn" {
+		if c.AdapterID != "sing-box" {
+			return fmt.Errorf("PROTOCOL_UNSUPPORTED: selected client target")
+		}
+		connector := domain.ServerConnector{ID: e.ID, Connection: e.Connection, OpenVPN: e.OpenVPN, OpenVPNDNS: e.OpenVPNDNS}
+		return validateOpenVPNClientConnector(connector, singBoxClientConnectorInstance(target.Version))
+	}
+	if err := validateClientConnection(e.Connection, c); err != nil {
+		return err
+	}
+	if c.AdapterID == "xray" {
+		if target.Version != ClientXrayVersion && e.Connection.Protocol == "masque" {
+			return fmt.Errorf("MASQUE_TARGET_UNSUPPORTED: select Xray %s", ClientXrayVersion)
+		}
+		if target.Version == HistoricalClientXrayVersion && e.Connection.Transport != nil {
+			if e.Connection.Transport.FinalMask != nil {
+				return fmt.Errorf("FINALMASK_TARGET_UNSUPPORTED: select Xray %s", ClientXrayVersion)
+			}
+			if e.Connection.Transport.Type == "mkcp" {
+				return fmt.Errorf("MKCP_TRANSPORT_TARGET_UNSUPPORTED: select Xray %s", ClientXrayVersion)
+			}
+			if e.Connection.Transport.XHTTPMultiplex != nil {
+				return fmt.Errorf("XHTTP_MULTIPLEX_TARGET_UNSUPPORTED: select Xray %s", ClientXrayVersion)
+			}
+		}
+		if !supportsXrayClientOutbound(e.Connection) {
+			return fmt.Errorf("XRAY_ENDPOINT_UNSUPPORTED: endpoint cannot be exported")
+		}
+	}
+	return nil
+}
+
 func DefaultClients() *ClientRegistry {
 	return NewClients(MihomoClient{}, SingBoxClient{}, XrayClient{})
 }

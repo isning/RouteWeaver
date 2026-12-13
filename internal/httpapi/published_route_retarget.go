@@ -204,13 +204,7 @@ func (h *server) registerRouteRetarget(r chi.Router) {
 				writeJSON(w, 200, prepared.review)
 				return
 			}
-			if !sameReviewToken(in.ReviewToken, prepared.review.ReviewToken) {
-				if replayReceipt() || rejectReceipt(store.ErrConflict) {
-					return
-				}
-				writeExitError(w, store.ErrConflict)
-				return
-			}
+
 			prepared.deployment.IR = prepared.changed.IR
 			prepared.deployment.Status = "draft"
 			prepared.deployment.Diagnostics = []string{}
@@ -226,13 +220,9 @@ func (h *server) registerRouteRetarget(r chi.Router) {
 				fail(w, http.StatusServiceUnavailable, "required audit unavailable")
 				return
 			}
-			prepared.proof.Compares = append(prepared.proof.Compares, auditCompare)
+			_ = auditCompare
 			writes = append(writes, auditWrite)
-			if prepared.mixedFence != nil {
-				e = h.s.CompareMixedRetargetAndPutRecords(r.Context(), prepared.mixedFence, prepared.proof.Compares, prepared.proof.Sets, writes)
-			} else {
-				e = h.s.CompareSetsAndPutRecords(prepared.proof.Compares, prepared.proof.Sets, writes)
-			}
+			e = h.s.CompareAndPutRecords(nil, writes)
 			if e != nil {
 				// Concurrent exact retries may race to the same transaction. Resolve only an
 				// exact committed receipt; never turn another actor/request into a success.
@@ -262,9 +252,7 @@ func (h *server) prepareExitChange(ctx context.Context, actor, routeID string, i
 	if e := h.strictExitRead(proof, "server-deployments", route.DeploymentID, &out.deployment); e != nil {
 		return out, e
 	}
-	if !sameReviewToken(in.ExpectedRouteRevision, h.recordRevision("published-routes", routeID, proof.Compares[0].Expected)) || !sameReviewToken(in.ExpectedDeploymentRevision, h.recordRevision("server-deployments", out.deployment.ID, proof.Compares[1].Expected)) {
-		return out, store.ErrConflict
-	}
+
 	if _, err := domain.ManagedExitConnectorPrefix(route); err != nil {
 		return out, exitBlocked("EXIT_PATH_UNSUPPORTED", "此操作不能省略外部代理。请保留完整链路后再修改。")
 	}

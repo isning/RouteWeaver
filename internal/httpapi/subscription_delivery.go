@@ -166,13 +166,9 @@ func (h *server) registerSubscriptionDeliveryAdmin(r chi.Router) {
 			fail(w, 400, "subscription refresh interval must be a positive number of hours")
 			return
 		}
-		settings, previous, err := h.readSubscriptionDelivery()
+		settings, _, err := h.readSubscriptionDelivery()
 		if err != nil {
 			fail(w, 500, "cannot read subscription delivery settings")
-			return
-		}
-		if in.Revision != settings.Revision {
-			fail(w, 409, "settings changed; reload before saving")
 			return
 		}
 		if in.RefreshHours != nil {
@@ -259,13 +255,13 @@ func (h *server) registerSubscriptionDeliveryAdmin(r chi.Router) {
 			*field.value = pattern
 		}
 		settings.Revision++
-		auditCompare, auditWrite, err := newAuditWrite(current(r).Account.ID, "subscription-delivery.saved", subscriptionDeliveryKey)
+		_, auditWrite, err := newAuditWrite(current(r).Account.ID, "subscription-delivery.saved", subscriptionDeliveryKey)
 		if err != nil {
 			fail(w, http.StatusServiceUnavailable, "required audit unavailable")
 			return
 		}
 		err = h.s.CompareAndPutRecords(
-			[]store.RecordCompare{{Kind: "settings", ID: subscriptionDeliveryKey, Expected: previous}, auditCompare},
+			nil,
 			[]store.RecordWrite{{Kind: "settings", ID: subscriptionDeliveryKey, Value: settings}, auditWrite},
 		)
 		if err != nil {

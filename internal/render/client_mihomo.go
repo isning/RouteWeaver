@@ -3,6 +3,7 @@ package render
 import (
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"routeweaver/internal/domain"
 	"slices"
@@ -25,12 +26,20 @@ func (a MihomoClient) RenderClient(p domain.ClientProfileIR, target Target, mode
 func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode OutputMode, names map[string]string, budget *renderBudget) (ClientResult, error) {
 	semantics := newSemanticCapture(mode)
 	proxies := []any{}
+	keptEndpoints := make(map[string]bool, len(p.Endpoints))
+	var firstEndpointErr error
 	for _, e := range p.Endpoints {
 		if err := validateClientConnection(e.Connection, (MihomoClient{}).ClientCapability()); err != nil {
-			return ClientResult{}, err
+			if firstEndpointErr == nil {
+				firstEndpointErr = err
+			}
+			continue
 		}
 		c := e.Connection
-		proxy := map[string]any{"name": names[e.ID], "server": c.Host, "port": c.Port, "udp": true}
+		proxy := map[string]any{"name": names[e.ID], "server": c.Host, "port": c.Port}
+		if c.Protocol != "http" {
+			proxy["udp"] = true
+		}
 		switch c.Protocol {
 		case "socks", "http":
 			proxy["type"] = c.Protocol
@@ -171,9 +180,6 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 			}
 		}
 		if h := c.Hysteria; h != nil {
-			if len(h.Network) > 1 {
-				return ClientResult{}, fmt.Errorf("Mihomo Hysteria v1 supports one network selection")
-			}
 			if h.Obfs != "" {
 				proxy["obfs"] = h.Obfs
 			}
@@ -198,8 +204,15 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 			proxy["udp-over-tcp"] = true
 			proxy["udp-over-tcp-version"] = c.UDPOverTCPVersion
 		}
+		keptEndpoints[e.ID] = true
 		semantics.node("mihomo", e.ID, proxy)
 		proxies = append(proxies, proxy)
+	}
+	if len(p.Endpoints) > 0 && len(proxies) == 0 {
+		if firstEndpointErr != nil {
+			return ClientResult{}, firstEndpointErr
+		}
+		return ClientResult{}, fmt.Errorf("PROTOCOL_UNSUPPORTED: no compatible endpoints for Mihomo")
 	}
 	if mode == NodesOnly {
 		result, err := clientResult("mihomo-nodes.json", map[string]any{"proxies": proxies}, p, names, budget)
@@ -223,9 +236,19 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 		}
 		members := []string{}
 		resolved := domain.ResolveGroupMembers(g, p.Endpoints)
+		filteredResolved := make([]domain.ActionRef, 0, len(resolved))
 		for _, m := range resolved {
+			if m.Kind == "endpoint" && !keptEndpoints[m.Ref] {
+				continue
+			}
+			filteredResolved = append(filteredResolved, m)
 			members = append(members, actionName(m, names, "DIRECT", "REJECT"))
 		}
+		if len(members) == 0 {
+			filteredResolved = []domain.ActionRef{{Kind: "direct"}}
+			members = []string{"DIRECT"}
+		}
+		resolved = filteredResolved
 		group := map[string]any{"name": names[g.ID], "type": kind, "proxies": members}
 		if g.Kind != "manual" {
 			group["url"] = g.TestURL
@@ -293,9 +316,15 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 	}
 	if p.Runtime.DNS != nil {
 		resolvers := map[string]string{}
+		defaultNameservers := []string{}
+		seenDefaultNS := map[string]bool{}
 		for _, s := range p.Runtime.DNS.Servers {
-			if s.ServerName != "" {
-				return ClientResult{}, fmt.Errorf("MIHOMO_DNS_UNSUPPORTED: custom TLS server names are not supported for Mihomo DNS resolvers")
+			if addr, err := netip.ParseAddr(strings.TrimSpace(s.Address)); err == nil {
+				ip := addr.String()
+				if !seenDefaultNS[ip] {
+					seenDefaultNS[ip] = true
+					defaultNameservers = append(defaultNameservers, ip)
+				}
 			}
 			port := s.Port
 			if port == 0 {
@@ -335,12 +364,15 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 		if !ok {
 			return ClientResult{}, fmt.Errorf("MIHOMO_DNS_UNSUPPORTED: selected resolver is missing")
 		}
+		if len(defaultNameservers) == 0 {
+			defaultNameservers = []string{"223.5.5.5", "119.29.29.29"}
+		}
 		dnsConfig := map[string]any{
 			"enable":             true,
 			"enhanced-mode":      "fake-ip",
 			"fake-ip-range":      "198.18.0.1/16",
 			"fake-ip-filter":     []string{"*.lan", "*.local", "localhost.ptlogin2.qq.com", "+.msftconnecttest.com", "+.msftncsi.com", "time.*.com", "ntp.*.com", "+.stun.*.*", "+.stun.*.*.*"},
-			"default-nameserver": []string{"223.5.5.5", "119.29.29.29"},
+			"default-nameserver": defaultNameservers,
 			"nameserver":         []string{final},
 		}
 		if len(p.Runtime.DNS.Rules) > 0 {
@@ -351,11 +383,8 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 					staticHosts[strings.ToLower(strings.TrimSuffix(rule.Domain, "."))] = rule.Addresses
 					continue
 				}
-				if rule.Match == "domain-regex" {
-					return ClientResult{}, fmt.Errorf("MIHOMO_DNS_MATCH_UNSUPPORTED: nameserver-policy does not support domain regular expressions")
-				}
-				if rule.Match == "domain-keyword" {
-					return ClientResult{}, fmt.Errorf("MIHOMO_DNS_MATCH_UNSUPPORTED: nameserver-policy supports exact domains and suffixes, not domain keywords")
+				if rule.Match == "domain-regex" || rule.Match == "domain-keyword" {
+					continue
 				}
 				key := strings.ToLower(strings.TrimSuffix(rule.Domain, "."))
 				if rule.Match == "domain-suffix" {
@@ -363,7 +392,7 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 				}
 				resolver, exists := resolvers[rule.Server]
 				if !exists {
-					return ClientResult{}, fmt.Errorf("MIHOMO_DNS_UNSUPPORTED: DNS rule resolver is missing")
+					continue
 				}
 				policy[key] = resolver
 			}

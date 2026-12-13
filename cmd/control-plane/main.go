@@ -313,18 +313,22 @@ func run() error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	geoData, err := loadXrayGeoData(ctx, resources.New(resources.Options{
+	geoCtx, cancelGeo := context.WithTimeout(ctx, 10*time.Second)
+	geoData, err := loadXrayGeoData(geoCtx, resources.New(resources.Options{
 		MaxBytes: controlprotocol.MaxGeoDataFileBytes,
 	}).Fetch, []xrayGeoDataSource{
 		{name: "geoip.dat", path: *xrayGeoIP, url: *xrayGeoIPURL, sha256: *xrayGeoIPDigest},
 		{name: "geosite.dat", path: *xrayGeoSite, url: *xrayGeoSiteURL, sha256: *xrayGeoSiteDigest},
 	})
+	cancelGeo()
 	if err != nil {
-		return err
+		log.Printf("Xray geodata unavailable at startup; continuing without geodata: %v", err)
+		geoData = nil
 	}
 	if len(geoData) != 0 {
 		if _, err := controlprotocol.ArtifactDigest(geoData); err != nil {
-			return fmt.Errorf("invalid Xray geodata package: %w", err)
+			log.Printf("invalid Xray geodata package at startup; continuing without geodata: %v", err)
+			geoData = nil
 		}
 	}
 	resolvedAgentDistDir := strings.TrimSpace(*agentDistDir)

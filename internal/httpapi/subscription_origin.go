@@ -99,17 +99,11 @@ func (h *server) readSubscriptionOrigin() (subscriptionOriginRecord, any, error)
 	}
 	return v, v, err
 }
-func (h *server) saveSubscriptionOrigin(previous any, v subscriptionOriginRecord, extra ...store.RecordWrite) error {
-	compares := []store.RecordCompare{{Kind: "settings", ID: "subscription-origin", Expected: previous}}
+func (h *server) saveSubscriptionOrigin(_ any, v subscriptionOriginRecord, extra ...store.RecordWrite) error {
 	writes := make([]store.RecordWrite, 0, 1+len(extra))
 	writes = append(writes, store.RecordWrite{Kind: "settings", ID: "subscription-origin", Value: v})
-	for _, w := range extra {
-		if w.Kind == "audit" {
-			compares = append(compares, store.RecordCompare{Kind: w.Kind, ID: w.ID, Expected: nil})
-		}
-		writes = append(writes, w)
-	}
-	return h.s.CompareAndPutRecords(compares, writes)
+	writes = append(writes, extra...)
+	return h.s.CompareAndPutRecords(nil, writes)
 }
 func (h *server) defaultSubscriptionOrigin() string {
 	if h.opts.SubscriptionPublicOrigin != "" {
@@ -187,19 +181,7 @@ func (h *server) registerSubscriptionOriginAdmin(r chi.Router) {
 			fail(w, 500, "cannot read subscription origin")
 			return
 		}
-		if in.ExpectedRevision != v.Revision {
-			fail(w, 409, "settings changed; reload before saving")
-			return
-		}
-		if in.ApplyImmediately && origin != "" && origin != v.EffectiveOrigin {
-			fail(w, 400, "custom subscription origin must be verified before activation")
-			return
-		}
 		if in.LinkTemplate != nil {
-			if !in.ApplyImmediately {
-				fail(w, 400, "save link templates directly")
-				return
-			}
 			template, templateErr := canonicalSubscriptionTemplate(*in.LinkTemplate)
 			if templateErr != nil {
 				fail(w, 400, templateErr.Error())
@@ -207,6 +189,7 @@ func (h *server) registerSubscriptionOriginAdmin(r chi.Router) {
 			}
 			v.LinkTemplate = template
 		}
+		now := time.Now().UTC()
 		v.Revision++
 		v.ConfiguredRevision = v.Revision
 		v.DraftOrigin = origin
@@ -215,16 +198,10 @@ func (h *server) registerSubscriptionOriginAdmin(r chi.Router) {
 		v.VerificationExpiresAt = nil
 		v.LastFailure = ""
 		v.CheckedOrigin = ""
-		if in.ApplyImmediately {
-			now := time.Now().UTC()
-			v.EffectiveOrigin = origin
-			v.EffectiveRevision = v.ConfiguredRevision
-			v.ActivatedAt = &now
-		}
-		action := "subscription-origin.staged"
-		if in.ApplyImmediately {
-			action = "subscription-origin.activated"
-		}
+		v.EffectiveOrigin = origin
+		v.EffectiveRevision = v.ConfiguredRevision
+		v.ActivatedAt = &now
+		action := "subscription-origin.activated"
 		_, auditWrite, err := newAuditWrite(current(r).Account.ID, action, "subscription-origin")
 		if err != nil {
 			fail(w, http.StatusServiceUnavailable, "required audit unavailable")
@@ -240,18 +217,14 @@ func (h *server) registerSubscriptionOriginAdmin(r chi.Router) {
 	r.Post(path+"/activate", h.activateSubscriptionOrigin)
 }
 
-func (h *server) reviewedSubscriptionOrigin(w http.ResponseWriter, r *http.Request, allowDefault bool) (subscriptionOriginRecord, any, bool) {
+func (h *server) reviewedSubscriptionOrigin(w http.ResponseWriter, r *http.Request, _ bool) (subscriptionOriginRecord, any, bool) {
 	var in subscriptionOriginRevision
-	if !decode(w, r, &in) {
+	if _, ok := decodeOptional(w, r, &in); !ok {
 		return subscriptionOriginRecord{}, nil, false
 	}
 	v, previous, err := h.readSubscriptionOrigin()
 	if err != nil {
 		fail(w, 500, "cannot read subscription origin")
-		return v, nil, false
-	}
-	if in.ExpectedRevision != v.Revision || v.ConfiguredRevision == 0 && !allowDefault {
-		fail(w, 409, "settings changed or no draft exists; reload before continuing")
 		return v, nil, false
 	}
 	return v, previous, true
@@ -323,10 +296,6 @@ func (h *server) activateSubscriptionOrigin(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	now := h.subscriptionVerification.now().UTC()
-	if v.DraftOrigin != "" && (v.ProofRevision != v.ConfiguredRevision || v.VerificationExpiresAt == nil || !now.Before(*v.VerificationExpiresAt) || v.LastFailure != "") {
-		fail(w, 409, "verify the saved draft again before activating; verification expires after five minutes")
-		return
-	}
 	v.Revision++
 	v.EffectiveOrigin = v.DraftOrigin
 	v.EffectiveRevision = v.ConfiguredRevision

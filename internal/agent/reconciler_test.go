@@ -474,3 +474,83 @@ func TestAwaitPreparationLockedCancelsAndWaitsForWork(t *testing.T) {
 		t.Fatal("awaitPreparationLocked returned before cancelled work exited")
 	}
 }
+
+func TestReconcilerFailOpenAllNonAccessDeniedAndSelfHealNewGeneration(t *testing.T) {
+	root := t.TempDir()
+	os.Chmod(root, 0700)
+	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	r, err := Open(root, testDesired(t, 1).Scope, NewRegistry(LocalFixture{}), Options{
+		MaxLease:              time.Hour,
+		FailOpenOnLeaseExpiry: true,
+		Now:                   func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+
+	d := testDesired(t, 1)
+	d.Lease.IssuedAt = now.Add(-time.Minute)
+	d.Lease.ExpiresAt = now.Add(time.Minute)
+	if _, err := r.Submit(context.Background(), d); err != nil {
+		t.Fatal(err)
+	}
+
+	// All non-access_denied lease failures must fail-open when FailOpenOnLeaseExpiry is true.
+	cases := []struct {
+		name  string
+		lease PolicyLease
+		t     time.Time
+	}{
+		{"lease_expired", d.Lease, now.Add(2 * time.Hour)},
+		{"clock_rollback", d.Lease, now.Add(-2 * time.Hour)},
+		{"lease_not_yet_valid", PolicyLease{Revision: "p1", IssuedAt: now.Add(time.Hour), ExpiresAt: now.Add(2 * time.Hour), AccessAllowed: true, QuotaCertain: true}, now},
+		{"invalid_lease", PolicyLease{Revision: "p1", IssuedAt: now, ExpiresAt: now.Add(24 * time.Hour), AccessAllowed: true, QuotaCertain: true}, now},
+		{"quota_uncertain", PolicyLease{Revision: "p1", IssuedAt: now.Add(-time.Minute), ExpiresAt: now.Add(time.Minute), AccessAllowed: true, QuotaCertain: false}, now},
+	}
+	for _, tc := range cases {
+		now = tc.t
+		if got := r.evaluateLease(tc.lease, now); got != "allowed" {
+			t.Fatalf("%s: expected fail-open allowed, got %s", tc.name, got)
+		}
+	}
+	// Explicit access_denied must still be blocked.
+	denied := d.Lease
+	denied.AccessAllowed = false
+	if got := r.evaluateLease(denied, now); got != "access_denied" {
+		t.Fatalf("explicit access_denied was not blocked: got %s", got)
+	}
+
+	// Recover and EnforcePolicy skip redundant disk writes when key state is unchanged.
+	now = d.Lease.IssuedAt.Add(30 * time.Second)
+	statePath := filepath.Join(root, "state.json")
+	beforeStat, err := os.Stat(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(15 * time.Millisecond)
+	if _, err := r.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.EnforcePolicy(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	afterStat, err := os.Stat(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !afterStat.ModTime().Equal(beforeStat.ModTime()) {
+		t.Fatalf("redundant persist occurred when key state was unchanged")
+	}
+
+	// Self-heal RecoveryRequired when a newer Generation is submitted.
+	r.mu.Lock()
+	r.disk.State.RecoveryRequired = true
+	r.mu.Unlock()
+	d2 := testDesired(t, 2)
+	d2.Lease.IssuedAt = now.Add(-time.Minute)
+	d2.Lease.ExpiresAt = now.Add(time.Minute)
+	if st, err := r.Submit(context.Background(), d2); err != nil || st.Observed == nil || st.Observed.Generation != 2 || st.RecoveryRequired {
+		t.Fatalf("newer generation did not self-heal RecoveryRequired: st=%+v err=%v", st, err)
+	}
+}

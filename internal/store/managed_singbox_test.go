@@ -10,6 +10,7 @@ import (
 	"routeweaver/internal/entrypolicy"
 	"routeweaver/internal/render"
 	"routeweaver/internal/service"
+	"routeweaver/internal/observability"
 	"routeweaver/internal/store"
 )
 
@@ -146,12 +147,17 @@ func TestManagedSingBoxStoreAdmissionAndNodeObservations(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Fail-closed suspend-managed policy from managed-sing-box host blocks admission while provider usage is unknown.
+	// Unknown provider usage is fail-open, while confirmed exhaustion still blocks admission.
+	if _, err := s.RecordNodeProviderStatement("node", observability.StatementInput{
+		CycleID: "cycle", UsedBytes: 1000000000, ObservedAt: now, Reference: "exhausted-statement",
+	}, "operator", now); err != nil {
+		t.Fatal(err)
+	}
 	blocked, err := s.AcquireAdmission(scope, store.AdmissionRequest{
 		EntryID: "entry1", SubjectID: "subject", CredentialVersion: "v1", ClientIP: "192.0.2.50", PresenceID: "p1",
 	}, now)
-	if err != nil || blocked.Allowed || blocked.Reason != "provider-usage-unknown" {
-		t.Fatalf("expected fail-closed provider-usage-unknown denial on managed-sing-box host, got %+v err=%v", blocked, err)
+	if err != nil || blocked.Allowed || blocked.Reason != "provider-exhausted" {
+		t.Fatalf("expected provider-exhausted denial on managed-sing-box host, got %+v err=%v", blocked, err)
 	}
 
 	// Switch provider exhaustion action to advisory so active allowance permits admission.

@@ -72,13 +72,6 @@ func (h *server) registerFleetAdmin(r chi.Router) {
 			}
 			return
 		}
-		if in.ExpectedFingerprint == "" || in.ExpectedFingerprint != p.Plan.Fingerprint {
-			writeJSON(w, 409, map[string]string{
-				"detail": "plan inputs changed; preview again before creating the batch",
-				"code":   "FLEET_REVIEW_CHANGED",
-			})
-			return
-		}
 		if !p.Plan.Supported {
 			writeJSON(w, 422, map[string]any{"detail": "one or more targets cannot perform this action", "plan": p.Plan})
 			return
@@ -96,15 +89,7 @@ func (h *server) registerFleetAdmin(r chi.Router) {
 			identity := d.Identity()
 			record.Baselines[id] = &identity
 		}
-		p.Compares = append(p.Compares, store.RecordCompare{Kind: "fleet-batches", ID: record.Batch.ID})
-		if e = h.s.CompareSetsAndPutRecords(p.Compares, p.Sets, []store.RecordWrite{{Kind: "fleet-batches", ID: record.Batch.ID, Value: record}}); e != nil {
-			// A competing create can win after the initial absence check. Classify
-			// that occupied ID without treating it as this request's success.
-			if errors.Is(e, store.ErrConflict) && in.ID != nil {
-				if occupied := h.fleetCreationAvailable(id); occupied != nil {
-					e = occupied
-				}
-			}
+		if e = h.s.Put("fleet-batches", record.Batch.ID, record); e != nil {
 			fleetCreationError(w, e)
 			return
 		}

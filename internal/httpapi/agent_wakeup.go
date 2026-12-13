@@ -11,28 +11,33 @@ import (
 // agentWakeupHub coordinates instant long-poll wakeup for agents waiting on
 // desired state and short synchronous waits for admin apply requests waiting
 // on agent observation reports.
+//
+// Monotonic sequence numbers paired with subscribe-before-read eliminate
+// TOCTOU lost wakeups, and per-waiter channels are cleaned up on exit to
+// prevent map leaks.
 type agentWakeupHub struct {
-	mu          sync.Mutex
-	desiredCh   map[string]chan struct{}
-	observedCh  map[string]chan struct{}
+	mu             sync.Mutex
+	desiredSeq     map[string]uint64
+	desiredWaiters map[string]map[chan struct{}]struct{}
+	obsSeq         uint64
+	obsWaiters     map[chan struct{}]struct{}
 }
 
 func newAgentWakeupHub() *agentWakeupHub {
 	return &agentWakeupHub{
-		desiredCh:  make(map[string]chan struct{}),
-		observedCh: make(map[string]chan struct{}),
+		desiredSeq:     make(map[string]uint64),
+		desiredWaiters: make(map[string]map[chan struct{}]struct{}),
+		obsWaiters:     make(map[chan struct{}]struct{}),
 	}
 }
 
-func (hub *agentWakeupHub) desiredChannel(instanceID string) chan struct{} {
+func (hub *agentWakeupHub) desiredVersion(instanceID string) uint64 {
+	if hub == nil {
+		return 0
+	}
 	hub.mu.Lock()
 	defer hub.mu.Unlock()
-	ch, ok := hub.desiredCh[instanceID]
-	if !ok {
-		ch = make(chan struct{})
-		hub.desiredCh[instanceID] = ch
-	}
-	return ch
+	return hub.desiredSeq[instanceID]
 }
 
 func (hub *agentWakeupHub) notifyDesired(instanceIDs ...string) {
@@ -42,47 +47,108 @@ func (hub *agentWakeupHub) notifyDesired(instanceIDs ...string) {
 	hub.mu.Lock()
 	defer hub.mu.Unlock()
 	for _, id := range instanceIDs {
-		if ch, ok := hub.desiredCh[id]; ok {
-			close(ch)
-			delete(hub.desiredCh, id)
+		hub.desiredSeq[id]++
+		if waiters, ok := hub.desiredWaiters[id]; ok {
+			for ch := range waiters {
+				close(ch)
+			}
+			delete(hub.desiredWaiters, id)
 		}
 	}
 }
 
-func (hub *agentWakeupHub) waitDesired(ctx context.Context, instanceID string, maxWait time.Duration) {
+// waitDesiredSince waits until notifyDesired advances instanceID's sequence
+// beyond sinceSeq, or until maxWait elapses or ctx is cancelled.
+// Returns true if woken by a notification, false on timeout/cancellation.
+func (hub *agentWakeupHub) waitDesiredSince(ctx context.Context, instanceID string, sinceSeq uint64, maxWait time.Duration) bool {
 	if hub == nil || maxWait <= 0 {
-		return
+		return false
 	}
-	ch := hub.desiredChannel(instanceID)
+	hub.mu.Lock()
+	if hub.desiredSeq[instanceID] != sinceSeq {
+		hub.mu.Unlock()
+		return true
+	}
+	ch := make(chan struct{})
+	waiters := hub.desiredWaiters[instanceID]
+	if waiters == nil {
+		waiters = make(map[chan struct{}]struct{})
+		hub.desiredWaiters[instanceID] = waiters
+	}
+	waiters[ch] = struct{}{}
+	hub.mu.Unlock()
+
+	defer func() {
+		hub.mu.Lock()
+		if w, ok := hub.desiredWaiters[instanceID]; ok {
+			delete(w, ch)
+			if len(w) == 0 {
+				delete(hub.desiredWaiters, instanceID)
+			}
+		}
+		hub.mu.Unlock()
+	}()
+
 	timer := time.NewTimer(maxWait)
 	defer timer.Stop()
 	select {
 	case <-ch:
+		return true
 	case <-timer.C:
+		return false
 	case <-ctx.Done():
+		return false
 	}
 }
 
-func (hub *agentWakeupHub) observedChannel(instanceID string) chan struct{} {
+func (hub *agentWakeupHub) observationVersion() uint64 {
+	if hub == nil {
+		return 0
+	}
 	hub.mu.Lock()
 	defer hub.mu.Unlock()
-	ch, ok := hub.observedCh[instanceID]
-	if !ok {
-		ch = make(chan struct{})
-		hub.observedCh[instanceID] = ch
-	}
-	return ch
+	return hub.obsSeq
 }
 
-func (hub *agentWakeupHub) notifyObservation(instanceID string) {
+func (hub *agentWakeupHub) notifyObservation(_ string) {
 	if hub == nil {
 		return
 	}
 	hub.mu.Lock()
 	defer hub.mu.Unlock()
-	if ch, ok := hub.observedCh[instanceID]; ok {
+	hub.obsSeq++
+	for ch := range hub.obsWaiters {
 		close(ch)
-		delete(hub.observedCh, instanceID)
+	}
+	clear(hub.obsWaiters)
+}
+
+func (hub *agentWakeupHub) waitObservationSince(ctx context.Context, sinceSeq uint64, deadline <-chan time.Time) bool {
+	if hub == nil {
+		return false
+	}
+	hub.mu.Lock()
+	if hub.obsSeq != sinceSeq {
+		hub.mu.Unlock()
+		return true
+	}
+	ch := make(chan struct{})
+	hub.obsWaiters[ch] = struct{}{}
+	hub.mu.Unlock()
+
+	defer func() {
+		hub.mu.Lock()
+		delete(hub.obsWaiters, ch)
+		hub.mu.Unlock()
+	}()
+
+	select {
+	case <-ch:
+		return true
+	case <-deadline:
+		return false
+	case <-ctx.Done():
+		return false
 	}
 }
 
@@ -97,9 +163,11 @@ func (h *server) waitForInstancesApplied(ctx context.Context, expectedRevisions 
 	defer deadline.Stop()
 
 	for {
+		// Capture observation sequence before reading store to prevent TOCTOU lost wakeups.
+		obsSeq := h.wakeup.observationVersion()
 		confirmed = 0
 		failed = nil
-		pendingIDs := make([]string, 0, len(expectedRevisions))
+		pending := 0
 		for id, wantRev := range expectedRevisions {
 			var obs controlprotocol.State
 			if err := h.s.Get("agent-observations", id, &obs); err == nil && obs.Observed != nil && obs.Observed.RevisionID == wantRev {
@@ -119,17 +187,12 @@ func (h *server) waitForInstancesApplied(ctx context.Context, expectedRevisions 
 					continue
 				}
 			}
-			pendingIDs = append(pendingIDs, id)
+			pending++
 		}
-		if len(pendingIDs) == 0 {
+		if pending == 0 {
 			return confirmed, failed
 		}
-		ch := h.wakeup.observedChannel(pendingIDs[0])
-		select {
-		case <-ch:
-		case <-deadline.C:
-			return confirmed, failed
-		case <-ctx.Done():
+		if !h.wakeup.waitObservationSince(ctx, obsSeq, deadline.C) {
 			return confirmed, failed
 		}
 	}

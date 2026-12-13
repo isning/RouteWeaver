@@ -365,7 +365,3 @@ func (h *server) registerManagedEndpointRead(r chi.Router) {
 		writeJSON(w, 200, h.revisionView("managed-endpoints", id, record, true))
 	})
 }
-
-func writeServerDraftChanged(w http.ResponseWriter) {
-	writeJSON(w, 409, map[string]any{"code": "SERVER_DRAFT_CHANGED", "detail": "saved forwarding path changed or was not reviewed; reload the path and check it again before applying"})
-}

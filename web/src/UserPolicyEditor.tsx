@@ -181,11 +181,7 @@ function UserPolicyFields({ user, context, services, serviceCatalog, routes, dis
     const blocked = () => Object.values(openRef.current).some(Boolean) || Object.keys(unfinishedRef.current).length > 0;
     const invalidate = (dirty = true) => { intent.current++; latestController.current?.abort(); setLatest(null); setLatestError(null); setLatestPending(false); policy.clearError(dirty); };
     useEffect(() => () => { intent.current++; latestController.current?.abort(); }, []);
-    useEffect(() => {
-        if (policy.error instanceof APIError && policy.error.status === 409)
-            setConflicted(true);
-    }, [policy.error]);
-    const baselineConflictVisible = policy.error instanceof APIError && policy.error.status === 409 && typeof policy.error.details === "object" && policy.error.details !== null && "code" in policy.error.details && policy.error.details.code === "POLICY_EDIT_BASELINE_CHANGED";
+    const baselineConflictVisible = false;
     const fieldPath = (key: string) => key.startsWith("cycle.") ? key.split(".") : key;
     const inputNumber = (key: string, text: string, scale = 1) => {
         invalidate();

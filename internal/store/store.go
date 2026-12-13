@@ -11,10 +11,12 @@ import (
 	"errors"
 	"fmt"
 	_ "modernc.org/sqlite"
+	"net/url"
 	"os"
 	"path/filepath"
 	"routeweaver/internal/domain"
 	"routeweaver/internal/service"
+	"runtime"
 	"sync"
 	"time"
 )
@@ -37,6 +39,7 @@ type State struct {
 type Store struct {
 	offlineBackupPrivate bool
 	db                   *sql.DB
+	readerDB             *sql.DB
 	aead                       cipher.AEAD
 	usageAEAD                  cipher.AEAD
 	usageLookupKey             []byte
@@ -66,7 +69,35 @@ func Open(path string, key []byte) (*Store, error) {
 	if e = os.Chmod(path, 0600); e != nil {
 		return nil, e
 	}
-	db, e := sql.Open("sqlite", path)
+	// Refuse unknown versions before changing journal mode or creating tables,
+	// and run bounded WAL transition on a preflight connection before opening the
+	// long-lived writer pool with all PRAGMAs baked into the DSN.
+	preflightDSN := (&url.URL{
+		Scheme:   "file",
+		Path:     path,
+		RawQuery: "_pragma=busy_timeout(5000)&_pragma=temp_store(MEMORY)",
+	}).String()
+	preflightDB, e := sql.Open("sqlite", preflightDSN)
+	if e != nil {
+		return nil, e
+	}
+	preflightDB.SetMaxOpenConns(1)
+	if e = validateExistingSchema(context.Background(), preflightDB); e != nil {
+		preflightDB.Close()
+		return nil, unsupportedSchema(e)
+	}
+	if e = enableWAL(context.Background(), preflightDB); e != nil {
+		preflightDB.Close()
+		return nil, fmt.Errorf("enable SQLite WAL: %w", e)
+	}
+	preflightDB.Close()
+
+	writerDSN := (&url.URL{
+		Scheme:   "file",
+		Path:     path,
+		RawQuery: "_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)&_pragma=journal_mode(WAL)&_pragma=temp_store(MEMORY)",
+	}).String()
+	db, e := sql.Open("sqlite", writerDSN)
 	if e != nil {
 		return nil, e
 	}
@@ -76,52 +107,61 @@ func Open(path string, key []byte) (*Store, error) {
 		db.Close()
 		return nil, e
 	}
-	if _, e = db.Exec(`PRAGMA busy_timeout=5000`); e != nil {
-		db.Close()
-		return nil, e
-	}
-	// Refuse unknown versions before changing journal mode or creating tables.
-	// migrate repeats this check under an immediate writer reservation, so a
-	// competing initializer cannot invalidate the preflight before schema writes.
-	if e = validateExistingSchema(context.Background(), db); e != nil {
-		db.Close()
-		return nil, unsupportedSchema(e)
-	}
-	if e = enableWAL(context.Background(), db); e != nil {
-		db.Close()
-		return nil, fmt.Errorf("enable SQLite WAL: %w", e)
-	}
-	if _, e = db.Exec(`PRAGMA synchronous=NORMAL`); e != nil {
-		db.Close()
-		return nil, fmt.Errorf("set SQLite synchronous=NORMAL: %w", e)
-	}
 	if e = s.migrate(); e != nil {
 		db.Close()
 		return nil, e
 	}
-	if _, e = s.State(); e != nil {
+	readerDSN := (&url.URL{
+		Scheme:   "file",
+		Path:     path,
+		RawQuery: "mode=ro&_pragma=query_only(ON)&_pragma=busy_timeout(5000)&_pragma=temp_store(MEMORY)",
+	}).String()
+	readerDB, e := sql.Open("sqlite", readerDSN)
+	if e != nil {
 		db.Close()
+		return nil, e
+	}
+	readerDB.SetMaxOpenConns(max(4, runtime.NumCPU()))
+	s.readerDB = readerDB
+	if _, e = s.State(); e != nil {
+		s.Close()
 		return nil, fmt.Errorf("cannot decrypt existing database: %w", e)
 	}
 	if e = s.verifyEncryption(); e != nil {
-		db.Close()
+		s.Close()
 		return nil, e
 	}
 	if e = s.initializeUsageProjection(); e != nil {
-		db.Close()
+		s.Close()
 		return nil, e
 	}
 	if e = s.initializeAdmissionLiveState(); e != nil {
-		db.Close()
+		s.Close()
 		return nil, e
 	}
 	if e = s.initializeQuotaCoverage(); e != nil {
-		db.Close()
+		s.Close()
 		return nil, e
 	}
 	return s, nil
 }
-func (s *Store) Close() error { return s.db.Close() }
+func (s *Store) readDB() *sql.DB {
+	if s.readerDB != nil {
+		return s.readerDB
+	}
+	return s.db
+}
+func (s *Store) Close() error {
+	var readErr error
+	if s.readerDB != nil {
+		readErr = s.readerDB.Close()
+	}
+	writeErr := s.db.Close()
+	if writeErr != nil {
+		return writeErr
+	}
+	return readErr
+}
 func (s *Store) seal(kind, id string, v any) ([]byte, error) {
 	b, e := json.Marshal(v)
 	if e != nil {
@@ -144,10 +184,10 @@ func (s *Store) open(kind, id string, b []byte, v any) error {
 	}
 	return json.Unmarshal(p, v)
 }
-func (s *Store) State() (State, error) { s.mu.Lock(); defer s.mu.Unlock(); return s.state() }
+func (s *Store) State() (State, error) { return s.state() }
 func (s *Store) state() (State, error) {
 	st := State{Nodes: []domain.Node{}, Users: []domain.User{}, Routes: []domain.Route{}, Revisions: []domain.Revision{}}
-	rows, e := s.db.Query(`SELECT kind,id,data FROM records WHERE kind IN ('nodes','users','routes','revisions') ORDER BY kind,id`)
+	rows, e := s.readDB().Query(`SELECT kind,id,data FROM records WHERE kind IN ('nodes','users','routes','revisions') ORDER BY kind,id`)
 	if e != nil {
 		return st, e
 	}

@@ -210,12 +210,13 @@ func newRouter(s *store.Store, registry *render.Registry, opts Options, verifica
 					for i := range st.Nodes {
 						st.Nodes[i] = redactNodeRecord(st.Nodes[i])
 					}
+					now := time.Now()
 					for i := range st.Users {
-						overview, err := h.overviewContext(ctx, st.Users[i].ID, time.Now())
+						usedBytes, err := h.userWeightedUsageContext(ctx, st.Users[i].ID, now)
 						if err != nil {
 							return nil, huma.Error500InternalServerError("cannot calculate user usage")
 						}
-						st.Users[i].UsedBytes = overview.Usage.WeightedBytes
+						st.Users[i].UsedBytes = usedBytes
 					}
 					nodeBoundRoutes := map[string][]string{}
 					if pathRaws, err := s.List("forwarding-paths"); err == nil {

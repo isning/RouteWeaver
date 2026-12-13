@@ -34,7 +34,7 @@ func (r *Reconciler) diagnosticControl(ctx context.Context, j diagnostics.Job) (
 	if r.closed || r.disk.State.RecoveryRequired || r.disk.LastValid == nil || r.disk.LastValid.Identity() != expected || !IsManagedAdapter(expected.AdapterID) || j.Scope != r.disk.Scope {
 		return nil, diagnostics.ErrScope
 	}
-	if leaseDecision(r.effectivePolicy().Lease, r.options.Now(), r.disk.LastWallTime, r.options.MaxLease) != "allowed" {
+	if r.evaluateLease(r.effectivePolicy().Lease, r.options.Now()) != "allowed" {
 		return nil, ErrLeaseBlocked
 	}
 	adapter, e := r.registry.Get(expected.AdapterID, expected.CoreVersion)

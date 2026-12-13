@@ -241,6 +241,7 @@ function PrivateWorkspace({
             ...parent.getDefaultOptions().queries,
             refetchOnReconnect: false,
             refetchOnWindowFocus: false,
+            refetchIntervalInBackground: false,
           },
           mutations: {
             ...parent.getDefaultOptions().mutations,

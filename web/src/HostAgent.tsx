@@ -142,7 +142,13 @@ export function useAgentArtifacts(enabled = true) {
 }
 export function useHostAgentState(
   id: string,
-  options?: { enabled?: boolean; refetchInterval?: number | false },
+  options?: {
+    enabled?: boolean;
+    refetchInterval?:
+      | number
+      | false
+      | ((query: { state: { data?: HostAgentState } }) => number | false);
+  },
 ) {
   return useQuery({
     queryKey: ["host-agent", id],

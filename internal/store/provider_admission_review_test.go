@@ -45,9 +45,14 @@ func TestProviderSuspensionReviewSettlesPositiveDeniedRenewalAndFinal(t *testing
 	if _, err = s.ConfigureNodeObservations("transit-node", suspensionConfig(now)); err != nil {
 		t.Fatal(err)
 	}
+	if _, err = s.RecordNodeProviderStatement("transit-node", observability.StatementInput{
+		CycleID: "cycle", UsedBytes: 1000000000, ObservedAt: now.Add(time.Second), Reference: "exhausted",
+	}, "operator", now.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
 	req.AdmittedBytes = 7
 	decision, err = s.AcquireAdmission(scope, req, now.Add(time.Second))
-	if err != nil || decision.Allowed || decision.Reason != "provider-usage-unknown" {
+	if err != nil || decision.Allowed || decision.Reason != "provider-exhausted" {
 		t.Fatal(decision, err)
 	}
 	usage, err := s.Usage("account", time.Time{}, time.Time{})

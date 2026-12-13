@@ -107,11 +107,7 @@ func (h *server) myActions(w http.ResponseWriter, r *http.Request) {
 			item.Title = "订阅配置需要修复"
 			item.Description = "有线路或分组已不存在，请重新选择。"
 			item.Priority = "high"
-		case comparison["state"] == "changed":
-			item.Kind = "output-changed"
-			item.Title = "订阅有改动待发布"
-			item.Description = "查看变更后再发布，当前订阅仍使用已发布版本。"
-		case comparison["state"] == "unchanged":
+		case comparison["state"] == "changed", comparison["state"] == "unchanged":
 			continue
 		default:
 			deferCheck()

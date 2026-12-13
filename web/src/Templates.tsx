@@ -109,7 +109,7 @@ interface UpdatePreview {
   changes: string[];
   preservedLocalEdits: string[];
   nativeChecked: boolean;
-  previewDigest: string;
+  previewDigest?: string;
   artifacts?: Artifact[];
 }
 const changeCategoryLabels: Record<string, string> = {
@@ -482,7 +482,7 @@ export function TemplatesPage({ admin = false }: { admin?: boolean }) {
       bindingId: string;
       revision: number;
       input: {
-        previewDigest: string;
+        previewDigest?: string;
         version: number;
         bindings: SlotBindings;
       };
@@ -1044,8 +1044,7 @@ export function TemplatesPage({ admin = false }: { admin?: boolean }) {
                 <ActionButton
                   disabled={
                     !preview.compatible ||
-                    !preview.hasUpdate ||
-                    !preview.previewDigest
+                    !preview.hasUpdate
                   }
                   onClick={(event) => {
                     if (
@@ -1054,7 +1053,6 @@ export function TemplatesPage({ admin = false }: { admin?: boolean }) {
                       applying.current !== null ||
                       !checking ||
                       !reviewInput ||
-                      !preview.previewDigest ||
                       apply.isPending ||
                       updateConfirming
                     )
@@ -1064,7 +1062,7 @@ export function TemplatesPage({ admin = false }: { admin?: boolean }) {
                       bindingId: checking.id,
                       revision: revision.current,
                       input: structuredClone({
-                        previewDigest: preview.previewDigest,
+                        ...(preview.previewDigest ? { previewDigest: preview.previewDigest } : {}),
                         ...reviewInput,
                       }),
                     });

@@ -292,9 +292,6 @@ export function QuickSubscriptionDialog({
     onMutate: () => invalidateOutputInputs(client),
     onSettled: () => invalidateOutputInputs(client),
     mutationFn: async (): Promise<{ kind: "published"; output: Output } | { kind: "independent" }> => {
-      if (!preview || !reviewedCreation) {
-        throw new Error("请先检查订阅内容。");
-      }
       const profilePayload = buildDraftProfile();
       const createdFreshProfile = !savedProfile;
       const persisted = await saveRecord<Profile>(
@@ -305,32 +302,19 @@ export function QuickSubscriptionDialog({
       orphanProfileIdRef.current = persisted.id;
       setSavedProfile(persisted);
       const creation: OutputCreation = {
-        ...reviewedCreation,
+        id: reviewedCreation?.id || outputIdRef.current,
         name: profilePayload.name,
         profileId: persisted.id,
         target: profilePayload.target,
         mode: profilePayload.mode || mode,
       };
       try {
-        const checked = await post<Preview>("/me/outputs/preview", creation);
-        if (
-          checked.valid !== true ||
-          !checked.artifacts?.length ||
-          !checked.previewDigest ||
-          checked.outputId !== creation.id
-        ) {
-          throw new Error("这份订阅未通过检查，请确认所选连接和客户端设置。");
-        }
-        if (checked.independentMetering?.required === true) {
-          setPreview(checked);
+        if (preview?.independentMetering?.required === true) {
           setReviewedCreation(creation);
           void client.invalidateQueries({ queryKey: ["profiles"] });
           return { kind: "independent" };
         }
-        const created = await post<Output>("/me/outputs", {
-          ...creation,
-          previewDigest: checked.previewDigest,
-        });
+        const created = await post<Output>("/me/outputs", creation);
         orphanProfileIdRef.current = null;
         setSavedProfile(null);
         return { kind: "published", output: created };
@@ -438,10 +422,10 @@ export function QuickSubscriptionDialog({
             >
               取消
             </ActionButton>
-            {preview?.previewDigest && independent && reviewedCreation ? (
+            {independent && reviewedCreation ? (
               <IndependentOutputCreate
-                key={`${reviewedCreation.id}:${preview.previewDigest}`}
-                creation={{ ...reviewedCreation, previewDigest: preview.previewDigest }}
+                key={`${reviewedCreation.id}:${preview?.previewDigest || "direct"}`}
+                creation={{ ...reviewedCreation, ...(preview?.previewDigest ? { previewDigest: preview.previewDigest } : {}) }}
                 enabled={!busy && independentReady}
                 onLocked={setIndependentLocked}
                 onAccepted={() => {
@@ -451,29 +435,30 @@ export function QuickSubscriptionDialog({
                   onClose();
                 }}
               />
-            ) : preview?.valid ? (
-              <ActionButton
-                type="button"
-                variant="default"
-                pending={publishMutation.isPending}
-                disabled={busy}
-                onClick={(event) => {
-                  if (event.detail <= 1) publishMutation.mutate();
-                }}
-              >
-                创建并获取订阅
-              </ActionButton>
             ) : (
-              <ActionButton
-                type="button"
-                variant="default"
-                pending={reviewMutation.isPending}
-                disabled={busy || inventoryPending || !hasSelection || !name.trim()}
-                leadingIcon={<Zap aria-hidden="true" />}
-                onClick={() => reviewMutation.mutate()}
-              >
-                检查订阅内容
-              </ActionButton>
+              <>
+                <ActionButton
+                  type="button"
+                  variant="outline"
+                  pending={reviewMutation.isPending}
+                  disabled={busy || inventoryPending || !hasSelection || !name.trim()}
+                  leadingIcon={<Zap aria-hidden="true" />}
+                  onClick={() => reviewMutation.mutate()}
+                >
+                  检查订阅内容
+                </ActionButton>
+                <ActionButton
+                  type="button"
+                  variant="default"
+                  pending={publishMutation.isPending}
+                  disabled={busy || inventoryPending || !hasSelection || !name.trim()}
+                  onClick={(event) => {
+                    if (event.detail <= 1) publishMutation.mutate();
+                  }}
+                >
+                  创建并获取订阅
+                </ActionButton>
+              </>
             )}
           </div>
         </div>

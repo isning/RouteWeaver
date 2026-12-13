@@ -105,7 +105,7 @@ export function AgentDeploymentGuide({
   const { copiedKey, copyError, copy } = useCopyState();
   const stateQuery = useHostAgentState(hostId, {
     enabled: true,
-    refetchInterval: 3000,
+    refetchInterval: (q) => (q.state.data?.phase === "online" ? false : 3000),
   });
   const artifactsQuery = useAgentArtifacts(true);
   const browserOrigin =
@@ -462,7 +462,10 @@ export function ServerOnboardingWizard({
 
   const agentQuery = useHostAgentState(createdHost?.id ?? "", {
     enabled: Boolean(open && createdHost && (issued || step === 3)),
-    refetchInterval: open && step === 2 && issued ? 3000 : false,
+    refetchInterval: (q) =>
+      open && step === 2 && issued && q.state.data?.phase !== "online"
+        ? 3000
+        : false,
   });
   const agentOnline = agentQuery.data?.phase === "online";
   const agentPhase =

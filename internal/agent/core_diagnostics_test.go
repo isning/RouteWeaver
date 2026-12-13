@@ -175,3 +175,40 @@ func TestCoreDiagnosticsRejectOversizedOrPublicJournal(t *testing.T) {
 		})
 	}
 }
+
+type blockingCoreReceiver struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (r *blockingCoreReceiver) ReportCoreDiagnostics(_ context.Context, b diagnostics.CoreReport) (diagnostics.CoreReceipt, error) {
+	close(r.started)
+	<-r.release
+	return diagnostics.CoreReceipt{Sequence: b.Sequence, Digest: b.Digest}, nil
+}
+
+func TestCoreDiagnosticsCloseDuringInFlightFlushReleasesLock(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "diagnostics")
+	scope := agent.Scope{NodeID: "node", InstanceID: "core", EnrollmentEpoch: "epoch"}
+	w, err := agent.OpenCoreDiagnostics(root, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recv := &blockingCoreReceiver{started: make(chan struct{}), release: make(chan struct{})}
+	flushDone := make(chan error, 1)
+	go func() { flushDone <- w.Flush(context.Background(), recv) }()
+	<-recv.started
+	if err := w.Close(); err == nil {
+		t.Fatal("expected Close during in-flight Flush to report unquiesced delivery")
+	}
+	close(recv.release)
+	if err := <-flushDone; err != nil {
+		t.Fatalf("in-flight flush failed: %v", err)
+	}
+	// Directory lock must have been released after Flush completed.
+	w2, err := agent.OpenCoreDiagnostics(root, scope)
+	if err != nil {
+		t.Fatalf("directory lock leaked after Close during Flush: %v", err)
+	}
+	w2.Close()
+}

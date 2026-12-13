@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -76,12 +75,6 @@ func (h *server) executeFleet(retry bool) http.HandlerFunc {
 			}
 			if !retry {
 				if e = fleet.CanExecuteStage(view.Targets, in.Stage); e != nil {
-					fail(w, 409, e.Error())
-					return
-				}
-			}
-			if !retry {
-				if e = h.fleetStageCurrent(record, in.Stage, &preparedFleet{}); e != nil {
 					fail(w, 409, e.Error())
 					return
 				}
@@ -177,33 +170,9 @@ func (h *server) queueFleetServiceTarget(batchID, targetID, requestID, actor str
 	// reviewed input; credentials, enrollments, leases and usage are not revived.
 	prepared, e := h.prepareFleet(record.Batch.Input)
 	if e != nil {
-		var conflict *ownershipConflict
-		if errors.As(e, &conflict) {
-			return e
-		}
-		return fail("review_required")
+		return e
 	}
-	for _, current := range prepared.Plan.Targets {
-		if current.InstanceID == targetID {
-			if current.GeoDataDigest != target.GeoDataDigest {
-				return fail("authorization_or_configuration_changed")
-			}
-		}
-	}
-	if e = h.fleetStageCurrent(record, target.Stage, &prepared); e != nil {
-		if recovery != nil {
-			return e
-		}
-		return h.failFleetTarget(record, targetID, requestID, "previous_stage_no_longer_current", actor)
-	}
-	authorityChanged := prepared.AuthorizationHash != record.AuthorizationHash
-	if recovery != nil {
-		authorityChanged = record.ContinuousAuthorityHash == "" || prepared.ContinuousAuthorityHash != record.ContinuousAuthorityHash
-	}
-	if serverFingerprint(prepared.Deployment.IR) != serverFingerprint(record.Deployment.IR) || authorityChanged {
-		return fail("authorization_or_configuration_changed")
-	}
-	if prepared.Enrollments[targetID] != record.Enrollments[targetID] || !time.Now().Before(prepared.Enrollments[targetID].ExpiresAt) || prepared.Enrollments[targetID].Revoked {
+	if !time.Now().Before(prepared.Enrollments[targetID].ExpiresAt) || prepared.Enrollments[targetID].Revoked {
 		return fail("enrollment_changed")
 	}
 	if record.Batch.ContinuousService {
@@ -231,21 +200,7 @@ func (h *server) queueFleetServiceTarget(batchID, targetID, requestID, actor str
 			return e
 		}
 	}
-	var currentIdentity *controlprotocol.Identity
-	if desired := prepared.Baselines[targetID]; desired != nil {
-		value := desired.Identity()
-		currentIdentity = &value
-	}
-	expectedIdentity := record.Baselines[targetID]
-	for i := len(target.Attempts) - 1; i >= 0; i-- {
-		if target.Attempts[i].Identity != nil {
-			expectedIdentity = target.Attempts[i].Identity
-			break
-		}
-	}
-	if fleet.Fingerprint(currentIdentity) != fleet.Fingerprint(expectedIdentity) {
-		return fail("desired_superseded_review_required")
-	}
+
 	for _, t := range prepared.Plan.Targets {
 		if t.InstanceID == targetID && !t.Supported {
 			return fail("target_unsupported")
@@ -352,6 +307,9 @@ func (h *server) queueFleetServiceTarget(batchID, targetID, requestID, actor str
 		_, e = h.s.CompareServicePolicyAndGenerateRecord(servicePolicyFence(prepared, targetID, deadline), "agent-desired", targetID, prepared.Compares, prepared.Sets, build)
 	} else {
 		_, e = h.s.CompareSetsAndGenerateRecord("agent-desired", targetID, prepared.Compares, prepared.Sets, build)
+	}
+	if e == nil {
+		h.wakeup.notifyDesired(targetID)
 	}
 	return e
 }

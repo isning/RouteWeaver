@@ -24,8 +24,12 @@ type mihomoNode struct {
 		Enabled bool   `json:"enable"`
 		Config  string `json:"config"`
 	} `json:"ech-opts"`
-	CongestionControl string          `json:"congestion-controller"`
-	UDPRelayMode      string          `json:"udp-relay-mode"`
+	CongestionControl        string          `json:"congestion-controller"`
+	UDPRelayMode             string          `json:"udp-relay-mode"`
+	ReduceRTT                bool            `json:"reduce-rtt"`
+	IdleSessionCheckInterval int             `json:"idle-session-check-interval"`
+	IdleSessionTimeout       int             `json:"idle-session-timeout"`
+	MinIdleSession           int             `json:"min-idle-session"`
 	UDP               *bool           `json:"udp"`
 	SkipCertVerify    *bool           `json:"skip-cert-verify"`
 	Obfs              string          `json:"obfs"`

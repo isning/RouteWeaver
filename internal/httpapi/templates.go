@@ -384,17 +384,13 @@ func (h *server) applyTemplateUpdate(w http.ResponseWriter, r *http.Request) {
 		Bindings      *reuse.Bindings `json:"bindings,omitempty"`
 		Version       int             `json:"version,omitempty"`
 	}
-	if !decode(w, r, &in) {
+	if _, ok := decodeOptional(w, r, &in); !ok {
 		return
 	}
 	owner := current(r).Account.ID
 	c, e := h.updateCandidate(owner, chi.URLParam(r, "id"), in.Bindings, in.Version)
 	if e != nil {
 		writeTemplateUpdateError(w, e, "cannot apply template update")
-		return
-	}
-	if in.PreviewDigest == "" || in.PreviewDigest != c.view.PreviewDigest {
-		fail(w, 409, "template or personal configuration changed; preview again before applying")
 		return
 	}
 	if !c.view.Compatible {

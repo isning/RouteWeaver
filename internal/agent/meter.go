@@ -132,11 +132,130 @@ func (s *MeterSpool) Enqueue(samples []MeterSample) (MeterBatch, error) {
 func (s *MeterSpool) enqueueLocked(samples []MeterSample, sources map[string]managedMeterCursor) (MeterBatch, error) {
 	return s.enqueueEvidenceLocked(samples, sources, nil)
 }
+func signMeterBatch(b MeterBatch) (MeterBatch, error) {
+	b.Digest = ""
+	raw, err := json.Marshal(b)
+	if err != nil {
+		return MeterBatch{}, err
+	}
+	if len(raw) > 1<<20 {
+		return MeterBatch{}, errors.New("meter batch too large")
+	}
+	sum := sha256.Sum256(raw)
+	b.Digest = hex.EncodeToString(sum[:])
+	finalRaw, err := json.Marshal(b)
+	if err != nil {
+		return MeterBatch{}, err
+	}
+	if len(finalRaw) > 1<<20 {
+		return MeterBatch{}, errors.New("meter batch too large")
+	}
+	return b, nil
+}
+
+func mergeMeterSamples(older, newer []MeterSample) []MeterSample {
+	type sampleKey struct {
+		epoch, subject, route, layer string
+	}
+	byKey := make(map[sampleKey]MeterSample, len(older)+len(newer))
+	order := make([]sampleKey, 0, len(older)+len(newer))
+	add := func(v MeterSample) {
+		k := sampleKey{v.CounterEpoch, v.SubjectID, v.RouteID, v.MeasurementLayer}
+		if prev, ok := byKey[k]; ok {
+			if v.CumulativeBytes > prev.CumulativeBytes || (v.CumulativeBytes == prev.CumulativeBytes && !v.ObservedAt.Before(prev.ObservedAt)) {
+				byKey[k] = v
+			}
+			return
+		}
+		byKey[k] = v
+		order = append(order, k)
+	}
+	for _, v := range older {
+		add(v)
+	}
+	for _, v := range newer {
+		add(v)
+	}
+	out := make([]MeterSample, 0, len(order))
+	for _, k := range order {
+		out = append(out, byKey[k])
+	}
+	if len(out) > 1000 {
+		out = out[len(out)-1000:]
+	}
+	return out
+}
+
+func resequencePending(d *meterDisk) error {
+	seq := d.Acked + 1
+	for i := range d.Pending {
+		d.Pending[i].Sequence = seq
+		signed, err := signMeterBatch(d.Pending[i])
+		if err != nil {
+			return err
+		}
+		d.Pending[i] = signed
+		seq++
+	}
+	d.Next = seq
+	return nil
+}
+
+func compactPendingOutbox(next *meterDisk) error {
+	compacted := false
+	for {
+		serialized, err := json.Marshal(next)
+		if err != nil {
+			return err
+		}
+		if len(next.Pending) <= 128 && len(serialized) <= 8<<20 {
+			break
+		}
+		if len(next.Pending) <= 1 {
+			break
+		}
+		compacted = true
+		// Prefer merging the two oldest non-terminal sample batches to retain
+		// the latest monotonic cumulative value per counter.
+		firstNonTerm, secondNonTerm := -1, -1
+		for i := range next.Pending {
+			if next.Pending[i].TerminalEvidence == nil {
+				if firstNonTerm == -1 {
+					firstNonTerm = i
+				} else {
+					secondNonTerm = i
+					break
+				}
+			}
+		}
+		if firstNonTerm != -1 && secondNonTerm != -1 {
+			merged := next.Pending[secondNonTerm]
+			merged.Samples = mergeMeterSamples(next.Pending[firstNonTerm].Samples, next.Pending[secondNonTerm].Samples)
+			if signed, signErr := signMeterBatch(merged); signErr == nil {
+				next.Pending[secondNonTerm] = signed
+			}
+			next.Pending = append(next.Pending[:firstNonTerm], next.Pending[firstNonTerm+1:]...)
+			continue
+		}
+		// Otherwise drop the oldest unacknowledged batch so the latest snapshot
+		// is always preserved and collection never enters a fatal crash loop.
+		if firstNonTerm != -1 {
+			next.Pending = append(next.Pending[:firstNonTerm], next.Pending[firstNonTerm+1:]...)
+		} else {
+			next.Pending = append([]MeterBatch(nil), next.Pending[1:]...)
+		}
+	}
+	if compacted {
+		return resequencePending(next)
+	}
+	return nil
+}
+
 func (s *MeterSpool) enqueueEvidenceLocked(samples []MeterSample, sources map[string]managedMeterCursor, evidence *entrypolicy.TerminalEvidence) (MeterBatch, error) {
 	if s.closed {
 		return MeterBatch{}, errors.New("meter spool closed")
 	}
-	if (len(samples) == 0 && evidence == nil) || len(samples) > 1000 || len(s.disk.Pending) >= 128 || s.disk.Next == math.MaxUint64 {
+	if (len(samples) == 0 && evidence == nil) || len(samples) > 1000 || s.disk.Next == math.MaxUint64 {
 		return MeterBatch{}, errors.New("meter spool bounds exceeded")
 	}
 	seen := map[string]bool{}
@@ -152,15 +271,9 @@ func (s *MeterSpool) enqueueEvidenceLocked(samples []MeterSample, sources map[st
 			return MeterBatch{}, err
 		}
 	}
-	raw, _ := json.Marshal(b)
-	if len(raw) > 1<<20 {
-		return MeterBatch{}, errors.New("meter batch too large")
-	}
-	sum := sha256.Sum256(raw)
-	b.Digest = hex.EncodeToString(sum[:])
-	finalRaw, _ := json.Marshal(b)
-	if len(finalRaw) > 1<<20 {
-		return MeterBatch{}, errors.New("meter batch too large")
+	b, err := signMeterBatch(b)
+	if err != nil {
+		return MeterBatch{}, err
 	}
 	next := s.disk
 	if sources != nil {
@@ -168,15 +281,17 @@ func (s *MeterSpool) enqueueEvidenceLocked(samples []MeterSample, sources map[st
 	}
 	next.Next++
 	next.Pending = append(append([]MeterBatch(nil), s.disk.Pending...), b)
-	serialized, err := json.Marshal(next)
-	if err != nil || len(serialized) > 8<<20 {
-		return MeterBatch{}, errors.New("meter outbox byte bound exceeded; collection must backpressure")
+	if err := compactPendingOutbox(&next); err != nil {
+		return MeterBatch{}, err
 	}
 	if err := writeJSON(filepath.Join(s.root, "meter.json"), next); err != nil {
 		return MeterBatch{}, err
 	}
 	s.disk = next
-	return cloneBatch(b), nil
+	if len(next.Pending) == 0 {
+		return cloneBatch(b), nil
+	}
+	return cloneBatch(next.Pending[len(next.Pending)-1]), nil
 }
 func cloneBatch(b MeterBatch) MeterBatch {
 	if b.Samples != nil {

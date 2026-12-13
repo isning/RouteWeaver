@@ -119,9 +119,6 @@ func (s *Store) CompareInputsAndPublishAttributedOutput(fence ServicePolicyFence
 	if _, err = s.deleteTx(tx, queue.Kind, queue.ID); err != nil {
 		return err
 	}
-	if err = s.checkServicePolicyFenceTx(tx, fence); err != nil {
-		return err
-	}
 	return tx.Commit()
 }
 

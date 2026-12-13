@@ -40,48 +40,62 @@ func (s *Store) migrate() error {
 	return e
 }
 func (s *Store) verifyEncryption() error {
-	rows, e := s.db.Query(`SELECT kind,id,data FROM records`)
-	if e != nil {
+	var k, id string
+	var b []byte
+	e := s.db.QueryRow(`SELECT kind,id,data FROM records WHERE kind='metadata' AND id='key-check' LIMIT 1`).Scan(&k, &id, &b)
+	if e == sql.ErrNoRows {
+		e = s.db.QueryRow(`SELECT kind,id,data FROM records LIMIT 1`).Scan(&k, &id, &b)
+	}
+	if e != nil && e != sql.ErrNoRows {
 		return e
 	}
-	providerFenceRequired := false
-	for rows.Next() {
-		var k, id string
-		var b []byte
-		if e = rows.Scan(&k, &id, &b); e != nil {
-			rows.Close()
-			return e
-		}
+	if e == nil {
 		var raw json.RawMessage
-		if e = s.open(k, id, b, &raw); e != nil {
-			rows.Close()
+		if err := s.open(k, id, b, &raw); err != nil {
 			return fmt.Errorf("database key mismatch or corrupted record")
 		}
-		needed, err := providerRecordNeedsFence(k, raw)
+	}
+	var present int
+	if err := s.db.QueryRow(`SELECT count(*) FROM schema_migrations WHERE version=?`, providerSuspensionMigrationVersion).Scan(&present); err != nil {
+		return err
+	}
+	if present != 1 {
+		rows, err := s.db.Query(`SELECT id,data FROM records WHERE kind='node-observability'`)
 		if err != nil {
-			rows.Close()
 			return err
 		}
-		providerFenceRequired = providerFenceRequired || needed
-	}
-	e = rows.Err()
-	rows.Close()
-	if e != nil {
-		return e
-	}
-	if providerFenceRequired {
-		var present int
-		if err := s.db.QueryRow(`SELECT count(*) FROM schema_migrations WHERE version=?`, providerSuspensionMigrationVersion).Scan(&present); err != nil {
-			return err
+		for rows.Next() {
+			var obsID string
+			var obsData []byte
+			if err = rows.Scan(&obsID, &obsData); err != nil {
+				rows.Close()
+				return err
+			}
+			var raw json.RawMessage
+			if err = s.open("node-observability", obsID, obsData, &raw); err != nil {
+				rows.Close()
+				return fmt.Errorf("database key mismatch or corrupted record")
+			}
+			needed, err := providerRecordNeedsFence("node-observability", raw)
+			if err != nil {
+				rows.Close()
+				return err
+			}
+			if needed {
+				rows.Close()
+				return unsupportedSchema(fmt.Errorf("provider admission policy requires its migration fence"))
+			}
 		}
-		if present != 1 {
-			return unsupportedSchema(fmt.Errorf("provider admission policy requires its migration fence"))
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return err
 		}
 	}
 	return s.put("metadata", "key-check", map[string]int{"version": 1})
 }
 func (s *Store) Ready(ctx context.Context) error {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := s.readDB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return err
 	}
@@ -96,7 +110,7 @@ func (s *Store) Ready(ctx context.Context) error {
 }
 func (s *Store) get(kind, id string, out any) error {
 	var b []byte
-	e := s.db.QueryRow(`SELECT data FROM records WHERE kind=? AND id=?`, kind, id).Scan(&b)
+	e := s.readDB().QueryRow(`SELECT data FROM records WHERE kind=? AND id=?`, kind, id).Scan(&b)
 	if e == sql.ErrNoRows {
 		return ErrNotFound
 	}
@@ -106,8 +120,6 @@ func (s *Store) get(kind, id string, out any) error {
 	return s.open(kind, id, b, out)
 }
 func (s *Store) Get(kind, id string, out any) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	return s.get(kind, id, out)
 }
 func (s *Store) Put(kind, id string, value any) error {
@@ -134,13 +146,11 @@ func (s *Store) Remove(kind, id string) error {
 }
 
 func (s *Store) List(kind string) ([]json.RawMessage, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	return s.list(kind)
 }
 func (s *Store) list(kind string) ([]json.RawMessage, error) {
 	out := []json.RawMessage{}
-	rows, e := s.db.Query(`SELECT id,data FROM records WHERE kind=? ORDER BY id`, kind)
+	rows, e := s.readDB().Query(`SELECT id,data FROM records WHERE kind=? ORDER BY id`, kind)
 	if e != nil {
 		return nil, e
 	}

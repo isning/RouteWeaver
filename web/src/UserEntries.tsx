@@ -450,9 +450,9 @@ function UserEntryTask({
                           {g.revoked
                             ? "已撤销"
                             : g.status === "effective"
-                              ? "已确认生效"
+                              ? "运行中"
                               : g.publishedRouteId
-                                ? "尚未确认生效"
+                                ? "同步中"
                                 : "已配置"}
                         </Badge>
                       </div>

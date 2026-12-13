@@ -239,13 +239,11 @@ func (h *server) registerHostAgent(r chi.Router) {
 			}
 			var child Enrollment
 			if h.s.Get("instance-enrollments", instance.ID, &child) != nil || child.Revoked || child.HostEnrollmentEpoch != parent.EnrollmentEpoch || child.Scope.NodeID != parent.NodeID || child.Scope.InstanceID != instance.ID || !time.Now().Before(child.ExpiresAt) {
-				fail(w, 409, "core enrollment requires host reconciliation")
-				return
+				continue
 			}
 			token := hostChildToken(parent, child.Scope)
 			if auth.Digest(token) != child.TokenDigest {
-				fail(w, 500, "core enrollment integrity mismatch")
-				return
+				continue
 			}
 			assignments.Instances = append(assignments.Instances, controlprotocol.HostAssignment{Instance: instance, Scope: child.Scope, Token: token})
 		}

@@ -80,15 +80,12 @@ func (p *endpointImpactProof) list(s *store.Store, kind string, visit func(json.
 // changes and secret-only edits invalidate consent at the same write transaction.
 // Only labels/identities leave this function; copied connection values are not
 // guessed to be identity references and no routing/application state is changed.
-func (h *server) endpointImpactReview(v domain.ManagedEndpoint, revision string) (endpointImpact, endpointImpactProof, error) {
+func (h *server) endpointImpactReview(v domain.ManagedEndpoint) (endpointImpact, endpointImpactProof, error) {
 	view := endpointImpact{ChangedFields: []string{}, Deployments: []endpointImpactItem{}, Routes: []endpointImpactItem{}, Links: []endpointImpactItem{}}
 	proof := endpointImpactProof{}
 	var old domain.ManagedEndpoint
 	if err := proof.read(h.s, "managed-endpoints", v.ID, &old); err != nil {
 		return view, proof, err
-	}
-	if !sameReviewToken(revision, h.recordRevision("managed-endpoints", v.ID, proof.compares[0].Expected)) {
-		return view, proof, store.ErrConflict
 	}
 	if v.Name == "" {
 		return view, proof, badRequestError(errors.New("endpoint name required"))
@@ -305,11 +302,7 @@ func (h *server) previewEndpointImpact(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "valid matching endpoint id required")
 		return
 	}
-	view, _, err := h.endpointImpactReview(v, "")
-	if errors.Is(err, store.ErrConflict) {
-		fail(w, http.StatusConflict, "端点已更新，请重新打开端点后核对修改。当前输入仍保留。")
-		return
-	}
+	view, _, err := h.endpointImpactReview(v)
 	if err != nil {
 		storeError(w, err)
 		return
@@ -317,44 +310,42 @@ func (h *server) previewEndpointImpact(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, view)
 }
 func (h *server) saveReviewedEndpoint(r *http.Request, v domain.ManagedEndpoint, auditCompare store.RecordCompare, auditWrite store.RecordWrite) error {
-	if r.Method == http.MethodPost {
-		proof := endpointImpactProof{compares: []store.RecordCompare{{Kind: "managed-endpoints", ID: v.ID}}}
-		if err := domain.ValidateManagedEndpoint(v); err != nil {
+	if r.Method == http.MethodPut {
+		var old domain.ManagedEndpoint
+		if err := h.s.Get("managed-endpoints", v.ID, &old); err != nil {
 			return err
 		}
-		var instance domain.CoreInstance
-		if err := proof.read(h.s, "core-instances", v.InstanceID, &instance); err != nil {
-			return err
+		if v.Name == "" {
+			return badRequestError(errors.New("endpoint name required"))
 		}
-		if err := validateProtocolEndpointTarget(v, instance); err != nil {
-			return err
-		}
-		if err := validateFallbackListenerReferences(&proof, h.s, v, instance); err != nil {
-			return err
-		}
-		if err := render.ValidateListenerNetworkOptions(v, instance); err != nil {
-			return err
-		}
-		if err := render.ValidateEndpointReality(v, instance); err != nil {
-			return err
-		}
-		writes := []store.RecordWrite{{Kind: "managed-endpoints", ID: v.ID, Value: v}}
-		if auditWrite.Kind != "" {
-			proof.compares = append(proof.compares, auditCompare)
-			writes = append(writes, auditWrite)
-		}
-		return h.s.CompareSetsAndPutRecords(proof.compares, proof.sets, writes)
 	}
-	_, proof, err := h.endpointImpactReview(v, "")
-	if err != nil {
+	if err := domain.ValidateManagedEndpoint(v); err != nil {
+		return badRequestError(err)
+	}
+	var instance domain.CoreInstance
+	if err := h.s.Get("core-instances", v.InstanceID, &instance); err != nil {
 		return err
 	}
+	if err := validateProtocolEndpointTarget(v, instance); err != nil {
+		return badRequestError(err)
+	}
+	proof := endpointImpactProof{}
+	if err := validateFallbackListenerReferences(&proof, h.s, v, instance); err != nil {
+		return err
+	}
+	if err := render.ValidateListenerNetworkOptions(v, instance); err != nil {
+		return badRequestError(err)
+	}
+	if err := render.ValidateEndpointReality(v, instance); err != nil {
+		return badRequestError(err)
+	}
+	var compares []store.RecordCompare
 	writes := []store.RecordWrite{{Kind: "managed-endpoints", ID: v.ID, Value: v}}
 	if auditWrite.Kind != "" {
-		proof.compares = append(proof.compares, auditCompare)
+		compares = append(compares, auditCompare)
 		writes = append(writes, auditWrite)
 	}
-	return h.s.CompareSetsAndPutRecords(proof.compares, proof.sets, writes)
+	return h.s.CompareAndPutRecords(compares, writes)
 }
 
 func validateFallbackListenerReferences(proof *endpointImpactProof, s *store.Store, listener domain.ManagedEndpoint, instance domain.CoreInstance) error {

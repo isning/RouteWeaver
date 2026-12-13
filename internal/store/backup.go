@@ -3,6 +3,7 @@ package store
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -56,10 +57,8 @@ type BackupMigration struct {
 // ExportSnapshot holds one SQLite read transaction across every table; a
 // concurrent writer cannot split a publication/index or a meter/ledger commit.
 func (s *Store) ExportSnapshot(ctx context.Context) (Snapshot, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	out := Snapshot{SchemaVersion: BackupSchemaVersion, Records: []BackupRecord{}, Identities: []BackupIdentity{}, Tokens: []BackupToken{}, Counters: []BackupCounter{}, Migrations: []BackupMigration{}}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.readDB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return out, err
 	}

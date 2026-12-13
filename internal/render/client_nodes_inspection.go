@@ -492,9 +492,14 @@ func inspectionNodeShape(adapter string, m map[string]any) ([]string, bool) {
 			return nil, false
 		}
 	}
-	if present(m, "udp-over-tcp") || present(m, "udp-over-tcp-version") || present(m, "udp") {
+	if present(m, "udp-over-tcp") || present(m, "udp-over-tcp-version") {
 		if adapter != "mihomo" || kind != "ss" || !truth(m, "udp-over-tcp", true) ||
 			!truth(m, "udp", true) || !isUoTVersion(m["udp-over-tcp-version"]) {
+			return nil, false
+		}
+	}
+	if present(m, "udp") {
+		if adapter != "mihomo" || kind == "http" || !truth(m, "udp", false) {
 			return nil, false
 		}
 	}
@@ -609,6 +614,8 @@ func inspectionNodeShape(adapter string, m map[string]any) ([]string, bool) {
 					return nil, false
 				}
 			}
+		} else if adapter == "mihomo" && kind == "socks5" {
+			allowed = append(allowed, "udp")
 		} else if adapter == "sing-box" {
 			allowed = append(allowed, "version", "udp_over_tcp")
 			switch m["version"] {
@@ -708,10 +715,16 @@ func inspectionNodeShape(adapter string, m map[string]any) ([]string, bool) {
 				}
 			}
 		} else {
-			allowed = append(allowed, "sni", "alpn", "ech-opts")
+			allowed = append(allowed, "udp", "sni", "alpn", "ech-opts")
+			if kind == "anytls" {
+				allowed = append(allowed, "idle-session-check-interval", "idle-session-timeout", "min-idle-session")
+				if !inspectionBoundedIntegers(m, 86400, "idle-session-check-interval", "idle-session-timeout", "min-idle-session") {
+					return nil, false
+				}
+			}
 			if kind == "tuic" {
-				allowed = append(allowed, "congestion-controller", "udp-relay-mode")
-				if !optionalStrings(m, "congestion-controller", "udp-relay-mode") {
+				allowed = append(allowed, "congestion-controller", "udp-relay-mode", "reduce-rtt")
+				if !optionalStrings(m, "congestion-controller", "udp-relay-mode") || !truth(m, "reduce-rtt", false) {
 					return nil, false
 				}
 			}
@@ -796,7 +809,7 @@ func inspectionNodeShape(adapter string, m map[string]any) ([]string, bool) {
 				}
 			}
 		}
-		if !keysOnly(m, name, "type", "server", port, credential, "alterId", "cipher", "packet-encoding", "flow", "tls", serverName, "client-fingerprint", "alpn", "reality-opts", "ech-opts", "network", "ws-opts", "grpc-opts") || !optionalStrings(m, "packet-encoding", "flow", serverName, "client-fingerprint", "network") || !truth(m, "tls", false) || !stringsArray(m, "alpn") {
+		if !keysOnly(m, name, "type", "server", port, "udp", credential, "alterId", "cipher", "packet-encoding", "flow", "tls", serverName, "client-fingerprint", "alpn", "reality-opts", "ech-opts", "network", "ws-opts", "grpc-opts") || !optionalStrings(m, "packet-encoding", "flow", serverName, "client-fingerprint", "network") || !truth(m, "tls", false) || !stringsArray(m, "alpn") {
 			return nil, false
 		}
 		for _, k := range []string{"servername", "client-fingerprint", "alpn", "reality-opts", "ech-opts"} {

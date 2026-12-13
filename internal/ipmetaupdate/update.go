@@ -4,6 +4,7 @@ package ipmetaupdate
 import (
 	"compress/gzip"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -40,7 +42,16 @@ func NewUpdater(dir string) (*Updater, error) {
 		return nil, fmt.Errorf("create IP database cache: %w", err)
 	}
 	u := &Updater{dir: dir, now: time.Now, refresh: make(chan struct{}, 1),
-		client: &http.Client{Timeout: 90 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return fmt.Errorf("database redirects are not allowed") }}}
+		client: &http.Client{Timeout: 90 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 3 {
+				return fmt.Errorf("too many database redirects")
+			}
+			if req.URL.Scheme != "https" {
+				return fmt.Errorf("database redirect must use https")
+			}
+			req.Header.Set("User-Agent", "RouteWeaver GeoIP updater")
+			return nil
+		}}}
 	// Cache corruption is recoverable: start unavailable and retry official data.
 	manifest, err := os.Open(filepath.Join(dir, "current"))
 	var name []byte
@@ -51,7 +62,7 @@ func NewUpdater(dir string) (*Updater, error) {
 	if err == nil && len(name) < 100 && cacheName.Match(name) {
 		if db, e := ipmeta.Open(filepath.Join(dir, string(name), "country.mmdb"), filepath.Join(dir, string(name), "asn.mmdb")); e == nil && isDBIP(db) {
 			release := strings.TrimPrefix(string(name)[:len("dbip-2006-01")], "dbip-")
-			if db.Sources()[0].BuiltAt.Format("2006-01") == release && db.Sources()[1].BuiltAt.Format("2006-01") == release {
+			if validReleaseMonth(db.Sources()[0].BuiltAt, release) && validReleaseMonth(db.Sources()[1].BuiltAt, release) {
 				u.db.Store(db)
 				u.release = release
 			}
@@ -145,19 +156,13 @@ func (u *Updater) Refresh(ctx context.Context) error {
 		return fmt.Errorf("downloaded database pair failed MMDB validation")
 	}
 	for _, source := range db.Sources() {
-		// Refuse a stale/substituted release or future data, even if structurally valid.
-		if source.BuiltAt.UTC().Format("2006-01") != release {
-			return fmt.Errorf("database release date does not match requested month")
+		// Accept the requested month or the immediately preceding month's latest package.
+		if !validReleaseMonth(source.BuiltAt, release) {
+			return fmt.Errorf("database release date does not match requested or previous month")
 		}
 	}
-	if d, e := os.Open(stage); e == nil {
-		err = d.Sync()
-		_ = d.Close()
-		if err != nil {
-			return err
-		}
-	} else {
-		return e
+	if err = syncDir(stage); err != nil {
+		return err
 	}
 	if err = ctx.Err(); err != nil {
 		return err
@@ -185,14 +190,8 @@ func (u *Updater) Refresh(ctx context.Context) error {
 	u.db.Store(db)
 	u.release = release
 	// Directory fsync makes successful replacement durable on supported systems.
-	if d, e := os.Open(u.dir); e == nil {
-		err = d.Sync()
-		_ = d.Close()
-		if err != nil {
-			return fmt.Errorf("database installed but cache directory sync failed: %w", err)
-		}
-	} else {
-		return fmt.Errorf("database installed but cache directory sync failed: %w", e)
+	if err = syncDir(u.dir); err != nil {
+		return fmt.Errorf("database installed but cache directory sync failed: %w", err)
 	}
 	// Only our generation names are candidates, never arbitrary cache contents.
 	entries, _ := os.ReadDir(u.dir)
@@ -246,6 +245,31 @@ func (u *Updater) download(ctx context.Context, kind, release, path string) erro
 	// io.Copy reads gzip to EOF, validating gzip CRC and length before publication.
 	if err != nil {
 		return fmt.Errorf("%s database failed bounded decompression: %w", kind, err)
+	}
+	return nil
+}
+
+func validReleaseMonth(builtAt time.Time, release string) bool {
+	month := builtAt.UTC().Format("2006-01")
+	if month == release {
+		return true
+	}
+	parsed, err := time.Parse("2006-01", release)
+	if err != nil {
+		return false
+	}
+	return month == parsed.AddDate(0, -1, 0).Format("2006-01")
+}
+
+func syncDir(path string) error {
+	d, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	syncErr := d.Sync()
+	_ = d.Close()
+	if syncErr != nil && !errors.Is(syncErr, syscall.EINVAL) && !errors.Is(syncErr, syscall.ENOSYS) {
+		return syncErr
 	}
 	return nil
 }

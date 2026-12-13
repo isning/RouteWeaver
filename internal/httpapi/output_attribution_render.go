@@ -11,6 +11,7 @@ type outputAttribution struct {
 }
 
 type attributedOutputReader struct {
+	reader      tenantRecordReader
 	inputs      *templateInputs
 	owner       string
 	outputID    string
@@ -21,15 +22,19 @@ func (r attributedOutputReader) TenantGet(owner, kind, id string, out any) error
 	if owner != r.owner {
 		return fmt.Errorf("output owner mismatch")
 	}
+	src := r.reader
+	if src == nil {
+		src = r.inputs
+	}
 	if kind != "platform-entries" {
-		return r.inputs.TenantGet(owner, kind, id, out)
+		return src.TenantGet(owner, kind, id, out)
 	}
 	grantID, ok := r.attribution.Grants[id]
 	if !ok {
 		return fmt.Errorf("profile added a route without an isolated credential; create a new independently metered subscription")
 	}
 	var grant PublicEntryGrant
-	if err := r.inputs.TenantGet(owner, kind, grantID, &grant); err != nil {
+	if err := src.TenantGet(owner, kind, grantID, &grant); err != nil {
 		return err
 	}
 	if grant.ID != grantID || grant.UserID != owner || grant.OutputID != r.outputID || grant.OutputRevision != r.attribution.Revision || grant.PublishedRouteID == "" {

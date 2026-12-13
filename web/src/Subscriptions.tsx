@@ -683,29 +683,24 @@ export function SubscriptionsPage({
       id,
       operation,
       output,
-      accessRevision,
       own,
     }: {
       id: string;
       operation: "rotate" | "revoke" | "delete";
       output: Output;
-      accessRevision: string;
       sequence: number;
       own: (complete?: () => void) => boolean;
     }) => {
       // Recheck the captured view/account lease AFTER onMutate's async boundary.
       if (!own())
         throw new Error("已离开当前订阅，请重新打开后再试。");
-      if (!hasAccessRevision(accessRevision))
-        throw new Error("无法确认当前订阅访问版本。请刷新订阅后重新打开确认。");
       if (operation === "delete") {
         await request(`/me/outputs/${encodeURIComponent(id)}`, {
           method: "DELETE",
-          headers: { "If-Match": accessRevision },
         });
         return accessMetadata(output);
       }
-      const init = { method: "POST", headers: { "If-Match": accessRevision } };
+      const init = { method: "POST" };
       if (operation !== "rotate") {
         const result = await request<Output>(`/me/outputs/${id}/${operation}`, init);
         return accessMetadata(result);
@@ -722,19 +717,13 @@ export function SubscriptionsPage({
           result.target?.adapterId !== output.target.adapterId ||
           result.target?.version !== output.target.version ||
           result.mode !== output.mode ||
-          result.status !== "published" ||
-          !hasAccessRevision(result.accessRevision) ||
-          result.accessRevision === accessRevision
+          result.status !== "published"
         )
           throw new Error("无法确认更换结果。");
         rotation.scope.set(id);
         // Rotation only changes credentials. Do not retain returned secret paths.
         return accessMetadata(result);
-      } catch (error) {
-        if (accessChanged(error)) {
-          rotation.scope.set(id);
-          throw error;
-        }
+      } catch {
         rotation.scope.set(id, "unknown");
         throw new Error(
           "链接更换结果尚未确认，旧链接可能已失效。请查看当前访问方式，不要重复更换。",
@@ -761,14 +750,7 @@ export function SubscriptionsPage({
       });
     },
     onError: (error, variables) => {
-      if (accessChanged(error)) {
-        client.removeQueries({ queryKey: ["output-access", variables.id] });
-        variables.own(() =>
-          setActionError(new Error(
-            "订阅访问方式已变化，本次操作未执行。请刷新订阅后重试。",
-          )),
-        );
-      } else if (variables.operation !== "rotate")
+      if (variables.operation !== "rotate")
         variables.own(() => setActionError(error));
     },
   });
@@ -813,14 +795,6 @@ export function SubscriptionsPage({
   const manage = (output: Output, operation: "rotate" | "revoke" | "delete") => {
     if (operation === "rotate" && rotation.scope.snapshot().has(output.id))
       return;
-    // Capture a primitive at opening, never substitute background-refreshed consent.
-    const accessRevision = output.accessRevision;
-    if (!hasAccessRevision(accessRevision)) {
-      setActionError(new Error("无法确认当前订阅访问版本。请刷新订阅后重新打开确认。"));
-      void client.invalidateQueries({ queryKey: ["outputs"], exact: true });
-      void client.invalidateQueries({ queryKey: ["outputs", output.id, "status"], exact: true });
-      return;
-    }
     const approvedOutput = accessMetadata(output);
     const origin = location.hash;
     const sequence = checkSequence.current;
@@ -858,15 +832,12 @@ export function SubscriptionsPage({
           await action.mutateAsync({
             id: output.id,
             output: approvedOutput,
-            accessRevision,
             operation,
             sequence,
             own,
           });
         } catch (error) {
-          // A known conflict expires consent; an unknown rotation cannot be
-          // replayed. Both close this decision, for different reasons.
-          if (operation !== "rotate" && !accessChanged(error)) throw error;
+          if (operation !== "rotate") throw error;
         }
       },
     });
@@ -2284,7 +2255,7 @@ export function PublishOutput({
   const creationWasUncertain = useRef(false);
   const [pendingCreation, setPendingCreation] = useState<
     | (OutputCreation & {
-        previewDigest: string;
+        previewDigest?: string;
       })
     | null
   >(null);
@@ -2373,7 +2344,6 @@ export function PublishOutput({
       if (
         value.valid !== true ||
         !value.artifacts?.length ||
-        !value.previewDigest ||
         value.previewScope !== "new-output" ||
         value.outputId !== creation.id
       )
@@ -2406,7 +2376,8 @@ export function PublishOutput({
           item.id === pendingCreation.id &&
           item.profileId === pendingCreation.profileId &&
           item.status === "published" &&
-          item.creationReviewDigest === pendingCreation.previewDigest,
+          (!pendingCreation.previewDigest ||
+            item.creationReviewDigest === pendingCreation.previewDigest),
       );
       if (!found) throw new Error("尚未确认上次发布结果，请稍后继续核对。");
       return found;
@@ -2441,7 +2412,7 @@ export function PublishOutput({
       owner,
     }: {
       retry?: OutputCreation & {
-        previewDigest: string;
+        previewDigest?: string;
       };
       owner: number;
     }) => {
@@ -2449,13 +2420,15 @@ export function PublishOutput({
       requireAuthority(latestAuthority.current);
       let attempt = retry;
       if (!attempt) {
-        if (
-          !preview?.previewDigest ||
-          !reviewedCreation ||
-          JSON.stringify(selection()) !== JSON.stringify(reviewedCreation)
-        )
-          throw new Error("配置或发布选项已变化，请重新检查发布内容。");
-        attempt = { ...reviewedCreation, previewDigest: preview.previewDigest };
+        await form.validateFields();
+        requireAuthority(latestAuthority.current);
+        const currentSelection = selection();
+        attempt =
+          preview?.previewDigest &&
+          reviewedCreation &&
+          JSON.stringify(currentSelection) === JSON.stringify(reviewedCreation)
+            ? { ...currentSelection, previewDigest: preview.previewDigest }
+            : currentSelection;
       }
       try {
         return await post<Output>("/me/outputs", attempt);
@@ -2485,7 +2458,8 @@ export function PublishOutput({
             item.id === attempt.id &&
             item.profileId === attempt.profileId &&
             item.status === "published" &&
-            item.creationReviewDigest === attempt.previewDigest,
+            (!attempt.previewDigest ||
+              item.creationReviewDigest === attempt.previewDigest),
         );
         if (found) return found;
         // A rejected replay with a completed lookup permits a fresh review of
@@ -2704,14 +2678,18 @@ export function PublishOutput({
               >
                 取消
               </ActionButton>
-              {preview?.previewDigest && !pendingCreation && (
+              {!pendingCreation && (
                 <ActionButton
+                  key="check-publication"
                   className="min-h-11 sm:min-h-9"
+                  aria-label={preview ? "重新检查" : "检查发布内容"}
+                  aria-busy={inspect.isPending}
                   disabled={locked || !presentation.writeReady}
                   onClick={checkPublication}
                   variant="outline"
+                  pending={!!inspect.isPending}
                 >
-                  重新检查
+                  {preview ? "重新检查" : "检查发布内容"}
                 </ActionButton>
               )}
               {pendingCreation ? (
@@ -2732,15 +2710,15 @@ export function PublishOutput({
                 >
                   重试上次发布
                 </ActionButton>
-              ) : preview?.previewDigest && independent && reviewedCreation ? (
+              ) : independent && reviewedCreation ? (
                 <IndependentOutputCreate
-                  key={`${reviewedCreation.id}:${preview.previewDigest}`}
-                  creation={{ ...reviewedCreation, previewDigest: preview.previewDigest }}
+                  key={`${reviewedCreation.id}:${preview?.previewDigest || "direct"}`}
+                  creation={{ ...reviewedCreation, ...(preview?.previewDigest ? { previewDigest: preview.previewDigest } : {}) }}
                   enabled={!busy && presentation.writeReady && independentReady}
                   onLocked={setIndependentLocked}
                   onAccepted={() => { toast.success("创建请求已提交，可在订阅页查看进度"); onClose(); }}
                 />
-              ) : preview?.previewDigest ? (
+              ) : (
                 <ActionButton
                   key="confirm-publication"
                   onClick={(event) => {
@@ -2748,29 +2726,14 @@ export function PublishOutput({
                     if (event.detail <= 1) form.submit();
                   }}
                   className="h-auto min-h-11 sm:min-h-9 max-w-full whitespace-normal wrap-anywhere"
-                  aria-label={`创建并发布「${reviewedCreation?.name || "新订阅"}」`}
+                  aria-label={`创建并发布「${reviewedCreation?.name || form.getFieldValue("name") || "新订阅"}」`}
                   aria-busy={mutation.isPending}
-                  disabled={
-                    !preview?.previewDigest || busy || !presentation.writeReady
-                  }
+                  disabled={busy || !presentation.writeReady}
                   variant="default"
                   pending={!!mutation.isPending}
                 >
                   创建并发布「
-                  {reviewedCreation?.name || "新订阅"}」
-                </ActionButton>
-              ) : (
-                <ActionButton
-                  key="check-publication"
-                  className="min-h-11 sm:min-h-9"
-                  aria-label="检查发布内容"
-                  aria-busy={inspect.isPending}
-                  disabled={locked || !presentation.writeReady}
-                  onClick={checkPublication}
-                  variant={pendingCreation ? "outline" : "default"}
-                  pending={!!inspect.isPending}
-                >
-                  检查发布内容
+                  {reviewedCreation?.name || form.getFieldValue("name") || "新订阅"}」
                 </ActionButton>
               )}
             </div>
@@ -2956,19 +2919,6 @@ export function PublishOutput({
       <DeferredAccessSubscription output={created} onClose={() => setCreated(null)} />
     </>
   );
-}
-function accessChanged(error: unknown) {
-  return (
-    error instanceof APIError &&
-    error.status === 409 &&
-    typeof error.details === "object" &&
-    error.details !== null &&
-    "code" in error.details &&
-    error.details.code === "OUTPUT_ACCESS_CHANGED"
-  );
-}
-function hasAccessRevision(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0 && !/[\s\x00-\x1f\x7f]/.test(value);
 }
 // Allowlist metadata: mutation responses must never retain bearer access paths.
 function accessMetadata(output: Output): Output {

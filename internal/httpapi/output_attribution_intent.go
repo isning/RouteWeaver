@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"crypto/rand"
-	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -140,12 +139,8 @@ func (h *server) prepareAttributedOutputReservation(owner string, in outputCreat
 	}
 	// Reject unsupported target/mode or invalid profile references before any
 	// shared runtime mutation. The old-credential render is discarded, never issued.
-	preview, err := h.prepareOutput(owner, in.output(), inputs)
-	if err != nil {
+	if _, err := h.prepareOutput(owner, in.output(), inputs); err != nil {
 		return result, proof, err
-	}
-	if in.PreviewDigest != nil && (len(*in.PreviewDigest) != 64 || subtle.ConstantTimeCompare([]byte(*in.PreviewDigest), []byte(preview.digest)) != 1) {
-		return result, proof, fmt.Errorf("subscription review is stale; preview the selected profile again")
 	}
 
 	overview, err := h.overview(owner, now)

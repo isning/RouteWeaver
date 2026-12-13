@@ -16,3 +16,6 @@ func (s *ProcessSupervisor) Observe(context.Context, string) (Observation, error
 func (s *ProcessSupervisor) Stop(context.Context, string) error {
 	return errors.New("owned process supervision requires Linux /proc identity")
 }
+func (s *ProcessSupervisor) CleanupStale(context.Context, string) error {
+	return errors.New("owned process supervision requires Linux /proc identity")
+}

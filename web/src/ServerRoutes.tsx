@@ -2505,20 +2505,6 @@ function ServerRouteDetail({
     !!managedEntry &&
     diagnostics.every((item) => item === managedPrincipalsRequired);
   const client = useQueryClient();
-  const draftChanged = (error: unknown) =>
-    error instanceof APIError &&
-    error.status === 409 &&
-    (
-      error.details as
-        | {
-            code?: string;
-          }
-        | undefined
-    )?.code === "SERVER_DRAFT_CHANGED";
-  const staleError = () =>
-    new APIError("转发路径已变化，请重新载入并检查。", 409, {
-      code: "SERVER_DRAFT_CHANGED",
-    });
   const reload = useMutation({
     mutationFn: async () => {
       const visible = { ...opened.current };
@@ -2526,7 +2512,7 @@ function ServerRouteDetail({
       const value = await request<ServerDeployment>(
         `/server-deployments/${deployment.id}`,
       );
-      if (value.id !== deployment.id || !value.revisionToken)
+      if (value.id !== deployment.id)
         throw new Error("无法取得完整转发路径，请重试。");
       return { value: normalizeDeployment(value), visible, rejectedOperation };
     },
@@ -2539,10 +2525,8 @@ function ServerRouteDetail({
   });
   const validate = useMutation({
     mutationFn: (visible: OpenedDraft) => {
-      if (!visible.revisionToken) throw staleError();
       return request<Validation>(`/server-deployments/${visible.id}/validate`, {
         method: "POST",
-        headers: { "If-Match": visible.revisionToken },
         body: "{}",
       });
     },
@@ -2554,7 +2538,8 @@ function ServerRouteDetail({
   });
   const publish = useMutation({
     mutationFn: async () => {
-      if (!check || !isCurrent(check)) throw staleError();
+      if (!check || !isCurrent(check))
+        throw new Error("请先检查转发路径后再应用。");
       if (!publicationRequests?.available)
         throw new Error("请先确认当前登录会话，再提交修改。");
       const parsedLease = operationalInteger(lease, 30, 3600);
@@ -2566,13 +2551,6 @@ function ServerRouteDetail({
         quotaCertain: quota,
         expectedFingerprint: check.fingerprint || "",
       });
-    },
-    onError: (error) => {
-      if (draftChanged(error)) {
-        setCheck(null);
-        setAllow(false);
-        setQuota(false);
-      }
     },
   });
   const receipt =
@@ -2613,8 +2591,7 @@ function ServerRouteDetail({
     validate.reset();
     onEdit(endpointId);
   };
-  const staleReview =
-    draftChanged(validate.error) || draftChanged(publish.error);
+
   return (
     <TaskSheet
       returnFocusFallback={returnFocusFallback}
@@ -2678,7 +2655,6 @@ function ServerRouteDetail({
           <ActionButton
             leadingIcon={<EyeOutlined aria-hidden="true" />}
             disabled={
-              staleReview ||
               reload.isPending ||
               !!publicationRequests?.blocked ||
               publicationRequests?.result?.status === "definitively-rejected"
@@ -2697,7 +2673,7 @@ function ServerRouteDetail({
               });
             }}
             variant={
-              needsAdjustment || staleReview || acceptedCurrentSubmission
+              needsAdjustment || acceptedCurrentSubmission
                 ? "outline"
                 : "default"
             }
@@ -2729,32 +2705,11 @@ function ServerRouteDetail({
           </ActionButton>
         </div>
       </div>
-      {staleReview && !review ? (
-        <Notice
-          className="server-review-notice my-4"
-          tone="warning"
-          title="转发路径已变化"
-          action={
-            <ActionButton
-              pending={reload.isPending}
-              onClick={() => reload.mutate()}
-              variant="default"
-            >
-              重新载入转发路径
-            </ActionButton>
-          }
-        >
-          {
-            "\u5F53\u524D\u4ECD\u663E\u793A\u65E7\u8DEF\u5F84\u3002\u91CD\u65B0\u8F7D\u5165\u540E\u518D\u6B21\u68C0\u67E5\u3002"
-          }
-        </Notice>
-      ) : (
-        <ServerInventoryNotice
-          error={validate.error}
-          deployment={deployment}
-          onEdit={recoverInventory}
-        />
-      )}
+      <ServerInventoryNotice
+        error={validate.error}
+        deployment={deployment}
+        onEdit={recoverInventory}
+      />
       {!review && <ErrorNotice error={reload.error} />}
       {!review && (
         <PublicationNotice
@@ -2937,32 +2892,11 @@ function ServerRouteDetail({
             title="当前登录会话尚未确认，暂不能提交修改。"
           />
         )}
-        {draftChanged(publish.error) ? (
-          <Notice
-            className="server-review-notice my-4"
-            tone="warning"
-            title="待应用配置已变化"
-            action={
-              <ActionButton
-                pending={reload.isPending}
-                onClick={() => reload.mutate()}
-                variant="default"
-              >
-                重新载入转发路径
-              </ActionButton>
-            }
-          >
-            {
-              "\u6B64\u6B21\u4FEE\u6539\u672A\u63D0\u4EA4\u7ED9\u5B9E\u4F8B\u3002\u91CD\u65B0\u8F7D\u5165\u540E\u518D\u6B21\u68C0\u67E5\u3002"
-            }
-          </Notice>
-        ) : (
-          <ServerInventoryNotice
-            error={publish.error}
-            deployment={deployment}
-            onEdit={recoverInventory}
-          />
-        )}
+        <ServerInventoryNotice
+          error={publish.error}
+          deployment={deployment}
+          onEdit={recoverInventory}
+        />
         <ErrorNotice error={reload.error} />
         {check && !check.valid && (
           <>

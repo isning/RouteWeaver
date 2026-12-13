@@ -281,7 +281,11 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 			}
 			defer diagnosticWorker.Close()
 		}
-		final, driverErr := agent.RunDriver(ctx, r, transport, spool, agent.DriverOptions{CoreDiagnostics: coreDiagnostics, RawCoreLogs: rawCoreLogs, Diagnostics: diagnosticWorker, NodeObserver: observer, PollInterval: time.Second, LeaseInterval: 250 * time.Millisecond, MaxRuntime: *runFor, Continuous: *service, AdmissionCacheTTL: *admissionCacheTTL, OnTransportError: func(e error) { fmt.Fprintln(errOut, e) }})
+		leaseInterval := 250 * time.Millisecond
+		if options.FailOpenOnLeaseExpiry {
+			leaseInterval = 5 * time.Second
+		}
+		final, driverErr := agent.RunDriver(ctx, r, transport, spool, agent.DriverOptions{CoreDiagnostics: coreDiagnostics, RawCoreLogs: rawCoreLogs, Diagnostics: diagnosticWorker, NodeObserver: observer, PollInterval: time.Second, LeaseInterval: leaseInterval, MaxRuntime: *runFor, Continuous: *service, AdmissionCacheTTL: *admissionCacheTTL, OnTransportError: func(e error) { fmt.Fprintln(errOut, e) }})
 		if encode(final) != nil {
 			return 1
 		}

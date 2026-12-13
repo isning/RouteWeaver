@@ -467,12 +467,12 @@ export const post = <T>(path: string, value: unknown = {}) =>
 export const put = <T>(path: string, value: unknown) =>
   request<T>(path, { method: "PUT", body: JSON.stringify(value) });
 export function saveRecord<T>(kind: string, value: object, isNew = false) {
-  const { revisionToken, ...record } = value as {
+  const { revisionToken: _revisionToken, ...record } = value as {
     id?: string;
     revisionToken?: string;
   };
   const id = record.id;
-  const guarded =
+  const stripRevision =
     kind === "server-deployments" ||
     kind === "published-routes" ||
     kind === "me/profiles" ||
@@ -482,13 +482,10 @@ export function saveRecord<T>(kind: string, value: object, isNew = false) {
     `/${kind}${!isNew && id ? `/${encodeURIComponent(id)}` : ""}`,
     {
       method: !isNew && id ? "PUT" : "POST",
-      ...(guarded && !isNew && id && revisionToken
-        ? { headers: { "If-Match": revisionToken } }
-        : {}),
       ...((kind === "me/sources" || kind === "me/collections") && isNew
         ? { headers: { "If-None-Match": "*" } }
         : {}),
-      body: JSON.stringify(guarded ? record : value),
+      body: JSON.stringify(stripRevision ? record : value),
     },
   );
 }

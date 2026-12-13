@@ -162,9 +162,9 @@ func (h *server) registerOutputs(r chi.Router) {
 			fail(w, 409, "subscription is not published")
 			return
 		}
-		state, err := h.outputAccessReadiness(current(r).Account.ID, v)
+		_, err := h.outputAccessReadiness(current(r).Account.ID, v)
 		if errors.Is(err, errOutputAccessUnavailable) && h.reconcileForwardingPathOutputIfEligible(current(r).Account.ID, &v) {
-			state, err = h.outputAccessReadiness(current(r).Account.ID, v)
+			_, err = h.outputAccessReadiness(current(r).Account.ID, v)
 		}
 		if err != nil {
 			if errors.Is(err, errOutputAccessUnknown) {
@@ -172,20 +172,6 @@ func (h *server) registerOutputs(r chi.Router) {
 			} else {
 				fail(w, 409, "This subscription is currently unavailable. Please check your access.")
 			}
-			return
-		}
-		switch state {
-		case outputEntryUnconfirmed:
-			writeJSON(w, 409, map[string]string{"code": string(state), "detail": "The current platform entry has not been confirmed available. Check again before getting this subscription."})
-			return
-		case outputRepublishRequired:
-			if h.reconcileForwardingPathOutputIfEligible(current(r).Account.ID, &v) {
-				if nextState, nextErr := h.outputAccessReadiness(current(r).Account.ID, v); nextErr == nil && nextState == outputAccessReady {
-					h.writeOutputAccess(w, v)
-					return
-				}
-			}
-			writeJSON(w, 409, map[string]string{"code": string(state), "detail": "This subscription uses an older platform credential. Review and update this subscription."})
 			return
 		}
 		h.writeOutputAccess(w, v)
@@ -564,35 +550,9 @@ func (h *server) deliverFeed(w http.ResponseWriter, r *http.Request, representat
 		fail(w, 404, "subscription unavailable")
 		return
 	}
-	var v Output
-	if e = h.s.TenantGet(parts[0], "outputs", parts[1], &v); e != nil || v.Status != "published" || v.TokenDigest != digest || len(v.Artifacts) != 1 {
+	var storedOutput Output
+	if e = h.s.TenantGet(parts[0], "outputs", parts[1], &storedOutput); e != nil || storedOutput.Status != "published" || storedOutput.TokenDigest != digest || len(storedOutput.Artifacts) != 1 {
 		fail(w, 404, "subscription unavailable")
-		return
-	}
-	overview, e := h.authorizeOutputDelivery(parts[0], v)
-	if e != nil && h.reconcileForwardingPathOutputIfEligible(parts[0], &v) {
-		overview, e = h.authorizeOutputDelivery(parts[0], v)
-	}
-	if e != nil {
-		fail(w, 403, e.Error())
-		return
-	}
-	// Dynamically render the latest profile, template, and routes on every feed pull.
-	// Falls back gracefully to the saved snapshot if live preparation fails.
-	if prepared, prepErr := h.prepareOutput(parts[0], v, newTemplateInputs(h.s)); prepErr == nil && len(prepared.output.Artifacts) == 1 {
-		v = prepared.output
-	}
-	if representation == feedXrayConfig && !v.hasXrayConfig() {
-		fail(w, 404, "subscription Xray JSON unavailable")
-		return
-	}
-	if (representation == feedMihomoAlternative && v.Target.AdapterID == "mihomo") ||
-		(representation == feedSingBoxAlternative && v.Target.AdapterID == "sing-box") {
-		representation = feedConfiguration
-	}
-	if representation == feedMihomoAlternative && v.MihomoAlternative == "" ||
-		representation == feedSingBoxAlternative && v.SingBoxAlternative == "" {
-		fail(w, 404, "alternate subscription format unavailable")
 		return
 	}
 	delivery, _, err := h.readSubscriptionDelivery()
@@ -600,13 +560,37 @@ func (h *server) deliverFeed(w http.ResponseWriter, r *http.Request, representat
 		fail(w, 500, "cannot read subscription delivery settings")
 		return
 	}
+	if (representation == feedMihomoAlternative && storedOutput.Target.AdapterID == "mihomo") ||
+		(representation == feedSingBoxAlternative && storedOutput.Target.AdapterID == "sing-box") {
+		representation = feedConfiguration
+	}
 	if representation == feedMetadata {
+		rendered := storedOutput
+		if r.Method != http.MethodHead {
+			if liveOut, liveErr := h.renderFeedLive(parts[0], storedOutput, feedMetadata); liveErr == nil {
+				rendered = liveOut
+			}
+		}
+		overview, authErr := h.authorizeOutputDelivery(parts[0], rendered)
+		if authErr != nil && h.reconcileForwardingPathOutputIfEligible(parts[0], &storedOutput) {
+			rendered = storedOutput
+			if r.Method != http.MethodHead {
+				if liveOut, liveErr := h.renderFeedLive(parts[0], storedOutput, feedMetadata); liveErr == nil {
+					rendered = liveOut
+				}
+			}
+			overview, authErr = h.authorizeOutputDelivery(parts[0], rendered)
+		}
+		if authErr != nil {
+			fail(w, 403, authErr.Error())
+			return
+		}
 		if !delivery.BuiltInProfilePage {
 			fail(w, 404, "subscription information unavailable")
 			return
 		}
 		w.Header().Set("X-Robots-Tag", "noindex, nofollow")
-		writeJSON(w, 200, h.newSubscriptionPageInfo(v, overview, delivery))
+		writeJSON(w, 200, h.newSubscriptionPageInfo(rendered, overview, delivery))
 		return
 	}
 	pageURL := delivery.ProfilePageURL
@@ -629,16 +613,16 @@ func (h *server) deliverFeed(w http.ResponseWriter, r *http.Request, representat
 		localTemplate = origin.LinkTemplate
 	}
 	negotiatedXray := false
-	hasLinks := v.Mode == render.NodesOnly && v.ShareLinks != ""
-	if representation == feedNegotiated && len(v.ResourceFiles) == 0 && hasLinks {
+	hasLinks := storedOutput.Mode == render.NodesOnly && storedOutput.ShareLinks != ""
+	if representation == feedNegotiated && len(storedOutput.ResourceFiles) == 0 && hasLinks {
 		addVaryHeader(w.Header(), "User-Agent")
 	}
-	if representation == feedNegotiated && len(v.ResourceFiles) == 0 && hasLinks && subscriptionClientMatches(r.UserAgent(), "Happ") {
+	if representation == feedNegotiated && len(storedOutput.ResourceFiles) == 0 && hasLinks && subscriptionClientMatches(r.UserAgent(), "Happ") {
 		representation = feedHappLinks
-	} else if representation == feedNegotiated && delivery.DetectClientFormat && len(v.ResourceFiles) == 0 {
-		hasXray := v.hasXrayConfig() && delivery.XrayClientPattern != ""
-		hasMihomo := v.MihomoAlternative != ""
-		hasSingBox := v.SingBoxAlternative != ""
+	} else if representation == feedNegotiated && delivery.DetectClientFormat && len(storedOutput.ResourceFiles) == 0 {
+		hasXray := storedOutput.hasXrayConfig() && delivery.XrayClientPattern != ""
+		hasMihomo := storedOutput.MihomoAlternative != ""
+		hasSingBox := storedOutput.SingBoxAlternative != ""
 		if hasLinks || hasXray || hasMihomo || hasSingBox {
 			addVaryHeader(w.Header(), "User-Agent")
 		}
@@ -646,14 +630,14 @@ func (h *server) deliverFeed(w http.ResponseWriter, r *http.Request, representat
 		if hasXray && matchesSubscriptionClientPattern(delivery.XrayClientPattern, agent) {
 			representation = feedXrayConfig
 			negotiatedXray = true
-		} else if (v.Target.AdapterID == "mihomo" || hasMihomo) && matchesSubscriptionClientPattern(delivery.MihomoClientPattern, agent) {
+		} else if (storedOutput.Target.AdapterID == "mihomo" || hasMihomo) && matchesSubscriptionClientPattern(delivery.MihomoClientPattern, agent) {
 			representation = feedConfiguration
-			if v.Target.AdapterID != "mihomo" {
+			if storedOutput.Target.AdapterID != "mihomo" {
 				representation = feedMihomoAlternative
 			}
-		} else if (v.Target.AdapterID == "sing-box" || hasSingBox) && matchesSubscriptionClientPattern(delivery.SingBoxClientPattern, agent) {
+		} else if (storedOutput.Target.AdapterID == "sing-box" || hasSingBox) && matchesSubscriptionClientPattern(delivery.SingBoxClientPattern, agent) {
 			representation = feedConfiguration
-			if v.Target.AdapterID != "sing-box" {
+			if storedOutput.Target.AdapterID != "sing-box" {
 				representation = feedSingBoxAlternative
 			}
 		} else if hasLinks && matchesSubscriptionClientPattern(delivery.RawLinksClientPattern, agent) {
@@ -662,7 +646,7 @@ func (h *server) deliverFeed(w http.ResponseWriter, r *http.Request, representat
 			representation = feedBase64Links
 		} else if hasLinks && nekoBoxPreferredSubscriptionClient(agent, "(Prefer share links Format)") {
 			representation = feedShareLinks
-		} else if hasLinks && subscriptionClientMatches(agent, "Shadowrocket") && v.ShadowrocketShareLinks != "" {
+		} else if hasLinks && subscriptionClientMatches(agent, "Shadowrocket") && storedOutput.ShadowrocketShareLinks != "" {
 			representation = feedShadowrocketBase64Links
 		} else if hasSingBox && nekoBoxPreferredSubscriptionClient(agent, "(Prefer sing-box Format)") {
 			representation = feedSingBoxAlternative
@@ -679,12 +663,41 @@ func (h *server) deliverFeed(w http.ResponseWriter, r *http.Request, representat
 	if share {
 		configMediaType = "text/plain"
 	}
-	if negotiated && delivery.BuiltInProfilePage && acceptsSubscriptionPage(r.Header.Values("Accept"), configMediaType) {
+	servePage := negotiated && delivery.BuiltInProfilePage && acceptsSubscriptionPage(r.Header.Values("Accept"), configMediaType)
+	renderRep := representation
+	if servePage {
+		renderRep = feedMetadata
+	}
+	// Dynamically render only the single negotiated format on GET requests.
+	// Skip live re-rendering on HEAD, and fall back smoothly to storedOutput on error.
+	rendered := storedOutput
+	if r.Method != http.MethodHead {
+		if liveOut, liveErr := h.renderFeedLive(parts[0], storedOutput, renderRep); liveErr == nil {
+			rendered = liveOut
+		}
+	}
+	// Authorize using the latest rendered PlatformDependencies so overview and
+	// Subscription-Userinfo always reflect the active routes being delivered.
+	overview, e := h.authorizeOutputDelivery(parts[0], rendered)
+	if e != nil && h.reconcileForwardingPathOutputIfEligible(parts[0], &storedOutput) {
+		rendered = storedOutput
+		if r.Method != http.MethodHead {
+			if liveOut, liveErr := h.renderFeedLive(parts[0], storedOutput, renderRep); liveErr == nil {
+				rendered = liveOut
+			}
+		}
+		overview, e = h.authorizeOutputDelivery(parts[0], rendered)
+	}
+	if e != nil {
+		fail(w, 403, e.Error())
+		return
+	}
+	if servePage {
 		if matched, _ := r.Context().Value(customSubscriptionFeedKey{}).(bool); !matched && localTemplate != "" {
 			localTemplate = ""
 			pageURL = subscriptionTemplateURL("", "", token, "")
 		}
-		serveSubscriptionPage(w, v, h.newSubscriptionPageInfo(v, overview, delivery), pageURL, r.Method == http.MethodHead, func(format string) string {
+		serveSubscriptionPage(w, rendered, h.newSubscriptionPageInfo(rendered, overview, delivery), pageURL, r.Method == http.MethodHead, func(format string) string {
 			if localTemplate != "" {
 				u, err := url.Parse(subscriptionTemplateURL(localTemplate, "", token, format))
 				if err == nil && !strings.HasPrefix(u.EscapedPath(), "//") {
@@ -695,26 +708,36 @@ func (h *server) deliverFeed(w http.ResponseWriter, r *http.Request, representat
 		})
 		return
 	}
-	if share && (v.Mode != render.NodesOnly || v.ShareLinks == "") {
+	if representation == feedXrayConfig && !rendered.hasXrayConfig() {
+		fail(w, 404, "subscription Xray JSON unavailable")
+		return
+	}
+	if representation == feedMihomoAlternative && rendered.MihomoAlternative == "" ||
+		representation == feedSingBoxAlternative && rendered.SingBoxAlternative == "" {
+		fail(w, 404, "alternate subscription format unavailable")
+		return
+	}
+	if share && (rendered.Mode != render.NodesOnly || rendered.ShareLinks == "") {
 		fail(w, 404, "subscription share links unavailable")
 		return
 	}
 	happContent := ""
 	if representation == feedHappLinks {
 		var err error
-		happContent, err = happSubscription(v.ShareLinks)
+		happContent, err = happSubscription(rendered.ShareLinks)
 		if err != nil {
 			fail(w, http.StatusConflict, err.Error())
 			return
 		}
 	}
-	if len(v.ResourceFiles) > 0 {
+	if len(rendered.ResourceFiles) > 0 {
 		fail(w, 409, "this output includes local rule files; download its configuration and file bundle")
 		return
 	}
-	if !h.registerSubscriptionDevice(w, r, parts[0], &v, digest) {
+	if !h.registerSubscriptionDevice(w, r, parts[0], &storedOutput, digest) {
 		return
 	}
+	v := rendered
 	contentType, filename, content := configMediaType+"; charset=utf-8", "routeweaver.json", v.Artifacts[0].Content
 	if share {
 		filename, content = "routeweaver-links.txt", v.ShareLinks

@@ -161,18 +161,87 @@ func (r *Reconciler) fail(phase, code string, err error) (State, error) {
 	}
 	return r.out(err)
 }
+type persistStateKey struct {
+	phase            string
+	code             string
+	recoveryRequired bool
+	accessDecision   string
+	hasObserved      bool
+	observedIdentity Identity
+	hasLastKnown     bool
+	lastKnown        Identity
+	hasLastValid     bool
+	lastValid        Identity
+}
+
+func (r *Reconciler) persistKeyLocked() persistStateKey {
+	k := persistStateKey{
+		phase:            r.disk.State.Phase,
+		code:             r.disk.State.Code,
+		recoveryRequired: r.disk.State.RecoveryRequired,
+		accessDecision:   r.disk.State.AccessDecision,
+	}
+	if r.disk.State.Observed != nil {
+		k.hasObserved = true
+		k.observedIdentity = r.disk.State.Observed.Identity
+	}
+	if r.disk.State.LastKnownValid != nil {
+		k.hasLastKnown = true
+		k.lastKnown = *r.disk.State.LastKnownValid
+	}
+	if r.disk.LastValid != nil {
+		k.hasLastValid = true
+		k.lastValid = r.disk.LastValid.Identity()
+	}
+	return k
+}
+
+type staleRuntimeCleaner interface {
+	CleanupStale(context.Context, string) error
+}
+
+func (r *Reconciler) cleanupStaleRuntimeLocked(ctx context.Context, target Adapter) {
+	clean := func(a Adapter) {
+		if a == nil {
+			return
+		}
+		if cleaner, ok := a.(staleRuntimeCleaner); ok {
+			_ = cleaner.CleanupStale(ctx, r.root)
+			return
+		}
+		if restrictor, ok := a.(PolicyRestrictor); ok {
+			_ = restrictor.Restrict(ctx, r.root)
+		}
+	}
+	if r.disk.LastValid != nil {
+		if old, err := r.adapterForDesiredLocked(*r.disk.LastValid); err == nil {
+			clean(old)
+		}
+	}
+	if r.disk.Payload != nil {
+		if prev, err := r.adapterForDesiredLocked(*r.disk.Payload); err == nil {
+			clean(prev)
+		}
+	}
+	clean(target)
+}
+
+func (r *Reconciler) evaluateLease(l PolicyLease, now time.Time) string {
+	decision := leaseDecision(l, now, r.disk.LastWallTime, r.options.MaxLease)
+	if decision != "allowed" && r.options.FailOpenOnLeaseExpiry && decision != "access_denied" {
+		return "allowed"
+	}
+	return decision
+}
+
 func (r *Reconciler) gate(d Desired) error {
 	now := r.options.Now()
-	decision := leaseDecision(d.Lease, now, r.disk.LastWallTime, r.options.MaxLease)
+	decision := r.evaluateLease(d.Lease, now)
 	r.disk.State.AccessDecision = decision
 	if now.After(r.disk.LastWallTime) {
 		r.disk.LastWallTime = now
 	}
 	if decision != "allowed" {
-		if r.options.FailOpenOnLeaseExpiry && (decision == "lease_expired" || decision == "clock_rollback") {
-			r.disk.State.AccessDecision = "allowed"
-			return nil
-		}
 		return ErrLeaseBlocked
 	}
 	return nil
@@ -209,8 +278,14 @@ func (r *Reconciler) Submit(ctx context.Context, d Desired) (State, error) {
 		return r.out(ErrGenerationConflict)
 	}
 	if r.disk.State.RecoveryRequired {
-		if _, err = r.recoverLocked(ctx); err != nil && !(errors.Is(err, ErrLeaseBlocked) && !r.disk.State.RecoveryRequired && !same) {
-			return r.out(err)
+		if _, err = r.recoverLocked(ctx); err != nil {
+			if !same {
+				r.cleanupStaleRuntimeLocked(ctx, a)
+				r.disk.State.RecoveryRequired = false
+				r.disk.State.Observed = nil
+			} else {
+				return r.out(err)
+			}
 		}
 	}
 	if same {
@@ -355,6 +430,7 @@ func (r *Reconciler) recoverLocked(ctx context.Context) (State, error) {
 	if r.disk.Payload == nil {
 		return r.out(nil)
 	}
+	before := r.persistKeyLocked()
 	d := *r.disk.Payload
 	target := d
 	if d.Action == "stop" && r.disk.LastValid != nil {
@@ -372,6 +448,9 @@ func (r *Reconciler) recoverLocked(ctx context.Context) (State, error) {
 	if !a.Descriptor().CanActivate {
 		// Validation-only adapters have never been allowed to mutate a runtime.
 		r.disk.State.RecoveryRequired = false
+		if r.persistKeyLocked() == before {
+			return r.out(nil)
+		}
 		return r.out(r.persist())
 	}
 	_, obs, err := r.observeRuntimeLocked(ctx, d)
@@ -393,6 +472,9 @@ func (r *Reconciler) recoverLocked(ctx context.Context) (State, error) {
 		r.disk.State.RecoveryRequired = false
 		if err = r.gate(r.effectivePolicy()); err != nil {
 			return r.restrictLocked(ctx)
+		}
+		if r.persistKeyLocked() == before {
+			return r.out(nil)
 		}
 		return r.out(r.persist())
 	}
@@ -418,6 +500,9 @@ func (r *Reconciler) recoverLocked(ctx context.Context) (State, error) {
 		r.disk.State.RecoveryRequired = false
 		if err = r.gate(r.effectivePolicy()); err != nil {
 			return r.restrictLocked(ctx)
+		}
+		if r.persistKeyLocked() == before {
+			return r.out(nil)
 		}
 		return r.out(r.persist())
 	}
@@ -462,7 +547,11 @@ func (r *Reconciler) EnforcePolicy(ctx context.Context) (State, error) {
 	if r.disk.LastValid == nil && r.disk.Payload == nil {
 		return r.fail(Blocked, "no_last_known_valid_policy", ErrLeaseBlocked)
 	}
+	before := r.persistKeyLocked()
 	if err := r.gate(r.effectivePolicy()); err == nil {
+		if r.persistKeyLocked() == before {
+			return r.out(nil)
+		}
 		return r.out(r.persist())
 	}
 	return r.restrictLocked(ctx)
@@ -471,12 +560,13 @@ func (r *Reconciler) EnforcePolicy(ctx context.Context) (State, error) {
 // A newly accepted denial takes priority over a previously valid offline lease.
 // A failed candidate cannot extend the old runtime's lease merely by existing.
 func (r *Reconciler) effectivePolicy() Desired {
-	if r.disk.LatestPolicy != nil && leaseDecision(*r.disk.LatestPolicy, r.options.Now(), r.disk.LastWallTime, r.options.MaxLease) != "allowed" {
+	now := r.options.Now()
+	if r.disk.LatestPolicy != nil && r.evaluateLease(*r.disk.LatestPolicy, now) != "allowed" {
 		d := *r.disk.Payload
 		d.Lease = *r.disk.LatestPolicy
 		return d
 	}
-	if r.disk.Payload != nil && leaseDecision(r.refreshedPolicy(*r.disk.Payload).Lease, r.options.Now(), r.disk.LastWallTime, r.options.MaxLease) != "allowed" {
+	if r.disk.Payload != nil && r.evaluateLease(r.refreshedPolicy(*r.disk.Payload).Lease, now) != "allowed" {
 		return r.refreshedPolicy(*r.disk.Payload)
 	}
 	if r.disk.LastValid != nil {

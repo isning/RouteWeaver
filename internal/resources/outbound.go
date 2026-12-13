@@ -39,7 +39,7 @@ func OutboundClient(timeout time.Duration) *http.Client {
 	}
 	f := New(Options{Timeout: timeout})
 	return &http.Client{Timeout: timeout, Transport: &outboundTransport{transport: &http.Transport{
-		Proxy: nil, DialContext: f.safeDial, TLSHandshakeTimeout: 10 * time.Second,
+		Proxy: http.ProxyFromEnvironment, DialContext: f.safeDial, TLSHandshakeTimeout: 10 * time.Second,
 		ResponseHeaderTimeout: 10 * time.Second, MaxResponseHeaderBytes: 32 << 10,
 		DisableKeepAlives: true,
 	}}, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("redirects are not allowed") }}

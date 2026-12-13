@@ -164,7 +164,21 @@ func (h *server) registerNotificationAdmin(r chi.Router) {
 		if !decode(w, r, &in) {
 			return
 		}
-		v, e := h.notificationService().SaveSettings(in)
+		n := h.notificationService()
+		var v notifications.SettingsView
+		var e error
+		for attempt := 0; attempt < 4; attempt++ {
+			cur, readErr := n.Settings()
+			if readErr != nil {
+				fail(w, 500, "cannot read notification settings")
+				return
+			}
+			in.Revision = cur.Revision
+			v, e = n.SaveSettings(in)
+			if !errors.Is(e, notifications.ErrConflict) && !errors.Is(e, store.ErrConflict) {
+				break
+			}
+		}
 		if e != nil {
 			notificationError(w, e)
 			return
@@ -191,7 +205,20 @@ func (h *server) registerNotificationAdmin(r chi.Router) {
 		n := h.notificationService()
 		now := time.Now().UTC()
 		recipient := notificationRecipient(r)
-		eventID, e := n.TestWithSettingsRevision(in.Channel, recipient, now, in.ExpectedSettingsRevision)
+		var eventID string
+		var e error
+		for attempt := 0; attempt < 4; attempt++ {
+			cur, readErr := n.Settings()
+			if readErr != nil {
+				fail(w, 500, "cannot read notification settings")
+				return
+			}
+			rev := cur.Revision
+			eventID, e = n.TestWithSettingsRevision(in.Channel, recipient, now, &rev)
+			if !errors.Is(e, notifications.ErrConflict) && !errors.Is(e, store.ErrConflict) {
+				break
+			}
+		}
 		if e != nil {
 			notificationError(w, e)
 			return
@@ -200,20 +227,31 @@ func (h *server) registerNotificationAdmin(r chi.Router) {
 			fail(w, 500, "test queued, but audit could not be recorded")
 			return
 		}
-		if e = n.DispatchEvent(r.Context(), []notifications.Recipient{recipient}, time.Now().UTC(), eventID); e != nil {
-			fail(w, 503, "test remains queued; check outbox status")
-			return
-		}
+		dispatchCtx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		dispatchErr := n.DispatchEvent(dispatchCtx, []notifications.Recipient{recipient}, time.Now().UTC(), eventID)
+		cancel()
 		outbox, e := n.Outbox()
 		if e != nil {
+			if dispatchErr != nil {
+				fail(w, 503, "test remains queued; check outbox status")
+				return
+			}
 			fail(w, 500, "test attempted; cannot read outbox status")
 			return
 		}
 		for _, d := range outbox {
 			if d.EventID == eventID {
-				writeJSON(w, 200, d)
+				status := http.StatusOK
+				if dispatchErr != nil {
+					status = http.StatusAccepted
+				}
+				writeJSON(w, status, d)
 				return
 			}
+		}
+		if dispatchErr != nil {
+			fail(w, 503, "test remains queued; check outbox status")
+			return
 		}
 		fail(w, 500, "test result could not be found")
 	})

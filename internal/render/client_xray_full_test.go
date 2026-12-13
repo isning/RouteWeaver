@@ -484,8 +484,12 @@ func TestDNSKeywordRulesRenderOnlyWhereRepresentable(t *testing.T) {
 	if routeRules[3].(map[string]any)["action"] != "resolve" || routeRules[3].(map[string]any)["domain_regex"] == nil {
 		t.Fatalf("sing-box regex DNS rule did not request matching domain resolution: %#v", routeRules)
 	}
-	if _, err := render.DefaultClients().Render(p, render.Target{AdapterID: "mihomo", Version: render.MihomoVersion}, render.FullConfig); err == nil || !strings.Contains(err.Error(), "MIHOMO_DNS_MATCH_UNSUPPORTED") {
-		t.Fatalf("Mihomo silently accepted an unsupported DNS rule: %v", err)
+	mihomoRes, err := render.DefaultClients().Render(p, render.Target{AdapterID: "mihomo", Version: render.MihomoVersion}, render.FullConfig)
+	if err != nil {
+		t.Fatalf("best-effort Mihomo should skip unsupported DNS keyword/regex rules instead of failing: %v", err)
+	}
+	if strings.Contains(mihomoRes.Artifacts[0].Content, "keyword") {
+		t.Fatalf("Mihomo emitted unsupported keyword DNS rule: %s", mihomoRes.Artifacts[0].Content)
 	}
 }
 
@@ -1068,6 +1072,7 @@ func TestXrayHistoricalClientRejectsNewTransportOptions(t *testing.T) {
 	} {
 		t.Run(transport.Type, func(t *testing.T) {
 			f := clientProfile()
+			f.Endpoints = f.Endpoints[:1]
 			f.Endpoints[0].Connection = domain.Connection{
 				Host: "proxy.example", Port: 443, Protocol: "vless",
 				UUID: "00000000-0000-4000-8000-000000000011", Transport: transport,

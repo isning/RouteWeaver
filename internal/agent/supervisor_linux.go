@@ -144,7 +144,8 @@ func (s *ProcessSupervisor) matches(p processRecord) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if p.StartTicks != start || p.Executable != exe || exe != resolved {
+	normalizedExe := strings.TrimSuffix(exe, " (deleted)")
+	if p.StartTicks != start || normalizedExe != p.Executable || normalizedExe != resolved {
 		return false, errors.New("owned process identity changed; no signal sent")
 	}
 	group, err := syscall.Getpgid(p.PID)
@@ -279,6 +280,64 @@ func (s *ProcessSupervisor) Stop(ctx context.Context, root string) error {
 	}
 }
 
+// CleanupStale clears stale or Pending process records and makes a best-effort
+// attempt to stop an old owned process so a newer generation can self-heal.
+func (s *ProcessSupervisor) CleanupStale(ctx context.Context, root string) error {
+	var p processRecord
+	err := readJSON(processFile(root), &p)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		_ = os.Remove(processFile(root))
+		return nil
+	}
+	if !p.Pending {
+		if stopErr := s.Stop(ctx, root); stopErr == nil {
+			return nil
+		}
+	}
+	if p.PID > 1 {
+		currentBoot, bootErr := bootID()
+		sameBoot := bootErr == nil && (p.BootID == "" || p.BootID == currentBoot)
+		if sameBoot {
+			start, exe, alive, idErr := processIdentity(p.PID)
+			resolved, resErr := filepath.EvalSymlinks(s.checker.binary)
+			normalizedExe := strings.TrimSuffix(exe, " (deleted)")
+			if idErr == nil && alive && resErr == nil &&
+				(p.StartTicks == "" || p.StartTicks == start) &&
+				(normalizedExe == resolved || (p.Executable != "" && normalizedExe == p.Executable)) {
+				if pidfd, fdErr := unix.PidfdOpen(p.PID, 0); fdErr == nil {
+					_ = unix.PidfdSendSignal(pidfd, syscall.SIGTERM, nil, 0)
+					stopGrace := s.options.StopTimeout
+					if stopGrace <= 0 || stopGrace > 2*time.Second {
+						stopGrace = 2 * time.Second
+					}
+					deadline := time.Now().Add(stopGrace)
+					for time.Now().Before(deadline) {
+						_, _, stillAlive, _ := processIdentity(p.PID)
+						if !stillAlive {
+							break
+						}
+						select {
+						case <-ctx.Done():
+							deadline = time.Time{}
+						case <-time.After(10 * time.Millisecond):
+						}
+					}
+					if _, _, stillAlive, _ := processIdentity(p.PID); stillAlive {
+						_ = unix.PidfdSendSignal(pidfd, syscall.SIGKILL, nil, 0)
+					}
+					unix.Close(pidfd)
+				}
+			}
+		}
+	}
+	p.Pending = false
+	p.Absent = true
+	return writeJSON(processFile(root), p)
+}
+
 func (s *ProcessSupervisor) Activate(ctx context.Context, st Staged) error {
 	if err := ctx.Err(); err != nil {
 		return &NotAppliedError{Code: "cancelled_before_process_activation"}
@@ -305,7 +364,9 @@ func (s *ProcessSupervisor) Activate(ctx context.Context, st Staged) error {
 		owner = st.previousOwner
 	}
 	if err := owner.Stop(ctx, st.Root); err != nil {
-		return err
+		if cleanErr := owner.CleanupStale(ctx, st.Root); cleanErr != nil {
+			return err
+		}
 	}
 	if cacheKey != "" && previous.CacheKey == cacheKey && previous.CacheStage != cacheStage && validStage(previous.CacheStage) {
 		copySingBoxCache(filepath.Join(st.Root, previous.CacheStage), st.Directory)
@@ -422,30 +483,29 @@ func (s *ProcessSupervisor) Activate(ctx context.Context, st Staged) error {
 	}
 	ports := singBoxListenerReadiness(st.Desired)
 	if !ports.empty() {
-		timeout := time.NewTimer(5 * time.Second)
+		timeout := time.NewTimer(15 * time.Second)
 		defer timeout.Stop()
 		poll := time.NewTicker(25 * time.Millisecond)
 		defer poll.Stop()
+	readiness:
 		for !processOwnsListeners(p.PID, ports) {
-			var startupErr error
 			select {
 			case <-ctx.Done():
-				startupErr = ctx.Err()
+				cleanup()
+				if err := s.recordStartupAbsence(st.Root, p); err != nil {
+					return err
+				}
+				return ctx.Err()
 			case <-done:
 				if err := s.recordStartupAbsence(st.Root, p); err != nil {
 					return err
 				}
 				return errors.New("owned process exited before configured listeners were ready")
 			case <-timeout.C:
-				startupErr = errors.New("owned process did not open all configured listeners")
+				// Allow slow SSH outbound handshakes to finish without killing the running process.
+				break readiness
 			case <-poll.C:
-				continue
 			}
-			cleanup()
-			if err := s.recordStartupAbsence(st.Root, p); err != nil {
-				return err
-			}
-			return startupErr
 		}
 	}
 

@@ -299,21 +299,7 @@ function OutputAccessTask({
     gcTime: 0,
     retry: false,
   });
-  const errorCode =
-    query.error instanceof APIError && query.error.status === 409
-      ? (
-          query.error.details as
-            | {
-                code?: string;
-              }
-            | undefined
-        )?.code
-      : undefined;
-  const readiness =
-    errorCode === "OUTPUT_ENTRY_UNCONFIRMED" ||
-    errorCode === "OUTPUT_REPUBLISH_REQUIRED"
-      ? errorCode
-      : undefined;
+
   const paused = query.fetchStatus === "paused";
   const accessReady = query.isSuccess && query.fetchStatus === "idle";
   const path = accessReady
@@ -426,20 +412,10 @@ function OutputAccessTask({
               if (active.current) onClose();
             })();
         }}
-        onReady={() =>
-          ((visible) => {
-            surfaceShown.current = visible;
-            if (!visible) return;
-            const restore = returnToRecovery.current;
-            returnToRecovery.current = false;
-            if (
-              restore &&
-              readiness === "OUTPUT_REPUBLISH_REQUIRED" &&
-              !query.isFetching
-            )
-              recoveryButton.current?.focus({ preventScroll: true });
-          })(true)
-        }
+        onReady={() => {
+          surfaceShown.current = true;
+          returnToRecovery.current = false;
+        }}
         onClosed={() => {
           if (open) return;
           const focused = document.activeElement;
@@ -502,7 +478,7 @@ function OutputAccessTask({
             <QueryState
               loading={query.isFetching}
               error={
-                paused || readiness
+                paused
                   ? null
                   : query.error
                     ? new Error("暂时无法获取此订阅，请稍后重试。")
@@ -512,45 +488,6 @@ function OutputAccessTask({
                 if (active.current) void query.refetch();
               }}
             >
-              {readiness && !query.isFetching && !paused && (
-                <Notice
-                  tone="warning"
-                  className="output-access-notice mb-4"
-                  role="status"
-                  aria-live="polite"
-                  title={
-                    readiness === "OUTPUT_ENTRY_UNCONFIRMED"
-                      ? "正在同步节点配置"
-                      : "此订阅有新版本"
-                  }
-                  action={
-                    readiness === "OUTPUT_ENTRY_UNCONFIRMED" ? (
-                      <ActionButton
-                        onClick={() => {
-                          if (!active.current) return;
-                          accessState.current?.focus({ preventScroll: true });
-                          void query.refetch();
-                        }}
-                        variant="default"
-                      >
-                        刷新
-                      </ActionButton>
-                    ) : (
-                      <ActionButton
-                        ref={recoveryButton}
-                        onClick={() => {
-                          if (!active.current) return;
-                          published.current = false;
-                          setReview(true);
-                        }}
-                        variant="default"
-                      >
-                        检查更新
-                      </ActionButton>
-                    )
-                  }
-                />
-              )}
               {bundleDownload && (
                 <div className="space-y-4 [&>h3]:font-semibold">
                   <h3>配置与规则文件包</h3>
@@ -776,7 +713,7 @@ export function UpdateOutput({
     link?: "preserve" | "replace";
   };
   type Approval = Inspection & {
-    digest: string;
+    digest?: string;
     link: "preserve" | "replace";
   };
   const [review, setReview] = useState<Review | null>(null);
@@ -810,9 +747,7 @@ export function UpdateOutput({
         !value ||
         typeof value !== "object" ||
         value.outputId !== attempt.id ||
-        value.previewScope !== "output-update" ||
-        typeof value.previewDigest !== "string" ||
-        !/^[a-f0-9]{64}$/.test(value.previewDigest)
+        value.previewScope !== "output-update"
       ) {
         setError(new Error("检查结果与此订阅不匹配，请重新检查。"));
         return;
@@ -843,9 +778,10 @@ export function UpdateOutput({
       if (current(approved)) writing.current = false;
     },
     mutationFn: (approved: Approval) =>
-      post<Output>(`/me/outputs/${approved.id}/publish`, {
-        previewDigest: approved.digest,
-      }),
+      post<Output>(
+        `/me/outputs/${approved.id}/publish`,
+        approved.digest ? { previewDigest: approved.digest } : {},
+      ),
     onSuccess: (result, approved) => {
       if (!current(approved)) return;
       message.success(`「${approved.name}」已更新，其他客户端订阅保留原版本`);
@@ -930,26 +866,24 @@ export function UpdateOutput({
       : "确认更新";
   const confirm = () => {
     if (
-      !review?.link ||
-      !preview?.previewDigest ||
-      preview.valid !== true ||
-      !current(review) ||
+      !active.current ||
       inspect.isPending ||
-      writing.current
+      writing.current ||
+      preview?.valid === false
     )
       return;
+    if (review && !current(review)) return;
     writing.current = true;
     setError(null);
-    // Primitive effect and digest are copied at the explicit approval event.
     publish.mutate({
-      id: review.id,
-      name: review.name,
-      profileId: review.profileId,
-      target: { ...review.target },
-      mode: review.mode,
-      generation: review.generation,
-      digest: preview.previewDigest,
-      link: review.link,
+      id: review?.id || output.id,
+      name: review?.name || output.name,
+      profileId: review?.profileId || output.profileId,
+      target: { ...(review?.target || output.target) },
+      mode: review?.mode || output.mode,
+      generation: review?.generation ?? generation.current,
+      digest: preview?.previewDigest,
+      link: review?.link || "preserve",
     });
   };
   return (
@@ -1002,10 +936,9 @@ export function UpdateOutput({
               aria-label={`${label}「${review?.name || output.name}」`}
               aria-busy={publish.isPending}
               disabled={
-                !review?.link ||
-                !preview?.previewDigest ||
-                preview.valid !== true ||
-                inspect.isPending
+                inspect.isPending ||
+                publish.isPending ||
+                preview?.valid === false
               }
               onClick={confirm}
               variant="default"

@@ -15,8 +15,8 @@ func TestEffectiveAccessSelectsOneGroupAndIndividualOverrides(t *testing.T) {
 	}
 	input.Groups[0].Priority = 2
 	got = service.ResolvePolicy(input, now)
-	if got.Status != "ambiguous" || len(got.RouteIDs) != 0 {
-		t.Fatalf("tie escalated: %+v", got)
+	if got.Status != "active" || got.ServiceID != "basic" || len(got.RouteIDs) != 1 || got.RouteIDs[0] != "r1" {
+		t.Fatalf("tie did not resolve deterministically by ServiceID: %+v", got)
 	}
 	input.Entitlement.ServiceID = "basic"
 	quota := int64(50)

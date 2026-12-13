@@ -6,9 +6,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"routeweaver/internal/entrypolicy"
 	"sort"
+	"strings"
+	"syscall"
 	"time"
 )
 
@@ -113,7 +116,28 @@ func CollectManagedCounters(ctx context.Context, root string, spool *MeterSpool,
 		return err
 	}
 	if epoch == "" || epoch != s.CounterEpoch {
-		return errors.New("live managed snapshot has no matching running epoch")
+		return errManagedEpochMismatch
 	}
 	return spool.EnqueueManagedSnapshot(s)
+}
+
+var errManagedEpochMismatch = errors.New("live managed snapshot has no matching running epoch")
+
+func isTransientManagedMeterError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, errManagedControlUnavailable) ||
+		errors.Is(err, errManagedBrokerUnregistered) ||
+		errors.Is(err, errManagedEpochMismatch) ||
+		errors.Is(err, io.EOF) ||
+		errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, io.ErrClosedPipe) ||
+		errors.Is(err, os.ErrClosed) ||
+		errors.Is(err, syscall.EPIPE) ||
+		errors.Is(err, syscall.ECONNRESET) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "closed") || strings.Contains(msg, "broken pipe") || strings.Contains(msg, "eof")
 }

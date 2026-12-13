@@ -34,8 +34,8 @@ type subscriptionVerification struct {
 func newSubscriptionVerification() *subscriptionVerification {
 	transport := &http.Transport{
 		Proxy:                  nil,
-		TLSHandshakeTimeout:    10 * time.Second,
-		ResponseHeaderTimeout:  10 * time.Second,
+		TLSHandshakeTimeout:    5 * time.Second,
+		ResponseHeaderTimeout:  5 * time.Second,
 		MaxResponseHeaderBytes: 32 << 10,
 		DisableKeepAlives:      true,
 	}
@@ -44,7 +44,7 @@ func newSubscriptionVerification() *subscriptionVerification {
 	}
 	return &subscriptionVerification{
 		client: &http.Client{
-			Timeout:   10 * time.Second,
+			Timeout:   5 * time.Second,
 			Transport: transport,
 			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 				return http.ErrUseLastResponse
@@ -73,10 +73,10 @@ func (v *subscriptionVerification) verify(ctx context.Context, origin string) er
 		v.mu.Unlock()
 		return errors.New("verification busy")
 	}
-	v.challenges[nonce] = subscriptionChallenge{authority: u.Host, answer: answer, expires: v.now().Add(15 * time.Second)}
+	v.challenges[nonce] = subscriptionChallenge{authority: u.Host, answer: answer, expires: v.now().Add(10 * time.Second)}
 	v.mu.Unlock()
 	defer func() { v.mu.Lock(); delete(v.challenges, nonce); v.mu.Unlock() }()
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+"/feed/verify/"+nonce, nil)
 	if err != nil {

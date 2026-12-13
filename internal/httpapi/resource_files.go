@@ -180,9 +180,8 @@ func (h *server) refreshRuleResource(w http.ResponseWriter, r *http.Request) {
 	}
 	file, err := resources.New(resources.Options{MaxBytes: resources.MaxRuleFileBytes, Timeout: 15 * time.Second}).FetchRuleFile(r.Context(), record.SourceURL, candidate)
 	if err != nil {
-		record.RefreshStatus = "failed"
 		record.LastRefreshError = err.Error()
-		if saveErr := h.s.CompareAndPutRecords([]store.RecordCompare{{Kind: store.TenantKind(owner, "resources"), ID: record.ID, Expected: previous}}, []store.RecordWrite{{Kind: store.TenantKind(owner, "resources"), ID: record.ID, Value: record}}); saveErr != nil {
+		if saveErr := h.s.TenantPut(owner, "resources", record.ID, record); saveErr != nil {
 			storeError(w, saveErr)
 			return
 		}
@@ -222,9 +221,6 @@ func (h *server) resolveOwnedResource(owner string, ref domain.RuleResource, rea
 	}
 	if current.OwnerID != owner {
 		return ref, fmt.Errorf("rule resource owner mismatch")
-	}
-	if current.RefreshStatus == "failed" {
-		return ref, fmt.Errorf("rule resource refresh failed; refresh or explicitly replace the resource before publishing")
 	}
 	// A profile's explicitly pinned accepted version is independent of a later
 	// replacement of the resource head. Follow selects the current accepted head.

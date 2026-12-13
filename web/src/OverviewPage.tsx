@@ -98,7 +98,6 @@ export function OverviewPage() {
       availableWindowDays: 30,
     }),
     staleTime: 30_000,
-    refetchInterval: 30_000,
   });
   const fetches = useQuery({
     queryKey: ["subscription-fetches"],

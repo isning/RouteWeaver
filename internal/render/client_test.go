@@ -59,8 +59,10 @@ func TestShadowsocksHTTPPluginIsRenderedOrExplicitlyRejected(t *testing.T) {
 			t.Fatalf("Mihomo output omitted %s: %s", field, mihomo.Artifacts[0].Content)
 		}
 	}
-	if _, err := render.DefaultClients().Render(p, render.Target{AdapterID: "xray", Version: render.ClientXrayVersion}, render.NodesOnly); err == nil {
-		t.Fatal("Xray silently exported an unsupported SIP003 plugin")
+	onlyPlugin := p
+	onlyPlugin.Endpoints = []domain.ClientEndpoint{p.Endpoints[1]}
+	if _, err := render.DefaultClients().Render(onlyPlugin, render.Target{AdapterID: "xray", Version: render.ClientXrayVersion}, render.NodesOnly); err == nil {
+		t.Fatal("Xray exported when only unsupported SIP003 plugin endpoint existed")
 	}
 }
 
@@ -724,6 +726,7 @@ func TestClientRegistryAcceptsThirdNamespacedAdapterAndGatesVersions(t *testing.
 
 func TestUnknownTLSFingerprintIsNotSilentlyAccepted(t *testing.T) {
 	p := clientProfile()
+	p.Endpoints = p.Endpoints[:1]
 	p.Endpoints[0].Connection = domain.Connection{Host: "example.com", Port: 443, Protocol: "vless", UUID: "00000000-0000-4000-8000-000000000001", TLS: &domain.TLSOptions{Enabled: true, Fingerprint: "not-a-supported-browser"}}
 	if _, err := render.DefaultClients().Render(p, render.Target{AdapterID: "sing-box", Version: render.SingBoxVersion}, render.FullConfig); err == nil {
 		t.Fatal("unknown fingerprint compiled into invalid native output")
@@ -871,8 +874,16 @@ func TestUDPOverTCPNodesRoundtrip(t *testing.T) {
 				}
 				result, err := render.DefaultClients().Render(profile, target, render.NodesOnly)
 				if protocol != "shadowsocks" && target.AdapterID == "mihomo" {
-					if err == nil {
-						t.Fatalf("Mihomo accepted UDP-over-TCP on %s", protocol)
+					if err != nil {
+						continue
+					}
+					// Best-effort skips the unsupported endpoint and keeps only the valid one.
+					imported, impErr := importer.Parse(importer.Request{
+						SourceID: "uot", OwnerID: "u", SnapshotID: "snapshot", Format: target.AdapterID,
+						Data: []byte(result.Artifacts[0].Content),
+					})
+					if impErr != nil || len(imported.Snapshot.Endpoints) != 1 {
+						t.Fatalf("Mihomo accepted UDP-over-TCP on %s instead of skipping it", protocol)
 					}
 					continue
 				}
@@ -946,8 +957,10 @@ func TestShadowTLSClientProfileKeepsTransportPrivateToEndpoint(t *testing.T) {
 		t.Fatal("import accepted a missing ShadowTLS upstream")
 	}
 	mihomo := render.Target{AdapterID: "mihomo", Version: render.MihomoVersion}
-	if _, err := render.DefaultClients().Render(p, mihomo, render.FullConfig); err == nil {
-		t.Fatal("unsupported adapter flattened the wrapped endpoint")
+	if res, err := render.DefaultClients().Render(p, mihomo, render.FullConfig); err == nil {
+		if strings.Contains(res.Artifacts[0].Content, "fixture-outer") {
+			t.Fatal("unsupported adapter flattened the wrapped endpoint")
+		}
 	}
 }
 

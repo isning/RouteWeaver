@@ -26,7 +26,7 @@ export interface IndependentOutputIntent {
   coverage: "managed-platform-routes";
 }
 const independentTasksKey = ["independent-output-tasks"];
-type Creation = OutputCreation & { previewDigest: string };
+type Creation = OutputCreation & { previewDigest?: string };
 const pendingKey = ["independent-output-pending-requests"];
 function forgetPending(client: QueryClient, id: string) {
   client.setQueryData<Creation[]>(pendingKey, (values) =>
@@ -157,43 +157,43 @@ function IndependentTask({ item }: { item: IndependentOutputIntent }) {
         )}
         {item.state === "provisioning" && (
           <p className="text-sm text-muted-foreground">
-            全部线路确认应用后才会提供订阅链接。
+            正在同步配置至关联节点，完成后将提供订阅链接。
           </p>
         )}
         <ErrorNotice error={cancel.error || remove.error} />
       </div>
-      {stoppable && (
-        <ActionButton
-          variant="outline"
-          size="sm"
-          pending={cancel.isPending}
-          disabled={cancel.isPending}
-          onClick={() =>
-            confirm({
-              title:
-                item.state === "published" ? "停止独立订阅？" : "取消创建？",
-              description: `「${item.name || "这份订阅"}」的链接将立即停用，服务器上的独立凭据会随后移除。已有连接可能中断，其他订阅保持不变。`,
-              confirmLabel:
-                item.state === "published" ? "停止订阅" : "取消创建",
-              destructive: true,
-              onConfirm: () => cancel.mutateAsync(),
-            })
-          }
-        >
-          {item.state === "published" ? "停止订阅" : "取消创建"}
-        </ActionButton>
-      )}
-      {item.state === "cancelled" && (
+      <div className="flex flex-wrap items-center gap-2">
+        {stoppable && (
+          <ActionButton
+            variant="outline"
+            size="sm"
+            pending={cancel.isPending}
+            disabled={cancel.isPending || remove.isPending}
+            onClick={() =>
+              confirm({
+                title:
+                  item.state === "published" ? "停止独立订阅？" : "取消创建？",
+                description: `「${item.name || "这份订阅"}」的链接将立即停用，服务器上的独立凭据会随后移除。已有连接可能中断，其他订阅保持不变。`,
+                confirmLabel:
+                  item.state === "published" ? "停止订阅" : "取消创建",
+                destructive: true,
+                onConfirm: () => cancel.mutateAsync(),
+              })
+            }
+          >
+            {item.state === "published" ? "停止订阅" : "取消创建"}
+          </ActionButton>
+        )}
         <ActionButton
           variant="outline"
           size="sm"
           pending={remove.isPending}
-          disabled={remove.isPending}
+          disabled={remove.isPending || cancel.isPending}
           onClick={() => remove.mutate()}
         >
           移除记录
         </ActionButton>
-      )}
+      </div>
     </li>
   );
 }
@@ -311,7 +311,7 @@ export function IndependentOutputCreate({
   onAccepted,
   onLocked,
 }: {
-  creation: OutputCreation & { previewDigest: string };
+  creation: OutputCreation & { previewDigest?: string };
   enabled: boolean;
   onAccepted: () => void;
   onLocked: (locked: boolean) => void;

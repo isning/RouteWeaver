@@ -55,14 +55,21 @@ func TestParseMihomoProfileReportsDNSSettingsItCannotRepresent(t *testing.T) {
 	}
 }
 
-func TestParseMihomoProfileRejectsDNSSelectionSemanticsItCannotPreserve(t *testing.T) {
-	for _, nameservers := range []string{"[1.1.1.1, 8.8.8.8]", "[https://dns.example/dns-query]"} {
-		content := "proxies:\n  - name: west\n    type: socks5\n    server: 192.0.2.10\n    port: 1080\nproxy-groups: []\nrules:\n  - MATCH,DIRECT\ndns:\n  enable: true\n  nameserver: " + nameservers + "\n"
-		_, _, err := ParseMihomoProfile(ClientProfileImportRequest{
-			ProfileID: "dns-import", Name: "DNS import", OwnerID: "alice", Revision: "r1", Content: []byte(content),
-		})
-		if err == nil {
-			t.Fatalf("accepted non-equivalent/default DNS selection %s", nameservers)
-		}
+func TestParseMihomoProfileHandlesMultipleNameserversAndRejectsUnbootstrappedDoH(t *testing.T) {
+	multi := "proxies:\n  - name: west\n    type: socks5\n    server: 192.0.2.10\n    port: 1080\nproxy-groups: []\nrules:\n  - MATCH,DIRECT\ndns:\n  enable: true\n  nameserver: [1.1.1.1, 8.8.8.8]\n"
+	profile, _, err := ParseMihomoProfile(ClientProfileImportRequest{
+		ProfileID: "dns-import", Name: "DNS import", OwnerID: "alice", Revision: "r1", Content: []byte(multi),
+	})
+	if err != nil {
+		t.Fatalf("multi-nameserver import failed: %v", err)
+	}
+	if profile.Runtime.DNS == nil || len(profile.Runtime.DNS.Servers) == 0 || profile.Runtime.DNS.Servers[0].Address != "1.1.1.1" {
+		t.Fatalf("expected first nameserver 1.1.1.1 as primary: %+v", profile.Runtime)
+	}
+	bad := "proxies:\n  - name: west\n    type: socks5\n    server: 192.0.2.10\n    port: 1080\nproxy-groups: []\nrules:\n  - MATCH,DIRECT\ndns:\n  enable: true\n  nameserver: [https://dns.example/dns-query]\n"
+	if _, _, err := ParseMihomoProfile(ClientProfileImportRequest{
+		ProfileID: "dns-import", Name: "DNS import", OwnerID: "alice", Revision: "r1", Content: []byte(bad),
+	}); err == nil {
+		t.Fatalf("accepted unbootstrapped DoH nameserver")
 	}
 }

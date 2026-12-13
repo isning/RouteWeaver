@@ -30,9 +30,6 @@ func parseXrayProfileDNS(raw json.RawMessage, profileID string) (*domain.DNSInte
 	if len(servers) == 0 {
 		return nil, false, nil, nil
 	}
-	if len(servers) != 1 {
-		return nil, false, nil, fmt.Errorf("%w: Xray DNS import requires exactly one upstream to preserve fallback behavior", ErrInput)
-	}
 	var source string
 	if json.Unmarshal(servers[0], &source) != nil {
 		var server map[string]json.RawMessage
@@ -75,6 +72,9 @@ func parseXrayProfileDNS(raw json.RawMessage, profileID string) (*domain.DNSInte
 	}
 	intent := &domain.DNSIntent{Servers: []domain.DNSResolver{resolver}, Final: resolver.ID, Rules: []domain.DNSRule{}}
 	warnings := []Diagnostic{}
+	if len(servers) > 1 {
+		warnings = appendProfileWarning(warnings, "多个 Xray DNS 服务器仅导入首项作为主解析器。", "DNS 运行选项")
+	}
 	for key := range config {
 		if key != "servers" {
 			warnings = appendProfileWarning(warnings, "部分 Xray DNS 运行选项未导入到分流配置。", "DNS 运行选项")

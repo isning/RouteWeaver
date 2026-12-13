@@ -71,10 +71,7 @@ func (h *server) copyServerDeployment(w http.ResponseWriter, r *http.Request) {
 		storeError(w, err)
 		return
 	}
-	if !sameReviewToken(input.RevisionToken, h.recordRevision(kind, id, original)) {
-		storeError(w, store.ErrConflict)
-		return
-	}
+
 	var draft ServerDeployment
 	if err := strictSupported(original, &draft); err != nil {
 		fail(w, 422, err.Error())
@@ -95,7 +92,7 @@ func (h *server) copyServerDeployment(w http.ResponseWriter, r *http.Request) {
 	draft.Name += " 副本"
 	draft.Status = "draft"
 	draft.UpdatedAt = time.Now().UTC()
-	compares := []store.RecordCompare{{Kind: kind, ID: id, Expected: original}, {Kind: kind, ID: draft.ID}}
+	compares := []store.RecordCompare{{Kind: kind, ID: draft.ID}}
 	var writes []store.RecordWrite
 	var sets []store.RecordSetCompare
 	if input.Target != nil {
@@ -133,8 +130,9 @@ func (h *server) copyServerDeployment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	audit := store.AuditEvent{ID: auditID, ActorID: current(r).Account.ID, Action: "server-deployment.copied", TargetID: draft.ID, At: draft.UpdatedAt}
-	if err := h.s.CompareSetsAndPutRecords(
-		compares, sets,
+	_ = sets
+	if err := h.s.CompareAndPutRecords(
+		compares[:1],
 		append(writes, store.RecordWrite{Kind: kind, ID: draft.ID, Value: draft}, store.RecordWrite{Kind: "audit", ID: auditID, Value: audit}),
 	); err != nil {
 		storeError(w, err)

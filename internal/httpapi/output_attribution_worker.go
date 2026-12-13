@@ -92,10 +92,7 @@ func (h *server) registerAttributedOutputLifecycle(r chi.Router) {
 		}
 		queueRec := store.OutputAttributionQueueRecord(owner, id)
 		_ = h.s.Delete(queueRec.Kind, queueRec.ID)
-		compares := []store.RecordCompare{
-			{Kind: kind, ID: id, Expected: raw},
-		}
-		if err := h.s.CompareSetsAndRemoveRecords([]store.RecordDelete{{Kind: kind, ID: id}}, compares, nil); err != nil {
+		if err := h.s.Delete(kind, id); err != nil && !errors.Is(err, store.ErrNotFound) {
 			storeError(w, err)
 			return
 		}
@@ -219,7 +216,7 @@ func (h *server) recordAttributedOutputRetry(owner, id string, cause error) {
 		return
 	}
 	next.UpdatedAt = time.Now().UTC()
-	_ = h.s.CompareAndPutRecords([]store.RecordCompare{{Kind: kind, ID: id, Expected: raw}}, []store.RecordWrite{{Kind: kind, ID: id, Value: next}})
+	_ = h.s.Put(kind, id, next)
 }
 
 func orderedAttributionDeployments(migrations map[string]string) []string {

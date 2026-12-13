@@ -341,3 +341,201 @@ func (h *server) previewNewOutput(w http.ResponseWriter, r *http.Request) {
 	eligibility := h.independentMeteringEligibility(owner, in)
 	writeProfilePreview(w, prepared.result, in.ID, "new-output", prepared.digest, &outputRoutingReview{IndependentMetering: &eligibility, Candidate: prepared.output.RoutingSummary, CandidateIntent: prepared.output.RoutingIntent})
 }
+
+func liveAllocatedNames(ir domain.ClientProfileIR) (map[string]string, error) {
+	items := make([]domain.NamedIdentity, 0, len(ir.Endpoints)+len(ir.Groups))
+	for _, ep := range ir.Endpoints {
+		items = append(items, domain.NamedIdentity{ID: ep.ID, Name: ep.Name})
+	}
+	for _, g := range ir.Groups {
+		items = append(items, domain.NamedIdentity{ID: g.ID, Name: g.Name})
+	}
+	allocs, err := domain.AllocateNames(items, ir.NameAllocations)
+	if err != nil {
+		return nil, err
+	}
+	names := make(map[string]string, len(allocs))
+	for id, alloc := range allocs {
+		names[id] = alloc.OutputName
+	}
+	return names, nil
+}
+
+// renderFeedLive performs a lightweight live render of a published output for
+// a single negotiated feedRepresentation without CAS input recording, alternate
+// format compilation, routing summaries, 24MB size trimming, or review digests.
+func (h *server) renderFeedLive(owner string, output Output, representation feedRepresentation) (Output, error) {
+	if output.Name == "" {
+		return output, fmt.Errorf("subscription name required")
+	}
+	var p Profile
+	if err := h.s.TenantGet(owner, "profiles", output.ProfileID, &p); err != nil {
+		return output, fmt.Errorf("profile missing or not owned")
+	}
+	var reader tenantRecordReader = h.s
+	if output.Attribution != nil {
+		reader = attributedOutputReader{reader: h.s, owner: owner, outputID: output.ID, attribution: output.Attribution}
+	}
+	if err := h.materializeProfileWithReader(owner, &p, reader); err != nil {
+		return output, err
+	}
+	if output.Attribution != nil {
+		if len(p.IR.Endpoints) != len(output.Attribution.Grants) {
+			return output, fmt.Errorf("independent metering requires only its isolated managed routes")
+		}
+		for _, endpoint := range p.IR.Endpoints {
+			if endpoint.Origin != "platform-entry" {
+				return output, fmt.Errorf("imported routes cannot be independently metered by this platform")
+			}
+		}
+	}
+	if err := domain.ValidateClientProfile(p.IR); err != nil {
+		return output, err
+	}
+	if output.Target.AdapterID == "" {
+		output.Target = p.Target
+	}
+	if output.Mode == "" {
+		output.Mode = p.Mode
+	}
+	p.IR.NameAllocations = output.NameAllocations
+	output.PlatformDependencies = []EntryDependency{}
+	for _, endpoint := range p.IR.Endpoints {
+		if endpoint.Origin != "platform-entry" {
+			continue
+		}
+		if len(endpoint.Provenance) != 1 {
+			return output, fmt.Errorf("platform entry provenance missing")
+		}
+		ref := endpoint.Provenance[0]
+		dependencyID := endpoint.ID
+		if output.Attribution != nil {
+			dependencyID = output.Attribution.Grants[endpoint.ID]
+		}
+		output.PlatformDependencies = append(output.PlatformDependencies, EntryDependency{
+			ID:                dependencyID,
+			RouteID:           ref.SourceID,
+			CredentialVersion: ref.SnapshotID,
+			ConnectionDigest:  connectionDigest(endpoint.Connection),
+		})
+	}
+
+	if (representation == feedMihomoAlternative && output.Target.AdapterID == "mihomo") ||
+		(representation == feedSingBoxAlternative && output.Target.AdapterID == "sing-box") ||
+		(representation == feedXrayConfig && output.Target.AdapterID == "xray") {
+		representation = feedConfiguration
+	}
+
+	switch representation {
+	case feedMetadata:
+		files, err := freezeOutputRuleFiles(owner, p.IR.Resources, reader)
+		if err != nil {
+			return output, err
+		}
+		output.ResourceFiles = files
+		return output, nil
+
+	case feedMihomoAlternative, feedSingBoxAlternative:
+		if p.IR.NativeOverride != nil {
+			if representation == feedMihomoAlternative {
+				output.MihomoAlternative = ""
+			} else {
+				output.SingBoxAlternative = ""
+			}
+			return output, nil
+		}
+		target := render.Target{AdapterID: "mihomo", Version: render.MihomoVersion}
+		if representation == feedSingBoxAlternative {
+			target = render.Target{AdapterID: "sing-box", Version: render.SingBoxVersion}
+		}
+		compiled, err := render.DefaultClients().RenderBounded(p.IR, target, output.Mode)
+		if err != nil {
+			return output, err
+		}
+		files, err := freezeOutputRuleFiles(owner, compiled.Resources, reader)
+		if err != nil {
+			return output, err
+		}
+		output.ResourceFiles = files
+		content := ""
+		if len(compiled.Artifacts) == 1 && len(compiled.Resources) == 0 && len(compiled.Artifacts[0].Content) <= 1<<20 {
+			content = compiled.Artifacts[0].Content
+		}
+		if representation == feedMihomoAlternative {
+			output.MihomoAlternative = content
+		} else {
+			output.SingBoxAlternative = content
+		}
+		return output, nil
+
+	case feedShareLinks, feedBase64Links, feedHappLinks, feedShadowrocketBase64Links:
+		files, err := freezeOutputRuleFiles(owner, p.IR.Resources, reader)
+		if err != nil {
+			return output, err
+		}
+		output.ResourceFiles = files
+		if output.Mode != render.NodesOnly {
+			output.ShareLinks = ""
+			output.ShadowrocketShareLinks = ""
+			return output, nil
+		}
+		names, err := liveAllocatedNames(p.IR)
+		if err != nil {
+			return output, err
+		}
+		output.ShareLinks = render.ClientShareLinks(p.IR, names)
+		if representation == feedShadowrocketBase64Links {
+			output.ShadowrocketShareLinks = render.ShadowrocketShareLinks(p.IR, names)
+		}
+		return output, nil
+
+	case feedXrayConfig:
+		files, err := freezeOutputRuleFiles(owner, p.IR.Resources, reader)
+		if err != nil {
+			return output, err
+		}
+		output.ResourceFiles = files
+		names, err := liveAllocatedNames(p.IR)
+		if err != nil {
+			return output, err
+		}
+		if output.Mode == render.NodesOnly {
+			output.XrayNodeConfigs = render.XrayNodeConfigs(p.IR, names)
+		} else {
+			output.XrayFullConfig = render.XrayFullConfig(p.IR, names)
+		}
+		return output, nil
+
+	default: // feedConfiguration, feedNegotiated
+		renderIR := p.IR
+		if output.Target.AdapterID == "xray" && output.Mode == render.FullConfig {
+			var err error
+			renderIR, err = inlineXrayRuleFiles(owner, renderIR, reader)
+			if err != nil {
+				return output, err
+			}
+		}
+		result, err := render.DefaultClients().Render(renderIR, output.Target, output.Mode)
+		if err != nil {
+			return output, err
+		}
+		files, err := freezeOutputRuleFiles(owner, result.Resources, reader)
+		if err != nil {
+			return output, err
+		}
+		if len(result.Artifacts) != 1 {
+			return output, fmt.Errorf("subscription requires one deliverable configuration")
+		}
+		output.ResourceFiles = files
+		output.NameAllocations = result.NameAllocations
+		output.Artifacts = result.Artifacts
+		if output.Target.AdapterID == "xray" {
+			if output.Mode == render.NodesOnly {
+				output.XrayNodeConfigs = result.Artifacts[0].Content
+			} else {
+				output.XrayFullConfig = result.Artifacts[0].Content
+			}
+		}
+		return output, nil
+	}
+}

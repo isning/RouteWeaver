@@ -70,7 +70,6 @@ function WireGuardClientDialog({ onClose }: { onClose: () => void }) {
   const remove = useMutation({
     mutationFn: (record: WireGuardClient) => request(`/${kind}/${encodeURIComponent(record.id)}`, {
       method: "DELETE",
-      headers: { "If-Match": record.revisionToken ?? "" },
     }),
     onSuccess: () => { void records.refetch(); },
   });
@@ -161,7 +160,7 @@ function WireGuardClientDialog({ onClose }: { onClose: () => void }) {
               setInputError(err instanceof Error ? err.message : "下载配置失败");
             });
           }}>下载配置</ActionButton>
-          <ActionButton variant="ghost" disabled={pending || !record.revisionToken} aria-label={`删除 ${record.name}`} onClick={() => confirm({
+          <ActionButton variant="ghost" disabled={pending} aria-label={`删除 ${record.name}`} onClick={() => confirm({
             title: `删除「${record.name}」？`,
             description: "平台将移除此配置，已下载的文件仍可使用",
             confirmLabel: "删除配置",

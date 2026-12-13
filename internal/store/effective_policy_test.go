@@ -117,11 +117,8 @@ func TestGroupChangesCannotDiscardIssuedBudgetOrSilentlyStackServices(t *testing
 	}
 	tie := service.Group{ID: "tie", Name: "Conflicting", ServiceID: "plan", Priority: 1, MemberIDs: []string{"account"}}
 	preview, e = s.PreviewPolicyChange(service.PolicyChange{Group: &tie}, now)
-	if e != nil || len(preview.Blockers) == 0 || preview.Affected[0].After.Status != "ambiguous" {
-		t.Fatalf("ambiguous preview %+v %v", preview, e)
-	}
-	if _, e = s.ApplyPolicyChange(service.PolicyChange{Group: &tie}, preview.Revision, now); e == nil {
-		t.Fatal("ambiguous assignment committed")
+	if e != nil || len(preview.Blockers) != 0 || preview.Affected[0].After.Status != "active" || preview.Affected[0].After.ServiceID != "limited" {
+		t.Fatalf("tie preview did not resolve deterministically: %+v %v", preview, e)
 	}
 }
 

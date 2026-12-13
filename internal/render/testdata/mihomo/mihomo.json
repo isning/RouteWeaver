@@ -2,8 +2,23 @@
   "allow-lan": false,
   "bind-address": "127.0.0.1",
   "dns": {
+    "default-nameserver": [
+      "1.1.1.1"
+    ],
     "enable": true,
-    "enhanced-mode": "redir-host",
+    "enhanced-mode": "fake-ip",
+    "fake-ip-filter": [
+      "*.lan",
+      "*.local",
+      "localhost.ptlogin2.qq.com",
+      "+.msftconnecttest.com",
+      "+.msftncsi.com",
+      "time.*.com",
+      "ntp.*.com",
+      "+.stun.*.*",
+      "+.stun.*.*.*"
+    ],
+    "fake-ip-range": "198.18.0.1/16",
     "nameserver": [
       "udp://1.1.1.1:53"
     ]
@@ -16,7 +31,8 @@
       "name": "United Kingdom (Work)， [TLS]",
       "port": 1080,
       "server": "192.0.2.10",
-      "type": "socks5"
+      "type": "socks5",
+      "udp": true
     },
     {
       "cipher": "aes-128-gcm",
@@ -24,7 +40,8 @@
       "password": "synthetic-fixture-secret",
       "port": 8388,
       "server": "192.0.2.20",
-      "type": "ss"
+      "type": "ss",
+      "udp": true
     }
   ],
   "proxy-groups": [
@@ -103,5 +120,7 @@
         ]
       }
     }
-  }
+  },
+  "tcp-concurrent": true,
+  "unified-delay": true
 }

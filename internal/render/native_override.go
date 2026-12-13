@@ -71,6 +71,7 @@ func applyNativeOverride(p domain.ClientProfileIR, target Target, mode OutputMod
 		if err = validateMihomoPatch(patch); err != nil {
 			return ClientResult{}, err
 		}
+		prepareMihomoNativeDNSBase(base, patch)
 	}
 	changedNativePaths(base, patch, "", report)
 	if singBoxFullV2 {

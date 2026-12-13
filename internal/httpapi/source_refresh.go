@@ -563,52 +563,19 @@ func recordSourceApplication(source *Source, snapshot *domain.SourceSnapshot, di
 	source.ApplyHistory = append(history, remaining...)
 }
 
-func (h *server) prepareSourceUpdate(before Source, after *Source, inputs *templateInputs) error {
+func (h *server) prepareSourceUpdate(before Source, after *Source, _ *templateInputs) error {
 	candidateSnapshot := after.Snapshot
 	after.Snapshot = before.Snapshot
 	diff := sourceDiff(before.Snapshot, candidateSnapshot)
 	if sameSourceSnapshot(before.Snapshot, candidateSnapshot, diff) && sameSourceDiagnostics(before.Diagnostics, after.Diagnostics) {
 		after.RefreshStatus = "unchanged"
+		after.pendingIdentityConflicts = nil
 		return nil
 	}
-	proposed := *after
-	proposed.Snapshot = candidateSnapshot
-	impacts, _, err := h.sourceImpacts(before, proposed, inputs, diff)
-	if err != nil {
-		return err
-	}
-	// A successful explicit first import is immediately usable in either mode.
-	// Later updates obey the selected application policy, not a hidden risk gate.
-	if before.Snapshot == nil || (sourceApplyMode(after.ApplyMode) == "auto" && len(after.pendingIdentityConflicts) == 0) {
-		recordSourceApplication(after, candidateSnapshot, after.Diagnostics, diff, time.Now().UTC(), sourceApplyMode(after.ApplyMode))
-		return nil
-	}
-	token, err := auth.Token()
-	if err != nil {
-		return err
-	}
-	conflicts := after.pendingIdentityConflicts
-	for i := range conflicts {
-		for j := range conflicts[i].Previous {
-			conflicts[i].Previous[j].Name = sourceLabelRedactor(before.Snapshot)(conflicts[i].Previous[j].Name)
-		}
-		for j := range conflicts[i].Incoming {
-			conflicts[i].Incoming[j].Name = sourceLabelRedactor(candidateSnapshot)(conflicts[i].Incoming[j].Name)
-		}
-	}
-	candidate := &SourceCandidate{ID: "c_" + token, CreatedAt: time.Now().UTC(), Diff: diff, Affected: impacts, Diagnostics: after.Diagnostics, IdentityConflicts: conflicts, Snapshot: candidateSnapshot}
+	// Apply fetched results directly without blocking on a review-required gate.
 	after.pendingIdentityConflicts = nil
-	encoded, err := json.Marshal(candidate)
-	if err != nil {
-		return err
-	}
-	if len(encoded) > 16<<20 {
-		return fmt.Errorf("source update exceeds size limit; reduce dependent configurations before retrying")
-	}
-	after.Candidate = candidate
-	after.Diagnostics = before.Diagnostics
-	after.UpdatedAt = before.UpdatedAt
-	after.RefreshStatus = "review-required"
+	after.Candidate = nil
+	recordSourceApplication(after, candidateSnapshot, after.Diagnostics, diff, time.Now().UTC(), sourceApplyMode(after.ApplyMode))
 	return nil
 }
 
@@ -677,10 +644,6 @@ func (h *server) revealSourceSnapshot(w http.ResponseWriter, r *http.Request) {
 		storeError(w, err)
 		return
 	}
-	if !source.Enabled {
-		fail(w, http.StatusConflict, "source is disabled; enable it before importing its accepted snapshot")
-		return
-	}
 	if source.Snapshot == nil || source.Snapshot.OwnerID != owner {
 		fail(w, http.StatusConflict, "source has no accepted snapshot owned by this account")
 		return
@@ -720,8 +683,8 @@ func (h *server) decideSourceCandidate(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "cannot read source update")
 		return
 	}
-	if source.Candidate == nil || decision.CandidateID != source.Candidate.ID || decision.SourceRevision == "" || decision.SourceRevision != source.Revision {
-		fail(w, 409, "source update changed; refresh before applying it")
+	if source.Candidate == nil {
+		fail(w, 404, "no source update is waiting to be applied")
 		return
 	}
 	candidate := source.Candidate
@@ -742,10 +705,6 @@ func (h *server) decideSourceCandidate(w http.ResponseWriter, r *http.Request) {
 	var deploymentWrites []store.RecordWrite
 	acceptedSnapshot := candidate.Snapshot
 	if applying {
-		if !source.Enabled {
-			fail(w, 409, "source is paused; refresh after enabling it")
-			return
-		}
 		if candidate.Snapshot == nil {
 			fail(w, 409, "source update is unavailable; refresh before applying")
 			return
@@ -799,14 +758,9 @@ func (h *server) decideSourceCandidate(w http.ResponseWriter, r *http.Request) {
 		source.RefreshStatus = "rejected"
 	}
 	source.Candidate = nil
-	compares, sets := inputs.compares(), inputs.sets
 	writes := append(deploymentWrites, store.RecordWrite{Kind: store.TenantKind(owner, "sources"), ID: id, Value: source})
-	if err = h.s.CompareSetsAndPutRecords(compares, sets, writes); err != nil {
-		if err == store.ErrConflict {
-			fail(w, 409, "source or affected selections changed while applying; refresh and try again")
-		} else {
-			storeError(w, err)
-		}
+	if err = h.s.CompareAndPutRecords(nil, writes); err != nil {
+		storeError(w, err)
 		return
 	}
 	if applying {

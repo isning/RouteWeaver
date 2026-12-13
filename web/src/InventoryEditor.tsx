@@ -555,10 +555,8 @@ export function InventoryEditor({
   const mutation = useMutation({
     mutationFn: ({
       fields,
-      impact,
     }: {
       fields: Record<string, unknown>;
-      impact?: string;
     }) => {
       const issue = scopeAtAction();
       if (issue) throw new Error(issue);
@@ -571,15 +569,11 @@ export function InventoryEditor({
         }
       }
       if (entity!.kind === "managed-endpoints" && entity!.value) {
-        const { revisionToken, ...draft } = value as ManagedEndpoint;
+        const { revisionToken: _revisionToken, ...draft } = value as ManagedEndpoint;
         return request<ManagedEndpoint>(
           `/managed-endpoints/${encodeURIComponent(draft.id)}`,
           {
             method: "PUT",
-            headers: {
-              "If-Match": revisionToken || "",
-              "X-Endpoint-Impact": impact || "",
-            },
             body: JSON.stringify(draft),
           },
         );
@@ -609,98 +603,6 @@ export function InventoryEditor({
       onClose();
     },
   });
-  const impact = useMutation({
-    mutationFn: async (fields: Record<string, unknown>) => {
-      const issue = scopeAtAction();
-      if (issue) throw new Error(issue);
-      const task = entity;
-      const { revisionToken, ...draft } = endpointValue(
-        fields,
-      ) as ManagedEndpoint;
-      const review = await request<{
-        endpoint: { id: string; name: string };
-        proposed: {
-          name: string;
-          instanceId: string;
-          instanceName: string;
-          host: string;
-          port: number;
-          protocol: string;
-        };
-        changedFields: string[];
-        deployments: { id: string; name: string }[];
-        routes: { id: string; name: string }[];
-        links: { id: string; name: string }[];
-        reviewToken: string;
-      }>(`/managed-endpoints/${encodeURIComponent(draft.id)}/impact`, {
-        method: "POST",
-        headers: { "If-Match": revisionToken || "" },
-        body: JSON.stringify(draft),
-      });
-      return { task, fields, review };
-    },
-    onSuccess: ({ task, fields, review }) => {
-      if (!task || owner.current !== task || scopeAtAction()) return;
-      confirm(
-        {
-          title: `保存端点「${review.endpoint.name}」的修改？`,
-          confirmLabel: "确认保存端点",
-          cancelLabel: "返回编辑",
-          description: (
-            <div className="space-y-3">
-              <p>修改项目：{review.changedFields.join("、") || "无变化"}。</p>
-              <p>
-                <span className="block font-medium">
-                  保存为：{review.proposed.name}
-                </span>
-                <span className="block">
-                  核心：
-                  {review.proposed.instanceName || review.proposed.instanceId}
-                </span>
-                <span className="block">
-                  {review.proposed.protocol} {review.proposed.host}:
-                  {review.proposed.port}
-                </span>
-              </p>
-              {(
-                [
-                  ["转发配置", review.deployments],
-                  ["发布线路", review.routes],
-                  ["连接关系", review.links],
-                ] as const
-              ).map(([label, items]) => (
-                <div key={label}>
-                  <p>
-                    {label}：
-                    {items.length ? `${items.length} 项需要重新核对` : "无引用"}
-                  </p>
-                  {items.length > 0 && (
-                    <ul>
-                      {items.map((item) => (
-                        <li key={item.id}>
-                          {item.name || item.id}{" "}
-                          <span className="text-sm text-muted-foreground">
-                            （{item.id}）
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              ))}
-              <p>
-                本次仅更新端点清单，保留已保存的转发配置、当前出口与节点配置。引用此端点的配置需另行更新、校验并确认发布。
-              </p>
-            </div>
-          ),
-        },
-        (stillCurrent) => {
-          if (stillCurrent() && owner.current === task && !scopeAtAction())
-            mutation.mutate({ fields, impact: review.reviewToken });
-        },
-      );
-    },
-  });
   const names: Record<string, string> = {
     hosts: "服务器",
     "core-instances": "核心实例",
@@ -715,7 +617,6 @@ export function InventoryEditor({
     }
     form.resetFields();
     mutation.reset();
-    impact.reset();
     setRevealingNative(false);
     setNativeRevealError(null);
     const hasRedactedNative =
@@ -802,7 +703,7 @@ export function InventoryEditor({
     setBaseline(JSON.stringify(form.getFieldsValue(true)));
   }, [entity, form]);
   const close = () => {
-    if (mutation.isPending || impact.isPending || confirming) return;
+    if (mutation.isPending || confirming) return;
     if (!changed) return onClose();
     confirm(
       {
@@ -909,7 +810,7 @@ export function InventoryEditor({
   const editorFooter = (
     <div className="flex w-full flex-wrap items-center justify-end gap-2">
       <ActionButton
-        disabled={mutation.isPending || impact.isPending || confirming}
+        disabled={mutation.isPending || confirming}
         onClick={close}
         variant="outline"
       >
@@ -919,8 +820,7 @@ export function InventoryEditor({
         type="submit"
         disabled={!!scopeIssue}
         form={formId}
-        pending={mutation.isPending || impact.isPending}
-        keepFocusableWhilePending={impact.isPending}
+        pending={mutation.isPending}
         variant="default"
       >
         保存
@@ -932,7 +832,7 @@ export function InventoryEditor({
       id={formId}
       submitErrorFocusOwner={entity}
       form={form}
-      disabled={mutation.isPending || impact.isPending || confirming}
+      disabled={mutation.isPending || confirming}
       onSubmitCapture={() => {
         submittedOwner.current = entity;
       }}
@@ -945,16 +845,13 @@ export function InventoryEditor({
           scopeAtAction() ||
           owner.current !== entity ||
           mutation.isPending ||
-          impact.isPending ||
           confirming
         )
           return;
-        if (entity.kind === "managed-endpoints" && entity.value)
-          impact.mutate(v);
-        else mutation.mutate({ fields: v });
+        mutation.mutate({ fields: v });
       }}
     >
-        <ErrorNotice error={mutation.error || impact.error} />
+        <ErrorNotice error={mutation.error} />
         {displayEntity?.coreCopy && <p className="text-sm text-muted-foreground">副本从空监听开始</p>}
         {displayEntity?.endpointCopy && <p className="text-sm text-muted-foreground">请填写新端口及所需的凭据</p>}
         {scopeIssue && <Notice tone="warning" title="原配置范围已变更"><p>{scopeIssue}</p><p>填写内容仍保留。请先关闭此编辑，再从当前服务器重新打开。</p></Notice>}
@@ -2117,7 +2014,7 @@ export function InventoryEditor({
             onClosed?.();
           }
         }}
-        pending={mutation.isPending || impact.isPending}
+        pending={mutation.isPending}
         footer={editorFooter}
         onOpenChange={(next) => {
           if (!next) close();
@@ -2146,7 +2043,7 @@ export function InventoryEditor({
           onClosed?.();
         }
       }}
-      pending={mutation.isPending || impact.isPending}
+      pending={mutation.isPending}
       footer={editorFooter}
       onOpenChange={(next) => {
         if (!next) close();

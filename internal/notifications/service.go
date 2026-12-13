@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -414,30 +415,30 @@ func (s *Service) DispatchBounded(ctx context.Context, recipients []Recipient, n
 	if maxRounds < len(channels) || maxRounds > 1000 {
 		return fmt.Errorf("dispatch round budget must be 5-1000")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	started := time.Now()
-	deadline, _ := ctx.Deadline()
 	channels[0].rounds = maxRounds - (len(channels)-1)*external
-	perChannel := time.Until(deadline) / time.Duration(len(channels))
-	if perChannel <= 0 {
-		return context.DeadlineExceeded
+	failures := make([]error, len(channels))
+	// Deliver local in-app notifications first so slow external channels never delay inbox visibility.
+	inAppCtx, stopInApp := context.WithTimeout(ctx, 10*time.Second)
+	errInApp := s.dispatchWithClockBudget(inAppCtx, recipients, func() time.Time { return now.Add(time.Since(started)) }, "", channels[0].name, channels[0].rounds)
+	failures[0] = errors.Join(errInApp, inAppCtx.Err())
+	stopInApp()
+	var wg sync.WaitGroup
+	for i := 1; i < len(channels); i++ {
+		channel := channels[i]
+		wg.Add(1)
+		go func(idx int, name string, rounds int) {
+			defer wg.Done()
+			channelCtx, stop := context.WithTimeout(ctx, 10*time.Second)
+			defer stop()
+			err := s.dispatchWithClockBudget(channelCtx, recipients, func() time.Time { return now.Add(time.Since(started)) }, "", name, rounds)
+			failures[idx] = errors.Join(err, channelCtx.Err())
+		}(i, channel.name, channel.rounds)
 	}
-	var failures []error
-	for _, channel := range channels {
-		if err := ctx.Err(); err != nil {
-			return errors.Join(append(failures, err)...)
-		}
-		// A hung provider consumes only its slice. In-app runs first; the other
-		// external channel receives a fresh slice rather than the failed context.
-		channelCtx, stop := context.WithTimeout(ctx, perChannel)
-		err := s.dispatchWithClockBudget(channelCtx, recipients, func() time.Time { return now.Add(time.Since(started)) }, "", channel.name, channel.rounds)
-		err = errors.Join(err, channelCtx.Err())
-		stop()
-		if err != nil {
-			failures = append(failures, err)
-		}
-	}
+	wg.Wait()
 	return errors.Join(failures...)
 }
 func (s *Service) DispatchEvent(ctx context.Context, recipients []Recipient, now time.Time, eventID string) error {
@@ -511,7 +512,7 @@ func (s *Service) dispatchWithClockBudget(ctx context.Context, recipients []Reci
 				}
 				if d.Channel != "in-app" {
 					enabled := d.Channel == "email" && st.Settings.Email.Enabled && (d.Explicit || st.Settings.Email.Automatic) || d.Channel == "webhook" && st.Settings.Webhook.Enabled && (d.Explicit || st.Settings.Webhook.Automatic) || d.Channel == "discord" && st.Settings.Discord.Enabled && (d.Explicit || st.Settings.Discord.Automatic) || d.Channel == "telegram" && st.Settings.Telegram.Enabled && (d.Explicit || st.Settings.Telegram.Automatic)
-					if !enabled || d.SettingsRevision != st.Settings.Revision {
+					if !enabled || (d.Explicit && d.SettingsRevision != st.Settings.Revision) {
 						d.Status = "cancelled"
 						d.LastError = "channel settings or authorization changed; create a new explicit test"
 						st.Deliveries[k] = d

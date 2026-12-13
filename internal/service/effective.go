@@ -91,14 +91,13 @@ func ResolvePolicy(in PolicyInput, now time.Time) EffectivePolicy {
 				p.GroupIDs = append(p.GroupIDs, g.ID)
 			}
 		}
-		if len(services) > 1 {
-			p.Status = "ambiguous"
-			p.Provenance["service"] = "ambiguous"
-			sort.Strings(p.GroupIDs)
-			return p
-		}
-		for id := range services {
-			selected = id
+		if len(services) > 0 {
+			serviceIDs := make([]string, 0, len(services))
+			for id := range services {
+				serviceIDs = append(serviceIDs, id)
+			}
+			sort.Strings(serviceIDs)
+			selected = serviceIDs[0]
 		}
 	}
 	if selected != "" {

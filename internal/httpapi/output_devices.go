@@ -146,8 +146,9 @@ func subscriptionDeviceViews(records []subscriptionDeviceRecord) []subscriptionD
 	return views
 }
 
-// registerSubscriptionDevice serializes slot assignment with the output and
-// device records. Device heartbeats never rewrite the output publication.
+// registerSubscriptionDevice serializes slot assignment with the stored output
+// snapshot and device records. Callers must pass the stored snapshot (never a
+// live-rendered copy) so CAS retries cannot overwrite rendered content.
 func (h *server) registerSubscriptionDevice(w http.ResponseWriter, r *http.Request, owner string, output *Output, expectedDigest string) bool {
 	if output.Status != "published" || output.TokenDigest != expectedDigest {
 		fail(w, http.StatusNotFound, "subscription unavailable")

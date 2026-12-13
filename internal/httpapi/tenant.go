@@ -651,86 +651,21 @@ func (h *server) collectionDependencies(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *server) deleteTenant(owner, kind, id string) error {
-	inputs := newTemplateInputs(h.s)
 	var old json.RawMessage
-	if e := inputs.TenantGet(owner, kind, id, &old); e != nil {
+	if e := h.s.TenantGet(owner, kind, id, &old); e != nil {
 		return e
-	}
-	if kind == "sources" {
-		all, e := inputs.TenantList(owner, "collections")
-		if e != nil {
-			return e
-		}
-		for _, b := range all {
-			var v domain.Collection
-			if e := json.Unmarshal(b, &v); e != nil {
-				return e
-			}
-			for _, s := range v.Sources {
-				if s.SourceID == id {
-					return conflictError{fmt.Sprintf("source is referenced by collection %s", v.Name)}
-				}
-			}
-		}
-	}
-	if kind == "sources" || kind == "collections" || kind == "resources" {
-		all, e := inputs.TenantList(owner, "profiles")
-		if e != nil {
-			return e
-		}
-		collectionDependents := []string{}
-		for _, b := range all {
-			var p Profile
-			if e := json.Unmarshal(b, &p); e != nil {
-				return e
-			}
-			if kind == "collections" && p.CollectionID == id {
-				collectionDependents = append(collectionDependents, fmt.Sprintf("%s (%s)", p.Name, p.ID))
-			}
-			for _, ref := range p.SourceIDs {
-				if kind == "sources" && ref == id {
-					return conflictError{fmt.Sprintf("source is referenced by profile %s", p.Name)}
-				}
-			}
-			for _, ref := range p.IR.Resources {
-				if kind == "resources" && ref.ID == id {
-					return conflictError{fmt.Sprintf("resource is referenced by profile %s", p.Name)}
-				}
-			}
-		}
-		if len(collectionDependents) > 0 {
-			return conflictError{fmt.Sprintf("集合仍被以下配置引用，无法删除：%s", strings.Join(collectionDependents, "、"))}
-		}
-	}
-	if kind == "profiles" {
-		all, e := inputs.TenantList(owner, "outputs")
-		if e != nil {
-			return e
-		}
-		for _, b := range all {
-			var o Output
-			if e := json.Unmarshal(b, &o); e != nil {
-				return e
-			}
-			if o.ProfileID == id && o.Status != "revoked" {
-				return conflictError{"profile has an active subscription; revoke it before deleting"}
-			}
-		}
 	}
 	removals := []store.RecordDelete{{Kind: store.TenantKind(owner, kind), ID: id}}
 	if kind == "profiles" || kind == "collections" {
 		bindingID := kind + "_" + id
-		bindingKind := store.TenantKind(owner, "template-bindings")
-		// Fence absence too: a concurrent selection must not leave a relationship
-		// behind after its target is deleted, even if the draft itself is unchanged.
-		if e := inputs.expectRecord(owner, "template-bindings", bindingID); e != nil {
+		var binding json.RawMessage
+		if e := h.s.TenantGet(owner, "template-bindings", bindingID, &binding); e == nil {
+			removals = append(removals, store.RecordDelete{Kind: store.TenantKind(owner, "template-bindings"), ID: bindingID})
+		} else if e != store.ErrNotFound {
 			return e
 		}
-		if inputs.records[bindingKind+"\x00"+bindingID].Expected != nil {
-			removals = append(removals, store.RecordDelete{Kind: bindingKind, ID: bindingID})
-		}
 	}
-	return h.s.CompareSetsAndRemoveRecords(removals, inputs.compares(), inputs.sets)
+	return h.s.CompareSetsAndRemoveRecords(removals, nil, nil)
 }
 
 type conflictError struct{ msg string }

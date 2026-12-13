@@ -60,19 +60,11 @@ func (h *server) registerAccessPolicyAdmin(r chi.Router) {
 		writeJSON(w, 200, policy)
 	})
 	r.Post("/access-policy/preview", func(w http.ResponseWriter, r *http.Request) {
-		change, expected, ok := decodePolicyPreviewRequest(w, r)
+		change, ok := decodePolicyPreviewRequest(w, r)
 		if !ok {
 			return
 		}
-		var result service.PolicyPreview
-		var e error
-		if expected != nil {
-			result, e = h.s.PreviewPolicyEdit(change, *expected, time.Now().UTC())
-		} else {
-			// Explicit compatibility contract: raw PolicyChange means deliberate
-			// replacement. Guarded envelopes never fall back to this branch.
-			result, e = h.s.PreviewPolicyChange(change, time.Now().UTC())
-		}
+		result, e := h.s.PreviewPolicyChange(change, time.Now().UTC())
 		if e != nil {
 			writePolicyEditError(w, e, policyEditErrorKind(change))
 			return
@@ -87,7 +79,7 @@ func (h *server) registerAccessPolicyAdmin(r chi.Router) {
 		if !decode(w, r, &in) {
 			return
 		}
-		result, e := h.s.ApplyPolicyChange(in.Change, in.Revision, time.Now().UTC())
+		result, e := h.applyPolicyChangeLWW(in.Change, time.Now().UTC())
 		if e != nil {
 			storeError(w, e)
 			return
@@ -120,18 +112,33 @@ func policyEditErrorKind(change service.PolicyChange) string {
 	return "service"
 }
 
+func (h *server) applyPolicyChangeLWW(change service.PolicyChange, now time.Time) (service.PolicyPreview, error) {
+	var lastErr error
+	for range 3 {
+		preview, err := h.s.PreviewPolicyChange(change, now)
+		if err != nil {
+			return service.PolicyPreview{}, err
+		}
+		result, err := h.s.ApplyPolicyChange(change, preview.Revision, now)
+		if err == nil {
+			return result, nil
+		}
+		if !errors.Is(err, store.ErrConflict) {
+			return service.PolicyPreview{}, err
+		}
+		lastErr = err
+	}
+	return service.PolicyPreview{}, lastErr
+}
+
 func writePolicyEditError(w http.ResponseWriter, err error, kind string) {
-	object, subject := "方案", "服务方案"
+	object := "方案"
 	if kind == "group" {
-		object, subject = "用户组", "用户组"
+		object = "用户组"
 	} else if kind == "entitlement" {
-		object, subject = "个人授权", "个人授权"
+		object = "个人授权"
 	}
 	switch {
-	case errors.Is(err, store.ErrPolicyEditPreconditionRequired):
-		writeJSON(w, http.StatusPreconditionRequired, map[string]string{"code": "POLICY_EDIT_PRECONDITION_REQUIRED", "detail": "无法核对打开时的" + object + "版本。当前输入已保留，请重新打开" + object + "。"})
-	case errors.Is(err, store.ErrPolicyEditBaselineChanged):
-		writeJSON(w, http.StatusConflict, map[string]string{"code": "POLICY_EDIT_BASELINE_CHANGED", "detail": subject + "已更新。当前草稿尚未保存，请查看最新版本。"})
 	case errors.Is(err, store.ErrPolicyEditUnsupportedRecord):
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"code": "POLICY_EDIT_UNSUPPORTED_RECORD", "detail": "已保存的" + object + "包含当前编辑器不支持的字段或格式，无法安全编辑。"})
 	default:
@@ -149,16 +156,16 @@ func decodePolicyValue(raw json.RawMessage, value any) bool {
 	return decoder.Decode(&extra) == io.EOF
 }
 
-func decodePolicyPreviewRequest(w http.ResponseWriter, r *http.Request) (service.PolicyChange, *service.PolicyEditPrecondition, bool) {
+func decodePolicyPreviewRequest(w http.ResponseWriter, r *http.Request) (service.PolicyChange, bool) {
 	var change service.PolicyChange
 	var raw json.RawMessage
 	if !decode(w, r, &raw) {
-		return change, nil, false
+		return change, false
 	}
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(raw, &fields) != nil || fields == nil {
 		fail(w, 400, "invalid policy preview request")
-		return change, nil, false
+		return change, false
 	}
 	_, hasChange := fields["change"]
 	_, hasPrecondition := fields["precondition"]
@@ -166,34 +173,18 @@ func decodePolicyPreviewRequest(w http.ResponseWriter, r *http.Request) (service
 		for key := range fields {
 			if key != "change" && key != "precondition" {
 				fail(w, 400, "guarded and replacement policy shapes cannot be mixed")
-				return change, nil, false
+				return change, false
 			}
 		}
 		if !hasChange || bytes.Equal(bytes.TrimSpace(fields["change"]), []byte("null")) || !decodePolicyValue(fields["change"], &change) {
 			fail(w, 400, "invalid guarded policy change")
-			return change, nil, false
+			return change, false
 		}
-		if !hasPrecondition || bytes.Equal(bytes.TrimSpace(fields["precondition"]), []byte("null")) {
-			writePolicyEditError(w, store.ErrPolicyEditPreconditionRequired, policyEditErrorKind(change))
-			return change, nil, false
-		}
-		var expected struct {
-			Exists   *bool  `json:"exists"`
-			Revision string `json:"revision"`
-		}
-		if !decodePolicyValue(fields["precondition"], &expected) {
-			fail(w, 400, "invalid policy edit precondition")
-			return change, nil, false
-		}
-		if expected.Exists == nil || expected.Revision == "" {
-			writePolicyEditError(w, store.ErrPolicyEditPreconditionRequired, policyEditErrorKind(change))
-			return change, nil, false
-		}
-		return change, &service.PolicyEditPrecondition{Exists: *expected.Exists, Revision: expected.Revision}, true
+		return change, true
 	}
 	if !decodePolicyValue(raw, &change) {
 		fail(w, 400, "invalid policy replacement")
-		return change, nil, false
+		return change, false
 	}
-	return change, nil, true
+	return change, true
 }

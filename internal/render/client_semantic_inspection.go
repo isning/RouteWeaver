@@ -50,7 +50,7 @@ func InspectFullConfigSecrets(target Target, artifacts []domain.Artifact, alloca
 		return fail()
 	}
 	if target.AdapterID == "mihomo" {
-		if !keysOnly(root, "mixed-port", "bind-address", "allow-lan", "mode", "log-level", "proxies", "proxy-groups", "rules", "rule-providers", "dns", "sniffer", "hosts") {
+		if !keysOnly(root, "mixed-port", "bind-address", "allow-lan", "mode", "log-level", "tcp-concurrent", "unified-delay", "proxies", "proxy-groups", "rules", "rule-providers", "dns", "sniffer", "hosts") {
 			return fail()
 		}
 		if _, ok := root["rules"].([]any); !ok {

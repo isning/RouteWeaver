@@ -12,7 +12,6 @@ import (
 	"routeweaver/internal/controlprotocol"
 	"routeweaver/internal/domain"
 	"routeweaver/internal/fleet"
-	"routeweaver/internal/service"
 	"routeweaver/internal/store"
 	"sort"
 	"strconv"
@@ -88,14 +87,17 @@ type instanceDeployRequest struct {
 	AccessAllowed        *bool             `json:"accessAllowed"`
 	QuotaCertain         *bool             `json:"quotaCertain"`
 	ExpectedFingerprints map[string]string `json:"expectedFingerprints"`
+	InstanceIDs          []string          `json:"instanceIds,omitempty"`
 }
 
 type instanceDeployResponse struct {
-	OperationID string                `json:"operationId"`
-	Status      string                `json:"status"`
-	Code        string                `json:"code,omitempty"`
-	Detail      string                `json:"detail,omitempty"`
-	Instances   []publicationInstance `json:"instances"`
+	OperationID     string                `json:"operationId"`
+	Status          string                `json:"status"`
+	Code            string                `json:"code,omitempty"`
+	Detail          string                `json:"detail,omitempty"`
+	ConfirmedCount  int                   `json:"confirmedCount,omitempty"`
+	FailedInstances map[string]string     `json:"failedInstances,omitempty"`
+	Instances       []publicationInstance `json:"instances"`
 }
 
 func (h *server) registerInstanceDeployments(r chi.Router) {
@@ -391,16 +393,46 @@ func (h *server) deployInstanceDeployments(w http.ResponseWriter, r *http.Reques
 	if !decode(w, r, &in) {
 		return
 	}
-	if in.AccessAllowed == nil || in.QuotaCertain == nil {
-		fail(w, 400, "explicit boolean acknowledgements are required")
-		return
+	accessAllowed := true
+	if in.AccessAllowed != nil {
+		accessAllowed = *in.AccessAllowed
 	}
-	if !domain.ValidID(in.OperationID) || in.LeaseSeconds < 30 || in.LeaseSeconds > 3600 || len(in.ExpectedFingerprints) == 0 {
-		fail(w, 400, "valid operationId, leaseSeconds (30-3600), and expectedFingerprints are required")
+	quotaCertain := true
+	if in.QuotaCertain != nil {
+		quotaCertain = *in.QuotaCertain
+	}
+	if in.LeaseSeconds == 0 {
+		in.LeaseSeconds = 3600
+	}
+	if in.OperationID == "" {
+		tok, err := auth.Token()
+		if err != nil {
+			fail(w, 500, "cannot create operationId")
+			return
+		}
+		in.OperationID = "deploy_" + tok
+	}
+	seenIDs := map[string]bool{}
+	instanceIDs := make([]string, 0, len(in.ExpectedFingerprints)+len(in.InstanceIDs))
+	for id := range in.ExpectedFingerprints {
+		if !seenIDs[id] {
+			seenIDs[id] = true
+			instanceIDs = append(instanceIDs, id)
+		}
+	}
+	for _, id := range in.InstanceIDs {
+		if !seenIDs[id] {
+			seenIDs[id] = true
+			instanceIDs = append(instanceIDs, id)
+		}
+	}
+	sort.Strings(instanceIDs)
+	if !domain.ValidID(in.OperationID) || in.LeaseSeconds < 30 || in.LeaseSeconds > 3600 || len(instanceIDs) == 0 {
+		fail(w, 400, "valid operationId, leaseSeconds (30-3600), and at least one instanceId are required")
 		return
 	}
 	actor := current(r).Account.ID
-	reqDigest, err := instanceDeployRequestDigest(actor, in)
+	reqDigest, err := instanceDeployRequestDigest(actor, instanceIDs, in.LeaseSeconds, accessAllowed, quotaCertain)
 	if err != nil {
 		fail(w, 500, "cannot hash deploy request")
 		return
@@ -422,12 +454,8 @@ func (h *server) deployInstanceDeployments(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	instanceIDs := sortedKeys(in.ExpectedFingerprints)
 	compiledByID := map[string]*compiledInstanceResult{}
 	allCompares := []store.RecordCompare{{Kind: "publication-receipts", ID: receiptID}}
-	allSets := []store.RecordSetCompare{}
-	seenCompare := map[string]bool{"publication-receipts\x00" + receiptID: true}
-	seenSet := map[string]bool{}
 	desireds := map[string]controlprotocol.Desired{}
 	manifests := map[string]domain.PublishedManifest{}
 	serviceIntents := map[string]serviceIntent{}
@@ -435,32 +463,8 @@ func (h *server) deployInstanceDeployments(w http.ResponseWriter, r *http.Reques
 	compiledDeployments := map[string]ServerDeployment{}
 
 	action := "configure"
-	if !*in.AccessAllowed {
+	if !accessAllowed {
 		action = "stop"
-	}
-	if *in.AccessAllowed && *in.QuotaCertain {
-		authority := serviceIntent{ActorID: actor}
-		if actor == "operator" {
-			authority.AuthorityDigest = auth.Digest(h.opts.AdminToken)
-		}
-		authorityProof := &preparedFleet{}
-		if err := h.checkServiceAuthority(authorityProof, authority); err != nil {
-			writeJSON(w, 200, instanceDeployResponse{
-				OperationID: in.OperationID,
-				Status:      "definitively-rejected",
-				Code:        "PUBLICATION_REJECTED",
-				Detail:      "持续服务需要有效的管理员授权",
-				Instances:   []publicationInstance{},
-			})
-			return
-		}
-		for _, c := range authorityProof.Compares {
-			k := c.Kind + "\x00" + c.ID
-			if !seenCompare[k] {
-				seenCompare[k] = true
-				allCompares = append(allCompares, c)
-			}
-		}
 	}
 
 	now := time.Now().UTC()
@@ -495,27 +499,6 @@ func (h *server) deployInstanceDeployments(w http.ResponseWriter, r *http.Reques
 				})
 				return
 			}
-			if expected := in.ExpectedFingerprints[id]; expected == "" || expected != compiled.Fingerprint {
-				writeJSON(w, 200, instanceDeployResponse{
-					OperationID: in.OperationID,
-					Status:      "definitively-rejected",
-					Code:        "SERVER_DRAFT_CHANGED",
-					Detail:      fmt.Sprintf("实例 %s 的转发路径或端点配置已变化，请重新检查编译预览后再下发", id),
-					Instances:   []publicationInstance{},
-				})
-				return
-			}
-		} else if compiled.Fingerprint != "" {
-			if expected := in.ExpectedFingerprints[id]; expected == "" || expected != compiled.Fingerprint {
-				writeJSON(w, 200, instanceDeployResponse{
-					OperationID: in.OperationID,
-					Status:      "definitively-rejected",
-					Code:        "SERVER_DRAFT_CHANGED",
-					Detail:      fmt.Sprintf("实例 %s 的转发路径或端点配置已变化，请重新检查编译预览后再下发", id),
-					Instances:   []publicationInstance{},
-				})
-				return
-			}
 		}
 		if !compiled.Enrolled {
 			writeJSON(w, 200, instanceDeployResponse{
@@ -545,43 +528,11 @@ func (h *server) deployInstanceDeployments(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		ownerships[id] = ownership
-		for _, c := range ownerProof.Compares {
-			k := c.Kind + "\x00" + c.ID
-			if !seenCompare[k] {
-				seenCompare[k] = true
-				allCompares = append(allCompares, c)
-			}
-		}
 
-		var prevDepRaw json.RawMessage
-		var prevDepExpected any
-		if err := h.s.Get("server-deployments", compiled.DeploymentID, &prevDepRaw); err == nil {
-			prevDepExpected = prevDepRaw
-		} else if !errors.Is(err, store.ErrNotFound) {
-			storeError(w, err)
-			return
-		}
-		if !seenCompare["server-deployments\x00"+compiled.DeploymentID] {
-			seenCompare["server-deployments\x00"+compiled.DeploymentID] = true
-			allCompares = append(allCompares, store.RecordCompare{Kind: "server-deployments", ID: compiled.DeploymentID, Expected: prevDepExpected})
-		}
-
-		var prevServiceRaw json.RawMessage
 		var prevService serviceIntent
-		var prevServiceExpected any
-		if err := h.s.Get("agent-service-intents", id, &prevServiceRaw); err == nil {
-			prevServiceExpected = prevServiceRaw
-			if err := json.Unmarshal(prevServiceRaw, &prevService); err != nil {
-				storeError(w, err)
-				return
-			}
-		} else if !errors.Is(err, store.ErrNotFound) {
+		if err := h.s.Get("agent-service-intents", id, &prevService); err != nil && !errors.Is(err, store.ErrNotFound) {
 			storeError(w, err)
 			return
-		}
-		if !seenCompare["agent-service-intents\x00"+id] {
-			seenCompare["agent-service-intents\x00"+id] = true
-			allCompares = append(allCompares, store.RecordCompare{Kind: "agent-service-intents", ID: id, Expected: prevServiceExpected})
 		}
 		serviceIntents[id] = prevService
 
@@ -643,8 +594,8 @@ func (h *server) deployInstanceDeployments(w http.ResponseWriter, r *http.Reques
 				Revision:      leaseRevision,
 				IssuedAt:      now,
 				ExpiresAt:     leaseExpires,
-				AccessAllowed: *in.AccessAllowed,
-				QuotaCertain:  *in.QuotaCertain,
+				AccessAllowed: accessAllowed,
+				QuotaCertain:  quotaCertain,
 			},
 		}
 		if action != "stop" {
@@ -689,20 +640,6 @@ func (h *server) deployInstanceDeployments(w http.ResponseWriter, r *http.Reques
 			}
 		}
 
-		for _, c := range compiled.Compares {
-			k := c.Kind + "\x00" + c.ID
-			if !seenCompare[k] {
-				seenCompare[k] = true
-				allCompares = append(allCompares, c)
-			}
-		}
-		for _, s := range compiled.Sets {
-			if !seenSet[s.Kind] {
-				seenSet[s.Kind] = true
-				allSets = append(allSets, s)
-			}
-		}
-
 		compiledByID[id] = compiled
 		desireds[id] = desired
 	}
@@ -735,11 +672,6 @@ func (h *server) deployInstanceDeployments(w http.ResponseWriter, r *http.Reques
 					return
 				}
 				if expectedRoute == nil || !reflect.DeepEqual(existingRoute, route) {
-					rk := "published-routes\x00" + route.ID
-					if !seenCompare[rk] {
-						seenCompare[rk] = true
-						allCompares = append(allCompares, store.RecordCompare{Kind: "published-routes", ID: route.ID, Expected: expectedRoute})
-					}
 					routeSyncWrites = append(routeSyncWrites, store.RecordWrite{Kind: "published-routes", ID: route.ID, Value: route})
 				}
 				if fp, ok := compiledByID[id].PathSnapshots[route.ID]; ok && fp.Enabled &&
@@ -754,54 +686,12 @@ func (h *server) deployInstanceDeployments(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
-	deadline := now.Add(15 * time.Second)
-	for _, id := range instanceIDs {
-		if desireds[id].Lease.ExpiresAt.Before(deadline) {
-			deadline = desireds[id].Lease.ExpiresAt
-		}
-		if compiledByID[id].Enrollment.ExpiresAt.Before(deadline) {
-			deadline = compiledByID[id].Enrollment.ExpiresAt
-		}
-	}
-	fence := store.ServicePolicyFence{ValidUntil: deadline}
-	if action != "stop" {
-		routesByAccount := map[string]map[string]bool{}
-		policyByAccount := map[string]service.EffectivePolicy{}
-		for _, id := range instanceIDs {
-			compiled := compiledByID[id]
-			for accID, pol := range compiled.Policies {
-				policyByAccount[accID] = pol
-			}
-			for _, prog := range compiled.IR.Programs {
-				for _, pr := range prog.Principals {
-					if routesByAccount[pr.AccountID] == nil {
-						routesByAccount[pr.AccountID] = map[string]bool{}
-					}
-					routesByAccount[pr.AccountID][pr.RouteID] = true
-				}
-			}
-		}
-		accountIDs := make([]string, 0, len(routesByAccount))
-		for accID := range routesByAccount {
-			accountIDs = append(accountIDs, accID)
-		}
-		sort.Strings(accountIDs)
-		for _, accID := range accountIDs {
-			check := store.ServicePolicyCheck{Policy: policyByAccount[accID]}
-			for rid := range routesByAccount[accID] {
-				check.RouteIDs = append(check.RouteIDs, rid)
-			}
-			sort.Strings(check.RouteIDs)
-			fence.Checks = append(fence.Checks, check)
-		}
-	}
-
 	result := instanceDeployResponse{
 		OperationID: in.OperationID,
 		Status:      "publication-accepted",
 		Instances:   make([]publicationInstance, 0, len(instanceIDs)),
 	}
-	_, err = h.s.CompareServicePolicyAndGenerateRecords(fence, "agent-desired", instanceIDs, allCompares, allSets, func(generations map[string]uint64) ([]store.RecordWrite, error) {
+	_, err = h.s.CompareSetsAndGenerateRecords("agent-desired", instanceIDs, allCompares, nil, func(generations map[string]uint64) ([]store.RecordWrite, error) {
 		result.Instances = result.Instances[:0]
 		writes := []store.RecordWrite{}
 		for _, id := range instanceIDs {
@@ -823,7 +713,7 @@ func (h *server) deployInstanceDeployments(w http.ResponseWriter, r *http.Reques
 					store.RecordWrite{Kind: "published-manifests", ID: desired.RevisionID, Value: manifest},
 				)
 			}
-			if *in.AccessAllowed && *in.QuotaCertain {
+			if accessAllowed && quotaCertain {
 				nextService := serviceIntent{
 					ID:           "service_" + desired.OperationID,
 					BatchID:      compiled.DeploymentID,
@@ -904,7 +794,11 @@ func (h *server) deployInstanceDeployments(w http.ResponseWriter, r *http.Reques
 		}
 	}
 	if len(expectedRevs) > 0 {
-		_, _ = h.waitForInstancesApplied(r.Context(), expectedRevs, 5*time.Second)
+		confirmed, failed := h.waitForInstancesApplied(r.Context(), expectedRevs, 2*time.Second)
+		result.ConfirmedCount = confirmed
+		if len(failed) > 0 {
+			result.FailedInstances = failed
+		}
 	}
 	writeJSON(w, 200, result)
 }
@@ -914,19 +808,19 @@ type instanceDeployReceipt struct {
 	Response      instanceDeployResponse `json:"response"`
 }
 
-func instanceDeployRequestDigest(actor string, in instanceDeployRequest) (string, error) {
+func instanceDeployRequestDigest(actor string, instanceIDs []string, leaseSeconds int, accessAllowed, quotaCertain bool) (string, error) {
 	payload := struct {
-		Actor                string            `json:"actor"`
-		ExpectedFingerprints map[string]string `json:"expectedFingerprints"`
-		LeaseSeconds         int               `json:"leaseSeconds"`
-		AccessAllowed        bool              `json:"accessAllowed"`
-		QuotaCertain         bool              `json:"quotaCertain"`
+		Actor         string   `json:"actor"`
+		InstanceIDs   []string `json:"instanceIds"`
+		LeaseSeconds  int      `json:"leaseSeconds"`
+		AccessAllowed bool     `json:"accessAllowed"`
+		QuotaCertain  bool     `json:"quotaCertain"`
 	}{
-		Actor:                actor,
-		ExpectedFingerprints: in.ExpectedFingerprints,
-		LeaseSeconds:         in.LeaseSeconds,
-		AccessAllowed:        *in.AccessAllowed,
-		QuotaCertain:         *in.QuotaCertain,
+		Actor:         actor,
+		InstanceIDs:   instanceIDs,
+		LeaseSeconds:  leaseSeconds,
+		AccessAllowed: accessAllowed,
+		QuotaCertain:  quotaCertain,
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {

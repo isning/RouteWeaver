@@ -31,6 +31,11 @@ func (s *managedPipeSession) close() {
 	s.once.Do(func() { s.control.Close(); s.admission.Close(); s.controlPipe.Close() })
 }
 
+var (
+	errManagedBrokerUnregistered = errors.New("managed pipe broker is not registered")
+	errManagedControlUnavailable = errors.New("managed child control channel unavailable")
+)
+
 var managedBrokers = struct {
 	sync.Mutex
 	byRoot map[string]*AdmissionBroker
@@ -73,6 +78,9 @@ func (b *AdmissionBroker) Close() error {
 	if s != nil {
 		s.close()
 	}
+	if closer, ok := b.authority.(interface{ Close() error }); ok {
+		_ = closer.Close()
+	}
 	return nil
 }
 func pipeBroker(root string) (*AdmissionBroker, error) {
@@ -80,7 +88,7 @@ func pipeBroker(root string) (*AdmissionBroker, error) {
 	b := managedBrokers.byRoot[root]
 	managedBrokers.Unlock()
 	if b == nil {
-		return nil, errors.New("managed pipe broker is not registered")
+		return nil, errManagedBrokerUnregistered
 	}
 	return b, nil
 }
@@ -176,7 +184,7 @@ func pipeControl(root string) (*privateipc.ControlClient, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.closed || b.session == nil {
-		return nil, errors.New("managed child control channel unavailable")
+		return nil, errManagedControlUnavailable
 	}
 	return b.session.control, nil
 }

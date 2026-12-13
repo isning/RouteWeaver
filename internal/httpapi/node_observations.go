@@ -134,7 +134,20 @@ func (h *server) registerNodeObservationAdmin(r chi.Router) {
 			return
 		}
 		id := chi.URLParam(r, "nodeId")
-		state, e := h.s.ConfigureNodeObservations(id, in)
+		var state observability.State
+		var e error
+		for attempt := 0; attempt < 4; attempt++ {
+			cur, readErr := h.s.NodeObservations(id)
+			if readErr != nil {
+				nodeObservationError(w, readErr)
+				return
+			}
+			in.Revision = cur.Config.Revision
+			state, e = h.s.ConfigureNodeObservations(id, in)
+			if !errors.Is(e, observability.ErrConflict) && !errors.Is(e, store.ErrConflict) {
+				break
+			}
+		}
 		if e != nil {
 			nodeObservationError(w, e)
 			return

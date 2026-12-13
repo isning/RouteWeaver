@@ -600,11 +600,7 @@ export function ProfileEditor({
     },
     onError: (error) => {
       if (!saveOwner.current) return;
-      if (profileDraftChanged(error)) {
-        setDraftConflict(true);
-        setSaved(false);
-        setChanged(true);
-      }
+
       setError(error);
       setErrorRevision(revision.current);
     },

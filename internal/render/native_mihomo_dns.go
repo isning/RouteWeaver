@@ -13,6 +13,26 @@ import (
 // Mihomo's DNS fragments can otherwise silently reinterpret an unknown proxy
 // name as a host interface. This subset requires explicit profile-owned policy
 // references, a separate bootstrap resolver, and declared rule resources.
+// prepareMihomoNativeDNSBase clears base wildcard fake-ip-filter entries when
+// a native override switches fake-ip-filter-mode to "rule" without explicitly
+// supplying a replacement fake-ip-filter list.
+func prepareMihomoNativeDNSBase(base, patch map[string]any) {
+	patchDNS, ok := patch["dns"].(map[string]any)
+	if !ok {
+		return
+	}
+	mode, _ := patchDNS["fake-ip-filter-mode"].(string)
+	if mode != "rule" {
+		return
+	}
+	if _, hasFilter := patchDNS["fake-ip-filter"]; hasFilter {
+		return
+	}
+	if baseDNS, ok := base["dns"].(map[string]any); ok {
+		delete(baseDNS, "fake-ip-filter")
+	}
+}
+
 func validateMihomoNativeDNS(config map[string]any, resourceList []domain.RuleResource) error {
 	dns, ok := config["dns"].(map[string]any)
 	if !ok {

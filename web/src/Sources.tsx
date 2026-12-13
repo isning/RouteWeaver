@@ -1128,10 +1128,6 @@ export function CollectionsPage({
         (error.details as { code?: string } | undefined)?.code === "COLLECTION_CREATION_CONFLICT") {
         setCreationConflict(true);
         setError(null);
-      } else if (error instanceof APIError && error.status === 409 &&
-        (error.details as { code?: string } | undefined)?.code === "COLLECTION_DRAFT_CHANGED") {
-        setConflicted(true);
-        setError(null);
       } else setError(error);
     },
   });

@@ -11,9 +11,7 @@ import (
 type outputAccessState string
 
 const (
-	outputAccessReady       outputAccessState = "ready"
-	outputEntryUnconfirmed  outputAccessState = "OUTPUT_ENTRY_UNCONFIRMED"
-	outputRepublishRequired outputAccessState = "OUTPUT_REPUBLISH_REQUIRED"
+	outputAccessReady outputAccessState = "ready"
 )
 
 var (

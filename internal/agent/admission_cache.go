@@ -11,7 +11,12 @@ import (
 	"routeweaver/internal/entrypolicy"
 )
 
-const cachedLeasePrefix = "cached-"
+const (
+	cachedLeasePrefix     = "cached-"
+	admissionMaxEntries   = 10000
+	admissionMaxSynthetic = 50000
+	admissionCleanupEvery = time.Minute
+)
 
 type admissionCacheKey struct {
 	entryID           string
@@ -46,30 +51,58 @@ type admissionInflight struct {
 // synchronous remote RPCs, while advisory quota/revocation checks run
 // asynchronously in the background (fail-open on control-plane outages).
 type CachedAdmission struct {
-	upstream entrypolicy.Admission
-	ttl      time.Duration
-	now      func() time.Time
+	upstream     entrypolicy.Admission
+	ttl          time.Duration
+	now          func() time.Time
+	maxEntries   int
+	maxSynthetic int
+	ctx          context.Context
+	cancel       context.CancelFunc
 
-	mu        sync.Mutex
-	bindings  map[admissionBindingKey]entrypolicy.Binding
-	revoked   map[string]struct{}
-	entries   map[admissionCacheKey]*admissionCacheEntry
-	inflight  map[admissionCacheKey]*admissionInflight
-	synthetic map[string]struct{}
-	seq       atomic.Uint64
+	mu          sync.Mutex
+	closed      bool
+	generation  uint64
+	lastCleanup time.Time
+	bindings    map[admissionBindingKey]entrypolicy.Binding
+	revoked     map[string]struct{}
+	entries     map[admissionCacheKey]*admissionCacheEntry
+	inflight    map[admissionCacheKey]*admissionInflight
+	synthetic   map[string]time.Time
+	seq         atomic.Uint64
 }
 
 func NewCachedAdmission(upstream entrypolicy.Admission, ttl time.Duration) *CachedAdmission {
+	ctx, cancel := context.WithCancel(context.Background())
 	return &CachedAdmission{
-		upstream:  upstream,
-		ttl:       ttl,
-		now:       time.Now,
-		bindings:  make(map[admissionBindingKey]entrypolicy.Binding),
-		revoked:   make(map[string]struct{}),
-		entries:   make(map[admissionCacheKey]*admissionCacheEntry),
-		inflight:  make(map[admissionCacheKey]*admissionInflight),
-		synthetic: make(map[string]struct{}),
+		upstream:     upstream,
+		ttl:          ttl,
+		now:          time.Now,
+		maxEntries:   admissionMaxEntries,
+		maxSynthetic: admissionMaxSynthetic,
+		ctx:          ctx,
+		cancel:       cancel,
+		bindings:     make(map[admissionBindingKey]entrypolicy.Binding),
+		revoked:      make(map[string]struct{}),
+		entries:      make(map[admissionCacheKey]*admissionCacheEntry),
+		inflight:     make(map[admissionCacheKey]*admissionInflight),
+		synthetic:    make(map[string]time.Time),
 	}
+}
+
+// Close cancels the background lifecycle context so in-flight async refreshes
+// and release calls stop promptly when the owning broker/driver shuts down.
+func (c *CachedAdmission) Close() error {
+	if c == nil {
+		return nil
+	}
+	c.mu.Lock()
+	c.closed = true
+	cancel := c.cancel
+	c.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	return nil
 }
 
 // SyncBindings updates the local authoritative binding table from the active
@@ -93,11 +126,73 @@ func (c *CachedAdmission) SyncBindings(bindings []entrypolicy.Binding) {
 		}
 	}
 	c.mu.Lock()
+	c.generation++
 	c.bindings = next
 	for acct := range activeAccounts {
 		delete(c.revoked, acct)
 	}
 	c.mu.Unlock()
+}
+
+func (c *CachedAdmission) maybeCleanupLocked(now time.Time) {
+	maxEntries := c.maxEntries
+	if maxEntries <= 0 {
+		maxEntries = admissionMaxEntries
+	}
+	maxSynthetic := c.maxSynthetic
+	if maxSynthetic <= 0 {
+		maxSynthetic = admissionMaxSynthetic
+	}
+	needPeriodic := c.lastCleanup.IsZero() || now.Sub(c.lastCleanup) >= admissionCleanupEvery
+	if !needPeriodic && len(c.entries) < maxEntries && len(c.synthetic) < maxSynthetic {
+		return
+	}
+	c.lastCleanup = now
+
+	// 1. Evict expired non-refreshing cache entries, then trim to capacity if needed.
+	for k, e := range c.entries {
+		if !e.refreshing && !now.Before(e.expiresAt) {
+			delete(c.entries, k)
+		}
+	}
+	if len(c.entries) >= maxEntries {
+		target := maxEntries - max(1, maxEntries/10)
+		for k, e := range c.entries {
+			if len(c.entries) <= target {
+				break
+			}
+			if !e.refreshing {
+				delete(c.entries, k)
+			}
+		}
+		// Hard cap fallback if refreshing entries still fill the table.
+		for k := range c.entries {
+			if len(c.entries) < maxEntries {
+				break
+			}
+			delete(c.entries, k)
+		}
+	}
+
+	// 2. Evict stale synthetic presence records, then trim to capacity if needed.
+	syntheticTTL := entrypolicy.MaxLease
+	if c.ttl > syntheticTTL {
+		syntheticTTL = c.ttl
+	}
+	for id, createdAt := range c.synthetic {
+		if now.Sub(createdAt) >= syntheticTTL {
+			delete(c.synthetic, id)
+		}
+	}
+	if len(c.synthetic) >= maxSynthetic {
+		target := maxSynthetic - max(1, maxSynthetic/10)
+		for id := range c.synthetic {
+			if len(c.synthetic) <= target {
+				break
+			}
+			delete(c.synthetic, id)
+		}
+	}
 }
 
 func (c *CachedAdmission) Acquire(ctx context.Context, req entrypolicy.AdmissionRequest) (entrypolicy.Lease, error) {
@@ -140,6 +235,7 @@ func (c *CachedAdmission) Acquire(ctx context.Context, req entrypolicy.Admission
 
 	now := c.now()
 	c.mu.Lock()
+	c.maybeCleanupLocked(now)
 
 	// 1. Local authoritative binding fast-path: 0 synchronous remote RPCs even on cold start.
 	if b, ok := c.bindings[bKey]; ok {
@@ -171,11 +267,13 @@ func (c *CachedAdmission) Acquire(ctx context.Context, req entrypolicy.Admission
 			needRefresh = true
 		}
 		if req.PresenceID != "" {
-			c.synthetic[req.PresenceID] = struct{}{}
+			c.synthetic[req.PresenceID] = now
 		}
+		gen := c.generation
+		closed := c.closed
 		c.mu.Unlock()
-		if needRefresh {
-			go c.refreshAsync(key, b.AccountID, req)
+		if needRefresh && !closed {
+			go c.refreshAsync(key, b.AccountID, req, gen)
 		}
 		return c.syntheticLease(base, req.PresenceID, now), nil
 	}
@@ -184,15 +282,17 @@ func (c *CachedAdmission) Acquire(ctx context.Context, req entrypolicy.Admission
 	if e, ok := c.entries[key]; ok && now.Before(e.expiresAt) {
 		base := e.lease
 		if req.PresenceID != "" {
-			c.synthetic[req.PresenceID] = struct{}{}
+			c.synthetic[req.PresenceID] = now
 		}
 		needRefresh := now.Sub(e.cachedAt) >= c.ttl/2 && !e.refreshing && !now.Before(e.nextRetry)
 		if needRefresh {
 			e.refreshing = true
 		}
+		gen := c.generation
+		closed := c.closed
 		c.mu.Unlock()
-		if needRefresh {
-			go c.refreshAsync(key, base.AccountID, req)
+		if needRefresh && !closed {
+			go c.refreshAsync(key, base.AccountID, req, gen)
 		}
 		return c.syntheticLease(base, req.PresenceID, now), nil
 	}
@@ -211,16 +311,19 @@ func (c *CachedAdmission) Acquire(ctx context.Context, req entrypolicy.Admission
 		if !call.lease.Allowed {
 			return cloneLease(call.lease), nil
 		}
+		now = c.now()
 		c.mu.Lock()
+		c.maybeCleanupLocked(now)
 		if req.PresenceID != "" {
-			c.synthetic[req.PresenceID] = struct{}{}
+			c.synthetic[req.PresenceID] = now
 		}
 		c.mu.Unlock()
-		return c.syntheticLease(call.lease, req.PresenceID, c.now()), nil
+		return c.syntheticLease(call.lease, req.PresenceID, now), nil
 	}
 
 	call := &admissionInflight{done: make(chan struct{})}
 	c.inflight[key] = call
+	gen := c.generation
 	c.mu.Unlock()
 
 	lease, err := c.upstream.Acquire(ctx, req)
@@ -228,7 +331,8 @@ func (c *CachedAdmission) Acquire(ctx context.Context, req entrypolicy.Admission
 
 	c.mu.Lock()
 	delete(c.inflight, key)
-	if err == nil {
+	if err == nil && !c.closed && c.generation == gen {
+		c.maybeCleanupLocked(fetchedAt)
 		if lease.Allowed {
 			c.entries[key] = &admissionCacheEntry{
 				lease:     cloneLease(lease),
@@ -265,6 +369,7 @@ func (c *CachedAdmission) InvalidateAccount(accountID string) {
 		return
 	}
 	c.mu.Lock()
+	c.generation++
 	c.revoked[accountID] = struct{}{}
 	for k, e := range c.entries {
 		if e.lease.AccountID == accountID {
@@ -274,8 +379,8 @@ func (c *CachedAdmission) InvalidateAccount(accountID string) {
 	c.mu.Unlock()
 }
 
-func (c *CachedAdmission) refreshAsync(key admissionCacheKey, accountID string, origReq entrypolicy.AdmissionRequest) {
-	refreshCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func (c *CachedAdmission) refreshAsync(key admissionCacheKey, accountID string, origReq entrypolicy.AdmissionRequest, gen uint64) {
+	refreshCtx, cancel := context.WithTimeout(c.ctx, 10*time.Second)
 	defer cancel()
 
 	probe := entrypolicy.AdmissionRequest{
@@ -289,6 +394,18 @@ func (c *CachedAdmission) refreshAsync(key admissionCacheKey, accountID string, 
 	now := c.now()
 
 	c.mu.Lock()
+	if c.closed || c.generation != gen {
+		closed := c.closed
+		c.mu.Unlock()
+		if !closed && err == nil && lease.Allowed && lease.LeaseID != "" {
+			go func(id string) {
+				relCtx, relCancel := context.WithTimeout(c.ctx, 5*time.Second)
+				defer relCancel()
+				_ = c.upstream.Release(relCtx, id)
+			}(lease.LeaseID)
+		}
+		return
+	}
 	defer c.mu.Unlock()
 	e, ok := c.entries[key]
 	if err != nil {
@@ -303,6 +420,7 @@ func (c *CachedAdmission) refreshAsync(key admissionCacheKey, accountID string, 
 		if lease.AccountID != "" {
 			delete(c.revoked, lease.AccountID)
 		}
+		c.maybeCleanupLocked(now)
 		c.entries[key] = &admissionCacheEntry{
 			lease:     cloneLease(lease),
 			cachedAt:  now,
@@ -310,7 +428,7 @@ func (c *CachedAdmission) refreshAsync(key admissionCacheKey, accountID string, 
 		}
 		if lease.LeaseID != "" {
 			go func(id string) {
-				relCtx, relCancel := context.WithTimeout(context.Background(), 5*time.Second)
+				relCtx, relCancel := context.WithTimeout(c.ctx, 5*time.Second)
 				defer relCancel()
 				_ = c.upstream.Release(relCtx, id)
 			}(lease.LeaseID)

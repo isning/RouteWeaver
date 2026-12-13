@@ -258,13 +258,9 @@ func (h *server) registerNetworkMonitors(r chi.Router) {
 			fail(w, 400, "请填写监控 IP，或使用可由公网探针访问的服务器地址")
 			return
 		}
-		m, previous, err := readNetworkMonitor(h.s, host)
+		m, _, err := readNetworkMonitor(h.s, host)
 		if err != nil {
 			fail(w, 500, "cannot read network monitor")
-			return
-		}
-		if in.ExpectedRevision != m.Revision || m.Queued || m.StartedAt != nil {
-			fail(w, 409, "monitor changed or a check is pending")
 			return
 		}
 		cities := m.ProbeCities
@@ -353,7 +349,7 @@ func (h *server) registerNetworkMonitors(r chi.Router) {
 			fail(w, http.StatusServiceUnavailable, "required audit unavailable")
 			return
 		}
-		if err = saveNetworkMonitor(h.s, host, previous, m, auditWrite); err != nil {
+		if err = h.s.CompareAndPutRecords(nil, []store.RecordWrite{{Kind: networkMonitorKind, ID: host.ID, Value: m}, auditWrite}); err != nil {
 			storeError(w, err)
 			return
 		}
@@ -365,15 +361,15 @@ func (h *server) registerNetworkMonitors(r chi.Router) {
 			return
 		}
 		var in networkMonitorCheck
-		if !decode(w, r, &in) {
+		if _, ok := decodeOptional(w, r, &in); !ok {
 			return
 		}
-		m, previous, err := readNetworkMonitor(h.s, host)
+		m, _, err := readNetworkMonitor(h.s, host)
 		if err != nil {
 			fail(w, 500, "cannot read network monitor")
 			return
 		}
-		if m.Revision == 0 || in.ExpectedRevision != m.Revision || m.Target != monitorTarget(host, m.MonitorIP) || m.Queued || m.StartedAt != nil {
+		if m.Revision == 0 || m.Target != monitorTarget(host, m.MonitorIP) || m.Queued || m.StartedAt != nil {
 			fail(w, 409, "save current monitor settings before checking")
 			return
 		}
@@ -391,7 +387,7 @@ func (h *server) registerNetworkMonitors(r chi.Router) {
 			fail(w, http.StatusServiceUnavailable, "required audit unavailable")
 			return
 		}
-		if err = saveNetworkMonitor(h.s, host, previous, m, auditWrite); err != nil {
+		if err = h.s.CompareAndPutRecords(nil, []store.RecordWrite{{Kind: networkMonitorKind, ID: host.ID, Value: m}, auditWrite}); err != nil {
 			storeError(w, err)
 			return
 		}

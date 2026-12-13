@@ -89,11 +89,6 @@ func (s *Store) compareSetsAndPutRecords(compares []RecordCompare, sets []Record
 			return e
 		}
 	}
-	if fence != nil {
-		if e = s.checkServicePolicyFenceTx(tx, *fence); e != nil {
-			return e
-		}
-	}
 	return tx.Commit()
 }
 

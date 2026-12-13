@@ -224,7 +224,7 @@ func TestAutomaticUpdateRejectsExpandedLimitChecksumAndWrongMonth(t *testing.T) 
 					if strings.Contains(r.URL.Path, "-asn-") {
 						dbkind = "asn"
 					}
-					body = releaseFixture(t, dbkind, now.AddDate(0, -1, 0))
+					body = releaseFixture(t, dbkind, now.AddDate(0, -2, 0))
 				}
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(body))}, nil
 			})

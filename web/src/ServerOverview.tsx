@@ -108,7 +108,7 @@ export function ServerResourceOverview({ host, onOpenResources }: { host: HostRe
   const query = useQuery({
     queryKey: ["node-observation", host.id],
     queryFn: () => request<NodeObservationView>(observationPath(host.id)),
-    refetchInterval: 5000,
+    refetchInterval: 15000,
   });
   const data = query.data?.nodeId === host.id && query.data.config ? query.data : undefined;
   const sample = data?.latest;

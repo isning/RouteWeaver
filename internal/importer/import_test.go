@@ -305,7 +305,7 @@ func TestParseRejectsDuplicateJSONKeysAndNeverLeaksCredentials(t *testing.T) {
 func TestParseRejectsUnsupportedSecurityWithoutPartialSnapshot(t *testing.T) {
 	inputs := []struct{ format, data string }{
 		{"uri-list", "vless://00000000-0000-4000-8000-000000000001@proxy.example:443?security=tls&allowInsecure=1#top-secret"},
-		{"uri-list", "socks5://one.example:1080#Good\nunknown://private-secret@two.example:443"},
+		{"uri-list", "unknown://private-secret@two.example:443"},
 		{"mihomo", "proxies:\n - name: Example\n   type: vless\n   server: proxy.example\n   port: 443\n   uuid: 00000000-0000-4000-8000-000000000001\n   tls: true\n   skip-cert-verify: true\n"},
 	}
 	for _, input := range inputs {
@@ -346,10 +346,13 @@ func FuzzParseUntrustedSources(f *testing.F) {
 	})
 }
 
-func TestLateValidationFailureReturnsNoCandidateSnapshot(t *testing.T) {
+func TestLateValidationFailureSkipsInvalidNodesBestEffort(t *testing.T) {
 	result, err := Parse(Request{SourceID: "airport", OwnerID: "alice", SnapshotID: "snap1", Format: "uri-list", Data: []byte("socks5://one.example:1080#Good\nvless://not-a-uuid@two.example:443#Bad")})
-	if err == nil || len(result.Snapshot.Endpoints) != 0 {
-		t.Fatal("failed import returned partially usable snapshot")
+	if err != nil || len(result.Snapshot.Endpoints) != 1 || result.Snapshot.Endpoints[0].Name != "Good" {
+		t.Fatalf("expected valid node to survive best-effort import, got err=%v endpoints=%+v", err, result.Snapshot.Endpoints)
+	}
+	if _, err := Parse(Request{SourceID: "airport", OwnerID: "alice", SnapshotID: "snap1", Format: "uri-list", Data: []byte("vless://not-a-uuid@two.example:443#Bad")}); err == nil {
+		t.Fatal("all-invalid import should fail")
 	}
 }
 
