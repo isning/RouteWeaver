@@ -167,3 +167,127 @@ func TestManagedFinalEvidenceSurvivesACKedLiveCompactionWithUnresolvedBudget(t *
 		t.Fatal("ACKed terminal custody did not permit bounded local GC")
 	}
 }
+
+func TestTerminalCustodyIgnoresTransitRelayCounters(t *testing.T) {
+	s, _, _, admissionScope, now := admissionFixture(t)
+	binding := store.MeterBinding{
+		ID: "meter", InstanceID: admissionScope.InstanceID, SubjectID: "subject",
+		UserID: "account", RouteID: "route", PolicyRevision: "policy", CycleID: "cycle",
+		MeasurementLayer: entrypolicy.MeasurementLayer, LedgerMode: "admission-budget",
+	}
+	if err := s.SetMeterBinding(binding); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	spool, err := agent.OpenMeterSpool(filepath.Join(root, "spool"), agent.Scope{
+		NodeID: admissionScope.NodeID, InstanceID: admissionScope.InstanceID, EnrollmentEpoch: admissionScope.EnrollmentEpoch,
+	}, "stream")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer spool.Close()
+
+	makeSnap := func(at time.Time, transitVal, value uint64) entrypolicy.Snapshot {
+		return entrypolicy.Snapshot{
+			LedgerMode: "admission-budget", ObservedAt: at,
+			AdapterID: agent.ManagedSingBoxID, RuntimeVersion: agent.ManagedSingBoxVersion,
+			CounterEpoch: "runtime-transit", ActiveFlows: 0,
+			Counters: []entrypolicy.Counter{
+				{
+					CounterEpoch: "runtime-transit-relay",
+					Binding: entrypolicy.Binding{
+						AccountID: "account", EntryID: "relay1", InboundTag: "relay1",
+						CredentialVersion: "v1", SubjectID: "transit-subject", RouteID: "relay-route",
+						PolicyRevision: "policy", CycleID: "cycle", TransitRelay: true,
+					},
+					MeasurementLayer: entrypolicy.MeasurementLayer,
+					UploadBytes:      transitVal, CumulativeBytes: transitVal,
+				},
+				{
+					CounterEpoch: "runtime-transit-entry",
+					Binding: entrypolicy.Binding{
+						AccountID: "account", EntryID: "entry1", InboundTag: "public",
+						CredentialVersion: "v1", SubjectID: "subject", RouteID: "route",
+						PolicyRevision: "policy", CycleID: "cycle",
+					},
+					MeasurementLayer: entrypolicy.MeasurementLayer,
+					UploadBytes:      value, CumulativeBytes: value,
+				},
+			},
+		}
+	}
+	write := func(kind string, snap entrypolicy.Snapshot) {
+		t.Helper()
+		dir := agent.ManagedJournalDirectory(root)
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.Marshal(snap)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "runtime-transit."+kind+".json"), raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("baseline", makeSnap(now, 0, 0))
+	write("final", makeSnap(now.Add(time.Second), 123, 0))
+	if err := agent.CollectManagedCounters(context.Background(), root, spool, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, batch := range spool.Pending() {
+		raw, _ := json.Marshal(batch.Samples)
+		var samples []store.CounterSample
+		_ = json.Unmarshal(raw, &samples)
+		stored := store.CounterBatch{
+			InstanceID: admissionScope.InstanceID, EnrollmentEpoch: admissionScope.EnrollmentEpoch,
+			StreamEpoch: batch.StreamEpoch, Sequence: batch.Sequence, Digest: batch.Digest,
+			Samples: samples, TerminalEvidence: batch.TerminalEvidence,
+		}
+		if err := s.AcceptCounterBatch(stored, batch); err != nil {
+			t.Fatalf("AcceptCounterBatch failed for seq=%d (terminal=%v): %v", batch.Sequence, batch.TerminalEvidence != nil, err)
+		}
+		receipt := agent.MeterReceipt{StreamEpoch: batch.StreamEpoch, Sequence: batch.Sequence, Digest: batch.Digest}
+		if batch.TerminalEvidence != nil {
+			receipt.CustodyVersion = entrypolicy.TerminalCustodyVersion
+			receipt.TerminalEvidenceDigest = batch.TerminalEvidence.Digest
+		}
+		if err := spool.Ack(receipt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := agent.CollectManagedCounters(context.Background(), root, spool, false); err != nil {
+		t.Fatal(err)
+	}
+	var sawTerminal bool
+	for _, batch := range spool.Pending() {
+		if batch.TerminalEvidence != nil {
+			sawTerminal = true
+		}
+		raw, _ := json.Marshal(batch.Samples)
+		var samples []store.CounterSample
+		_ = json.Unmarshal(raw, &samples)
+		stored := store.CounterBatch{
+			InstanceID: admissionScope.InstanceID, EnrollmentEpoch: admissionScope.EnrollmentEpoch,
+			StreamEpoch: batch.StreamEpoch, Sequence: batch.Sequence, Digest: batch.Digest,
+			Samples: samples, TerminalEvidence: batch.TerminalEvidence,
+		}
+		if err := s.AcceptCounterBatch(stored, batch); err != nil {
+			t.Fatalf("AcceptCounterBatch failed for seq=%d (terminal=%v): %v", batch.Sequence, batch.TerminalEvidence != nil, err)
+		}
+		receipt := agent.MeterReceipt{StreamEpoch: batch.StreamEpoch, Sequence: batch.Sequence, Digest: batch.Digest}
+		if batch.TerminalEvidence != nil {
+			receipt.CustodyVersion = entrypolicy.TerminalCustodyVersion
+			receipt.TerminalEvidenceDigest = batch.TerminalEvidence.Digest
+		}
+		if err := spool.Ack(receipt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !sawTerminal {
+		t.Fatal("expected terminal custody batch to be enqueued and accepted")
+	}
+	if len(spool.Pending()) != 0 {
+		t.Fatalf("expected all batches including terminal custody to be acked, remaining=%d", len(spool.Pending()))
+	}
+}

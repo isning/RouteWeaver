@@ -396,6 +396,11 @@ func isCounterBatchConflict(err error) bool {
 		"bound immutable rate revision is missing",
 		"terminal evidence",
 		"terminal custody",
+		"terminal observation time",
+		"verified terminal meter binding",
+		"terminal account or ledger",
+		"terminal counters require",
+		"terminal counter differs",
 	} {
 		if strings.Contains(msg, known) {
 			return true

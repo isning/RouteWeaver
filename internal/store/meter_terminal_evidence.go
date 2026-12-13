@@ -157,6 +157,9 @@ func (s *Store) validateTerminalCustodyTx(tx *sql.Tx, batch CounterBatch) error 
 		return fmt.Errorf("terminal observation time is in the future")
 	}
 	for _, c := range evidence.Final.Counters {
+		if c.TransitRelay {
+			continue
+		}
 		sample := CounterSample{CounterEpoch: c.CounterEpoch, SubjectID: c.SubjectID, RouteID: c.RouteID, PolicyRevision: c.PolicyRevision, CycleID: c.CycleID, MeasurementLayer: c.MeasurementLayer}
 		var binding MeterBinding
 		if err := s.getTx(tx, "meter-bindings", sampleBindingKey(batch.InstanceID, sample), &binding); err != nil {
