@@ -474,6 +474,9 @@ func (s *ProcessSupervisor) Activate(ctx context.Context, st Staged) error {
 			return err
 		}
 	}
+	// Previous process is confirmed stopped; clear any stale running.json marker
+	// left by an unclean exit (e.g. SIGKILL/Pdeathsig) so BeginJournal does not fail closed.
+	_ = os.Remove(filepath.Join(ManagedJournalDirectory(st.Root), "running.json"))
 	if cacheKey != "" && previous.CacheKey == cacheKey && previous.CacheStage != cacheStage && validStage(previous.CacheStage) {
 		copySingBoxCache(filepath.Join(st.Root, previous.CacheStage), st.Directory)
 	}
