@@ -152,7 +152,7 @@ func (h *server) processServiceHeartbeat(enrollment Enrollment, fact controlprot
 		return result, fmt.Errorf("control-plane clock precedes issued authority")
 	}
 	live := fact.Observed.Generation != 0
-	if fact.PolicyIssuedAt != intent.Lease.IssuedAt && (intent.PendingRefresh == nil || fact.PolicyIssuedAt != intent.PendingRefresh.Lease.IssuedAt) {
+	if live && fact.PolicyIssuedAt != intent.Lease.IssuedAt && (intent.PendingRefresh == nil || fact.PolicyIssuedAt != intent.PendingRefresh.Lease.IssuedAt) {
 		return result, fmt.Errorf("unrecognized policy receipt")
 	}
 	// Rate-limit expensive compiler work with a durable CAS claim. A crash only
