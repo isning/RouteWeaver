@@ -7,7 +7,7 @@ import (
 	"routeweaver/internal/domain"
 )
 
-func TestRenderClientResolvesRuleResourceVariants(t *testing.T) {
+func TestRenderClientResolvesRuleResourceFormats(t *testing.T) {
 	digest := "sha256:" + strings.Repeat("a", 64)
 	profile := domain.ClientProfileIR{
 		SchemaVersion: "1.0",
@@ -44,18 +44,24 @@ func TestRenderClientResolvesRuleResourceVariants(t *testing.T) {
 				OwnerID:         "owner",
 				Name:            "OpenAI",
 				Visibility:      "public",
-				Revision:        "v1",
-				Digest:          digest,
-				Format:          "mrs",
-				Behavior:        "domain",
-				Location:        "remote",
-				URL:             "https://rules.example/meta/openai.mrs",
 				UpdatePolicy:    "follow",
 				IntervalSeconds: 86400,
-				Variants: []domain.RuleResourceVariant{
+				Formats: []domain.RuleResourceFormat{
 					{
-						Format: "srs",
-						URL:    "https://rules.example/sing/openai.srs",
+						Revision: "v1",
+						Digest:   digest,
+						Format:   "mrs",
+						Behavior: "domain",
+						Location: "remote",
+						URL:      "https://rules.example/meta/openai.mrs",
+					},
+					{
+						Revision:      "v1",
+						Digest:        digest,
+						Format:        "srs",
+						FormatVersion: 3,
+						Location:      "remote",
+						URL:           "https://rules.example/sing/openai.srs",
 					},
 				},
 			},
@@ -85,48 +91,61 @@ func TestRenderClientResolvesRuleResourceVariants(t *testing.T) {
 		t.Fatalf("sing-box render failed: %v", err)
 	}
 	if !strings.Contains(sbRes.Artifacts[0].Content, "https://rules.example/sing/openai.srs") {
-		t.Fatalf("expected sing-box output to use .srs variant URL, got:\n%s", sbRes.Artifacts[0].Content)
+		t.Fatalf("expected sing-box output to use .srs format URL, got:\n%s", sbRes.Artifacts[0].Content)
 	}
 	if strings.Contains(sbRes.Artifacts[0].Content, "openai.mrs") {
 		t.Fatalf("sing-box output must not contain .mrs URL, got:\n%s", sbRes.Artifacts[0].Content)
 	}
 
-	// Removing variants must restore strict RULE_FORMAT_UNSUPPORTED rejection.
-	profile.Resources[0].Variants = nil
+	// Removing .srs format must restore strict RULE_FORMAT_UNSUPPORTED rejection.
+	profile.Resources[0].Formats = profile.Resources[0].Formats[:1]
 	if _, err := reg.Render(profile, Target{AdapterID: "sing-box", Version: ClientSingBoxVersion}, FullConfig); err == nil || !strings.Contains(err.Error(), "RULE_FORMAT_UNSUPPORTED") {
-		t.Fatalf("expected RULE_FORMAT_UNSUPPORTED without variant, got: %v", err)
+		t.Fatalf("expected RULE_FORMAT_UNSUPPORTED without srs format, got: %v", err)
 	}
 }
 
-func TestValidateRuleResourceVariants(t *testing.T) {
+func TestValidateRuleResourceFormats(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("b", 64)
+	mrsFmt := domain.RuleResourceFormat{
+		Revision: "v1",
+		Digest:   digest,
+		Format:   "mrs",
+		Behavior: "domain",
+		Location: "remote",
+		URL:      "https://rules.example/meta/a.mrs",
+	}
 	base := domain.RuleResource{
 		ID:              "res-1",
 		Visibility:      "public",
-		Revision:        "v1",
-		Digest:          "sha256:" + strings.Repeat("b", 64),
-		Format:          "mrs",
-		Behavior:        "domain",
-		Location:        "remote",
-		URL:             "https://rules.example/meta/a.mrs",
 		UpdatePolicy:    "follow",
 		IntervalSeconds: 3600,
+		Formats:         []domain.RuleResourceFormat{mrsFmt},
 	}
 
 	valid := base
-	valid.Variants = []domain.RuleResourceVariant{{Format: "srs", URL: "https://rules.example/sing/a.srs"}}
+	valid.Formats = []domain.RuleResourceFormat{
+		mrsFmt,
+		{Revision: "v1", Digest: digest, Format: "srs", FormatVersion: 3, Location: "remote", URL: "https://rules.example/sing/a.srs"},
+	}
 	if err := domain.ValidateRuleResource(valid); err != nil {
-		t.Fatalf("expected valid variant, got %v", err)
+		t.Fatalf("expected valid multi-format resource, got %v", err)
 	}
 
 	dup := base
-	dup.Variants = []domain.RuleResourceVariant{{Format: "mrs", URL: "https://rules.example/meta/b.mrs"}}
+	dup.Formats = []domain.RuleResourceFormat{
+		mrsFmt,
+		{Revision: "v1", Digest: digest, Format: "mrs", Behavior: "domain", Location: "remote", URL: "https://rules.example/meta/b.mrs"},
+	}
 	if err := domain.ValidateRuleResource(dup); err == nil {
 		t.Fatalf("expected duplicate format error")
 	}
 
 	badURL := base
-	badURL.Variants = []domain.RuleResourceVariant{{Format: "srs", URL: "http://rules.example/sing/a.srs"}}
+	badURL.Formats = []domain.RuleResourceFormat{
+		mrsFmt,
+		{Revision: "v1", Digest: digest, Format: "srs", Location: "remote", URL: "http://rules.example/sing/a.srs"},
+	}
 	if err := domain.ValidateRuleResource(badURL); err == nil {
-		t.Fatalf("expected non-https variant URL error")
+		t.Fatalf("expected non-https format URL error")
 	}
 }

@@ -149,7 +149,7 @@ func TestOutputReviewFencesOwnedResourceAndGrantInputs(t *testing.T) {
 			s, srv := makeServer(t)
 			u := inviteClient(t, s, srv, "dependency-review")
 			p := nativeProfile(render.Target{AdapterID: "mihomo", Version: render.MihomoVersion}, `{}`)
-			resource := domain.RuleResource{ID: "work", Visibility: "public", Revision: "1", Digest: "sha256:" + strings.Repeat("0", 64), Format: "mihomo-yaml", Behavior: "domain", Location: "remote", URL: "https://rules.example/work.yaml", UpdatePolicy: "follow", IntervalSeconds: 3600}
+			resource := domain.RuleResource{ID: "work", Visibility: "public", UpdatePolicy: "follow", IntervalSeconds: 3600, Formats: []domain.RuleResourceFormat{{Revision: "1", Digest: "sha256:" + strings.Repeat("0", 64), Format: "mihomo-yaml", Behavior: "domain", Location: "remote", URL: "https://rules.example/work.yaml"}}}
 			grant := httpapi.PublicEntryGrant{ID: "entry", Name: "Original entry", RouteID: "route", CredentialVersion: "v1", Connection: domain.Connection{Host: "192.0.2.10", Port: 1080, Protocol: "socks"}}
 			var change func() (int, map[string]any, string)
 			if kind == "resource" {
@@ -159,8 +159,8 @@ func TestOutputReviewFencesOwnedResourceAndGrantInputs(t *testing.T) {
 				}
 				p.IR.Resources = []domain.RuleResource{resource}
 				change = func() (int, map[string]any, string) {
-					resource.Revision = "2"
-					resource.Digest = "sha256:" + strings.Repeat("1", 64)
+					resource.Formats[0].Revision = "2"
+					resource.Formats[0].Digest = "sha256:" + strings.Repeat("1", 64)
 					return putCurrentProfileDraft(t, u, srv.URL+"/api/me/resources/work", resource)
 				}
 			} else {

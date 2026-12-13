@@ -256,7 +256,7 @@ func TestFullConfigSecretInspectionRejectsMalformedAndUnboundedEvidence(t *testi
 func TestFullConfigSecretInspectionLimitsDoNotRejectSupportedRendering(t *testing.T) {
 	p := clientProfile()
 	for i := 0; i < 33; i++ {
-		p.Resources = append(p.Resources, domain.RuleResource{ID: fmt.Sprintf("provider-%d", i), OwnerID: p.OwnerID, Visibility: "public", Revision: "1", Digest: "sha256:" + strings.Repeat("0", 64), Format: "mihomo-yaml", Behavior: "domain", Location: "remote", URL: fmt.Sprintf("https://example.org/%d.yaml", i), UpdatePolicy: "follow", IntervalSeconds: 3600})
+		p.Resources = append(p.Resources, domain.RuleResource{ID: fmt.Sprintf("provider-%d", i), OwnerID: p.OwnerID, Visibility: "public", UpdatePolicy: "follow", IntervalSeconds: 3600, Formats: []domain.RuleResourceFormat{{Revision: "1", Digest: "sha256:" + strings.Repeat("0", 64), Format: "mihomo-yaml", Behavior: "domain", Location: "remote", URL: fmt.Sprintf("https://example.org/%d.yaml", i)}}})
 	}
 	target := render.Target{AdapterID: "mihomo", Version: render.MihomoVersion}
 	large, err := render.DefaultClients().Render(p, target, render.FullConfig)

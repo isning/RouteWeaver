@@ -572,16 +572,20 @@ export interface Rule {
   action: ActionRef;
   noResolve?: boolean;
 }
-export interface RuleResourceVariant {
+export interface RuleResourceFormat {
   format: string;
   formatVersion?: number;
   behavior?: string;
-  url: string;
+  location: string;
+  path?: string;
+  url?: string;
+  revision: string;
+  digest: string;
+  acceptedVersion?: string;
+  sizeBytes?: number;
 }
 export interface RuleResource {
   revisionToken?: string;
-  acceptedVersion?: string;
-  sizeBytes?: number;
   canRefresh?: boolean;
   acceptedAt?: string;
   refreshStatus?: string;
@@ -590,19 +594,11 @@ export interface RuleResource {
   id: string;
   name?: string;
   ownerId?: string;
-  revision: string;
-  digest: string;
-  format: string;
-  formatVersion?: number;
-  behavior?: string;
-  location: string;
-  path?: string;
-  url?: string;
   visibility?: string;
   updatePolicy: string;
   intervalSeconds?: number;
   downloadVia?: ActionRef;
-  variants?: RuleResourceVariant[];
+  formats: RuleResourceFormat[];
   downloadHTTP?: {
     headers?: Record<string, string[]>;
     engine?: "go" | "apple";

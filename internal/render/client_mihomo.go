@@ -265,7 +265,7 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 	}
 	resourceBehaviors := make(map[string]string, len(p.Resources))
 	for _, r := range p.Resources {
-		resourceBehaviors[r.ID] = r.Behavior
+		resourceBehaviors[r.ID] = r.PrimaryFormat().Behavior
 	}
 	rules := []string{}
 	for _, r := range p.Rules {
@@ -281,20 +281,21 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 		if r.DownloadHTTP != nil {
 			return ClientResult{}, fmt.Errorf("RULE_DOWNLOAD_HTTP_UNSUPPORTED: Mihomo cannot apply sing-box HTTP client options at resources[%d]", i)
 		}
-		if r.Behavior != "domain" && r.Behavior != "ipcidr" && r.Behavior != "classical" {
+		f := r.PrimaryFormat()
+		if f.Behavior != "domain" && f.Behavior != "ipcidr" && f.Behavior != "classical" {
 			return ClientResult{}, fmt.Errorf("RULE_BEHAVIOR_UNSUPPORTED: resources[%d]", i)
 		}
-		format := strings.TrimPrefix(r.Format, "mihomo-")
-		if format == "mrs" && r.Behavior == "classical" {
+		format := strings.TrimPrefix(f.Format, "mihomo-")
+		if format == "mrs" && f.Behavior == "classical" {
 			return ClientResult{}, fmt.Errorf("RULE_FORMAT_UNSUPPORTED: MRS cannot represent classical rules at resources[%d]", i)
 		}
-		provider := map[string]any{"behavior": r.Behavior, "format": format}
-		if r.Location == "local" {
+		provider := map[string]any{"behavior": f.Behavior, "format": format}
+		if f.Location == "local" {
 			provider["type"] = "file"
-			provider["path"] = r.Path
+			provider["path"] = f.Path
 		} else {
 			provider["type"] = "http"
-			provider["url"] = r.URL
+			provider["url"] = f.URL
 			provider["interval"] = r.IntervalSeconds
 			provider["path"] = "./rules/" + r.ID + "." + format
 			if r.DownloadVia != nil {

@@ -108,11 +108,13 @@ it("does not rewrite independent connectors, defaults, rules, principals or reso
   program.resources = [
     {
       id: "fixture-resource",
-      revision: "1",
-      digest: "fixture-digest",
-      format: "domain",
-      location: "inline",
       updatePolicy: "manual",
+      formats: [{
+        revision: "1",
+        digest: "fixture-digest",
+        format: "domain",
+        location: "inline",
+      }],
     },
   ];
   const selected = draft.ir.programs[1];

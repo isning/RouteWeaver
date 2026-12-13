@@ -79,7 +79,7 @@ dns:
 func TestParseMihomoProfileImportsMappedRuleProvider(t *testing.T) {
 	file, err := resources.AcceptRuleFile(domain.RuleResource{
 		ID: "accepted-rules", OwnerID: "alice", Name: "Private rules",
-		Format: "mihomo-text", Behavior: "domain", UpdatePolicy: "follow",
+		UpdatePolicy: "follow", Formats: []domain.RuleResourceFormat{{Format: "mihomo-text", Behavior: "domain"}},
 	}, []byte("example.org\n"))
 	if err != nil {
 		t.Fatal(err)

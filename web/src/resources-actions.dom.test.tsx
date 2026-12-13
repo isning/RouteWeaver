@@ -10,9 +10,12 @@ import type { RuleResource } from "./types";
 const clients: QueryClient[] = [];
 afterEach(() => { cleanup(); clients.splice(0).forEach(c => c.clear()); vi.unstubAllGlobals(); });
 const resource = (id: string, failed = false): RuleResource => ({
-  id, name: id, revision: "1", digest: "test", format: "surge", location: "remote",
-  url: "https://example.test/rules", updatePolicy: "follow", visibility: "private",
-  acceptedVersion: "v1", canRefresh: true, refreshStatus: failed ? "failed" : "ready",
+  id, name: id, updatePolicy: "follow", visibility: "private",
+  canRefresh: true, refreshStatus: failed ? "failed" : "ready",
+  formats: [{
+    revision: "1", digest: "test", format: "surge", location: "remote",
+    url: "https://example.test/rules", acceptedVersion: "v1",
+  }],
 });
 function mount(items: RuleResource[], cached?: RuleResource[]) {
   const reads: string[] = [];

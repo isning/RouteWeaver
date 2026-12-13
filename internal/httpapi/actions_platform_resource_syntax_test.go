@@ -47,7 +47,7 @@ func TestSmallPlatformResourceSubsetDoesNotNarrowManualReview(t *testing.T) {
 			if format == "sing-box-source" {
 				body = []byte(`{"version":1,"rules":[{"domain":[` + strings.Repeat(`"example.com",`, 250) + `"example.org"]}]}`)
 			}
-			f, e := resources.AcceptRuleFile(domain.RuleResource{ID: "rules", OwnerID: "owner", Format: format, Behavior: "domain", UpdatePolicy: "follow"}, body)
+			f, e := resources.AcceptRuleFile(domain.RuleResource{ID: "rules", OwnerID: "owner", UpdatePolicy: "follow", Formats: []domain.RuleResourceFormat{{Format: format, Behavior: "domain"}}}, body)
 			if e != nil {
 				t.Fatal(e)
 			}

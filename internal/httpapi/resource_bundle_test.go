@@ -134,7 +134,7 @@ func TestRuleFileImportRejectsUnownedPathsAndMismatchedPins(t *testing.T) {
 		})
 	}
 	// Public visibility and an arbitrary relative Path do not grant delivery.
-	resource := domain.RuleResource{ID: "forged", Visibility: "public", Revision: "1", Digest: "sha256:" + strings.Repeat("0", 64), Format: "mihomo-yaml", Behavior: "domain", Location: "local", Path: "rules/arbitrary.yaml", UpdatePolicy: "pinned"}
+	resource := domain.RuleResource{ID: "forged", Visibility: "public", UpdatePolicy: "pinned", Formats: []domain.RuleResourceFormat{{Revision: "1", Digest: "sha256:" + strings.Repeat("0", 64), Format: "mihomo-yaml", Behavior: "domain", Location: "local", Path: "rules/arbitrary.yaml"}}}
 	code, _, raw := req(t, a.c, "POST", srv.URL+"/api/me/resources", a.csrf, resource)
 	if code != 422 {
 		t.Fatalf("forged local resource accepted: %d %s", code, raw)
@@ -265,7 +265,7 @@ func TestRuleBundleRejectsTamperedFileAndForeignAcceptedVersion(t *testing.T) {
 		t.Fatal(raw)
 	}
 	p := nativeProfile(render.Target{AdapterID: "sing-box", Version: render.SingBoxVersion}, `{}`)
-	p.IR.Resources = []domain.RuleResource{{ID: "protected", AcceptedVersion: accepted["acceptedVersion"].(string), UpdatePolicy: "pinned"}}
+	p.IR.Resources = []domain.RuleResource{{ID: "protected", UpdatePolicy: "pinned", Formats: []domain.RuleResourceFormat{{AcceptedVersion: accepted["acceptedVersion"].(string)}}}}
 	code, _, raw = req(t, b.c, "POST", srv.URL+"/api/me/profiles", b.csrf, p)
 	if code < 400 {
 		t.Fatal("foreign accepted version authorized")

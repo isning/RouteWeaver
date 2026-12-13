@@ -172,7 +172,7 @@ func TestFetchRuleFileRejectsChangedBytesBehindPin(t *testing.T) {
 		return fmt.Sprintf("HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n%s", len(body), body)
 	})
 	f.options.MaxBytes = MaxRuleFileBytes
-	request := domain.RuleResource{ID: "pinned", OwnerID: "owner", Format: "sing-box-source", UpdatePolicy: "pinned"}
+	request := domain.RuleResource{ID: "pinned", OwnerID: "owner", UpdatePolicy: "pinned", Formats: []domain.RuleResourceFormat{{Format: "sing-box-source"}}}
 	accepted, err := f.FetchRuleFile(context.Background(), "http://public.example/file?token=synthetic", request)
 	if err != nil {
 		t.Fatal(err)
@@ -182,7 +182,7 @@ func TestFetchRuleFileRejectsChangedBytesBehindPin(t *testing.T) {
 		t.Fatal("mutable URL replaced pinned accepted bytes")
 	}
 	body = "<html>gateway failed</html>"
-	request.Digest = ""
+	request.Formats[0].Digest = ""
 	if _, err = f.FetchRuleFile(context.Background(), "http://public.example/file?token=synthetic", request); err == nil {
 		t.Fatal("HTML response accepted as rule source")
 	}

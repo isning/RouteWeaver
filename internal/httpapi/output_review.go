@@ -268,7 +268,11 @@ func writeProfilePreview(w http.ResponseWriter, result render.ClientResult, outp
 	}
 	resourceMetadata := append([]domain.RuleResource(nil), result.Resources...)
 	for i := range resourceMetadata {
-		resourceMetadata[i].URL = redactURL(resourceMetadata[i].URL)
+		fmts := append([]domain.RuleResourceFormat(nil), resourceMetadata[i].Formats...)
+		for j := range fmts {
+			fmts[j].URL = redactURL(fmts[j].URL)
+		}
+		resourceMetadata[i].Formats = fmts
 	}
 	response := map[string]any{"outputId": outputID, "previewScope": scope, "valid": true, "nativeChecked": false, "artifacts": artifacts, "resources": resourceMetadata, "names": result.Names, "nativeOverride": result.NativeOverride, "diagnostics": []string{}}
 	if routing != nil {

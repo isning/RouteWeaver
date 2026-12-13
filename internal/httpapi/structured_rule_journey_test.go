@@ -117,7 +117,7 @@ func TestStructuredRuntimeAndOwnedRuleVersionPublication(t *testing.T) {
 			for _, policy := range []string{"pinned", "follow"} {
 				p := templateTestProfile(policy, target)
 				p.IR.Runtime = domain.ClientRuntime{MixedPort: 7890, DNS: &domain.DNSIntent{Servers: []domain.DNSResolver{{ID: "resolver", Type: "tls", Address: "192.0.2.53", Port: 853}}, Final: "resolver"}, Sniff: true, TUN: &domain.TUNIntent{Enabled: true, Addresses: []string{"172.19.0.1/30"}, AutoRoute: true}}
-				p.IR.Resources = []domain.RuleResource{{ID: "owned", AcceptedVersion: old["acceptedVersion"].(string), UpdatePolicy: policy}}
+				p.IR.Resources = []domain.RuleResource{{ID: "owned", UpdatePolicy: policy, Formats: []domain.RuleResourceFormat{{AcceptedVersion: old["acceptedVersion"].(string)}}}}
 				p.IR.Rules = []domain.PolicyRule{{ID: "owned-rule", Match: domain.MatchExpression{Op: "resource", Value: "owned"}, Action: domain.ActionRef{Kind: "reject"}}}
 				call("POST", "/api/me/profiles", p, 200)
 				if engine == "mihomo" {

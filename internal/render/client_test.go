@@ -151,24 +151,26 @@ func TestClientInboundRouteIsSingBoxOnly(t *testing.T) {
 func TestRemoteRuleResourcesDownloadThroughSelectedRoute(t *testing.T) {
 	p := clientProfile()
 	p.Resources = []domain.RuleResource{{
-		ID: "remote-rules", Revision: "1", Digest: "sha256:" + strings.Repeat("0", 64),
-		Format: "sing-box-source", FormatVersion: 5, Location: "remote", URL: "https://rules.example/rules.json",
+		ID: "remote-rules",
+
 		UpdatePolicy: "follow", IntervalSeconds: 3600,
-		DownloadVia: &domain.ActionRef{Kind: "group", Ref: "manual"},
+		DownloadVia: &domain.ActionRef{Kind: "group", Ref: "manual"}, Formats: []domain.RuleResourceFormat{{Revision: "1", Digest: "sha256:" + strings.Repeat("0", 64),
+			Format: "sing-box-source", FormatVersion: 5, Location: "remote", URL: "https://rules.example/rules.json"}},
 	}}
 	for _, target := range []render.Target{{AdapterID: "mihomo", Version: render.MihomoVersion}, {AdapterID: "sing-box", Version: render.SingBoxVersion}} {
 		t.Run(target.AdapterID, func(t *testing.T) {
 			profile := p
 			profile.Resources = []domain.RuleResource{{
-				ID: "remote-rules", Revision: "1", Digest: "sha256:" + strings.Repeat("0", 64),
-				Format: "sing-box-source", FormatVersion: 5, Location: "remote", URL: "https://rules.example/rules.json",
+				ID: "remote-rules",
+
 				Visibility: "public", UpdatePolicy: "follow", IntervalSeconds: 3600,
-				DownloadVia: &domain.ActionRef{Kind: "group", Ref: "manual"},
+				DownloadVia: &domain.ActionRef{Kind: "group", Ref: "manual"}, Formats: []domain.RuleResourceFormat{{Revision: "1", Digest: "sha256:" + strings.Repeat("0", 64),
+					Format: "sing-box-source", FormatVersion: 5, Location: "remote", URL: "https://rules.example/rules.json"}},
 			}}
 			if target.AdapterID == "mihomo" {
-				profile.Resources[0].Format = "mihomo-yaml"
-				profile.Resources[0].Behavior = "domain"
-				profile.Resources[0].FormatVersion = 0
+				profile.Resources[0].Formats[0].Format = "mihomo-yaml"
+				profile.Resources[0].Formats[0].Behavior = "domain"
+				profile.Resources[0].Formats[0].FormatVersion = 0
 			} else {
 				profile.Resources[0].DownloadHTTP = &domain.RuleDownloadHTTP{
 					Headers: map[string][]string{"Authorization": {"Bearer fixture-token"}, "X-Rule-Channel": {"stable", "mirror"}},
@@ -260,10 +262,11 @@ func TestRemoteRuleResourcesDownloadThroughSelectedRoute(t *testing.T) {
 func TestRemoteRuleDownloadNetworkSelectionEnablesInterfaceDetection(t *testing.T) {
 	p := clientProfile()
 	p.Resources = []domain.RuleResource{{
-		ID: "mobile-rules", Revision: "1", Digest: "sha256:" + strings.Repeat("0", 64),
-		Format: "sing-box-source", FormatVersion: 5, Location: "remote", URL: "https://rules.example/mobile.json",
+		ID: "mobile-rules",
+
 		Visibility: "public", UpdatePolicy: "follow", IntervalSeconds: 3600,
-		DownloadHTTP: &domain.RuleDownloadHTTP{Version: 2, NetworkStrategy: "hybrid", NetworkType: []string{"wifi", "cellular"}},
+		DownloadHTTP: &domain.RuleDownloadHTTP{Version: 2, NetworkStrategy: "hybrid", NetworkType: []string{"wifi", "cellular"}}, Formats: []domain.RuleResourceFormat{{Revision: "1", Digest: "sha256:" + strings.Repeat("0", 64),
+			Format: "sing-box-source", FormatVersion: 5, Location: "remote", URL: "https://rules.example/mobile.json"}},
 	}}
 	result, err := render.DefaultClients().Render(p, render.Target{AdapterID: "sing-box", Version: render.SingBoxVersion}, render.FullConfig)
 	if err != nil {
@@ -288,10 +291,11 @@ func TestRemoteRuleDownloadNetworkSelectionEnablesInterfaceDetection(t *testing.
 func TestMihomoRejectsSingBoxRuleDownloadHTTPOptions(t *testing.T) {
 	p := clientProfile()
 	p.Resources = []domain.RuleResource{{
-		ID: "remote-rules", Revision: "1", Digest: "sha256:" + strings.Repeat("0", 64),
-		Format: "mihomo-yaml", Behavior: "domain", Location: "remote", URL: "https://rules.example/rules.yaml",
+		ID: "remote-rules",
+
 		Visibility: "public", UpdatePolicy: "follow", IntervalSeconds: 3600,
-		DownloadHTTP: &domain.RuleDownloadHTTP{Version: 3},
+		DownloadHTTP: &domain.RuleDownloadHTTP{Version: 3}, Formats: []domain.RuleResourceFormat{{Revision: "1", Digest: "sha256:" + strings.Repeat("0", 64),
+			Format: "mihomo-yaml", Behavior: "domain", Location: "remote", URL: "https://rules.example/rules.yaml"}},
 	}}
 	if _, err := render.DefaultClients().Render(p, render.Target{AdapterID: "mihomo", Version: render.MihomoVersion}, render.FullConfig); err == nil || !strings.Contains(err.Error(), "RULE_DOWNLOAD_HTTP_UNSUPPORTED") {
 		t.Fatalf("Mihomo silently accepted sing-box-only rule download HTTP settings: %v", err)
@@ -334,7 +338,7 @@ func TestClientFullAndNodesOnlyAreDifferentOutputs(t *testing.T) {
 func TestMihomoPreservesFourStrategiesAndResourceFile(t *testing.T) {
 	p := clientProfile()
 	p.Groups = append(p.Groups, domain.PolicyGroup{ID: "speed", Name: "Fastest", Kind: "url-test", Members: []domain.ActionRef{{Kind: "group", Ref: "manual"}}, TestURL: "https://example.org/generate_204", IntervalSeconds: 300}, domain.PolicyGroup{ID: "fail", Name: "Fallback", Kind: "fallback", Members: []domain.ActionRef{{Kind: "group", Ref: "speed"}, {Kind: "endpoint", Ref: "us"}}, TestURL: "https://example.org/generate_204", IntervalSeconds: 300}, domain.PolicyGroup{ID: "balance", Name: "Balance", Kind: "load-balance", Members: []domain.ActionRef{{Kind: "endpoint", Ref: "uk"}, {Kind: "endpoint", Ref: "us"}}, TestURL: "https://example.org/generate_204", IntervalSeconds: 300, Strategy: "round-robin"})
-	p.Resources = []domain.RuleResource{{ID: "work", Revision: "1", Digest: "sha256:" + strings.Repeat("0", 64), Format: "mihomo-yaml", Behavior: "classical", Location: "local", Path: "rules/work.yaml", UpdatePolicy: "pinned"}}
+	p.Resources = []domain.RuleResource{{ID: "work", UpdatePolicy: "pinned", Formats: []domain.RuleResourceFormat{{Revision: "1", Digest: "sha256:" + strings.Repeat("0", 64), Format: "mihomo-yaml", Behavior: "classical", Location: "local", Path: "rules/work.yaml"}}}}
 	p.Rules = append(p.Rules, domain.PolicyRule{ID: "file", Match: domain.MatchExpression{Op: "resource", Value: "work"}, Action: domain.ActionRef{Kind: "group", Ref: "fail"}})
 	got, err := render.DefaultClients().Render(p, render.Target{AdapterID: "mihomo", Version: render.MihomoVersion}, render.FullConfig)
 	if err != nil {
@@ -738,12 +742,12 @@ func TestPublicRemoteResourceKeepsTenantOwnershipAndFileReference(t *testing.T) 
 		for _, visibility := range []string{"public", "private", ""} {
 			p := clientProfile()
 			var resource domain.RuleResource
-			if err := json.Unmarshal([]byte(`{"id":"work","ownerId":"u","visibility":"`+visibility+`","revision":"1","digest":"sha256:`+strings.Repeat("0", 64)+`","format":"sing-box-source","formatVersion":5,"location":"remote","url":"https://example.org/work.json","updatePolicy":"follow","intervalSeconds":3600}`), &resource); err != nil {
+			if err := json.Unmarshal([]byte(`{"id":"work","ownerId":"u","visibility":"`+visibility+`","updatePolicy":"follow","intervalSeconds":3600,"formats":[{"revision":"1","digest":"sha256:`+strings.Repeat("0", 64)+`","format":"sing-box-source","formatVersion":5,"location":"remote","url":"https://example.org/work.json"}]}`), &resource); err != nil {
 				t.Fatal(err)
 			}
 			if target.AdapterID == "mihomo" {
-				resource.Format = "mihomo-yaml"
-				resource.Behavior = "domain"
+				resource.Formats[0].Format = "mihomo-yaml"
+				resource.Formats[0].Behavior = "domain"
 			}
 			p.Resources = []domain.RuleResource{resource}
 			p.Rules = []domain.PolicyRule{{ID: "file", Match: domain.MatchExpression{Op: "resource", Value: "work"}, Action: domain.ActionRef{Kind: "group", Ref: "manual"}}}
@@ -757,7 +761,7 @@ func TestPublicRemoteResourceKeepsTenantOwnershipAndFileReference(t *testing.T) 
 			if err != nil {
 				t.Fatalf("%s public owned file: %v", target.AdapterID, err)
 			}
-			if len(got.Resources) != 1 || got.Resources[0].OwnerID != "u" || !strings.Contains(got.Artifacts[0].Content, resource.URL) {
+			if len(got.Resources) != 1 || got.Resources[0].OwnerID != "u" || !strings.Contains(got.Artifacts[0].Content, resource.PrimaryFormat().URL) {
 				t.Fatal("ownership or file reference lost")
 			}
 			p.Resources[0].OwnerID = "other"

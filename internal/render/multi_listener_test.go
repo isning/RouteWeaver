@@ -843,8 +843,9 @@ func TestSingBoxCacheModeWithRemoteRules(t *testing.T) {
 			second := *first
 			second.Listener.ID = "remote-rules"
 			second.Listener.Connection.Port++
-			second.Resources = []domain.RuleResource{{ID: "remote", Location: "remote", Format: "sing-box-source",
-				Revision: "r1", Digest: "sha256:" + strings.Repeat("a", 64), UpdatePolicy: "follow", FormatVersion: 3, URL: "https://rules.example.invalid/rules.json", IntervalSeconds: 3600}}
+			second.Resources = []domain.RuleResource{{ID: "remote",
+				UpdatePolicy: "follow", IntervalSeconds: 3600, Formats: []domain.RuleResourceFormat{{Location: "remote", Format: "sing-box-source",
+					Revision: "r1", Digest: "sha256:" + strings.Repeat("a", 64), FormatVersion: 3, URL: "https://rules.example.invalid/rules.json"}}}}
 			ir.Programs = append(ir.Programs, second)
 			artifacts, err := renderNativeServer(ir)
 			if err != nil {

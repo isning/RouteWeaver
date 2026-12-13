@@ -48,7 +48,12 @@ func (h *server) importRuleResource(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "supply exactly one uploaded file or an explicit fetch")
 		return
 	}
-	if in.Resource.Path != "" || in.Resource.AcceptedVersion != "" || in.Resource.SizeBytes != 0 {
+	if len(in.Resource.Formats) != 1 {
+		fail(w, 400, "import requires exactly one rule format entry")
+		return
+	}
+	reqFmt := in.Resource.Formats[0]
+	if reqFmt.Path != "" || reqFmt.AcceptedVersion != "" || reqFmt.SizeBytes != 0 {
 		fail(w, 400, "delivery paths and accepted versions are assigned by the server")
 		return
 	}
@@ -64,7 +69,7 @@ func (h *server) importRuleResource(w http.ResponseWriter, r *http.Request) {
 	var sourceURL string
 	sourceInterval := 0
 	if in.Fetch {
-		sourceURL = in.Resource.URL
+		sourceURL = reqFmt.URL
 		sourceInterval = in.Resource.IntervalSeconds
 		fetched, err := resources.New(resources.Options{MaxBytes: resources.MaxRuleFileBytes, Timeout: 15 * time.Second}).Fetch(r.Context(), sourceURL)
 		if err != nil {
@@ -73,7 +78,7 @@ func (h *server) importRuleResource(w http.ResponseWriter, r *http.Request) {
 		}
 		body = fetched.Body
 	} else {
-		if in.Resource.URL != "" {
+		if reqFmt.URL != "" {
 			fail(w, 400, "an uploaded file cannot claim a remote source URL")
 			return
 		}
@@ -136,21 +141,22 @@ func (h *server) putAcceptedResource(owner string, previous json.RawMessage, rec
 	versionKind := store.TenantKind(owner, "resource-versions")
 	compares := []store.RecordCompare{{Kind: kind, ID: record.ID, Expected: expected}}
 	writes := []store.RecordWrite{{Kind: kind, ID: record.ID, Value: record}}
+	fileVer := file.Resource.PrimaryFormat().AcceptedVersion
 	var old resources.RuleFile
-	err := h.s.TenantGet(owner, "resource-versions", file.Resource.AcceptedVersion, &old)
+	err := h.s.TenantGet(owner, "resource-versions", fileVer, &old)
 	if errors.Is(err, store.ErrNotFound) {
-		compares = append(compares, store.RecordCompare{Kind: versionKind, ID: file.Resource.AcceptedVersion, Expected: nil})
-		writes = append(writes, store.RecordWrite{Kind: versionKind, ID: file.Resource.AcceptedVersion, Value: file})
+		compares = append(compares, store.RecordCompare{Kind: versionKind, ID: fileVer, Expected: nil})
+		writes = append(writes, store.RecordWrite{Kind: versionKind, ID: fileVer, Value: file})
 	} else if err != nil {
 		return err
 	} else {
 		if err = resources.VerifyRuleFile(old); err != nil {
 			return err
 		}
-		if old.Resource.OwnerID != owner || old.Resource.ID != record.ID || old.Resource.AcceptedVersion != file.Resource.AcceptedVersion {
+		if old.Resource.OwnerID != owner || old.Resource.ID != record.ID || old.Resource.PrimaryFormat().AcceptedVersion != fileVer {
 			return fmt.Errorf("accepted resource version mismatch")
 		}
-		compares = append(compares, store.RecordCompare{Kind: versionKind, ID: file.Resource.AcceptedVersion, Expected: old})
+		compares = append(compares, store.RecordCompare{Kind: versionKind, ID: fileVer, Expected: old})
 	}
 	return h.s.CompareAndPutRecords(compares, writes)
 }
@@ -170,13 +176,14 @@ func (h *server) refreshRuleResource(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "cannot read resource")
 		return
 	}
-	if record.SourceURL == "" || record.AcceptedVersion == "" {
+	if record.SourceURL == "" || !record.HasAcceptedVersion() {
 		fail(w, 409, "resource has no accepted remote source; import a file or URL explicitly")
 		return
 	}
 	candidate := record.RuleResource
-	if candidate.UpdatePolicy == "follow" {
-		candidate.Digest = ""
+	candidate.Formats = append([]domain.RuleResourceFormat(nil), record.RuleResource.Formats...)
+	if candidate.UpdatePolicy == "follow" && len(candidate.Formats) > 0 {
+		candidate.Formats[0].Digest = ""
 	}
 	file, err := resources.New(resources.Options{MaxBytes: resources.MaxRuleFileBytes, Timeout: 15 * time.Second}).FetchRuleFile(r.Context(), record.SourceURL, candidate)
 	if err != nil {
@@ -202,10 +209,12 @@ func (h *server) refreshRuleResource(w http.ResponseWriter, r *http.Request) {
 
 func resolveAcceptedRuleFile(owner string, r domain.RuleResource, reader tenantRecordReader) (resources.RuleFile, error) {
 	var file resources.RuleFile
-	if r.AcceptedVersion == "" || reader.TenantGet(owner, "resource-versions", r.AcceptedVersion, &file) != nil {
+	rf := r.PrimaryFormat()
+	if rf.AcceptedVersion == "" || reader.TenantGet(owner, "resource-versions", rf.AcceptedVersion, &file) != nil {
 		return file, fmt.Errorf("rule file has no accepted owned version; import the file before publishing")
 	}
-	if file.Resource.OwnerID != owner || file.Resource.ID != r.ID || file.Resource.AcceptedVersion != r.AcceptedVersion || file.Resource.Digest != r.Digest || file.Resource.Format != r.Format || file.Resource.FormatVersion != r.FormatVersion || file.Resource.Behavior != r.Behavior || file.Resource.Path != r.Path || file.Resource.SizeBytes != r.SizeBytes {
+	ff := file.Resource.PrimaryFormat()
+	if file.Resource.OwnerID != owner || file.Resource.ID != r.ID || ff.AcceptedVersion != rf.AcceptedVersion || ff.Digest != rf.Digest || ff.Format != rf.Format || ff.FormatVersion != rf.FormatVersion || ff.Behavior != rf.Behavior || ff.Path != rf.Path || ff.SizeBytes != rf.SizeBytes {
 		return file, fmt.Errorf("rule file version does not match its owned manifest")
 	}
 	if err := resources.VerifyRuleFile(file); err != nil {
@@ -224,9 +233,10 @@ func (h *server) resolveOwnedResource(owner string, ref domain.RuleResource, rea
 	}
 	// A profile's explicitly pinned accepted version is independent of a later
 	// replacement of the resource head. Follow selects the current accepted head.
-	if ref.AcceptedVersion != "" && ref.UpdatePolicy == "pinned" {
+	refVer := ref.PrimaryFormat().AcceptedVersion
+	if refVer != "" && ref.UpdatePolicy == "pinned" {
 		var file resources.RuleFile
-		if reader.TenantGet(owner, "resource-versions", ref.AcceptedVersion, &file) != nil || file.Resource.OwnerID != owner || file.Resource.ID != ref.ID {
+		if reader.TenantGet(owner, "resource-versions", refVer, &file) != nil || file.Resource.OwnerID != owner || file.Resource.ID != ref.ID {
 			return ref, fmt.Errorf("pinned rule resource version is missing or not owned")
 		}
 		if err := resources.VerifyRuleFile(file); err != nil {
@@ -243,11 +253,11 @@ func (h *server) resolveOwnedResource(owner string, ref domain.RuleResource, rea
 	// resource manifest, so it must survive resolving the owned file metadata.
 	resolved.DownloadVia = ref.DownloadVia
 	resolved.DownloadHTTP = ref.DownloadHTTP
-	if resolved.AcceptedVersion != "" {
+	if resolved.HasAcceptedVersion() {
 		if _, err := resolveAcceptedRuleFile(owner, resolved, reader); err != nil {
 			return ref, err
 		}
-	} else if resolved.Location == "local" || resolved.Visibility != "public" || resolved.UpdatePolicy == "pinned" {
+	} else if resolved.HasLocation("local") || resolved.Visibility != "public" || resolved.UpdatePolicy == "pinned" {
 		return ref, fmt.Errorf("private and local rule files must be imported before use")
 	}
 	return resolved, nil
@@ -265,7 +275,8 @@ func inlineXrayRuleFiles(owner string, ir domain.ClientProfileIR, reader tenantR
 	matches := make(map[string]domain.MatchExpression, len(ir.Resources))
 	size := int64(0)
 	for _, ref := range ir.Resources {
-		size += ref.SizeBytes
+		refFmt := ref.PrimaryFormat()
+		size += refFmt.SizeBytes
 		if size > resources.MaxBundleFileBytes {
 			return ir, fmt.Errorf("rule files exceed accepted size limit")
 		}
@@ -274,7 +285,7 @@ func inlineXrayRuleFiles(owner string, ir domain.ClientProfileIR, reader tenantR
 			return ir, fmt.Errorf("XRAY_RULE_FILE_UNSUPPORTED: %s: %w", ref.ID, err)
 		}
 		project := resources.MihomoRuleMatch
-		if ref.Format == "sing-box-source" {
+		if refFmt.Format == "sing-box-source" {
 			project = resources.SingBoxSourceRuleMatch
 		}
 		match, err := project(file)

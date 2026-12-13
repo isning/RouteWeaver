@@ -26,7 +26,7 @@ func TestProcessingUpgradePreservesPersonalEditsAndDeletes(t *testing.T) {
 }
 
 func TestSanitizedProfileNeverCopiesConnectionOrResourceSecrets(t *testing.T) {
-	profile := domain.ClientProfileIR{Endpoints: []domain.ClientEndpoint{{ID: "private-endpoint", OwnerID: "alice", Name: "Node", Connection: domain.Connection{Host: "private-host", Password: "password-secret"}}}, Resources: []domain.RuleResource{{ID: "private-rules", URL: "https://example.test/private-token", OwnerID: "alice"}}, Groups: []domain.PolicyGroup{{ID: "proxy", Name: "Proxy", Kind: "manual", Members: []domain.ActionRef{{Kind: "endpoint", Ref: "private-endpoint"}}}}, Rules: []domain.PolicyRule{{ID: "rules", Match: domain.MatchExpression{Op: "resource", Value: "private-rules"}, Action: domain.ActionRef{Kind: "group", Ref: "proxy"}}}, DefaultAction: domain.ActionRef{Kind: "group", Ref: "proxy"}}
+	profile := domain.ClientProfileIR{Endpoints: []domain.ClientEndpoint{{ID: "private-endpoint", OwnerID: "alice", Name: "Node", Connection: domain.Connection{Host: "private-host", Password: "password-secret"}}}, Resources: []domain.RuleResource{{ID: "private-rules", OwnerID: "alice", Formats: []domain.RuleResourceFormat{{URL: "https://example.test/private-token"}}}}, Groups: []domain.PolicyGroup{{ID: "proxy", Name: "Proxy", Kind: "manual", Members: []domain.ActionRef{{Kind: "endpoint", Ref: "private-endpoint"}}}}, Rules: []domain.PolicyRule{{ID: "rules", Match: domain.MatchExpression{Op: "resource", Value: "private-rules"}, Action: domain.ActionRef{Kind: "group", Ref: "proxy"}}}, DefaultAction: domain.ActionRef{Kind: "group", Ref: "proxy"}}
 	spec, err := reuse.SanitizeProfile(profile)
 	if err != nil {
 		t.Fatal(err)

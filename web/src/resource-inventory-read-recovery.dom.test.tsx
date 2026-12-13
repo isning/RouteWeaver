@@ -12,9 +12,13 @@ const json = (value: unknown, status = 200) => new Response(JSON.stringify(value
   status, headers: { "Content-Type": "application/json" },
 });
 const resource: RuleResource = {
-  id: "retained", name: "Known rules", format: "mihomo-yaml", behavior: "domain",
-  location: "remote", updatePolicy: "pinned", visibility: "private", revision: "1", digest: "a".repeat(64),
-  acceptedVersion: "accepted-1", revisionToken: "revision-1", canRefresh: true,
+  id: "retained", name: "Known rules", updatePolicy: "pinned", visibility: "private",
+  revisionToken: "revision-1", canRefresh: true,
+  formats: [{
+    format: "mihomo-yaml", behavior: "domain",
+    location: "remote", revision: "1", digest: "a".repeat(64),
+    acceptedVersion: "accepted-1",
+  }],
 };
 const clients: QueryClient[] = [];
 beforeEach(() => {

@@ -824,8 +824,7 @@ const filterSummary = source.filter ? [source.filter.protocol, source.filter.reg
                   <li key={`${resource.id}:${index}`} className="flex flex-wrap items-baseline justify-between gap-2 px-3 py-2">
                     <span className="font-medium">{resource.name || resource.id}</span>
                     <span className="text-xs text-muted-foreground">
-                      {resource.format}
-                      {resource.formatVersion ? ` 版本 ${resource.formatVersion}` : ""}
+                      {(resource.formats || []).map((f) => `${f.format}${f.formatVersion ? ` 版本 ${f.formatVersion}` : ""}`).join(" / ")}
                     </span>
                   </li>
                 ))}
@@ -857,7 +856,7 @@ const filterSummary = source.filter ? [source.filter.protocol, source.filter.reg
               {program.resources?.map((resource, index) => (
                 <div key={`${resource.id}:${index}`} className="sm:col-span-3">
                   <dt className="text-muted-foreground">资源 {resource.name || resource.id}</dt>
-                  <dd className="font-mono">{resource.id}  快照 {resource.revision || "未指定"}</dd>
+                  <dd className="font-mono">{resource.id}  快照 {resource.formats?.[0]?.revision || "未指定"}</dd>
                 </div>
               ))}
             </dl>

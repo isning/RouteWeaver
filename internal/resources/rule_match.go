@@ -12,14 +12,14 @@ import (
 // portable predicates used by the Xray routing compiler.
 func MihomoRuleMatch(file RuleFile) (domain.MatchExpression, error) {
 	resource := file.Resource
-	if (resource.Behavior != "classical" && resource.Behavior != "domain" && resource.Behavior != "ipcidr") || (resource.Format != "mihomo-text" && resource.Format != "mihomo-yaml") {
+	if (resource.PrimaryFormat().Behavior != "classical" && resource.PrimaryFormat().Behavior != "domain" && resource.PrimaryFormat().Behavior != "ipcidr") || (resource.PrimaryFormat().Format != "mihomo-text" && resource.PrimaryFormat().Format != "mihomo-yaml") {
 		return domain.MatchExpression{}, fmt.Errorf("expected a Mihomo domain, ipcidr or classical text or YAML rule file")
 	}
 	if err := VerifyRuleFile(file); err != nil {
 		return domain.MatchExpression{}, err
 	}
 	var entries []string
-	if resource.Format == "mihomo-yaml" {
+	if resource.PrimaryFormat().Format == "mihomo-yaml" {
 		var doc struct {
 			Payload []string `yaml:"payload"`
 		}
@@ -33,10 +33,10 @@ func MihomoRuleMatch(file RuleFile) (domain.MatchExpression, error) {
 	combined := domain.MatchExpression{Op: "or"}
 	for i, entry := range entries {
 		entry = strings.TrimSpace(entry)
-		if resource.Format == "mihomo-text" && (entry == "" || strings.HasPrefix(entry, "#")) {
+		if resource.PrimaryFormat().Format == "mihomo-text" && (entry == "" || strings.HasPrefix(entry, "#")) {
 			continue
 		}
-		match, err := mihomoRuleEntry(resource.Behavior, entry)
+		match, err := mihomoRuleEntry(resource.PrimaryFormat().Behavior, entry)
 		if err != nil {
 			return domain.MatchExpression{}, fmt.Errorf("rule entry %d: %w", i+1, err)
 		}

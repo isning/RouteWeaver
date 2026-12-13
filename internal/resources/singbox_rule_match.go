@@ -14,7 +14,7 @@ import (
 // SingBoxSourceRuleMatch projects the supported headless rules
 // onto portable predicates without discarding unmodeled conditions.
 func SingBoxSourceRuleMatch(file RuleFile) (domain.MatchExpression, error) {
-	if file.Resource.Format != "sing-box-source" {
+	if file.Resource.PrimaryFormat().Format != "sing-box-source" {
 		return domain.MatchExpression{}, fmt.Errorf("expected a sing-box source rule file")
 	}
 	if err := VerifyRuleFile(file); err != nil {

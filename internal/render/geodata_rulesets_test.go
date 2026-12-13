@@ -63,7 +63,8 @@ func TestMihomoClientCompilesGeoDataToSharedMRSRuleSets(t *testing.T) {
 		t.Fatalf("expected two generated remote rule-set dependencies, got %#v", result.Resources)
 	}
 	for _, resource := range result.Resources {
-		if resource.Location != "remote" || resource.UpdatePolicy != "follow" || resource.Digest != "" || resource.Format != "mrs" {
+		pf := resource.PrimaryFormat()
+		if pf.Location != "remote" || resource.UpdatePolicy != "follow" || pf.Digest != "" || pf.Format != "mrs" {
 			t.Fatalf("generated rule set must be an unaccepted remote follow reference: %#v", resource)
 		}
 	}
@@ -121,9 +122,11 @@ func TestXrayClientKeepsNativeGeoData(t *testing.T) {
 func TestGeoDataRuleSetRefusesReservedResourceIdentity(t *testing.T) {
 	profile := geodataProfile(domain.PolicyRule{ID: "cn-ip", Match: domain.MatchExpression{Op: "geoip", Value: "cn"}, Action: domain.ActionRef{Kind: "direct"}})
 	profile.Resources = []domain.RuleResource{{
-		ID: "rw-geo-geoip-cn", OwnerID: "owner", Name: "Own", Visibility: "public", Revision: "1",
-		Digest: "sha256:" + strings.Repeat("b", 64), Format: "mrs", Behavior: "ipcidr", Location: "remote",
-		URL: "https://rules.example/cn.mrs", UpdatePolicy: "follow", IntervalSeconds: 3600,
+		ID: "rw-geo-geoip-cn", OwnerID: "owner", Name: "Own", Visibility: "public",
+
+		UpdatePolicy: "follow", IntervalSeconds: 3600, Formats: []domain.RuleResourceFormat{{Revision: "1",
+			Digest: "sha256:" + strings.Repeat("b", 64), Format: "mrs", Behavior: "ipcidr", Location: "remote",
+			URL: "https://rules.example/cn.mrs"}},
 	}}
 	if _, err := DefaultClients().Render(profile, Target{AdapterID: "mihomo", Version: MihomoVersion}, FullConfig); err == nil || !strings.Contains(err.Error(), "RULE_RESOURCE_CONFLICT") {
 		t.Fatalf("expected an explicit identity conflict instead of silently sharing a user file, got %v", err)

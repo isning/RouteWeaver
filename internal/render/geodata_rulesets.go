@@ -125,14 +125,16 @@ func (l *geodataLowering) resource(kind, category, behavior string) (string, err
 		ID:              id,
 		Name:            label + " " + category,
 		Visibility:      "public",
-		Revision:        geodataRuleSetRevision,
-		Format:          l.format,
-		FormatVersion:   l.formatVersion,
-		Behavior:        behavior,
-		Location:        "remote",
-		URL:             geodataRuleSetBaseURL + l.branch + "/geo/" + kind + "/" + category + "." + l.extension,
 		UpdatePolicy:    "follow",
 		IntervalSeconds: geodataRuleSetInterval,
+		Formats: []domain.RuleResourceFormat{{
+			Revision:      geodataRuleSetRevision,
+			Format:        l.format,
+			FormatVersion: l.formatVersion,
+			Behavior:      behavior,
+			Location:      "remote",
+			URL:           geodataRuleSetBaseURL + l.branch + "/geo/" + kind + "/" + category + "." + l.extension,
+		}},
 	})
 	return id, nil
 }

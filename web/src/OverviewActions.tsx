@@ -115,7 +115,7 @@ export function OverviewActions({
       id: `resource:${resource.id}`,
       kind: "resource",
       title: `${resource.name} 更新失败`,
-      description: resource.acceptedVersion
+      description: resource.formats?.some((f) => !!f.acceptedVersion)
         ? "仍使用上次接纳的规则。"
         : "检查规则文件后重新导入。",
       href: `#resources?resource=${encodeURIComponent(resource.id)}`,

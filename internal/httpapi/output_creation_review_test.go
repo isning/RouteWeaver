@@ -74,7 +74,7 @@ func TestReviewedOutputCreationFencesInputsAndPublishesExactArtifact(t *testing.
 			p.IR.Endpoints = nil
 			p.IR.Groups = nil
 			p.IR.DefaultAction = domain.ActionRef{Kind: "direct"}
-			resource := domain.RuleResource{ID: "work", Visibility: "public", Revision: "1", Digest: "sha256:" + strings.Repeat("0", 64), Format: "mihomo-yaml", Behavior: "domain", Location: "remote", URL: "https://rules.example/work.yaml", UpdatePolicy: "follow", IntervalSeconds: 3600}
+			resource := domain.RuleResource{ID: "work", Visibility: "public", UpdatePolicy: "follow", IntervalSeconds: 3600, Formats: []domain.RuleResourceFormat{{Revision: "1", Digest: "sha256:" + strings.Repeat("0", 64), Format: "mihomo-yaml", Behavior: "domain", Location: "remote", URL: "https://rules.example/work.yaml"}}}
 			if change == "resource" {
 				code, _, raw = req(t, u.c, "POST", srv.URL+"/api/me/resources", u.csrf, resource)
 				if code != 200 {
@@ -106,8 +106,8 @@ func TestReviewedOutputCreationFencesInputsAndPublishesExactArtifact(t *testing.
 				p.IR.NativeOverride.Content = strings.ReplaceAll(p.IR.NativeOverride.Content, "synthetic-first", "synthetic-second")
 				code, _, raw = putCurrentProfileDraft(t, u, srv.URL+"/api/me/profiles/"+p.ID, p)
 			case "resource":
-				resource.Revision = "2"
-				resource.Digest = "sha256:" + strings.Repeat("1", 64)
+				resource.Formats[0].Revision = "2"
+				resource.Formats[0].Digest = "sha256:" + strings.Repeat("1", 64)
 				code, _, raw = putCurrentProfileDraft(t, u, srv.URL+"/api/me/resources/work", resource)
 			case "name":
 				draft["name"] = "Different"

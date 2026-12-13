@@ -125,19 +125,20 @@ func buildOutputBundle(output Output, validateOnly bool) ([]byte, error) {
 			return nil, err
 		}
 		res := file.Resource
+		fmtEntry := res.PrimaryFormat()
 		size += len(file.Body)
 		if size > resources.MaxBundleFileBytes {
 			return nil, fmt.Errorf("rule file bundle exceeds accepted size limit")
 		}
-		if prior, ok := blobs[res.Path]; ok {
+		if prior, ok := blobs[fmtEntry.Path]; ok {
 			if !bytes.Equal(prior, file.Body) {
 				return nil, fmt.Errorf("conflicting bundle file paths")
 			}
 			continue
 		}
-		blobs[res.Path] = file.Body
-		paths = append(paths, res.Path)
-		manifest.Files = append(manifest.Files, bundleManifestFile{Path: res.Path, ResourceID: res.ID, AcceptedVersion: res.AcceptedVersion, SHA256: strings.TrimPrefix(res.Digest, "sha256:"), Bytes: len(file.Body), Format: res.Format, FormatVersion: res.FormatVersion, Inspection: file.Inspection})
+		blobs[fmtEntry.Path] = file.Body
+		paths = append(paths, fmtEntry.Path)
+		manifest.Files = append(manifest.Files, bundleManifestFile{Path: fmtEntry.Path, ResourceID: res.ID, AcceptedVersion: fmtEntry.AcceptedVersion, SHA256: strings.TrimPrefix(fmtEntry.Digest, "sha256:"), Bytes: len(file.Body), Format: fmtEntry.Format, FormatVersion: fmtEntry.FormatVersion, Inspection: file.Inspection})
 	}
 	if validateOnly {
 		return nil, nil
@@ -174,7 +175,7 @@ func freezeOutputRuleFiles(owner string, refs []domain.RuleResource, reader tena
 	files := []resources.RuleFile{}
 	size := 0
 	for _, ref := range refs {
-		if ref.Location != "local" {
+		if ref.PrimaryFormat().Location != "local" {
 			continue
 		}
 		file, err := resolveAcceptedRuleFile(owner, ref, reader)

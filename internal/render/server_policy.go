@@ -1063,22 +1063,23 @@ func singboxRuleSets(resources []domain.RuleResource) ([]any, bool, error) {
 	sets := []any{}
 	remote := false
 	for i, r := range resources {
-		if r.Format != "sing-box-source" && r.Format != "srs" {
+		f, ok := r.ResolveFormat([]string{"srs", "sing-box-source"})
+		if !ok {
 			return nil, false, fmt.Errorf("RULE_FORMAT_UNSUPPORTED: resources[%d] requires sing-box source or SRS file", i)
 		}
-		if r.FormatVersion < 1 || r.FormatVersion > 5 {
+		if f.FormatVersion < 1 || f.FormatVersion > 5 {
 			return nil, false, fmt.Errorf("RULE_FORMAT_VERSION_UNSUPPORTED: resources[%d]", i)
 		}
 		format := "source"
-		if r.Format == "srs" {
+		if f.Format == "srs" {
 			format = "binary"
 		}
-		set := map[string]any{"type": r.Location, "tag": r.ID, "format": format}
-		if r.Location == "local" {
-			set["path"] = r.Path
+		set := map[string]any{"type": f.Location, "tag": r.ID, "format": format}
+		if f.Location == "local" {
+			set["path"] = f.Path
 		} else {
 			remote = true
-			set["url"] = r.URL
+			set["url"] = f.URL
 			set["update_interval"] = fmt.Sprintf("%ds", r.IntervalSeconds)
 			set["http_client"] = map[string]any{"engine": "go", "detour": "rw-direct"}
 		}

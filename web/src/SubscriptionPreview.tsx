@@ -11,9 +11,13 @@ export function previewUsesBundle(preview?: Preview | null) {
     Array.isArray(preview.resources) &&
     preview.resources.some(
       (resource) =>
-        resource?.location === "local" &&
-        typeof resource.acceptedVersion === "string" &&
-        resource.acceptedVersion.length > 0,
+        Array.isArray(resource?.formats) &&
+        resource.formats.some(
+          (f) =>
+            f?.location === "local" &&
+            typeof f.acceptedVersion === "string" &&
+            f.acceptedVersion.length > 0,
+        ),
     )
   );
 }

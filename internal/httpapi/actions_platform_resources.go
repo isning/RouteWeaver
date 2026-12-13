@@ -20,21 +20,30 @@ func withinPlatformResourceBudget(owner string, p Profile, inputs tenantRecordRe
 			return false
 		}
 		var head ownedRuleResource
-		if inputs.TenantGet(owner, "resources", ref.ID, &head) != nil || head.ID != ref.ID || head.OwnerID != owner || head.RefreshStatus == "failed" || head.Location != "local" || head.AcceptedVersion == "" {
+		if inputs.TenantGet(owner, "resources", ref.ID, &head) != nil || head.ID != ref.ID || head.OwnerID != owner || head.RefreshStatus == "failed" {
 			return false
 		}
-		version := head.AcceptedVersion
-		if ref.UpdatePolicy == "pinned" && ref.AcceptedVersion != "" {
-			version = ref.AcceptedVersion
+		headFmt := head.PrimaryFormat()
+		if headFmt.Location != "local" || headFmt.AcceptedVersion == "" {
+			return false
+		}
+		refFmt := ref.PrimaryFormat()
+		version := headFmt.AcceptedVersion
+		if ref.UpdatePolicy == "pinned" && refFmt.AcceptedVersion != "" {
+			version = refFmt.AcceptedVersion
 		}
 		var file resources.RuleFile
-		if inputs.TenantGet(owner, "resource-versions", version, &file) != nil || file.Resource.ID != ref.ID || file.Resource.OwnerID != owner || file.Resource.AcceptedVersion != version || file.Resource.Location != "local" || file.Resource.URL != "" {
+		if inputs.TenantGet(owner, "resource-versions", version, &file) != nil || file.Resource.ID != ref.ID || file.Resource.OwnerID != owner {
 			return false
 		}
-		if len(file.Body) == 0 || len(file.Body) > 4096 || file.Resource.SizeBytes != int64(len(file.Body)) {
+		fileFmt := file.Resource.PrimaryFormat()
+		if fileFmt.AcceptedVersion != version || fileFmt.Location != "local" || fileFmt.URL != "" {
 			return false
 		}
-		switch file.Resource.Format {
+		if len(file.Body) == 0 || len(file.Body) > 4096 || fileFmt.SizeBytes != int64(len(file.Body)) {
+			return false
+		}
+		switch fileFmt.Format {
 		case "mihomo-text", "srs", "mrs":
 		case "sing-box-source":
 			if !smallRuleJSON(file.Body) {
@@ -53,9 +62,8 @@ func withinPlatformResourceBudget(owner string, p Profile, inputs tenantRecordRe
 		}
 		// Follow/head resolution verifies these fields before parsing. Requiring
 		// equality here also ensures a supported body cannot hide a different format.
-		if !(ref.UpdatePolicy == "pinned" && ref.AcceptedVersion != "") {
-			r := file.Resource
-			if r.Digest != head.Digest || r.Format != head.Format || r.FormatVersion != head.FormatVersion || r.Behavior != head.Behavior || r.Path != head.Path || r.SizeBytes != head.SizeBytes {
+		if !(ref.UpdatePolicy == "pinned" && refFmt.AcceptedVersion != "") {
+			if fileFmt.Digest != headFmt.Digest || fileFmt.Format != headFmt.Format || fileFmt.FormatVersion != headFmt.FormatVersion || fileFmt.Behavior != headFmt.Behavior || fileFmt.Path != headFmt.Path || fileFmt.SizeBytes != headFmt.SizeBytes {
 				return false
 			}
 		}

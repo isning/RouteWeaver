@@ -236,71 +236,102 @@ type PolicyRule struct {
 	NoResolve bool            `json:"noResolve,omitempty"`
 }
 
-// RuleResourceVariant declares an alternate remote format for the same logical
-// rule resource (for example, a sing-box .srs alongside a Mihomo .mrs).
-type RuleResourceVariant struct {
-	Format        string `json:"format"`
-	FormatVersion int    `json:"formatVersion,omitempty"`
-	Behavior      string `json:"behavior,omitempty"`
-	URL           string `json:"url"`
+// RuleResourceFormat describes one concrete client file representation of a
+// logical RuleResource (for example, Mihomo .mrs and sing-box .srs as equal
+// first-class peers).
+type RuleResourceFormat struct {
+	Format          string `json:"format"` // sing-box-source, srs, mihomo-yaml, mihomo-text, mrs
+	FormatVersion   int    `json:"formatVersion,omitempty"`
+	Behavior        string `json:"behavior,omitempty"` // domain, ipcidr, classical for Mihomo
+	Location        string `json:"location"`           // local or remote
+	Path            string `json:"path,omitempty"`
+	URL             string `json:"url,omitempty"`
+	Revision        string `json:"revision"`
+	Digest          string `json:"digest"`
+	AcceptedVersion string `json:"acceptedVersion,omitempty"` // server-accepted immutable file version
+	SizeBytes       int64  `json:"sizeBytes,omitempty"`
 }
 
-// RuleResource is a frozen external file descriptor, not expanded rule data.
-// Digest identifies accepted bytes in the control plane. It does not claim the
-// receiving client enforces that digest. Pinned resources must use bundled files.
+// RuleResource is a logical external rule set that natively holds one or more
+// concrete client format representations in Formats. Digest identifies accepted
+// bytes in the control plane. Pinned resources must use bundled local files.
 type RuleResource struct {
-	AcceptedVersion string                `json:"acceptedVersion,omitempty"` // server-accepted immutable file version
-	SizeBytes       int64                 `json:"sizeBytes,omitempty"`
-	ID              string                `json:"id"`
-	Name            string                `json:"name,omitempty"`
-	OwnerID         string                `json:"ownerId,omitempty"`    // record ownership, independent of delivery visibility
-	Visibility      string                `json:"visibility,omitempty"` // public or private; omitted means private
-	Revision        string                `json:"revision"`
-	Digest          string                `json:"digest"`
-	Format          string                `json:"format"` // sing-box-source, srs, mihomo-yaml, mihomo-text, mrs
-	FormatVersion   int                   `json:"formatVersion,omitempty"`
-	Behavior        string                `json:"behavior,omitempty"` // domain, ipcidr, classical for Mihomo
-	Location        string                `json:"location"`           // local or remote
-	Path            string                `json:"path,omitempty"`
-	URL             string                `json:"url,omitempty"`
-	UpdatePolicy    string                `json:"updatePolicy"` // pinned or follow
-	IntervalSeconds int                   `json:"intervalSeconds,omitempty"`
-	DownloadVia     *ActionRef            `json:"downloadVia,omitempty"`
-	DownloadHTTP    *RuleDownloadHTTP     `json:"downloadHTTP,omitempty"`
-	Variants        []RuleResourceVariant `json:"variants,omitempty"`
+	ID              string               `json:"id"`
+	Name            string               `json:"name,omitempty"`
+	OwnerID         string               `json:"ownerId,omitempty"`    // record ownership, independent of delivery visibility
+	Visibility      string               `json:"visibility,omitempty"` // public or private; omitted means private
+	UpdatePolicy    string               `json:"updatePolicy"`         // pinned or follow
+	IntervalSeconds int                  `json:"intervalSeconds,omitempty"`
+	DownloadVia     *ActionRef           `json:"downloadVia,omitempty"`
+	DownloadHTTP    *RuleDownloadHTTP    `json:"downloadHTTP,omitempty"`
+	Formats         []RuleResourceFormat `json:"formats"`
 }
 
-// ResolveForFormats returns a copy of r whose format is in supportedFormats,
-// selecting the first matching entry in Variants when r.Format is unsupported.
+// PrimaryFormat returns the first format entry of r, or a zero value if empty.
+func (r RuleResource) PrimaryFormat() RuleResourceFormat {
+	if len(r.Formats) == 0 {
+		return RuleResourceFormat{}
+	}
+	return r.Formats[0]
+}
+
+// HasLocation reports whether any format entry in r uses the given location ("local" or "remote").
+func (r RuleResource) HasLocation(location string) bool {
+	for _, f := range r.Formats {
+		if f.Location == location {
+			return true
+		}
+	}
+	return false
+}
+
+// HasAcceptedVersion reports whether any format entry in r carries a server-accepted immutable version.
+func (r RuleResource) HasAcceptedVersion() bool {
+	for _, f := range r.Formats {
+		if f.AcceptedVersion != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// FormatByKind returns the format entry matching the given format name, if present.
+func (r RuleResource) FormatByKind(format string) (RuleResourceFormat, bool) {
+	for _, f := range r.Formats {
+		if f.Format == format {
+			return f, true
+		}
+	}
+	return RuleResourceFormat{}, false
+}
+
+// ResolveFormat selects the best matching format entry for supportedFormats
+// (respecting the adapter's preference order in supportedFormats).
+func (r RuleResource) ResolveFormat(supportedFormats []string) (RuleResourceFormat, bool) {
+	for _, want := range supportedFormats {
+		for _, f := range r.Formats {
+			if f.Format == want {
+				selected := f
+				if selected.FormatVersion == 0 && (selected.Format == "srs" || selected.Format == "sing-box-source") {
+					selected.FormatVersion = 3
+				}
+				return selected, true
+			}
+		}
+	}
+	return RuleResourceFormat{}, false
+}
+
+// ResolveForFormats returns a copy of r narrowed to the single format entry
+// selected for supportedFormats.
 func (r RuleResource) ResolveForFormats(supportedFormats []string) (RuleResource, bool) {
-	contains := func(f string) bool {
-		for _, s := range supportedFormats {
-			if s == f {
-				return true
-			}
-		}
-		return false
+	selected, ok := r.ResolveFormat(supportedFormats)
+	if !ok {
+		return r, false
 	}
-	if contains(r.Format) {
-		return r, true
-	}
-	for _, v := range r.Variants {
-		if contains(v.Format) {
-			resolved := r
-			resolved.Format = v.Format
-			resolved.FormatVersion = v.FormatVersion
-			if resolved.FormatVersion == 0 && (v.Format == "srs" || v.Format == "sing-box-source") {
-				resolved.FormatVersion = 3
-			}
-			resolved.Behavior = v.Behavior
-			resolved.Location = "remote"
-			resolved.Path = ""
-			resolved.URL = v.URL
-			resolved.AcceptedVersion = ""
-			return resolved, true
-		}
-	}
-	return r, false
+	resolved := r
+	resolved.Formats = []RuleResourceFormat{selected}
+	return resolved, true
 }
 
 // RuleDownloadHTTP configures the sing-box HTTP client used only for a

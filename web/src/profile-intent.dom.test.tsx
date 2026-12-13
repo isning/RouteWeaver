@@ -1583,11 +1583,13 @@ it("preserves a selected rule resource when changing scalar polarity", async () 
   const resource = {
     id: "accepted-domains",
     name: "例外规则文件",
-    revision: "1",
-    digest: "accepted-digest",
-    format: "mihomo-yaml",
-    location: "inline",
     updatePolicy: "manual",
+    formats: [{
+      revision: "1",
+      digest: "accepted-digest",
+      format: "mihomo-yaml",
+      location: "inline",
+    }],
   };
   profile.ir.resources = [resource];
   profile.ir.rules = [
@@ -1854,15 +1856,17 @@ it("offers accepted classical files in an Xray draft and disables incompatible f
   const file = {
     id: "classical",
     name: "域名列表",
-    format: "mihomo-text",
-    behavior: "classical",
-    location: "local",
-    acceptedVersion: "accepted",
     updatePolicy: "pinned",
-    revision: "accepted",
-    digest: "digest",
+    formats: [{
+      format: "mihomo-text",
+      behavior: "classical",
+      location: "local",
+      acceptedVersion: "accepted",
+      revision: "accepted",
+      digest: "digest",
+    }],
   };
-  profile.ir.resources = [file, { ...file, id: "binary", name: "二进制规则", format: "srs" }];
+  profile.ir.resources = [file, { ...file, id: "binary", name: "二进制规则", formats: [{ ...file.formats[0], format: "srs" }] }];
   const { editor } = mount(profile);
   const user = userEvent.setup();
   await user.click(await editor.findByRole("tab", { name: "分流规则" }));

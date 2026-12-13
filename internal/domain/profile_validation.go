@@ -1287,7 +1287,7 @@ func ValidateClientProfile(p ClientProfileIR) error {
 		return nil
 	}
 	for i, resource := range p.Resources {
-		if resource.DownloadVia != nil && resource.Location != "remote" {
+		if resource.DownloadVia != nil && !resource.HasLocation("remote") {
 			return fmt.Errorf("resources[%d].downloadVia: local resources do not need a download route", i)
 		}
 		if resource.DownloadVia != nil && resource.DownloadVia.Kind == "reject" {
@@ -1818,54 +1818,50 @@ func ValidateRuleResource(r RuleResource) error {
 	if r.Visibility != "" && r.Visibility != "private" && r.Visibility != "public" {
 		return fmt.Errorf("resource visibility must be public or private")
 	}
-	if r.Revision == "" || !digestPattern.MatchString(r.Digest) {
-		return fmt.Errorf("resource revision and accepted SHA-256 digest required")
-	}
 	if r.UpdatePolicy != "pinned" && r.UpdatePolicy != "follow" {
 		return fmt.Errorf("resource update policy required")
 	}
-	switch r.Location {
-	case "local":
-		if r.Path == "" || r.Path == "." || r.Path == ".." || strings.Contains(r.Path, "\\") || path.IsAbs(r.Path) || path.Clean(r.Path) != r.Path || strings.HasPrefix(r.Path, "../") || r.URL != "" {
-			return fmt.Errorf("resource path must be a safe relative path")
-		}
-	case "remote":
-		u, err := url.Parse(r.URL)
-		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Fragment != "" || r.Path != "" {
-			return fmt.Errorf("resource requires an HTTPS URL without credentials or fragment")
-		}
-		if r.UpdatePolicy == "pinned" {
-			return fmt.Errorf("pinned resources require local packaged files; remote clients cannot enforce digest")
-		}
-		if r.IntervalSeconds < 1 {
-			return fmt.Errorf("remote resource requires positive update interval")
-		}
-	default:
-		return fmt.Errorf("resource location must be local or remote")
+	if len(r.Formats) == 0 {
+		return fmt.Errorf("resource requires at least one format")
 	}
-	if len(r.Variants) > 0 && (r.Location == "local" || r.UpdatePolicy == "pinned") {
-		return fmt.Errorf("resource variants apply only to remote follow resources")
+	if len(r.Formats) > 8 {
+		return fmt.Errorf("resource formats exceed maximum of 8")
 	}
-	if len(r.Variants) > 8 {
-		return fmt.Errorf("resource variants exceed maximum of 8")
-	}
-	seenFormats := map[string]bool{r.Format: true}
-	for i, v := range r.Variants {
-		switch v.Format {
+	seenFormats := map[string]bool{}
+	for i, f := range r.Formats {
+		switch f.Format {
 		case "sing-box-source", "srs", "mihomo-yaml", "mihomo-text", "mrs":
 		default:
-			return fmt.Errorf("resource variants[%d] has unsupported format %q", i, v.Format)
+			return fmt.Errorf("resource formats[%d] has unsupported format %q", i, f.Format)
 		}
-		if seenFormats[v.Format] {
-			return fmt.Errorf("resource variants[%d] duplicates format %q", i, v.Format)
+		if seenFormats[f.Format] {
+			return fmt.Errorf("resource formats[%d] duplicates format %q", i, f.Format)
 		}
-		seenFormats[v.Format] = true
-		if v.Format == "mrs" && v.Behavior == "classical" {
-			return fmt.Errorf("resource variants[%d] mrs cannot use classical behavior", i)
+		seenFormats[f.Format] = true
+		if f.Format == "mrs" && f.Behavior == "classical" {
+			return fmt.Errorf("resource formats[%d] mrs cannot use classical behavior", i)
 		}
-		u, err := url.Parse(v.URL)
-		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Fragment != "" {
-			return fmt.Errorf("resource variants[%d] requires an HTTPS URL without credentials or fragment", i)
+		if f.Revision == "" || !digestPattern.MatchString(f.Digest) {
+			return fmt.Errorf("resource formats[%d] revision and accepted SHA-256 digest required", i)
+		}
+		switch f.Location {
+		case "local":
+			if f.Path == "" || f.Path == "." || f.Path == ".." || strings.Contains(f.Path, "\\") || path.IsAbs(f.Path) || path.Clean(f.Path) != f.Path || strings.HasPrefix(f.Path, "../") || f.URL != "" {
+				return fmt.Errorf("resource formats[%d] path must be a safe relative path", i)
+			}
+		case "remote":
+			u, err := url.Parse(f.URL)
+			if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Fragment != "" || f.Path != "" {
+				return fmt.Errorf("resource formats[%d] requires an HTTPS URL without credentials or fragment", i)
+			}
+			if r.UpdatePolicy == "pinned" {
+				return fmt.Errorf("pinned resources require local packaged files; remote clients cannot enforce digest")
+			}
+			if r.IntervalSeconds < 1 {
+				return fmt.Errorf("remote resource requires positive update interval")
+			}
+		default:
+			return fmt.Errorf("resource formats[%d] location must be local or remote", i)
 		}
 	}
 	return nil
@@ -1876,12 +1872,16 @@ func validateRuleDownloadHTTP(profile ClientProfileIR, resource RuleResource) er
 	if h == nil {
 		return nil
 	}
-	if resource.Location != "remote" {
+	if !resource.HasLocation("remote") {
 		return fmt.Errorf("HTTP client options apply only to remote rule files")
 	}
 	if h.TLS != nil {
-		if err := validateRuleDownloadTLS(resource.URL, h.TLS, h.Engine); err != nil {
-			return fmt.Errorf("invalid download TLS options: %w", err)
+		for _, f := range resource.Formats {
+			if f.Location == "remote" {
+				if err := validateRuleDownloadTLS(f.URL, h.TLS, h.Engine); err != nil {
+					return fmt.Errorf("invalid download TLS options: %w", err)
+				}
+			}
 		}
 	}
 	if err := validateTransportHeaderValues(nil, h.Headers); err != nil {

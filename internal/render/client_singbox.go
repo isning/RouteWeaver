@@ -174,7 +174,7 @@ func (SingBoxClient) renderClient(p domain.ClientProfileIR, target Target, mode 
 		return ClientResult{}, err
 	}
 	for i, resource := range p.Resources {
-		if resource.Location != "remote" || resource.DownloadVia == nil && resource.DownloadHTTP == nil {
+		if resource.PrimaryFormat().Location != "remote" || resource.DownloadVia == nil && resource.DownloadHTTP == nil {
 			continue
 		}
 		set, ok := sets[i].(map[string]any)

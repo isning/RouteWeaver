@@ -77,22 +77,25 @@ export function selectableConditionResources(program: ServerProgram): RuleResour
     if (!resource || typeof resource !== "object" ||
       typeof resource.id !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(resource.id) ||
       all.filter((other) => other?.id === resource.id).length !== 1 || resource.ownerId ||
-      !["sing-box-source", "srs"].includes(resource.format) ||
-      !Number.isInteger(resource.formatVersion) || resource.formatVersion! < 1 || resource.formatVersion! > 5 ||
-      typeof resource.revision !== "string" || !resource.revision || !/^sha256:[0-9a-f]{64}$/.test(resource.digest) ||
       ![undefined, "", "private", "public"].includes(resource.visibility) ||
-      !["pinned", "follow"].includes(resource.updatePolicy)) return false;
-    if (resource.location === "local") {
-      const path = resource.path;
-      return typeof path === "string" && !!path && !resource.url && !path.startsWith("/") &&
-        !path.includes("\\") && path.split("/").every((part) => !!part && part !== "." && part !== "..");
-    }
-    if (resource.location !== "remote" || resource.path || resource.updatePolicy !== "follow" ||
-      !Number.isInteger(resource.intervalSeconds) || resource.intervalSeconds! < 1) return false;
-    try {
-      const url = new URL(resource.url || "");
-      return url.protocol === "https:" && !!url.hostname && !url.username && !url.password && !url.hash;
-    } catch { return false; }
+      !["pinned", "follow"].includes(resource.updatePolicy) ||
+      !Array.isArray(resource.formats) || resource.formats.length === 0) return false;
+    return resource.formats.some((fmt) => {
+      if (!fmt || !["sing-box-source", "srs"].includes(fmt.format) ||
+        !Number.isInteger(fmt.formatVersion) || fmt.formatVersion! < 1 || fmt.formatVersion! > 5 ||
+        typeof fmt.revision !== "string" || !fmt.revision || !/^sha256:[0-9a-f]{64}$/.test(fmt.digest)) return false;
+      if (fmt.location === "local") {
+        const path = fmt.path;
+        return typeof path === "string" && !!path && !fmt.url && !path.startsWith("/") &&
+          !path.includes("\\") && path.split("/").every((part) => !!part && part !== "." && part !== "..");
+      }
+      if (fmt.location !== "remote" || fmt.path || resource.updatePolicy !== "follow" ||
+        !Number.isInteger(resource.intervalSeconds) || resource.intervalSeconds! < 1) return false;
+      try {
+        const url = new URL(fmt.url || "");
+        return url.protocol === "https:" && !!url.hostname && !url.username && !url.password && !url.hash;
+      } catch { return false; }
+    });
   });
 }
 

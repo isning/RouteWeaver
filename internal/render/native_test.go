@@ -79,7 +79,7 @@ func TestNativeClientFixtures(t *testing.T) {
 				}
 			}
 			hash := sha256.Sum256([]byte(body))
-			p.Resources = []domain.RuleResource{{ID: "work", Revision: "1", Digest: "sha256:" + hex.EncodeToString(hash[:]), Format: format, FormatVersion: 5, Behavior: "classical", Location: "local", Path: resourcePath, UpdatePolicy: "pinned"}}
+			p.Resources = []domain.RuleResource{{ID: "work", UpdatePolicy: "pinned", Formats: []domain.RuleResourceFormat{{Revision: "1", Digest: "sha256:" + hex.EncodeToString(hash[:]), Format: format, FormatVersion: 5, Behavior: "classical", Location: "local", Path: resourcePath}}}}
 			p.Rules = append(p.Rules, domain.PolicyRule{ID: "resource", Match: domain.MatchExpression{Op: "resource", Value: "work"}, Action: domain.ActionRef{Kind: "group", Ref: "auto"}})
 			result, err := render.DefaultClients().Render(p, target, render.FullConfig)
 			if err != nil {
@@ -140,7 +140,7 @@ func TestNativeImportedClientProfiles(t *testing.T) {
 			resource: func() *resources.RuleFile {
 				file, err := resources.AcceptRuleFile(domain.RuleResource{
 					ID: "native-import-rules", OwnerID: "owner", Name: "Private rules",
-					Format: "mihomo-text", Behavior: "domain", UpdatePolicy: "follow",
+					UpdatePolicy: "follow", Formats: []domain.RuleResourceFormat{{Format: "mihomo-text", Behavior: "domain"}},
 				}, []byte("private.example\n"))
 				if err != nil {
 					panic(err)
@@ -153,9 +153,12 @@ func TestNativeImportedClientProfiles(t *testing.T) {
 			name: "mihomo-remote-rules", env: "ROUTEWEAVER_MIHOMO_BIN", versionArg: []string{"-v"}, adapter: "mihomo", version: render.MihomoVersion,
 			content: "proxies:\n  - name: west\n    type: socks5\n    server: 192.0.2.10\n    port: 1080\nproxy-groups: []\nrule-providers:\n  private:\n    type: http\n    behavior: domain\n    format: text\n    url: https://rules.example/list\n    path: ./rules/private.txt\n    interval: 3600\nrules:\n  - RULE-SET,private,DIRECT\n  - MATCH,DIRECT\n",
 			resourceRefs: map[string]domain.RuleResource{"private": {
-				ID: "remote-import-rules", OwnerID: "owner", Name: "Remote rules", Revision: "reviewed",
-				Digest: "sha256:" + strings.Repeat("a", 64), Format: "mihomo-text", Behavior: "domain",
-				Visibility: "public", Location: "remote", URL: "https://rules.example/list", UpdatePolicy: "follow", IntervalSeconds: 3600,
+				ID: "remote-import-rules", OwnerID: "owner", Name: "Remote rules",
+				Visibility: "public", UpdatePolicy: "follow", IntervalSeconds: 3600,
+				Formats: []domain.RuleResourceFormat{{
+					Revision: "reviewed", Digest: "sha256:" + strings.Repeat("a", 64),
+					Format: "mihomo-text", Behavior: "domain", Location: "remote", URL: "https://rules.example/list",
+				}},
 			}},
 			parse: importer.ParseMihomoProfile,
 		},
@@ -168,9 +171,12 @@ func TestNativeImportedClientProfiles(t *testing.T) {
 			name: "sing-box-rule-set", env: "ROUTEWEAVER_SINGBOX_BIN", versionArg: []string{"version"}, adapter: "sing-box", version: render.SingBoxVersion,
 			content: `{"outbounds":[{"type":"direct","tag":"direct"}],"route":{"rule_set":[{"type":"remote","tag":"private","format":"source","url":"https://rules.example/private.json","update_interval":"1d"}],"rules":[{"rule_set":"private","outbound":"direct"}],"final":"direct"}}`,
 			resourceRefs: map[string]domain.RuleResource{"private": {
-				ID: "singbox-remote-rules", OwnerID: "owner", Name: "Remote rules", Revision: "reviewed",
-				Digest: "sha256:" + strings.Repeat("a", 64), Format: "sing-box-source", FormatVersion: 3,
-				Visibility: "public", Location: "remote", URL: "https://rules.example/private.json", UpdatePolicy: "follow", IntervalSeconds: 86400,
+				ID: "singbox-remote-rules", OwnerID: "owner", Name: "Remote rules",
+				Visibility: "public", UpdatePolicy: "follow", IntervalSeconds: 86400,
+				Formats: []domain.RuleResourceFormat{{
+					Revision: "reviewed", Digest: "sha256:" + strings.Repeat("a", 64),
+					Format: "sing-box-source", FormatVersion: 3, Location: "remote", URL: "https://rules.example/private.json",
+				}},
 			}},
 			parse: importer.ParseSingBoxProfile,
 		},
@@ -204,7 +210,7 @@ func TestNativeImportedClientProfiles(t *testing.T) {
 			}
 			dir := t.TempDir()
 			if tc.resource != nil {
-				resourcePath := filepath.Join(dir, tc.resource.Resource.Path)
+				resourcePath := filepath.Join(dir, tc.resource.Resource.PrimaryFormat().Path)
 				if err := os.MkdirAll(filepath.Dir(resourcePath), 0700); err != nil {
 					t.Fatal(err)
 				}
@@ -256,10 +262,12 @@ func TestNativeRemoteRuleResourceDownloadRoute(t *testing.T) {
 				format, behavior, versionNumber = "mihomo-yaml", "domain", 0
 			}
 			p.Resources = []domain.RuleResource{{
-				ID: "remote-rules", Revision: "1", Digest: "sha256:" + strings.Repeat("0", 64),
-				Format: format, FormatVersion: versionNumber, Behavior: behavior, Visibility: "public",
-				Location: "remote", URL: "https://127.0.0.1:1/rules", UpdatePolicy: "follow", IntervalSeconds: 3600,
-				DownloadVia: &domain.ActionRef{Kind: "group", Ref: "download-proxy"},
+				ID:           "remote-rules",
+				Visibility:   "public",
+				UpdatePolicy: "follow", IntervalSeconds: 3600,
+				DownloadVia: &domain.ActionRef{Kind: "group", Ref: "download-proxy"}, Formats: []domain.RuleResourceFormat{{Revision: "1", Digest: "sha256:" + strings.Repeat("0", 64),
+					Format: format, FormatVersion: versionNumber, Behavior: behavior,
+					Location: "remote", URL: "https://127.0.0.1:1/rules"}},
 			}}
 			if target.AdapterID == "sing-box" {
 				p.Resources[0].DownloadHTTP = &domain.RuleDownloadHTTP{
@@ -308,10 +316,12 @@ func TestNativeSingBoxRemoteHTTPClientIsolationOptionsOn144(t *testing.T) {
 	}
 	p := clientProfile()
 	p.Resources = []domain.RuleResource{{
-		ID: "remote-rules", Revision: "1", Digest: "sha256:" + strings.Repeat("0", 64),
-		Format: "sing-box-source", FormatVersion: 5, Visibility: "public", Location: "remote",
-		URL: "https://127.0.0.1:1/rules.json", UpdatePolicy: "follow", IntervalSeconds: 3600,
-		DownloadHTTP: &domain.RuleDownloadHTTP{Engine: "apple", Version: 2, NetworkNamespace: "routeweaver-test", ProtectPath: "/run/routeweaver/protect.sock", TLS: &domain.RuleDownloadTLS{ServerName: "rules.example", ALPN: []string{"h2"}, MinVersion: "1.3", MaxVersion: "1.3", CertificatePath: "/run/routeweaver/rules-ca.pem"}},
+		ID:           "remote-rules",
+		Visibility:   "public",
+		UpdatePolicy: "follow", IntervalSeconds: 3600,
+		DownloadHTTP: &domain.RuleDownloadHTTP{Engine: "apple", Version: 2, NetworkNamespace: "routeweaver-test", ProtectPath: "/run/routeweaver/protect.sock", TLS: &domain.RuleDownloadTLS{ServerName: "rules.example", ALPN: []string{"h2"}, MinVersion: "1.3", MaxVersion: "1.3", CertificatePath: "/run/routeweaver/rules-ca.pem"}}, Formats: []domain.RuleResourceFormat{{Revision: "1", Digest: "sha256:" + strings.Repeat("0", 64),
+			Format: "sing-box-source", FormatVersion: 5, Location: "remote",
+			URL: "https://127.0.0.1:1/rules.json"}},
 	}}
 	result, err := render.DefaultClients().Render(p, render.Target{AdapterID: "sing-box", Version: render.SingBoxVersion}, render.FullConfig)
 	if err != nil {
@@ -435,18 +445,24 @@ func TestNativeSingBoxDownloadsRemoteRuleSetUsingHTTP2(t *testing.T) {
 	p := clientProfile()
 	p.Runtime.MixedPort = port
 	p.Resources = []domain.RuleResource{{
-		ID: "remote-rules", Revision: "1", Digest: "sha256:" + strings.Repeat("0", 64),
-		Format: "sing-box-source", FormatVersion: 5, Visibility: "public", Location: "remote",
-		URL: server.URL + "/rules.json", UpdatePolicy: "follow", IntervalSeconds: 3600,
+		ID:           "remote-rules",
+		Visibility:   "public",
+		UpdatePolicy: "follow", IntervalSeconds: 3600,
 		DownloadVia:  &domain.ActionRef{Kind: "direct"},
-		DownloadHTTP: &domain.RuleDownloadHTTP{Version: 2, DisableVersionFallback: true, DomainResolver: "rw-system-dns", Headers: map[string][]string{"Authorization": {"Bearer local-fixture"}, "X-Rule-Channel": {"stable", "mirror"}}, TLS: &domain.RuleDownloadTLS{ServerName: "example.com", ALPN: []string{"h2"}, MinVersion: "1.2", MaxVersion: "1.3", Certificate: customRoot, ClientCertificatePath: clientCertificatePath, ClientKeyPath: clientKeyPath, UTLSFingerprint: "chrome"}},
+		DownloadHTTP: &domain.RuleDownloadHTTP{Version: 2, DisableVersionFallback: true, DomainResolver: "rw-system-dns", Headers: map[string][]string{"Authorization": {"Bearer local-fixture"}, "X-Rule-Channel": {"stable", "mirror"}}, TLS: &domain.RuleDownloadTLS{ServerName: "example.com", ALPN: []string{"h2"}, MinVersion: "1.2", MaxVersion: "1.3", Certificate: customRoot, ClientCertificatePath: clientCertificatePath, ClientKeyPath: clientKeyPath, UTLSFingerprint: "chrome"}}, Formats: []domain.RuleResourceFormat{{Revision: "1", Digest: "sha256:" + strings.Repeat("0", 64),
+			Format: "sing-box-source", FormatVersion: 5, Location: "remote",
+			URL: server.URL + "/rules.json"}},
 	}}
 	pinned := p.Resources[0]
-	pinned.ID, pinned.URL = "pinned-rules", server.URL+"/pinned.json"
+	pinned.ID = "pinned-rules"
+	pinned.Formats = append([]domain.RuleResourceFormat(nil), p.Resources[0].Formats...)
+	pinned.Formats[0].URL = server.URL + "/pinned.json"
 	pinned.DownloadHTTP = &domain.RuleDownloadHTTP{Version: 2, DisableVersionFallback: true, TLS: &domain.RuleDownloadTLS{ServerName: "example.com", ALPN: []string{"h2"}, MinVersion: "1.2", MaxVersion: "1.3", CertificatePublicKeySHA256: []string{publicKeyPin}, ClientCertificatePath: clientCertificatePath, ClientKeyPath: clientKeyPath}}
 	p.Resources = append(p.Resources, pinned)
 	echResource := p.Resources[0]
-	echResource.ID, echResource.URL = "ech-rules", server.URL+"/ech.json"
+	echResource.ID = "ech-rules"
+	echResource.Formats = append([]domain.RuleResourceFormat(nil), p.Resources[0].Formats...)
+	echResource.Formats[0].URL = server.URL + "/ech.json"
 	echResource.DownloadHTTP = &domain.RuleDownloadHTTP{Version: 2, DisableVersionFallback: true, TLS: &domain.RuleDownloadTLS{ServerName: "example.com", ALPN: []string{"h2"}, MinVersion: "1.3", MaxVersion: "1.3", Certificate: customRoot, ClientCertificatePath: clientCertificatePath, ClientKeyPath: clientKeyPath, ECH: &domain.RuleDownloadECH{Config: publicECHConfig, QueryServerName: "cover.example"}}}
 	p.Resources = append(p.Resources, echResource)
 	result, err := render.DefaultClients().Render(p, render.Target{AdapterID: "sing-box", Version: render.SingBoxVersion}, render.FullConfig)
@@ -548,11 +564,13 @@ func TestNativeSingBoxDownloadsRemoteRuleSetUsingHTTP3(t *testing.T) {
 	}
 	p := clientProfile()
 	p.Resources = []domain.RuleResource{{
-		ID: "remote-rules", Revision: "1", Digest: "sha256:" + strings.Repeat("0", 64),
-		Format: "sing-box-source", FormatVersion: 5, Visibility: "public", Location: "remote",
-		URL:          fmt.Sprintf("https://127.0.0.1:%d/rules.json", socket.LocalAddr().(*net.UDPAddr).Port),
+		ID:         "remote-rules",
+		Visibility: "public",
+
 		UpdatePolicy: "follow", IntervalSeconds: 3600, DownloadVia: &domain.ActionRef{Kind: "direct"},
-		DownloadHTTP: &domain.RuleDownloadHTTP{Version: 3, DisableVersionFallback: true, InitialPacketSize: 1350, DisablePathMTUDiscovery: true},
+		DownloadHTTP: &domain.RuleDownloadHTTP{Version: 3, DisableVersionFallback: true, InitialPacketSize: 1350, DisablePathMTUDiscovery: true}, Formats: []domain.RuleResourceFormat{{Revision: "1", Digest: "sha256:" + strings.Repeat("0", 64),
+			Format: "sing-box-source", FormatVersion: 5, Location: "remote",
+			URL: fmt.Sprintf("https://127.0.0.1:%d/rules.json", socket.LocalAddr().(*net.UDPAddr).Port)}},
 	}}
 	result, err := render.DefaultClients().Render(p, render.Target{AdapterID: "sing-box", Version: render.SingBoxVersion}, render.FullConfig)
 	if err != nil {
@@ -755,7 +773,7 @@ func TestNativeServerFixtures(t *testing.T) {
 				resourceBody := `{"version":5,"rules":[{"domain_suffix":["rules.example"]}]}`
 				if target.AdapterID == render.ServerAdapterManagedSingBox {
 					hash := sha256.Sum256([]byte(resourceBody))
-					ir.Programs[0].Resources = []domain.RuleResource{{ID: "server-rules", Revision: "1", Digest: "sha256:" + hex.EncodeToString(hash[:]), Format: "sing-box-source", FormatVersion: 5, Location: "local", Path: "server-rules.json", UpdatePolicy: "pinned"}}
+					ir.Programs[0].Resources = []domain.RuleResource{{ID: "server-rules", UpdatePolicy: "pinned", Formats: []domain.RuleResourceFormat{{Revision: "1", Digest: "sha256:" + hex.EncodeToString(hash[:]), Format: "sing-box-source", FormatVersion: 5, Location: "local", Path: "server-rules.json"}}}}
 					ir.Programs[0].Rules = append(ir.Programs[0].Rules, domain.PolicyRule{ID: "file-rule", Match: domain.MatchExpression{Op: "resource", Value: "server-rules"}, Action: domain.ActionRef{Kind: "reject"}})
 				}
 				artifacts, err := renderNativeServer(ir)

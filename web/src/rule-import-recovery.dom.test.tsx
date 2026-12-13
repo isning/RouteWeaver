@@ -256,9 +256,13 @@ it("recovers from a synchronous browser read failure without losing the selected
 });
 
 const openedResource: RuleResource = {
-  id: "rules", name: "Opened rules", format: "mihomo-yaml", behavior: "domain",
-  location: "local", revision: "1", digest: "sha256:opened", updatePolicy: "pinned",
-  acceptedVersion: "accepted-old", revisionToken: "rw1_opened",
+  id: "rules", name: "Opened rules", updatePolicy: "pinned",
+  revisionToken: "rw1_opened",
+  formats: [{
+    format: "mihomo-yaml", behavior: "domain",
+    location: "local", revision: "1", digest: "sha256:opened",
+    acceptedVersion: "accepted-old",
+  }],
 };
 
 it("keeps the opened revision and draft on repeated stale replacement attempts", async () => {

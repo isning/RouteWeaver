@@ -246,8 +246,8 @@ func TestMihomoProfileImportFiltersRemoteRuleProvidersBySourceAndInterval(t *tes
 	user := inviteClient(t, s, srv, "mihomo-profile-import-remote-rules")
 	seed := func(id, source string, interval int) {
 		file, err := resources.AcceptRuleFile(domain.RuleResource{
-			ID: id, OwnerID: user.id, Name: id, Format: "mihomo-text", Behavior: "domain",
-			UpdatePolicy: "follow", IntervalSeconds: interval,
+			ID: id, OwnerID: user.id, Name: id,
+			UpdatePolicy: "follow", IntervalSeconds: interval, Formats: []domain.RuleResourceFormat{{Format: "mihomo-text", Behavior: "domain"}},
 		}, []byte("example.org\n"))
 		if err != nil {
 			t.Fatal(err)
@@ -267,7 +267,7 @@ func TestMihomoProfileImportFiltersRemoteRuleProvidersBySourceAndInterval(t *tes
 		if err := s.TenantPut(user.id, "resources", id, record); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.TenantPut(user.id, "resource-versions", file.Resource.AcceptedVersion, file); err != nil {
+		if err := s.TenantPut(user.id, "resource-versions", file.Resource.PrimaryFormat().AcceptedVersion, file); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -276,9 +276,11 @@ func TestMihomoProfileImportFiltersRemoteRuleProvidersBySourceAndInterval(t *tes
 	seed("wrong-source", "https://rules.example/other", 3600)
 	seed("wrong-interval", source, 7200)
 	remoteManifest := domain.RuleResource{
-		ID: "remote-manifest", OwnerID: user.id, Name: "Remote provider", Revision: "reviewed",
-		Digest: "sha256:" + strings.Repeat("a", 64), Format: "mihomo-text", Behavior: "domain",
-		Visibility: "public", Location: "remote", URL: source, UpdatePolicy: "follow", IntervalSeconds: 3600,
+		ID: "remote-manifest", OwnerID: user.id, Name: "Remote provider",
+
+		Visibility: "public", UpdatePolicy: "follow", IntervalSeconds: 3600, Formats: []domain.RuleResourceFormat{{Revision: "reviewed",
+			Digest: "sha256:" + strings.Repeat("a", 64), Format: "mihomo-text", Behavior: "domain",
+			Location: "remote", URL: source}},
 	}
 	if code, _, raw := req(t, user.c, "POST", srv.URL+"/api/me/resources", user.csrf, remoteManifest); code != http.StatusOK {
 		t.Fatalf("save remote rule resource: %d %s", code, raw)

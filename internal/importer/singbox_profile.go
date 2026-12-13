@@ -202,17 +202,18 @@ func SingBoxRuleSetResourceMatches(provider SingBoxProfileRuleSet, resource doma
 	if provider.Format == "binary" {
 		expectedFormat = "srs"
 	}
-	if resource.Format != expectedFormat {
+	f, ok := resource.FormatByKind(expectedFormat)
+	if !ok {
 		return false
 	}
 	switch provider.Type {
 	case "remote":
-		return resource.Location == "remote" && resource.URL == provider.URL && resource.IntervalSeconds == provider.IntervalSeconds && domain.ValidateRuleResource(resource) == nil
+		return f.Location == "remote" && f.URL == provider.URL && resource.IntervalSeconds == provider.IntervalSeconds && domain.ValidateRuleResource(resource) == nil
 	case "local":
 		// The path in the imported client config is relative to that client's
 		// filesystem. Accepted RouteWeaver files use content-addressed paths, so
 		// the user maps local resources explicitly by their native format.
-		return resource.Location == "local" && domain.ValidateRuleResource(resource) == nil
+		return f.Location == "local" && domain.ValidateRuleResource(resource) == nil
 	default:
 		return false
 	}

@@ -36,47 +36,52 @@ func AcceptRuleFile(r domain.RuleResource, body []byte) (RuleFile, error) {
 	if !domain.ValidID(r.ID) || r.OwnerID == "" {
 		return RuleFile{}, fmt.Errorf("owned resource identity required")
 	}
+	if len(r.Formats) != 1 {
+		return RuleFile{}, fmt.Errorf("accepted rule file requires exactly one format entry")
+	}
 	if len(body) == 0 || len(body) > MaxRuleFileBytes {
 		return RuleFile{}, fmt.Errorf("rule file must contain 1 to %d bytes", MaxRuleFileBytes)
 	}
+	fmtEntry := r.Formats[0]
 	sum := sha256.Sum256(body)
 	digest := "sha256:" + hex.EncodeToString(sum[:])
-	if r.Digest != "" && r.Digest != digest {
+	if fmtEntry.Digest != "" && fmtEntry.Digest != digest {
 		return RuleFile{}, fmt.Errorf("rule file SHA-256 does not match the requested pin")
 	}
-	version, inspection, err := InspectRuleFile(r.Format, body)
+	version, inspection, err := InspectRuleFile(fmtEntry.Format, body)
 	if err != nil {
 		return RuleFile{}, err
 	}
 	if version > 0 {
-		if r.FormatVersion != 0 && r.FormatVersion != version {
+		if fmtEntry.FormatVersion != 0 && fmtEntry.FormatVersion != version {
 			return RuleFile{}, fmt.Errorf("rule file format version does not match its envelope")
 		}
-		r.FormatVersion = version
+		fmtEntry.FormatVersion = version
 	}
-	switch r.Format {
+	switch fmtEntry.Format {
 	case "mihomo-yaml", "mihomo-text", "mrs":
-		if r.Behavior != "domain" && r.Behavior != "ipcidr" && r.Behavior != "classical" {
+		if fmtEntry.Behavior != "domain" && fmtEntry.Behavior != "ipcidr" && fmtEntry.Behavior != "classical" {
 			return RuleFile{}, fmt.Errorf("Mihomo rule behavior required")
 		}
-		if r.Format == "mrs" && r.Behavior == "classical" {
+		if fmtEntry.Format == "mrs" && fmtEntry.Behavior == "classical" {
 			return RuleFile{}, fmt.Errorf("MRS cannot represent classical rules")
 		}
 	}
 	if r.UpdatePolicy == "" {
 		r.UpdatePolicy = "pinned"
 	}
-	r.Digest = digest
-	r.SizeBytes = int64(len(body))
-	r.Location = "local"
-	r.URL = ""
+	fmtEntry.Digest = digest
+	fmtEntry.SizeBytes = int64(len(body))
+	fmtEntry.Location = "local"
+	fmtEntry.URL = ""
 	r.IntervalSeconds = 0
 	// The immutable version also binds owner, resource identity and interpretation.
-	versionBytes, _ := json.Marshal([]any{r.OwnerID, r.ID, r.Digest, r.Format, r.FormatVersion, r.Behavior})
+	versionBytes, _ := json.Marshal([]any{r.OwnerID, r.ID, fmtEntry.Digest, fmtEntry.Format, fmtEntry.FormatVersion, fmtEntry.Behavior})
 	v := sha256.Sum256(versionBytes)
-	r.AcceptedVersion = hex.EncodeToString(v[:])
-	r.Revision = r.AcceptedVersion
-	r.Path = RuleFilePath(r)
+	fmtEntry.AcceptedVersion = hex.EncodeToString(v[:])
+	fmtEntry.Revision = fmtEntry.AcceptedVersion
+	fmtEntry.Path = RuleFilePathForFormat(fmtEntry)
+	r.Formats = []domain.RuleResourceFormat{fmtEntry}
 	if err := domain.ValidateRuleResource(r); err != nil {
 		return RuleFile{}, err
 	}
@@ -84,11 +89,15 @@ func AcceptRuleFile(r domain.RuleResource, body []byte) (RuleFile, error) {
 }
 
 func RuleFilePath(r domain.RuleResource) string {
-	ext := map[string]string{"sing-box-source": "json", "srs": "srs", "mihomo-yaml": "yaml", "mihomo-text": "txt", "mrs": "mrs"}[r.Format]
-	if ext == "" || !strings.HasPrefix(r.Digest, "sha256:") || len(r.Digest) != 71 {
+	return RuleFilePathForFormat(r.PrimaryFormat())
+}
+
+func RuleFilePathForFormat(f domain.RuleResourceFormat) string {
+	ext := map[string]string{"sing-box-source": "json", "srs": "srs", "mihomo-yaml": "yaml", "mihomo-text": "txt", "mrs": "mrs"}[f.Format]
+	if ext == "" || !strings.HasPrefix(f.Digest, "sha256:") || len(f.Digest) != 71 {
 		return ""
 	}
-	return "rules/" + strings.TrimPrefix(r.Digest, "sha256:") + "." + ext
+	return "rules/" + strings.TrimPrefix(f.Digest, "sha256:") + "." + ext
 }
 
 // VerifyRuleFile also validates generated delivery paths. It never reads Path.
@@ -97,7 +106,7 @@ func VerifyRuleFile(f RuleFile) error {
 	if err != nil {
 		return err
 	}
-	a, b := accepted.Resource, f.Resource
+	a, b := accepted.Resource.PrimaryFormat(), f.Resource.PrimaryFormat()
 	if a.AcceptedVersion != b.AcceptedVersion || a.Revision != b.Revision || a.SizeBytes != b.SizeBytes || a.Path != b.Path || b.Location != "local" || b.URL != "" {
 		return fmt.Errorf("accepted rule file manifest integrity failed")
 	}

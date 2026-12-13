@@ -116,14 +116,18 @@
   "resources": [
     {
       "id": "work",
-      "revision": "1",
-      "digest": "sha256:dd49522f9609687bf3f2ca4159ce09eb3583d2372c98c429e5e38aac9d732483",
-      "format": "sing-box-source",
-      "formatVersion": 5,
-      "behavior": "classical",
-      "location": "local",
-      "path": "rules/work.json",
-      "updatePolicy": "pinned"
+      "updatePolicy": "pinned",
+      "formats": [
+        {
+          "format": "sing-box-source",
+          "formatVersion": 5,
+          "behavior": "classical",
+          "location": "local",
+          "path": "rules/work.json",
+          "revision": "1",
+          "digest": "sha256:dd49522f9609687bf3f2ca4159ce09eb3583d2372c98c429e5e38aac9d732483"
+        }
+      ]
     }
   ],
   "defaultAction": {

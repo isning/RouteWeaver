@@ -31,11 +31,12 @@ func TestRemoteRuleResourceDownloadRoutePersistsAndRejectsMissingReferences(t *t
 	p := basicSummaryProfile()
 	p.Target = render.Target{AdapterID: "sing-box", Version: render.SingBoxVersion}
 	p.IR.Resources = []domain.RuleResource{{
-		ID: "remote-rules", Name: "Remote rules", Revision: "1", Digest: "sha256:" + strings.Repeat("0", 64),
-		Format: "sing-box-source", FormatVersion: 5, Location: "remote", URL: "https://rules.example/rules.json",
+		ID: "remote-rules", Name: "Remote rules",
+
 		Visibility: "public", UpdatePolicy: "follow", IntervalSeconds: 3600,
 		DownloadVia:  &domain.ActionRef{Kind: "endpoint", Ref: "node"},
-		DownloadHTTP: &domain.RuleDownloadHTTP{Engine: "go", Version: 3, DisableVersionFallback: true, BindInterface: "eth0", IPv4BindAddress: "192.0.2.10", RoutingMark: 42, TCPFastOpen: true, ConnectTimeoutSeconds: 12, Headers: map[string][]string{"Authorization": {"Bearer fixture-token"}}, TLS: &domain.RuleDownloadTLS{ServerName: "rules.example", ALPN: []string{"h2"}, MinVersion: "1.3", CertificatePublicKeySHA256: []string{strings.Repeat("A", 43) + "="}, ClientCertificatePath: "/etc/routeweaver/client.pem", ClientKeyPath: "/etc/routeweaver/client-key.pem", ECH: &domain.RuleDownloadECH{Config: "AAX+DQABAQ==", QueryServerName: "cover.example"}}},
+		DownloadHTTP: &domain.RuleDownloadHTTP{Engine: "go", Version: 3, DisableVersionFallback: true, BindInterface: "eth0", IPv4BindAddress: "192.0.2.10", RoutingMark: 42, TCPFastOpen: true, ConnectTimeoutSeconds: 12, Headers: map[string][]string{"Authorization": {"Bearer fixture-token"}}, TLS: &domain.RuleDownloadTLS{ServerName: "rules.example", ALPN: []string{"h2"}, MinVersion: "1.3", CertificatePublicKeySHA256: []string{strings.Repeat("A", 43) + "="}, ClientCertificatePath: "/etc/routeweaver/client.pem", ClientKeyPath: "/etc/routeweaver/client-key.pem", ECH: &domain.RuleDownloadECH{Config: "AAX+DQABAQ==", QueryServerName: "cover.example"}}}, Formats: []domain.RuleResourceFormat{{Revision: "1", Digest: "sha256:" + strings.Repeat("0", 64),
+			Format: "sing-box-source", FormatVersion: 5, Location: "remote", URL: "https://rules.example/rules.json"}},
 	}}
 	manifest := p.IR.Resources[0]
 	manifest.DownloadVia = nil

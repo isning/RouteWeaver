@@ -477,15 +477,17 @@ it("closes an existing unchanged or name-reverted reference without a discard pr
   const resource: RuleResource = {
     id: "existing-reference",
     name: "Existing public rules",
-    revision: "7",
-    digest: "sha256:" + "b".repeat(64),
-    format: "mihomo-yaml",
-    behavior: "domain",
-    location: "remote",
-    url: "https://example.test/existing.yaml",
     updatePolicy: "follow",
     visibility: "public",
     intervalSeconds: 86400,
+    formats: [{
+      revision: "7",
+      digest: "sha256:" + "b".repeat(64),
+      format: "mihomo-yaml",
+      behavior: "domain",
+      location: "remote",
+      url: "https://example.test/existing.yaml",
+    }],
   };
   const state = mount(false, false, [resource]);
   for (const revert of [false, true]) {
@@ -515,9 +517,13 @@ it("closes an existing unchanged or name-reverted reference without a discard pr
 
 it("names the exact remote rule resource before refresh and returns focus after repeated cancellation", async () => {
   const state = mount(false, false, [{
-    id: "rules-tokyo", name: "Tokyo business rules", revision: "r1", digest: "a".repeat(64),
-    format: "clash", location: "remote", url: "https://example.test/rules.yaml",
-    updatePolicy: "pinned", acceptedVersion: "v1", canRefresh: true,
+    id: "rules-tokyo", name: "Tokyo business rules",
+    updatePolicy: "pinned", canRefresh: true,
+    formats: [{
+      revision: "r1", digest: "a".repeat(64),
+      format: "clash", location: "remote", url: "https://example.test/rules.yaml",
+      acceptedVersion: "v1",
+    }],
   }]);
   const refresh = await screen.findByRole("button", { name: "更多操作 Tokyo business rules" });
   for (let attempt = 0; attempt < 2; attempt++) {

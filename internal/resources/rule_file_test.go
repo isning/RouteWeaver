@@ -9,12 +9,13 @@ import (
 )
 
 func TestAcceptedRuleFileIntegrityAndEnvelopeLimits(t *testing.T) {
-	r := domain.RuleResource{ID: "owned", OwnerID: "owner", Format: "sing-box-source", UpdatePolicy: "pinned"}
+	r := domain.RuleResource{ID: "owned", OwnerID: "owner", UpdatePolicy: "pinned", Formats: []domain.RuleResourceFormat{{Format: "sing-box-source"}}}
 	file, err := resources.AcceptRuleFile(r, []byte(`{"version":5,"rules":[{"domain":["owned.example"]}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if file.Resource.SizeBytes != int64(len(file.Body)) || file.Resource.FormatVersion != 5 || file.Resource.AcceptedVersion == "" || file.Resource.Path == "" {
+	pf := file.Resource.PrimaryFormat()
+	if pf.SizeBytes != int64(len(file.Body)) || pf.FormatVersion != 5 || pf.AcceptedVersion == "" || pf.Path == "" {
 		t.Fatal("incomplete immutable file descriptor")
 	}
 	if err = resources.VerifyRuleFile(file); err != nil {
@@ -26,12 +27,14 @@ func TestAcceptedRuleFileIntegrityAndEnvelopeLimits(t *testing.T) {
 		t.Fatal("modified accepted bytes passed integrity")
 	}
 	tampered = file
-	tampered.Resource.Path = "../../etc/passwd"
+	tampered.Resource.Formats = []domain.RuleResourceFormat{file.Resource.Formats[0]}
+	tampered.Resource.Formats[0].Path = "../../etc/passwd"
 	if resources.VerifyRuleFile(tampered) == nil {
 		t.Fatal("tampered generated path accepted")
 	}
 	tampered = file
-	tampered.Resource.SizeBytes++
+	tampered.Resource.Formats = []domain.RuleResourceFormat{file.Resource.Formats[0]}
+	tampered.Resource.Formats[0].SizeBytes++
 	if resources.VerifyRuleFile(tampered) == nil {
 		t.Fatal("tampered accepted size")
 	}
@@ -58,7 +61,7 @@ func TestMihomoClassicalRuleMatch(t *testing.T) {
 		{"mihomo-yaml", "payload:\n  - DOMAIN,Exact.Example\n  - DOMAIN-SUFFIX,suffix.example\n  - DOMAIN-REGEX,^video\\.example$\n"},
 	} {
 		t.Run(fixture.format, func(t *testing.T) {
-			resource := domain.RuleResource{ID: "domains", OwnerID: "owner", Format: fixture.format, Behavior: "classical"}
+			resource := domain.RuleResource{ID: "domains", OwnerID: "owner", Formats: []domain.RuleResourceFormat{{Format: fixture.format, Behavior: "classical"}}}
 			file, err := resources.AcceptRuleFile(resource, []byte(fixture.body))
 			if err != nil {
 				t.Fatal(err)
@@ -76,7 +79,7 @@ func TestMihomoClassicalRuleMatch(t *testing.T) {
 			}
 		})
 	}
-	resource := domain.RuleResource{ID: "domains", OwnerID: "owner", Format: "mihomo-text", Behavior: "classical"}
+	resource := domain.RuleResource{ID: "domains", OwnerID: "owner", Formats: []domain.RuleResourceFormat{{Format: "mihomo-text", Behavior: "classical"}}}
 	for _, body := range []string{
 		"# comment", "DOMAIN,*.example", "DOMAIN,example.com,no-resolve",
 		"SRC-IP-CIDR,192.0.2.0/64", "DST-PORT,9000-8000", "SRC-PORT,0", "SRC-PORT,80//443", "DST-PORT,443/", "NETWORK,icmp", "IP-CIDR,192.0.2.0/24,no-resolve", "IP-CIDR,192.0.2.0/24,src,unknown", "SRC-PORT,80,443", "IP-CIDR6,2001:db8::/129",
@@ -93,7 +96,7 @@ func TestMihomoClassicalRuleMatch(t *testing.T) {
 }
 
 func TestMihomoDomainRuleMatch(t *testing.T) {
-	resource := domain.RuleResource{ID: "domains", OwnerID: "owner", Format: "mihomo-yaml", Behavior: "domain"}
+	resource := domain.RuleResource{ID: "domains", OwnerID: "owner", Formats: []domain.RuleResourceFormat{{Format: "mihomo-yaml", Behavior: "domain"}}}
 	file, err := resources.AcceptRuleFile(resource, []byte("payload: [Exact.Example, '+.suffix.example', '.child.example']"))
 	if err != nil {
 		t.Fatal(err)
@@ -123,7 +126,7 @@ func TestMihomoDomainRuleMatch(t *testing.T) {
 }
 
 func TestMihomoCIDRRuleMatch(t *testing.T) {
-	resource := domain.RuleResource{ID: "cidrs", OwnerID: "owner", Format: "mihomo-yaml", Behavior: "ipcidr"}
+	resource := domain.RuleResource{ID: "cidrs", OwnerID: "owner", Formats: []domain.RuleResourceFormat{{Format: "mihomo-yaml", Behavior: "ipcidr"}}}
 	file, err := resources.AcceptRuleFile(resource, []byte("payload: ['192.0.2.0/24', '2001:db8::/32']"))
 	if err != nil {
 		t.Fatal(err)
@@ -144,7 +147,7 @@ func TestMihomoCIDRRuleMatch(t *testing.T) {
 }
 
 func TestSingBoxSourceRuleMatch(t *testing.T) {
-	resource := domain.RuleResource{ID: "source", OwnerID: "owner", Format: "sing-box-source"}
+	resource := domain.RuleResource{ID: "source", OwnerID: "owner", Formats: []domain.RuleResourceFormat{{Format: "sing-box-source"}}}
 	file, err := resources.AcceptRuleFile(resource, []byte(`{"version":3,"rules":[{"domain":"exact.example"},{"domain_suffix":["suffix.example"]},{"domain_keyword":"video"},{"domain_regex":"^video\\.example$"},{"source_ip_cidr":["2001:db8::1"]}]}`))
 	if err != nil {
 		t.Fatal(err)
@@ -178,7 +181,7 @@ func TestSingBoxSourceRuleMatch(t *testing.T) {
 }
 
 func TestSingBoxSourcePortRuleMatch(t *testing.T) {
-	resource := domain.RuleResource{ID: "ports", OwnerID: "owner", Format: "sing-box-source"}
+	resource := domain.RuleResource{ID: "ports", OwnerID: "owner", Formats: []domain.RuleResourceFormat{{Format: "sing-box-source"}}}
 	file, err := resources.AcceptRuleFile(resource, []byte(`{"version":3,"rules":[{"port":[80,443],"port_range":["8000:8080","9000:"]}]}`))
 	if err != nil {
 		t.Fatal(err)

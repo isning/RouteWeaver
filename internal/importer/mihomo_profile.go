@@ -265,7 +265,7 @@ func ParseMihomoProfile(req ClientProfileImportRequest) (domain.ClientProfileIR,
 			// Imported accepted files are delivered as local, immutable bundle
 			// members; the source provider's refresh interval is not a client-side
 			// field on that local reference.
-			if resource.Location == "local" {
+			if resource.HasLocation("local") {
 				resource.Visibility = "private"
 				resource.IntervalSeconds = 0
 			}
@@ -333,14 +333,15 @@ func MihomoProviderResourceMatches(provider MihomoRuleProvider, resource domain.
 	} else if format == "text" {
 		format = "mihomo-text"
 	}
-	if resource.Format != format || resource.Behavior != provider.Behavior || resource.OwnerID == "" || resource.Digest == "" || resource.Revision == "" {
+	f, ok := resource.FormatByKind(format)
+	if !ok || f.Behavior != provider.Behavior || resource.OwnerID == "" || f.Digest == "" || f.Revision == "" {
 		return false
 	}
-	if provider.Type == "http" && resource.Location == "remote" {
-		return resource.URL == provider.URL && resource.IntervalSeconds == provider.Interval &&
-			resource.UpdatePolicy == "follow" && resource.Visibility == "public" && resource.AcceptedVersion == ""
+	if provider.Type == "http" && f.Location == "remote" {
+		return f.URL == provider.URL && resource.IntervalSeconds == provider.Interval &&
+			resource.UpdatePolicy == "follow" && resource.Visibility == "public" && f.AcceptedVersion == ""
 	}
-	if resource.Location != "local" || resource.AcceptedVersion == "" {
+	if f.Location != "local" || f.AcceptedVersion == "" {
 		return false
 	}
 	return (provider.Type != "http" || resource.IntervalSeconds == provider.Interval) &&

@@ -151,7 +151,7 @@ function unknownReferences(program: ServerProgram) {
     extraKeys(program.directOutbound, ["bindInterface", "routingMark", "sourceAddress"])) return true;
   if (extraKeys(program.defaultAction, ["kind", "ref"]) || (program.defaultAction && !["direct", "reject", "forward"].includes(program.defaultAction.kind))) return true;
   for (const rule of program.rules || []) if (!rule?.action || extraKeys(rule, ["id", "match", "action"]) || extraKeys(rule.action, ["kind", "ref"]) || !["direct", "reject", "forward"].includes(rule.action.kind) || unknownCondition(rule.match)) return true;
-  for (const resource of program.resources || []) if (extraKeys(resource, ["revisionToken", "acceptedVersion", "sizeBytes", "canRefresh", "acceptedAt", "refreshStatus", "lastRefreshError", "inspection", "id", "name", "ownerId", "revision", "digest", "format", "formatVersion", "behavior", "location", "path", "url", "visibility", "updatePolicy", "intervalSeconds", "downloadVia", "downloadHTTP", "variants"])) return true;
+  for (const resource of program.resources || []) if (extraKeys(resource, ["revisionToken", "canRefresh", "acceptedAt", "refreshStatus", "lastRefreshError", "inspection", "id", "name", "ownerId", "visibility", "updatePolicy", "intervalSeconds", "downloadVia", "downloadHTTP", "formats"])) return true;
   for (const connector of program.connectors || []) if (extraKeys(connector, [
     "id", "name", "connection", "via", "wireGuard", "openVpn", "openVpnDns", "openConnect", "tailscale",
     "tcp", "sourceAddress", "ipv4BindAddress", "ipv6BindAddress", "bindInterface", "connectTimeoutSeconds",

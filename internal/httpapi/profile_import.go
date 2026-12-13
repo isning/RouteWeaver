@@ -90,7 +90,7 @@ func (h *server) previewNativeProfileImport(w http.ResponseWriter, r *http.Reque
 						if json.Unmarshal(raw, &candidate) != nil || candidate.OwnerID != owner || candidate.RefreshStatus == "failed" || !importer.SingBoxRuleSetResourceMatches(provider, candidate.RuleResource) {
 							continue
 						}
-						if candidate.Location == "local" {
+						if candidate.HasLocation("local") {
 							if _, err := resolveAcceptedRuleFile(owner, candidate.RuleResource, h.s); err != nil {
 								continue
 							}
@@ -123,7 +123,7 @@ func (h *server) previewNativeProfileImport(w http.ResponseWriter, r *http.Reque
 					fail(w, http.StatusUnprocessableEntity, "sing-box 规则集必须引用当前账号拥有且格式、地址、路径和更新间隔匹配的规则资源")
 					return
 				}
-				if candidate.Location == "local" {
+				if candidate.HasLocation("local") {
 					if _, err := resolveAcceptedRuleFile(owner, candidate.RuleResource, h.s); err != nil {
 						fail(w, http.StatusUnprocessableEntity, "规则集引用的文件版本无效")
 						return
@@ -161,8 +161,12 @@ func (h *server) previewNativeProfileImport(w http.ResponseWriter, r *http.Reque
 				fail(w, http.StatusUnprocessableEntity, "规则集必须引用当前账号拥有且状态正常的规则资源")
 				return
 			}
-			if owned.Location == "remote" {
-				if provider.Type != "http" || owned.URL != provider.URL || owned.IntervalSeconds != provider.Interval || domain.ValidateRuleResource(owned.RuleResource) != nil {
+			ownedFmt, _ := owned.FormatByKind(provider.Format)
+			if ownedFmt.Format == "" {
+				ownedFmt = owned.PrimaryFormat()
+			}
+			if ownedFmt.Location == "remote" {
+				if provider.Type != "http" || ownedFmt.URL != provider.URL || owned.IntervalSeconds != provider.Interval || domain.ValidateRuleResource(owned.RuleResource) != nil {
 					fail(w, http.StatusUnprocessableEntity, "远程规则集的地址、格式、行为或更新间隔与规则资源不一致")
 					return
 				}
@@ -181,7 +185,7 @@ func (h *server) previewNativeProfileImport(w http.ResponseWriter, r *http.Reque
 				}
 			}
 			mappedResource := owned.RuleResource
-			if mappedResource.Location == "local" {
+			if mappedResource.HasLocation("local") {
 				mappedResource.IntervalSeconds = owned.SourceIntervalSeconds
 			}
 			importRequest.Resources[providerName] = mappedResource
@@ -232,7 +236,7 @@ func (h *server) previewNativeProfileImport(w http.ResponseWriter, r *http.Reque
 						continue
 					}
 					candidateResource := candidate.RuleResource
-					if candidateResource.Location == "local" {
+					if candidateResource.HasLocation("local") {
 						if provider.Type == "http" && (candidate.SourceURL != provider.URL || candidate.SourceIntervalSeconds != provider.Interval) {
 							continue
 						}
@@ -244,7 +248,7 @@ func (h *server) previewNativeProfileImport(w http.ResponseWriter, r *http.Reque
 					if !importer.MihomoProviderResourceMatches(provider, candidateResource) {
 						continue
 					}
-					if candidateResource.Location == "remote" {
+					if candidateResource.HasLocation("remote") {
 						if domain.ValidateRuleResource(candidate.RuleResource) != nil {
 							continue
 						}

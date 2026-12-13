@@ -157,7 +157,7 @@ func Validate(kind string, s Spec) error {
 	}
 	for _, v := range s.ResourceSlots {
 		binding.Resources[v.ID] = v.ID
-		fixture.Resources = append(fixture.Resources, domain.RuleResource{ID: v.ID, Name: v.Name, OwnerID: fixture.OwnerID, Revision: "1", Digest: "sha256:" + strings.Repeat("0", 64), Format: "mihomo-text", Behavior: "domain", Location: "local", Path: v.ID + ".txt", UpdatePolicy: "pinned"})
+		fixture.Resources = append(fixture.Resources, domain.RuleResource{ID: v.ID, Name: v.Name, OwnerID: fixture.OwnerID, UpdatePolicy: "pinned", Formats: []domain.RuleResourceFormat{{Revision: "1", Digest: "sha256:" + strings.Repeat("0", 64), Format: "mihomo-text", Behavior: "domain", Location: "local", Path: v.ID + ".txt"}}})
 	}
 	if s.AutomaticGroups != nil && len(fixture.Endpoints) == 0 {
 		fixture.Endpoints = append(fixture.Endpoints, domain.ClientEndpoint{ID: "validation-endpoint", Name: "Validation endpoint", OwnerID: fixture.OwnerID, Origin: "imported", Region: "US", Connection: domain.Connection{Host: "192.0.2.1", Port: 1080, Protocol: "socks"}, Provenance: []domain.SourceRef{{SourceID: "validation-source", SourceName: "Validation source"}}})

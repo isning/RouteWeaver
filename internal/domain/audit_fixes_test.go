@@ -9,38 +9,37 @@ import (
 
 func TestRuleResourceLocalPathAndVariants(t *testing.T) {
 	base := domain.RuleResource{
-		ID:           "r1",
-		Revision:     "rev1",
-		Digest:       "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-		Format:       "srs",
-		UpdatePolicy: "pinned",
-		Location:     "local",
-		Path:         "rules/list.srs",
+		ID: "r1",
+
+		UpdatePolicy: "pinned", Formats: []domain.RuleResourceFormat{{Revision: "rev1",
+			Digest: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+			Format: "srs",
+
+			Location: "local",
+			Path:     "rules/list.srs"}},
 	}
 	if err := domain.ValidateRuleResource(base); err != nil {
 		t.Fatalf("valid local pinned resource failed: %v", err)
 	}
 
 	dotdot := base
-	dotdot.Path = ".."
+	dotdot.Formats = []domain.RuleResourceFormat{base.Formats[0]}
+	dotdot.Formats[0].Path = ".."
 	if err := domain.ValidateRuleResource(dotdot); err == nil {
 		t.Fatal("expected local resource with path '..' to be rejected")
 	}
 
-	localWithVariants := base
-	localWithVariants.Variants = []domain.RuleResourceVariant{{Format: "mrs", URL: "https://rules.example/list.mrs"}}
-	if err := domain.ValidateRuleResource(localWithVariants); err == nil {
-		t.Fatal("expected local resource with variants to be rejected")
-	}
-
-	pinnedRemoteWithVariants := base
-	pinnedRemoteWithVariants.Location = "remote"
-	pinnedRemoteWithVariants.Path = ""
-	pinnedRemoteWithVariants.URL = "https://rules.example/list.srs"
-	pinnedRemoteWithVariants.IntervalSeconds = 3600
-	pinnedRemoteWithVariants.Variants = []domain.RuleResourceVariant{{Format: "mrs", URL: "https://rules.example/list.mrs"}}
-	if err := domain.ValidateRuleResource(pinnedRemoteWithVariants); err == nil {
-		t.Fatal("expected pinned resource with variants to be rejected")
+	pinnedRemote := base
+	pinnedRemote.IntervalSeconds = 3600
+	pinnedRemote.Formats = []domain.RuleResourceFormat{{
+		Revision: "rev1",
+		Digest:   base.Formats[0].Digest,
+		Format:   "srs",
+		Location: "remote",
+		URL:      "https://rules.example/list.srs",
+	}}
+	if err := domain.ValidateRuleResource(pinnedRemote); err == nil {
+		t.Fatal("expected pinned remote resource to be rejected")
 	}
 }
 

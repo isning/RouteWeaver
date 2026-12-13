@@ -122,14 +122,16 @@ function setup(change?: (draft: ServerDeployment) => void, retainInventory = fal
             {
               id: "private-domains",
               name: "Private domains",
-              revision: "resource-r1",
-              digest: "digest-fixture",
-              format: "sing-box-source",
-              formatVersion: 3,
-              location: "remote",
-              url: "https://rules.invalid/private?token=resource-secret-fixture",
               updatePolicy: "manual",
               intervalSeconds: 3600,
+              formats: [{
+                revision: "resource-r1",
+                digest: "digest-fixture",
+                format: "sing-box-source",
+                formatVersion: 3,
+                location: "remote",
+                url: "https://rules.invalid/private?token=resource-secret-fixture",
+              }],
             },
           ],
           tls: {
@@ -1430,7 +1432,7 @@ it("selects an existing supported resource condition without changing its descri
   const user = userEvent.setup();
   const fixture = setup((draft) => {
     const resource = draft.ir.programs[0].resources[0];
-    resource.digest = `sha256:${"a".repeat(64)}`;
+    resource.formats[0].digest = `sha256:${"a".repeat(64)}`;
     resource.updatePolicy = "follow";
   });
   const editor = await openEditor(user);

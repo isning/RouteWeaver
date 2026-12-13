@@ -1125,7 +1125,7 @@ export function ProfileEditor({
                 />
               </label>
               {draft.ir.resources
-                .filter((resource) => resource.location === "local" && !!resource.acceptedVersion)
+                .filter((resource) => (resource.formats || []).some((f) => f.location === "local" && !!f.acceptedVersion))
                 .map((resource) => {
                   const latest = resources.data?.find((item) => item.id === resource.id);
                   const policy = resource.updatePolicy === "follow" ? "follow" : "pinned";
@@ -1152,7 +1152,7 @@ export function ProfileEditor({
                     </label>
                   );
                 })}
-              {draft.ir.resources.filter((resource) => resource.location === "remote").map((resource) => {
+              {draft.ir.resources.filter((resource) => (resource.formats || []).some((f) => f.location === "remote")).map((resource) => {
                 const value = resource.downloadVia
                   ? resource.downloadVia.kind === "direct"
                     ? "direct"
@@ -1275,7 +1275,7 @@ export function ProfileEditor({
                               </div>
                             ))}
                           </section>
-                          {resource.url?.toLowerCase().startsWith("https://") && (
+                          {(resource.formats || []).some((f) => f.url?.toLowerCase().startsWith("https://")) && (
                             <section className="grid min-w-0 gap-3 rounded-lg border p-3 sm:col-span-2" aria-label={`${resource.name || resource.id} HTTPS 设置`}>
                               <div className="flex flex-wrap items-center justify-between gap-2">
                                 <h4 className="text-sm font-medium">HTTPS 与 TLS</h4>
@@ -1286,7 +1286,7 @@ export function ProfileEditor({
                                     onCheckedChange={(checked) => {
                                       if (checked) {
                                         let serverName = "";
-                                        try { serverName = new URL(resource.url || "").hostname; } catch { /* URL validation reports malformed input. */ }
+                                        try { serverName = new URL((resource.formats || []).find((f) => f.url)?.url || "").hostname; } catch { /* URL validation reports malformed input. */ }
                                         updateHTTP({ tls: { serverName: serverName || undefined } });
                                       } else updateHTTP({ tls: undefined });
                                     }}
@@ -1554,14 +1554,18 @@ export function ProfileEditor({
             </details>
             {draft.ir.resources
               .filter(
-                (r) =>
-                  r.acceptedVersion &&
-                  r.updatePolicy === "pinned" &&
-                  resources.data?.some(
-                    (current) =>
-                      current.id === r.id &&
-                      current.acceptedVersion !== r.acceptedVersion,
-                  ),
+                (r) => {
+                  const rv = r.formats?.[0]?.acceptedVersion;
+                  return (
+                    !!rv &&
+                    r.updatePolicy === "pinned" &&
+                    resources.data?.some(
+                      (current) =>
+                        current.id === r.id &&
+                        current.formats?.[0]?.acceptedVersion !== rv,
+                    )
+                  );
+                },
               )
               .map((r) => (
                 <div

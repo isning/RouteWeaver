@@ -269,7 +269,7 @@ func equalPublishedContent(a, b Output) bool {
 	for i := range a.ResourceFiles {
 		// Compare the actual bundled path and bytes, not bookkeeping metadata.
 		x, y := a.ResourceFiles[i], b.ResourceFiles[i]
-		if x.Resource.Path != y.Resource.Path || !reflect.DeepEqual(x.Body, y.Body) {
+		if x.Resource.PrimaryFormat().Path != y.Resource.PrimaryFormat().Path || !reflect.DeepEqual(x.Body, y.Body) {
 			return false
 		}
 	}

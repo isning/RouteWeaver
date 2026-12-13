@@ -146,15 +146,17 @@ it("lets the server detect the replacement file version instead of resubmitting 
       initial={{
         id: "r1",
         name: "Existing rules",
-        format: "sing-box-source",
-        formatVersion: 1,
-        location: "local",
-        revision: "old",
-        digest: "sha256:old",
-        acceptedVersion: "old-version",
         revisionToken: "rw1_opened",
-        sizeBytes: 30,
         updatePolicy: "pinned",
+        formats: [{
+          format: "sing-box-source",
+          formatVersion: 1,
+          location: "local",
+          revision: "old",
+          digest: "sha256:old",
+          acceptedVersion: "old-version",
+          sizeBytes: 30,
+        }],
       }}
       onClose={() => {}}
     />,

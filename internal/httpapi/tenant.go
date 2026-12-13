@@ -401,7 +401,9 @@ func (h *server) materializeProfileWithReader(owner string, p *Profile, reader t
 		if err != nil {
 			return err
 		}
-		acceptedFileBytes += resource.SizeBytes
+		for _, rf := range resource.Formats {
+			acceptedFileBytes += rf.SizeBytes
+		}
 		if acceptedFileBytes > resources.MaxBundleFileBytes {
 			return fmt.Errorf("rule file resources exceed accepted size limit")
 		}
@@ -591,7 +593,7 @@ func (h *server) saveResource(w http.ResponseWriter, r *http.Request) {
 		fail(w, 403, e.Error())
 		return
 	}
-	if v.AcceptedVersion != "" || v.Location == "local" || v.Visibility != "public" || v.UpdatePolicy == "pinned" {
+	if v.HasAcceptedVersion() || v.HasLocation("local") || v.Visibility != "public" || v.UpdatePolicy == "pinned" {
 		fail(w, 422, "import private, local, or pinned files through the accepted file endpoint")
 		return
 	}
@@ -612,7 +614,7 @@ func (h *server) saveResource(w http.ResponseWriter, r *http.Request) {
 				storeError(w, err)
 				return
 			}
-			if existing.AcceptedVersion != "" || existing.Location == "local" || existing.Visibility != "public" || existing.UpdatePolicy == "pinned" {
+			if existing.HasAcceptedVersion() || existing.HasLocation("local") || existing.Visibility != "public" || existing.UpdatePolicy == "pinned" {
 				fail(w, 422, "private, local, or pinned files must be updated through the accepted file endpoint")
 				return
 			}

@@ -324,9 +324,12 @@ it("sets the proxy route used to download a remote rule file", async () => {
     connection: { protocol: "socks", host: "192.0.2.20", port: 1080 },
   }];
   const resource: RuleResource = {
-    id: "remote-rules", name: "Remote rules", revision: "1", digest: `sha256:${"0".repeat(64)}`,
-    format: "sing-box-source", formatVersion: 5, location: "remote", url: "https://rules.example/rules.json",
+    id: "remote-rules", name: "Remote rules",
     updatePolicy: "follow", intervalSeconds: 3600,
+    formats: [{
+      revision: "1", digest: `sha256:${"0".repeat(64)}`,
+      format: "sing-box-source", formatVersion: 5, location: "remote", url: "https://rules.example/rules.json",
+    }],
   };
   profile.ir.resources = [{ ...resource }];
   const { writes } = mount(profile, undefined, { resources: [resource] });

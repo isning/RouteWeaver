@@ -186,7 +186,7 @@ export function evaluateMatchExpression(
       );
     case "resource": {
       const res = resources.find((r) => r.id === val);
-      const key = `${val} ${res?.name || ""} ${res?.url || ""}`;
+      const key = `${val} ${res?.name || ""} ${(res?.formats || []).map((f) => f.url || "").join(" ")}`;
       for (const hint of RULESET_HINTS) {
         if (hint.match.test(key)) {
           return hint.samples.some((s) => {
@@ -843,7 +843,7 @@ export function ProfileRulePipeline({
                     {rule.match?.op === "resource" && (() => {
                       const res = mergedResources.find((r) => r.id === rule.match.value);
                       if (!res) return null;
-                      const formats = [res.format, ...(res.variants || []).map((v) => v.format)].filter(Boolean);
+                      const formats = (res.formats || []).map((f) => f.format).filter(Boolean);
                       return formats.map((fmt) => (
                         <Badge
                           key={fmt}

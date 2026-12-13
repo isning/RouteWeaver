@@ -147,10 +147,10 @@ export function MatchEditor({
         ? "客户端从 GitHub 下载 MetaCubeX SRS 规则集"
         : undefined;
   const acceptsResource = (resource: RuleResource) =>
-    !isXray || (resource.location === "local" && !!resource.acceptedVersion &&
-      (resource.format === "sing-box-source" ||
-        (["domain", "ipcidr", "classical"].includes(resource.behavior ?? "") &&
-          ["mihomo-text", "mihomo-yaml"].includes(resource.format))));
+    !isXray || (resource.formats || []).some((f) => f.location === "local" && !!f.acceptedVersion &&
+      (f.format === "sing-box-source" ||
+        (["domain", "ipcidr", "classical"].includes(f.behavior ?? "") &&
+          ["mihomo-text", "mihomo-yaml"].includes(f.format))));
   const leafOptions = [
     { value: "domain", label: "完整域名" },
     { value: "domain-suffix", label: "域名后缀" },
@@ -404,33 +404,30 @@ export function MatchEditor({
                     <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
                       <span className="truncate font-medium text-foreground">{r.name || r.id}</span>
                       <Badge variant="secondary" className="h-5 shrink-0 px-1.5 py-0 text-[11px] font-normal">
-                        {r.acceptedVersion ? "本地" : "远程"}
+                        {(r.formats || []).some((f) => !!f.acceptedVersion) ? "本地" : "远程"}
                       </Badge>
-                      <Badge variant="outline" className="h-5 shrink-0 px-1.5 py-0 font-mono text-[11px] uppercase">
-                        {r.format}
-                      </Badge>
-                      {(r.variants || []).map((v) => (
+                      {(r.formats || []).map((f) => (
                         <Badge
-                          key={v.format}
+                          key={f.format}
                           variant="outline"
                           className="h-5 shrink-0 px-1.5 py-0 font-mono text-[11px] uppercase"
                         >
-                          {v.format}
+                          {f.format}
                         </Badge>
                       ))}
-                      {r.acceptedVersion && r.location === "local" && (
+                      {(r.formats || []).some((f) => !!f.acceptedVersion && f.location === "local") && (
                         <Badge variant="outline" className="h-5 shrink-0 px-1.5 py-0 text-[11px] font-normal text-muted-foreground">
                           {isXray ? "内联" : "随配置打包"}
                         </Badge>
                       )}
-                      {r.acceptedVersion && r.refreshStatus === "failed" && (
+                      {(r.formats || []).some((f) => !!f.acceptedVersion) && r.refreshStatus === "failed" && (
                         <Badge variant="destructive" className="h-5 shrink-0 px-1.5 py-0 text-[11px]">
                           刷新失败
                         </Badge>
                       )}
                     </span>
                   ),
-                  searchText: `${r.name || r.id} ${r.format}`,
+                  searchText: `${r.name || r.id} ${(r.formats || []).map((f) => f.format).join(" ")}`,
                 }))}
               onValueChange={(v) => {
                 if (v === undefined) return;
@@ -562,8 +559,7 @@ export function MatchEditor({
         resources.some(
           (resource) =>
             resource.id === scalar.value &&
-            resource.location === "local" &&
-            !!resource.acceptedVersion,
+            (resource.formats || []).some((f) => f.location === "local" && !!f.acceptedVersion),
         ) && (
           <p className="profile-resource-delivery space-y-2">
             用于完整配置时，需下载配置与规则文件包。

@@ -254,10 +254,11 @@ func TestClientDNSRulesRequireValidDomainAndResolver(t *testing.T) {
 func TestRemoteRuleResourceDownloadRouteMustReferenceAUsableAction(t *testing.T) {
 	p := profile()
 	p.Resources = []domain.RuleResource{{
-		ID: "remote-rules", Revision: "1", Digest: "sha256:" + strings.Repeat("0", 64),
-		Format: "sing-box-source", Location: "remote", URL: "https://rules.example/rules.json",
+		ID: "remote-rules",
+
 		UpdatePolicy: "follow", IntervalSeconds: 3600,
-		DownloadVia: &domain.ActionRef{Kind: "endpoint", Ref: "e"},
+		DownloadVia: &domain.ActionRef{Kind: "endpoint", Ref: "e"}, Formats: []domain.RuleResourceFormat{{Revision: "1", Digest: "sha256:" + strings.Repeat("0", 64),
+			Format: "sing-box-source", Location: "remote", URL: "https://rules.example/rules.json"}},
 	}}
 	if err := domain.ValidateClientProfile(p); err != nil {
 		t.Fatal(err)
@@ -273,9 +274,9 @@ func TestRemoteRuleResourceDownloadRouteMustReferenceAUsableAction(t *testing.T)
 	if err := domain.ValidateClientProfile(p); err == nil || !strings.Contains(err.Error(), "not allowed") {
 		t.Fatalf("reject resource download route accepted: %v", err)
 	}
-	p.Resources[0].Location = "local"
-	p.Resources[0].Path = "rules/remote-rules.json"
-	p.Resources[0].URL = ""
+	p.Resources[0].Formats[0].Location = "local"
+	p.Resources[0].Formats[0].Path = "rules/remote-rules.json"
+	p.Resources[0].Formats[0].URL = ""
 	p.Resources[0].DownloadVia = &domain.ActionRef{Kind: "direct"}
 	if err := domain.ValidateClientProfile(p); err == nil || !strings.Contains(err.Error(), "local resources") {
 		t.Fatalf("local resource accepted a download route: %v", err)
@@ -285,8 +286,8 @@ func TestRemoteRuleResourceDownloadRouteMustReferenceAUsableAction(t *testing.T)
 func TestRemoteRuleResourceHTTPClientOptionsAreProfileScopedAndValidated(t *testing.T) {
 	p := profile()
 	p.Resources = []domain.RuleResource{{
-		ID: "remote-rules", Revision: "1", Digest: "sha256:" + strings.Repeat("0", 64),
-		Format: "sing-box-source", Location: "remote", URL: "https://rules.example/rules.json",
+		ID: "remote-rules",
+
 		UpdatePolicy: "follow", IntervalSeconds: 3600,
 		DownloadHTTP: &domain.RuleDownloadHTTP{
 			Headers: map[string][]string{"Authorization": {"Bearer fixture-token"}, "X-Rule-Channel": {"stable", "mirror"}},
@@ -300,7 +301,8 @@ func TestRemoteRuleResourceHTTPClientOptionsAreProfileScopedAndValidated(t *test
 			StreamReceiveWindowBytes: 1 << 20, ConnectionReceiveWindowBytes: 1 << 22,
 			MaxConcurrentStreams: 100, InitialPacketSize: 1350, DisablePathMTUDiscovery: true,
 			TLS: &domain.RuleDownloadTLS{ServerName: "rules.example", ALPN: []string{"h2", "http/1.1"}, MinVersion: "1.3", MaxVersion: "1.3", CertificatePublicKeySHA256: []string{strings.Repeat("A", 43) + "="}, ClientCertificatePath: "/etc/routeweaver/client.pem", ClientKeyPath: "/etc/routeweaver/client-key.pem", ECH: &domain.RuleDownloadECH{Config: "AAX+DQABAQ==", QueryServerName: "cover.example"}},
-		},
+		}, Formats: []domain.RuleResourceFormat{{Revision: "1", Digest: "sha256:" + strings.Repeat("0", 64),
+			Format: "sing-box-source", Location: "remote", URL: "https://rules.example/rules.json"}},
 	}}
 	if err := domain.ValidateClientProfile(p); err != nil {
 		t.Fatal(err)
@@ -322,7 +324,7 @@ func TestRemoteRuleResourceHTTPClientOptionsAreProfileScopedAndValidated(t *test
 		"resolver not configured":                  func(r *domain.RuleResource) { r.DownloadHTTP.DomainResolver = "missing" },
 		"invalid namespace control character":      func(r *domain.RuleResource) { r.DownloadHTTP.NetworkNamespace = "ns\ninvalid" },
 		"invalid protect path control character":   func(r *domain.RuleResource) { r.DownloadHTTP.ProtectPath = "socket\x00path" },
-		"TLS options require HTTPS":                func(r *domain.RuleResource) { r.URL = "http://rules.example/rules.json" },
+		"TLS options require HTTPS":                func(r *domain.RuleResource) { r.Formats[0].URL = "http://rules.example/rules.json" },
 		"invalid TLS server name":                  func(r *domain.RuleResource) { r.DownloadHTTP.TLS.ServerName = "rules.example/path" },
 		"invalid TLS protocol version":             func(r *domain.RuleResource) { r.DownloadHTTP.TLS.MinVersion = "SSLv3" },
 		"reversed TLS version range": func(r *domain.RuleResource) {
@@ -386,12 +388,13 @@ func TestRemoteRuleDownloadTLSInlineClientCertificatePair(t *testing.T) {
 	}
 	p := profile()
 	p.Resources = []domain.RuleResource{{
-		ID: "remote-rules", Revision: "1", Digest: "sha256:" + strings.Repeat("0", 64),
-		Format: "sing-box-source", Location: "remote", URL: "https://rules.example/rules.json", UpdatePolicy: "follow", IntervalSeconds: 3600,
+		ID:           "remote-rules",
+		UpdatePolicy: "follow", IntervalSeconds: 3600,
 		DownloadHTTP: &domain.RuleDownloadHTTP{TLS: &domain.RuleDownloadTLS{
 			ServerName: "rules.example", ClientCertificate: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certificate})),
 			ClientKey: string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key})),
-		}},
+		}}, Formats: []domain.RuleResourceFormat{{Revision: "1", Digest: "sha256:" + strings.Repeat("0", 64),
+			Format: "sing-box-source", Location: "remote", URL: "https://rules.example/rules.json"}},
 	}}
 	if err := domain.ValidateClientProfile(p); err != nil {
 		t.Fatalf("valid inline client identity rejected: %v", err)
@@ -406,9 +409,10 @@ func TestRemoteRuleDownloadTLSUTLSIsEngineScoped(t *testing.T) {
 	newProfile := func() domain.ClientProfileIR {
 		p := profile()
 		p.Resources = []domain.RuleResource{{
-			ID: "remote-rules", Revision: "1", Digest: "sha256:" + strings.Repeat("0", 64),
-			Format: "sing-box-source", Location: "remote", URL: "https://rules.example/rules.json", UpdatePolicy: "follow", IntervalSeconds: 3600,
-			DownloadHTTP: &domain.RuleDownloadHTTP{TLS: &domain.RuleDownloadTLS{UTLSFingerprint: "chrome"}},
+			ID:           "remote-rules",
+			UpdatePolicy: "follow", IntervalSeconds: 3600,
+			DownloadHTTP: &domain.RuleDownloadHTTP{TLS: &domain.RuleDownloadTLS{UTLSFingerprint: "chrome"}}, Formats: []domain.RuleResourceFormat{{Revision: "1", Digest: "sha256:" + strings.Repeat("0", 64),
+				Format: "sing-box-source", Location: "remote", URL: "https://rules.example/rules.json"}},
 		}}
 		return p
 	}
@@ -490,7 +494,7 @@ func TestProfileRejectsMissingReferencesAndPinnedRemoteResource(t *testing.T) {
 		t.Fatal("missing reference accepted")
 	}
 	p = profile()
-	p.Resources = []domain.RuleResource{{ID: "rules", Revision: "1", Digest: "sha256:" + strings.Repeat("0", 64), Format: "srs", FormatVersion: 5, Location: "remote", URL: "https://example.org/rules.srs", UpdatePolicy: "pinned", IntervalSeconds: 3600}}
+	p.Resources = []domain.RuleResource{{ID: "rules", UpdatePolicy: "pinned", IntervalSeconds: 3600, Formats: []domain.RuleResourceFormat{{Revision: "1", Digest: "sha256:" + strings.Repeat("0", 64), Format: "srs", FormatVersion: 5, Location: "remote", URL: "https://example.org/rules.srs"}}}}
 	if err := domain.ValidateClientProfile(p); err == nil {
 		t.Fatal("remote digest falsely presented as enforceable pin")
 	}

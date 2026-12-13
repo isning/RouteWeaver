@@ -40,7 +40,7 @@ func platformResourceCaptureFixture(t *testing.T, format string) (*server, Outpu
 	if format == "mihomo-yaml" {
 		body = []byte("payload:\n  - \"old.example\"\n")
 	}
-	file, e := resources.AcceptRuleFile(domain.RuleResource{ID: "rules", OwnerID: "owner", Format: format, Behavior: "domain", UpdatePolicy: "follow"}, body)
+	file, e := resources.AcceptRuleFile(domain.RuleResource{ID: "rules", OwnerID: "owner", UpdatePolicy: "follow", Formats: []domain.RuleResourceFormat{{Format: format, Behavior: "domain"}}}, body)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -87,7 +87,7 @@ func putPlatformResource(t *testing.T, h *server, file resources.RuleFile) {
 	for _, v := range []struct {
 		kind, id string
 		value    any
-	}{{"resources", file.Resource.ID, ownedRuleResource{RuleResource: file.Resource, RefreshStatus: "accepted"}}, {"resource-versions", file.Resource.AcceptedVersion, file}} {
+	}{{"resources", file.Resource.ID, ownedRuleResource{RuleResource: file.Resource, RefreshStatus: "accepted"}}, {"resource-versions", file.Resource.PrimaryFormat().AcceptedVersion, file}} {
 		if e := h.s.TenantPut("owner", v.kind, v.id, v.value); e != nil {
 			t.Fatal(e)
 		}
@@ -116,7 +116,7 @@ func TestSmallPlatformResourceComparisonRealRender(t *testing.T) {
 			} else if format == "sing-box-source" || format == "mihomo-yaml" {
 				body = []byte(strings.ReplaceAll(string(file.Body), "old.example", "new.example"))
 			}
-			ref := domain.RuleResource{ID: "rules", OwnerID: "owner", Format: file.Resource.Format, Behavior: "domain", UpdatePolicy: "follow"}
+			ref := domain.RuleResource{ID: "rules", OwnerID: "owner", UpdatePolicy: "follow", Formats: []domain.RuleResourceFormat{{Format: file.Resource.PrimaryFormat().Format, Behavior: "domain"}}}
 			newer, e := resources.AcceptRuleFile(ref, body)
 			if e != nil {
 				t.Fatal(e)
@@ -150,7 +150,7 @@ func TestSmallPlatformResourceComparisonExcludesOversizedAndParsedFormats(t *tes
 				format = "sing-box-source"
 				body = []byte(`{"version":1,"rules":[{"domain":["example.com"]}]}`)
 			}
-			f, e := resources.AcceptRuleFile(domain.RuleResource{ID: "rules", OwnerID: "owner", Format: format, Behavior: "domain", UpdatePolicy: "follow"}, body)
+			f, e := resources.AcceptRuleFile(domain.RuleResource{ID: "rules", OwnerID: "owner", UpdatePolicy: "follow", Formats: []domain.RuleResourceFormat{{Format: format, Behavior: "domain"}}}, body)
 			if e != nil {
 				t.Fatal(e)
 			}
@@ -178,7 +178,7 @@ func TestSmallPlatformResourceComparisonSecondCaptureFence(t *testing.T) {
 						}
 					case "version":
 						file.Body = []byte("tampered")
-						if e := h.s.TenantPut(owner, "resource-versions", file.Resource.AcceptedVersion, file); e != nil {
+						if e := h.s.TenantPut(owner, "resource-versions", file.Resource.PrimaryFormat().AcceptedVersion, file); e != nil {
 							return nil, e
 						}
 					case "membership":

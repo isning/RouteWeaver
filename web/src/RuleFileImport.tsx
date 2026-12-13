@@ -75,8 +75,8 @@ export function RuleFileImport({
 
   const [initialValues] = useState(() => ({
     name: initial?.name || "",
-    format: initial?.format || "mihomo-yaml",
-    behavior: initial?.behavior || "domain",
+    format: initial?.formats?.[0]?.format || "mihomo-yaml",
+    behavior: initial?.formats?.[0]?.behavior || "domain",
     updatePolicy: initial?.updatePolicy || "pinned",
   }));
   const values = useWatch([], { form, preserve: true });
@@ -131,16 +131,22 @@ export function RuleFileImport({
       const resource = {
         id,
         name: values.name,
-        format: values.format,
-        behavior: values.behavior,
         updatePolicy: values.updatePolicy,
         visibility: "private",
-        digest: values.digest
-          ? values.digest.startsWith("sha256:")
-            ? values.digest
-            : `sha256:${values.digest}`
-          : undefined,
-        ...(mode === "fetch" ? { url: values.url } : {}),
+        formats: [
+          {
+            format: values.format,
+            behavior: values.behavior,
+            location: mode === "fetch" ? "remote" : "local",
+            revision: "",
+            digest: values.digest
+              ? values.digest.startsWith("sha256:")
+                ? values.digest
+                : `sha256:${values.digest}`
+              : "",
+            ...(mode === "fetch" ? { url: values.url } : {}),
+          },
+        ],
       };
       if (mode === "upload" && !file)
         throw new Error("请选择要导入的规则文件。");
@@ -322,9 +328,9 @@ export function RuleFileImport({
             detailsLabel: "查看检查详情",
           } : undefined}
         />}
-        {initial?.acceptedVersion && (
+        {initial?.formats?.[0]?.acceptedVersion && (
           <p className="muted text-sm text-muted-foreground">
-            当前文件 {bytesLabel(initial.sizeBytes)}
+            当前文件 {bytesLabel(initial.formats?.[0]?.sizeBytes)}
             。导入失败时保留已接纳文件，已发布订阅继续使用原文件版本。
           </p>
         )}

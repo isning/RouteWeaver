@@ -151,14 +151,18 @@
   "resources": [
     {
       "id": "work",
-      "revision": "1",
-      "digest": "sha256:e7c992a52f6a83d9e7ee0d13b51f40b03cd6a198ffbecb864822634ee3ac2d85",
-      "format": "mihomo-yaml",
-      "formatVersion": 5,
-      "behavior": "classical",
-      "location": "local",
-      "path": "rules/work.yaml",
-      "updatePolicy": "pinned"
+      "updatePolicy": "pinned",
+      "formats": [
+        {
+          "format": "mihomo-yaml",
+          "formatVersion": 5,
+          "behavior": "classical",
+          "location": "local",
+          "path": "rules/work.yaml",
+          "revision": "1",
+          "digest": "sha256:e7c992a52f6a83d9e7ee0d13b51f40b03cd6a198ffbecb864822634ee3ac2d85"
+        }
+      ]
     }
   ],
   "defaultAction": {

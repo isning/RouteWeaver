@@ -19,7 +19,7 @@ const base: ServerProgram = {
   listener: { id: "entry", name: "Entry", instanceId: "core", connection: { protocol: "socks", host: "0.0.0.0", port: 1080, username: "fixture", password: "listener-fixture-only" } },
   egress: [], resources: [], rules: [], defaultAction: { kind: "direct" },
 };
-const resource: RuleResource = { id: "work", name: "工作域名", revision: "1", digest: `sha256:${"0".repeat(64)}`, format: "sing-box-source", formatVersion: 5, location: "local", path: "rules/work.json", updatePolicy: "pinned" };
+const resource: RuleResource = { id: "work", name: "工作域名", updatePolicy: "pinned", formats: [{ revision: "1", digest: `sha256:${"0".repeat(64)}`, format: "sing-box-source", formatVersion: 5, location: "local", path: "rules/work.json" }] };
 function Harness({ initial, program = base }: { initial: MatchExpression; program?: ServerProgram }) {
   const [match, setMatch] = useState(initial);
   const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false } } }));

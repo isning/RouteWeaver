@@ -175,15 +175,17 @@ it("starts with rules and explicitly creates a candidate group for default traff
 const acceptedResource: RuleResource = {
   id: "work-rules",
   name: "Work rules",
-  revision: "v2",
-  digest: `sha256:${"a".repeat(64)}`,
-  format: "mihomo-text",
-  behavior: "domain",
-  location: "local",
-  path: "rules/work.txt",
   updatePolicy: "pinned",
-  acceptedVersion: "accepted-v2",
-  sizeBytes: 20,
+  formats: [{
+    revision: "v2",
+    digest: `sha256:${"a".repeat(64)}`,
+    format: "mihomo-text",
+    behavior: "domain",
+    location: "local",
+    path: "rules/work.txt",
+    acceptedVersion: "accepted-v2",
+    sizeBytes: 20,
+  }],
 };
 it("selects an accepted rule file and attaches its descriptor in the same draft edit", async () => {
   const profile = fixture();

@@ -1,10 +1,10 @@
 package domain_test
 
 import (
-	"strings"
 	"encoding/base64"
 	"math"
 	"reflect"
+	"strings"
 	"testing"
 
 	"routeweaver/internal/domain"
@@ -13,14 +13,14 @@ import (
 func TestSecurityHardeningDomainValidation(t *testing.T) {
 	t.Run("rule-download-tls-rejects-insecure-skip-verify", func(t *testing.T) {
 		r := domain.RuleResource{
-			ID:     "rs1",
-			Format: "srs",
-			URL:    "https://rules.example/list.srs",
+			ID: "rs1",
+
 			DownloadHTTP: &domain.RuleDownloadHTTP{
 				TLS: &domain.RuleDownloadTLS{
 					InsecureSkipVerify: true,
 				},
-			},
+			}, Formats: []domain.RuleResourceFormat{{Format: "srs",
+				URL: "https://rules.example/list.srs"}},
 		}
 		if err := domain.ValidateRuleResource(r); err == nil {
 			t.Fatal("expected ValidateRuleResource to reject InsecureSkipVerify on rule download TLS")

@@ -159,16 +159,17 @@ describe("Round-3 frontend fixes", () => {
       resources: [
         {
           id: "res1",
-          revision: "rev1",
-          digest: `sha256:${"a".repeat(64)}`,
-          format: "srs",
-          location: "remote",
-          url: "https://example.com/rules.srs",
           updatePolicy: "follow",
           intervalSeconds: 3600,
           downloadVia: { kind: "direct" },
           downloadHTTP: { engine: "go" },
-          variants: [{ format: "srs", url: "https://example.com/rules.srs" }],
+          formats: [{
+            revision: "rev1",
+            digest: `sha256:${"a".repeat(64)}`,
+            format: "srs",
+            location: "remote",
+            url: "https://example.com/rules.srs",
+          }],
         },
       ],
       defaultAction: { kind: "direct" },

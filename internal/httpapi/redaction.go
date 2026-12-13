@@ -133,7 +133,9 @@ func redactTenantRecord(kind string, raw json.RawMessage) json.RawMessage {
 		if json.Unmarshal(raw, &v) != nil {
 			return json.RawMessage(`{}`)
 		}
-		v.URL = redactURL(v.URL)
+		for i := range v.Formats {
+			v.Formats[i].URL = redactURL(v.Formats[i].URL)
+		}
 		b, _ := json.Marshal(resourceMetadata(v))
 		return b
 	case "sources":

@@ -72,18 +72,18 @@ func TestGlobalMihomoTemplateSubStoreRoutingAndNoResolveInvariants(t *testing.T)
 			beh = "ipcidr"
 		}
 		local.Resources = append(local.Resources, domain.RuleResource{
-			ID:              resID,
-			Name:            slot.Name,
-			OwnerID:         "alice",
-			Visibility:      "public",
-			Revision:        "1",
-			Digest:          "sha256:" + strings.Repeat("a", 64),
-			Format:          "mrs",
-			Behavior:        beh,
-			Location:        "remote",
-			URL:             "https://example.com/" + resID + ".mrs",
+			ID:         resID,
+			Name:       slot.Name,
+			OwnerID:    "alice",
+			Visibility: "public",
+
 			UpdatePolicy:    "follow",
-			IntervalSeconds: 86400,
+			IntervalSeconds: 86400, Formats: []domain.RuleResourceFormat{{Revision: "1",
+				Digest:   "sha256:" + strings.Repeat("a", 64),
+				Format:   "mrs",
+				Behavior: beh,
+				Location: "remote",
+				URL:      "https://example.com/" + resID + ".mrs"}},
 		})
 	}
 	inst, err := input.Spec.Instantiate(local, bindings)

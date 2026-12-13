@@ -242,7 +242,7 @@ func (r *ClientRegistry) render(p domain.ClientProfileIR, target Target, mode Ou
 		if !ok {
 			return ClientResult{}, fmt.Errorf("RULE_FORMAT_UNSUPPORTED: resources[%d]; select a compatible file, no inline conversion is performed", i)
 		}
-		if selected.Visibility != "public" && selected.Location == "remote" {
+		if selected.Visibility != "public" && selected.PrimaryFormat().Location == "remote" {
 			return ClientResult{}, fmt.Errorf("PRIVATE_RESOURCE_DELIVERY_UNSUPPORTED: resources[%d] requires authorized local packaging", i)
 		}
 		resolvedResources[i] = selected

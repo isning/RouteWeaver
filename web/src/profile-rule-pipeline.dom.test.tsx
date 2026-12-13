@@ -18,12 +18,14 @@ const sampleResources: RuleResource[] = [
   {
     id: "res-openai",
     name: "OpenAI Rules",
-    location: "remote",
-    format: "mrs",
-    behavior: "domain",
-    revision: "v1",
-    digest: "",
     updatePolicy: "follow",
+    formats: [{
+      location: "remote",
+      format: "mrs",
+      behavior: "domain",
+      revision: "v1",
+      digest: "",
+    }],
   },
 ];
 

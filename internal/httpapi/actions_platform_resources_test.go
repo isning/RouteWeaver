@@ -25,13 +25,13 @@ func (r resourceBudgetReader) TenantGet(owner, kind, id string, out any) error {
 }
 func resourceBudgetFixture(t *testing.T, format string, body []byte) (Profile, resourceBudgetReader, resources.RuleFile) {
 	t.Helper()
-	f, e := resources.AcceptRuleFile(domain.RuleResource{ID: "rules", OwnerID: "owner", Format: format, Behavior: "domain"}, body)
+	f, e := resources.AcceptRuleFile(domain.RuleResource{ID: "rules", OwnerID: "owner", Formats: []domain.RuleResourceFormat{{Format: format, Behavior: "domain"}}}, body)
 	if e != nil {
 		t.Fatal(e)
 	}
 	p := Profile{}
 	p.IR.Resources = []domain.RuleResource{f.Resource}
-	return p, resourceBudgetReader{"owner/resources/rules": ownedRuleResource{RuleResource: f.Resource, RefreshStatus: "accepted"}, "owner/resource-versions/" + f.Resource.AcceptedVersion: f}, f
+	return p, resourceBudgetReader{"owner/resources/rules": ownedRuleResource{RuleResource: f.Resource, RefreshStatus: "accepted"}, "owner/resource-versions/" + f.Resource.PrimaryFormat().AcceptedVersion: f}, f
 }
 func TestWithinPlatformResourceBudgetAcceptedFormats(t *testing.T) {
 	for _, tc := range []struct {
@@ -54,38 +54,40 @@ func TestWithinPlatformResourceBudgetRejectsUnsafeInputs(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			p, r, f := resourceBudgetFixture(t, "mihomo-text", []byte("example.com\n"))
 			h := r["owner/resources/rules"].(ownedRuleResource)
+			f.Resource.Formats = append([]domain.RuleResourceFormat(nil), f.Resource.Formats...)
+			h.Formats = append([]domain.RuleResourceFormat(nil), h.Formats...)
 			switch mode {
 			case "large":
 				f.Body = []byte(strings.Repeat("x", 4097))
-				f.Resource.SizeBytes = 4097
+				f.Resource.Formats[0].SizeBytes = 4097
 			case "zero":
 				f.Body = nil
-				f.Resource.SizeBytes = 0
+				f.Resource.Formats[0].SizeBytes = 0
 			case "yaml":
-				f.Resource.Format = "mihomo-yaml"
+				f.Resource.Formats[0].Format = "mihomo-yaml"
 			case "json":
-				f.Resource.Format = "sing-box-source"
+				f.Resource.Formats[0].Format = "sing-box-source"
 			case "remote":
-				h.Location = "remote"
+				h.Formats[0].Location = "remote"
 			case "head-id":
 				h.ID = "other"
 			case "head-owner":
 				h.OwnerID = "other"
 			case "version-key":
-				f.Resource.AcceptedVersion = "other"
+				f.Resource.Formats[0].AcceptedVersion = "other"
 			case "file-owner":
 				f.Resource.OwnerID = "other"
 			case "file-id":
 				f.Resource.ID = "other"
 			case "size":
-				f.Resource.SizeBytes++
+				f.Resource.Formats[0].SizeBytes++
 			case "head-format":
-				h.Format = "mihomo-yaml"
+				h.Formats[0].Format = "mihomo-yaml"
 				p.IR.Resources[0].UpdatePolicy = "follow"
 			case "failed":
 				h.RefreshStatus = "failed"
 			case "missing":
-				delete(r, "owner/resource-versions/"+f.Resource.AcceptedVersion)
+				delete(r, "owner/resource-versions/"+f.Resource.PrimaryFormat().AcceptedVersion)
 				returnCase := withinPlatformResourceBudget("owner", p, r)
 				if returnCase {
 					t.Fatal("missing accepted")
@@ -97,7 +99,7 @@ func TestWithinPlatformResourceBudgetRejectsUnsafeInputs(t *testing.T) {
 				}
 			}
 			r["owner/resources/rules"] = h
-			r["owner/resource-versions/"+p.IR.Resources[0].AcceptedVersion] = f
+			r["owner/resource-versions/"+p.IR.Resources[0].PrimaryFormat().AcceptedVersion] = f
 			if withinPlatformResourceBudget("owner", p, r) {
 				t.Fatal("unsafe admitted", mode)
 			}
@@ -107,17 +109,16 @@ func TestWithinPlatformResourceBudgetRejectsUnsafeInputs(t *testing.T) {
 func TestWithinPlatformResourceBudgetPinnedVersusFollow(t *testing.T) {
 	p, r, old := resourceBudgetFixture(t, "mihomo-text", []byte("old.example\n"))
 	head := old.Resource
-	head.Digest = ""
-	head.AcceptedVersion = ""
-	head.Revision = ""
-	head.Path = ""
-	head.SizeBytes = 0
+	head.Formats = []domain.RuleResourceFormat{{
+		Format:   old.Resource.PrimaryFormat().Format,
+		Behavior: old.Resource.PrimaryFormat().Behavior,
+	}}
 	newer, e := resources.AcceptRuleFile(head, []byte("new.example\n"))
 	if e != nil {
 		t.Fatal(e)
 	}
 	r["owner/resources/rules"] = ownedRuleResource{RuleResource: newer.Resource, RefreshStatus: "accepted"}
-	r["owner/resource-versions/"+newer.Resource.AcceptedVersion] = newer
+	r["owner/resource-versions/"+newer.Resource.PrimaryFormat().AcceptedVersion] = newer
 	if !withinPlatformResourceBudget("owner", p, r) {
 		t.Fatal("valid old pinned version rejected")
 	}
@@ -125,7 +126,7 @@ func TestWithinPlatformResourceBudgetPinnedVersusFollow(t *testing.T) {
 	if !withinPlatformResourceBudget("owner", p, r) {
 		t.Fatal("current follow rejected")
 	}
-	delete(r, "owner/resource-versions/"+old.Resource.AcceptedVersion)
+	delete(r, "owner/resource-versions/"+old.Resource.PrimaryFormat().AcceptedVersion)
 	if !withinPlatformResourceBudget("owner", p, r) {
 		t.Fatal("follow wrongly needs old version")
 	}
@@ -141,18 +142,17 @@ func TestWithinPlatformResourceBudgetBoundary(t *testing.T) {
 		id := fmt.Sprintf("r%d", i)
 		ref := f.Resource
 		ref.ID = id
-		ref.Digest = ""
-		ref.AcceptedVersion = ""
-		ref.Revision = ""
-		ref.Path = ""
-		ref.SizeBytes = 0
+		ref.Formats = []domain.RuleResourceFormat{{
+			Format:   f.Resource.PrimaryFormat().Format,
+			Behavior: f.Resource.PrimaryFormat().Behavior,
+		}}
 		file, e := resources.AcceptRuleFile(ref, f.Body)
 		if e != nil {
 			t.Fatal(e)
 		}
 		p.IR.Resources = append(p.IR.Resources, file.Resource)
 		r["owner/resources/"+id] = ownedRuleResource{RuleResource: file.Resource}
-		r["owner/resource-versions/"+file.Resource.AcceptedVersion] = file
+		r["owner/resource-versions/"+file.Resource.PrimaryFormat().AcceptedVersion] = file
 	}
 	if !withinPlatformResourceBudget("owner", p, r) {
 		t.Fatal("16KiB boundary rejected")
