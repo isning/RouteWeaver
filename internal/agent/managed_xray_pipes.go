@@ -176,6 +176,11 @@ func ReadManagedSnapshot(ctx context.Context, root string) (entrypolicy.Snapshot
 	return c.Snapshot(ctx)
 }
 func RevokeManagedAccount(ctx context.Context, root, account string) error {
+	if b, err := pipeBroker(root); err == nil {
+		if inv, ok := b.authority.(interface{ InvalidateAccount(string) }); ok {
+			inv.InvalidateAccount(account)
+		}
+	}
 	c, e := pipeControl(root)
 	if e != nil {
 		return e

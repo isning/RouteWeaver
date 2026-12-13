@@ -1223,7 +1223,7 @@
             "path": "/dns-query"
           }
         ],
-        "final": "dns-remote"
+        "final": "dns-local"
       }
     }
   }

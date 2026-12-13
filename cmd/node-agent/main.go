@@ -36,6 +36,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	managedSingBoxBinary := flags.String("managed-sing-box-binary", "", "trusted packaged managed-sing-box executable for host mode")
 	binary := flags.String("binary", "", "absolute trusted native core executable path")
 	maxLease := flags.Duration("max-policy-lease", 0, "explicit maximum policy lease, e.g. 15m (required)")
+	admissionCacheTTL := flags.Duration("admission-cache-ttl", 10*time.Minute, "local admission decision cache TTL (0 disables caching)")
 	allowProcess := flags.Bool("allow-local-process", false, "allow a locally owned core process; does not install a service")
 	service := flags.Bool("service", false, "explicit foreground outbound service until SIGINT/SIGTERM; mutually exclusive with run-for")
 	runFor := flags.Duration("run-for", 0, "supervised session duration, at most 1h; stops owned process on exit")
@@ -95,7 +96,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 			hostCtx, stop = context.WithTimeout(ctx, *runFor)
 		}
 		defer stop()
-		err = agent.RunHostService(hostCtx, agent.HostServiceOptions{ObserveNode: *observeNode, StateDir: *stateDir, MaxLease: *maxLease, AllowProcess: *allowProcess, ManagedXrayBinary: *managedBinary, ManagedSingBoxBinary: *managedSingBoxBinary, Diagnostics: *enableDiagnostics, CoreDiagnostics: *enableCoreDiagnostics, RawCoreLogs: *enableRawCoreLogs, Transport: agent.HTTPTransportOptions{BaseURL: *controlPlane, Token: strings.TrimSpace(string(token)), Scope: agent.Scope{NodeID: *nodeID, InstanceID: "host-agent", EnrollmentEpoch: *epoch}, RequestTimeout: 5 * time.Second, MaxAttempts: 3, Backoff: 250 * time.Millisecond, AllowLoopbackHTTP: *allowLoopbackHTTP}, OnError: func(err error) { fmt.Fprintln(errOut, err) }})
+		err = agent.RunHostService(hostCtx, agent.HostServiceOptions{ObserveNode: *observeNode, StateDir: *stateDir, MaxLease: *maxLease, AdmissionCacheTTL: *admissionCacheTTL, AllowProcess: *allowProcess, ManagedXrayBinary: *managedBinary, ManagedSingBoxBinary: *managedSingBoxBinary, Diagnostics: *enableDiagnostics, CoreDiagnostics: *enableCoreDiagnostics, RawCoreLogs: *enableRawCoreLogs, Transport: agent.HTTPTransportOptions{BaseURL: *controlPlane, Token: strings.TrimSpace(string(token)), Scope: agent.Scope{NodeID: *nodeID, InstanceID: "host-agent", EnrollmentEpoch: *epoch}, RequestTimeout: 5 * time.Second, MaxAttempts: 3, Backoff: 250 * time.Millisecond, AllowLoopbackHTTP: *allowLoopbackHTTP}, OnError: func(err error) { fmt.Fprintln(errOut, err) }})
 		if err != nil {
 			fmt.Fprintln(errOut, err)
 			return 1
@@ -280,7 +281,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 			}
 			defer diagnosticWorker.Close()
 		}
-		final, driverErr := agent.RunDriver(ctx, r, transport, spool, agent.DriverOptions{CoreDiagnostics: coreDiagnostics, RawCoreLogs: rawCoreLogs, Diagnostics: diagnosticWorker, NodeObserver: observer, PollInterval: time.Second, LeaseInterval: 250 * time.Millisecond, MaxRuntime: *runFor, Continuous: *service, OnTransportError: func(e error) { fmt.Fprintln(errOut, e) }})
+		final, driverErr := agent.RunDriver(ctx, r, transport, spool, agent.DriverOptions{CoreDiagnostics: coreDiagnostics, RawCoreLogs: rawCoreLogs, Diagnostics: diagnosticWorker, NodeObserver: observer, PollInterval: time.Second, LeaseInterval: 250 * time.Millisecond, MaxRuntime: *runFor, Continuous: *service, AdmissionCacheTTL: *admissionCacheTTL, OnTransportError: func(e error) { fmt.Fprintln(errOut, e) }})
 		if encode(final) != nil {
 			return 1
 		}

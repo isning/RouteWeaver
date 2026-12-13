@@ -21,9 +21,10 @@ type DriverOptions struct {
 	HeartbeatNow func() time.Time
 	// Continuous explicitly opts into a foreground service until parent cancellation.
 	// Otherwise MaxRuntime must bound the session. These modes are exclusive.
-	Continuous       bool
-	MaxRuntime       time.Duration
-	OnTransportError func(error)
+	Continuous        bool
+	MaxRuntime        time.Duration
+	AdmissionCacheTTL time.Duration
+	OnTransportError  func(error)
 }
 type observationDelivery struct {
 	state State
@@ -71,6 +72,9 @@ func RunDriver(parent context.Context, r *Reconciler, tr ControlPlaneTransport, 
 		authority, ok := tr.(entrypolicy.Admission)
 		if !ok || meter == nil {
 			return State{}, errors.New("managed runtime requires authoritative admission and durable meters")
+		}
+		if o.AdmissionCacheTTL > 0 {
+			authority = NewCachedAdmission(authority, o.AdmissionCacheTTL)
 		}
 		broker, err := StartAdmissionBroker(r.Root(), authority)
 		if err != nil {
