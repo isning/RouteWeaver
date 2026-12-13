@@ -15,6 +15,7 @@ const (
 	PublishedHopManaged            = "managed"
 	PublishedHopConnector          = "connector"
 )
+
 // ForwardingPath is a high-level, user-consumable (or internal) forwarding route
 // decoupled from runtime ServerDeployment units. Multiple forwarding paths may
 // share the same CoreInstance as long as their enabled ManagedEndpoint IDs are
@@ -105,6 +106,7 @@ func InstanceDeploymentID(instanceID string) string {
 	sum := sha256.Sum256([]byte(instanceID))
 	return "instdeploy_" + hex.EncodeToString(sum[:16])
 }
+
 // ToPublishedRoute projects a public ForwardingPath into a PublishedRoute record
 // so entitlements, rates, metering, and client subscriptions resolve it uniformly.
 func (p ForwardingPath) ToPublishedRoute() PublishedRoute {

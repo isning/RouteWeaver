@@ -60,7 +60,7 @@ func (r attributedOutputReader) TenantGet(owner, kind, id string, out any) error
 			return err
 		}
 	}
-	if grant.ID != grantID || grant.UserID != owner || grant.OutputID != r.outputID || grant.OutputRevision != r.attribution.Revision || grant.PublishedRouteID == "" || (grant.ParentGrantID != "" && grant.ParentGrantID != id) {
+	if grant.Revoked || grant.ID != grantID || grant.UserID != owner || grant.OutputID != r.outputID || grant.OutputRevision != r.attribution.Revision || grant.PublishedRouteID == "" || (grant.ParentGrantID != "" && grant.ParentGrantID != id) {
 		return fmt.Errorf("isolated credential does not belong to this output")
 	}
 	// Profile references remain stable; access dependencies below retain the real

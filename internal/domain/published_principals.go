@@ -2,13 +2,13 @@ package domain
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/pem"
 	"fmt"
-	"encoding/hex"
-	"crypto/x509"
-	"crypto/sha256"
 	"net/netip"
 	"strings"
 )

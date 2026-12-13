@@ -27,8 +27,7 @@ cp runtimes/sing-box/README.md "$STAGE/$NAME/MANAGED-SING-BOX.md"
 cp runtimes/xray/THIRD_PARTY_NOTICES.md "$STAGE/$NAME/THIRD_PARTY_NOTICES.md"
 cp -R runtimes/xray/licenses "$STAGE/$NAME/licenses"
 python3 scripts/collect-notices.py "$STAGE/$NAME/licenses/root-and-web" \
-  --binary bin/routeweaver-control-plane --binary bin/routeweaver-node-agent \
-  --binary bin/routeweaver-sing-box
+  --binary bin/routeweaver-control-plane --binary bin/routeweaver-node-agent
 cp -R internal/render/schemas "$STAGE/$NAME/client-schemas"
 cp -R web/dist "$STAGE/$NAME/web/"
 sed -e 's|](verification/|](docs/verification/|g' -e 's|](operations/|](docs/operations/|g' docs/PACKAGE-QUICKSTART.md > "$STAGE/$NAME/README.md"

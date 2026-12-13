@@ -65,7 +65,7 @@ async function readJSON<T>(page: Page, path: string): Promise<T> {
 }
 
 /** Setup only: no editor/save/check/publish interaction under test is seeded. */
-async function seedIndependentOutputs(
+async function seedPublishedOutputs(
   page: Page,
   outputCount = 2,
   withRule = false,
@@ -1049,7 +1049,7 @@ for (const intent of ["endpoint", "direct"] as const) {
 test("enlarged group name keeps its focus ring visible on natural keyboard entry and return", async ({ page }, testInfo) => {
   await openWorkspace(page);
   await page.setViewportSize({ width: 390, height: 844 });
-  const { profile } = await seedIndependentOutputs(page);
+  const { profile } = await seedPublishedOutputs(page);
   const session = await readJSON<{ csrfToken: string }>(page, "/auth/me");
   const saved = await page.request.put(`/api/me/profiles/${profile.id}`, {
     headers: await currentProfileFixtureHeaders(page.request, profile.id, { "X-CSRF-Token": session.csrfToken }),
@@ -1137,7 +1137,7 @@ test("existing strategy groups remain editable and revoked recovery replaces onl
 }, testInfo) => {
   await openWorkspace(page);
   await page.setViewportSize({ width: 1440, height: 900 });
-  const { profile, outputs } = await seedIndependentOutputs(page);
+  const { profile, outputs } = await seedPublishedOutputs(page);
   const [selected, sibling] = outputs;
   const beforeSelected = await frozenState(page, selected.id);
   const beforeSibling = await frozenState(page, sibling.id);
@@ -1441,7 +1441,7 @@ for (const entry of ["workspace", "legacy-profile"] as const) {
     page,
   }, testInfo) => {
     await openWorkspace(page);
-    const { profile, outputs } = await seedIndependentOutputs(page);
+    const { profile, outputs } = await seedPublishedOutputs(page);
     const [laptop, phone] = outputs;
     const selected = entry === "workspace" ? phone : laptop;
     const sibling = entry === "workspace" ? laptop : phone;
@@ -1693,7 +1693,7 @@ test("saving a draft leaves frozen advanced published summary and delivery uncha
   page,
 }, testInfo) => {
   await openWorkspace(page);
-  const { profile, outputs } = await seedIndependentOutputs(page);
+  const { profile, outputs } = await seedPublishedOutputs(page);
   const output = outputs[0];
   const before = await frozenState(page, output.id);
   await page.goto(`/#subscriptions?profile=${profile.id}&output=${output.id}`);
@@ -1810,8 +1810,8 @@ test("invalid and mismatched deep-link scope never silently selects a different 
   page,
 }, testInfo) => {
   await openWorkspace(page);
-  const { profile, outputs } = await seedIndependentOutputs(page);
-  const other = await seedIndependentOutputs(page, 1);
+  const { profile, outputs } = await seedPublishedOutputs(page);
+  const other = await seedPublishedOutputs(page, 1);
   const before = await Promise.all(
     outputs.map((output) => frozenState(page, output.id)),
   );
@@ -2249,7 +2249,7 @@ test("scoped configuration creates one independent second-client subscription an
   page,
 }, testInfo) => {
   await openWorkspace(page);
-  const { profile, outputs } = await seedIndependentOutputs(page, 1);
+  const { profile, outputs } = await seedPublishedOutputs(page, 1);
   const original = outputs[0];
   const beforeOriginal = await frozenState(page, original.id);
   const beforeProfileIds = (
@@ -2407,7 +2407,7 @@ test("same rule counts are not represented as identical routing when rule conten
   page,
 }, testInfo) => {
   await openWorkspace(page);
-  const { profile, outputs } = await seedIndependentOutputs(page, 2, true);
+  const { profile, outputs } = await seedPublishedOutputs(page, 2, true);
   const [selected, sibling] = outputs;
   const before = await frozenState(page, selected.id);
   const beforeSibling = await frozenState(page, sibling.id);

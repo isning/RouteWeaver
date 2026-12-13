@@ -436,5 +436,17 @@
     "rule": "generic-api-key",
     "lineSHA256": "9a6c5f60dfc9d62a1527a075e3bf8bf0ccc12e0d713e256091a874322a00f9ab",
     "reason": "Go dependency module checksum, not a credential; exact line is reviewed."
+  },
+  {
+    "path": "internal/httpapi/service_intent_internal_test.go",
+    "rule": "generic-api-key",
+    "lineSHA256": "5c7241d97e35511544782300cc650e4a7af831a74f4c25e0058b53a8eb234ca2",
+    "reason": "Historical commit 592093e7 sequential hex placeholder (0123...cdef) in unit test fixture; replaced in current source and never used outside local test."
+  },
+  {
+    "path": "internal/httpapi/published_transit_bindings_test.go",
+    "rule": "generic-api-key",
+    "lineSHA256": "4d9fb14b66c806ceb282d964e1685e5037cefaba2bf2968922ad1f689edc84d1",
+    "reason": "Historical commit 592093e7 base64-encoded ASCII 0123456789abcdef test key in unit test fixture; replaced in current source and never used outside local test."
   }
 ]

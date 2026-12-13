@@ -310,8 +310,25 @@ func TestPurgeLegacyAttributionStateCleansRemovedKindsAndOrphanSubGrants(t *test
 			},
 		},
 	}
+	legacyDep := map[string]any{
+		"id":   "dep-legacy",
+		"name": "Legacy Deployment",
+		"ir": domain.ServerDeploymentIR{
+			SchemaVersion: "1.0",
+			Programs: []domain.ServerProgram{
+				{
+					Listener: domain.ManagedEndpoint{ID: "entry"},
+					Principals: []domain.ServerPrincipal{
+						{SubjectID: "keep-base", AccountID: "owner", RouteID: "route"},
+						{SubjectID: "sub-dep-orphan", AccountID: "owner", RouteID: "route"},
+					},
+				},
+			},
+		},
+	}
 	for _, r := range []RecordWrite{
 		{"forwarding-paths", "route", fp},
+		{"server-deployments", "dep-legacy", legacyDep},
 		{TenantKind("owner", "output-attribution-intents"), "out-legacy", map[string]string{"state": "cancelling"}},
 		{"output-attribution-queue", "q-1", map[string]string{"owner": "owner", "outputId": "out-legacy"}},
 		{"principal-delegations", "dep-1", map[string]any{"enabled": true}},
@@ -322,6 +339,11 @@ func TestPurgeLegacyAttributionStateCleansRemovedKindsAndOrphanSubGrants(t *test
 			ID: "orphan-grant", UserID: "owner", RouteID: "route", PublishedRouteID: "route",
 			SubjectID: "sub-orphan", CredentialVersion: "v1", DeploymentID: "path_route",
 			OutputID: "out-legacy", OutputRevision: "rev-legacy", Revoked: false,
+		}},
+		{TenantKind("owner", "platform-entries"), "orphan-dep-grant", admissionGrant{
+			ID: "orphan-dep-grant", UserID: "owner", RouteID: "route", PublishedRouteID: "route",
+			SubjectID: "sub-dep-orphan", CredentialVersion: "v1", DeploymentID: "dep-legacy",
+			OutputID: "out-dep-legacy", OutputRevision: "rev-legacy", Revoked: false,
 		}},
 	} {
 		if e := s.Put(r.Kind, r.ID, r.Value); e != nil {
@@ -364,6 +386,15 @@ func TestPurgeLegacyAttributionStateCleansRemovedKindsAndOrphanSubGrants(t *test
 	}
 	if len(updatedFP.Hops[0].Principals) != 1 || updatedFP.Hops[0].Principals[0].SubjectID != active.SubjectID {
 		t.Fatalf("expected orphan principal stripped from ForwardingPath while preserving active principal, got %+v", updatedFP.Hops[0].Principals)
+	}
+	var updatedDep struct {
+		IR domain.ServerDeploymentIR `json:"ir"`
+	}
+	if err := s.Get("server-deployments", "dep-legacy", &updatedDep); err != nil {
+		t.Fatal(err)
+	}
+	if len(updatedDep.IR.Programs[0].Principals) != 1 || updatedDep.IR.Programs[0].Principals[0].SubjectID != "keep-base" {
+		t.Fatalf("expected orphan principal stripped from ServerDeployment while preserving base principal, got %+v", updatedDep.IR.Programs[0].Principals)
 	}
 	var svcIntent map[string]any
 	if err := s.Get("agent-service-intents", "instance", &svcIntent); err != nil {

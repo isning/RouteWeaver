@@ -40,13 +40,13 @@ type Store struct {
 	offlineBackupPrivate bool
 	db                   *sql.DB
 	readerDB             *sql.DB
-	aead                       cipher.AEAD
-	usageAEAD                  cipher.AEAD
-	usageLookupKey             []byte
-	reviewKey                  []byte
-	liveAEAD                   map[admissionLiveDomain]cipher.AEAD
-	liveLookupKey              map[admissionLiveDomain][]byte
-	mu                         sync.Mutex
+	aead                 cipher.AEAD
+	usageAEAD            cipher.AEAD
+	usageLookupKey       []byte
+	reviewKey            []byte
+	liveAEAD             map[admissionLiveDomain]cipher.AEAD
+	liveLookupKey        map[admissionLiveDomain][]byte
+	mu                   sync.Mutex
 }
 
 func Open(path string, key []byte) (*Store, error) {
@@ -222,6 +222,7 @@ func (s *Store) state() (State, error) {
 	}
 	return st, rows.Err()
 }
+
 // CreateNode requires absence by kind and ID under a database writer reservation.
 // The committed receipt does not depend on a subsequent State read. This creates
 // only the connection record; it does not register or provision a server.

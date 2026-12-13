@@ -324,6 +324,7 @@ func writeAll(w io.Writer, p []byte) error {
 	}
 	return nil
 }
+
 const maxPrivateIPCJSONDepth = 128
 
 func strictJSON(b []byte, out any) error {

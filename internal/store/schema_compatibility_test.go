@@ -3,8 +3,8 @@ package store_test
 import (
 	"bytes"
 	"context"
-	"errors"
 	"database/sql"
+	"errors"
 	"path/filepath"
 	"sync"
 	"testing"

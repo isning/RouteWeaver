@@ -326,4 +326,3 @@ func installZeroBaseline(t *testing.T, s *store.Store, instance string, sample s
 		t.Fatal(err)
 	}
 }
-

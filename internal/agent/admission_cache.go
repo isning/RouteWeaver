@@ -82,19 +82,19 @@ type CachedAdmission struct {
 func NewCachedAdmission(upstream entrypolicy.Admission, ttl time.Duration) *CachedAdmission {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &CachedAdmission{
-		upstream:     upstream,
-		ttl:          ttl,
-		now:          time.Now,
-		maxEntries:   admissionMaxEntries,
-		maxSynthetic: admissionMaxSynthetic,
-		ctx:          ctx,
-		cancel:       cancel,
+		upstream:       upstream,
+		ttl:            ttl,
+		now:            time.Now,
+		maxEntries:     admissionMaxEntries,
+		maxSynthetic:   admissionMaxSynthetic,
+		ctx:            ctx,
+		cancel:         cancel,
 		bindings:       make(map[admissionBindingKey]entrypolicy.Binding),
 		revoked:        make(map[string]time.Time),
 		deniedBindings: make(map[admissionBindingKey]deniedBinding),
-		entries:      make(map[admissionCacheKey]*admissionCacheEntry),
-		inflight:     make(map[admissionCacheKey]*admissionInflight),
-		synthetic:    make(map[string]time.Time),
+		entries:        make(map[admissionCacheKey]*admissionCacheEntry),
+		inflight:       make(map[admissionCacheKey]*admissionInflight),
+		synthetic:      make(map[string]time.Time),
 	}
 }
 
@@ -329,20 +329,20 @@ func (c *CachedAdmission) Acquire(ctx context.Context, req entrypolicy.Admission
 	// 2. Fallback cache hit when bindings were not explicitly synced.
 	if !c.hasSyncedBindings {
 		if e, ok := c.entries[key]; ok && now.Before(e.expiresAt) {
-		base := e.lease
-		if req.PresenceID != "" {
-			c.synthetic[req.PresenceID] = now
-		}
-		needRefresh := now.Sub(e.cachedAt) >= c.ttl/2 && !e.refreshing && !now.Before(e.nextRetry)
-		if needRefresh {
-			e.refreshing = true
-		}
-		gen := c.generation
-		closed := c.closed
-		c.mu.Unlock()
-		if needRefresh && !closed {
-			go c.refreshAsync(key, base.AccountID, req, gen)
-		}
+			base := e.lease
+			if req.PresenceID != "" {
+				c.synthetic[req.PresenceID] = now
+			}
+			needRefresh := now.Sub(e.cachedAt) >= c.ttl/2 && !e.refreshing && !now.Before(e.nextRetry)
+			if needRefresh {
+				e.refreshing = true
+			}
+			gen := c.generation
+			closed := c.closed
+			c.mu.Unlock()
+			if needRefresh && !closed {
+				go c.refreshAsync(key, base.AccountID, req, gen)
+			}
 			return c.syntheticLease(base, req.PresenceID, now), nil
 		}
 	}

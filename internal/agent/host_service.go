@@ -12,19 +12,19 @@ import (
 )
 
 type HostServiceOptions struct {
-	ObserveNode          bool
-	StateDir             string
-	Transport            HTTPTransportOptions
+	ObserveNode           bool
+	StateDir              string
+	Transport             HTTPTransportOptions
 	MaxLease              time.Duration
 	FailOpenOnLeaseExpiry bool
 	AdmissionCacheTTL     time.Duration
-	AllowProcess         bool
-	ManagedXrayBinary    string
-	ManagedSingBoxBinary string
-	Diagnostics          bool
-	CoreDiagnostics      bool
-	RawCoreLogs          bool
-	OnError              func(error)
+	AllowProcess          bool
+	ManagedXrayBinary     string
+	ManagedSingBoxBinary  string
+	Diagnostics           bool
+	CoreDiagnostics       bool
+	RawCoreLogs           bool
+	OnError               func(error)
 }
 
 // RunHostService starts one server agent, including an empty server with no

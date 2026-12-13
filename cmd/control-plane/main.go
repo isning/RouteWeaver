@@ -281,6 +281,11 @@ func run() error {
 			return fmt.Errorf("initialize administrator: %w", e)
 		}
 	}
+	if cleaned, purgeErr := s.PurgeLegacyAttributionState(); purgeErr != nil {
+		log.Printf("Legacy attribution cleanup warning: %v", purgeErr)
+	} else if cleaned > 0 {
+		log.Printf("Purged %d legacy independent-metering records", cleaned)
+	}
 	restoreDir, e := filepath.Abs(filepath.Join(filepath.Dir(*dbPath), "restore-staging"))
 	if e != nil {
 		return fmt.Errorf("resolve restore directory: %w", e)
@@ -397,11 +402,6 @@ func run() error {
 			ipUpdater.Run(ipUpdaterCtx, func(err error) { log.Printf("IP database update warning: %v", err) })
 		}()
 		defer func() { cancelIPUpdater(); <-ipUpdaterDone }()
-	}
-	if cleaned, purgeErr := s.PurgeLegacyAttributionState(); purgeErr != nil {
-		log.Printf("Legacy attribution cleanup warning: %v", purgeErr)
-	} else if cleaned > 0 {
-		log.Printf("Purged %d legacy independent-metering records", cleaned)
 	}
 	subscriptionCtx, cancelSubscriptions := context.WithCancel(ctx)
 	subscriptionsDone := make(chan struct{})

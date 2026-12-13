@@ -50,7 +50,7 @@ func TestWarmNotificationInputsDoNotReadCanonicalLedger(t *testing.T) {
 		t.Fatal(err)
 	}
 	observer.Reset()
-	_, users, err = notificationInputsTest(s, now.Add(2 * time.Minute))
+	_, users, err = notificationInputsTest(s, now.Add(2*time.Minute))
 	if err != nil || users[0].UsedBytes != 4 {
 		t.Fatalf("incremental cross-handle snapshot: %+v %v", users, err)
 	}

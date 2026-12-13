@@ -1057,8 +1057,6 @@ func inverseXrayCIDR(value string) ([]string, error) {
 	return result, nil
 }
 
-
-
 func singboxRuleSets(resources []domain.RuleResource) ([]any, bool, error) {
 	sets := []any{}
 	remote := false

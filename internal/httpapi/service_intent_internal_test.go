@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -21,7 +22,7 @@ func TestInstanceDeploymentHeartbeatWriterFenceConflictNeverReturnsPolicyRefresh
 	}
 	defer s.Close()
 
-	adminToken := "0123456789abcdef0123456789abcdef"
+	adminToken := strings.Repeat("ab", 16)
 	h := &server{s: s, opts: Options{AdminToken: adminToken}}
 
 	now := time.Now().UTC().Truncate(time.Second)

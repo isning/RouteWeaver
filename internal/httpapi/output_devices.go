@@ -186,7 +186,7 @@ func (h *server) registerSubscriptionDevice(w http.ResponseWriter, r *http.Reque
 			fail(w, http.StatusServiceUnavailable, "subscription device limit could not be checked")
 			return false
 		}
-		
+
 		now := time.Now().UTC()
 		found := false
 		for index := range set.Devices {

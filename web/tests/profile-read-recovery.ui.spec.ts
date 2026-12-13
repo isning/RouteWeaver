@@ -62,7 +62,6 @@ async function fixture(page: Page, baseURL: string | undefined) {
     "/api/me/sources": [], "/api/me/collections": [], "/api/me/resources": [],
     "/api/me/platform-entries": [], "/api/me/notifications": [],
     "/api/me/openvpn-entries": [],
-    "/api/me/outputs/independent": { items: [] },
   };
   const ledger = {
     profileReads: 0, failedProfileReads: 0, recoveredProfileReads: 0, reveals: 0, saves: 0,

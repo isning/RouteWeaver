@@ -492,26 +492,26 @@ func (SingBoxClient) renderClient(p domain.ClientProfileIR, target Target, mode 
 			dnsConfig["fakeip"] = fakeip
 		}
 		if p.Runtime.DNS != nil && len(p.Runtime.DNS.Rules) > 0 {
-		rules := make([]any, 0, len(p.Runtime.DNS.Rules))
-		for _, rule := range domain.OrderedDNSRules(p.Runtime.DNS.Rules) {
-			matchField := map[string]any{"domain": []string{strings.ToLower(strings.TrimSuffix(rule.Domain, "."))}}
-			switch rule.Match {
-			case "domain-suffix":
-				matchField = map[string]any{"domain_suffix": []string{"." + strings.ToLower(strings.TrimSuffix(rule.Domain, "."))}}
-			case "domain-keyword":
-				matchField = map[string]any{"domain_keyword": []string{strings.ToLower(strings.TrimSuffix(rule.Domain, "."))}}
-			case "domain-regex":
-				matchField = map[string]any{"domain_regex": []string{rule.Domain}}
+			rules := make([]any, 0, len(p.Runtime.DNS.Rules))
+			for _, rule := range domain.OrderedDNSRules(p.Runtime.DNS.Rules) {
+				matchField := map[string]any{"domain": []string{strings.ToLower(strings.TrimSuffix(rule.Domain, "."))}}
+				switch rule.Match {
+				case "domain-suffix":
+					matchField = map[string]any{"domain_suffix": []string{"." + strings.ToLower(strings.TrimSuffix(rule.Domain, "."))}}
+				case "domain-keyword":
+					matchField = map[string]any{"domain_keyword": []string{strings.ToLower(strings.TrimSuffix(rule.Domain, "."))}}
+				case "domain-regex":
+					matchField = map[string]any{"domain_regex": []string{rule.Domain}}
+				}
+				dnsRule := map[string]any{"action": "route", "server": rule.Server}
+				if len(rule.Addresses) > 0 {
+					dnsRule["server"] = staticHostTag
+				}
+				for key, value := range matchField {
+					dnsRule[key] = value
+				}
+				rules = append(rules, dnsRule)
 			}
-			dnsRule := map[string]any{"action": "route", "server": rule.Server}
-			if len(rule.Addresses) > 0 {
-				dnsRule["server"] = staticHostTag
-			}
-			for key, value := range matchField {
-				dnsRule[key] = value
-			}
-			rules = append(rules, dnsRule)
-		}
 			dnsConfig["rules"] = rules
 		}
 		config["dns"] = dnsConfig

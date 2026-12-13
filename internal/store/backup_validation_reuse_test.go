@@ -111,5 +111,4 @@ func TestBackupRelationshipLookupReuseRetainsValidationAndFreshness(t *testing.T
 		t.Fatalf("retry after cancellation: %v", err)
 	}
 
-
 }

@@ -174,6 +174,7 @@ func (r *Reconciler) fail(phase, code string, err error) (State, error) {
 	}
 	return r.out(err)
 }
+
 type persistStateKey struct {
 	phase            string
 	code             string
@@ -390,7 +391,9 @@ func (r *Reconciler) Submit(ctx context.Context, d Desired) (State, error) {
 	if err = verifyStage(r.root, stage, d); err != nil {
 		return r.fail(Blocked, "staged_artifact_changed", err)
 	}
-	if verified, ok := a.(interface{ verifyPreparedActivation(context.Context, Staged) error }); ok {
+	if verified, ok := a.(interface {
+		verifyPreparedActivation(context.Context, Staged) error
+	}); ok {
 		if err, restrictionUnknown := r.awaitPreparationStatusLocked(ctx, func(ctx context.Context) error { return verified.verifyPreparedActivation(ctx, staged) }); err != nil {
 			if restrictionUnknown {
 				return r.fail(Unknown, "activation_input_policy_restriction_unknown", err)

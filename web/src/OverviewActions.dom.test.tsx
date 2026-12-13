@@ -112,7 +112,7 @@ it("deduplicates candidate plus failure by source and links a failed rule to its
         name: "规则",
         canRefresh: true,
         refreshStatus: "failed",
-        acceptedVersion: "v1",
+        formats: [{ format: "yaml", acceptedVersion: "v1" }],
       },
     ],
   });
@@ -120,7 +120,7 @@ it("deduplicates candidate plus failure by source and links a failed rule to its
   expect(go).toHaveBeenCalledWith("#resources?resource=r");
   expect(screen.getAllByRole("button", { name: "检查来源" })).toHaveLength(1);
   expect(screen.queryByRole("button", { name: "查看变化" })).toBeNull();
-  expect(screen.getByText("仍使用上次接纳的规则。")).toBeTruthy();
+  expect(screen.getByText("仍使用上次保存的规则。")).toBeTruthy();
 });
 
 const quotaOverview = {

@@ -433,6 +433,11 @@ func (s *Store) PurgeLegacyAttributionState() (int, error) {
 	peRows.Close()
 
 	dirtyPaths := map[string]*domain.ForwardingPath{}
+	type rawDeploymentDoc struct {
+		doc map[string]any
+		ir  domain.ServerDeploymentIR
+	}
+	dirtyDeployments := map[string]*rawDeploymentDoc{}
 	now := time.Now().UTC()
 	for _, r := range entryRows {
 		owner, tail, ok := strings.Cut(strings.TrimPrefix(r.kind, "tenant/"), "/")
@@ -474,52 +479,108 @@ func (s *Store) PurgeLegacyAttributionState() (int, error) {
 		cleaned++
 
 		pubRouteID, _ := gMap["publishedRouteId"].(string)
+		deploymentID, _ := gMap["deploymentId"].(string)
 		subjectID, _ := gMap["subjectId"].(string)
 		routeID, _ := gMap["routeId"].(string)
-		if pubRouteID == "" || subjectID == "" {
+		if subjectID == "" {
 			continue
 		}
-		fp := dirtyPaths[pubRouteID]
-		if fp == nil {
-			var loaded domain.ForwardingPath
-			if s.getTx(tx, "forwarding-paths", pubRouteID, &loaded) == nil {
-				fp = &loaded
-				dirtyPaths[pubRouteID] = fp
-			}
-		}
-		if fp != nil {
-			changed := false
-			for i := range fp.Hops {
-				hop := &fp.Hops[i]
-				filtered := hop.Principals[:0]
-				for _, pr := range hop.Principals {
-					if pr.SubjectID == subjectID && (routeID == "" || pr.RouteID == routeID) {
-						changed = true
-						continue
-					}
-					filtered = append(filtered, pr)
+		if pubRouteID != "" {
+			fp := dirtyPaths[pubRouteID]
+			if fp == nil {
+				var loaded domain.ForwardingPath
+				if s.getTx(tx, "forwarding-paths", pubRouteID, &loaded) == nil {
+					fp = &loaded
+					dirtyPaths[pubRouteID] = fp
 				}
-				hop.Principals = filtered
-				if len(hop.Connectors) > 0 && i+1 < len(fp.Hops) && fp.Hops[i+1].Kind == domain.PublishedHopManaged {
-					targetConn := legacyTransitConnectorID(subjectID, fp.Hops[i+1].EndpointID)
-					conns := hop.Connectors[:0]
-					for _, c := range hop.Connectors {
-						if c.ID == targetConn {
+			}
+			if fp != nil {
+				changed := false
+				for i := range fp.Hops {
+					hop := &fp.Hops[i]
+					filtered := hop.Principals[:0]
+					for _, pr := range hop.Principals {
+						if pr.SubjectID == subjectID && (routeID == "" || pr.RouteID == routeID) {
 							changed = true
 							continue
 						}
-						conns = append(conns, c)
+						filtered = append(filtered, pr)
 					}
-					hop.Connectors = conns
+					hop.Principals = filtered
+					if len(hop.Connectors) > 0 && i+1 < len(fp.Hops) && fp.Hops[i+1].Kind == domain.PublishedHopManaged {
+						targetConn := legacyTransitConnectorID(subjectID, fp.Hops[i+1].EndpointID)
+						conns := hop.Connectors[:0]
+						for _, c := range hop.Connectors {
+							if c.ID == targetConn {
+								changed = true
+								continue
+							}
+							conns = append(conns, c)
+						}
+						hop.Connectors = conns
+					}
+				}
+				if changed {
+					fp.UpdatedAt = now
 				}
 			}
-			if changed {
-				fp.UpdatedAt = now
+		}
+		if deploymentID != "" && !strings.HasPrefix(deploymentID, "path_") {
+			dep := dirtyDeployments[deploymentID]
+			if dep == nil {
+				var doc map[string]any
+				if s.getTx(tx, "server-deployments", deploymentID, &doc) == nil {
+					if irRaw, err := json.Marshal(doc["ir"]); err == nil {
+						var ir domain.ServerDeploymentIR
+						if json.Unmarshal(irRaw, &ir) == nil {
+							dep = &rawDeploymentDoc{doc: doc, ir: ir}
+							dirtyDeployments[deploymentID] = dep
+						}
+					}
+				}
+			}
+			if dep != nil {
+				changed := false
+				for i := range dep.ir.Programs {
+					prog := &dep.ir.Programs[i]
+					filtered := prog.Principals[:0]
+					removedRefs := map[string]bool{}
+					for _, pr := range prog.Principals {
+						if pr.SubjectID == subjectID && (routeID == "" || pr.RouteID == routeID) {
+							changed = true
+							if pr.Action.Kind == "forward" && strings.HasPrefix(pr.Action.Ref, "transit_") {
+								removedRefs[pr.Action.Ref] = true
+							}
+							continue
+						}
+						filtered = append(filtered, pr)
+					}
+					prog.Principals = filtered
+					if len(removedRefs) > 0 && len(prog.Connectors) > 0 {
+						conns := prog.Connectors[:0]
+						for _, c := range prog.Connectors {
+							if removedRefs[c.ID] {
+								continue
+							}
+							conns = append(conns, c)
+						}
+						prog.Connectors = conns
+					}
+				}
+				if changed {
+					dep.doc["ir"] = dep.ir
+					dep.doc["updatedAt"] = now
+				}
 			}
 		}
 	}
 	for id, fp := range dirtyPaths {
 		if err = s.putTx(tx, "forwarding-paths", id, *fp); err != nil {
+			return 0, err
+		}
+	}
+	for id, dep := range dirtyDeployments {
+		if err = s.putTx(tx, "server-deployments", id, dep.doc); err != nil {
 			return 0, err
 		}
 	}

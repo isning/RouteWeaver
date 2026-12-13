@@ -141,10 +141,10 @@ func TestInspectNodesOnlyExtendedProtocols(t *testing.T) {
 		Revision:      "1",
 		Endpoints: []domain.ClientEndpoint{
 			{
-				ID:      "wg1",
-				OwnerID: "owner-1",
-				Origin:  "imported",
-				Name:    "WG Node",
+				ID:         "wg1",
+				OwnerID:    "owner-1",
+				Origin:     "imported",
+				Name:       "WG Node",
 				Connection: domain.Connection{Protocol: "wireguard", Host: "198.51.100.1", Port: 51820},
 				WireGuard: &domain.WireGuardOptions{
 					PrivateKey: wgPriv,

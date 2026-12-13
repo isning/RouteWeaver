@@ -149,7 +149,6 @@ const fixtures: Record<string, unknown> = {
   "/auth/sessions": [],
   "/admin/accounts": [],
   "/me/outputs": outputs,
-  "/me/outputs/independent": { items: [] },
   "/me/insights": { asOf: "2026-11-14T08:00:00Z", timezone: "UTC+8", daily: [], routes: [], admission: { available: false, asOf: "2026-11-14T08:00:00Z", maxLeaseSeconds: 0, onlineIps: [], activeStreams: 0 }, limits: { onlineIpLimit: 0, connectionLimit: 0, entryRateBps: 0 } },
   "/me/subscription-fetches": { items: [], collectionStartedAt: null },
   "/me/openvpn-entries": [],

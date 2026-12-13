@@ -107,10 +107,19 @@ func TestSecurityHardeningRenderFixes(t *testing.T) {
 			mutate func(*domain.OpenVPNClientOptions)
 		}{
 			{"CertificatePath", func(o *domain.OpenVPNClientOptions) { o.TLS.CertificatePath = "/etc/ca.pem" }},
-			{"ClientCertificatePath", func(o *domain.OpenVPNClientOptions) { o.TLS.ClientCertificatePath = "/etc/c.pem"; o.TLS.ClientKeyPath = "/etc/k.pem" }},
+			{"ClientCertificatePath", func(o *domain.OpenVPNClientOptions) {
+				o.TLS.ClientCertificatePath = "/etc/c.pem"
+				o.TLS.ClientKeyPath = "/etc/k.pem"
+			}},
 			{"CRLPath", func(o *domain.OpenVPNClientOptions) { o.TLS.CRLPath = "/etc/crl.pem" }},
-			{"ControlWrap.KeyPath", func(o *domain.OpenVPNClientOptions) { o.TLS.ControlWrap = &domain.OpenVPNControlWrap{Type: "tls_crypt", KeyPath: "/etc/ta.key"} }},
-			{"StaticKeyPath", func(o *domain.OpenVPNClientOptions) { o.Mode = "static_key"; o.TLS = nil; o.StaticKeyPath = "/etc/static.key" }},
+			{"ControlWrap.KeyPath", func(o *domain.OpenVPNClientOptions) {
+				o.TLS.ControlWrap = &domain.OpenVPNControlWrap{Type: "tls_crypt", KeyPath: "/etc/ta.key"}
+			}},
+			{"StaticKeyPath", func(o *domain.OpenVPNClientOptions) {
+				o.Mode = "static_key"
+				o.TLS = nil
+				o.StaticKeyPath = "/etc/static.key"
+			}},
 			{"ProtectPath", func(o *domain.OpenVPNClientOptions) { o.ProtectPath = "/var/run/protect.sock" }},
 		}
 		for _, tc := range pathMutators {

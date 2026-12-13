@@ -88,8 +88,8 @@ func TestXrayServerBalancerTagClonedUnderHasListenerReject(t *testing.T) {
 		CredentialVersion: "v1",
 		PolicyRevision:    "rev1",
 		CycleID:           "cycle-1",
-		Credential: domain.PrincipalCredential{Username: "sub_bal_user", Password: "pw_bal"},
-		Action:     domain.ActionRef{Kind: "balancer", Ref: "bal1"},
+		Credential:        domain.PrincipalCredential{Username: "sub_bal_user", Password: "pw_bal"},
+		Action:            domain.ActionRef{Kind: "balancer", Ref: "bal1"},
 	}}
 	p.Rules = []domain.PolicyRule{
 		{ID: "r-reject", Match: domain.MatchExpression{Op: "domain", Value: "blocked.example"}, Action: domain.ActionRef{Kind: "reject"}},

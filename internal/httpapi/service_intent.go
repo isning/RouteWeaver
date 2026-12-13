@@ -262,6 +262,7 @@ func (h *server) processServiceHeartbeat(enrollment Enrollment, fact controlprot
 	}
 	return result, e
 }
+
 const maxServiceRecoveryBackoff = 5 * time.Minute
 
 func serviceRecoveryBackoff(attempts int) time.Duration {

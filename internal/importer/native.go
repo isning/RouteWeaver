@@ -30,16 +30,16 @@ type mihomoNode struct {
 	IdleSessionCheckInterval int             `json:"idle-session-check-interval"`
 	IdleSessionTimeout       int             `json:"idle-session-timeout"`
 	MinIdleSession           int             `json:"min-idle-session"`
-	UDP               *bool           `json:"udp"`
-	SkipCertVerify    *bool           `json:"skip-cert-verify"`
-	Obfs              string          `json:"obfs"`
-	ObfsPassword      string          `json:"obfs-password"`
-	ObfsMinPacketSize int             `json:"obfs-min-packet-size"`
-	ObfsMaxPacketSize int             `json:"obfs-max-packet-size"`
-	Up                json.RawMessage `json:"up"`
-	Down              json.RawMessage `json:"down"`
-	Ports             string          `json:"ports"`
-	HopInterval       int             `json:"hop-interval"`
+	UDP                      *bool           `json:"udp"`
+	SkipCertVerify           *bool           `json:"skip-cert-verify"`
+	Obfs                     string          `json:"obfs"`
+	ObfsPassword             string          `json:"obfs-password"`
+	ObfsMinPacketSize        int             `json:"obfs-min-packet-size"`
+	ObfsMaxPacketSize        int             `json:"obfs-max-packet-size"`
+	Up                       json.RawMessage `json:"up"`
+	Down                     json.RawMessage `json:"down"`
+	Ports                    string          `json:"ports"`
+	HopInterval              int             `json:"hop-interval"`
 
 	AlterID           *int     `json:"alterId"`
 	PacketEncoding    string   `json:"packet-encoding"`

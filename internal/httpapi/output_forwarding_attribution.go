@@ -34,7 +34,6 @@ type plannedOutputAttribution struct {
 type eligibleAttributionTarget struct {
 	baseID       string
 	baseGrant    PublicEntryGrant
-	isPath       bool
 	pathID       string
 	deploymentID string
 	route        domain.PublishedRoute
@@ -45,12 +44,6 @@ type eligibleAttributionTarget struct {
 
 type mutablePathState struct {
 	fp      domain.ForwardingPath
-	raw     json.RawMessage
-	changed bool
-}
-
-type mutableDeploymentState struct {
-	dep     ServerDeployment
 	raw     json.RawMessage
 	changed bool
 }
@@ -129,27 +122,6 @@ func (h *server) planOutputAttribution(owner string, candidate Output, existing 
 		return st, nil
 	}
 
-	deploymentsByID := map[string]*mutableDeploymentState{}
-	loadDeployment := func(depID string) (*mutableDeploymentState, error) {
-		if st, ok := deploymentsByID[depID]; ok {
-			return st, nil
-		}
-		var raw json.RawMessage
-		if err := h.s.Get("server-deployments", depID, &raw); err != nil {
-			return nil, err
-		}
-		var dep ServerDeployment
-		if err := json.Unmarshal(raw, &dep); err != nil {
-			return nil, err
-		}
-		st := &mutableDeploymentState{dep: dep, raw: raw}
-		deploymentsByID[depID] = st
-		return st, nil
-	}
-
-	pubRoutesRawByID := map[string]json.RawMessage{}
-	pubRoutesByID := map[string]domain.PublishedRoute{}
-
 	seenBase := map[string]bool{}
 	eligible := []eligibleAttributionTarget{}
 	for _, baseID := range p.PlatformEntryIDs {
@@ -165,116 +137,50 @@ func (h *server) planOutputAttribution(owner string, candidate Output, existing 
 			continue
 		}
 		routeID := baseGrant.PublishedRouteID
-		if st, err := loadPath(routeID); err == nil {
-			fp := resolveForwardingPathAddresses(st.fp, endpoints, instances, hosts)
-			if fp.Exposure != "" && fp.Exposure != domain.ForwardingPathExposurePublic {
-				continue
-			}
-			route := fp.ToPublishedRoute()
-			if len(route.EndpointIDs) == 0 {
-				continue
-			}
-			epList := make([]domain.ManagedEndpoint, 0, len(route.EndpointIDs))
-			allFound := true
-			for _, eid := range route.EndpointIDs {
-				ep, ok := endpoints[eid]
-				if !ok {
-					allFound = false
-					break
-				}
-				epList = append(epList, ep)
-			}
-			if !allFound {
-				continue
-			}
-			entryEP := epList[0]
-			entryInst, ok := instances[entryEP.InstanceID]
-			if !ok {
-				continue
-			}
-			if !supportsManagedMultiPrincipal(entryInst, entryEP) {
-				continue
-			}
-			eligible = append(eligible, eligibleAttributionTarget{
-				baseID:       baseID,
-				baseGrant:    baseGrant,
-				isPath:       true,
-				pathID:       fp.ID,
-				deploymentID: domain.PathDeploymentID(fp.ID),
-				route:        route,
-				entryEP:      entryEP,
-				entryInst:    entryInst,
-				epList:       epList,
-			})
-			continue
-		} else if !errors.Is(err, store.ErrNotFound) {
-			return nil, err
-		}
-
-		// Fallback for monolithic ServerDeployment-backed PublishedRoute fixtures.
-		var routeRaw json.RawMessage
-		if err := h.s.Get("published-routes", routeID, &routeRaw); err != nil {
-			if errors.Is(err, store.ErrNotFound) {
-				continue
-			}
-			return nil, err
-		}
-		var route domain.PublishedRoute
-		if err := json.Unmarshal(routeRaw, &route); err != nil {
-			return nil, err
-		}
-		depID := route.DeploymentID
-		if depID == "" || strings.HasPrefix(depID, "path_") || strings.HasPrefix(depID, "instdeploy_") {
-			continue
-		}
-		depState, err := loadDeployment(depID)
+		st, err := loadPath(routeID)
 		if err != nil {
 			if errors.Is(err, store.ErrNotFound) {
 				continue
 			}
 			return nil, err
 		}
-		var entryProg *domain.ServerProgram
-		for i := range depState.dep.IR.Programs {
-			prog := &depState.dep.IR.Programs[i]
-			if prog.Listener.ID == route.Path.Entry {
-				entryProg = prog
-				break
-			}
+		fp := resolveForwardingPathAddresses(st.fp, endpoints, instances, hosts)
+		if fp.Exposure != "" && fp.Exposure != domain.ForwardingPathExposurePublic {
+			continue
 		}
-		if entryProg == nil || !supportsManagedMultiPrincipal(entryProg.Instance, entryProg.Listener) {
+		route := fp.ToPublishedRoute()
+		if len(route.EndpointIDs) == 0 {
 			continue
 		}
 		epList := make([]domain.ManagedEndpoint, 0, len(route.EndpointIDs))
 		allFound := true
 		for _, eid := range route.EndpointIDs {
-			var found *domain.ManagedEndpoint
-			for j := range depState.dep.IR.Programs {
-				if depState.dep.IR.Programs[j].Listener.ID == eid {
-					copyEP := depState.dep.IR.Programs[j].Listener
-					found = &copyEP
-					break
-				}
-			}
-			if found == nil {
+			ep, ok := endpoints[eid]
+			if !ok {
 				allFound = false
 				break
 			}
-			epList = append(epList, *found)
+			epList = append(epList, ep)
 		}
 		if !allFound {
 			continue
 		}
-		pubRoutesRawByID[route.ID] = routeRaw
-		pubRoutesByID[route.ID] = route
+		entryEP := epList[0]
+		entryInst, ok := instances[entryEP.InstanceID]
+		if !ok {
+			continue
+		}
+		if !supportsManagedMultiPrincipal(entryInst, entryEP) {
+			continue
+		}
 		eligible = append(eligible, eligibleAttributionTarget{
 			baseID:       baseID,
 			baseGrant:    baseGrant,
-			isPath:       false,
-			deploymentID: depID,
+			pathID:       fp.ID,
+			deploymentID: domain.PathDeploymentID(fp.ID),
 			route:        route,
-			entryEP:      entryProg.Listener,
-			entryInst:    entryProg.Instance,
+			entryEP:      entryEP,
+			entryInst:    entryInst,
 			epList:       epList,
 		})
 	}
@@ -302,18 +208,10 @@ func (h *server) planOutputAttribution(owner string, candidate Output, existing 
 				reusable = false
 				break
 			}
-			if target.isPath {
-				st, err := loadPath(target.pathID)
-				if err != nil || len(st.fp.Hops) == 0 || !principalExists(st.fp.Hops[0].Principals, subGrant.SubjectID, subGrant.RouteID) {
-					reusable = false
-					break
-				}
-			} else {
-				st, err := loadDeployment(target.deploymentID)
-				if err != nil || !principalExistsInDeployment(st.dep.IR, target.entryInst.ID, target.entryEP.ID, subGrant.SubjectID, subGrant.RouteID) {
-					reusable = false
-					break
-				}
+			st, err := loadPath(target.pathID)
+			if err != nil || len(st.fp.Hops) == 0 || !principalExists(st.fp.Hops[0].Principals, subGrant.SubjectID, subGrant.RouteID) {
+				reusable = false
+				break
 			}
 		}
 		if reusable {
@@ -369,13 +267,8 @@ func (h *server) planOutputAttribution(owner string, candidate Output, existing 
 						st.changed = true
 						st.fp.UpdatedAt = now
 					}
-				} else if errors.Is(err, store.ErrNotFound) && oldGrant.DeploymentID != "" && !strings.HasPrefix(oldGrant.DeploymentID, "path_") {
-					if depSt, dErr := loadDeployment(oldGrant.DeploymentID); dErr == nil {
-						if stripPrincipalFromDeployment(&depSt.dep.IR, oldGrant) {
-							depSt.changed = true
-							depSt.dep.UpdatedAt = now
-						}
-					}
+				} else if !errors.Is(err, store.ErrNotFound) {
+					return nil, err
 				}
 			}
 			if !oldGrant.Revoked {
@@ -393,7 +286,7 @@ func (h *server) planOutputAttribution(owner string, candidate Output, existing 
 		}
 	}
 
-	// 2. Mint fresh isolated per-output sub-grants for all eligible managed entries.
+	// 2. Mint fresh isolated per-output sub-grants for all eligible ForwardingPath entries.
 	if len(eligible) > 0 {
 		overview, err := h.overview(owner, now)
 		if err != nil {
@@ -466,203 +359,134 @@ func (h *server) planOutputAttribution(owner string, candidate Output, existing 
 			}
 			issuedCredSeen[issuedID] = true
 
-			var clientConn domain.Connection
-			var routeAction domain.ActionRef
+			st, err := loadPath(target.pathID)
+			if err != nil {
+				return nil, err
+			}
+			selfOwnerKey := st.fp.ID + "\x00" + subjectID
+			if entryKey := principalCredentialIdentityKey(target.entryEP.Connection.Protocol, cred); entryKey != "" {
+				if prior, taken := usedCredOwners[target.entryEP.ID][entryKey]; taken && prior != selfOwnerKey {
+					return nil, fmt.Errorf("entry listener credential collision")
+				}
+				recordCredOwner(target.entryEP.ID, entryKey, selfOwnerKey)
+			}
+
+			hopOwnedConnectors := make([]map[string]bool, len(st.fp.Hops))
+			for i, hop := range st.fp.Hops {
+				if hop.Kind != domain.PublishedHopManaged {
+					continue
+				}
+				owned := make(map[string]bool, len(hop.Connectors))
+				for _, c := range hop.Connectors {
+					if strings.HasPrefix(c.ID, "hop_") {
+						continue
+					}
+					if _, isGlobal := nodes[c.ID]; isGlobal {
+						continue
+					}
+					owned[c.ID] = true
+				}
+				hopOwnedConnectors[i] = owned
+			}
+
+			resolvedFP := resolveForwardingPathAddresses(st.fp, endpoints, instances, hosts)
+			synthesized, err := synthesizePathPrograms(resolvedFP, instances, endpoints, hosts, nodes)
+			if err != nil {
+				return nil, err
+			}
+			tempIR := domain.ServerDeploymentIR{
+				SchemaVersion:    "1.0",
+				ID:               domain.PathDeploymentID(st.fp.ID),
+				TopologyRevision: "temp",
+				Programs:         synthesized,
+			}
+			defaultAction := tempIR.Programs[0].DefaultAction
+			if defaultAction.Kind == "" {
+				defaultAction = domain.ActionRef{Kind: "direct"}
+			}
+			policyRev := "pathpol_" + auth.Digest(st.fp.ID + "\x00" + credVer)[:24]
+			principal := domain.ServerPrincipal{
+				SubjectID:         subjectID,
+				AccountID:         owner,
+				RouteID:           target.route.ID,
+				CredentialVersion: credVer,
+				Credential:        cred,
+				Action:            defaultAction,
+				PolicyRevision:    policyRev,
+				CycleID:           cycleID,
+			}
+			clientConn, err := domain.PublicPrincipalConnectionForPrograms(target.route, target.entryEP, tempIR.Programs, principal)
+			if err != nil {
+				return nil, err
+			}
 			var transitBindings []TransitCredentialBinding
 			var transitRecords []issuedTransitCredential
-			var policyRev string
-
-			if target.isPath {
-				st, err := loadPath(target.pathID)
+			if len(target.epList) >= 2 {
+				action, bindings, issued, err := h.provisionPublishedTransit(&tempIR, target.route, target.epList, principal, defaultAction)
 				if err != nil {
 					return nil, err
 				}
-				selfOwnerKey := st.fp.ID + "\x00" + subjectID
-				if entryKey := principalCredentialIdentityKey(target.entryEP.Connection.Protocol, cred); entryKey != "" {
-					if prior, taken := usedCredOwners[target.entryEP.ID][entryKey]; taken && prior != selfOwnerKey {
-						return nil, fmt.Errorf("entry listener credential collision")
+				lastProg := &tempIR.Programs[len(tempIR.Programs)-1]
+				if lastProg.Listener.Authentication == "principals" {
+					exitAction := lastProg.DefaultAction
+					if exitAction.Kind == "" {
+						exitAction = domain.ActionRef{Kind: "direct"}
 					}
-					recordCredOwner(target.entryEP.ID, entryKey, selfOwnerKey)
+					setRoutePrincipalAction(lastProg, principal, exitAction)
+					for bi := range bindings {
+						if bindings[bi].EndpointID == lastProg.Listener.ID {
+							bindings[bi].Action = exitAction
+						}
+					}
 				}
-
-				hopOwnedConnectors := make([]map[string]bool, len(st.fp.Hops))
-				for i, hop := range st.fp.Hops {
-					if hop.Kind != domain.PublishedHopManaged {
-						continue
+				for _, rec := range issued {
+					if tEP, ok := endpoints[rec.EndpointID]; ok {
+						if tKey := principalCredentialIdentityKey(tEP.Connection.Protocol, rec.Credential); tKey != "" {
+							if prior, taken := usedCredOwners[tEP.ID][tKey]; taken && prior != selfOwnerKey {
+								return nil, fmt.Errorf("transit listener credential collision")
+							}
+							recordCredOwner(tEP.ID, tKey, selfOwnerKey)
+						}
 					}
-					owned := make(map[string]bool, len(hop.Connectors))
-					for _, c := range hop.Connectors {
+				}
+				principal.Action = action
+				transitBindings = bindings
+				transitRecords = issued
+			}
+			tempIR.Programs[0].Principals = append(tempIR.Programs[0].Principals, principal)
+
+			progByEndpoint := map[string]domain.ServerProgram{}
+			for _, prog := range tempIR.Programs {
+				progByEndpoint[prog.Listener.ID] = prog
+			}
+			for i := range st.fp.Hops {
+				if st.fp.Hops[i].Kind != domain.PublishedHopManaged {
+					continue
+				}
+				if prog, ok := progByEndpoint[st.fp.Hops[i].EndpointID]; ok {
+					st.fp.Hops[i].Principals = prog.Principals
+					owned := hopOwnedConnectors[i]
+					persisted := make([]domain.ServerConnector, 0, len(prog.Connectors))
+					for _, c := range prog.Connectors {
 						if strings.HasPrefix(c.ID, "hop_") {
 							continue
 						}
 						if _, isGlobal := nodes[c.ID]; isGlobal {
 							continue
 						}
-						owned[c.ID] = true
-					}
-					hopOwnedConnectors[i] = owned
-				}
-
-				resolvedFP := resolveForwardingPathAddresses(st.fp, endpoints, instances, hosts)
-				synthesized, err := synthesizePathPrograms(resolvedFP, instances, endpoints, hosts, nodes)
-				if err != nil {
-					return nil, err
-				}
-				tempIR := domain.ServerDeploymentIR{
-					SchemaVersion:    "1.0",
-					ID:               domain.PathDeploymentID(st.fp.ID),
-					TopologyRevision: "temp",
-					Programs:         synthesized,
-				}
-				defaultAction := tempIR.Programs[0].DefaultAction
-				if defaultAction.Kind == "" {
-					defaultAction = domain.ActionRef{Kind: "direct"}
-				}
-				policyRev = "pathpol_" + auth.Digest(st.fp.ID+"\x00"+credVer)[:24]
-				principal := domain.ServerPrincipal{
-					SubjectID:         subjectID,
-					AccountID:         owner,
-					RouteID:           target.route.ID,
-					CredentialVersion: credVer,
-					Credential:        cred,
-					Action:            defaultAction,
-					PolicyRevision:    policyRev,
-					CycleID:           cycleID,
-				}
-				clientConn, err = domain.PublicPrincipalConnectionForPrograms(target.route, target.entryEP, tempIR.Programs, principal)
-				if err != nil {
-					return nil, err
-				}
-				if len(target.epList) >= 2 {
-					action, bindings, issued, err := h.provisionPublishedTransit(&tempIR, target.route, target.epList, principal, defaultAction)
-					if err != nil {
-						return nil, err
-					}
-					lastProg := &tempIR.Programs[len(tempIR.Programs)-1]
-					if lastProg.Listener.Authentication == "principals" {
-						exitAction := lastProg.DefaultAction
-						if exitAction.Kind == "" {
-							exitAction = domain.ActionRef{Kind: "direct"}
-						}
-						setRoutePrincipalAction(lastProg, principal, exitAction)
-						for bi := range bindings {
-							if bindings[bi].EndpointID == lastProg.Listener.ID {
-								bindings[bi].Action = exitAction
-							}
+						if transitConnector(c.ID) || owned[c.ID] {
+							persisted = append(persisted, c)
 						}
 					}
-					for _, rec := range issued {
-						if tEP, ok := endpoints[rec.EndpointID]; ok {
-							if tKey := principalCredentialIdentityKey(tEP.Connection.Protocol, rec.Credential); tKey != "" {
-								if prior, taken := usedCredOwners[tEP.ID][tKey]; taken && prior != selfOwnerKey {
-									return nil, fmt.Errorf("transit listener credential collision")
-								}
-								recordCredOwner(tEP.ID, tKey, selfOwnerKey)
-							}
-						}
+					if len(persisted) == 0 {
+						persisted = nil
 					}
-					principal.Action = action
-					transitBindings = bindings
-					transitRecords = issued
+					st.fp.Hops[i].Connectors = persisted
 				}
-				tempIR.Programs[0].Principals = append(tempIR.Programs[0].Principals, principal)
-
-				progByEndpoint := map[string]domain.ServerProgram{}
-				for _, prog := range tempIR.Programs {
-					progByEndpoint[prog.Listener.ID] = prog
-				}
-				for i := range st.fp.Hops {
-					if st.fp.Hops[i].Kind != domain.PublishedHopManaged {
-						continue
-					}
-					if prog, ok := progByEndpoint[st.fp.Hops[i].EndpointID]; ok {
-						st.fp.Hops[i].Principals = prog.Principals
-						owned := hopOwnedConnectors[i]
-						persisted := make([]domain.ServerConnector, 0, len(prog.Connectors))
-						for _, c := range prog.Connectors {
-							if strings.HasPrefix(c.ID, "hop_") {
-								continue
-							}
-							if _, isGlobal := nodes[c.ID]; isGlobal {
-								continue
-							}
-							if transitConnector(c.ID) || owned[c.ID] {
-								persisted = append(persisted, c)
-							}
-						}
-						if len(persisted) == 0 {
-							persisted = nil
-						}
-						st.fp.Hops[i].Connectors = persisted
-					}
-				}
-				st.fp.UpdatedAt = now
-				st.changed = true
-				routeAction = principal.Action
-			} else {
-				depSt, err := loadDeployment(target.deploymentID)
-				if err != nil {
-					return nil, err
-				}
-				if rawRoute, ok := pubRoutesRawByID[target.route.ID]; ok {
-					addCompare(store.RecordCompare{Kind: "published-routes", ID: target.route.ID, Expected: rawRoute})
-				}
-				var entryProg *domain.ServerProgram
-				for i := range depSt.dep.IR.Programs {
-					if depSt.dep.IR.Programs[i].Instance.ID == target.entryInst.ID && depSt.dep.IR.Programs[i].Listener.ID == target.entryEP.ID {
-						entryProg = &depSt.dep.IR.Programs[i]
-						break
-					}
-				}
-				if entryProg == nil {
-					return nil, fmt.Errorf("managed entry program disappeared")
-				}
-				defaultAction := entryProg.DefaultAction
-				if defaultAction.Kind == "" {
-					defaultAction = domain.ActionRef{Kind: "direct"}
-				}
-				policyRev = "deppol_" + auth.Digest(depSt.dep.ID+"\x00"+credVer)[:24]
-				principal := domain.ServerPrincipal{
-					SubjectID:         subjectID,
-					AccountID:         owner,
-					RouteID:           target.route.ID,
-					CredentialVersion: credVer,
-					Credential:        cred,
-					Action:            defaultAction,
-					PolicyRevision:    policyRev,
-					CycleID:           cycleID,
-				}
-				clientConn, err = domain.PublicPrincipalConnectionForPrograms(target.route, target.entryEP, depSt.dep.IR.Programs, principal)
-				if err != nil {
-					return nil, err
-				}
-				if len(target.epList) >= 2 {
-					baseAction, err := h.publishedPathAction(depSt.dep.IR, target.route, target.epList)
-					if err != nil {
-						return nil, err
-					}
-					action, bindings, issued, err := h.provisionPublishedTransit(&depSt.dep.IR, target.route, target.epList, principal, baseAction)
-					if err != nil {
-						return nil, err
-					}
-					principal.Action = action
-					transitBindings = bindings
-					transitRecords = issued
-				}
-				// Re-resolve entryProg pointer in case provisionPublishedTransit mutated slice elements.
-				for i := range depSt.dep.IR.Programs {
-					if depSt.dep.IR.Programs[i].Instance.ID == target.entryInst.ID && depSt.dep.IR.Programs[i].Listener.ID == target.entryEP.ID {
-						depSt.dep.IR.Programs[i].Principals = append(depSt.dep.IR.Programs[i].Principals, principal)
-						break
-					}
-				}
-				if _, err := render.DefaultServers().Render(depSt.dep.IR); err != nil {
-					return nil, err
-				}
-				depSt.dep.UpdatedAt = now
-				depSt.changed = true
-				routeAction = principal.Action
 			}
+			st.fp.UpdatedAt = now
+			st.changed = true
+			routeAction := principal.Action
 
 			grantName := target.baseGrant.Name
 			if grantName == "" {
@@ -789,7 +613,7 @@ func (h *server) planOutputAttribution(owner string, candidate Output, existing 
 		plan.BestEffortUnapplied = true
 	}
 
-	// 3. Emit compares/writes for modified ForwardingPaths (+ inventory fences) and ServerDeployments.
+	// 3. Emit compares/writes for modified ForwardingPaths (+ inventory fences).
 	affectedInstances := map[string]bool{}
 	affectedEndpoints := map[string]bool{}
 	modifiedPaths := map[string]bool{}
@@ -855,20 +679,6 @@ func (h *server) planOutputAttribution(owner string, candidate Output, existing 
 		}
 	}
 
-	depKeys := make([]string, 0, len(deploymentsByID))
-	for did := range deploymentsByID {
-		depKeys = append(depKeys, did)
-	}
-	sort.Strings(depKeys)
-	for _, did := range depKeys {
-		st := deploymentsByID[did]
-		if !st.changed {
-			continue
-		}
-		addCompare(store.RecordCompare{Kind: "server-deployments", ID: did, Expected: st.raw})
-		plan.ExtraWrites = append(plan.ExtraWrites, store.RecordWrite{Kind: "server-deployments", ID: did, Value: st.dep})
-	}
-
 	for instID := range affectedInstances {
 		plan.AffectedInstances = append(plan.AffectedInstances, instID)
 	}
@@ -878,7 +688,7 @@ func (h *server) planOutputAttribution(owner string, candidate Output, existing 
 
 // planOutputAttributionRevocation builds atomic compare/write records to mark
 // all isolated sub-grants owned by out as Revoked and strip their principals
-// and transit connectors from ForwardingPaths / ServerDeployments.
+// and transit connectors from ForwardingPaths.
 func (h *server) planOutputAttributionRevocation(owner string, out Output) ([]store.RecordCompare, []store.RecordWrite, []string, error) {
 	if out.Attribution == nil || len(out.Attribution.Grants) == 0 {
 		return nil, nil, nil, nil
@@ -897,7 +707,6 @@ func (h *server) planOutputAttributionRevocation(owner string, out Output) ([]st
 	var compares []store.RecordCompare
 	var writes []store.RecordWrite
 	pathsByID := map[string]*mutablePathState{}
-	deploymentsByID := map[string]*mutableDeploymentState{}
 	now := time.Now().UTC()
 
 	for _, subID := range subIDs {
@@ -935,25 +744,6 @@ func (h *server) planOutputAttributionRevocation(owner string, out Output) ([]st
 				if stripPrincipalFromForwardingPath(&st.fp, g.SubjectID, g.RouteID) {
 					st.changed = true
 					st.fp.UpdatedAt = now
-				}
-			} else if g.DeploymentID != "" && !strings.HasPrefix(g.DeploymentID, "path_") {
-				depSt := deploymentsByID[g.DeploymentID]
-				if depSt == nil {
-					var dRaw json.RawMessage
-					if err := h.s.Get("server-deployments", g.DeploymentID, &dRaw); err == nil {
-						var dep ServerDeployment
-						if err := json.Unmarshal(dRaw, &dep); err != nil {
-							return nil, nil, nil, err
-						}
-						depSt = &mutableDeploymentState{dep: dep, raw: dRaw}
-						deploymentsByID[g.DeploymentID] = depSt
-					} else if !errors.Is(err, store.ErrNotFound) {
-						return nil, nil, nil, err
-					}
-				}
-				if depSt != nil && stripPrincipalFromDeployment(&depSt.dep.IR, g) {
-					depSt.changed = true
-					depSt.dep.UpdatedAt = now
 				}
 			}
 		}
@@ -993,18 +783,6 @@ func (h *server) planOutputAttributionRevocation(owner string, out Output) ([]st
 					}
 				}
 			}
-		}
-	}
-	depKeys := make([]string, 0, len(deploymentsByID))
-	for did := range deploymentsByID {
-		depKeys = append(depKeys, did)
-	}
-	sort.Strings(depKeys)
-	for _, did := range depKeys {
-		st := deploymentsByID[did]
-		compares = append(compares, store.RecordCompare{Kind: "server-deployments", ID: did, Expected: st.raw})
-		if st.changed {
-			writes = append(writes, store.RecordWrite{Kind: "server-deployments", ID: did, Value: st.dep})
 		}
 	}
 
@@ -1237,15 +1015,6 @@ func principalExists(principals []domain.ServerPrincipal, subjectID, routeID str
 	return false
 }
 
-func principalExistsInDeployment(ir domain.ServerDeploymentIR, instanceID, listenerID, subjectID, routeID string) bool {
-	for _, prog := range ir.Programs {
-		if prog.Instance.ID == instanceID && prog.Listener.ID == listenerID {
-			return principalExists(prog.Principals, subjectID, routeID)
-		}
-	}
-	return false
-}
-
 func stripPrincipalFromForwardingPath(fp *domain.ForwardingPath, subjectID, routeID string) bool {
 	if fp == nil || subjectID == "" {
 		return false
@@ -1278,31 +1047,5 @@ func stripPrincipalFromForwardingPath(fp *domain.ForwardingPath, subjectID, rout
 			hop.Connectors = conns
 		}
 	}
-	return changed
-}
-
-func stripPrincipalFromDeployment(ir *domain.ServerDeploymentIR, grant PublicEntryGrant) bool {
-	if ir == nil || grant.SubjectID == "" {
-		return false
-	}
-	before := len(ir.Programs)
-	changed := false
-	if len(grant.TransitCredentials) > 0 {
-		removeTransitBindings(ir, grant.SubjectID, grant.TransitCredentials)
-		changed = true
-	}
-	for i := range ir.Programs {
-		prog := &ir.Programs[i]
-		filtered := make([]domain.ServerPrincipal, 0, len(prog.Principals))
-		for _, pr := range prog.Principals {
-			if pr.SubjectID == grant.SubjectID && (grant.RouteID == "" || pr.RouteID == grant.RouteID) {
-				changed = true
-				continue
-			}
-			filtered = append(filtered, pr)
-		}
-		prog.Principals = filtered
-	}
-	_ = before
 	return changed
 }

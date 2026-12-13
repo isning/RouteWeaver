@@ -39,7 +39,7 @@ async function readJSON<T>(page: Page, path: string): Promise<T> {
 }
 
 /** Setup only: no editor/save/check/publish interaction under test is seeded. */
-async function seedIndependentOutputs(
+async function seedPublishedOutputs(
   page: Page,
   outputCount = 2,
   withRule = false,
@@ -200,7 +200,7 @@ test("rotating one link immediately exposes its exact replacement and offline re
 }, testInfo) => {
   await openWorkspace(page);
   await navigateWorkspace(page, "我的订阅");
-  const { profile, outputs } = await seedIndependentOutputs(page);
+  const { profile, outputs } = await seedPublishedOutputs(page);
   const [selected, sibling] = outputs;
   const before = await frozenState(page, selected.id);
   const siblingBefore = await frozenState(page, sibling.id);
@@ -352,7 +352,7 @@ test("normal private-rule bundle update immediately offers a real configuration-
 }, testInfo) => {
   await openWorkspace(page);
   await navigateWorkspace(page, "我的订阅");
-  const { profile, outputs } = await seedIndependentOutputs(page, 1);
+  const { profile, outputs } = await seedPublishedOutputs(page, 1);
   const siblingBefore = await frozenState(page, outputs[0].id);
   const session = await readJSON<{ csrfToken: string }>(page, "/auth/me");
   const headers = { "X-CSRF-Token": session.csrfToken };

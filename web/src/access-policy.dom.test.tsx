@@ -226,7 +226,7 @@ describe("access policy user tasks", () => {
     owner.assertActive();
     expect(screen.getAllByText("Alice").length).toBeGreaterThan(0);
     owner.assertActive();
-    await user.click(screen.getByRole("checkbox", { name: /我已核对/ }));
+    await user.click(screen.getByRole("checkbox", { name: /我已确认/ }));
     owner.assertActive();
     await user.click(screen.getByRole("button", { name: "更新授权" }));
     owner.assertActive();
@@ -324,7 +324,7 @@ it("retains explicit zero and empty-route overrides, and blocks applying conflic
   expect(payload.entitlement.connectionLimitOverride).toBeNull();
   expect(payload.entitlement.cycle).toEqual(before.entitlement.cycle);
   owner.assertActive();
-  await user.click(screen.getByRole("checkbox", { name: /我已核对/ }));
+  await user.click(screen.getByRole("checkbox", { name: /我已确认/ }));
   owner.assertActive();
   expect(
     (screen.getByRole("button", { name: "更新授权" }) as HTMLButtonElement)
@@ -398,7 +398,7 @@ it("previews separate service stream and IP limits before applying the frozen ch
     quotaBytes: 107374182400,
   });
   owner.assertActive();
-  await user.click(screen.getByRole("checkbox", { name: /我已核对/ }));
+  await user.click(screen.getByRole("checkbox", { name: /我已确认/ }));
   owner.assertActive();
   await user.click(screen.getByRole("button", { name: "更新授权" }));
   owner.assertActive();
@@ -531,7 +531,7 @@ it("keeps a cap reduction draft blocked while current admissions exceed the prop
     "当前并发逻辑流 2 条超过新上限 1 条，请等待连接释放后重新预览。",
   );
   owner.assertActive();
-  await user.click(screen.getByRole("checkbox", { name: /我已核对/ }));
+  await user.click(screen.getByRole("checkbox", { name: /我已确认/ }));
   owner.assertActive();
   expect(
     (screen.getByRole("button", { name: "更新授权" }) as HTMLButtonElement)
@@ -710,11 +710,12 @@ for (const kind of ["service", "user"] as const) {
       owner.assertActive();
       const value = await editPolicyField(owner, field, kind);
       owner.assertActive();
+      const dismissLabel = kind === "service" ? "返回" : "关闭";
       if (action === "close")
-        fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+        fireEvent.click(screen.getByRole("button", { name: dismissLabel }));
       if (action === "escape") {
         owner.assertActive();
-        screen.getByRole("button", { name: "关闭" }).focus();
+        screen.getByRole("button", { name: dismissLabel }).focus();
         owner.assertActive();
         await userEvent.keyboard("{Escape}");
         owner.assertActive();
@@ -776,7 +777,11 @@ for (const kind of ["service", "user"] as const) {
         (screen.getByText("取消", { selector: "button" }) as HTMLButtonElement)
           .disabled,
       ).toBe(true);
-      expect(screen.queryByRole("button", { name: "关闭" })).toBeNull();
+      expect(
+        screen.queryByRole("button", {
+          name: kind === "service" ? "返回" : "关闭",
+        }),
+      ).toBeNull();
       const overlay =
         document.querySelector('[data-slot="dialog-overlay"]') ||
         document.querySelector('[data-slot="sheet-overlay"]');
@@ -802,7 +807,7 @@ for (const kind of ["service", "user"] as const) {
     );
     owner.assertActive();
     const ownedTarget5 = await screen.findByRole("checkbox", {
-      name: /我已核对/,
+      name: /我已确认/,
     });
     owner.assertActive();
     await userEvent.click(ownedTarget5);
@@ -842,7 +847,7 @@ for (const kind of ["service", "user"] as const) {
     await userEvent.click(screen.getByRole("button", { name: "预览影响" }));
     owner.assertActive();
     const ownedTarget6 = await screen.findByRole("checkbox", {
-      name: /我已核对/,
+      name: /我已确认/,
     });
     owner.assertActive();
     await userEvent.click(ownedTarget6);
@@ -934,7 +939,7 @@ it("shows an unset service start without the zero-date sentinel and preserves it
   expect(submitted.entitlement.cycle).toEqual(original.entitlement.cycle);
   expect(submitted.entitlement.paused).toBe(true);
   owner.assertActive();
-  await userEvent.click(screen.getByRole("checkbox", { name: /我已核对/ }));
+  await userEvent.click(screen.getByRole("checkbox", { name: /我已确认/ }));
   owner.assertActive();
   await userEvent.click(screen.getByRole("button", { name: "更新授权" }));
   owner.assertActive();
@@ -1255,21 +1260,23 @@ it("focuses authorization review on changed values while keeping full policy ava
   vi.stubGlobal(
     "fetch",
     vi.fn(async () =>
-      json({
-        revision: "r",
-        blockers: [],
-        affected: [
-          {
-            userId: "u1",
-            before,
-            after: {
-              ...before,
-              entryRateBps: 12500000,
-              provenance: { ...before.provenance, entryRateBps: "individual" },
+      json(
+        userFixture.preview(before.entitlement, {
+          revision: "r",
+          blockers: [],
+          affected: [
+            {
+              userId: "u1",
+              before,
+              after: {
+                ...before,
+                entryRateBps: 12500000,
+                provenance: { ...before.provenance, entryRateBps: "individual" },
+              },
             },
-          },
-        ],
-      }),
+          ],
+        }),
+      ),
     ),
   );
   function Review() {
@@ -1482,9 +1489,13 @@ it.each([false, true])("distinguishes colliding affected account labels across i
   const writes: string[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     writes.push(url);
-    return json({ revision: "review-identities", blockers: [], affected: ids.map(userId => ({
-      userId, before: { ...before, userId }, after: { ...before, userId, connectionLimit: 8 },
-    })) });
+    return json(userFixture.preview(before.entitlement, {
+      revision: "review-identities",
+      blockers: [],
+      affected: ids.map(userId => ({
+        userId, before: { ...before, userId }, after: { ...before, userId, connectionLimit: 8 },
+      })),
+    }));
   }));
   function Review() {
     const change = usePolicyChange({ mode: "guarded-entitlement",

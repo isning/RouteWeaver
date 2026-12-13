@@ -26,6 +26,7 @@ type DriverOptions struct {
 	AdmissionCacheTTL time.Duration
 	OnTransportError  func(error)
 }
+
 const steadyObservationReportInterval = 5 * time.Second
 
 type observationDelivery struct {

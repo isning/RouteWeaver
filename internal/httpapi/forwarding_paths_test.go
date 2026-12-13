@@ -1172,10 +1172,10 @@ func TestForwardingPathTwoTupleHopIngressesAndMigration(t *testing.T) {
 //     survive unapplied draft endpoint/path mutations and individual inactive
 //     accounts on shared multi-tenant instances, and recover on !live (crash/reboot).
 //  2. Standard platform-entry Output creation succeeds on ForwardingPath routes
-//     without requiring PrincipalDelegation, stays on the live applied port while a
+//     with native per-subscription metering, stays on the live applied port while a
 //     new deployment is pending observation, and seamlessly serves the new port/ingress
-//     once ObservedConformant without 409/403 breakage (while still enforcing fresh
-//     SubjectID rotation, anti-replay, and 409 republish gating on CredentialVersion changes).
+//     once ObservedConformant without 409/403 breakage (while enforcing fresh
+//     SubjectID rotation, anti-replay, cascade revocation of v1 sub-grants, and v2 re-provisioning on republish).
 //  3. Output deletion atomically revokes bearer feed tokens and allows clean Profile removal.
 func TestForwardingPathLifecycleInvariants(t *testing.T) {
 	f := newPathFixture(t)
@@ -1381,8 +1381,9 @@ func TestForwardingPathLifecycleInvariants(t *testing.T) {
 		t.Fatalf("expected recovery_backoff on initial !live heartbeat, got: %+v", afterCrashIntent)
 	}
 
-	// Invariant 1b (P0 security fence): Pausing userB must block heartbeat renewal
-	// and transition agent-service-intents to review_required with PolicyRefresh == nil.
+	// Invariant 1b: Pausing co-tenant userB on shared multi-tenant core-us must NOT
+	// lock the shared core or drop active co-tenant userA's PolicyLease renewal;
+	// userB's traffic is denied per-binding at admission instead.
 	if err := putTestEntitlement(f.s, service.Entitlement{
 		UserID:           userB.id,
 		StartsAt:         time.Now().Add(-time.Hour),
@@ -1410,12 +1411,16 @@ func TestForwardingPathLifecycleInvariants(t *testing.T) {
 		Quiescent:  true,
 		ObservedAt: time.Now().UTC(),
 	})
-	if pauseCode != 204 || pauseRes.PolicyRefresh != nil {
-		t.Fatalf("expected 204 with nil PolicyRefresh when applied principal userB is paused, got HTTP %d: %+v", pauseCode, pauseRes)
+	if pauseCode != 200 || pauseRes.PolicyRefresh == nil {
+		t.Fatalf("expected 200 PolicyLease renewal on shared core despite paused co-tenant userB, got HTTP %d: %+v", pauseCode, pauseRes)
 	}
-	var afterPauseIntent map[string]any
-	if err := f.s.Get("agent-service-intents", "core-us", &afterPauseIntent); err != nil || afterPauseIntent["status"] != "review_required" {
-		t.Fatalf("expected review_required when applied principal userB is paused, got: %+v", afterPauseIntent)
+	if ackPauseCode, _ := sendHB(true, pauseRes.PolicyRefresh.Lease.IssuedAt, controlprotocol.Observation{
+		Identity:   desiredBeforeHB.Identity(),
+		Known:      true,
+		Quiescent:  true,
+		ObservedAt: time.Now().UTC(),
+	}); ackPauseCode != 204 {
+		t.Fatalf("expected 204 lease refresh ack after shared-core renewal, got %d", ackPauseCode)
 	}
 
 	// Unpause userB and deploy the port-443 update.
@@ -1454,7 +1459,14 @@ func TestForwardingPathLifecycleInvariants(t *testing.T) {
 		t.Fatalf("expected feed to seamlessly serve port 443 after cutover, got %d: %s", code, raw)
 	}
 
-	// Invariant 2c: Explicit credential rotation (v1 -> v2) issues a fresh SubjectID, rejects v1 replay, and requires user republish (409).
+	// Invariant 2c: Explicit credential rotation (v1 -> v2) issues a fresh SubjectID,
+	// rejects v1 replay, cascade-revokes old v1 per-subscription sub-grants without 409
+	// access lockout, and mints a fresh v2 sub-grant when the subscription is republished.
+	var beforeRotOut httpapi.Output
+	if err := f.s.TenantGet(userA.id, "outputs", "out-us", &beforeRotOut); err != nil {
+		t.Fatal(err)
+	}
+	v1SubGrantID := beforeRotOut.Attribution.Grants[entryAID]
 	entryAv2 := f.call(t, "POST", "forwarding-paths/pub-us-main/principals", map[string]any{
 		"accountId":         userA.id,
 		"entryId":           entryAID,
@@ -1462,6 +1474,10 @@ func TestForwardingPathLifecycleInvariants(t *testing.T) {
 	}, 201)
 	if entryAv2["subjectId"].(string) == subjectV1 {
 		t.Fatalf("expected fresh SubjectID on credential rotation, still got %s", subjectV1)
+	}
+	var v1SubGrant httpapi.PublicEntryGrant
+	if err := f.s.TenantGet(userA.id, "platform-entries", v1SubGrantID, &v1SubGrant); err != nil || !v1SubGrant.Revoked {
+		t.Fatalf("expected v1 sub-grant %s cascade-revoked on base rotation, got %+v err=%v", v1SubGrantID, v1SubGrant, err)
 	}
 	f.call(t, "POST", "forwarding-paths/pub-us-main/principals", map[string]any{
 		"accountId":         userA.id,
@@ -1477,9 +1493,23 @@ func TestForwardingPathLifecycleInvariants(t *testing.T) {
 		"expectedFingerprints": map[string]string{"core-us": prevRot["fingerprint"].(string)},
 	}, 200)
 	f.observeCurrentDesired(t, "core-us")
-	code, rotConflict, raw := req(t, userA.c, "GET", f.srv.URL+"/api/me/outputs/out-us/access", "", nil)
-	if code != 409 || rotConflict["code"] != "OUTPUT_REPUBLISH_REQUIRED" {
-		t.Fatalf("expected 409 OUTPUT_REPUBLISH_REQUIRED after credential rotation, got %d: %s", code, raw)
+	if code, _, raw = req(t, userA.c, "GET", f.srv.URL+"/api/me/outputs/out-us/access", "", nil); code != 200 {
+		t.Fatalf("expected output access 200 without 409 lockout after credential rotation, got %d: %s", code, raw)
+	}
+	if code, _, raw = req(t, userA.c, "POST", f.srv.URL+"/api/me/outputs/out-us/publish", userA.csrf, map[string]any{}); code != 200 {
+		t.Fatalf("republish out-us onto v2 failed: %d %s", code, raw)
+	}
+	var afterRotOut httpapi.Output
+	if err := f.s.TenantGet(userA.id, "outputs", "out-us", &afterRotOut); err != nil {
+		t.Fatal(err)
+	}
+	v2SubGrantID := afterRotOut.Attribution.Grants[entryAID]
+	if v2SubGrantID == "" || v2SubGrantID == v1SubGrantID {
+		t.Fatalf("expected fresh v2 sub-grant minted on republish, got %q (was %q)", v2SubGrantID, v1SubGrantID)
+	}
+	var v2SubGrant httpapi.PublicEntryGrant
+	if err := f.s.TenantGet(userA.id, "platform-entries", v2SubGrantID, &v2SubGrant); err != nil || v2SubGrant.Revoked || !strings.HasPrefix(v2SubGrant.CredentialVersion, "out_") {
+		t.Fatalf("expected active v2 sub-grant after republish, got %+v err=%v", v2SubGrant, err)
 	}
 
 	// Invariant 3: DELETE /api/me/outputs/{id} removes the subscription, invalidates the bearer feed (404), and unblocks DELETE /api/me/profiles/{id}.

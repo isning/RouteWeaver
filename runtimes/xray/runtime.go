@@ -344,33 +344,33 @@ func (r *Runtime) release(id string) {
 }
 
 type flow struct {
-	runtime       *Runtime
-	binding       entrypolicy.Binding
-	request       entrypolicy.AdmissionRequest
-	ctx           context.Context
-	cancel        context.CancelFunc
-	raw           net.Conn
-	direct        bool
-	bucket        *rate.Limiter
-	counter       *counter
-	mu            sync.Mutex
-	ioMu          sync.RWMutex
-	admitted      uint64
-	upload        uint64
-	download      uint64
+	runtime        *Runtime
+	binding        entrypolicy.Binding
+	request        entrypolicy.AdmissionRequest
+	ctx            context.Context
+	cancel         context.CancelFunc
+	raw            net.Conn
+	direct         bool
+	bucket         *rate.Limiter
+	counter        *counter
+	mu             sync.Mutex
+	ioMu           sync.RWMutex
+	admitted       uint64
+	upload         uint64
+	download       uint64
 	renewNow       chan struct{}
 	budgetChanged  chan struct{}
 	renewEpoch     uint64
 	renewCompleted uint64
-	link          *transport.Link
-	cleanup       func()
-	closed        bool
-	ended         [2]bool
-	lease         entrypolicy.Lease
-	deadline      time.Time
-	timer         *time.Timer
-	generation    uint64
-	once          sync.Once
+	link           *transport.Link
+	cleanup        func()
+	closed         bool
+	ended          [2]bool
+	lease          entrypolicy.Lease
+	deadline       time.Time
+	timer          *time.Timer
+	generation     uint64
+	once           sync.Once
 }
 
 func (f *flow) setExpiry(ttl time.Duration) bool {

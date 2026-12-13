@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -121,7 +122,7 @@ func TestProvisionSnellTransitBindingKeepsEndpointKeyAndIssuesUserKey(t *testing
 }
 
 func TestProvisionShadowsocks2022TransitSupportsMultipleSubjects(t *testing.T) {
-	serverKey := "MDEyMzQ1Njc4OWFiY2RlZg=="
+	serverKey := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{1}, 16))
 	dial := domain.Connection{Protocol: "shadowsocks", Host: "exit.example", Port: 31443, Method: "2022-blake3-aes-128-gcm", Password: serverKey}
 	entry := domain.ManagedEndpoint{ID: "entry", InstanceID: "entry-core", Authentication: "principals", Connection: domain.Connection{Protocol: "vless", Host: "0.0.0.0", Port: 28443}}
 	exit := domain.ManagedEndpoint{ID: "exit", InstanceID: "exit-core", Authentication: "principals", Connection: domain.Connection{Protocol: "shadowsocks", Host: "0.0.0.0", Port: 31443, Method: "2022-blake3-aes-128-gcm", Password: serverKey}}

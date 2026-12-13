@@ -55,5 +55,4 @@ func TestNotificationBackupRejectsIncompleteIndexesWithoutReplacingTarget(t *tes
 		}
 	}
 
-
 }

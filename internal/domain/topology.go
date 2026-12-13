@@ -32,26 +32,26 @@ type NativeServerOverride struct {
 }
 
 type CoreInstance struct {
-	ID                    string                `json:"id"`
-	Name                  string                `json:"name,omitempty"`
-	HostID                string                `json:"hostId"`
-	AdapterID             string                `json:"adapterId"`
-	Version               string                `json:"version"`
-	NTP                   CoreNTPOptions        `json:"ntp,omitzero"`
-	Cache                 CoreCacheOptions      `json:"cache,omitzero"`
-	DNSClientSubnet       string                `json:"dnsClientSubnet,omitempty"`
-	DNSCacheRefresh       CoreDNSCacheRefresh   `json:"dnsCacheRefresh,omitzero"`
-	DNSCacheDisabled      bool                  `json:"dnsCacheDisabled,omitempty"`
-	DNSCacheDisableExpire bool                  `json:"dnsCacheDisableExpire,omitempty"`
-	DNSCacheCapacity      uint32                `json:"dnsCacheCapacity,omitempty"`
-	DNSUpstream           CoreDNSUpstream       `json:"dnsUpstream,omitzero"`
-	DNSRoutes             []CoreDNSRoute        `json:"dnsRoutes,omitempty"`
-	DNSHosts              []CoreDNSHostMapping  `json:"dnsHosts,omitempty"`
-	LogLevel              string                `json:"logLevel,omitempty"`
-	LogTimestamp          bool                  `json:"logTimestamp,omitempty"`
-	LogAddressMask        string                `json:"logAddressMask,omitempty"`
-	DisableAccessLog      bool                  `json:"disableAccessLog,omitempty"`
-	LogDNS                bool                  `json:"logDNS,omitempty"`
+	ID                    string                     `json:"id"`
+	Name                  string                     `json:"name,omitempty"`
+	HostID                string                     `json:"hostId"`
+	AdapterID             string                     `json:"adapterId"`
+	Version               string                     `json:"version"`
+	NTP                   CoreNTPOptions             `json:"ntp,omitzero"`
+	Cache                 CoreCacheOptions           `json:"cache,omitzero"`
+	DNSClientSubnet       string                     `json:"dnsClientSubnet,omitempty"`
+	DNSCacheRefresh       CoreDNSCacheRefresh        `json:"dnsCacheRefresh,omitzero"`
+	DNSCacheDisabled      bool                       `json:"dnsCacheDisabled,omitempty"`
+	DNSCacheDisableExpire bool                       `json:"dnsCacheDisableExpire,omitempty"`
+	DNSCacheCapacity      uint32                     `json:"dnsCacheCapacity,omitempty"`
+	DNSUpstream           CoreDNSUpstream            `json:"dnsUpstream,omitzero"`
+	DNSRoutes             []CoreDNSRoute             `json:"dnsRoutes,omitempty"`
+	DNSHosts              []CoreDNSHostMapping       `json:"dnsHosts,omitempty"`
+	LogLevel              string                     `json:"logLevel,omitempty"`
+	LogTimestamp          bool                       `json:"logTimestamp,omitempty"`
+	LogAddressMask        string                     `json:"logAddressMask,omitempty"`
+	DisableAccessLog      bool                       `json:"disableAccessLog,omitempty"`
+	LogDNS                bool                       `json:"logDNS,omitempty"`
 	NativeOverride        *NativeServerOverride      `json:"nativeOverride,omitempty"`
 	DestinationPolicy     *DestinationPolicy         `json:"destinationPolicy,omitempty"`
 	XrayFreedom           *XrayFreedomOptions        `json:"xrayFreedom,omitempty"`
@@ -390,15 +390,15 @@ type ServerProgram struct {
 	XrayFreedom       *XrayFreedomOptions        `json:"xrayFreedom,omitempty"`
 	DirectOutbound    *CoreDirectOutboundOptions `json:"directOutbound,omitempty"`
 	Principals        []ServerPrincipal          `json:"principals,omitempty"`
-	Instance          CoreInstance        `json:"instance"`
-	Listener          ManagedEndpoint     `json:"listener"`
-	Egress            []Connection        `json:"egress"`
-	Rules             []PolicyRule        `json:"rules"`
-	Resources         []RuleResource      `json:"resources"`
-	Balancers         []ServerBalancer    `json:"balancers,omitempty"`
-	TLS               *ServerTLSOptions   `json:"tls,omitempty"`
-	DefaultAction     ActionRef           `json:"defaultAction,omitempty"`
-	Connectors        []ServerConnector   `json:"connectors,omitempty"`
+	Instance          CoreInstance               `json:"instance"`
+	Listener          ManagedEndpoint            `json:"listener"`
+	Egress            []Connection               `json:"egress"`
+	Rules             []PolicyRule               `json:"rules"`
+	Resources         []RuleResource             `json:"resources"`
+	Balancers         []ServerBalancer           `json:"balancers,omitempty"`
+	TLS               *ServerTLSOptions          `json:"tls,omitempty"`
+	DefaultAction     ActionRef                  `json:"defaultAction,omitempty"`
+	Connectors        []ServerConnector          `json:"connectors,omitempty"`
 }
 
 // XrayFreedomOptions configures Xray's final direct (freedom) outbound for

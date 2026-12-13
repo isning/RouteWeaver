@@ -8,9 +8,9 @@ import (
 
 	"routeweaver/internal/domain"
 	"routeweaver/internal/entrypolicy"
+	"routeweaver/internal/observability"
 	"routeweaver/internal/render"
 	"routeweaver/internal/service"
-	"routeweaver/internal/observability"
 	"routeweaver/internal/store"
 )
 

@@ -220,6 +220,9 @@ func (s *Store) quotaSourcesTx(tx *sql.Tx, account string, now time.Time) (quota
 			}
 			var out attributedOutputSummary
 			if e = r.read(TenantKind(account, "outputs"), b.OutputID, &out); e != nil {
+				if errors.Is(e, ErrNotFound) {
+					return quotaSourceUnavailable("attribution_pending")
+				}
 				return quotaSourceFailure(e)
 			}
 			if out.ID != b.OutputID || out.Status != "published" || out.Attribution == nil || out.Attribution.Revision != b.OutputRevision {

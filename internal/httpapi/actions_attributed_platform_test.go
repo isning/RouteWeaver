@@ -13,17 +13,12 @@ import (
 	"routeweaver/internal/httpapi"
 	"routeweaver/internal/observability"
 	"routeweaver/internal/render"
+	"routeweaver/internal/service"
 	"routeweaver/internal/store"
 )
 
-func observeRotationDeploymentServices(t *testing.T, f *rotationRecoveryFixture, reqID string) {
+func observeRotationForwardingInstances(t *testing.T, f *rotationRecoveryFixture) {
 	t.Helper()
-	input := map[string]any{"action": "configure", "deploymentId": "rotation-path", "targetIds": []string{"rotation-core", "rotation-transit"}, "continuousService": true}
-	plan := f.postAdmin("admin/fleet-batches/preview", input)
-	input["expectedFingerprint"] = plan["fingerprint"]
-	input["leaseSeconds"] = 300
-	batch := f.postAdmin("admin/fleet-batches", input)
-	f.postAdmin("admin/fleet-batches/"+batch["id"].(string)+"/execute", map[string]any{"stage": 0, "requestId": reqID})
 	for _, id := range []string{"rotation-core", "rotation-transit"} {
 		var d controlprotocol.Desired
 		if e := f.s.Get("agent-desired", id, &d); e != nil {
@@ -31,9 +26,10 @@ func observeRotationDeploymentServices(t *testing.T, f *rotationRecoveryFixture,
 		}
 		identity := d.Identity()
 		if e := f.s.Put("agent-observations", id, controlprotocol.State{
-			Desired:       &identity,
-			Phase:         controlprotocol.ObservedConformant,
-			NativeChecked: true,
+			HighestAccepted: d.Generation,
+			Desired:         &identity,
+			Phase:           controlprotocol.ObservedConformant,
+			NativeChecked:   true,
 			Observed: &controlprotocol.Observation{
 				Identity:   identity,
 				Known:      true,
@@ -48,30 +44,113 @@ func observeRotationDeploymentServices(t *testing.T, f *rotationRecoveryFixture,
 
 func newActionsAttributedFixture(t *testing.T, extra ...string) *rotationRecoveryFixture {
 	t.Helper()
-	return newActionsAttributedFixtureFromRotation(t, newRotationRecoveryFixture(t, extra...), extra...)
+	return newActionsAttributedFixtureAtHosts(t, false, extra...)
 }
 
-func newActionsAttributedFixtureFromRotation(t *testing.T, f *rotationRecoveryFixture, extra ...string) *rotationRecoveryFixture {
+func newActionsAttributedFixtureAtHosts(t *testing.T, splitHosts bool, extra ...string) *rotationRecoveryFixture {
 	t.Helper()
-	if len(extra) > 0 {
-		var p httpapi.Profile
-		if err := f.s.TenantGet(f.owner.id, "profiles", "rotation-profile", &p); err != nil {
-			t.Fatal(err)
-		}
-		p.PlatformEntryIDs = append(p.PlatformEntryIDs, extra...)
-		if err := f.s.TenantPut(f.owner.id, "profiles", p.ID, p); err != nil {
-			t.Fatal(err)
-		}
+	s, srv := makeServer(t)
+	f := &rotationRecoveryFixture{
+		t:     t,
+		s:     s,
+		srv:   srv,
+		admin: operatorClient(),
+		owner: inviteClient(t, s, srv, "rotation-owner"),
+		other: inviteClient(t, s, srv, "rotation-other"),
 	}
-	observeRotationDeploymentServices(t, f, "actions-attributed-baseline")
-	code, created, raw := req(t, f.owner.c, "POST", f.srv.URL+"/api/me/outputs", f.owner.csrf, map[string]string{"id": "isolated", "name": "Independent", "profileId": "rotation-profile"})
+	host := domain.Host{ID: "rotation-host", Name: "Synthetic rotation host", Address: "127.0.0.1"}
+	entryCore := domain.CoreInstance{ID: "rotation-core", HostID: host.ID, AdapterID: render.ServerAdapterManagedXray, Version: render.ManagedXrayVersion}
+	transitCore := domain.CoreInstance{ID: "rotation-transit", HostID: host.ID, AdapterID: render.ServerAdapterManagedXray, Version: render.ManagedXrayVersion}
+	f.postAdmin("hosts", host)
+	if splitHosts {
+		transitCore.HostID = "rotation-transit-host"
+		f.postAdmin("hosts", domain.Host{ID: transitCore.HostID, Name: "Synthetic transit host", Address: "127.0.0.1"})
+	}
+	for _, core := range []domain.CoreInstance{entryCore, transitCore} {
+		f.postAdmin("core-instances", core)
+		f.postAdmin("agent/enrollments", map[string]any{
+			"nodeId":     core.HostID,
+			"instanceId": core.ID,
+			"expiresAt":  time.Now().UTC().Add(time.Hour),
+		})
+	}
+	entry := domain.ManagedEndpoint{
+		ID: "rotation-entry", InstanceID: entryCore.ID, Name: "Synthetic public entry", Authentication: "principals",
+		Connection: domain.Connection{Protocol: "vless", Host: "127.0.0.1", Port: 12345},
+	}
+	transit := domain.ManagedEndpoint{
+		ID: "rotation-exit", InstanceID: transitCore.ID, Name: "Synthetic transit", Authentication: "principals",
+		Connection: domain.Connection{Protocol: "socks", Host: "127.0.0.1", Port: 12346},
+	}
+	for _, endpoint := range []domain.ManagedEndpoint{entry, transit} {
+		f.postAdmin("managed-endpoints", endpoint)
+	}
+	f.postAdmin("forwarding-paths", map[string]any{
+		"id":         "rotation-line",
+		"name":       "Synthetic rotation line",
+		"enabled":    true,
+		"exposure":   "public",
+		"publicHost": "127.0.0.1",
+		"publicPort": 12345,
+		"hops": []map[string]any{
+			{"kind": "managed", "endpointId": entry.ID},
+			{"kind": "managed", "endpointId": transit.ID},
+		},
+	})
+	plan := service.Plan{
+		ID: "rotation-service", Name: "Synthetic service", QuotaBytes: 1 << 20,
+		RouteIDs: []string{"rotation-line"}, Cycle: service.CyclePolicy{Mode: "none", Timezone: "UTC+8"},
+	}
+	f.postAdmin("services", plan)
+	code, _, rawEnt := req(t, f.admin, "PUT", srv.URL+"/api/users/"+f.owner.id+"/entitlement", "", service.Entitlement{ServiceID: plan.ID, Cycle: plan.Cycle})
+	if code != 200 {
+		t.Fatalf("synthetic entitlement status=%d: %s", code, rawEnt)
+	}
+	entryIDs := append([]string{"rotation-grant"}, extra...)
+	for _, id := range entryIDs {
+		f.postAdmin("forwarding-paths/rotation-line/principals", map[string]any{
+			"accountId":         f.owner.id,
+			"entryId":           id,
+			"credentialVersion": "credential-v1",
+		})
+	}
+	fps := map[string]string{}
+	for _, coreID := range []string{"rotation-core", "rotation-transit"} {
+		c, prev, r := req(t, f.admin, "GET", srv.URL+"/api/instance-deployments/"+coreID+"/preview", "", nil)
+		if c != 200 {
+			t.Fatalf("preview %s status=%d: %s", coreID, c, r)
+		}
+		fps[coreID] = prev["fingerprint"].(string)
+	}
+	f.postAdmin("instance-deployments/deploy", map[string]any{
+		"operationId":          "actions-attributed-baseline",
+		"leaseSeconds":         300,
+		"accessAllowed":        true,
+		"quotaCertain":         true,
+		"expectedFingerprints": fps,
+	})
+	observeRotationForwardingInstances(t, f)
+
+	profile := httpapi.Profile{
+		ID:               "rotation-profile",
+		Name:             "Shared synthetic profile",
+		Target:           render.Target{AdapterID: "mihomo", Version: render.MihomoVersion},
+		Mode:             render.FullConfig,
+		PlatformEntryIDs: entryIDs,
+		IR:               domain.ClientProfileIR{SchemaVersion: "1.0", DefaultAction: domain.ActionRef{Kind: "endpoint", Ref: "rotation-grant"}},
+	}
+	f.ownerRequest("POST", "/me/profiles", profile, 200)
+
+	code, created, raw := req(t, f.owner.c, "POST", f.srv.URL+"/api/me/outputs", f.owner.csrf, map[string]string{
+		"id": "isolated", "name": "Independent", "profileId": "rotation-profile",
+	})
 	if code != 201 {
 		t.Fatal(code, raw)
 	}
 	if created["trafficAttribution"] != "independent-managed" {
 		t.Fatalf("expected unified independent-managed attribution, got %v", created["trafficAttribution"])
 	}
-	observeRotationDeploymentServices(t, f, "actions-attributed-applied")
+	observeRotationForwardingInstances(t, f)
 	return f
 }
 
@@ -392,14 +471,14 @@ func TestUnifiedSubscriptionMeteringZeroChurnRepublishAndRevokeCleanup(t *testin
 	if !subGrant.Revoked {
 		t.Fatalf("expected sub-grant %s marked revoked on output revoke", subGrantID)
 	}
-	var dep httpapi.ServerDeployment
-	if err := f.s.Get("server-deployments", "rotation-path", &dep); err != nil {
+	var fp domain.ForwardingPath
+	if err := f.s.Get("forwarding-paths", "rotation-line", &fp); err != nil {
 		t.Fatal(err)
 	}
-	for _, prog := range dep.IR.Programs {
-		for _, pr := range prog.Principals {
+	for _, hop := range fp.Hops {
+		for _, pr := range hop.Principals {
 			if pr.SubjectID == subGrant.SubjectID {
-				t.Fatalf("expected revoked sub-grant principal %s stripped from deployment", subGrant.SubjectID)
+				t.Fatalf("expected revoked sub-grant principal %s stripped from ForwardingPath", subGrant.SubjectID)
 			}
 		}
 	}

@@ -1334,11 +1334,39 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 				transitRecords = issued
 			}
 
-			// Replace previous entry principal (if rotating) and append the new principal on tempIR.Programs[0].
+			revokedChildSubjects := map[string]bool{}
+			if previous.ID != "" {
+				childRaws, err := h.s.List(tenantKind)
+				if err != nil {
+					storeError(w, err)
+					return
+				}
+				for _, childRaw := range childRaws {
+					var child PublicEntryGrant
+					if err := json.Unmarshal(childRaw, &child); err != nil {
+						storeError(w, err)
+						return
+					}
+					if child.OutputID == "" || child.Revoked || child.ParentGrantID != in.EntryID || child.RouteID != route.ID {
+						continue
+					}
+					if len(epList) >= 2 && child.SubjectID != "" {
+						removeTransitBindings(&tempIR, child.SubjectID, child.TransitCredentials)
+					}
+					if child.SubjectID != "" {
+						revokedChildSubjects[child.SubjectID] = true
+					}
+					compares = append(compares, store.RecordCompare{Kind: tenantKind, ID: child.ID, Expected: childRaw})
+					child.Revoked = true
+					writes = append(writes, store.RecordWrite{Kind: tenantKind, ID: child.ID, Value: child})
+				}
+			}
+
+			// Replace previous entry principal (and any cascade-revoked per-output sub-grants) and append the new principal on tempIR.Programs[0].
 			entryProg := &tempIR.Programs[0]
 			retainedPrincipals := make([]domain.ServerPrincipal, 0, len(entryProg.Principals)+1)
 			for _, existingPr := range entryProg.Principals {
-				if previous.SubjectID != "" && existingPr.SubjectID == previous.SubjectID && existingPr.RouteID == route.ID {
+				if existingPr.RouteID == route.ID && ((previous.SubjectID != "" && existingPr.SubjectID == previous.SubjectID) || revokedChildSubjects[existingPr.SubjectID]) {
 					continue
 				}
 				retainedPrincipals = append(retainedPrincipals, existingPr)

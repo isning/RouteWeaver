@@ -86,7 +86,6 @@ func (h *server) mixedExitFence(ctx context.Context, route domain.PublishedRoute
 		default:
 			return unavailable()
 		}
-		return nil
 	})
 	if err != nil {
 		return nil, exitBlocked("EXIT_INDEPENDENT_REFERENCE", "无法确认此路径不涉及订阅专属计量凭据，暂不能更换混合路径出口。")

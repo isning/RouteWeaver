@@ -33,15 +33,15 @@ func (t *HTTPTransport) ReceiveHostAssignments(ctx context.Context) (controlprot
 }
 
 type HostDriverOptions struct {
-	ObserveHost      func(context.Context) error
-	NodeID           string
-	EnrollmentEpoch  string
+	ObserveHost           func(context.Context) error
+	NodeID                string
+	EnrollmentEpoch       string
 	PollInterval          time.Duration
 	ShutdownTimeout       time.Duration
 	FailOpenOnLeaseExpiry bool
 	StartInstance         func(context.Context, controlprotocol.HostAssignment) error
-	OnInstanceError  func(string, error)
-	OnTransportError func(error)
+	OnInstanceError       func(string, error)
+	OnTransportError      func(error)
 }
 type hostWorker struct {
 	assignment controlprotocol.HostAssignment
