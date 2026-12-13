@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -124,7 +125,6 @@ func (r *Reconciler) Close() error {
 }
 func (r *Reconciler) State() State { r.mu.Lock(); defer r.mu.Unlock(); return copyState(r.disk.State) }
 func copyState(s State) State {
-	s.ErrorDetail = ""
 	if s.Desired != nil {
 		v := *s.Desired
 		s.Desired = &v
@@ -152,10 +152,23 @@ func (r *Reconciler) persist() error {
 	return nil
 }
 func (r *Reconciler) out(err error) (State, error) { return copyState(r.disk.State), err }
+func formatErrorDetail(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := strings.TrimSpace(err.Error())
+	if len(msg) > 1024 {
+		msg = msg[len(msg)-1024:]
+	}
+	return msg
+}
+
 func (r *Reconciler) fail(phase, code string, err error) (State, error) {
 	r.disk.State.Phase = phase
 	r.disk.State.Code = code
-	r.disk.State.ErrorDetail = ""
+	if detail := formatErrorDetail(err); detail != "" {
+		r.disk.State.ErrorDetail = detail
+	}
 	if e := r.persist(); e != nil {
 		return r.out(e)
 	}
@@ -164,6 +177,7 @@ func (r *Reconciler) fail(phase, code string, err error) (State, error) {
 type persistStateKey struct {
 	phase            string
 	code             string
+	errorDetail      string
 	recoveryRequired bool
 	accessDecision   string
 	hasObserved      bool
@@ -178,6 +192,7 @@ func (r *Reconciler) persistKeyLocked() persistStateKey {
 	k := persistStateKey{
 		phase:            r.disk.State.Phase,
 		code:             r.disk.State.Code,
+		errorDetail:      r.disk.State.ErrorDetail,
 		recoveryRequired: r.disk.State.RecoveryRequired,
 		accessDecision:   r.disk.State.AccessDecision,
 	}
@@ -487,6 +502,7 @@ func (r *Reconciler) recoverLocked(ctx context.Context) (State, error) {
 		r.disk.LastValid = &d
 		r.disk.State.Phase = ObservedConformant
 		r.disk.State.Code = ""
+		r.disk.State.ErrorDetail = ""
 		r.disk.State.RecoveryRequired = false
 		if err = r.gate(r.effectivePolicy()); err != nil {
 			return r.restrictLocked(ctx)

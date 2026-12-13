@@ -184,6 +184,13 @@ func (h *server) waitForInstancesApplied(ctx context.Context, expectedRevisions 
 						failed = make(map[string]string)
 					}
 					msg := obs.Code
+					if obs.ErrorDetail != "" {
+						if msg != "" {
+							msg = msg + ": " + obs.ErrorDetail
+						} else {
+							msg = obs.ErrorDetail
+						}
+					}
 					if msg == "" {
 						if obs.RecoveryRequired {
 							msg = "agent recovery required"

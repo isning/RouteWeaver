@@ -1564,9 +1564,11 @@ export interface InstanceDeploymentSummary {
   adapterId: string;
   version: string;
   deploymentId: string;
-  status: "unconfigured" | "error" | "pending" | "queued" | "up-to-date";
+  status: "unconfigured" | "error" | "pending" | "queued" | "up-to-date" | "apply_failed";
   enrolled: boolean;
   observedPhase?: string;
+  observedCode?: string;
+  errorDetail?: string;
   observedGeneration?: string;
   desiredGeneration?: string;
   observedAt?: string;

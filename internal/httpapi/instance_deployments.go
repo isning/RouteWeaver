@@ -28,9 +28,11 @@ type instanceDeploymentSummary struct {
 	AdapterID          string               `json:"adapterId"`
 	Version            string               `json:"version"`
 	DeploymentID       string               `json:"deploymentId"`
-	Status             string               `json:"status" enum:"unconfigured,error,pending,queued,up-to-date"`
+	Status             string               `json:"status" enum:"unconfigured,error,pending,queued,up-to-date,apply_failed"`
 	Enrolled           bool                 `json:"enrolled"`
 	ObservedPhase      string               `json:"observedPhase,omitempty"`
+	ObservedCode       string               `json:"observedCode,omitempty"`
+	ErrorDetail        string               `json:"errorDetail,omitempty"`
 	ObservedGeneration string               `json:"observedGeneration,omitempty"`
 	DesiredGeneration  string               `json:"desiredGeneration,omitempty"`
 	ObservedAt         *time.Time           `json:"observedAt,omitempty"`
@@ -144,6 +146,8 @@ func (h *server) buildInstanceDeploymentSummary(res *compiledInstanceResult) ins
 	}
 	if res.Observation != nil {
 		s.ObservedPhase = res.Observation.Phase
+		s.ObservedCode = res.Observation.Code
+		s.ErrorDetail = res.Observation.ErrorDetail
 		if res.Observation.Observed != nil {
 			s.ObservedGeneration = fmt.Sprintf("%d", res.Observation.Observed.Generation)
 			at := res.Observation.Observed.ObservedAt

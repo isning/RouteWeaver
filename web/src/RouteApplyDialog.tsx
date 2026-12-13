@@ -31,6 +31,8 @@ function instanceStatusBadge(status: InstanceDeploymentSummary["status"]) {
       return <StatusBadge tone="info">同步中</StatusBadge>;
     case "pending":
       return <StatusBadge tone="warning">待应用</StatusBadge>;
+    case "apply_failed":
+      return <StatusBadge tone="danger">应用失败</StatusBadge>;
     case "error":
       return <StatusBadge tone="danger">编译冲突</StatusBadge>;
     default:
@@ -329,6 +331,17 @@ export function RouteApplyDialog({
                   </Notice>
                 )}
 
+                {p.status === "apply_failed" && (p.errorDetail || p.observedCode) && (
+                  <Notice tone="error" title={`上次应用失败${p.observedCode ? ` (${p.observedCode})` : ""}`}>
+                    {p.errorDetail ? (
+                      <code className="block whitespace-pre-wrap break-all text-xs">
+                        {p.errorDetail}
+                      </code>
+                    ) : (
+                      "实例上报应用失败，请检查节点日志或重试应用。"
+                    )}
+                  </Notice>
+                )}
                 {p.diagnostics.length > 0 && (
                   <Notice tone="error" title="编译诊断错误">
                     <ul className="list-disc pl-4 text-xs">

@@ -1169,9 +1169,15 @@ func (h *server) compileInstanceDeploymentWithInventory(instanceID string, inv *
 		res.DesiredManifest != nil &&
 		mapsEqualString(res.DesiredManifest.PathRevisions, res.PathRevisions)
 
+	applyFailed := res.Observation != nil && (res.Observation.Phase == controlprotocol.ApplyFailed ||
+		res.Observation.Phase == controlprotocol.ValidationFailed ||
+		res.Observation.Phase == controlprotocol.Blocked)
+
 	switch {
 	case observedMatches:
 		res.Status = "up-to-date"
+	case applyFailed:
+		res.Status = "apply_failed"
 	case desiredMatches:
 		res.Status = "queued"
 	default:

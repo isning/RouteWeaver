@@ -954,6 +954,10 @@ export function ForwardingPathsPage() {
     () => instanceDeployments.filter((d) => d.status === "pending" || d.status === "error"),
     [instanceDeployments],
   );
+  const failedInstances = useMemo(
+    () => instanceDeployments.filter((d) => d.status === "apply_failed"),
+    [instanceDeployments],
+  );
   const activeInstanceIds = useMemo(
     () =>
       instanceDeployments
@@ -1746,6 +1750,40 @@ export function ForwardingPathsPage() {
           </div>
         }
       />
+
+      {failedInstances.length > 0 && (
+        <Notice
+          tone="error"
+          title={`${failedInstances.length} 个核心实例应用失败`}
+          action={
+            <ActionButton
+              variant="outline"
+              size="sm"
+              onClick={() =>
+                setApplyInstanceIds(failedInstances.map((i) => i.instanceId))
+              }
+            >
+              重试应用
+            </ActionButton>
+          }
+        >
+          <div className="space-y-1.5">
+            {failedInstances.map((inst) => (
+              <div key={inst.instanceId} className="space-y-0.5">
+                <div className="font-medium">
+                  {inst.hostName} / {inst.instanceName}
+                  {inst.observedCode ? ` (${inst.observedCode})` : ""}
+                </div>
+                {inst.errorDetail && (
+                  <code className="block whitespace-pre-wrap break-all rounded bg-destructive/10 px-2 py-1 text-xs">
+                    {inst.errorDetail}
+                  </code>
+                )}
+              </div>
+            ))}
+          </div>
+        </Notice>
+      )}
 
       {pendingInstances.length > 0 && (
         <Notice

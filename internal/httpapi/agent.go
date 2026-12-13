@@ -131,9 +131,8 @@ func (h *server) registerAgent(r chi.Router) {
 		if !decode(w, r, &state) {
 			return
 		}
-		if state.ErrorDetail != "" {
-			fail(w, 400, "unexpected error detail")
-			return
+		if len(state.ErrorDetail) > 2048 {
+			state.ErrorDetail = strings.TrimSpace(state.ErrorDetail[len(state.ErrorDetail)-2048:])
 		}
 		if state.Desired == nil || state.Desired.Scope != enrollment.Scope || state.Observed != nil && state.Observed.Scope != enrollment.Scope || state.LastKnownValid != nil && state.LastKnownValid.Scope != enrollment.Scope {
 			fail(w, 403, "observation scope mismatch")

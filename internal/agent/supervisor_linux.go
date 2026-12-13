@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -489,12 +490,13 @@ func (s *ProcessSupervisor) Activate(ctx context.Context, st Staged) error {
 	cmd.Dir = st.Directory
 	cmd.Env = nativeProcessEnvironment(st.Directory, s.checker.stagedEnvironment(st))
 	cmd.Stdout = io.Discard
-	cmd.Stderr = io.Discard
+	startupStderr := &tailBuffer{max: 2048}
+	cmd.Stderr = startupStderr
 	stdoutDiagnostic := s.options.CoreDiagnostics.NewWriter(st.Desired.AdapterID, st.Desired.CoreVersion)
 	stderrDiagnostic := s.options.CoreDiagnostics.NewWriter(st.Desired.AdapterID, st.Desired.CoreVersion)
 	if s.options.CoreDiagnostics != nil {
 		cmd.Stdout = stdoutDiagnostic
-		cmd.Stderr = stderrDiagnostic
+		cmd.Stderr = io.MultiWriter(startupStderr, stderrDiagnostic)
 	}
 	stdoutRaw := s.options.RawCoreLogs.NewWriter(st.Desired.AdapterID, st.Desired.CoreVersion, "stdout")
 	stderrRaw := s.options.RawCoreLogs.NewWriter(st.Desired.AdapterID, st.Desired.CoreVersion, "stderr")
@@ -541,7 +543,7 @@ func (s *ProcessSupervisor) Activate(ctx context.Context, st Staged) error {
 		p.Pending = false
 		p.Absent = true
 		_ = writeJSON(processFile(st.Root), p)
-		return errors.New("owned process launch failed")
+		return fmt.Errorf("owned process launch failed: %w", startErr)
 	}
 	// Until the durable identity is complete, terminate only the direct child
 	// handle we just created if setup fails. Never leave an untracked success.
@@ -605,6 +607,9 @@ func (s *ProcessSupervisor) Activate(ctx context.Context, st Staged) error {
 	case <-done:
 		if err := s.recordStartupAbsence(st.Root, p); err != nil {
 			return err
+		}
+		if detail := startupStderr.String(); detail != "" {
+			return fmt.Errorf("owned process exited during startup: %s", detail)
 		}
 		return errors.New("owned process exited during startup")
 	case <-timer.C:
@@ -686,4 +691,26 @@ func startLockedProcess(cmd *exec.Cmd, onExit func(), afterStart ...func()) (<-c
 		return nil, err
 	}
 	return done, nil
+}
+
+type tailBuffer struct {
+	mu  sync.Mutex
+	max int
+	buf []byte
+}
+
+func (b *tailBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.buf = append(b.buf, p...)
+	if b.max > 0 && len(b.buf) > b.max {
+		b.buf = append([]byte(nil), b.buf[len(b.buf)-b.max:]...)
+	}
+	return len(p), nil
+}
+
+func (b *tailBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return strings.TrimSpace(string(b.buf))
 }
