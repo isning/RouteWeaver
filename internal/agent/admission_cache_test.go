@@ -153,3 +153,46 @@ func TestCachedAdmissionCoalescesColdBurstAndEvictsOnRevoke(t *testing.T) {
 		t.Fatalf("expected denied lease after account revocation")
 	}
 }
+
+func TestCachedAdmissionLocalBindingsZeroSyncRPCAndFailOpen(t *testing.T) {
+	upstream := &stubAdmission{allowed: true, accountID: "acct-local", blockCh: make(chan struct{})}
+	cache := NewCachedAdmission(upstream, 10*time.Minute)
+	cache.SyncBindings([]entrypolicy.Binding{{
+		EntryID:           "entry-1",
+		SubjectID:         "sub-local",
+		AccountID:         "acct-local",
+		RouteID:           "route-local",
+		CredentialVersion: "v1",
+	}})
+
+	// Even with upstream completely blocked (simulating control-plane outage),
+	// cold-start Acquire must return immediately with zero synchronous RPCs.
+	req := entrypolicy.AdmissionRequest{
+		EntryID: "entry-1", SubjectID: "sub-local", CredentialVersion: "v1", ClientIP: "9.9.9.9", PresenceID: "cold-1",
+	}
+	lease, err := cache.Acquire(context.Background(), req)
+	if err != nil || !lease.Allowed || lease.AccountID != "acct-local" || lease.RouteID != "route-local" {
+		t.Fatalf("expected immediate local binding admission, got lease=%+v err=%v", lease, err)
+	}
+
+	// Revocation immediately denies locally without contacting upstream.
+	cache.InvalidateAccount("acct-local")
+	denied, err := cache.Acquire(context.Background(), req)
+	if err != nil || denied.Allowed {
+		t.Fatalf("expected immediate local denial after revocation, got lease=%+v err=%v", denied, err)
+	}
+
+	// Re-syncing bindings re-enables the account cleanly.
+	cache.SyncBindings([]entrypolicy.Binding{{
+		EntryID:           "entry-1",
+		SubjectID:         "sub-local",
+		AccountID:         "acct-local",
+		RouteID:           "route-local",
+		CredentialVersion: "v1",
+	}})
+	reallowed, err := cache.Acquire(context.Background(), req)
+	if err != nil || !reallowed.Allowed {
+		t.Fatalf("expected re-synced binding to re-allow, got lease=%+v err=%v", reallowed, err)
+	}
+	close(upstream.blockCh)
+}

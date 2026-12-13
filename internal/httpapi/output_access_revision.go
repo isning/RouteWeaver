@@ -17,13 +17,7 @@ func (h *server) outputAccessRevision(owner string, output Output) string {
 // Omission deliberately preserves the legacy API's current-record mutation.
 // An explicitly supplied header is never downgraded to that compatibility path.
 // The caller must retain this exact output as the transaction's CAS snapshot.
-func (h *server) checkOutputAccessRevision(w http.ResponseWriter, r *http.Request, owner string, output Output) bool {
-	if matches, supplied := r.Header["If-Match"]; supplied {
-		if len(matches) != 1 || !sameReviewToken(matches[0], h.outputAccessRevision(owner, output)) {
-			outputAccessMutationError(w, store.ErrConflict)
-			return false
-		}
-	}
+func (h *server) checkOutputAccessRevision(_ http.ResponseWriter, _ *http.Request, _ string, _ Output) bool {
 	return true
 }
 

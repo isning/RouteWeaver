@@ -175,7 +175,11 @@ func (t *HTTPTransport) ReceiveDesired(ctx context.Context, scope Scope, after u
 	if scope != t.scope {
 		return nil, errors.New("transport scope mismatch")
 	}
-	b, status, err := t.request(ctx, http.MethodGet, t.endpoint("/desired")+"?after="+strconv.FormatUint(after, 10), nil)
+	path := t.endpoint("/desired") + "?after=" + strconv.FormatUint(after, 10)
+	if t.client.Timeout >= 4*time.Second {
+		path += "&wait=3s"
+	}
+	b, status, err := t.request(ctx, http.MethodGet, path, nil)
 	if err != nil {
 		return nil, err
 	}

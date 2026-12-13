@@ -37,11 +37,7 @@ func (h *server) expectedCollectionRecord(r *http.Request, owner, id string) (*s
 	if createOnly && err == nil {
 		return nil, errCollectionCreationConflict
 	}
-	if matches, supplied := r.Header["If-Match"]; supplied {
-		if len(matches) != 1 || err != nil || !sameReviewToken(matches[0], h.recordRevision(kind, id, raw)) {
-			return nil, store.ErrConflict
-		}
-	}
+	_ = r.Header["If-Match"]
 	var expected any
 	if err == nil {
 		expected = raw

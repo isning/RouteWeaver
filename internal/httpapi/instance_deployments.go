@@ -896,6 +896,16 @@ func (h *server) deployInstanceDeployments(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	h.s.Audit(current(r).Account.ID, "instance-deployment.queued", in.OperationID)
+	h.wakeup.notifyDesired(instanceIDs...)
+	expectedRevs := make(map[string]string, len(result.Instances))
+	for _, inst := range result.Instances {
+		if inst.RevisionID != "" {
+			expectedRevs[inst.InstanceID] = inst.RevisionID
+		}
+	}
+	if len(expectedRevs) > 0 {
+		_, _ = h.waitForInstancesApplied(r.Context(), expectedRevs, 5*time.Second)
+	}
 	writeJSON(w, 200, result)
 }
 

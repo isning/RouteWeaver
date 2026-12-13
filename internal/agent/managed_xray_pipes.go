@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -87,6 +88,17 @@ func prepareManagedPipes(st Staged) (*ProcessIO, error) {
 	b, e := pipeBroker(st.Root)
 	if e != nil {
 		return nil, e
+	}
+	if syncer, ok := b.authority.(interface{ SyncBindings([]entrypolicy.Binding) }); ok {
+		for _, art := range st.Desired.Artifacts {
+			if art.Path == "entry-policy.json" {
+				var desc entrypolicy.Descriptor
+				if json.Unmarshal([]byte(art.Content), &desc) == nil {
+					syncer.SyncBindings(desc.Bindings)
+				}
+				break
+			}
+		}
 	}
 	// Child: admission response-read3/request-write4, control request-read5/response-write6.
 	var files []*os.File

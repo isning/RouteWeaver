@@ -20,6 +20,12 @@ type admissionCacheKey struct {
 	clientIP          string
 }
 
+type admissionBindingKey struct {
+	entryID           string
+	subjectID         string
+	credentialVersion string
+}
+
 type admissionCacheEntry struct {
 	lease      entrypolicy.Lease
 	cachedAt   time.Time
@@ -34,17 +40,19 @@ type admissionInflight struct {
 	err   error
 }
 
-// CachedAdmission wraps an authoritative entrypolicy.Admission with a local
-// TTL cache so repeated connections and periodic renewals from an already
-// admitted credential return in microseconds without synchronous control-plane
-// RTTs. Explicit account revocations immediately evict matching entries, and
-// expired or half-TTL entries refresh asynchronously in the background.
+// CachedAdmission decouples the data plane from control-plane latency and
+// outages. When local desired bindings are synced from entry-policy.json,
+// every valid credential is admitted locally in microseconds with zero
+// synchronous remote RPCs, while advisory quota/revocation checks run
+// asynchronously in the background (fail-open on control-plane outages).
 type CachedAdmission struct {
 	upstream entrypolicy.Admission
 	ttl      time.Duration
 	now      func() time.Time
 
 	mu        sync.Mutex
+	bindings  map[admissionBindingKey]entrypolicy.Binding
+	revoked   map[string]struct{}
 	entries   map[admissionCacheKey]*admissionCacheEntry
 	inflight  map[admissionCacheKey]*admissionInflight
 	synthetic map[string]struct{}
@@ -56,10 +64,40 @@ func NewCachedAdmission(upstream entrypolicy.Admission, ttl time.Duration) *Cach
 		upstream:  upstream,
 		ttl:       ttl,
 		now:       time.Now,
+		bindings:  make(map[admissionBindingKey]entrypolicy.Binding),
+		revoked:   make(map[string]struct{}),
 		entries:   make(map[admissionCacheKey]*admissionCacheEntry),
 		inflight:  make(map[admissionCacheKey]*admissionInflight),
 		synthetic: make(map[string]struct{}),
 	}
+}
+
+// SyncBindings updates the local authoritative binding table from the active
+// desired entry-policy.json artifact. Accounts present in the newly synced
+// bindings have any prior revocation cleared.
+func (c *CachedAdmission) SyncBindings(bindings []entrypolicy.Binding) {
+	if c == nil {
+		return
+	}
+	next := make(map[admissionBindingKey]entrypolicy.Binding, len(bindings))
+	activeAccounts := make(map[string]struct{}, len(bindings))
+	for _, b := range bindings {
+		key := admissionBindingKey{
+			entryID:           b.EntryID,
+			subjectID:         b.SubjectID,
+			credentialVersion: b.CredentialVersion,
+		}
+		next[key] = b
+		if b.AccountID != "" {
+			activeAccounts[b.AccountID] = struct{}{}
+		}
+	}
+	c.mu.Lock()
+	c.bindings = next
+	for acct := range activeAccounts {
+		delete(c.revoked, acct)
+	}
+	c.mu.Unlock()
 }
 
 func (c *CachedAdmission) Acquire(ctx context.Context, req entrypolicy.AdmissionRequest) (entrypolicy.Lease, error) {
@@ -76,6 +114,11 @@ func (c *CachedAdmission) Acquire(ctx context.Context, req entrypolicy.Admission
 		credentialVersion: req.CredentialVersion,
 		clientIP:          req.ClientIP,
 	}
+	bKey := admissionBindingKey{
+		entryID:           req.EntryID,
+		subjectID:         req.SubjectID,
+		credentialVersion: req.CredentialVersion,
+	}
 
 	if req.Final {
 		c.mu.Lock()
@@ -85,6 +128,8 @@ func (c *CachedAdmission) Acquire(ctx context.Context, req entrypolicy.Admission
 			var base entrypolicy.Lease
 			if e, ok := c.entries[key]; ok {
 				base = e.lease
+			} else if b, ok := c.bindings[bKey]; ok {
+				base = entrypolicy.Lease{AccountID: b.AccountID, RouteID: b.RouteID}
 			}
 			c.mu.Unlock()
 			return c.syntheticLease(base, req.PresenceID, c.now()), nil
@@ -95,6 +140,47 @@ func (c *CachedAdmission) Acquire(ctx context.Context, req entrypolicy.Admission
 
 	now := c.now()
 	c.mu.Lock()
+
+	// 1. Local authoritative binding fast-path: 0 synchronous remote RPCs even on cold start.
+	if b, ok := c.bindings[bKey]; ok {
+		if _, isRevoked := c.revoked[b.AccountID]; isRevoked {
+			c.mu.Unlock()
+			return entrypolicy.Lease{Allowed: false, AccountID: b.AccountID, RouteID: b.RouteID, Reason: "account revoked"}, nil
+		}
+		e, hasEntry := c.entries[key]
+		var base entrypolicy.Lease
+		needRefresh := false
+		if hasEntry {
+			base = e.lease
+			if now.Sub(e.cachedAt) >= c.ttl/2 && !e.refreshing && !now.Before(e.nextRetry) {
+				e.refreshing = true
+				needRefresh = true
+			}
+		} else {
+			base = entrypolicy.Lease{
+				Allowed:   true,
+				AccountID: b.AccountID,
+				RouteID:   b.RouteID,
+			}
+			c.entries[key] = &admissionCacheEntry{
+				lease:      cloneLease(base),
+				cachedAt:   now,
+				expiresAt:  now.Add(c.ttl),
+				refreshing: true,
+			}
+			needRefresh = true
+		}
+		if req.PresenceID != "" {
+			c.synthetic[req.PresenceID] = struct{}{}
+		}
+		c.mu.Unlock()
+		if needRefresh {
+			go c.refreshAsync(key, b.AccountID, req)
+		}
+		return c.syntheticLease(base, req.PresenceID, now), nil
+	}
+
+	// 2. Fallback cache hit when bindings were not explicitly synced.
 	if e, ok := c.entries[key]; ok && now.Before(e.expiresAt) {
 		base := e.lease
 		if req.PresenceID != "" {
@@ -106,12 +192,12 @@ func (c *CachedAdmission) Acquire(ctx context.Context, req entrypolicy.Admission
 		}
 		c.mu.Unlock()
 		if needRefresh {
-			go c.refreshAsync(key, req)
+			go c.refreshAsync(key, base.AccountID, req)
 		}
 		return c.syntheticLease(base, req.PresenceID, now), nil
 	}
 
-	// Coalesce concurrent cold-cache misses for the same key into one upstream RPC.
+	// 3. Coalesce concurrent cold-cache misses into one upstream RPC.
 	if call, ok := c.inflight[key]; ok {
 		c.mu.Unlock()
 		select {
@@ -172,12 +258,14 @@ func (c *CachedAdmission) Release(ctx context.Context, leaseID string) error {
 	return c.upstream.Release(ctx, leaseID)
 }
 
-// InvalidateAccount immediately evicts all cached leases belonging to accountID.
+// InvalidateAccount immediately evicts all cached leases belonging to accountID
+// and marks the account revoked locally until a newer desired binding re-enables it.
 func (c *CachedAdmission) InvalidateAccount(accountID string) {
 	if c == nil || accountID == "" {
 		return
 	}
 	c.mu.Lock()
+	c.revoked[accountID] = struct{}{}
 	for k, e := range c.entries {
 		if e.lease.AccountID == accountID {
 			delete(c.entries, k)
@@ -186,7 +274,7 @@ func (c *CachedAdmission) InvalidateAccount(accountID string) {
 	c.mu.Unlock()
 }
 
-func (c *CachedAdmission) refreshAsync(key admissionCacheKey, origReq entrypolicy.AdmissionRequest) {
+func (c *CachedAdmission) refreshAsync(key admissionCacheKey, accountID string, origReq entrypolicy.AdmissionRequest) {
 	refreshCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
@@ -204,13 +292,17 @@ func (c *CachedAdmission) refreshAsync(key admissionCacheKey, origReq entrypolic
 	defer c.mu.Unlock()
 	e, ok := c.entries[key]
 	if err != nil {
+		// Fail-open on transient control-plane network errors: keep serving locally.
 		if ok {
 			e.refreshing = false
-			e.nextRetry = now.Add(15 * time.Second)
+			e.nextRetry = now.Add(30 * time.Second)
 		}
 		return
 	}
 	if lease.Allowed {
+		if lease.AccountID != "" {
+			delete(c.revoked, lease.AccountID)
+		}
 		c.entries[key] = &admissionCacheEntry{
 			lease:     cloneLease(lease),
 			cachedAt:  now,
@@ -224,6 +316,12 @@ func (c *CachedAdmission) refreshAsync(key admissionCacheKey, origReq entrypolic
 			}(lease.LeaseID)
 		}
 		return
+	}
+	// Explicit control-plane denial revokes locally.
+	if accountID != "" {
+		c.revoked[accountID] = struct{}{}
+	} else if lease.AccountID != "" {
+		c.revoked[lease.AccountID] = struct{}{}
 	}
 	delete(c.entries, key)
 }

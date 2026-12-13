@@ -520,8 +520,8 @@ function OutputAccessTask({
                   aria-live="polite"
                   title={
                     readiness === "OUTPUT_ENTRY_UNCONFIRMED"
-                      ? "平台入口尚未确认可用"
-                      : "此订阅需要更新"
+                      ? "正在同步节点配置"
+                      : "此订阅有新版本"
                   }
                   action={
                     readiness === "OUTPUT_ENTRY_UNCONFIRMED" ? (
@@ -533,7 +533,7 @@ function OutputAccessTask({
                         }}
                         variant="default"
                       >
-                        重新核对
+                        刷新
                       </ActionButton>
                     ) : (
                       <ActionButton

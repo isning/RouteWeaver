@@ -191,13 +191,13 @@ function pathStatusBadge(record: ForwardingPathRecord) {
     return <StatusBadge tone="danger">配置异常</StatusBadge>;
   }
   if (record.status === "effective" && !record.pendingChanges) {
-    return <StatusBadge tone="success">已确认生效</StatusBadge>;
+    return <StatusBadge tone="success">运行中</StatusBadge>;
   }
   if (record.status === "effective" && record.pendingChanges) {
-    return <StatusBadge tone="warning">已生效（待应用变更）</StatusBadge>;
+    return <StatusBadge tone="warning">运行中（有未下发变更）</StatusBadge>;
   }
   if (record.status === "queued") {
-    return <StatusBadge tone="info">已下发待确认</StatusBadge>;
+    return <StatusBadge tone="info">同步中</StatusBadge>;
   }
   return <StatusBadge tone="warning">待应用</StatusBadge>;
 }

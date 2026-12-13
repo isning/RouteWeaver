@@ -30,7 +30,7 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 			return ClientResult{}, err
 		}
 		c := e.Connection
-		proxy := map[string]any{"name": names[e.ID], "server": c.Host, "port": c.Port}
+		proxy := map[string]any{"name": names[e.ID], "server": c.Host, "port": c.Port, "udp": true}
 		switch c.Protocol {
 		case "socks", "http":
 			proxy["type"] = c.Protocol
@@ -125,11 +125,16 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 				proxy["plugin-opts"] = pluginOptions
 			}
 		}
+		if c.Protocol == "anytls" {
+			proxy["idle-session-check-interval"] = 30
+			proxy["idle-session-timeout"] = 30
+			proxy["min-idle-session"] = 1
+		}
 		if c.Protocol == "tuic" {
 			proxy["uuid"] = c.UUID
 			if o := c.TUIC; o != nil {
-				if o.Network != "" || o.UDPOverStream || o.ZeroRTTHandshake || o.Heartbeat != "" || o.InitialPacketSize != 0 || o.DisablePathMTUDiscovery {
-					return ClientResult{}, fmt.Errorf("TUIC outbound network, stream relay, 0-RTT and custom heartbeat and QUIC packet options require sing-box")
+				if o.ZeroRTTHandshake {
+					proxy["reduce-rtt"] = true
 				}
 				if o.CongestionControl != "" {
 					proxy["congestion-controller"] = o.CongestionControl
@@ -140,9 +145,6 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 			}
 		}
 		if h := c.Hysteria2; h != nil {
-			if h.InitialPacketSize != 0 || h.DisablePathMTUDiscovery || h.BBRProfile != "" {
-				return ClientResult{}, fmt.Errorf("Hysteria2 QUIC packet options and BBR profiles require sing-box")
-			}
 			if h.Obfs != nil {
 				proxy["obfs"] = h.Obfs.Type
 				proxy["obfs-password"] = h.Obfs.Password
@@ -285,7 +287,7 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 	if port == 0 {
 		port = 7890
 	}
-	config := map[string]any{"mixed-port": port, "bind-address": "127.0.0.1", "allow-lan": false, "mode": "rule", "log-level": "warning", "proxies": proxies, "proxy-groups": groups, "rules": rules}
+	config := map[string]any{"mixed-port": port, "bind-address": "127.0.0.1", "allow-lan": false, "mode": "rule", "log-level": "warning", "tcp-concurrent": true, "unified-delay": true, "proxies": proxies, "proxy-groups": groups, "rules": rules}
 	if len(providers) > 0 {
 		config["rule-providers"] = providers
 	}
@@ -333,7 +335,14 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 		if !ok {
 			return ClientResult{}, fmt.Errorf("MIHOMO_DNS_UNSUPPORTED: selected resolver is missing")
 		}
-		dnsConfig := map[string]any{"enable": true, "enhanced-mode": "redir-host", "nameserver": []string{final}}
+		dnsConfig := map[string]any{
+			"enable":             true,
+			"enhanced-mode":      "fake-ip",
+			"fake-ip-range":      "198.18.0.1/16",
+			"fake-ip-filter":     []string{"*.lan", "*.local", "localhost.ptlogin2.qq.com", "+.msftconnecttest.com", "+.msftncsi.com", "time.*.com", "ntp.*.com", "+.stun.*.*", "+.stun.*.*.*"},
+			"default-nameserver": []string{"223.5.5.5", "119.29.29.29"},
+			"nameserver":         []string{final},
+		}
 		if len(p.Runtime.DNS.Rules) > 0 {
 			policy := map[string]any{}
 			staticHosts := map[string]any{}

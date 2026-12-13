@@ -91,6 +91,18 @@ func (h *server) registerAgent(r chi.Router) {
 			return
 		}
 		if v.Generation <= after {
+			if waitStr := r.URL.Query().Get("wait"); waitStr != "" {
+				if waitDur, err := time.ParseDuration(waitStr); err == nil && waitDur > 0 {
+					if waitDur > 25*time.Second {
+						waitDur = 25 * time.Second
+					}
+					h.wakeup.waitDesired(r.Context(), enrollment.Scope.InstanceID, waitDur)
+					if e := h.s.Get("agent-desired", enrollment.Scope.InstanceID, &v); e == nil && v.Scope == enrollment.Scope && v.Generation > after {
+						writeJSON(w, 200, v)
+						return
+					}
+				}
+			}
 			w.WriteHeader(204)
 			return
 		}
@@ -134,6 +146,7 @@ func (h *server) registerAgent(r chi.Router) {
 			fail(w, 500, "cannot persist observation")
 			return
 		}
+		h.wakeup.notifyObservation(enrollment.Scope.InstanceID)
 		w.WriteHeader(204)
 	})
 	r.Post("/agent/instances/{instanceId}/meter-batches", func(w http.ResponseWriter, r *http.Request) {

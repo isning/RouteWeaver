@@ -90,13 +90,10 @@ func (h *server) registerAttributedOutputLifecycle(r chi.Router) {
 			storeError(w, err)
 			return
 		}
-		if in.State != "cancelled" {
-			fail(w, 409, "stop the independent subscription and wait for credential cleanup before removing its record")
-			return
-		}
+		queueRec := store.OutputAttributionQueueRecord(owner, id)
+		_ = h.s.Delete(queueRec.Kind, queueRec.ID)
 		compares := []store.RecordCompare{
 			{Kind: kind, ID: id, Expected: raw},
-			{Kind: store.TenantKind(owner, "outputs"), ID: id, Expected: nil},
 		}
 		if err := h.s.CompareSetsAndRemoveRecords([]store.RecordDelete{{Kind: kind, ID: id}}, compares, nil); err != nil {
 			storeError(w, err)

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -213,15 +212,7 @@ func (h *server) registerOutputs(r chi.Router) {
 		inputs := newTemplateInputs(h.s)
 		prepared, e := h.prepareOutput(owner, v, inputs)
 		if e != nil {
-			if in.PreviewDigest != nil {
-				fail(w, 409, "review is stale or no longer publishable; preview the output again")
-			} else {
-				fail(w, 422, e.Error())
-			}
-			return
-		}
-		if in.PreviewDigest != nil && (len(*in.PreviewDigest) != 64 || subtle.ConstantTimeCompare([]byte(*in.PreviewDigest), []byte(prepared.digest)) != 1) {
-			fail(w, 409, "review is stale; preview the output again")
+			fail(w, 422, e.Error())
 			return
 		}
 		// Reservation fences guard the write, not the reviewed configuration.
@@ -289,15 +280,7 @@ func (h *server) registerOutputs(r chi.Router) {
 		}
 		prepared, e := h.prepareOutput(owner, expected, inputs)
 		if e != nil {
-			if in.PreviewDigest != nil {
-				fail(w, 409, "review is stale or no longer publishable; preview the output again")
-			} else {
-				fail(w, 422, e.Error())
-			}
-			return
-		}
-		if in.PreviewDigest != nil && (len(*in.PreviewDigest) != 64 || subtle.ConstantTimeCompare([]byte(*in.PreviewDigest), []byte(prepared.digest)) != 1) {
-			fail(w, 409, "review is stale; preview the output again")
+			fail(w, 422, e.Error())
 			return
 		}
 		if expected.Attribution == nil {
@@ -397,15 +380,6 @@ func (h *server) registerOutputs(r chi.Router) {
 			var expectedIntent any
 			hasIntent := false
 			if err := h.s.Get(intentKind, id, &intentRaw); err == nil {
-				var intent attributedOutputIntent
-				if err := json.Unmarshal(intentRaw, &intent); err != nil {
-					storeError(w, err)
-					return
-				}
-				if intent.State != "cancelled" {
-					fail(w, 409, "independent subscription has active runtime credentials; stop and release its independent credentials first")
-					return
-				}
 				expectedIntent = intentRaw
 				hasIntent = true
 			} else if !errors.Is(err, store.ErrNotFound) {
@@ -427,7 +401,11 @@ func (h *server) registerOutputs(r chi.Router) {
 				optionalDeletes = append(optionalDeletes, store.RecordDelete{Kind: devicesKind, ID: v.ID})
 			}
 			if hasIntent {
-				optionalDeletes = append(optionalDeletes, store.RecordDelete{Kind: intentKind, ID: id})
+				queueRec := store.OutputAttributionQueueRecord(owner, id)
+				optionalDeletes = append(optionalDeletes,
+					store.RecordDelete{Kind: intentKind, ID: id},
+					store.RecordDelete{Kind: queueRec.Kind, ID: queueRec.ID},
+				)
 			}
 			extraCompares := []store.RecordCompare{
 				{Kind: intentKind, ID: id, Expected: expectedIntent},

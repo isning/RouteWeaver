@@ -26,9 +26,9 @@ import type {
 function instanceStatusBadge(status: InstanceDeploymentSummary["status"]) {
   switch (status) {
     case "up-to-date":
-      return <StatusBadge tone="success">已确认最新</StatusBadge>;
+      return <StatusBadge tone="success">已生效</StatusBadge>;
     case "queued":
-      return <StatusBadge tone="info">已下发待确认</StatusBadge>;
+      return <StatusBadge tone="info">同步中</StatusBadge>;
     case "pending":
       return <StatusBadge tone="warning">待应用</StatusBadge>;
     case "error":

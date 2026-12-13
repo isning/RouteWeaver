@@ -76,6 +76,7 @@ type server struct {
 	attempts                 map[string]attempt
 	subscriptionVerification *subscriptionVerification
 	subscriptionTemplates    subscriptionTemplateRegexCache
+	wakeup                   *agentWakeupHub
 }
 type attempt struct {
 	Count int
@@ -131,7 +132,7 @@ func newRouter(s *store.Store, registry *render.Registry, opts Options, verifica
 	if verification == nil {
 		verification = newSubscriptionVerification()
 	}
-	h := &server{trustedProxies: trusted, s: s, registry: registry, opts: opts, agentArtifacts: newAgentArtifactStore(), attempts: map[string]attempt{}, subscriptionVerification: verification}
+	h := &server{trustedProxies: trusted, s: s, registry: registry, opts: opts, agentArtifacts: newAgentArtifactStore(), attempts: map[string]attempt{}, subscriptionVerification: verification, wakeup: newAgentWakeupHub()}
 	root := chi.NewRouter()
 	root.Use(h.headers)
 	serveFeeds := subscriptionOnly || !opts.SubscriptionOnlyDedicated
