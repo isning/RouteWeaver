@@ -378,9 +378,20 @@ type DNSResolver struct {
 	VerifyName string `json:"verifyName,omitempty"`
 }
 type DNSIntent struct {
-	Servers []DNSResolver `json:"servers"`
-	Final   string        `json:"final"`
-	Rules   []DNSRule     `json:"rules,omitempty"`
+	Servers        []DNSResolver `json:"servers"`
+	Final          string        `json:"final"`
+	Bootstrap      string        `json:"bootstrap,omitempty"`
+	Direct         string        `json:"direct,omitempty"`
+	Fallback       []string      `json:"fallback,omitempty"`
+	RespectRules   bool          `json:"respectRules,omitempty"`
+	Mode           string        `json:"mode,omitempty"`
+	FakeIPRange    string        `json:"fakeIPRange,omitempty"`
+	FakeIPFilter   []string      `json:"fakeIPFilter,omitempty"`
+	Strategy       string        `json:"strategy,omitempty"`
+	IPv6           *bool         `json:"ipv6,omitempty"`
+	UseHosts       *bool         `json:"useHosts,omitempty"`
+	UseSystemHosts *bool         `json:"useSystemHosts,omitempty"`
+	Rules          []DNSRule     `json:"rules,omitempty"`
 }
 
 // DNSRule selects a resolver using a supported domain matcher.
@@ -427,16 +438,40 @@ func OrderedDNSRules(rules []DNSRule) []DNSRule {
 	return ordered
 }
 
+type SniffOptions struct {
+	ForceDNSMapping *bool    `json:"forceDNSMapping,omitempty"`
+	ParsePureIP     *bool    `json:"parsePureIP,omitempty"`
+	SkipDomain      []string `json:"skipDomain,omitempty"`
+	ForceDomain     []string `json:"forceDomain,omitempty"`
+}
 type TUNIntent struct {
-	Enabled   bool     `json:"enabled"`
-	Addresses []string `json:"addresses,omitempty"`
-	AutoRoute bool     `json:"autoRoute"`
+	Enabled                bool     `json:"enabled"`
+	Addresses              []string `json:"addresses,omitempty"`
+	AutoRoute              bool     `json:"autoRoute"`
+	Stack                  string   `json:"stack,omitempty"`
+	MTU                    int      `json:"mtu,omitempty"`
+	AutoDetectInterface    *bool    `json:"autoDetectInterface,omitempty"`
+	StrictRoute            *bool    `json:"strictRoute,omitempty"`
+	DNSHijack              []string `json:"dnsHijack,omitempty"`
+	EndpointIndependentNat *bool    `json:"endpointIndependentNat,omitempty"`
 }
 type ClientRuntime struct {
-	MixedPort int        `json:"mixedPort,omitempty"`
-	DNS       *DNSIntent `json:"dns,omitempty"`
-	Sniff     bool       `json:"sniff"`
-	TUN       *TUNIntent `json:"tun,omitempty"`
+	MixedPort               int           `json:"mixedPort,omitempty"`
+	BindAddress             string        `json:"bindAddress,omitempty"`
+	AllowLan                *bool         `json:"allowLan,omitempty"`
+	Mode                    string        `json:"mode,omitempty"`
+	LogLevel                string        `json:"logLevel,omitempty"`
+	IPv6                    *bool         `json:"ipv6,omitempty"`
+	UnifiedDelay            *bool         `json:"unifiedDelay,omitempty"`
+	TCPConcurrent           *bool         `json:"tcpConcurrent,omitempty"`
+	GlobalClientFingerprint string        `json:"globalClientFingerprint,omitempty"`
+	FindProcessMode         string        `json:"findProcessMode,omitempty"`
+	StoreSelected           *bool         `json:"storeSelected,omitempty"`
+	StoreFakeIP             *bool         `json:"storeFakeIP,omitempty"`
+	DNS                     *DNSIntent    `json:"dns,omitempty"`
+	Sniff                   bool          `json:"sniff"`
+	SniffOptions            *SniffOptions `json:"sniffOptions,omitempty"`
+	TUN                     *TUNIntent    `json:"tun,omitempty"`
 }
 type ClientProfileIR struct {
 	NativeOverride  *NativeClientOverride     `json:"nativeOverride,omitempty"`

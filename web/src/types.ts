@@ -657,15 +657,54 @@ export interface RuleResource {
     disablePathMtuDiscovery?: boolean;
   };
 }
+export interface SniffOptions {
+  forceDNSMapping?: boolean;
+  parsePureIP?: boolean;
+  skipDomain?: string[];
+  forceDomain?: string[];
+}
 export interface Runtime {
   mixedPort?: number;
+  bindAddress?: string;
+  allowLan?: boolean;
+  mode?: "rule" | "global" | "direct";
+  logLevel?: "debug" | "info" | "warn" | "warning" | "error" | "silent";
+  ipv6?: boolean;
+  unifiedDelay?: boolean;
+  tcpConcurrent?: boolean;
+  globalClientFingerprint?: "chrome" | "firefox" | "safari" | "ios" | "android" | "edge" | "360" | "qq" | "random";
+  findProcessMode?: "strict" | "always" | "off";
+  storeSelected?: boolean;
+  storeFakeIP?: boolean;
   dns?: {
     servers: { id: string; type: string; address: string; port?: number; path?: string; serverName?: string; verifyName?: string }[];
     final: string;
+    bootstrap?: string;
+    direct?: string;
+    fallback?: string[];
+    respectRules?: boolean;
+    mode?: "redir-host" | "fake-ip";
+    fakeIPRange?: string;
+    fakeIPFilter?: string[];
+    strategy?: "prefer-ipv4" | "prefer-ipv6" | "ipv4-only" | "ipv6-only";
+    ipv6?: boolean;
+    useHosts?: boolean;
+    useSystemHosts?: boolean;
     rules?: { match: "domain" | "domain-suffix" | "domain-keyword" | "domain-regex"; domain: string; server?: string; addresses?: string[] }[];
   };
   sniff?: boolean;
-  tun?: { enabled: boolean; addresses?: string[]; autoRoute: boolean };
+  sniffOptions?: SniffOptions;
+  tun?: {
+    enabled: boolean;
+    addresses?: string[];
+    autoRoute: boolean;
+    stack?: "system" | "gvisor" | "mixed";
+    mtu?: number;
+    autoDetectInterface?: boolean;
+    strictRoute?: boolean;
+    dnsHijack?: string[];
+    endpointIndependentNat?: boolean;
+  };
 }
 export interface NativeClientOverride {
   schemaVersion: "1" | "2";

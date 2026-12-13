@@ -35,8 +35,9 @@ func MergeProfile(base, local, next domain.ClientProfileIR) (domain.ClientProfil
 	} else {
 		kept = append(kept, "runtime.mixedPort")
 	}
-	if base.Runtime.Sniff == local.Runtime.Sniff {
+	if base.Runtime.Sniff == local.Runtime.Sniff && reflect.DeepEqual(base.Runtime.SniffOptions, local.Runtime.SniffOptions) {
 		out.Runtime.Sniff = next.Runtime.Sniff
+		out.Runtime.SniffOptions = clone(next.Runtime.SniffOptions)
 	} else {
 		kept = append(kept, "runtime.sniff")
 	}
@@ -50,6 +51,22 @@ func MergeProfile(base, local, next domain.ClientProfileIR) (domain.ClientProfil
 	} else {
 		kept = append(kept, "runtime.tun")
 	}
+	mergeRuntimeScalar := func(equal bool, apply func()) {
+		if equal {
+			apply()
+		}
+	}
+	mergeRuntimeScalar(base.Runtime.BindAddress == local.Runtime.BindAddress, func() { out.Runtime.BindAddress = next.Runtime.BindAddress })
+	mergeRuntimeScalar(reflect.DeepEqual(base.Runtime.AllowLan, local.Runtime.AllowLan), func() { out.Runtime.AllowLan = clone(next.Runtime.AllowLan) })
+	mergeRuntimeScalar(base.Runtime.Mode == local.Runtime.Mode, func() { out.Runtime.Mode = next.Runtime.Mode })
+	mergeRuntimeScalar(base.Runtime.LogLevel == local.Runtime.LogLevel, func() { out.Runtime.LogLevel = next.Runtime.LogLevel })
+	mergeRuntimeScalar(reflect.DeepEqual(base.Runtime.IPv6, local.Runtime.IPv6), func() { out.Runtime.IPv6 = clone(next.Runtime.IPv6) })
+	mergeRuntimeScalar(reflect.DeepEqual(base.Runtime.UnifiedDelay, local.Runtime.UnifiedDelay), func() { out.Runtime.UnifiedDelay = clone(next.Runtime.UnifiedDelay) })
+	mergeRuntimeScalar(reflect.DeepEqual(base.Runtime.TCPConcurrent, local.Runtime.TCPConcurrent), func() { out.Runtime.TCPConcurrent = clone(next.Runtime.TCPConcurrent) })
+	mergeRuntimeScalar(base.Runtime.GlobalClientFingerprint == local.Runtime.GlobalClientFingerprint, func() { out.Runtime.GlobalClientFingerprint = next.Runtime.GlobalClientFingerprint })
+	mergeRuntimeScalar(base.Runtime.FindProcessMode == local.Runtime.FindProcessMode, func() { out.Runtime.FindProcessMode = next.Runtime.FindProcessMode })
+	mergeRuntimeScalar(reflect.DeepEqual(base.Runtime.StoreSelected, local.Runtime.StoreSelected), func() { out.Runtime.StoreSelected = clone(next.Runtime.StoreSelected) })
+	mergeRuntimeScalar(reflect.DeepEqual(base.Runtime.StoreFakeIP, local.Runtime.StoreFakeIP), func() { out.Runtime.StoreFakeIP = clone(next.Runtime.StoreFakeIP) })
 	return out, kept
 }
 

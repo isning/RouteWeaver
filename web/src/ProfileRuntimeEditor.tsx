@@ -10,7 +10,34 @@ import { Notice } from "@/ui-patterns/notice";
 import { CommaSeparatedInput } from "@/ui-patterns/comma-separated-input";
 import { NumericInput } from "@/ui-patterns/numeric-input";
 import { newID } from "./model";
-import type { ProfileIR } from "./types";
+import type { ProfileIR, Runtime, SniffOptions } from "./types";
+
+function TriStateSelect({
+  ariaLabel,
+  value,
+  onChange,
+}: {
+  ariaLabel: string;
+  value: boolean | undefined;
+  onChange: (value: boolean | undefined) => void;
+}) {
+  return (
+    <ChoiceSelect
+      aria-label={ariaLabel}
+      searchable={false}
+      clearable
+      placeholder="未设置（不输出）"
+      value={value === undefined ? undefined : value ? "true" : "false"}
+      options={[
+        { value: "true", label: "开启" },
+        { value: "false", label: "关闭" },
+      ]}
+      onValueChange={(next) =>
+        onChange(next === undefined ? undefined : next === "true")
+      }
+    />
+  );
+}
 
 /** Runtime capabilities share a row rhythm; optional parameters belong to that row. */
 function RuntimeSetting({
@@ -101,6 +128,17 @@ export function readableRuntimeDNS(dns: ProfileIR["runtime"]["dns"]): boolean {
     (server.verifyName === undefined || typeof server.verifyName === "string"),
   );
 }
+
+function cleanSniffOptions(opts: SniffOptions): SniffOptions | undefined {
+  const next: SniffOptions = {
+    ...(opts.forceDNSMapping !== undefined ? { forceDNSMapping: opts.forceDNSMapping } : {}),
+    ...(opts.parsePureIP !== undefined ? { parsePureIP: opts.parsePureIP } : {}),
+    ...(opts.skipDomain && opts.skipDomain.length > 0 ? { skipDomain: opts.skipDomain } : {}),
+    ...(opts.forceDomain && opts.forceDomain.length > 0 ? { forceDomain: opts.forceDomain } : {}),
+  };
+  return Object.keys(next).length > 0 ? next : undefined;
+}
+
 export function RuntimeEditor({
   value,
   targetAdapterID,
@@ -132,6 +170,15 @@ export function RuntimeEditor({
     (!dns!.final || !dns!.servers.some((server) => server.id === dns!.final));
   const update = (patch: Partial<ProfileIR["runtime"]>) =>
     onChange({ runtime: { ...runtime, ...patch } });
+  const updateSniffOptions = (patch: Partial<SniffOptions>) =>
+    update({
+      sniffOptions: cleanSniffOptions({ ...(runtime.sniffOptions || {}), ...patch }),
+    });
+  const dnsServerOptions = (runtime.dns?.servers || []).map((s) => ({
+    value: s.id,
+    label: s.address ? `${s.type}://${s.address}${s.port ? `:${s.port}` : ""}` : "未填写地址",
+  }));
+
   return (
     <>
       <div
@@ -166,9 +213,165 @@ export function RuntimeEditor({
             }}
           />
         </div>
+        <div className="runtime-setting-row min-w-0 space-y-4 p-4">
+          <div className="space-y-1">
+            <h3 className="text-sm font-medium leading-6">基础与连接选项</h3>
+            <p className="text-sm leading-relaxed text-muted-foreground">
+              仅当显式配置时才输出到客户端配置；留空或未设置的字段不会由渲染器注入默认值。
+            </p>
+          </div>
+          <div className="grid min-w-0 gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
+            <label className="grid min-w-0 gap-2 text-sm font-medium">
+              监听地址（bind-address）
+              <Input
+                aria-label="监听地址"
+                value={runtime.bindAddress || ""}
+                placeholder="留空不输出，如 127.0.0.1 或 *"
+                onChange={(e) =>
+                  update({ bindAddress: e.target.value.trim() || undefined })
+                }
+              />
+            </label>
+            <label className="grid min-w-0 gap-2 text-sm font-medium">
+              允许局域网连接（allow-lan）
+              <TriStateSelect
+                ariaLabel="允许局域网连接"
+                value={runtime.allowLan}
+                onChange={(allowLan) => update({ allowLan })}
+              />
+            </label>
+            <label className="grid min-w-0 gap-2 text-sm font-medium">
+              运行模式（mode）
+              <ChoiceSelect
+                aria-label="运行模式"
+                searchable={false}
+                clearable
+                placeholder="未设置（不输出）"
+                value={runtime.mode}
+                options={[
+                  { value: "rule", label: "规则（rule）" },
+                  { value: "global", label: "全局（global）" },
+                  { value: "direct", label: "直连（direct）" },
+                ]}
+                onValueChange={(mode) =>
+                  update({ mode: mode as Runtime["mode"] })
+                }
+              />
+            </label>
+            <label className="grid min-w-0 gap-2 text-sm font-medium">
+              日志级别（log-level）
+              <ChoiceSelect
+                aria-label="日志级别"
+                searchable={false}
+                clearable
+                placeholder="未设置（不输出）"
+                value={runtime.logLevel}
+                options={[
+                  { value: "debug", label: "debug" },
+                  { value: "info", label: "info" },
+                  { value: "warn", label: "warn" },
+                  { value: "warning", label: "warning" },
+                  { value: "error", label: "error" },
+                  { value: "silent", label: "silent" },
+                ]}
+                onValueChange={(logLevel) =>
+                  update({ logLevel: logLevel as Runtime["logLevel"] })
+                }
+              />
+            </label>
+            <label className="grid min-w-0 gap-2 text-sm font-medium">
+              IPv6 支持（ipv6）
+              <TriStateSelect
+                ariaLabel="IPv6 支持"
+                value={runtime.ipv6}
+                onChange={(ipv6) => update({ ipv6 })}
+              />
+            </label>
+            <label className="grid min-w-0 gap-2 text-sm font-medium">
+              统一延迟测速（unified-delay）
+              <TriStateSelect
+                ariaLabel="统一延迟测速"
+                value={runtime.unifiedDelay}
+                onChange={(unifiedDelay) => update({ unifiedDelay })}
+              />
+            </label>
+            <label className="grid min-w-0 gap-2 text-sm font-medium">
+              TCP 并发连接（tcp-concurrent）
+              <TriStateSelect
+                ariaLabel="TCP 并发连接"
+                value={runtime.tcpConcurrent}
+                onChange={(tcpConcurrent) => update({ tcpConcurrent })}
+              />
+            </label>
+            <label className="grid min-w-0 gap-2 text-sm font-medium">
+              全局 TLS 指纹（global-client-fingerprint）
+              <ChoiceSelect
+                aria-label="全局 TLS 指纹"
+                searchable={false}
+                clearable
+                placeholder="未设置（不输出）"
+                value={runtime.globalClientFingerprint}
+                options={[
+                  { value: "chrome", label: "chrome" },
+                  { value: "firefox", label: "firefox" },
+                  { value: "safari", label: "safari" },
+                  { value: "ios", label: "ios" },
+                  { value: "android", label: "android" },
+                  { value: "edge", label: "edge" },
+                  { value: "360", label: "360" },
+                  { value: "qq", label: "qq" },
+                  { value: "random", label: "random" },
+                ]}
+                onValueChange={(globalClientFingerprint) =>
+                  update({
+                    globalClientFingerprint:
+                      globalClientFingerprint as Runtime["globalClientFingerprint"],
+                  })
+                }
+              />
+            </label>
+            <label className="grid min-w-0 gap-2 text-sm font-medium">
+              进程匹配模式（find-process-mode）
+              <ChoiceSelect
+                aria-label="进程匹配模式"
+                searchable={false}
+                clearable
+                placeholder="未设置（不输出）"
+                value={runtime.findProcessMode}
+                options={[
+                  { value: "strict", label: "strict" },
+                  { value: "always", label: "always" },
+                  { value: "off", label: "off" },
+                ]}
+                onValueChange={(findProcessMode) =>
+                  update({
+                    findProcessMode:
+                      findProcessMode as Runtime["findProcessMode"],
+                  })
+                }
+              />
+            </label>
+            <label className="grid min-w-0 gap-2 text-sm font-medium">
+              持久化节点选择（store-selected）
+              <TriStateSelect
+                ariaLabel="持久化节点选择"
+                value={runtime.storeSelected}
+                onChange={(storeSelected) => update({ storeSelected })}
+              />
+            </label>
+            <label className="grid min-w-0 gap-2 text-sm font-medium">
+              持久化 Fake-IP 缓存（store-fake-ip）
+              <TriStateSelect
+                ariaLabel="持久化 Fake-IP 缓存"
+                value={runtime.storeFakeIP}
+                onChange={(storeFakeIP) => update({ storeFakeIP })}
+              />
+            </label>
+          </div>
+        </div>
         <RuntimeSetting
           title="DNS 解析"
-          description="配置上游 DNS 服务器与分域名解析规则。"
+          description="配置上游 DNS 服务器、引导/直连/备用策略与分域名解析规则。"
           checked={runtime.dns !== undefined}
           label="启用 DNS"
           onCheckedChange={(enabled) => {
@@ -397,29 +600,203 @@ export function RuntimeEditor({
               >
                 添加 DNS
               </ActionButton>
-              <label className="standalone-label grid min-w-0 max-w-sm gap-2 text-sm font-medium">
-                默认 DNS
-                <ChoiceSelect
-                  ref={defaultDNS}
-                  aria-label="默认 DNS"
-                  aria-invalid={missingDefaultDNS || undefined}
-                  aria-describedby={missingDefaultDNS ? dnsIssueID : undefined}
-                  selectedLabel={missingDefaultDNS
-                    ? runtime.dns.final
-                      ? `已缺失：${runtime.dns.final}`
-                      : "尚未选择默认 DNS"
-                    : undefined}
-                  value={runtime.dns.final}
-                  options={runtime.dns.servers.map((s) => ({
-                    value: s.id,
-                    label: s.address || "未填写地址",
-                  }))}
-                  onValueChange={(final) => {
-                    if (final === undefined) return;
-                    return update({ dns: { ...runtime.dns!, final } });
-                  }}
+              <div className="grid min-w-0 gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
+                <label className="standalone-label grid min-w-0 gap-2 text-sm font-medium">
+                  默认 DNS
+                  <ChoiceSelect
+                    ref={defaultDNS}
+                    aria-label="默认 DNS"
+                    aria-invalid={missingDefaultDNS || undefined}
+                    aria-describedby={missingDefaultDNS ? dnsIssueID : undefined}
+                    selectedLabel={missingDefaultDNS
+                      ? runtime.dns.final
+                        ? `已缺失：${runtime.dns.final}`
+                        : "尚未选择默认 DNS"
+                      : undefined}
+                    value={runtime.dns.final}
+                    options={runtime.dns.servers.map((s) => ({
+                      value: s.id,
+                      label: s.address || "未填写地址",
+                    }))}
+                    onValueChange={(final) => {
+                      if (final === undefined) return;
+                      return update({ dns: { ...runtime.dns!, final } });
+                    }}
+                  />
+                </label>
+                <label className="grid min-w-0 gap-2 text-sm font-medium">
+                  引导 / 节点域名 DNS（bootstrap）
+                  <ChoiceSelect
+                    aria-label="引导 DNS"
+                    clearable
+                    placeholder="未设置（不输出）"
+                    value={runtime.dns.bootstrap}
+                    options={dnsServerOptions}
+                    onValueChange={(bootstrap) =>
+                      update({ dns: { ...runtime.dns!, bootstrap } })
+                    }
+                  />
+                </label>
+                <label className="grid min-w-0 gap-2 text-sm font-medium">
+                  直连域名 DNS（direct）
+                  <ChoiceSelect
+                    aria-label="直连 DNS"
+                    clearable
+                    placeholder="未设置（不输出）"
+                    value={runtime.dns.direct}
+                    options={dnsServerOptions}
+                    onValueChange={(direct) =>
+                      update({ dns: { ...runtime.dns!, direct } })
+                    }
+                  />
+                </label>
+                <label className="grid min-w-0 gap-2 text-sm font-medium">
+                  备用 DNS（fallback）
+                  <MultiChoice
+                    aria-label="备用 DNS"
+                    placeholder="未设置（不输出）"
+                    value={runtime.dns.fallback || []}
+                    options={dnsServerOptions}
+                    onValueChange={(fallback) =>
+                      update({
+                        dns: {
+                          ...runtime.dns!,
+                          fallback: fallback.length > 0 ? fallback : undefined,
+                        },
+                      })
+                    }
+                  />
+                </label>
+                <label className="grid min-w-0 gap-2 text-sm font-medium">
+                  增强模式（mode）
+                  <ChoiceSelect
+                    aria-label="DNS 增强模式"
+                    searchable={false}
+                    clearable
+                    placeholder="未设置（不输出）"
+                    value={runtime.dns.mode}
+                    options={[
+                      { value: "redir-host", label: "redir-host" },
+                      { value: "fake-ip", label: "fake-ip" },
+                    ]}
+                    onValueChange={(mode) =>
+                      update({
+                        dns: {
+                          ...runtime.dns!,
+                          mode: mode as NonNullable<Runtime["dns"]>["mode"],
+                        },
+                      })
+                    }
+                  />
+                </label>
+                <label className="grid min-w-0 gap-2 text-sm font-medium">
+                  解析策略（strategy，sing-box）
+                  <ChoiceSelect
+                    aria-label="DNS 解析策略"
+                    searchable={false}
+                    clearable
+                    placeholder="未设置（不输出）"
+                    value={runtime.dns.strategy}
+                    options={[
+                      { value: "prefer-ipv4", label: "prefer-ipv4" },
+                      { value: "prefer-ipv6", label: "prefer-ipv6" },
+                      { value: "ipv4-only", label: "ipv4-only" },
+                      { value: "ipv6-only", label: "ipv6-only" },
+                    ]}
+                    onValueChange={(strategy) =>
+                      update({
+                        dns: {
+                          ...runtime.dns!,
+                          strategy: strategy as NonNullable<Runtime["dns"]>["strategy"],
+                        },
+                      })
+                    }
+                  />
+                </label>
+                <label className="grid min-w-0 gap-2 text-sm font-medium">
+                  Fake-IP 网段（fake-ip-range）
+                  <Input
+                    aria-label="Fake-IP 网段"
+                    value={runtime.dns.fakeIPRange || ""}
+                    placeholder="留空不输出，如 198.18.0.1/16"
+                    onChange={(e) =>
+                      update({
+                        dns: {
+                          ...runtime.dns!,
+                          fakeIPRange: e.target.value.trim() || undefined,
+                        },
+                      })
+                    }
+                  />
+                </label>
+                <label className="grid min-w-0 gap-2 text-sm font-medium">
+                  Fake-IP 过滤域名（逗号分隔）
+                  <CommaSeparatedInput
+                    aria-label="Fake-IP 过滤域名"
+                    value={runtime.dns.fakeIPFilter || []}
+                    placeholder="+.lan, +.local, +.msftconnecttest.com"
+                    parse={(raw) =>
+                      raw
+                        .split(/[,\n]+/)
+                        .map((s) => s.trim())
+                        .filter(Boolean)
+                    }
+                    onValuesChange={(fakeIPFilter) =>
+                      update({
+                        dns: {
+                          ...runtime.dns!,
+                          fakeIPFilter:
+                            fakeIPFilter.length > 0 ? fakeIPFilter : undefined,
+                        },
+                      })
+                    }
+                  />
+                </label>
+                <label className="grid min-w-0 gap-2 text-sm font-medium">
+                  DNS IPv6 解析
+                  <TriStateSelect
+                    ariaLabel="DNS IPv6 解析"
+                    value={runtime.dns.ipv6}
+                    onChange={(ipv6) =>
+                      update({ dns: { ...runtime.dns!, ipv6 } })
+                    }
+                  />
+                </label>
+                <label className="grid min-w-0 gap-2 text-sm font-medium">
+                  使用配置 Hosts（use-hosts）
+                  <TriStateSelect
+                    ariaLabel="使用配置 Hosts"
+                    value={runtime.dns.useHosts}
+                    onChange={(useHosts) =>
+                      update({ dns: { ...runtime.dns!, useHosts } })
+                    }
+                  />
+                </label>
+                <label className="grid min-w-0 gap-2 text-sm font-medium">
+                  使用系统 Hosts（use-system-hosts）
+                  <TriStateSelect
+                    ariaLabel="使用系统 Hosts"
+                    value={runtime.dns.useSystemHosts}
+                    onChange={(useSystemHosts) =>
+                      update({ dns: { ...runtime.dns!, useSystemHosts } })
+                    }
+                  />
+                </label>
+              </div>
+              <Label className="inline-flex items-center gap-2 text-sm">
+                <Checkbox
+                  checked={!!runtime.dns.respectRules}
+                  onCheckedChange={(checked) =>
+                    update({
+                      dns: {
+                        ...runtime.dns!,
+                        respectRules: checked === true ? true : undefined,
+                      },
+                    })
+                  }
                 />
-              </label>
+                DNS 连接遵循分流规则（respect-rules，需先选择引导 DNS）
+              </Label>
               {missingDefaultDNS && (
                 <Notice
                   id={dnsIssueID}
@@ -498,11 +875,70 @@ export function RuntimeEditor({
         </RuntimeSetting>
         <RuntimeSetting
           title="流量嗅探"
-          description="从连接数据包中识别目标域名与协议，供分流规则匹配"
+          description="从连接数据包中识别目标域名与协议，供分流规则匹配。"
           label="启用流量嗅探"
           checked={!!runtime.sniff}
           onCheckedChange={(sniff) => update({ sniff })}
-        />
+        >
+          {runtime.sniff && (
+            <div className="grid min-w-0 gap-x-4 gap-y-3 sm:grid-cols-2">
+              <label className="grid min-w-0 gap-2 text-sm font-medium">
+                强制 DNS 映射（force-dns-mapping）
+                <TriStateSelect
+                  ariaLabel="强制 DNS 映射"
+                  value={runtime.sniffOptions?.forceDNSMapping}
+                  onChange={(forceDNSMapping) =>
+                    updateSniffOptions({ forceDNSMapping })
+                  }
+                />
+              </label>
+              <label className="grid min-w-0 gap-2 text-sm font-medium">
+                解析纯 IP 流量（parse-pure-ip）
+                <TriStateSelect
+                  ariaLabel="解析纯 IP 流量"
+                  value={runtime.sniffOptions?.parsePureIP}
+                  onChange={(parsePureIP) =>
+                    updateSniffOptions({ parsePureIP })
+                  }
+                />
+              </label>
+              <label className="grid min-w-0 gap-2 text-sm font-medium">
+                跳过嗅探域名（逗号分隔）
+                <CommaSeparatedInput
+                  aria-label="跳过嗅探域名"
+                  value={runtime.sniffOptions?.skipDomain || []}
+                  placeholder="Mijia Cloud, +.push.apple.com"
+                  parse={(raw) =>
+                    raw
+                      .split(/[,\n]+/)
+                      .map((s) => s.trim())
+                      .filter(Boolean)
+                  }
+                  onValuesChange={(skipDomain) =>
+                    updateSniffOptions({ skipDomain })
+                  }
+                />
+              </label>
+              <label className="grid min-w-0 gap-2 text-sm font-medium">
+                强制嗅探域名（逗号分隔）
+                <CommaSeparatedInput
+                  aria-label="强制嗅探域名"
+                  value={runtime.sniffOptions?.forceDomain || []}
+                  placeholder="+.v2ex.com"
+                  parse={(raw) =>
+                    raw
+                      .split(/[,\n]+/)
+                      .map((s) => s.trim())
+                      .filter(Boolean)
+                  }
+                  onValuesChange={(forceDomain) =>
+                    updateSniffOptions({ forceDomain })
+                  }
+                />
+              </label>
+            </div>
+          )}
+        </RuntimeSetting>
         <RuntimeSetting
           title="TUN 虚拟网卡"
           description="生成 TUN 配置，客户端仍需获得设备系统权限。"
@@ -532,6 +968,109 @@ export function RuntimeEditor({
                   options={[]}
                 />
               </label>
+              <div className="grid min-w-0 gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
+                <label className="grid min-w-0 gap-2 text-sm font-medium">
+                  协议栈（stack）
+                  <ChoiceSelect
+                    aria-label="TUN 协议栈"
+                    searchable={false}
+                    clearable
+                    placeholder="未设置（不输出）"
+                    value={runtime.tun.stack}
+                    options={[
+                      { value: "system", label: "system" },
+                      { value: "gvisor", label: "gvisor" },
+                      { value: "mixed", label: "mixed" },
+                    ]}
+                    onValueChange={(stack) =>
+                      update({
+                        tun: {
+                          ...runtime.tun!,
+                          stack: stack as NonNullable<Runtime["tun"]>["stack"],
+                        },
+                      })
+                    }
+                  />
+                </label>
+                <label className="grid min-w-0 gap-2 text-sm font-medium">
+                  MTU
+                  <NumericInput
+                    aria-label="TUN MTU"
+                    value={runtime.tun.mtu}
+                    placeholder="留空不输出，如 9000"
+                    min={576}
+                    max={65535}
+                    resetKey={numericResetKey}
+                    id={`${numericIDPrefix}tun-mtu`}
+                    aria-invalid={numericErrors["tun-mtu"] || undefined}
+                    onInputText={(raw) => {
+                      onNumericEdit("tun-mtu", raw, true);
+                      if (raw.trim() === "") {
+                        update({ tun: { ...runtime.tun!, mtu: undefined } });
+                        return;
+                      }
+                      const mtu = exactRuntimePort(raw);
+                      if (mtu !== undefined && mtu >= 576) {
+                        update({ tun: { ...runtime.tun!, mtu } });
+                      }
+                    }}
+                  />
+                </label>
+                <label className="grid min-w-0 gap-2 text-sm font-medium">
+                  自动检测出口网卡（auto-detect-interface）
+                  <TriStateSelect
+                    ariaLabel="自动检测出口网卡"
+                    value={runtime.tun.autoDetectInterface}
+                    onChange={(autoDetectInterface) =>
+                      update({ tun: { ...runtime.tun!, autoDetectInterface } })
+                    }
+                  />
+                </label>
+                <label className="grid min-w-0 gap-2 text-sm font-medium">
+                  严格路由（strict-route）
+                  <TriStateSelect
+                    ariaLabel="严格路由"
+                    value={runtime.tun.strictRoute}
+                    onChange={(strictRoute) =>
+                      update({ tun: { ...runtime.tun!, strictRoute } })
+                    }
+                  />
+                </label>
+                <label className="grid min-w-0 gap-2 text-sm font-medium">
+                  独立端点 NAT（endpoint-independent-nat）
+                  <TriStateSelect
+                    ariaLabel="独立端点 NAT"
+                    value={runtime.tun.endpointIndependentNat}
+                    onChange={(endpointIndependentNat) =>
+                      update({
+                        tun: { ...runtime.tun!, endpointIndependentNat },
+                      })
+                    }
+                  />
+                </label>
+                <label className="grid min-w-0 gap-2 text-sm font-medium">
+                  DNS 劫持（逗号分隔）
+                  <CommaSeparatedInput
+                    aria-label="TUN DNS 劫持"
+                    value={runtime.tun.dnsHijack || []}
+                    placeholder="any:53, tcp://any:53"
+                    parse={(raw) =>
+                      raw
+                        .split(/[,\n]+/)
+                        .map((s) => s.trim())
+                        .filter(Boolean)
+                    }
+                    onValuesChange={(dnsHijack) =>
+                      update({
+                        tun: {
+                          ...runtime.tun!,
+                          dnsHijack: dnsHijack.length > 0 ? dnsHijack : undefined,
+                        },
+                      })
+                    }
+                  />
+                </label>
+              </div>
               <Label className="inline-flex items-center gap-2 text-sm">
                 <Checkbox
                   checked={runtime.tun.autoRoute}
@@ -551,4 +1090,3 @@ export function RuntimeEditor({
     </>
   );
 }
-

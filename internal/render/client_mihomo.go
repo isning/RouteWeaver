@@ -17,7 +17,7 @@ type MihomoClient struct{}
 func (MihomoClient) NormalizeName(name string) string { return strings.ReplaceAll(name, ",", "，") }
 
 func (MihomoClient) ClientCapability() ClientCapability {
-	return ClientCapability{NativeOverride: nativeCapability("bounded-schema-and-references"), AdapterID: "mihomo", Versions: []string{MihomoVersion}, Protocols: []string{"socks", "http", "shadowsocks", "vless", "trojan", "vmess", "hysteria", "hysteria2", "anytls", "tuic"}, Groups: []string{"manual", "url-test", "fallback", "load-balance"}, MatchOps: []string{"domain", "domain-suffix", "domain-keyword", "domain-regex", "ip-cidr", "source-ip-cidr", "destination-port", "source-port", "network", "resource", "and", "or", "not"}, ResourceFormats: []string{"mihomo-yaml", "mihomo-text", "mrs"}, Runtime: []string{"dns", "sniff"}, TLSFingerprints: []string{"chrome", "firefox", "safari", "ios", "android", "edge", "360", "qq", "random"}, ReservedNames: []string{"DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE", "GLOBAL"}}
+	return ClientCapability{NativeOverride: nativeCapability("bounded-schema-and-references"), AdapterID: "mihomo", Versions: []string{MihomoVersion}, Protocols: []string{"socks", "http", "shadowsocks", "vless", "trojan", "vmess", "hysteria", "hysteria2", "anytls", "tuic"}, Groups: []string{"manual", "url-test", "fallback", "load-balance"}, MatchOps: []string{"domain", "domain-suffix", "domain-keyword", "domain-regex", "ip-cidr", "source-ip-cidr", "destination-port", "source-port", "network", "resource", "and", "or", "not"}, ResourceFormats: []string{"mihomo-yaml", "mihomo-text", "mrs"}, Runtime: []string{"dns", "sniff", "tun"}, TLSFingerprints: []string{"chrome", "firefox", "safari", "ios", "android", "edge", "360", "qq", "random"}, ReservedNames: []string{"DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE", "GLOBAL"}}
 }
 func (a MihomoClient) RenderClient(p domain.ClientProfileIR, target Target, mode OutputMode, names map[string]string) (ClientResult, error) {
 	return a.renderClient(p, target, mode, names, nil)
@@ -307,12 +307,55 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 	if p.Runtime.MixedPort > 0 {
 		config["mixed-port"] = p.Runtime.MixedPort
 	}
+	if p.Runtime.BindAddress != "" {
+		config["bind-address"] = p.Runtime.BindAddress
+	}
+	if p.Runtime.AllowLan != nil {
+		config["allow-lan"] = *p.Runtime.AllowLan
+	}
+	if p.Runtime.Mode != "" {
+		config["mode"] = p.Runtime.Mode
+	}
+	if p.Runtime.LogLevel != "" {
+		lvl := p.Runtime.LogLevel
+		if lvl == "warn" {
+			lvl = "warning"
+		}
+		config["log-level"] = lvl
+	}
+	if p.Runtime.IPv6 != nil {
+		config["ipv6"] = *p.Runtime.IPv6
+	}
+	if p.Runtime.UnifiedDelay != nil {
+		config["unified-delay"] = *p.Runtime.UnifiedDelay
+	}
+	if p.Runtime.TCPConcurrent != nil {
+		config["tcp-concurrent"] = *p.Runtime.TCPConcurrent
+	}
+	if p.Runtime.GlobalClientFingerprint != "" {
+		config["global-client-fingerprint"] = p.Runtime.GlobalClientFingerprint
+	}
+	if p.Runtime.FindProcessMode != "" {
+		config["find-process-mode"] = p.Runtime.FindProcessMode
+	}
+	if p.Runtime.StoreSelected != nil || p.Runtime.StoreFakeIP != nil {
+		prof := map[string]any{}
+		if p.Runtime.StoreSelected != nil {
+			prof["store-selected"] = *p.Runtime.StoreSelected
+		}
+		if p.Runtime.StoreFakeIP != nil {
+			prof["store-fake-ip"] = *p.Runtime.StoreFakeIP
+		}
+		config["profile"] = prof
+	}
 	if len(providers) > 0 {
 		config["rule-providers"] = providers
 	}
 	if p.Runtime.DNS != nil {
 		resolvers := map[string]string{}
+		resolverAddr := map[string]string{}
 		for _, s := range p.Runtime.DNS.Servers {
+			resolverAddr[s.ID] = s.Address
 			port := s.Port
 			if port == 0 {
 				port = 53
@@ -355,6 +398,51 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 			"enable":     true,
 			"nameserver": []string{final},
 		}
+		if p.Runtime.DNS.Bootstrap != "" {
+			if addr := resolverAddr[p.Runtime.DNS.Bootstrap]; addr != "" {
+				dnsConfig["default-nameserver"] = []string{addr}
+			}
+			if rs, exists := resolvers[p.Runtime.DNS.Bootstrap]; exists {
+				dnsConfig["proxy-server-nameserver"] = []string{rs}
+			}
+		}
+		if p.Runtime.DNS.Direct != "" {
+			if rs, exists := resolvers[p.Runtime.DNS.Direct]; exists {
+				dnsConfig["direct-nameserver"] = []string{rs}
+			}
+		}
+		if len(p.Runtime.DNS.Fallback) > 0 {
+			fallbacks := make([]string, 0, len(p.Runtime.DNS.Fallback))
+			for _, id := range p.Runtime.DNS.Fallback {
+				if rs, exists := resolvers[id]; exists {
+					fallbacks = append(fallbacks, rs)
+				}
+			}
+			if len(fallbacks) > 0 {
+				dnsConfig["fallback"] = fallbacks
+			}
+		}
+		if p.Runtime.DNS.RespectRules {
+			dnsConfig["respect-rules"] = true
+		}
+		if p.Runtime.DNS.Mode != "" {
+			dnsConfig["enhanced-mode"] = p.Runtime.DNS.Mode
+		}
+		if p.Runtime.DNS.FakeIPRange != "" {
+			dnsConfig["fake-ip-range"] = p.Runtime.DNS.FakeIPRange
+		}
+		if len(p.Runtime.DNS.FakeIPFilter) > 0 {
+			dnsConfig["fake-ip-filter"] = p.Runtime.DNS.FakeIPFilter
+		}
+		if p.Runtime.DNS.IPv6 != nil {
+			dnsConfig["ipv6"] = *p.Runtime.DNS.IPv6
+		}
+		if p.Runtime.DNS.UseHosts != nil {
+			dnsConfig["use-hosts"] = *p.Runtime.DNS.UseHosts
+		}
+		if p.Runtime.DNS.UseSystemHosts != nil {
+			dnsConfig["use-system-hosts"] = *p.Runtime.DNS.UseSystemHosts
+		}
 		if len(p.Runtime.DNS.Rules) > 0 {
 			policy := map[string]any{}
 			staticHosts := map[string]any{}
@@ -386,7 +474,44 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 		config["dns"] = dnsConfig
 	}
 	if p.Runtime.Sniff {
-		config["sniffer"] = map[string]any{"enable": true, "sniff": map[string]any{"HTTP": map[string]any{"ports": []int{80, 8080}}, "TLS": map[string]any{"ports": []int{443}}, "QUIC": map[string]any{"ports": []int{443}}}}
+		sniffer := map[string]any{"enable": true, "sniff": map[string]any{"HTTP": map[string]any{"ports": []int{80, 8080}}, "TLS": map[string]any{"ports": []int{443}}, "QUIC": map[string]any{"ports": []int{443}}}}
+		if o := p.Runtime.SniffOptions; o != nil {
+			if o.ForceDNSMapping != nil {
+				sniffer["force-dns-mapping"] = *o.ForceDNSMapping
+			}
+			if o.ParsePureIP != nil {
+				sniffer["parse-pure-ip"] = *o.ParsePureIP
+			}
+			if len(o.SkipDomain) > 0 {
+				sniffer["skip-domain"] = o.SkipDomain
+			}
+			if len(o.ForceDomain) > 0 {
+				sniffer["force-domain"] = o.ForceDomain
+			}
+		}
+		config["sniffer"] = sniffer
+	}
+	if t := p.Runtime.TUN; t != nil && t.Enabled {
+		tunCfg := map[string]any{"enable": true, "auto-route": t.AutoRoute}
+		if t.Stack != "" {
+			tunCfg["stack"] = t.Stack
+		}
+		if t.MTU > 0 {
+			tunCfg["mtu"] = t.MTU
+		}
+		if t.AutoDetectInterface != nil {
+			tunCfg["auto-detect-interface"] = *t.AutoDetectInterface
+		}
+		if t.StrictRoute != nil {
+			tunCfg["strict-route"] = *t.StrictRoute
+		}
+		if len(t.DNSHijack) > 0 {
+			tunCfg["dns-hijack"] = t.DNSHijack
+		}
+		if t.EndpointIndependentNat != nil {
+			tunCfg["endpoint-independent-nat"] = *t.EndpointIndependentNat
+		}
+		config["tun"] = tunCfg
 	}
 	result, err := clientResult("mihomo.json", config, p, names, budget)
 	result.Semantics = semantics.snapshot()

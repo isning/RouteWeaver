@@ -2076,6 +2076,29 @@ func validateRuntime(r ClientRuntime) error {
 	if r.MixedPort < 0 || r.MixedPort > 65535 {
 		return fmt.Errorf("runtime.mixedPort: invalid port")
 	}
+	if r.BindAddress != "" && r.BindAddress != "*" && net.ParseIP(r.BindAddress) == nil {
+		return fmt.Errorf("runtime.bindAddress: must be an IP address or *")
+	}
+	switch r.Mode {
+	case "", "rule", "global", "direct":
+	default:
+		return fmt.Errorf("runtime.mode: unsupported mode")
+	}
+	switch r.LogLevel {
+	case "", "debug", "info", "warn", "warning", "error", "silent":
+	default:
+		return fmt.Errorf("runtime.logLevel: unsupported log level")
+	}
+	switch r.GlobalClientFingerprint {
+	case "", "chrome", "firefox", "safari", "ios", "android", "edge", "360", "qq", "random":
+	default:
+		return fmt.Errorf("runtime.globalClientFingerprint: unsupported fingerprint")
+	}
+	switch r.FindProcessMode {
+	case "", "strict", "always", "off":
+	default:
+		return fmt.Errorf("runtime.findProcessMode: unsupported findProcessMode")
+	}
 	if r.DNS != nil {
 		seen := map[string]bool{}
 		for _, s := range r.DNS.Servers {
@@ -2115,6 +2138,35 @@ func validateRuntime(r ClientRuntime) error {
 		}
 		if !seen[r.DNS.Final] {
 			return fmt.Errorf("runtime.dns: final resolver missing")
+		}
+		if r.DNS.Bootstrap != "" && !seen[r.DNS.Bootstrap] {
+			return fmt.Errorf("runtime.dns: bootstrap resolver missing")
+		}
+		if r.DNS.Direct != "" && !seen[r.DNS.Direct] {
+			return fmt.Errorf("runtime.dns: direct resolver missing")
+		}
+		for _, fb := range r.DNS.Fallback {
+			if !seen[fb] {
+				return fmt.Errorf("runtime.dns: fallback resolver %q missing", fb)
+			}
+		}
+		if r.DNS.RespectRules && r.DNS.Bootstrap == "" {
+			return fmt.Errorf("runtime.dns: respectRules requires a bootstrap resolver")
+		}
+		switch r.DNS.Mode {
+		case "", "redir-host", "fake-ip":
+		default:
+			return fmt.Errorf("runtime.dns: unsupported mode")
+		}
+		if r.DNS.FakeIPRange != "" {
+			if _, err := netip.ParsePrefix(r.DNS.FakeIPRange); err != nil {
+				return fmt.Errorf("runtime.dns: invalid fakeIPRange CIDR")
+			}
+		}
+		switch r.DNS.Strategy {
+		case "", "prefer-ipv4", "prefer-ipv6", "ipv4-only", "ipv6-only":
+		default:
+			return fmt.Errorf("runtime.dns: unsupported strategy")
 		}
 		seenRules := map[string]bool{}
 		for i, rule := range r.DNS.Rules {
@@ -2167,6 +2219,14 @@ func validateRuntime(r ClientRuntime) error {
 			if _, err := netip.ParsePrefix(address); err != nil {
 				return fmt.Errorf("runtime.tun: invalid interface address")
 			}
+		}
+		switch r.TUN.Stack {
+		case "", "system", "gvisor", "mixed":
+		default:
+			return fmt.Errorf("runtime.tun: unsupported stack")
+		}
+		if r.TUN.MTU != 0 && (r.TUN.MTU < 576 || r.TUN.MTU > 65535) {
+			return fmt.Errorf("runtime.tun: mtu must be between 576 and 65535")
 		}
 	}
 	return nil

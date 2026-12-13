@@ -355,12 +355,44 @@ func (SingBoxClient) renderClient(p domain.ClientProfileIR, target Target, mode 
 	}
 	inbounds := []any{}
 	if p.Runtime.MixedPort > 0 {
-		inbounds = append(inbounds, map[string]any{"type": "mixed", "tag": "rw-mixed", "listen": "127.0.0.1", "listen_port": p.Runtime.MixedPort})
+		listen := p.Runtime.BindAddress
+		if listen == "" {
+			listen = "127.0.0.1"
+		} else if listen == "*" {
+			listen = "0.0.0.0"
+		}
+		inbounds = append(inbounds, map[string]any{"type": "mixed", "tag": "rw-mixed", "listen": listen, "listen_port": p.Runtime.MixedPort})
 	}
-	if p.Runtime.TUN != nil && p.Runtime.TUN.Enabled {
-		inbounds = append(inbounds, map[string]any{"type": "tun", "tag": "rw-tun", "address": p.Runtime.TUN.Addresses, "auto_route": p.Runtime.TUN.AutoRoute})
+	if t := p.Runtime.TUN; t != nil && t.Enabled {
+		tunInb := map[string]any{"type": "tun", "tag": "rw-tun", "address": t.Addresses, "auto_route": t.AutoRoute}
+		if t.Stack != "" {
+			tunInb["stack"] = t.Stack
+		}
+		if t.MTU > 0 {
+			tunInb["mtu"] = t.MTU
+		}
+		if t.StrictRoute != nil {
+			tunInb["strict_route"] = *t.StrictRoute
+		}
+		if t.EndpointIndependentNat != nil {
+			tunInb["endpoint_independent_nat"] = *t.EndpointIndependentNat
+		}
+		if t.AutoDetectInterface != nil {
+			route["auto_detect_interface"] = *t.AutoDetectInterface
+		}
+		inbounds = append(inbounds, tunInb)
 	}
 	config := map[string]any{"outbounds": outbounds, "route": route}
+	if p.Runtime.LogLevel != "" {
+		lvl := p.Runtime.LogLevel
+		switch lvl {
+		case "warning":
+			lvl = "warn"
+		case "silent":
+			lvl = "panic"
+		}
+		config["log"] = map[string]any{"level": lvl}
+	}
 	if len(inbounds) > 0 {
 		config["inbounds"] = inbounds
 	}
@@ -447,6 +479,18 @@ func (SingBoxClient) renderClient(p domain.ClientProfileIR, target Target, mode 
 		if finalDNS != "" {
 			dnsConfig["final"] = finalDNS
 		}
+		if p.Runtime.DNS != nil && p.Runtime.DNS.Strategy != "" {
+			dnsConfig["strategy"] = strings.ReplaceAll(p.Runtime.DNS.Strategy, "-", "_")
+		}
+		if p.Runtime.DNS != nil && p.Runtime.DNS.Mode == "fake-ip" && p.Runtime.DNS.FakeIPRange != "" {
+			fakeip := map[string]any{"enabled": true}
+			if strings.Contains(p.Runtime.DNS.FakeIPRange, ":") {
+				fakeip["inet6_range"] = p.Runtime.DNS.FakeIPRange
+			} else {
+				fakeip["inet4_range"] = p.Runtime.DNS.FakeIPRange
+			}
+			dnsConfig["fakeip"] = fakeip
+		}
 		if p.Runtime.DNS != nil && len(p.Runtime.DNS.Rules) > 0 {
 		rules := make([]any, 0, len(p.Runtime.DNS.Rules))
 		for _, rule := range domain.OrderedDNSRules(p.Runtime.DNS.Rules) {
@@ -471,9 +515,26 @@ func (SingBoxClient) renderClient(p domain.ClientProfileIR, target Target, mode 
 			dnsConfig["rules"] = rules
 		}
 		config["dns"] = dnsConfig
-		if finalDNS != "" {
-			route["default_domain_resolver"] = finalDNS
+		defaultResolver := finalDNS
+		if p.Runtime.DNS != nil && p.Runtime.DNS.Bootstrap != "" {
+			defaultResolver = p.Runtime.DNS.Bootstrap
 		}
+		if defaultResolver != "" {
+			route["default_domain_resolver"] = defaultResolver
+		}
+	}
+	if p.Runtime.StoreSelected != nil || p.Runtime.StoreFakeIP != nil {
+		cacheFile := map[string]any{}
+		if p.Runtime.StoreSelected != nil {
+			cacheFile["enabled"] = *p.Runtime.StoreSelected
+		}
+		if p.Runtime.StoreFakeIP != nil {
+			cacheFile["store_fakeip"] = *p.Runtime.StoreFakeIP
+			if _, ok := cacheFile["enabled"]; !ok {
+				cacheFile["enabled"] = true
+			}
+		}
+		config["experimental"] = map[string]any{"cache_file": cacheFile}
 	}
 	_ = remote
 	result, err := clientResult("sing-box.json", config, p, names, budget)

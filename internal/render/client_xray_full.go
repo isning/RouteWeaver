@@ -99,8 +99,14 @@ func compileXrayFullConfig(p domain.ClientProfileIR, names map[string]string) (s
 	}
 	inbounds := []any{}
 	if p.Runtime.MixedPort > 0 {
+		listen := p.Runtime.BindAddress
+		if listen == "" {
+			listen = "127.0.0.1"
+		} else if listen == "*" {
+			listen = "0.0.0.0"
+		}
 		inbound := map[string]any{
-			"listen": "127.0.0.1", "port": p.Runtime.MixedPort, "tag": inboundTag, "protocol": "socks",
+			"listen": listen, "port": p.Runtime.MixedPort, "tag": inboundTag, "protocol": "socks",
 			"settings": map[string]any{"auth": "noauth", "udp": true},
 		}
 		if p.Runtime.Sniff {
@@ -115,6 +121,16 @@ func compileXrayFullConfig(p domain.ClientProfileIR, names map[string]string) (s
 	config := map[string]any{
 		"outbounds": outbounds,
 		"routing":   map[string]any{"domainStrategy": strategy, "rules": rules},
+	}
+	if p.Runtime.LogLevel != "" {
+		lvl := p.Runtime.LogLevel
+		switch lvl {
+		case "warn":
+			lvl = "warning"
+		case "silent":
+			lvl = "none"
+		}
+		config["log"] = map[string]any{"loglevel": lvl}
 	}
 	if len(inbounds) > 0 {
 		config["inbounds"] = inbounds
