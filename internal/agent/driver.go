@@ -277,11 +277,9 @@ func RunDriver(parent context.Context, r *Reconciler, tr ControlPlaneTransport, 
 				return
 			}
 			hasDesired := false
-			hasObserved := false
 			select {
 			case report := <-reply:
 				hasDesired = report.state.Desired != nil
-				hasObserved = report.state.Observed != nil && report.state.Observed.Known
 				if report.err != nil {
 					lastObservationFailed = true
 					reportError(report.err)
@@ -301,7 +299,7 @@ func RunDriver(parent context.Context, r *Reconciler, tr ControlPlaneTransport, 
 			case <-ctx.Done():
 				return
 			}
-			if service, ok := tr.(ServiceHeartbeatTransport); ok && o.Continuous && hasDesired && hasObserved && !heartbeatNow().Before(nextHeartbeat) {
+			if service, ok := tr.(ServiceHeartbeatTransport); ok && o.Continuous && hasDesired && !heartbeatNow().Before(nextHeartbeat) {
 				reply := make(chan heartbeatDelivery, 1)
 				select {
 				case heartbeatRequests <- reply:
