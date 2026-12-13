@@ -290,7 +290,7 @@ function ServicePolicyDraft({ context, seed, retained, discardRetained, acceptLa
     }} initialValues={{ ...value, onlineIpLimit: value.onlineIpLimit || 0, connectionLimit: value.connectionLimit || 0, entryRateBps: value.entryRateBps || 0, quotaGiB: !context.record && seed ? seed.quotaGiB : value.quotaBytes / 1024 ** 3 }} onValuesChange={() => { invalidateLatest(); policy.clearError(); }} onFinish={() => { if (!policy.closingBlocked && pendingQuota.current === null && rateReady() && countsReady() && cycleReady()) policy.propose({ service: draft() }, context.precondition); }}>
       <ErrorNotice error={policy.error} focusRef={policy.errorFocusRef}/>
       {conflicted && <section className="space-y-4 rounded-lg border bg-muted/30 p-4" aria-label="处理方案版本变化">
-        {!baselineConflictVisible && <p>草稿尚未保存，请核对最新版本。</p>}
+        {!baselineConflictVisible && <p>草稿尚未保存，请检查最新版本。</p>}
         <ActionButton onClick={readLatest} pending={latestPending} disabled={policy.closingBlocked} variant="outline">查看最新版本</ActionButton>
         <ErrorNotice error={latestError}/>
         {latest && <>

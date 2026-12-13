@@ -172,7 +172,7 @@ export function RuleFileImport({
     onSuccess: (_result, { owner }) => {
       client.invalidateQueries({ queryKey: ["resources"] });
       if (!active.current || lifetime.current !== owner) return;
-      message.success("规则文件已接纳，发布配置时会一并打包");
+      message.success("规则文件已保存，发布配置时会一并打包");
       setOpen(false);
     },
     onError: (error, { owner }) => {
@@ -312,7 +312,7 @@ export function RuleFileImport({
             aria-describedby={`${formId}-error-recovery`}
           >
             <Notice tone="error" title={<span id={`${formId}-error-title`}>规则文件未通过格式检查</span>}>
-              <p id={`${formId}-error-recovery`}>已保留所选文件和填写内容。请核对文件格式，或修正文件后重新选择，再导入。</p>
+              <p id={`${formId}-error-recovery`}>已保留所选文件和填写内容。请检查文件格式，或修正文件后重新选择，再导入。</p>
               <details>
                 <summary className="cursor-pointer">查看检查详情</summary>
                 <p>{error.message}</p>
@@ -331,7 +331,7 @@ export function RuleFileImport({
         {initial?.formats?.[0]?.acceptedVersion && (
           <p className="muted text-sm text-muted-foreground">
             当前文件 {bytesLabel(initial.formats?.[0]?.sizeBytes)}
-            。导入失败时保留已接纳文件，已发布订阅继续使用原文件版本。
+            。导入失败时保留旧版文件，已发布订阅继续使用原文件版本。
           </p>
         )}
         <AppField
@@ -349,7 +349,7 @@ export function RuleFileImport({
             disabled={save.isPending || !open}
             options={[
               { value: "upload", label: "上传本地文件" },
-              { value: "fetch", label: "读取 HTTPS 文件并接纳" },
+              { value: "fetch", label: "从 HTTPS 拉取并保存" },
             ]}
             onValueChange={(value) => {
               if (value !== undefined && !submitting.current && open) {
@@ -416,7 +416,7 @@ export function RuleFileImport({
               <Input autoComplete="off" placeholder="https://…" />
             </AppField>
             <p className="muted max-w-prose text-sm leading-relaxed text-pretty text-muted-foreground">
-              保存时由平台读取一次文件并保存私有副本。读取地址仅保存在平台，文件内容随客户端配置包交付。
+              保存时由平台读取一次文件并保存私有副本。读取地址仅保存在平台，文件内容将随客户端配置包一并导出。
             </p>
           </>
         )}
@@ -478,21 +478,21 @@ export function RuleFileImport({
           >
             <ChoiceSelect
               options={[
-                { value: "pinned", label: "固定这次接纳的版本" },
-                { value: "follow", label: "跟随以后明确接纳的版本" },
+                { value: "pinned", label: "固定当前保存的版本" },
+                { value: "follow", label: "跟随后续手动更新的版本" },
               ]}
             />
           </AppField>
         </div>
         <div className="muted max-w-prose space-y-1 text-sm leading-relaxed text-muted-foreground">
           <p>文件最多 8 MiB，先检查文件封装与完整性。</p>
-          <p>客户端兼容性仍需在配置预览中核对；引用此文件的输出以配置包交付。</p>
+          <p>客户端兼容性仍需在配置预览中检查；引用此文件的订阅将以配置包形式导出。</p>
         </div>
         <Accordion ref={disclosure} type="multiple">
           {[
             {
               key: "pin",
-              label: "可选：核对预期文件校验值",
+              label: "可选：检查预期文件校验值",
               children: (
                 <AppField
                   name="digest"
@@ -540,12 +540,12 @@ export function RuleFileImport({
             keepFocusableWhilePending
             type="submit"
             disabled={!open}
-            aria-label={mode === "upload" ? "导入并保存文件" : "读取并接纳文件"}
+            aria-label={mode === "upload" ? "导入并保存文件" : "拉取并保存文件"}
             aria-busy={save.isPending}
             variant="default"
             pending={!!save.isPending}
           >
-            {mode === "upload" ? "导入并保存文件" : "读取并接纳文件"}
+            {mode === "upload" ? "导入并保存文件" : "拉取并保存文件"}
           </ActionButton>
         </div>
       </AppForm>

@@ -49,7 +49,7 @@ export function BackupCapacity({ primaryAction }: { primaryAction?: ReactNode })
       </dl>
       {value.notificationRebuildChunkRows != null && <p className="text-muted-foreground">通知用量按每步最多 {value.notificationRebuildChunkRows.toLocaleString()} 条重建。账本总量超出单步预算会增加所需步骤，完成前用量仍未知。</p>}
       {warning && <Notice tone="warning" title={`历史容量已达到 ${value.warningPercent}% 提醒线`}>
-        <p>暂停扩容，请尽快创建并验证完整备份，核对磁盘余量与历史保存方案：</p>
+        <p>暂停扩容，请尽快创建并验证完整备份，检查磁盘余量与历史保存方案：</p>
         <ul>
           <li>超过归档或单条记录上限会阻止备份或重建；通知账本总量则分步处理。</li>
           <li>备份仅创建副本，当前数据库保持原样。</li>

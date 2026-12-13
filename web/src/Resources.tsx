@@ -278,7 +278,7 @@ export function ResourcesPage() {
       invalidateOutputInputs(client);
       client.invalidateQueries({ queryKey: ["resources"] });
     },
-    onSuccess: () => message.success("已重新读取并接纳规则文件"),
+    onSuccess: () => message.success("已重新拉取并保存规则文件"),
   });
   const [form] = useForm<ResourceDraft>();
   // Subscribe for rendering; watcher notifications may trail the live store.
@@ -544,7 +544,7 @@ export function ResourcesPage() {
       {inventoryKnown && query.isError && (
         <Notice
           tone="error"
-          title="暂时无法核对规则资源"
+          title="暂时无法加载规则资源"
           action={
             <ActionButton
               onClick={() => void query.refetch({ cancelRefetch: false })}
@@ -557,12 +557,12 @@ export function ResourcesPage() {
           }
         >
           <p>{query.error.message}</p>
-          <p>显示上次读取的规则资源，请重试以核对最新状态。</p>
+          <p>显示上次读取的规则资源，请重试以检查最新状态。</p>
         </Notice>
       )}
       {inventoryKnown && (query.isFetching || query.isPaused) && (
         <p role="status" className="text-sm text-muted-foreground">
-          {query.isPaused ? "等待网络连接后核对规则资源。" : "正在核对规则资源…"}
+          {query.isPaused ? "等待网络连接后刷新规则资源。" : "正在刷新规则资源…"}
         </p>
       )}
       <QueryState
@@ -685,7 +685,7 @@ export function ResourcesPage() {
                     r.updatePolicy === "pinned" ? "固定版本" : "跟随更新",
                 },
                 {
-                  title: "文件交付",
+                  title: "加载方式",
                   className: "min-w-56",
                   render: (_, r) =>
                     hasAcceptedRuleVersion(r) ? (
@@ -700,7 +700,7 @@ export function ResourcesPage() {
                             className="mt-1.5 text-destructive"
                           >
                             <span className="font-medium">刷新失败</span>
-                            ，保留已接纳文件。新发布前请重试或替换。
+                            ，已保留旧版文件。新发布前请重试或替换。
                           </p>
                         )}
                       </div>
@@ -745,10 +745,10 @@ export function ResourcesPage() {
                                 if (!inventoryReady) return;
                                 setRefreshDecisionOpen(true);
                                 confirmRefresh({
-                                  title: `重新读取并接纳「${r.name || r.id}」的远程规则文件？`,
+                                  title: `重新拉取并保存「${r.name || r.id}」的远程规则文件？`,
                                   description:
-                                    "固定版本会核对原校验值；失败保留原文件，并阻止基于失败刷新状态的新发布。已发布配置包不改变。",
-                                  confirmLabel: "读取并接纳",
+                                    "固定版本会检查原校验值；失败保留原文件，并阻止基于失败刷新状态的新发布。已发布配置包不改变。",
+                                  confirmLabel: "拉取并保存",
                                   cancelLabel: "取消",
                                   onConfirm: () => refresh.mutateAsync(r.id),
                                   onClosed: () => setRefreshDecisionOpen(false),
@@ -785,7 +785,7 @@ export function ResourcesPage() {
               id={`${formId}-delivery-disclosure`}
               className="text-sm text-muted-foreground"
             >
-              远程文件随配置交付时，客户端会直接访问此地址。请仅引用公开且不含敏感信息的规则集。
+              客户端拉取订阅时将直接访问此远程地址。请仅引用公开且不含敏感信息的规则集。
             </p>
             <div className="form-footer flex flex-wrap items-center justify-end gap-2">
               <ActionButton
@@ -1216,7 +1216,7 @@ export function ResourcesPage() {
                         <span className="font-medium">SHA-256 校验值</span>
                         <Input
                           aria-label={`格式 ${idx + 1} SHA-256 校验值`}
-                          placeholder="从可信文件计算；64 位十六进制"
+                          placeholder="64 位十六进制 SHA-256"
                           className="font-mono text-xs"
                           value={entry.digest ?? ""}
                           onChange={(e) => {

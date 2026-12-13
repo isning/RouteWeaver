@@ -153,7 +153,7 @@ async function previewPolicyEdit(kind: GuardedKind, change: PolicyChange, precon
       normalizedRecord(kind, value.resource.after) !== normalizedRecord(kind, change) ||
       (value.resource.before !== null && !recordMatches(kind, value.resource.before, id)) ||
       (kind === "group" && !resourceGroupReferences(value.resource)))
-    throw new APIError(`服务未返回完整的${label(kind)}变更核对结果。当前草稿已保留，请重试。`, 502);
+    throw new APIError(`服务未返回完整的${label(kind)}变更检查结果。当前草稿已保留，请重试。`, 502);
   return structuredClone(value) as unknown as PolicyPreview;
 }
 export const loadServicePolicyEditContext = (id: string, signal?: AbortSignal) =>

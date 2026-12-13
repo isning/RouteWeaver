@@ -513,7 +513,7 @@ export async function postArchive<T>(
       error.details.reason === "backup_archive_unverified"
     ) {
       throw new APIError(
-        "备份无法验证。请核对密码，并确认文件完整后重试。",
+        "备份无法验证。请检查密码，并确认文件完整后重试。",
         error.status,
         error.details,
       );

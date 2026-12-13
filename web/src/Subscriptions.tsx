@@ -446,7 +446,7 @@ export function SubscriptionsPage({
         setAccessID(found.id);
       } else {
         setActionError(
-          new Error("所选客户端订阅当前不可获取链接，请在下方核对订阅状态。"),
+          new Error("所选客户端订阅当前不可获取链接，请在下方检查订阅状态。"),
         );
       }
     });
@@ -866,7 +866,7 @@ export function SubscriptionsPage({
           { signal },
         );
         if (checkedInputs !== outputInputSequence(client, output.profileId))
-          throw new Error("关联配置或来源已变化，请重新核对。");
+          throw new Error("关联配置或来源已变化，请重新检查。");
         return { ...result, checkedInputs };
       } catch (error) {
         if (!signal.aborted)
@@ -1213,7 +1213,7 @@ export function SubscriptionsPage({
                   </p>
                   {data.accountingPending && (
                     <p className="mt-3 text-sm text-muted-foreground" role="status">
-                      额度正在核对，稍后更新。
+                      额度正在同步，稍后更新。
                     </p>
                   )}
                   {data.status === "paused" && (
@@ -1375,7 +1375,7 @@ export function SubscriptionsPage({
             当前配置：
             <strong>
               {scopedProfile?.name ||
-                (profiles.isPending ? "正在核对…" : "不可用的分流配置")}
+                (profiles.isPending ? "正在刷新…" : "不可用的分流配置")}
             </strong>
           </span>
           <ActionButton
@@ -1433,7 +1433,7 @@ export function SubscriptionsPage({
                 </ActionButton>
               }
             >
-              {!!allProfiles.length && "显示上次读取的配置，请重试以核对最新状态。"}
+              {!!allProfiles.length && "显示上次读取的配置，请重试以检查最新状态。"}
             </Notice>
           )}
           {outputs.isError && (
@@ -1445,7 +1445,7 @@ export function SubscriptionsPage({
                   onClick={() => outputs.refetch()}
                   variant="outline"
                 >
-                  重新核对订阅
+                  重新刷新订阅
                 </ActionButton>
               }
             />
@@ -1495,7 +1495,7 @@ export function SubscriptionsPage({
             <Metadata>
               <MetadataItem>{groups.length} 组配置</MetadataItem>
               <MetadataItem>{outputs.isPending || outputs.isError
-                ? "订阅待核对"
+                ? "订阅待检查"
                 : `${groups.reduce((total, group) => total + group.links.length, 0)} 个客户端订阅`}</MetadataItem>
             </Metadata>
           </span>} />
@@ -1503,15 +1503,15 @@ export function SubscriptionsPage({
       {hasInventory && (
         <div className="min-h-5 text-sm text-muted-foreground" role="status" aria-live="polite">
           {profiles.isPaused || outputs.isPaused
-            ? "等待网络连接，恢复后将继续核对配置与客户端订阅。"
+            ? "等待网络连接，恢复后将继续检查配置与客户端订阅。"
             : profiles.isFetching || outputs.isFetching
-              ? "正在核对配置与客户端订阅…"
+              ? "正在刷新配置与客户端订阅…"
               : null}
         </div>
       )}
       {!hasInventory && (profiles.isPending || outputs.isPending || profiles.isPaused || outputs.isPaused) && (
         profiles.isPaused || outputs.isPaused ? (
-          <Notice tone="info" title="等待网络连接">连接恢复后将继续核对配置与客户端订阅。</Notice>
+          <Notice tone="info" title="等待网络连接">连接恢复后将继续检查配置与客户端订阅。</Notice>
         ) : (
           <LoadingState layout="subscriptions" label="正在加载配置与客户端订阅" />
         )
@@ -1549,7 +1549,7 @@ export function SubscriptionsPage({
                   <h2 className="text-base font-medium tracking-tight text-foreground wrap-anywhere">
                     {profile?.name ||
                       (profiles.isPending
-                        ? "正在核对关联配置…"
+                        ? "正在刷新关联配置…"
                         : "关联配置不可用")}
                   </h2>
                   <p className="text-xs text-muted-foreground">
@@ -1561,7 +1561,7 @@ export function SubscriptionsPage({
                       )}
                       <MetadataItem>
                         {outputs.isPending || outputs.isError
-                          ? "关联订阅待核对"
+                          ? "关联订阅待检查"
                           : `${group.totalLinks} 个客户端订阅`}
                       </MetadataItem>
                     </Metadata>
@@ -1992,7 +1992,7 @@ export function SubscriptionsPage({
           </div>
           <div className="subscription-draft-comparison space-y-3 rounded-lg bg-muted/50 p-4">
             {outputStatus.isFetching ? (
-              <p role="status">正在核对已保存的修改…</p>
+              <p role="status">正在刷新已保存的修改…</p>
             ) : repairCause ? (
               <>
                 <p role="status">{repairCause}。已发布内容未因此改变。</p>
@@ -2313,7 +2313,7 @@ export function PublishOutput({
       current.profileId !== owner.profileId ||
       current.sessionId !== owner.sessionId
     )
-      throw new Error("请先核对分流配置，再继续发布。");
+      throw new Error("请先检查分流配置，再继续发布。");
   };
   const ownsOpening = (owner: number) =>
     opening.current === owner && !!latestAuthority.current.profileId;
@@ -2379,7 +2379,7 @@ export function PublishOutput({
           (!pendingCreation.previewDigest ||
             item.creationReviewDigest === pendingCreation.previewDigest),
       );
-      if (!found) throw new Error("尚未确认上次发布结果，请稍后继续核对。");
+      if (!found) throw new Error("尚未确认上次发布结果，请稍后继续检查。");
       return found;
     },
     onSuccess: (output, owner) => {
@@ -2448,7 +2448,7 @@ export function PublishOutput({
           // A lost response followed by an unavailable lookup is still unknown.
           // Preserve the same reviewed attempt so retry can recover its receipt.
           throw new APIError(
-            "无法确认订阅是否已发布。请重试以核对同一份订阅，当前选择已保留。",
+            "无法确认订阅是否已发布。请重试以检查同一份订阅，当前选择已保留。",
             0,
           );
         });
@@ -2620,9 +2620,9 @@ export function PublishOutput({
       >
         <span>
           {displayRead.state === "pending"
-            ? "正在核对分流配置…"
+            ? "正在刷新分流配置…"
             : displayRead.state === "paused"
-              ? "当前离线，恢复网络后继续核对。"
+              ? "当前离线，恢复网络后继续检查。"
               : displayRead.state === "error"
                 ? "暂时无法读取分流配置，当前选择已保留。"
                 : "此分流配置已不在当前可访问范围。"}
@@ -2644,7 +2644,7 @@ export function PublishOutput({
     <ErrorNotice error={publicationNoticeError} />
   );
   const recoveryTitle = recover.isPending
-    ? "正在核对发布结果"
+    ? "正在刷新发布结果"
     : mutation.isPending
       ? "正在处理本次发布"
       : "上次发布待确认";
@@ -2657,7 +2657,7 @@ export function PublishOutput({
           <div className="w-full space-y-3">
             <p className="text-left text-sm text-muted-foreground">
               {pendingCreation
-                ? "核对或重试均沿用上次发布请求。"
+                ? "检查或重试均沿用上次发布请求。"
                 : !preview
                   ? "创建新的客户端订阅，其他订阅保留原版本。"
                   : bundlePreview
@@ -2806,14 +2806,14 @@ export function PublishOutput({
                     ? `正在查询「${pendingCreation.name}」上次提交的发布结果。`
                     : mutation.isPending
                       ? `正在处理「${pendingCreation.name}」的发布，结果尚未确认。`
-                      : `尚未确认「${pendingCreation.name}」是否已发布。核对或重试只使用上次提交的内容。`}
+                      : `尚未确认「${pendingCreation.name}」是否已发布。检查或重试只使用上次提交的内容。`}
                 </span>
               </p>
               {publicationReadNotice}
               {publicationErrorNotice}
               <ErrorNotice error={recover.error} />
               <ActionButton
-                aria-label="核对上次发布结果"
+                aria-label="查看上次发布结果"
                 aria-busy={recover.isPending}
                 disabled={busy}
                 onClick={() => recover.mutate(opening.current)}
@@ -2826,7 +2826,7 @@ export function PublishOutput({
                   )
                 }
               >
-                核对上次发布结果
+                查看上次发布结果
               </ActionButton>
             </section>
           ) : (

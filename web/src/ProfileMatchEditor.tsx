@@ -190,7 +190,7 @@ export function MatchEditor({
     {
       value: "resource",
       label: "规则文件",
-      description: isXray ? "支持已接纳的 Mihomo 文本、YAML 和 sing-box 源码规则" : undefined,
+      description: isXray ? "支持已保存的 Mihomo 文本、YAML 和 sing-box 源码规则" : undefined,
     },
   ];
   const knownLeaf =

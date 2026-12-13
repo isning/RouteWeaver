@@ -36,7 +36,7 @@ function securityError(error: Error | null) {
     error.status === 403 &&
     error.message === "invalid credentials"
   )
-    return new Error("当前密码或验证码不正确，请核对后重试。");
+    return new Error("当前密码或验证码不正确，请检查后重试。");
   if (
     error instanceof APIError &&
     error.message === "local browser session required"
@@ -429,7 +429,7 @@ const actions: Record<SecurityAction, { label: string; consequence: ReactNode }>
       label: "停用账号",
       consequence: (
         <div className="space-y-1.5">
-          <p>立即阻止登录和订阅链接交付，并退出目标账号的所有登录会话。</p>
+          <p>立即阻止登录和订阅分发，并退出目标账号的所有登录会话。</p>
           <ul className="list-disc space-y-1 pl-4">
             <li>托管入口将拒绝新连接与续期，已有连接可能在续期被拒绝或租约到期时结束。</li>
             <li>保留数据和服务授权配置；非托管节点上的已下载凭据仍需另行撤销。</li>
@@ -450,7 +450,7 @@ const actions: Record<SecurityAction, { label: string; consequence: ReactNode }>
       label: "永久退役账号",
       consequence: (
         <div className="space-y-1.5">
-          <p>永久阻止登录和订阅链接交付，并退出所有登录会话。</p>
+          <p>永久阻止登录和订阅分发，并退出所有登录会话。</p>
           <ul className="list-disc space-y-1 pl-4">
             <li>托管入口将拒绝新连接与续期，已有连接可能在续期被拒绝或租约到期时结束。</li>
             <li>账号不能重新启用，历史数据保留；非托管节点上的已下载凭据仍需另行撤销。</li>
@@ -464,7 +464,7 @@ const actions: Record<SecurityAction, { label: string; consequence: ReactNode }>
         <div className="space-y-1.5">
           <p>退出目标账号的所有会话，对方下次登录必须更换临时密码。</p>
           <ul className="list-disc space-y-1 pl-4">
-            <li>请通过你确认安全的渠道单独交付临时密码。</li>
+            <li>请通过你确认安全的渠道单独发送临时密码。</li>
             <li>此操作不会发送消息，也不会解除账号停用或二次验证。</li>
           </ul>
         </div>
@@ -644,7 +644,7 @@ function AccountRecoveryTask({
     confirm(
       {
         title: "放弃未提交的账号操作？",
-        description: recovery.hasRecord() ? "上一次操作结果尚未确认；关闭弹窗后仍可在「账号安全」页核对当前状态。" : "当前输入尚未提交，放弃后不会对目标账号产生任何更改。",
+        description: recovery.hasRecord() ? "上一次操作结果尚未确认；关闭弹窗后仍可在「账号安全」页查看当前状态。" : "当前输入尚未提交，放弃后不会对目标账号产生任何更改。",
         confirmLabel: "放弃输入",
         cancelLabel: "继续编辑",
       },

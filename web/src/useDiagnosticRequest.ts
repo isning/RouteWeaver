@@ -111,7 +111,7 @@ export function useDiagnosticRequest(onCreated: (job: DiagnosticJob) => void) {
     } catch (error) {
       if (!stillOwner()) return;
       publish({ ...current.current, busy: false, error: !send && error instanceof APIError && error.status === 404
-        ? "尚未查到该次测试，提交结果仍未确认。" : "测试提交结果未确认。请核对上次提交，避免重复产生流量。" });
+        ? "尚未查到该次测试，提交结果仍未确认。" : "测试提交结果未确认。请检查上次提交，避免重复产生流量。" });
     } finally {
       // An invalidated response never changes identity-owned data, but release this UI spinner.
       if (alive.current && token === epoch.current && current.current.busy)

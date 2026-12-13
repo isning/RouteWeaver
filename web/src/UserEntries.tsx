@@ -256,7 +256,7 @@ function UserEntryTask({
     onSuccess: (result) => {
       client.invalidateQueries({ queryKey: ["user-entries", user?.id] });
       if (result?.deploymentRequired) client.invalidateQueries({ queryKey: ["infrastructure"] });
-      if (active.current) message.success(result?.deploymentRequired ? "已停止订阅交付，请应用配置以撤销节点凭据" : "已停止此入口的订阅交付");
+      if (active.current) message.success(result?.deploymentRequired ? "已停止订阅分发，请应用配置以撤销节点凭据" : "已停止此入口的订阅分发");
     },
     onError: (failure) => {
       if (active.current) setError(failure);
@@ -548,15 +548,15 @@ function UserEntryTask({
                               variant="destructive"
                               onClick={() =>
                                 confirm({
-                                  title: `停止交付「${g.name}」？`,
+                                  title: `停用分发「${g.name}」？`,
                                   description: g.staticPrincipal ? (
                                     <div className="space-y-1.5">
-                                      <p>订阅将停止交付。</p>
+                                      <p>订阅将停用分发。</p>
                                       <p>请应用新的核心配置，让节点停止接受已下载的 UUID。</p>
                                     </div>
                                   ) : g.publishedRouteId ? (
                                     <div className="space-y-2">
-                                      <p>暂停后将阻止相关平台订阅继续交付，并按受管核心规则限制访问：</p>
+                                      <p>暂停后将阻止相关平台订阅继续分发，并按受管核心规则限制访问：</p>
                                       <ul className="list-disc space-y-1 pl-4">
                                         <li>此托管入口将拒绝新连接与续期；已有连接可能在续期被拒绝或租约到期时结束。</li>
                                         <li>无需重新发布订阅或重启核心。</li>
@@ -564,7 +564,7 @@ function UserEntryTask({
                                     </div>
                                   ) : (
                                     <div className="space-y-1.5">
-                                      <p>将阻止相关平台订阅继续交付。</p>
+                                      <p>将阻止相关平台订阅继续分发。</p>
                                       <p>已下载的凭据不会因此从节点撤销。</p>
                                     </div>
                                   ),
@@ -580,7 +580,7 @@ function UserEntryTask({
                                 })
                               }
                             >
-                              停止交付
+                              停用分发
                             </ActionButton>
                           )}
                         </div>

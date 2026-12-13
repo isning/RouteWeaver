@@ -58,7 +58,7 @@ async function reserve(client: QueryClient, payload: Creation) {
           ...(values || []).filter((value) => value.id !== payload.id),
           payload,
         ]);
-      throw new Error("尚未确认创建结果。重试会核对同一份订阅，不会重复创建。");
+      throw new Error("尚未确认创建结果。重试会检查同一份订阅，不会重复创建。");
     }
     throw error;
   } finally {
@@ -73,7 +73,7 @@ function PendingCreation({ creation }: { creation: Creation }) {
     <li className="space-y-2 border-b py-3">
       <p className="text-sm font-medium">{creation.name}</p>
       <p className="text-sm text-muted-foreground">
-        创建结果待确认。核对进度或重试不会重复创建订阅。
+        创建结果待确认。检查进度或重试不会重复创建订阅。
       </p>
       <ErrorNotice error={retry.error} />
       <ActionButton
@@ -332,7 +332,7 @@ export function IndependentOutputCreate({
   const mutation = useMutation({
     mutationFn: async () => {
       if (!alive.current || !latest.current.enabled)
-        throw new Error("请先核对分流配置，再继续创建。");
+        throw new Error("请先检查分流配置，再继续创建。");
       const payload = attempt.current || latest.current.creation;
       attempt.current = payload;
       onLocked(true);
@@ -346,7 +346,7 @@ export function IndependentOutputCreate({
         ) {
           if (alive.current) setUncertain(true);
           throw new Error(
-            "尚未确认创建结果。重试会核对同一份订阅，不会重复创建。",
+            "尚未确认创建结果。重试会检查同一份订阅，不会重复创建。",
           );
         }
         if (!uncertain) {

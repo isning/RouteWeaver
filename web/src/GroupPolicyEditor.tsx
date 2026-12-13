@@ -216,10 +216,10 @@ function GroupPolicyDraft({ context, seed, retained, discardRetained, acceptLate
         if (!policy.closingBlocked && priority !== undefined) policy.propose({ group: { ...draft(), priority } }, context.precondition);
     }}>
       <ErrorNotice error={policy.error} focusRef={policy.errorFocusRef} presentation={stalePolicyConflict ? {
-          title: "操作未完成", recovery: "草稿尚未保存，请核对最新版本。", detailsLabel: "查看技术详情",
+          title: "操作未完成", recovery: "草稿尚未保存，请检查最新版本。", detailsLabel: "查看技术详情",
       } : undefined}/>
       {conflicted && <section className="space-y-4 rounded-lg border bg-muted/30 p-4" aria-label="处理用户组版本变化">
-        {!baselineConflictVisible && !stalePolicyConflict && <p>草稿尚未保存，请核对最新版本。</p>}
+        {!baselineConflictVisible && !stalePolicyConflict && <p>草稿尚未保存，请检查最新版本。</p>}
         <ActionButton onClick={readLatest} pending={latestPending} disabled={policy.closingBlocked} variant="outline">查看最新版本</ActionButton><ErrorNotice error={latestError}/>
         {latest && <>
           {latest.record ? <GroupPolicyComparison resource={{ target: latest.target, before: context.record, after: latest.record, references: { before: referencesFor(context.record?.group ?? null, context.references), after: referencesFor(latest.record.group, latest.references) } }} title="已保存的用户组变化" beforeLabel="打开时保存" afterLabel="最新保存"/> : <p>{context.precondition.exists ? "用户组已不存在，当前草稿不会自动新建同名用户组。" : "用户组仍未创建，可用当前草稿重新预览。"}</p>}

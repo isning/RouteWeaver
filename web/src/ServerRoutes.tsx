@@ -613,7 +613,7 @@ export function ServerRoutesPage({
                     : "定义流量从监听入口经直连或中转节点到达出口的服务端转发规则。"
                 }
                 points={[
-                  "保存操作仅更新配置草稿，核对差异后再下发至运行中的核心",
+                  "保存操作仅更新配置草稿，检查差异后再下发至运行中的核心",
                   "创建完成后，可在「线路」中将其发布为客户端可用的接入入口",
                 ]}
                 action={
@@ -1425,7 +1425,7 @@ export function ServerRouteEditor({
         )}
         {draft.ir.programs != null && !Array.isArray(draft.ir.programs) && <Notice tone="warning" title="监听列表格式需要修复">原配置已保留。请使用完整 JSON 将监听列表修复为数组，再使用路径表单。</Notice>}
         {sourceStale && <Notice tone="warning" title="用户入口可能已更新">
-          <p>当前草稿仍保留，保存已暂停。请重新读取路径，核对最新入口后再继续修改。</p>
+          <p>当前草稿仍保留，保存已暂停。请重新读取路径，检查最新入口后再继续修改。</p>
           <ActionButton variant="outline" onClick={() => confirmDiscard({
             title: "重新读取并放弃当前草稿？",
             description: "放弃此处尚未保存的修改，返回路径列表后重新打开最新版本。已完成的入口管理操作不会撤销。",
@@ -1653,7 +1653,7 @@ export function ServerRouteEditor({
               }, (stillCurrent) => {
                 if (!stillCurrent() || connectorEditing.current || policyBusy.current || programsIn(latestDraft.current)[index] !== source) return;
                 const result = removeServerConnector(source, latestDraft.current.ir.schemaVersion, connectorId);
-                if (!result.program) { setError(new Error(result.error || "连接器不能移除，请重新核对引用。")); return; }
+                if (!result.program) { setError(new Error(result.error || "连接器不能移除，请重新检查引用。")); return; }
                 const oldIndex = source.connectors!.findIndex((connector) => connector.id === connectorId);
                 const remaining = result.program.connectors || [];
                 connectorReturnFocus.current = { programIndex: index, connectorId: remaining[Math.min(oldIndex, remaining.length - 1)]?.id };
@@ -2123,7 +2123,7 @@ function ServerRouteDiagnostics({
                 在线路页选择使用「{managedEntry.deploymentName}」的公开线路；若还没有，先配置公开线路。
               </p>
               <p>
-                在线路详情中选择用户，核对「用户授权」和「独立入口与运行确认」。按需准备入口后，返回重新检查。
+                在线路详情中选择用户，检查「用户授权」和「独立入口与运行确认」。按需准备入口后，返回重新检查。
               </p>
               {!onlyEntrySetup && (
                 <ActionButton variant="outline" asChild>
@@ -2220,11 +2220,11 @@ function ServerInventoryNotice({
         title="核心实例设置已变化"
         action={
           <ActionButton onClick={() => onEdit()} variant="outline">
-            编辑并核对
+            编辑并检查
           </ActionButton>
         }
       >
-        {"核心实例设置已变更，请打开编辑器核对后再应用。"}
+        {"核心实例设置已变更，请打开编辑器检查后再应用。"}
       </Notice>
     );
   return <ErrorNotice error={error} />;
@@ -2299,10 +2299,10 @@ function PublicationNotice({
           ? accepted
             ? "提交已接收，实际应用结果请查看实例状态。"
             : publicationRejectionMessage(result.detail)
-          : "关闭仅退出当前页面；返回后可继续核对本次提交的结果。"}
+          : "关闭仅退出当前页面；返回后可继续检查本次提交的结果。"}
       </Notice>
       {owner.error &&
-        owner.error !== "提交结果尚未确认，请核对该次提交记录。" && (
+        owner.error !== "提交结果尚未确认，请查看该次提交记录。" && (
           <p role="status">{owner.error}</p>
         )}
       {owner.cleanupError && (
@@ -2806,7 +2806,7 @@ function ServerRouteDetail({
                   <strong className="font-medium">
                     将更新 {new Set(programs.map((p) => p.instance.id)).size} 个核心实例
                   </strong>
-                  。已有连接可能中断；应用后会分别核对实际状态。
+                  。已有连接可能中断；应用后会分别检查实际状态。
                 </p>
                 <p className="text-muted-foreground">
                   权限有效期 {lease} 秒；到期后需重新确认权限才能继续运行。

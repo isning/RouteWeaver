@@ -807,9 +807,9 @@ const filterSummary = source.filter ? [source.filter.protocol, source.filter.reg
                     <span className="truncate text-muted-foreground" title={principal.routeId}>线路 {principal.routeId}</span>
                     <span>{actionLabel(program, principal.action)}</span>
                     <ActionButton variant="ghost" size="sm"
-                      aria-label={`核对入口来源 ${identityLabel} 用户入口 ${index + 1}`}
-                      onClick={() => onOpenUserEntry(programIndex, index, `核对入口来源 ${identityLabel} 用户入口 ${index + 1}`)}>
-                      核对来源
+                      aria-label={`检查入口来源 ${identityLabel} 用户入口 ${index + 1}`}
+                      onClick={() => onOpenUserEntry(programIndex, index, `检查入口来源 ${identityLabel} 用户入口 ${index + 1}`)}>
+                      检查来源
                     </ActionButton>
                   </li>
                 ))}

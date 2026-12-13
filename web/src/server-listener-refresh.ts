@@ -55,7 +55,7 @@ export function planListenerRefresh(
   );
   if (!sameSnapshot(program.instance, owner))
     return blocked(
-      "核心实例设置已变化，不能仅更新监听。请先核对核心实例；此操作不会替换实例设置。",
+      "核心实例设置已变化，不能仅更新监听。请先检查核心实例；此操作不会替换实例设置。",
     );
   if (
     current.instanceId !== old.instanceId ||
@@ -68,11 +68,11 @@ export function planListenerRefresh(
     return blocked("监听所属服务器已不可用。草稿中的设置已保留。");
   if ((current.authentication || "") !== (old.authentication || ""))
     return blocked(
-      "监听的认证方式已变化，不能直接更新。请核对用户入口与认证设置。",
+      "监听的认证方式已变化，不能直接更新。请检查用户入口与认证设置。",
     );
   if (current.connection.protocol !== old.connection.protocol)
     return blocked(
-      "监听协议已变化，不能直接更新。请核对协议及服务端安全设置。",
+      "监听协议已变化，不能直接更新。请检查协议及服务端安全设置。",
     );
   if (sameSnapshot(old, current)) return { status: "unchanged", changes: [] };
   const changes: ListenerRefreshPlan["changes"] = [];
@@ -144,7 +144,7 @@ export function planListenerRefresh(
     );
     if (!host?.address)
       return blocked(
-        "此监听绑定全部地址，但服务器没有连接地址。请先核对服务器设置。",
+        "此监听绑定全部地址，但服务器没有连接地址。请先检查服务器设置。",
       );
     target = { ...target, host: host.address };
   }

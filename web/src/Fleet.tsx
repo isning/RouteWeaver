@@ -100,14 +100,14 @@ function fleetAttemptFeedback(
     case "authorization_or_configuration_changed":
       return "配置、凭据或账号权限已变化。请重新预览新批次。";
     case "enrollment_changed":
-      return "该实例的节点授权已变化、过期或撤销。请核对授权后重新计划。";
+      return "该实例的节点授权已变化、过期或撤销。请检查授权后重新计划。";
     case "desired_superseded_review_required":
       // A previously queued attempt can become superseded; do not imply no write.
-      return "此实例已有后续变更。请核对当前实例和批次状态。";
+      return "此实例已有后续变更。请检查当前实例和批次状态。";
     case "previous_stage_no_longer_current":
-      return "前一阶段的当前状态需要重新核对。请确认后再继续。";
+      return "前一阶段的当前状态需要重新检查。请确认后再继续。";
     case "target_unsupported":
-      return "此实例无法安全执行已核对的操作。请核对支持的能力和当前版本。";
+      return "此实例无法安全执行已检查的操作。请检查支持的能力和当前版本。";
     default:
       return attempt.detail || attempt.code || "";
   }
@@ -168,9 +168,9 @@ export function FleetPage({
         }
       />
       {creationRecord && <Notice tone="warning"
-        title={creationRecord === "present" ? "有批次创建结果待核对" : "无法读取本页批次创建记录"}
+        title={creationRecord === "present" ? "有批次创建结果待检查" : "无法读取本页批次创建记录"}
         action={<ActionButton variant="outline" onClick={() => setCreating(true)}>
-          继续核对创建结果
+          继续检查创建结果
         </ActionButton>}
       />}
       <Section variant="plain">
@@ -521,10 +521,10 @@ export function FleetPlanForm({
     if (!clear) return;
     const oldTrigger = document.activeElement;
     confirmDiscard({
-      title: "放弃核对这次创建？",
+      title: "放弃检查这次创建？",
       description: "批次可能已创建。此操作只清除本页恢复记录，不会删除服务器上的批次。再次创建会生成另一个批次。",
       confirmLabel: "放弃恢复记录",
-      cancelLabel: "继续核对",
+      cancelLabel: "继续检查",
     }, (stillCurrent) => {
       if (clear()) {
         touch();
@@ -563,7 +563,7 @@ export function FleetPlanForm({
     <TaskSheet
       bodyProps={{ className: "space-y-5" }}
       title={
-        creation.envelope ? "核对批次创建结果" : initialDeploymentId
+        creation.envelope ? "检查批次创建结果" : initialDeploymentId
           ? `${deployment?.name || initialDeploymentId}的${initialAction ? fleetActionLabel[initialAction] : "计划变更"}`
           : "计划批量变更"
       }
@@ -670,7 +670,7 @@ export function FleetPlanForm({
                       description: (
                         <div className="space-y-2">
                           <p>
-                            更换后将重新选择实例与执行阶段，并重新核对持续运行设置。
+                            更换后将重新选择实例与执行阶段，并重新检查持续运行设置。
                           </p>
                           {sourceBatchId && <p>历史配置将重新选择。</p>}
                           {review && <p>更换后需重新预览影响与差异。</p>}
@@ -776,14 +776,14 @@ export function FleetPlanForm({
           {!deployment ? (
             <p className="text-sm text-muted-foreground">
               {deploymentId
-                ? "所选转发路径已不在当前列表中，请重新核对路径。"
+                ? "所选转发路径已不在当前列表中，请重新检查路径。"
                 : inventory.deployments.length
                   ? "先选择已保存的转发路径。"
                   : "暂无已保存的转发路径。在转发路径中保存配置后，可在此安排实例变更。"}
             </p>
           ) : !instances.length ? (
             <p className="text-sm text-muted-foreground">
-              此转发路径暂无可选实例。核对路径中的实例配置后，可在此安排变更。
+              此转发路径暂无可选实例。检查路径中的实例配置后，可在此安排变更。
             </p>
           ) : (
             <>
@@ -1113,7 +1113,7 @@ export function FleetPlanForm({
                   })
                 }
               />
-              我已核对实例、阶段与影响范围
+              我已确认实例、阶段与影响范围
             </label>
             <div className="form-footer flex flex-wrap items-center justify-end gap-2 border-t pt-4 mt-6">
               <ActionButton
@@ -1298,7 +1298,7 @@ function stageFeedback(targets: FleetTarget[]): string {
   if (targets.some((target) => target.status === "failed"))
     messages.push("有实例失败，请在上方选择失败目标后重试");
   if (targets.some((target) => target.status === "superseded"))
-    messages.push("有实例已被后续变更替代，请核对当前配置。");
+    messages.push("有实例已被后续变更替代，请检查当前配置。");
   if (targets.some((target) => target.status === "unknown"))
     messages.push("有实例结果未确认，请先查看实际运行状态。");
   if (
@@ -1316,7 +1316,7 @@ function stageFeedback(targets: FleetTarget[]): string {
         ].includes(target.status),
     )
   )
-    messages.push("有实例状态无法识别，请刷新进度并核对实际运行状态。");
+    messages.push("有实例状态无法识别，请刷新进度并检查实际运行状态。");
   if (targets.some((target) => ["queued", "pending"].includes(target.status)))
     messages.push("有实例已提交，等待节点确认。");
   if (targets.some((target) => target.status === "planned"))
@@ -1425,7 +1425,7 @@ export function FleetBatchDetail({
         // authorizing a new request, including refreshes completed while it was open.
         const current = client.getQueryState<FleetBatch>(["fleet-batch", id]);
         if (current?.status !== "success" || current.fetchStatus !== "idle" || current.data !== batch) {
-          throw new Error("批次进度尚未核对。请取消，刷新进度后重新确认。");
+          throw new Error("批次进度尚未检查。请取消，刷新进度后重新确认。");
         }
         setOperation(op);
         return execute.mutateAsync(op).catch(() => {});

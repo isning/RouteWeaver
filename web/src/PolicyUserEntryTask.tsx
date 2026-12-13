@@ -51,7 +51,7 @@ function SourceTask({ deploymentId, listenerId, principal, onClose, onBeforeMana
     queryFn: async ({ signal }) => {
       const state = await request<State>("/state", { signal });
       const user = state.users?.find(item => item.id === principal.accountId);
-      if (!user) throw new Error("找不到此入口对应的账号。请重新读取路径后核对。");
+      if (!user) throw new Error("找不到此入口对应的账号。请重新读取路径后检查。");
       const entries = await request<SourceEntry[]>(
         `/users/${encodeURIComponent(user.id)}/entries`, { signal });
       const matches = entries.filter(entry =>
@@ -62,13 +62,13 @@ function SourceTask({ deploymentId, listenerId, principal, onClose, onBeforeMana
         entry.deploymentId === deploymentId &&
         entry.credentialVersion === principal.credentialVersion && !entry.revoked);
       if (matches.length !== 1)
-        throw new Error("此草稿未匹配到唯一的公开线路用户入口。请重新读取路径后核对；原配置仍保留。");
+        throw new Error("此草稿未匹配到唯一的公开线路用户入口。请重新读取路径后检查；原配置仍保留。");
       // /state contains legacy routes only. Resolve the published route itself;
       // never infer its existence or ownership from an optional UI-enriched field.
       const route = await request<{ id: string; name: string; deploymentId: string; path?: { entry: string } }>(
         `/published-routes/${encodeURIComponent(principal.routeId)}/resolve`, { signal });
       if (route.id !== principal.routeId || route.deploymentId !== deploymentId || route.path?.entry !== listenerId)
-        throw new Error("此用户入口不属于当前监听。请重新读取路径后核对；原配置仍保留。");
+        throw new Error("此用户入口不属于当前监听。请重新读取路径后检查；原配置仍保留。");
       return { state, user, entry: matches[0], route };
     },
     enabled: !managing,
@@ -84,7 +84,7 @@ function SourceTask({ deploymentId, listenerId, principal, onClose, onBeforeMana
     allocationHref={`#published-routes?line=${encodeURIComponent(principal.routeId)}&user=${encodeURIComponent(principal.accountId)}`}
     onClose={onClose}
   />;
-  return <TaskSheet title="核对用户入口" open onOpenChange={open => { if (!open) onClose(); }}
+  return <TaskSheet title="检查用户入口" open onOpenChange={open => { if (!open) onClose(); }}
     footer={source.data && !source.isError ? <div className="w-full space-y-3">
       <p className="text-sm text-muted-foreground">当前路径草稿会保留。</p>
       <div className="flex justify-end"><ActionButton className="w-full sm:w-auto" disabled={source.isFetching || source.isPaused} onClick={() => {
@@ -100,11 +100,11 @@ function SourceTask({ deploymentId, listenerId, principal, onClose, onBeforeMana
         <div><dt>线路</dt><dd>{source.data?.route.name || principal.routeId}</dd></div>
         {source.data && !source.isError && <div><dt>用户入口</dt><dd>{source.data.entry.name || source.data.entry.id}</dd></div>}
       </dl>
-      {source.isFetching && <p role="status">正在核对入口来源…</p>}
-      {source.isPaused && <Notice tone="warning" title="入口来源读取已暂停">恢复连接后重试。<ActionButton variant="outline" onClick={() => void source.refetch()}>重新核对</ActionButton></Notice>}
+      {source.isFetching && <p role="status">正在刷新入口来源…</p>}
+      {source.isPaused && <Notice tone="warning" title="入口来源读取已暂停">恢复连接后重试。<ActionButton variant="outline" onClick={() => void source.refetch()}>重新检查</ActionButton></Notice>}
       {source.isError && <Notice tone="error" title="无法确认入口来源">
         <p>{source.error.message}</p>
-        <ActionButton variant="outline" onClick={() => void source.refetch()}>重新核对</ActionButton>
+        <ActionButton variant="outline" onClick={() => void source.refetch()}>重新检查</ActionButton>
       </Notice>}
       {blocked && <Notice tone="warning" title="请先完成当前路径操作">原有入口来源选择已保留，请等待当前保存操作结束后再试。</Notice>}
     </div>

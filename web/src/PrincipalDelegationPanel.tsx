@@ -23,7 +23,7 @@ function readDelegation(value: Delegation, id: string) {
       (value.deploymentId !== undefined && value.deploymentId !== id) ||
       (value.enabled && (!value.revision || value.deploymentId !== id || !Array.isArray(value.allowedRouteIds) || !value.allowedRouteIds.every(v => typeof v === "string") ||
         !Array.isArray(value.instanceIds) || !value.instanceIds.every(v => typeof v === "string") || !Number.isInteger(value.maxPrincipalsPerUser) ||
-        !Number.isInteger(value.maxPendingIntents) || !Number.isFinite(Date.parse(value.expiresAt || "")) || value.allowRuntimeRestart !== true))) throw new Error("无法核对授权状态");
+        !Number.isInteger(value.maxPendingIntents) || !Number.isFinite(Date.parse(value.expiresAt || "")) || value.allowRuntimeRestart !== true))) throw new Error("无法检查授权状态");
   return value;
 }
 function localInput(iso: string) { const d = new Date(iso); return Number.isFinite(d.getTime()) ? new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0,16) : ""; }
@@ -46,7 +46,7 @@ function DelegationSettings({ deployment }: { deployment: ServerDeployment }) {
   const save = useMutation({
     mutationFn: async (body: Record<string, unknown>) => readDelegation(await request<Delegation>(path, { method: "PUT", body: JSON.stringify(body) }), deployment.id),
     onSuccess: value => { client.setQueryData(key, value); setDraft(null); setError(""); },
-    onError: err => { setError(err instanceof APIError && err.status === 409 ? "授权或路径已变化。请取消编辑并重新读取，核对后再保存。" : "保存未确认成功，请重新读取授权状态后再尝试。输入已保留。"); },
+    onError: err => { setError(err instanceof APIError && err.status === 409 ? "授权或路径已变化。请取消编辑并重新读取，检查后再保存。" : "保存未确认成功，请重新读取授权状态后再尝试。输入已保留。"); },
   });
   const begin = () => {
     if (!query.data || query.isError || query.isFetching) return;

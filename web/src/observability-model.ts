@@ -117,24 +117,24 @@ export const reasonLabel = (reason: string) =>
   ({
     provider_not_configured: "尚未配置供应商周期与额度。",
     initial_observation_requires_baseline:
-      "已收到服务器数据。请先核对本周期已用流量，才能估算剩余额度。",
+      "已收到服务器数据。请先对照服务商后台填写本周期已用流量，才能估算剩余额度。",
     configuration_changed_requires_baseline:
-      "采集范围或周期已更换，请重新核对本周期已用。",
-    observer_stream_changed: "采集来源已重新接入，请核对中断期间的用量。",
-    node_restarted: "服务器计数已重启，请核对中断期间的用量。",
-    observation_sequence_gap: "部分服务器数据未收到，请重新核对用量。",
-    observation_interval_gap: "两次服务器数据上报间隔过长，请重新核对用量。",
+      "计费网卡或周期已更换，请重新填写本周期已用流量作为新基准。",
+    observer_stream_changed: "供应商流量估算已暂停：采集连接曾中断，请对照服务商后台更新本周期已用流量。",
+    node_restarted: "供应商流量估算已暂停：服务器网卡计数已重置，请对照服务商后台更新本周期已用流量。",
+    observation_sequence_gap: "部分上报数据缺失，请对照服务商后台重新校准已用流量。",
+    observation_interval_gap: "数据上报曾长时间中断，请对照服务商后台重新校准已用流量。",
     selected_interface_missing:
       "最新服务器数据中找不到选中的计费网卡，请检查网卡选择。",
-    selected_interface_counter_reset: "选中的网卡计数已重置，请重新核对用量。",
+    selected_interface_counter_reset: "计费网卡计数已重置，请对照服务商后台重新校准已用流量。",
     billed_interfaces_not_selected: "请明确选择供应商计费网卡。",
     cycle_boundary_requires_reconciliation:
-      "已跨越配置周期，请设置当前周期并重新核对。",
+      "已进入新计费周期，请更新周期起止时间并校准已用流量。",
     configured_cycle_not_current: "显示的是非当前周期，请检查周期起止时间。",
     provider_statement_required: "请录入当前周期的供应商账单用量。",
     operator_entered_provider_statement: "用量来自管理员录入的供应商账单。",
     operator_reconciled_nic_estimate:
-      "已核对起始用量，之后按所选网卡接收和发送的流量估算用量。",
+      "已校准基准用量，后续按所选网卡收发增量自动估算。",
     operator_configured_unlimited: "管理员已将供应商额度设为不限量。",
   })[reason] || reason;
 export const localDateInput = (iso?: string | null) => {

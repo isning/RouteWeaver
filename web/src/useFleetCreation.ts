@@ -49,7 +49,7 @@ export function useFleetCreation(lifecycle: SessionLifecycle | undefined) {
       const raw = sessionStorage.getItem(fleetCreationStorageKey(actor));
       const envelope = raw !== null ? parseFleetCreation(raw) : null;
       if (raw !== null && (!envelope || envelope.actorId !== actor)) {
-        publish({ ...empty(), error: "本页批次创建记录无法读取。请先核对变更历史，勿重复创建。" });
+        publish({ ...empty(), error: "本页批次创建记录无法读取。请先检查变更历史，勿重复创建。" });
         return;
       }
       publish({ ...empty(), envelope, storageReady: true });
@@ -136,7 +136,7 @@ export function useFleetCreation(lifecycle: SessionLifecycle | undefined) {
             storageReady: true,
             reviewChanged: isReviewChanged,
             error: isReviewChanged
-              ? "计划需要重新核对，尚未创建批次。请重新预览后再创建。"
+              ? "计划需要重新检查，尚未创建批次。请重新预览后再创建。"
               : error.message,
           });
           return;
@@ -159,7 +159,7 @@ export function useFleetCreation(lifecycle: SessionLifecycle | undefined) {
     const envelope = parseFleetCreation(JSON.stringify({ version: 1, actorId,
       batchId: newID("batch"), request: input }));
     if (!envelope) {
-      publish({ ...current.current, error: "创建信息无法核对，请重新预览后再创建。" });
+      publish({ ...current.current, error: "创建信息无法检查，请重新预览后再创建。" });
       return;
     }
     try {

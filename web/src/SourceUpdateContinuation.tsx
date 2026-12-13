@@ -460,7 +460,7 @@ export function SourceUpdateContinuation({
           {!receipt.affectedVerified && (
             <Notice
               tone="warning"
-              title="相关配置暂无法核对"
+              title="相关配置暂无法检查"
               action={
                 <ActionButton variant="outline" asChild>
                   <a href="#subscriptions">查看我的订阅</a>

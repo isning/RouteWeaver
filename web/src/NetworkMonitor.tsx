@@ -913,7 +913,7 @@ function MonitorTask({
             />
             {receiptUncertain && (
               <Notice tone="warning">
-                正在核对操作结果，当前输入已保留
+                正在刷新操作结果，当前输入已保留
               </Notice>
             )}
             <div className="space-y-5">

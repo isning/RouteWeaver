@@ -178,7 +178,7 @@ export function publicationRejectionMessage(detail: string): string {
     "The saved forwarding path changed; reload the path and check it again before submitting.":
       "转发路径已变化，请重新载入并检查后再提交。",
     "The instance or listener inventory changed; reload and review the current deployment.":
-      "实例或监听端点已变化，请重新载入并核对当前转发路径。",
+      "实例或监听端点已变化，请重新载入并检查当前转发路径。",
     "The deployment cannot be rendered; correct its configuration and review again.":
       "当前配置无法生成，请修正转发路径并重新检查。",
     "TLS certificate and private key PEM are required; add server TLS material and review again.":
@@ -196,11 +196,11 @@ export function publicationRejectionMessage(detail: string): string {
     "A target enrollment is missing, revoked or expired; restore scoped enrollment and review again.":
       "目标实例的注册授权缺失、已撤销或过期，请恢复对应授权后重新检查。",
     "A target is owned by another deployment or has a conflicting operation; review target ownership before submitting.":
-      "目标实例由其他转发路径占用或存在冲突任务，请先核对实例归属。",
+      "目标实例由其他转发路径占用或存在冲突任务，请先检查实例归属。",
     "The artifact package is invalid; correct the deployment and review again.":
       "生成的配置包无效，请修正转发路径并重新检查。",
     "A published route no longer matches the deployment; review the route and forwarding path.":
-      "公开线路已与转发路径不一致，请核对线路和转发路径。",
+      "公开线路已与转发路径不一致，请检查线路和转发路径。",
     "Publication inputs or target ownership changed; reload and review before submitting again.":
       "提交内容或实例归属已变化，请重新载入并检查后再提交。",
     "A published path endpoint is absent; correct the route and review again.":
@@ -210,5 +210,5 @@ export function publicationRejectionMessage(detail: string): string {
     "The target is absent from the deployment; reload and review again.":
       "目标实例已不在此转发路径中，请重新载入并检查。",
   };
-  return messages[detail] || "该次提交被拒绝，请重新载入并核对检查结果。";
+  return messages[detail] || "该次提交被拒绝，请重新载入并检查检查结果。";
 }

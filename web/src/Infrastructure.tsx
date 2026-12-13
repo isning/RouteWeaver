@@ -1531,14 +1531,14 @@ function instanceApplyFeedback(data: AgentState) {
   )
     return null;
 
-  let title = "实例结果需要核对";
+  let title = "实例结果需要检查";
   let explanation = "节点返回了尚未识别的处理结果，无法确认本次配置是否应用。";
   let nextStep =
-    "请刷新实例状态并查看实例技术详情，核对节点记录后再决定是否重新检查并应用。";
+    "请刷新实例状态并查看实例技术详情，检查节点记录后再决定是否重新检查并应用。";
   if (state.recoveryRequired || state.phase === "unknown") {
     title = "应用结果尚未确认";
     explanation = "尚不能确认本次配置是否应用，也不能确认旧配置仍在运行。";
-    nextStep = "请先刷新实例状态并核对节点运行情况；结果明确前不要重复应用。";
+    nextStep = "请先刷新实例状态并检查节点运行情况；结果明确前不要重复应用。";
   } else if (state.code === "core_installation_failed") {
     title = "核心安装失败";
     explanation = "Agent 未能获取或验证核心安装包。";
@@ -1546,17 +1546,17 @@ function instanceApplyFeedback(data: AgentState) {
   } else if (state.code === "installed_adapter_unavailable") {
     title = "核心安装无法完成";
     explanation = "Agent 无法加载此核心版本。";
-    nextStep = "请核对服务器平台与 Agent 版本，再重试安装。";
+    nextStep = "请检查服务器平台与 Agent 版本，再重试安装。";
   } else if (state.phase === "blocked" && state.code === "policy_restricted") {
     title = "节点已执行访问限制";
-    explanation = "节点上次核对已确认该实例停止运行，访问限制已执行。";
+    explanation = "节点上次校准已确认该实例停止运行，访问限制已执行。";
     nextStep =
-      "如需恢复运行，请先核对访问授权，再通过「实例操作」检查并确认新的启动计划。";
+      "如需恢复运行，请先检查访问授权，再通过「实例操作」检查并确认新的启动计划。";
   } else if (state.phase === "validation_failed") {
     title = "配置未通过节点检查";
     explanation = "本次配置未通过节点校验，未进入应用步骤。";
     nextStep =
-      "请查看实例技术详情并核对节点校验记录，编辑转发路径修复问题，再重新检查并确认应用。";
+      "请查看实例技术详情并检查节点校验记录，编辑转发路径修复问题，再重新检查并确认应用。";
   } else if (
     state.phase === "apply_failed" &&
     ["recovered_not_applied", "activation_not_applied"].includes(
@@ -1566,18 +1566,18 @@ function instanceApplyFeedback(data: AgentState) {
     title = "本次配置未应用";
     explanation =
       state.code === "recovered_not_applied"
-        ? "节点核对后确认，本次配置未应用。"
+        ? "节点检查后确认，本次配置未应用。"
         : "节点确认，本次配置未应用。";
     nextStep =
-      "请返回对应的转发路径，核对配置与节点状态，重新检查并明确确认应用。";
+      "请返回对应的转发路径，检查配置与节点状态，重新检查并明确确认应用。";
   } else if (
     state.phase === "apply_failed" &&
     state.code === "runtime_not_running"
   ) {
     title = "节点报告核心未运行";
-    explanation = "最近一次节点核对未发现该实例的运行进程。";
+    explanation = "最近一次节点检查未发现该实例的运行进程。";
     nextStep =
-      "请核对节点与转发路径，再通过「实例操作」检查并确认新的启动计划。";
+      "请检查节点与转发路径，再通过「实例操作」检查并确认新的启动计划。";
   }
   if (data.phase === "pending-new-generation") {
     return {
@@ -1723,11 +1723,11 @@ export function InstanceObservation({ instanceId }: { instanceId: string }) {
                 data.serviceIntent.status,
               ) && (
                 <p className="text-sm">
-                  请核对当前配置、权限与节点状态，再重新检查并明确创建新的持续运行计划。结果未确认时不会自动重放。
+                  请检查当前配置、权限与节点状态，再重新检查并明确创建新的持续运行计划。结果未确认时不会自动重放。
                 </p>
               )}
               <p className="text-xs text-muted-foreground">
-                此处为平台保存的授权记录，不代表核心当前在线；请结合节点上报时间核对运行结果。
+                此处为平台保存的授权记录，不代表核心当前在线；请结合节点上报时间检查运行结果。
               </p>
             </div>
           ) : (

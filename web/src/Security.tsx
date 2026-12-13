@@ -16,9 +16,9 @@ import { ErrorNotice, QueryState, Section } from "./components";
 function enrollmentError(error: Error | null) {
     if (!(error instanceof APIError)) return error;
     const messages: Record<string, string> = {
-        "400:invalid credentials": "当前账号或密码未通过验证，请核对后重试。",
-        "400:MFA already enabled": "此账号已启用二次验证，请刷新页面核对当前状态。",
-        "400:MFA enrollment expired, already completed, or invalid code": "设置可能已过期、已完成，或验证码不正确。请核对验证码；仍无法启用时，刷新页面确认状态后再决定是否重新设置。",
+        "400:invalid credentials": "当前账号或密码未通过验证，请检查后重试。",
+        "400:MFA already enabled": "此账号已启用二次验证，请刷新页面查看当前状态。",
+        "400:MFA enrollment expired, already completed, or invalid code": "设置可能已过期、已完成，或验证码不正确。请检查验证码；仍无法启用时，刷新页面确认状态后再决定是否重新设置。",
         "403:local administrator session required": "请使用管理员账号密码登录后设置二次验证。",
         "429:too many MFA attempts; retry later": "二次验证尝试次数过多，请稍后再试。",
     };
@@ -87,7 +87,7 @@ function MFASetupTask({ recoveryNotice }: { recoveryNotice: boolean }) {
                             value.user.id === snapshot.session?.user.id &&
                             value.user.role === "admin" && value.user.mfaEnabled === true &&
                             typeof value.csrfToken === "string" && Boolean(value.csrfToken.trim()),
-                        "启用结果尚未确认。请先核对当前登录状态，不要重复提交。");
+                        "启用结果尚未确认。请先查看当前登录状态，不要重复提交。");
                 } catch (error) {
                     // A lost or malformed response can follow a committed enrollment
                     // and rotated cookie. Recheck authority without replaying the write.
@@ -97,7 +97,7 @@ function MFASetupTask({ recoveryNotice }: { recoveryNotice: boolean }) {
                             setEnableUncertain(true);
                             codeForm.resetFields();
                         }
-                        throw new Error("启用结果尚未确认。请先核对当前登录状态，不要重复提交。");
+                        throw new Error("启用结果尚未确认。请先查看当前登录状态，不要重复提交。");
                     }
                     throw error;
                 }

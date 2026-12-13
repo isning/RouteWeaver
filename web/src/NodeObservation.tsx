@@ -224,7 +224,7 @@ export function NodeObservation({
                     : provider.managedAdmissionReason === "provider-expired"
                       ? "供应商服务已到期：该主机参与的托管线路暂停新连接与续期。"
                       : provider.managedAdmissionReason
-                        ? "缺少当前有效的供应商流量数据（数据缺失或已过期）：该主机参与的托管线路已暂停新连接与续期，请更新本周期的账单用量或网卡核对记录。"
+                        ? "缺少当前有效的供应商流量数据（数据缺失或已过期）：该主机参与的托管线路已暂停新连接与续期，请更新本周期的账单用量或网卡检查记录。"
                         : "已启用托管连接暂停策略：当前供应商流量额度正常，未触发暂停限制（客户端连接仍需通过账号本身的权限与配额检查）。"}
                 </Notice>
               )}
@@ -270,7 +270,7 @@ export function NodeObservation({
                   <span>
                     {provider.observedAt
                       ? `截至 ${dateLabel(provider.observedAt)}${provider.fresh ? "" : "，不是实时余额"}`
-                      : "尚未取得可核对的周期用量"}
+                      : "尚未校准本周期已用流量"}
                   </span>
                 </p>
               )}
@@ -339,7 +339,7 @@ export function NodeObservation({
                         {data?.baseline && (
                           <p>
                             <span className="block">
-                              起点核对说明：{data.baseline.reason}
+                              起点检查说明：{data.baseline.reason}
                             </span>{" "}
                             <span className="block text-muted-foreground">
                               {dateLabel(data.baseline.observedAt)}

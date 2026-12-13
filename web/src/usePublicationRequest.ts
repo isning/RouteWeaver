@@ -172,7 +172,7 @@ export function usePublicationRequest(
           ? validatePublicationLookup(value, envelope)
           : validatePublicationResult(value, envelope);
       if (!result)
-        throw new Error("返回的提交记录无法核对，提交结果仍待确认。");
+        throw new Error("返回的提交记录无法检查，提交结果仍待确认。");
       // Adopt first. A rendered notice acknowledges display before storage cleanup.
       publish({
         ...current.current,
@@ -191,7 +191,7 @@ export function usePublicationRequest(
         absent,
         error: absent
           ? "尚未查到该次提交记录，结果仍待确认。"
-          : "提交结果尚未确认，请核对该次提交记录。",
+          : "提交结果尚未确认，请查看该次提交记录。",
       });
     } finally {
       if (alive.current && token === epoch.current) {
@@ -222,7 +222,7 @@ export function usePublicationRequest(
     Object.freeze(envelope);
     const raw = JSON.stringify(envelope);
     if (!parsePublicationEnvelope(raw)) {
-      publish({ ...empty(), error: "提交信息无法核对，请重新检查转发路径。" });
+      publish({ ...empty(), error: "提交信息无法检查，请重新检查转发路径。" });
       return;
     }
     // Persist before the first send. No silent in-memory-only fallback.

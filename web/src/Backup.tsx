@@ -104,10 +104,10 @@ export function BackupScheduleProgress() {
             <dd>{status.data?.complete ? dateLabel(status.data.complete) : "暂无"}</dd>
             {status.data?.lastAttempt && <>
               <dt className="text-muted-foreground">最近一次尝试</dt>
-        <dd>{status.data.lastAttempt.outcome === "failed" ? "失败" : "已交付"}，{dateLabel(status.data.lastAttempt.finishedAt)}</dd>
+        <dd>{status.data.lastAttempt.outcome === "failed" ? "失败" : "已发送"}，{dateLabel(status.data.lastAttempt.finishedAt)}</dd>
             </>}
             {status.data?.pending && <>
-              <dt className="text-muted-foreground">待交付周期</dt>
+              <dt className="text-muted-foreground">待发送周期</dt>
               <dd>{dateLabel(status.data.pending)}</dd>
             </>}
           </dl>
@@ -482,7 +482,7 @@ export function BackupSettings() {
               </details>
               {!preview.restoreAvailable ? (<Notice tone="warning" title="当前环境未开放恢复写入">{"\u5907\u4EFD\u5DF2\u9A8C\u8BC1\uFF0C\u53EF\u4EE5\u7531\u8FD0\u7EF4\u4EBA\u5458\u5728\u914D\u7F6E\u597D\u7684\u6062\u590D\u76EE\u5F55\u6267\u884C\u4E0B\u4E00\u6B65\u3002"}</Notice>) : (<>
                   <p>
-                    备份包含当时的账号、二次验证、会话与订阅凭据。启用前，请复核备份后撤销过的权限和凭据。
+                    备份包含当时的账号、二次验证、会话与订阅凭据。启用前，请检查备份后撤销过的权限和凭据。
                   </p>
                   <label className="standalone-label mt-5 grid gap-2 text-sm font-medium">
                     {`输入“${restoreConfirmationPhrase}”以确认`}

@@ -82,7 +82,7 @@ export function FleetCreationRecovery({
       )}
       <div className="space-y-3 border-t pt-4">
         <p className="text-sm text-muted-foreground">
-          关闭此面板后，当前标签页仍保留恢复记录。再次打开计划变更可继续核对，不会删除服务器上的批次。
+          关闭此面板后，当前标签页仍保留恢复记录。再次打开计划变更可继续检查，不会删除服务器上的批次。
         </p>
         {!creation.result && <ActionButton variant="outline" disabled={creation.busy || !creation.available} onClick={onAbandon}>
           放弃本页恢复记录

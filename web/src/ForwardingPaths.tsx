@@ -1256,15 +1256,15 @@ export function ForwardingPathsPage() {
                 />
               </div>
               <div className="space-y-1.5">
-                <label className="text-sm font-medium">交付方式</label>
+                <label className="text-sm font-medium">开放范围</label>
                 <ChoiceSelect
-                  aria-label="交付方式"
+                  aria-label="开放范围"
                   value={draft.exposure}
                   onValueChange={(v) =>
                     setDraft({ ...draft, exposure: (v || "public") as "public" | "internal" })
                   }
                   options={[
-                    { value: "public", label: "对外交付给终端用户（进订阅与线路）" },
+                    { value: "public", label: "对外开放给终端用户（纳入订阅与线路）" },
                     { value: "internal", label: "仅服务端内部转发（不对用户开放）" },
                   ]}
                 />
@@ -1836,7 +1836,7 @@ export function ForwardingPathsPage() {
                     { value: "all", label: `全部 (${paths.length})` },
                     {
                       value: "public",
-                      label: `对外交付 (${paths.filter((p) => p.exposure === "public").length})`,
+                      label: `对外开放 (${paths.filter((p) => p.exposure === "public").length})`,
                     },
                     {
                       value: "internal",
@@ -1874,7 +1874,7 @@ export function ForwardingPathsPage() {
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-medium">{r.name}</span>
                       <Badge variant="outline" className="text-[11px]">
-                        {r.exposure === "public" ? "对外交付" : "仅内部"}
+                        {r.exposure === "public" ? "对外开放" : "仅内部"}
                       </Badge>
                     </div>
                     {r.diagnostics.length > 0 && (

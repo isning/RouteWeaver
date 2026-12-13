@@ -91,7 +91,7 @@ function FrozenRoutingIntentView({
 }) {
   if (intent.kind === "native-override")
     return <p>使用原生配置覆盖，无法提供可靠的分流摘要。</p>;
-  if (intent.kind === "nodes-only") return <p>纯节点订阅，仅交付连接。</p>;
+  if (intent.kind === "nodes-only") return <p>纯节点订阅，仅导出节点。</p>;
   const rules = intent.rules || [];
   const hasGroup =
     intent.defaultAction?.kind === "group" ||
@@ -602,8 +602,8 @@ export function FrozenRoutingComparison({
       return (
         <p>
           {companionCategories?.nodes
-            ? "纯节点订阅仅交付连接。"
-            : "纯节点订阅仅交付连接；本摘要未比较节点及连接设置。"}
+            ? "纯节点订阅仅导出节点。"
+            : "纯节点订阅仅导出节点；本摘要未比较节点及连接设置。"}
         </p>
       );
   }
@@ -771,7 +771,7 @@ export function RoutingSummaryView({
   if (summary.kind !== "basic") {
     const descriptions = {
       "native-override": "使用原生配置覆盖，无法提供可靠的分流摘要。",
-      "nodes-only": "纯节点订阅，仅交付连接。",
+      "nodes-only": "纯节点订阅，仅导出节点。",
     };
     return <p>{descriptions[summary.kind]}</p>;
   }
@@ -847,8 +847,8 @@ export function RoutingReview({
       ) : matchingKind && candidate?.kind === "nodes-only" ? (
         <p className="routing-comparison-limit text-sm text-muted-foreground">
           {companionCategories?.nodes
-            ? "纯节点订阅仅交付连接。"
-            : "纯节点订阅仅交付连接；本摘要未比较节点及连接设置。"}
+            ? "纯节点订阅仅导出节点。"
+            : "纯节点订阅仅导出节点；本摘要未比较节点及连接设置。"}
         </p>
       ) : advancedComparison ? (
         <AdvancedRoutingChanges

@@ -45,7 +45,7 @@ export function SubscriptionDeliverySettings() {
   const useBuiltInProfilePage =
     draftToggles.builtInProfilePage ?? !!query.data?.builtInProfilePage;
   return (
-    <SettingsGroup title="订阅交付">
+    <SettingsGroup title="订阅分发">
       <QueryState loading={query.isPending} paused={query.isPaused} loadingLayout="field" error={query.data ? null : query.error} retry={() => query.refetch()}>
         {query.data && (
           <div className="space-y-6 px-5 pb-5 sm:px-6">
@@ -207,7 +207,7 @@ function ResponseHeadersField({ settings, refresh, disabled }: {
       onSubmit={() => { if (draft && parsed && dirty && !save.isPending && !disabled) save.mutate({ headers: parsed, revision: draft.revision }); }}
     >
       {!parsed && <p className="text-sm text-destructive">请检查响应头格式、重复名称及换行</p>}
-      <ErrorNotice error={save.error instanceof APIError && save.error.status === 409 ? new Error("订阅设置已被修改，请核对后再保存") : save.error instanceof APIError && save.error.status === 400 ? new Error("响应头名称或内容无效，或与系统管理的响应头冲突") : save.error} />
+      <ErrorNotice error={save.error instanceof APIError && save.error.status === 409 ? new Error("订阅设置已被修改，请检查后再保存") : save.error instanceof APIError && save.error.status === 400 ? new Error("响应头名称或内容无效，或与系统管理的响应头冲突") : save.error} />
       {save.isSuccess && <p role="status" className="text-sm text-muted-foreground">响应头已保存</p>}
     </SettingField>
   );
@@ -256,7 +256,7 @@ function DeliveryFieldForm({ field, label, description, action, saved, settings,
   });
   useUnsavedChanges(dirty || save.isPending);
   const error = save.error instanceof APIError && save.error.status === 409
-    ? new Error("订阅设置已被修改，请核对后再保存")
+    ? new Error("订阅设置已被修改，请检查后再保存")
       : save.error instanceof APIError && save.error.status === 400 && !interval && !toggle
       ? new Error(pattern ? "请输入有效的正则表达式，或留空" : title || announcement ? "内容过长或含有无效字符，请修改后再保存" : "请输入完整的 HTTP 或 HTTPS 链接，或留空")
       : save.error;

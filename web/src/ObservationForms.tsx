@@ -381,7 +381,7 @@ export function ObservationConfigForm({
                         },
                         {
                           value: "nic_estimate",
-                          label: "按网卡流量估算（需先核对用量）",
+                          label: "按网卡流量估算（需先校准用量）",
                         },
                       ]}
                     />
@@ -494,7 +494,7 @@ export function ProviderMeasurementForm({
     mutationFn: async () => {
       const value = await request<NodeObservationView>(observationPath(initial.nodeId));
       if (value.config.provider?.cycleId !== initial.config.provider?.cycleId) {
-        throw new Error("供应商周期已变更，请关闭窗口，刷新服务器资源后重新核对。");
+        throw new Error("供应商周期已变更，请关闭窗口，刷新服务器资源后重新检查。");
       }
       return value;
     },
@@ -510,7 +510,7 @@ export function ProviderMeasurementForm({
       const usedBytes = measuredBytes(values.amount || "", values.unit);
       const cycleId = initial.config.provider!.cycleId;
       if (baseline && (!sampleIsCurrent.current || !snapshot.latest || !confirmed))
-        throw new Error("请确认用量已核对到当前服务器数据的时间。");
+        throw new Error("请确认用量已检查到当前服务器数据的时间。");
       const body = baseline
         ? {
             cycleId,
@@ -575,13 +575,13 @@ export function ProviderMeasurementForm({
       >
         <ErrorNotice error={save.error || refresh.error} />
         {baseline && (
-          <Notice tone="info" title="从已核对的用量开始估算">
+          <Notice tone="info" title="从已检查的用量开始估算">
             {
               <>
                 {!sampleIsCurrent.current ? <p>
-                  尚未读取最新的服务器数据。读取成功后，请重新核对输入用量。
+                  尚未读取最新的服务器数据。读取成功后，请重新检查输入用量。
                 </p> : !snapshot.latest ? <p>
-                  尚未收到可用于核对的服务器数据。请检查服务器连接和监控设置，然后重新读取。
+                  尚未收到可用于检查的服务器数据。请检查服务器连接和监控设置，然后重新读取。
                 </p> : <p>
                   填写截至 {dateLabel(snapshot.latest?.observedAt)}{" "}
                   本周期实际已用的流量。之后按服务器持续上报的流量继续估算；未上报期间的用量不会补算。
@@ -608,7 +608,7 @@ export function ProviderMeasurementForm({
           <AppField
             name="amount"
             label="本周期实际已用"
-            rules={[{ required: true, message: "请输入已核对的实际用量" }]}
+            rules={[{ required: true, message: "请输入已检查的实际用量" }]}
           >
             <Input inputMode="decimal" placeholder="不自动填入网卡增量或额度" />
           </AppField>
@@ -624,12 +624,12 @@ export function ProviderMeasurementForm({
         {baseline ? (
           <AppField
             name="reason"
-            label="核对依据与说明"
+            label="检查依据与说明"
             rules={[{ required: true }]}
           >
             <Textarea
               rows={3}
-              placeholder="说明用量来源，以及如何核对到这份服务器数据的时间"
+              placeholder="说明用量来源，以及如何检查到这份服务器数据的时间"
               maxLength={1000}
             />
           </AppField>
@@ -663,7 +663,7 @@ export function ProviderMeasurementForm({
                 canReviewSample && !save.isPending && setConfirmed(checked === true)
               }
             />
-            已将输入用量与显示的数据更新时间核对，了解此结果仍是网卡估算。
+            已将输入用量与显示的数据更新时间检查，了解此结果仍是网卡估算。
           </label>
         )}
         <div className="form-footer flex flex-wrap items-center justify-end gap-2 border-t pt-4 mt-6">
@@ -678,7 +678,7 @@ export function ProviderMeasurementForm({
             }
             variant="default"
           >
-            保存核对结果
+            保存检查结果
           </ActionButton>
         </div>
       </AppForm>

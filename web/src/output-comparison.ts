@@ -127,7 +127,7 @@ function projectComparison(
       value.draftComparison?.state,
     )
   )
-    throw new Error("订阅信息已变化或无法核对，请重新读取订阅后再核对。");
+    throw new Error("订阅信息已变化或无法检查，请重新读取订阅后再检查。");
   const { state, reason, location } = value.draftComparison;
   const knownRepair =
     state === "unavailable" &&
@@ -233,8 +233,8 @@ function presentOutputComparison(output: Output, query: {
         ? "与保存草稿一致"
         : "暂时无法比较");
   return {
-    text: `上次核对 ${time}：${outcome}`,
-    checkedAtLabel: `上次核对 ${time}`,
+    text: `上次校准 ${time}：${outcome}`,
+    checkedAtLabel: `上次校准 ${time}`,
     outcome,
     kind: repair ? "repair" : comparison.state,
   };
@@ -274,7 +274,7 @@ export function useOutputComparisonChecks(scope: string) {
       inputs === outputInputSequence(client, profileId);
     for (const output of requested) {
       if (output.profileId !== profileId)
-        throw new Error("核对范围已变化，请重新选择当前配置。");
+        throw new Error("检查范围已变化，请重新选择当前配置。");
       invalidateOutputComparison(client, output.id);
       pending.current.set(output.id, output);
     }
@@ -311,7 +311,7 @@ export function useOutputComparisonChecks(scope: string) {
                   { signal },
                 );
                 if (!current())
-                  throw new Error("核对上下文已变化，请重新核对。");
+                  throw new Error("检查上下文已变化，请重新检查。");
                 return {
                   comparison: projectComparison(output, value),
                   checkedAt: Date.now(),

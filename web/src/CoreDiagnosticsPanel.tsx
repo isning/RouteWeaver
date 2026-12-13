@@ -15,7 +15,7 @@ import type { CoreInstance, HostRecord } from "./types";
 const categories: Record<string, { title: string; action: string }> = {
   listener_address_in_use: { title: "监听地址已被占用", action: "检查监听端口及占用它的进程。" },
   tls_certificate_file_missing: { title: "找不到 TLS 证书文件", action: "检查核心配置中的证书路径及文件是否存在。" },
-  unsupported_protocol_configuration: { title: "协议配置不受支持", action: "核对所选核心版本支持的协议与配置。" },
+  unsupported_protocol_configuration: { title: "协议配置不受支持", action: "检查所选核心版本支持的协议与配置。" },
   network_initialization_permission_denied: { title: "网络初始化权限不足", action: "检查核心进程所需的网络权限。" },
 };
 interface CoreDiagnosticView {

@@ -427,7 +427,7 @@ export function usePolicyChange({ mode, retainedDrafts, users, services, routes,
             if (!mounted.current || owner?.version !== draftRevision.current)
                 return;
             if (auditMissing) {
-                const warning = new Error("平台授权已更新，但审计记录未能保存。请核对最新授权和审计记录，不要重复提交本次变更。当前输入和保留的草稿未清除。");
+                const warning = new Error("平台授权已更新，但审计记录未能保存。请检查最新授权和审计记录，不要重复提交本次变更。当前输入和保留的草稿未清除。");
                 // Retire the consumed review without invoking onApplied: that
                 // callback closes editors and discards their retained drafts.
                 appliedReview.current = null;
@@ -584,8 +584,8 @@ export function usePolicyChange({ mode, retainedDrafts, users, services, routes,
           </p>
           <label className="flex items-start gap-2 text-sm leading-relaxed"><Checkbox checked={confirmed} onCheckedChange={checked => (e => setConfirmed(e.target.checked))({ target: { checked: checked === true } })}/>
             {closeCompanion?.dirty
-                ? `我已核对本次授权变更，并同意更新成功后关闭编辑器、丢弃${closeCompanion.label}${hasRetainedDraft ? "与保留的未保存草稿副本" : ""}`
-                : hasRetainedDraft ? "我已核对本次授权变更，并同意更新成功后关闭编辑器、丢弃保留的未保存草稿副本" : "我已核对本次授权变更"}
+                ? `我已确认本次授权变更，并同意更新成功后关闭编辑器、丢弃${closeCompanion.label}${hasRetainedDraft ? "与保留的未保存草稿副本" : ""}`
+                : hasRetainedDraft ? "我已确认本次授权变更，并同意更新成功后关闭编辑器、丢弃保留的未保存草稿副本" : "我已确认本次授权变更"}
           </label>
         </>)}
     </TaskDialog>);

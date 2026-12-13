@@ -356,16 +356,16 @@ export function DiagnosticsPanel({
         {selectedJob && (jobs.isError || jobs.isPaused || jobs.isFetching || retainedReceipt) && <Notice tone={jobs.isError ? "warning" : "info"} role="status">
           {jobs.isError ? "测试状态刷新失败，以下保留上次确认的记录。"
             : jobs.isPaused ? "等待网络连接，以下保留上次确认的记录。"
-            : jobs.isFetching ? "正在核对最新测试状态。以下保留上次确认的记录。"
-            : "最新列表尚未确认该次测试的状态，以下保留上次确认的记录。请刷新结果核对。"}
+            : jobs.isFetching ? "正在刷新最新测试状态。以下保留上次确认的记录。"
+            : "最新列表尚未确认该次测试的状态，以下保留上次确认的记录。请刷新查看结果。"}
         </Notice>}
         {selected && !selectedJob && (
           <EmptyState
             title="暂时无法显示此测试"
-            description={jobs.isFetching ? "正在核对测试状态，请稍候或重新刷新。"
-              : jobs.isPaused ? "等待网络连接，暂时无法核对测试状态。"
+            description={jobs.isFetching ? "正在刷新测试状态，请稍候或重新刷新。"
+              : jobs.isPaused ? "等待网络连接，暂时无法加载测试状态。"
               : jobs.isError ? "读取测试状态失败，请刷新结果重试。"
-              : "当前列表中未找到此测试，不能据此判断测试已结束。请刷新结果核对。"}
+              : "当前列表中未找到此测试，不能据此判断测试已结束。请刷新查看结果。"}
             action={<ActionButton variant="outline" onClick={() => { void refreshJobs(); }}>刷新结果</ActionButton>}
           />
         )}
@@ -390,7 +390,7 @@ export function DiagnosticResult({
     mutationFn: async (requested: DiagnosticJob) => {
       const accepted = await post<DiagnosticJob>(`${base}/${requested.id}/cancel`, {});
       if (!sameDiagnosticRequest(accepted, requested)) {
-        throw new Error("取消响应与当前测试不匹配。请刷新结果核对。");
+        throw new Error("取消响应与当前测试不匹配。请刷新查看结果。");
       }
       return accepted;
     },
@@ -808,7 +808,7 @@ function DiagnosticStartEditor({
             {`测试请求 ${pending.id}，目标 ${targetName ? `${targetName}（${pending.targetId}）` : pending.targetId}。原测试可能仍在运行或已产生流量。`}
           </p>
           <ul className="list-disc space-y-1 pl-4">
-            <li>清除后不会取消原测试，但无法再从当前窗口核对该次提交，且表单设置会重置。</li>
+            <li>清除后不会取消原测试，但无法再从当前窗口查看该次提交，且表单设置会重置。</li>
             <li>重新提交可能重复产生流量。</li>
           </ul>
         </div>
@@ -834,12 +834,12 @@ function DiagnosticStartEditor({
     });
   };
   if (recovery.envelope || recovery.corrupt || recovery.unavailable) return (
-    <TaskDialog title="核对测试提交" open pending={recovery.busy} footer={null}
+    <TaskDialog title="查看测试提交" open pending={recovery.busy} footer={null}
       onOpenChange={(next) => { if (!next) close(); }} bodyProps={{ className: "space-y-5" }}>
       <Notice tone="warning" title={recovery.corrupt || recovery.unavailable ? "本页测试提交记录无法读取" : "测试提交结果未确认"}>
         {recovery.unavailable ? "恢复浏览器会话存储后重新读取本页记录，再决定是否提交。" : recovery.corrupt
           ? "原测试可能已提交并产生流量。清除本页记录不会取消原测试，重新提交可能重复产生流量。"
-          : "原测试可能已提交并产生流量。关闭此窗口不会取消测试；核对提交只读取原测试记录。"}
+          : "原测试可能已提交并产生流量。关闭此窗口不会取消测试；查看提交仅读取原测试记录。"}
       </Notice>
       {recovery.error && <Notice tone="error" title={recovery.error} />}
       {recovery.envelope && (
@@ -847,7 +847,7 @@ function DiagnosticStartEditor({
       )}
       <div className="flex flex-wrap items-center gap-2">
         {recovery.envelope && (
-          <ActionButton disabled={!recovery.available} pending={recovery.busy} onClick={recovery.reconcile}>核对上次测试提交</ActionButton>
+          <ActionButton disabled={!recovery.available} pending={recovery.busy} onClick={recovery.reconcile}>查看上次测试提交</ActionButton>
         )}
         {recovery.unavailable && <ActionButton disabled={!recovery.available} onClick={recovery.retryStorage}>重新读取本页记录</ActionButton>}
         {(recovery.corrupt || recovery.envelope) && (

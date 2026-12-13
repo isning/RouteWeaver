@@ -337,7 +337,7 @@ name: [`回落规则 ${index + 1}`, fallback.serverName, fallback.alpn, fallback
         ))}
         {upstreamGroups.length > 0 && <label className="flex items-center gap-2 text-sm">
           <Checkbox checked={reviewedUpstreams} onCheckedChange={value => setReviewedUpstreams(value === true)} disabled={copy.isPending} />
-          {upstreamGroups.some(group => group.fallbacks.length) ? "已核对副本的转发目标" : "已核对副本的出站地址和端口"}
+          {upstreamGroups.some(group => group.fallbacks.length) ? "已确认副本的转发目标" : "已确认副本的出站地址和端口"}
         </label>}
 
       </div>

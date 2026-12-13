@@ -165,12 +165,12 @@ export function RateSettings({ routes }: { routes: RouteRecord[] }) {
           ].includes(error.message)
         );
         if (rejected) throw error;
-        throw new UnverifiedRateReceipt("保存结果无法核对，请检查倍率记录，避免重复保存。");
+        throw new UnverifiedRateReceipt("保存结果无法确认，请检查倍率记录，避免重复保存。");
       }
       if (!saved || saved.id !== submitted.id || saved.routeId !== submitted.routeId ||
         saved.micros !== submitted.micros ||
         Date.parse(saved.effectiveAt) !== Date.parse(submitted.effectiveAt)) {
-        throw new UnverifiedRateReceipt("保存结果无法核对，请检查倍率记录，避免重复保存。");
+        throw new UnverifiedRateReceipt("保存结果无法确认，请检查倍率记录，避免重复保存。");
       }
       return saved;
     },
@@ -187,7 +187,7 @@ export function RateSettings({ routes }: { routes: RouteRecord[] }) {
   useUnsavedChanges(
     open && (changed || mutation.isPending || needsReceiptCheck),
     needsReceiptCheck
-      ? "倍率保存结果尚未核对。离开不会撤销已提交的保存，请返回倍率记录核对，避免重复保存。"
+      ? "倍率保存结果尚未检查。离开不会撤销已提交的保存，请返回倍率记录检查，避免重复保存。"
       : undefined,
   );
   const close = () => {

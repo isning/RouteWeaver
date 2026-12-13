@@ -335,7 +335,7 @@ export function OverviewPage() {
                           role="status"
                           className="mt-3 text-sm text-muted-foreground"
                         >
-                          额度正在核对，稍后更新。
+                          额度正在同步，稍后更新。
                         </p>
                       )}
                     </div>

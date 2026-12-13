@@ -324,16 +324,16 @@ export function SourcesPage({
   const inventoryFeedback = inventoryKnown && !inventoryReady && (
     <>
       {query.isError && (
-        <Notice tone="error" title="暂时无法核对来源列表" action={
+        <Notice tone="error" title="暂时无法加载来源列表" action={
           <ActionButton onClick={() => void query.refetch({ cancelRefetch: false })} pending={query.isFetching} keepFocusableWhilePending variant="outline">重试来源列表</ActionButton>
         }>
           <p>{query.error.message}</p>
-          <p>显示上次读取的来源，请重试以核对最新状态。</p>
+          <p>显示上次读取的来源，请重试以检查最新状态。</p>
         </Notice>
       )}
       {(query.isFetching || query.isPaused) && (
         <p role="status" className="text-sm text-muted-foreground">
-          {query.isPaused ? "等待网络连接后核对来源列表。" : "正在核对来源列表…"}
+          {query.isPaused ? "等待网络连接后刷新来源列表。" : "正在刷新来源列表…"}
         </p>
       )}
     </>
@@ -360,10 +360,10 @@ export function SourcesPage({
           <h2 className="font-medium">{setupSource.snapshot ? "已导入" : "已保存来源"}「{acceptedSetupSource?.name || setupSource.name}」</h2>
           <p className="text-sm text-muted-foreground">{setupSource.snapshot ? `已解析 ${setupSource.snapshot.endpoints?.length ?? 0} 个节点连接，但尚未纳入客户端订阅。` : "尚未确认导入结果，也未写入客户端订阅。"}</p>
           <p role="status" className="text-sm">
-            {query.isPaused ? "等待恢复连接后核对来源。"
-              : query.isFetching || query.isPending ? "正在核对已导入的来源…"
-              : query.isError ? "暂时无法核对来源，导入结果已保留。请重试。"
-              : !acceptedSetupSource ? "当前来源列表中找不到此来源，请重新核对。"
+            {query.isPaused ? "等待恢复连接后检查来源。"
+              : query.isFetching || query.isPending ? "正在刷新已导入的来源…"
+              : query.isError ? "暂时无法加载来源，导入结果已保留。请重试。"
+              : !acceptedSetupSource ? "当前来源列表中找不到此来源，请重新检查。"
               : !acceptedSetupSource.enabled ? "此来源已停用，启用后才能继续。"
               : !acceptedSetupSource.snapshot ? "此来源还没有已接受的连接，请先完成导入检查。"
               : acceptedSetupSource.candidate ? "使用已应用版本，待审更新不会加入。"
@@ -382,7 +382,7 @@ export function SourcesPage({
               <ActionButton onClick={() => openChanges(acceptedSetupSource)} disabled={application.pending || otherWritePending} variant="outline">查看导入变化</ActionButton>
             )}
             {!(acceptedSetupSource?.enabled && acceptedSetupSource.snapshot) && (
-              <ActionButton onClick={() => void query.refetch({ cancelRefetch: false })} pending={query.isFetching} keepFocusableWhilePending variant="outline">重新核对来源</ActionButton>
+              <ActionButton onClick={() => void query.refetch({ cancelRefetch: false })} pending={query.isFetching} keepFocusableWhilePending variant="outline">重新检查来源</ActionButton>
             )}
           </div>
         </section>
@@ -1174,9 +1174,9 @@ export function CollectionsPage({
   useUnsavedChanges(
     changed || pending || (!!draft && creationUncertain),
     save.isPending
-      ? "集合正在保存，离开不会取消已发送的请求。请返回后核对保存结果。"
+      ? "集合正在保存，离开不会取消已发送的请求。请返回后检查保存结果。"
       : draft && creationUncertain
-        ? "此前集合保存结果尚未确认。离开会丢弃当前输入，不会删除可能已保存的集合。请返回后核对保存结果。"
+        ? "此前集合保存结果尚未确认。离开会丢弃当前输入，不会删除可能已保存的集合。请返回后检查保存结果。"
         : undefined,
   );
   useLayoutEffect(() => {

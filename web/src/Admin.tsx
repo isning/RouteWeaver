@@ -669,7 +669,7 @@ export function AdminPage({ page: selectedPage }: { page: Page }) {
         </p>
       )}
       {usersInventoryKnown && query.isError && (
-        <Notice tone="error" title="暂时无法核对用户" action={
+        <Notice tone="error" title="暂时无法加载用户" action={
           <ActionButton ref={usersRetryRef} onClick={() => void query.refetch({ cancelRefetch: false })}
             pending={query.isFetching || query.isPaused} keepFocusableWhilePending variant="outline">重试用户列表</ActionButton>
         }>
@@ -679,7 +679,7 @@ export function AdminPage({ page: selectedPage }: { page: Page }) {
       )}
       {usersInventoryKnown && (query.isFetching || query.isPaused) && (
         <p role="status" className="text-sm text-muted-foreground">
-          {query.isPaused ? "等待网络连接后核对用户。" : "正在核对用户…"}
+          {query.isPaused ? "等待网络连接后刷新用户。" : "正在刷新用户…"}
         </p>
       )}
       {servicesInventoryKnown && query.isError && (
@@ -2283,7 +2283,7 @@ function EntityEditor({
           title: "关闭创建窗口？",
           description: creationCloseWarning,
           confirmLabel: "关闭窗口",
-          cancelLabel: "继续核对",
+          cancelLabel: "继续检查",
         },
         () => {
           refreshNodeCreation();
@@ -2332,7 +2332,7 @@ function EntityEditor({
           : currentCreation.phase === "absent"
             ? `之前的请求仍可能完成。重试只会继续本次创建，不会覆盖已有${creationNoun}。`
             : currentCreation.phase === "different"
-              ? `未覆盖现有资料。请在${creationNoun}列表中核对，再决定是否编辑。`
+              ? `未覆盖现有资料。请在${creationNoun}列表中检查，再决定是否编辑。`
               : "已保留本次提交，确认结果前暂不能修改。请检查创建结果；关闭不会撤销可能已完成的创建。"}
         {currentCreation.phase === "different" && currentCreation.current && (
           <div className="mt-2 space-y-1">
@@ -3314,7 +3314,7 @@ function validPlatformSettings(value: unknown): value is Record<string, unknown>
 
 class SettingsSaveUnconfirmed extends Error {
   constructor() {
-    super("平台设置保存结果尚未确认，当前输入已保留。请先核对当前设置。");
+    super("平台设置保存结果尚未确认，当前输入已保留。请先刷新当前设置。");
   }
 }
 
@@ -3433,7 +3433,7 @@ function Settings({
     mutationFn: async () => {
       const current = await request<unknown>("/settings");
       if (!validPlatformSettings(current))
-        throw new Error("无法核对当前平台设置。当前输入已保留，请重试核对。");
+        throw new Error("无法获取当前平台设置。当前输入已保留，请重试刷新。");
       return current;
     },
     onSettled: () => {
@@ -3454,14 +3454,14 @@ function Settings({
       const matchesCurrent = sameSettings(form.getFieldsValue(true), current);
       if (matchesCurrent) finishNameEdit();
       setSaveFeedback(matchesCurrent
-        ? "已核对当前平台设置"
-        : "已核对当前平台设置，当前修改尚未保存");
+        ? "已刷新当前平台设置"
+        : "已刷新当前平台设置，当前修改尚未保存");
     },
   });
   useUnsavedChanges(
     !sameSettings(values || initial, baseline) || save.isPending || saveUnconfirmed,
     save.isPending || saveUnconfirmed
-      ? "平台设置保存可能已完成，离开不会撤销保存。离开会丢失当前输入和核对信息。"
+      ? "平台设置保存可能已完成，离开不会撤销保存。离开会丢失当前输入和同步信息。"
       : undefined,
   );
   const fieldEditor = (
@@ -3484,7 +3484,7 @@ function Settings({
                       reconcile.mutate();
                     }}
                   >
-                    核对当前设置
+                    刷新当前设置
                   </ActionButton>
                 </>
               )}

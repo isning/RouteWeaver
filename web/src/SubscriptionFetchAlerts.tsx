@@ -89,7 +89,7 @@ export function SubscriptionFetchAlerts({ history, refresh, disabled = false }: 
       </ActionButton>
     </div>
     {toggle.isError && <div>
-      <p role="alert" className="text-sm text-destructive">保存结果未确认，请刷新核对。</p>
+      <p role="alert" className="text-sm text-destructive">保存结果未确认，请刷新检查。</p>
       <ActionButton size="sm" variant="link" onClick={async () => { if (await refresh()) toggle.reset(); }}>刷新设置</ActionButton>
     </div>}
   </div>;

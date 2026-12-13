@@ -615,7 +615,7 @@ export function ProfileEditor({
   useUnsavedChanges(
     changed || codeDirty || !!groupTask || save.isPending,
     save.isPending
-      ? "草稿正在保存，离开不会取消已发送的请求。请返回后核对保存结果。"
+      ? "草稿正在保存，离开不会取消已发送的请求。请返回后检查保存结果。"
       : undefined,
     closeLocalDiscardReview,
   );
@@ -781,10 +781,10 @@ export function ProfileEditor({
   const unresolvedLabel = inventoryResolved
     ? "不可用"
     : effectiveInputs.status === "error" || entries.isError
-      ? "暂无法核对"
+      ? "暂无法检查"
       : entries.isPaused || effectiveInputs.paused
-        ? "等待核对"
-        : "正在核对";
+        ? "等待确认"
+        : "正在刷新";
   // Preserve references while an input is loading, removed or filtered out.
   for (const reference of [
     ...draft.ir.groups.flatMap((group) => group.members),
@@ -934,12 +934,12 @@ export function ProfileEditor({
         ? `节点集合：${selectedCollection.name}`
         : draft.collectionId
           ? collections.isPaused
-            ? "等待核对所选集合，原选择已保留"
+            ? "等待确认所选集合，原选择已保留"
             : collections.isError
-              ? "暂无法核对所选集合，原选择已保留"
+              ? "暂无法检查所选集合，原选择已保留"
               : collections.isSuccess && !collections.isFetching
                 ? "所选集合暂不可用，原选择已保留"
-                : "正在核对所选集合…"
+                : "正在刷新所选集合…"
           : "未选择节点集合"
       : selectedSourceIds.length
         ? missingSourceCount
@@ -1136,8 +1136,8 @@ export function ProfileEditor({
                         aria-label={`${resource.name || resource.id} 版本策略`}
                         value={policy}
                         options={[
-                          { value: "pinned", label: "固定当前已接纳版本" },
-                          { value: "follow", label: "跟随最新已接纳版本" },
+                          { value: "pinned", label: "固定当前版本" },
+                          { value: "follow", label: "跟随最新版本" },
                         ]}
                         onValueChange={(selected) => {
                           if (selected !== "pinned" && selected !== "follow") return;
@@ -1592,7 +1592,7 @@ export function ProfileEditor({
                     }
                     variant="outline"
                   >
-                    固定到最新接纳版本
+                    固定到最新版本
                   </ActionButton>
                 </div>
               ))}
@@ -1986,10 +1986,10 @@ export function ProfileEditor({
                 <span>
                   {outputs.isPending
                     ? outputs.isPaused
-                      ? "等待核对关联订阅…"
-                      : "正在核对此配置的订阅…"
+                      ? "等待确认关联订阅…"
+                      : "正在刷新此配置的订阅…"
                     : outputs.isError
-                      ? "关联订阅暂无法核对"
+                      ? "关联订阅暂无法检查"
                       : `关联订阅（${linkedOutputs.length}）`}
                 </span>
                 <ChevronDown
@@ -2179,7 +2179,7 @@ export function ProfileEditor({
         <div className="profile-visible-error my-3 text-sm text-destructive">
           <ErrorNotice error={outputs.error} />
           <ActionButton onClick={() => outputs.refetch()} variant="outline">
-            重新核对订阅
+            重新刷新订阅
           </ActionButton>
         </div>
       )}
@@ -2282,7 +2282,7 @@ export function ProfileEditor({
                   {(draft.mode === "nodes-only" ||
                     boundOutput?.mode === "nodes-only") && (
                     <p>
-                      纯节点订阅仅交付连接；上方分流行为保存在共享配置中，供完整配置使用。
+                      纯节点订阅仅导出节点；上方分流行为保存在共享配置中，供完整配置使用。
                     </p>
                   )}
                 </div>
@@ -2322,7 +2322,7 @@ export function ProfileEditor({
                   {effectiveInputs.status === "pending" ? (
                     <span>
                       {effectiveInputs.paused
-                        ? `等待核对${ownConnectionLabel}…`
+                        ? `等待确认${ownConnectionLabel}…`
                         : `正在计算${ownConnectionLabel}…`}
                     </span>
                   ) : effectiveInputs.status === "error" ? (
@@ -2339,11 +2339,11 @@ export function ProfileEditor({
                         : `${endpoints.length} 个有效连接`}</strong>
                   )}
                   {!!draft.platformEntryIds?.length && (entries.isPaused ? (
-                    <strong>等待核对平台入口…</strong>
+                    <strong>等待确认平台入口…</strong>
                   ) : entries.isFetching || entries.isPending ? (
-                    <strong>正在核对平台入口…</strong>
+                    <strong>正在刷新平台入口…</strong>
                   ) : entries.isError ? (
-                    <strong>平台入口暂无法核对</strong>
+                    <strong>平台入口暂无法检查</strong>
                   ) : (
                     selectedEntries.length > 0 && (
                       <strong>平台入口：{selectedEntries.length} 个</strong>
@@ -2805,7 +2805,7 @@ export function ProfileEditor({
             <h2 className="font-semibold">发布前确认</h2>
             <dl className="grid gap-4 text-sm sm:grid-cols-3">
               <div><dt className="text-muted-foreground">配置名称</dt><dd className="mt-1 font-medium wrap-anywhere">{draft.name || "尚未命名"}</dd></div>
-              <div><dt className="text-muted-foreground">代理连接</dt><dd className="mt-1">{(effectiveInputs.status === "success" || effectiveInputs.status === "empty") ? `${endpoints.length} 个` : "待核对"}</dd></div>
+              <div><dt className="text-muted-foreground">代理连接</dt><dd className="mt-1">{(effectiveInputs.status === "success" || effectiveInputs.status === "empty") ? `${endpoints.length} 个` : "待检查"}</dd></div>
               <div><dt className="text-muted-foreground">分流规则</dt><dd className="mt-1">{draft.ir.rules.length} 条</dd></div>
             </dl>
           </section>}
@@ -2905,7 +2905,7 @@ export function ProfileEditor({
                     (member) => member.kind === "endpoint",
                   )
                 ) {
-                  setGroupTaskError("正在核对候选连接，请完成核对后重试。");
+                  setGroupTaskError("正在刷新候选连接，请完成检查后重试。");
                   return;
                 }
                 const result = bindCreatedGroup(

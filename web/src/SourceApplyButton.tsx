@@ -57,7 +57,7 @@ export function useSourceApplication({
         !result.enabled ||
         !result.snapshot
       )
-        throw new Error("应用结果需要核对，请先读取来源当前状态。");
+        throw new Error("应用结果需要检查，请先读取来源当前状态。");
       return {
         source: result,
         receipt: sourceAcceptanceReceipt(pending, result),

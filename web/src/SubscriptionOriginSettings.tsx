@@ -93,14 +93,14 @@ function OriginForm({state,readError,refresh}:{state:OriginState;readError:Error
    <p className="text-sm text-muted-foreground">上次连通性检查通过</p>}
   {!feedback && !dirty && !readError && !error && state.verificationStatus === "failed" &&
    <p className="text-sm text-muted-foreground">上次检查未能访问订阅地址</p>}
-  {uncertain && <p role="status" className="text-sm text-muted-foreground">保存结果未确认，请重新读取设置后核对</p>}
+  {uncertain && <p role="status" className="text-sm text-muted-foreground">保存结果未确认，请重新读取设置后检查</p>}
   <div className="flex flex-wrap items-center gap-2">
    <ActionButton pending={save.isPending} disabled={busy || !!readError || uncertain || !dirty} onClick={()=>void run(()=>save.mutateAsync())}>保存模板</ActionButton>
    <ActionButton variant="outline" pending={verify.isPending} disabled={busy || !!readError || uncertain || dirty || !(state.probeAvailable ?? Boolean(state.linkTemplate || state.effectiveOrigin))} onClick={()=>void run(()=>verify.mutateAsync())}>检查连通性</ActionButton>
    {(readError || uncertain || error || reading) && <ActionButton variant="outline" pending={reading} disabled={busy} onClick={()=>void run(async()=>{
     setReading(true);
     try {
-     const next=checked(await request(path));await accept(next);setUncertain(false);setError(null);setFeedback("已读取当前设置，请核对模板");
+     const next=checked(await request(path));await accept(next);setUncertain(false);setError(null);setFeedback("已读取当前设置，请检查模板");
     } finally {
      setReading(false);
     }

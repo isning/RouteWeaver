@@ -245,7 +245,7 @@ function SourceReviewSession({
   };
   const validResult = <T extends Source>(value: T) => {
     if (!value || value.id !== initial.id || !value.revision)
-      throw new Error("来源返回的状态不完整，请核对当前状态。");
+      throw new Error("来源返回的状态不完整，请查看当前状态。");
     return value;
   };
   const decision = useMutation({
@@ -277,7 +277,7 @@ function SourceReviewSession({
         result.candidate ||
         (action === "accept" && (!result.enabled || !result.snapshot))
       )
-        throw new Error("来源的当前状态需要核对。");
+        throw new Error("来源的当前状态需要检查。");
       return {
         source: result,
         receipt:
@@ -419,7 +419,7 @@ function SourceReviewSession({
   return (
     <TaskSheet
       title={
-        candidate ? (firstImport ? "查看导入变化" : "查看变化") : "核对来源状态"
+        candidate ? (firstImport ? "查看导入变化" : "查看变化") : "检查来源状态"
       }
       open
       footer={
@@ -531,21 +531,21 @@ function SourceReviewSession({
               ? "来源或相关选择已变化"
               : attempted.current
                 ? "尚未确认这次选择的结果"
-                : "先核对当前来源状态"
+                : "先检查当前来源状态"
           }
           action={
             <ActionButton
-              aria-label="核对当前状态"
+              aria-label="查看当前状态"
               aria-busy={inspect.isPending}
               onClick={(event) => inspectSource("verify", event.detail)}
               variant="outline"
               pending={!!inspect.isPending}
             >
-              核对当前状态
+              查看当前状态
             </ActionButton>
           }
         >
-          {"本次仅核对已保存的来源状态。获取最新订阅内容需另行刷新来源。"}
+          {"本次仅检查已保存的来源状态。获取最新订阅内容需另行刷新来源。"}
         </Notice>
       )}
       {needsRefresh && (

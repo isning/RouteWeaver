@@ -120,8 +120,8 @@ export function ServerResourceOverview({ host, onOpenResources }: { host: HostRe
     "operator_entered_provider_statement", "operator_reconciled_nic_estimate", "operator_configured_unlimited",
   ].includes(provider.statusReason);
   return <section aria-label="服务器资源概览" className="min-w-0 space-y-3">
-    {restriction && <Notice tone="warning" title={restriction === "provider-exhausted" ? "供应商额度已耗尽" : restriction === "provider-expired" ? "供应商服务已到期" : "供应商用量依据需要更新"} action={<ActionButton variant="outline" size="sm" onClick={onOpenResources}>核对额度与周期</ActionButton>}>
-      托管线路暂停新连接与续期。请核对供应商周期与用量。
+    {restriction && <Notice tone="warning" title={restriction === "provider-exhausted" ? "供应商额度已耗尽" : restriction === "provider-expired" ? "供应商服务已到期" : "供应商用量依据需要更新"} action={<ActionButton variant="outline" size="sm" onClick={onOpenResources}>检查额度与周期</ActionButton>}>
+      托管线路暂停新连接与续期。请检查供应商周期与用量。
     </Notice>}
     <Section
       title="资源与流量"
@@ -158,7 +158,7 @@ export function ServerResourceOverview({ host, onOpenResources }: { host: HostRe
               <p>{plan.name}</p>
               {provider?.source && provider.source !== "none" && <p>{sourceLabel(provider.source)}</p>}
               {provider?.observedAt && <p><span>{provider.fresh ? "截至" : "较早的用量记录"}</span><span className="block">{dateLabel(provider.observedAt)}</span></p>}
-              {!provider?.observedAt && plan.mode !== "unlimited" && <p>尚未取得可核对的周期用量</p>}
+              {!provider?.observedAt && plan.mode !== "unlimited" && <p>尚未校准本周期已用流量</p>}
               {plan.expiresAt && <p>服务到期 {dateLabel(plan.expiresAt)}</p>}
             </>}
           </Metric>
@@ -166,7 +166,7 @@ export function ServerResourceOverview({ host, onOpenResources }: { host: HostRe
         {stale && <p className="text-xs text-muted-foreground">无法确认这些数据反映最近 15 分钟的情况，请刷新后再查看。</p>}
         {providerNeedsReview && <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-muted p-3 text-sm">
           <p className="min-w-0 break-words">{reasonLabel(provider!.statusReason)}</p>
-          <ActionButton variant="ghost" size="sm" onClick={onOpenResources}>核对供应商用量</ActionButton>
+          <ActionButton variant="ghost" size="sm" onClick={onOpenResources}>校准供应商用量</ActionButton>
         </div>}
     </Section>
     {data && Boolean(sample || data.config.observerKind === "host-agent" || data.config.observerInstanceId) && (
@@ -212,13 +212,13 @@ export function ProviderForecast({ data, readFailed = false }: { data: NodeObser
   const stale = !data.provider.fresh || observationStatus(data.provider.observedAt, now) !== "最近观测";
   const reasons: Record<string, string> = {
     continuous_usage_required: "手工账单无法提供连续用量变化，暂不预测。",
-    reconciliation_required: "请先核对本周期用量，再连续采集至少 24 小时。",
-    less_than_24_hours: "核对后连续采集还不足 24 小时，暂不预测。",
+    reconciliation_required: "请先检查本周期用量，再连续采集至少 24 小时。",
+    less_than_24_hours: "检查后连续采集还不足 24 小时，暂不预测。",
     stale: "最近用量未更新，暂不预测。",
     no_observed_usage: "观察期间未记录到流量，无法估算耗尽日期。",
     cycle_not_current: "当前周期需要更新，暂不预测。",
     service_expired: "服务已到期，暂不预测。",
-    projection_already_elapsed: "预计耗尽时间已过去，请刷新并核对实际用量。",
+    projection_already_elapsed: "预计耗尽时间已过去，请刷新并检查实际用量。",
   };
   const boundaryExpired = !!f && ((f.status === "estimated" && (!f.exhaustedAt || !Number.isFinite(Date.parse(f.exhaustedAt)) || Date.parse(f.exhaustedAt) <= now)) || (!!f.horizon && (!Number.isFinite(Date.parse(f.horizon)) || Date.parse(f.horizon) <= now)));
   const usable = f && !readFailed && !stale && !boundaryExpired;
@@ -228,10 +228,10 @@ export function ProviderForecast({ data, readFailed = false }: { data: NodeObser
     <CardHeader className="px-5 sm:px-6"><CardTitle className="text-sm">流量耗尽预测</CardTitle></CardHeader>
     <CardContent className="px-5 sm:px-6 space-y-2 text-sm">
       <p className="font-medium">{heading}</p>
-      {(!usable || f.status === "unavailable") && <p className="text-muted-foreground">{readFailed ? "资源读取失败，暂不展示先前预测。" : boundaryExpired ? "预测时间或周期已到，请刷新并核对实际用量。" : stale ? "最近用量未更新，暂不预测。" : reasons[f?.reason || ""] || "需要有效周期额度和连续、已核对的用量记录。"}</p>}
+      {(!usable || f.status === "unavailable") && <p className="text-muted-foreground">{readFailed ? "资源读取失败，暂不展示先前预测。" : boundaryExpired ? "预测时间或周期已到，请刷新并检查实际用量。" : stale ? "最近用量未更新，暂不预测。" : reasons[f?.reason || ""] || "需要有效周期额度和连续、已检查的用量记录。"}</p>}
       {usable && f.basisStart && f.basisEnd && <p className="text-xs text-muted-foreground">基于 {dateLabel(f.basisStart)} 至 {dateLabel(f.basisEnd)} 计费网卡的双向流量增量{f.averageBytesPerSecond != null && Number.isFinite(f.averageBytesPerSecond) ? `，平均 ${f.averageBytesPerSecond > 0 && f.averageBytesPerSecond < 1 ? "<1 B/s" : rate(f.averageBytesPerSecond)}` : ""}。</p>}
       {usable && f.horizon && <p className="text-xs text-muted-foreground">仅推算至 {dateLabel(f.horizon)}。</p>}
-      <p className="text-xs text-muted-foreground">按上次核对以来的平均流速线性推算，不等同于供应商实际账单；若出现突发高流量可能提前耗尽。此预测不会自动停机。</p>
+      <p className="text-xs text-muted-foreground">按上次校准以来的平均流速线性推算，不等同于供应商实际账单；若出现突发高流量可能提前耗尽。此预测不会自动停机。</p>
     </CardContent>
   </Card>;
 }

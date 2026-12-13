@@ -324,7 +324,7 @@ function UserPolicyFields({ user, context, services, serviceCatalog, routes, dis
         }} onFinish={submit}>
         <ErrorNotice error={policy.error} focusRef={policy.errorFocusRef}/>
         {conflicted && <section className="space-y-4 rounded-lg border bg-muted/30 p-4" aria-label="处理个人授权版本变化">
-          {!baselineConflictVisible && <p>草稿尚未保存，请核对最新版本。</p>}
+          {!baselineConflictVisible && <p>草稿尚未保存，请检查最新版本。</p>}
           <ActionButton onClick={readLatest} pending={latestPending} disabled={policy.closingBlocked} variant="outline">查看最新版本</ActionButton><ErrorNotice error={latestError}/>
           {latest && <>
             {latest.record ? <EntitlementPolicyComparison services={services} resource={{ target: latest.target, before: context.record, after: latest.record }} title="已保存的个人授权变化" beforeLabel="打开时保存" afterLabel="最新保存"/> : <p>目前尚无个人授权设置。重新编辑将采用最新生效值，不会自动保存。</p>}
@@ -446,7 +446,7 @@ function UserPolicyFields({ user, context, services, serviceCatalog, routes, dis
                   <CycleFields modeDisabled={Object.hasOwn(unfinished, "cycle.day") || Object.hasOwn(unfinished, "cycle.days")} numericControls={{ day: { onInput: text => inputNumber("cycle.day", text), resetKey: numberKeys["cycle.day"] }, days: { onInput: text => inputNumber("cycle.days", text), resetKey: numberKeys["cycle.days"] } }}/>
                   {unfinishedNotice("cycle.day")}{unfinishedNotice("cycle.days")}
                   <p className="muted text-sm text-muted-foreground">
-                    若开通时间早于周期起点，实际服务与流量额度将从周期起点开始生效；修改周期规则可能会改变下次重置日期，提交前请在影响预览中核对。
+                    若开通时间早于周期起点，实际服务与流量额度将从周期起点开始生效；修改周期规则可能会改变下次重置日期，提交前请在影响预览中检查。
                   </p>
                 </>),
             },
@@ -491,7 +491,7 @@ function RetainedEntitlementDraft({ copy }: {
     }
     for (const [key, label] of [["mode", "流量重置规则"], ["day", "每月几号"], ["days", "每周期天数"], ["anchor", "周期起点"], ["timezone", "周期时区"]])
         rows.push([label, values.cycle?.[key]]);
-    return <section aria-label="保留的个人授权草稿" className="space-y-4 text-sm [overflow-wrap:anywhere]"><p>以下内容为上次未保存的草稿（包含未勾选生效的输入），仅供核对，不会自动覆盖或合并到当前生效设置。</p><dl className="divide-y">{rows.map(([label, value]) => <div key={label} className="grid gap-1 py-3 sm:grid-cols-2 sm:gap-4"><dt className="text-muted-foreground">{label}</dt><dd>{value === undefined ? "未设置" : value === "" ? "留空" : JSON.stringify(value)}</dd></div>)}</dl>
+    return <section aria-label="保留的个人授权草稿" className="space-y-4 text-sm [overflow-wrap:anywhere]"><p>以下内容为上次未保存的草稿（包含未勾选生效的输入），仅供检查，不会自动覆盖或合并到当前生效设置。</p><dl className="divide-y">{rows.map(([label, value]) => <div key={label} className="grid gap-1 py-3 sm:grid-cols-2 sm:gap-4"><dt className="text-muted-foreground">{label}</dt><dd>{value === undefined ? "未设置" : value === "" ? "留空" : JSON.stringify(value)}</dd></div>)}</dl>
     <details><summary>当时打开的个人设置</summary><pre className="mt-3 max-h-80 overflow-auto rounded-md bg-muted p-3 text-xs">{JSON.stringify(copy.context.record, null, 2)}</pre></details>
   </section>;
 }
@@ -528,7 +528,7 @@ function useUsageResetTask(user: UserRecord) {
         };
     }, [task]);
     useUnsavedChanges(current.reason !== "" || current.pending,
-        current.pending ? "用量重置正在提交。离开不会取消已提交的重置；请返回后核对结果。" : undefined);
+        current.pending ? "用量重置正在提交。离开不会取消已提交的重置；请返回后检查结果。" : undefined);
     const changeReason = (reason: string) => {
         if (!live() || task.pending || reason === task.reason) return;
         task.cancelFocus?.();

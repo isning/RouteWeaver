@@ -292,7 +292,7 @@ export function InboxPage() {
             tone={query.isFetching || query.isPaused ? "info" : "warning"}
             role={query.isFetching || query.isPaused ? "status" : "alert"}
           >
-            {query.isFetching ? "正在核对消息，当前显示上次读取内容。"
+            {query.isFetching ? "正在刷新消息，当前显示上次读取内容。"
               : query.isPaused ? "等待网络连接，当前显示上次读取内容。"
               : query.isError ? "消息刷新失败，当前显示上次读取内容。"
               : "此消息已不在当前列表中，以下为之前读取的内容。"}
@@ -733,7 +733,7 @@ function Announcements() {
             <div className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p role="status" className="text-sm text-muted-foreground">
-                  {users.isPaused ? "等待网络连接，暂时无法核对公告接收用户。"
+                  {users.isPaused ? "等待网络连接，暂时无法加载公告接收用户。"
                     : users.isFetching || users.isPending ? "正在读取公告接收用户，请稍候。"
                     : users.isError ? "无法读取公告接收用户，请重试。草稿和已选用户已保留。"
                     : !currentUsers.length ? "暂无可选用户。"
@@ -832,7 +832,7 @@ function NotificationSettings() {
         {query.data && <SettingsForm initial={query.data} saved={query.data}
           savedReady={query.isSuccess && !query.isFetching && !query.isPaused} />}
         {query.data && (query.isFetching || query.isPaused) && (
-          <Notice tone="info">{query.isPaused ? "等待网络连接，暂时无法核对外部测试目标。" : "正在核对已保存的通知设置，暂时无法发送外部测试。"}</Notice>
+          <Notice tone="info">{query.isPaused ? "等待网络连接，暂时无法加载外部测试目标。" : "正在刷新已保存的通知设置，暂时无法发送外部测试。"}</Notice>
         )}
       </QueryState>
     </div>
@@ -1107,7 +1107,7 @@ function SettingsForm({ initial, saved, savedReady }: { initial: Settings; saved
       client.invalidateQueries({ queryKey: ["inbox"] });
       if (delivery.status === "cancelled") {
         void client.invalidateQueries({ queryKey: ["notification-settings"] });
-        message.warning("测试通知已取消。请在发送记录核对原因，检查渠道设置后重新确认测试。");
+        message.warning("测试通知已取消。请在发送记录检查原因，检查渠道设置后重新确认测试。");
       } else if (["failed", "retrying"].includes(delivery.status)) {
         message.warning("此次发送未成功，请在发送记录查看重试状态");
       } else {
@@ -1159,7 +1159,7 @@ function SettingsForm({ initial, saved, savedReady }: { initial: Settings; saved
           if (rejectedRevision || current.saved.revision !== reviewed.revision || query?.data?.revision !== reviewed.revision)
             throw new Error(changedTestTarget);
           if (!current.savedReady || query?.status !== "success" || query.fetchStatus !== "idle")
-            throw new Error("暂时无法核对已保存的发送目标。请取消，等待设置读取成功后重试。");
+            throw new Error("暂时无法加载已保存的发送目标。请取消，等待设置读取成功后重试。");
         }
         try { await test.mutateAsync(decision); }
         catch (error) {
@@ -1246,7 +1246,7 @@ function SettingsForm({ initial, saved, savedReady }: { initial: Settings; saved
           if (invalidated || saving.current || current?.status !== "success" || current.fetchStatus !== "idle" ||
             current.data !== reviewed || current.data.revision !== reviewed.revision) {
             invalidated = true;
-            throw new Error("最新设置已再次变化或尚未核对完成。请继续编辑，再重新载入最新设置。");
+            throw new Error("最新设置已再次变化或尚未检查完成。请继续编辑，再重新载入最新设置。");
           }
           // This is a local restart, not a merge or a save. Secret values are
           // never read back; all unsaved replacement/removal intentions end.
@@ -1748,11 +1748,11 @@ function Outbox() {
     "channel rate limited delivery; automatic retry is delayed":
       "渠道限制了发送频率。",
     "delivery attempts exhausted; receiver acceptance may be unknown":
-      "请先核对接收方记录，再决定是否在“提醒与渠道”发送新的测试。",
+      "请先检查接收方记录，再决定是否在“提醒与渠道”发送新的测试。",
     "recipient or validity is no longer eligible":
-      "接收对象或有效期已不符合发送条件。请核对通知的接收对象与有效期。",
+      "接收对象或有效期已不符合发送条件。请检查通知的接收对象与有效期。",
     "channel settings or authorization changed; create a new explicit test":
-      "渠道设置或发送许可已变更。请在“提醒与渠道”核对设置，需要验证时另行发送测试。",
+      "渠道设置或发送许可已变更。请在“提醒与渠道”检查设置，需要验证时另行发送测试。",
   };
   return (
     <Section variant="plain" title="通知发送记录" description="渠道接收不等于收件人已经阅读。" extra={
@@ -1806,7 +1806,7 @@ function Outbox() {
                       ? Object.hasOwn(reasons, r.lastError)
                         ? reasons[r.lastError]
                         : knownStatus ? "原因尚未识别，请查看技术详情。" : undefined
-                      : showReason && knownStatus ? "服务端未提供原因，请核对该通知与渠道的记录。" : undefined;
+                      : showReason && knownStatus ? "服务端未提供原因，请检查该通知与渠道的记录。" : undefined;
                     const coolingDown = waiting && !!r.channelCooldownUntil && Date.parse(r.channelCooldownUntil) > Date.now();
                     return (
                       <div className="w-[min(24rem,calc(var(--table-viewport-width,100vw)-2rem))] space-y-2 whitespace-normal wrap-anywhere">
@@ -1860,7 +1860,7 @@ function Outbox() {
           <EmptyState
             icon={<Send aria-hidden="true" />}
             title="暂无发送记录"
-            description="触发站内提醒或外部渠道通知后，可在此核对投递结果与重试状态。"
+            description="触发站内提醒或外部渠道通知后，可在此检查投递结果与重试状态。"
           />
         ) : null}
       </QueryState>
