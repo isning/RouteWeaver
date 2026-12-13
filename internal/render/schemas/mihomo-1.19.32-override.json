@@ -542,6 +542,26 @@
         ]
       },
       "maxItems": 4096
+    },
+    "mixed-port": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535
+    },
+    "bind-address": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "allow-lan": {
+      "type": "boolean"
+    },
+    "mode": {
+      "enum": [
+        "rule",
+        "global",
+        "direct"
+      ]
     }
   },
   "additionalProperties": false,

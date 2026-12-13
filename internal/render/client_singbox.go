@@ -353,26 +353,23 @@ func (SingBoxClient) renderClient(p domain.ClientProfileIR, target Target, mode 
 	if len(sets) > 0 {
 		route["rule_set"] = sets
 	}
-	port := p.Runtime.MixedPort
-	if port == 0 {
-		port = 7890
+	inbounds := []any{}
+	if p.Runtime.MixedPort > 0 {
+		inbounds = append(inbounds, map[string]any{"type": "mixed", "tag": "rw-mixed", "listen": "127.0.0.1", "listen_port": p.Runtime.MixedPort})
 	}
-	inbounds := []any{map[string]any{"type": "mixed", "tag": "rw-mixed", "listen": "127.0.0.1", "listen_port": port}}
 	if p.Runtime.TUN != nil && p.Runtime.TUN.Enabled {
-		inbounds = append(inbounds, map[string]any{"type": "tun", "tag": "rw-tun", "address": p.Runtime.TUN.Addresses, "auto_route": p.Runtime.TUN.AutoRoute, "stack": "system"})
-		route["auto_detect_interface"] = true
+		inbounds = append(inbounds, map[string]any{"type": "tun", "tag": "rw-tun", "address": p.Runtime.TUN.Addresses, "auto_route": p.Runtime.TUN.AutoRoute})
 	}
-	config := map[string]any{"log": map[string]any{"level": "warn"}, "inbounds": inbounds, "outbounds": outbounds, "route": route}
+	config := map[string]any{"outbounds": outbounds, "route": route}
+	if len(inbounds) > 0 {
+		config["inbounds"] = inbounds
+	}
 	if len(endpoints) > 0 {
 		config["endpoints"] = endpoints
 	}
-	// Explicit resolver prevents native default changes from changing endpoint
-	// bootstrap behavior. System DNS is a local resolver, not a hidden public DNS.
 	dnsServers := []any{}
-	finalDNS := "rw-system-dns"
-	if p.Runtime.DNS == nil {
-		dnsServers = append(dnsServers, map[string]any{"type": "local", "tag": finalDNS})
-	} else {
+	finalDNS := ""
+	if p.Runtime.DNS != nil {
 		finalDNS = p.Runtime.DNS.Final
 		for _, s := range p.Runtime.DNS.Servers {
 			if s.VerifyName != "" {
@@ -445,8 +442,12 @@ func (SingBoxClient) renderClient(p domain.ClientProfileIR, target Target, mode 
 		}
 		dnsServers = append(dnsServers, map[string]any{"type": "hosts", "tag": staticHostTag, "predefined": staticHosts})
 	}
-	dnsConfig := map[string]any{"servers": dnsServers, "final": finalDNS}
-	if p.Runtime.DNS != nil && len(p.Runtime.DNS.Rules) > 0 {
+	if len(dnsServers) > 0 {
+		dnsConfig := map[string]any{"servers": dnsServers}
+		if finalDNS != "" {
+			dnsConfig["final"] = finalDNS
+		}
+		if p.Runtime.DNS != nil && len(p.Runtime.DNS.Rules) > 0 {
 		rules := make([]any, 0, len(p.Runtime.DNS.Rules))
 		for _, rule := range domain.OrderedDNSRules(p.Runtime.DNS.Rules) {
 			matchField := map[string]any{"domain": []string{strings.ToLower(strings.TrimSuffix(rule.Domain, "."))}}
@@ -467,13 +468,14 @@ func (SingBoxClient) renderClient(p domain.ClientProfileIR, target Target, mode 
 			}
 			rules = append(rules, dnsRule)
 		}
-		dnsConfig["rules"] = rules
+			dnsConfig["rules"] = rules
+		}
+		config["dns"] = dnsConfig
+		if finalDNS != "" {
+			route["default_domain_resolver"] = finalDNS
+		}
 	}
-	config["dns"] = dnsConfig
-	route["default_domain_resolver"] = finalDNS
-	if remote {
-		config["experimental"] = map[string]any{"cache_file": map[string]any{"enabled": true}}
-	}
+	_ = remote
 	result, err := clientResult("sing-box.json", config, p, names, budget)
 	result.Semantics = semantics.snapshot()
 	return result, err

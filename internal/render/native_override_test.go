@@ -172,12 +172,12 @@ func TestNativeReferencesAreClientDataNotControlPlaneReads(t *testing.T) {
 
 func TestNativeChangeReportDistinguishesAdditionsFromReplacements(t *testing.T) {
 	target := render.Target{AdapterID: "mihomo", Version: render.MihomoVersion}
-	p := withNative(t, clientProfile(), target, "json", `{"log-level":"info","proxy-groups":[{"name":"Native","type":"select","proxies":["DIRECT"]}],"rules":["PROCESS-NAME,curl,DIRECT"]}`, "prepend")
+	p := withNative(t, clientProfile(), target, "json", `{"mixed-port":7891,"proxy-groups":[{"name":"Native","type":"select","proxies":["DIRECT"]}],"rules":["PROCESS-NAME,curl,DIRECT"]}`, "prepend")
 	result, err := render.DefaultClients().Render(p, target, render.FullConfig)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(result.NativeOverride.ReplacedPaths, []string{"/log-level"}) {
+	if !reflect.DeepEqual(result.NativeOverride.ReplacedPaths, []string{"/mixed-port"}) {
 		t.Fatalf("additive native policy reported as replacing structured policy: %#v", result.NativeOverride)
 	}
 }

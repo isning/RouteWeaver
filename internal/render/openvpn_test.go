@@ -121,7 +121,7 @@ func TestOpenVPNClientProfileRendersEndpointAndPushedDNS(t *testing.T) {
 	if len(config.Endpoints) != 1 || config.Endpoints[0]["type"] != "openvpn-client" || config.Endpoints[0]["username"] != "fixture-user" || config.Endpoints[0]["password"] != "synthetic-openvpn-password" {
 		t.Fatalf("OpenVPN client endpoint was not preserved in client profile: %#v", config.Endpoints)
 	}
-	if config.DNS.Final != "rw-openvpn-dns-vpn" || len(config.DNS.Servers) != 2 || config.DNS.Servers[1]["endpoint"] != "VPN" || config.DNS.Servers[1]["accept_default_resolvers"] != true || config.DNS.Servers[1]["accept_search_domain"] != true {
+	if config.DNS.Final != "rw-openvpn-dns-vpn" || len(config.DNS.Servers) != 1 || config.DNS.Servers[0]["endpoint"] != "VPN" || config.DNS.Servers[0]["accept_default_resolvers"] != true || config.DNS.Servers[0]["accept_search_domain"] != true {
 		t.Fatalf("OpenVPN pushed DNS was not preserved: %#v", config.DNS)
 	}
 	parsed, err := importer.Parse(importer.Request{Data: []byte(result.Artifacts[0].Content), Format: "sing-box", SourceID: "openvpn-roundtrip", SourceName: "OpenVPN", SnapshotID: "one", OwnerID: "owner"})

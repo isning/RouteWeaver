@@ -3,7 +3,6 @@ package render
 import (
 	"fmt"
 	"net"
-	"net/netip"
 	"net/url"
 	"routeweaver/internal/domain"
 	"slices"
@@ -136,11 +135,6 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 				}
 				proxy["plugin-opts"] = pluginOptions
 			}
-		}
-		if c.Protocol == "anytls" {
-			proxy["idle-session-check-interval"] = 30
-			proxy["idle-session-timeout"] = 30
-			proxy["min-idle-session"] = 1
 		}
 		if c.Protocol == "tuic" {
 			proxy["uuid"] = c.UUID
@@ -309,26 +303,16 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 		}
 		providers[r.ID] = provider
 	}
-	port := p.Runtime.MixedPort
-	if port == 0 {
-		port = 7890
+	config := map[string]any{"proxies": proxies, "proxy-groups": groups, "rules": rules}
+	if p.Runtime.MixedPort > 0 {
+		config["mixed-port"] = p.Runtime.MixedPort
 	}
-	config := map[string]any{"mixed-port": port, "bind-address": "127.0.0.1", "allow-lan": false, "mode": "rule", "log-level": "warning", "tcp-concurrent": true, "unified-delay": true, "proxies": proxies, "proxy-groups": groups, "rules": rules}
 	if len(providers) > 0 {
 		config["rule-providers"] = providers
 	}
 	if p.Runtime.DNS != nil {
 		resolvers := map[string]string{}
-		defaultNameservers := []string{}
-		seenDefaultNS := map[string]bool{}
 		for _, s := range p.Runtime.DNS.Servers {
-			if addr, err := netip.ParseAddr(strings.TrimSpace(s.Address)); err == nil {
-				ip := addr.String()
-				if !seenDefaultNS[ip] {
-					seenDefaultNS[ip] = true
-					defaultNameservers = append(defaultNameservers, ip)
-				}
-			}
 			port := s.Port
 			if port == 0 {
 				port = 53
@@ -367,16 +351,9 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 		if !ok {
 			return ClientResult{}, fmt.Errorf("MIHOMO_DNS_UNSUPPORTED: selected resolver is missing")
 		}
-		if len(defaultNameservers) == 0 {
-			defaultNameservers = []string{"223.5.5.5", "119.29.29.29"}
-		}
 		dnsConfig := map[string]any{
-			"enable":             true,
-			"enhanced-mode":      "fake-ip",
-			"fake-ip-range":      "198.18.0.1/16",
-			"fake-ip-filter":     []string{"*.lan", "*.local", "localhost.ptlogin2.qq.com", "+.msftconnecttest.com", "+.msftncsi.com", "time.*.com", "ntp.*.com", "+.stun.*.*", "+.stun.*.*.*"},
-			"default-nameserver": defaultNameservers,
-			"nameserver":         []string{final},
+			"enable":     true,
+			"nameserver": []string{final},
 		}
 		if len(p.Runtime.DNS.Rules) > 0 {
 			policy := map[string]any{}

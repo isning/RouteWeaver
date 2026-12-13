@@ -224,8 +224,8 @@ func TestFullConfigSecretInspectionRejectsMalformedAndUnboundedEvidence(t *testi
 		"missing-groups":      strings.Replace(body, `"proxy-groups": [`, `"wrong-groups": [`, 1),
 		"unknown-group-field": strings.Replace(body, `"type": "select"`, `"type": "select", "password": "unmodeled"`, 1),
 		"foreign-member":      strings.Replace(body, `"United Kingdom",`, `"Foreign",`, 1),
-		"deep-runtime":        strings.Replace(body, `"allow-lan": false`, `"allow-lan": `+strings.Repeat(`[`, 18)+`0`+strings.Repeat(`]`, 18), 1),
-		"aggregate-values":    strings.Replace(body, `"allow-lan": false`, `"allow-lan": [`+strings.Repeat(`0,`, 1_000_000)+`0]`, 1),
+		"deep-runtime":        strings.Replace(body, `"proxies": [`, `"extra-runtime": `+strings.Repeat(`[`, 18)+`0`+strings.Repeat(`]`, 18)+`, "proxies": [`, 1),
+		"aggregate-values":    strings.Replace(body, `"proxies": [`, `"extra-runtime": [`+strings.Repeat(`0,`, 1_000_000)+`0], "proxies": [`, 1),
 	} {
 		t.Run(name, func(t *testing.T) {
 			artifacts := []domain.Artifact{{Path: "mihomo.json", Content: bad}}

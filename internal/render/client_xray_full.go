@@ -97,24 +97,27 @@ func compileXrayFullConfig(p domain.ClientProfileIR, names map[string]string) (s
 	if !ok {
 		return "", fmt.Errorf("XRAY_RULE_COMBINATION_UNSUPPORTED: simplify the rule conditions while preserving their order")
 	}
-	port := p.Runtime.MixedPort
-	if port == 0 {
-		port = 7890
-	}
-	inbound := map[string]any{
-		"listen": "127.0.0.1", "port": port, "tag": inboundTag, "protocol": "socks",
-		"settings": map[string]any{"auth": "noauth", "udp": true},
-	}
-	if p.Runtime.Sniff {
-		inbound["sniffing"] = map[string]any{"enabled": true, "routeOnly": true, "destOverride": []string{"http", "tls", "quic"}}
+	inbounds := []any{}
+	if p.Runtime.MixedPort > 0 {
+		inbound := map[string]any{
+			"listen": "127.0.0.1", "port": p.Runtime.MixedPort, "tag": inboundTag, "protocol": "socks",
+			"settings": map[string]any{"auth": "noauth", "udp": true},
+		}
+		if p.Runtime.Sniff {
+			inbound["sniffing"] = map[string]any{"enabled": true, "routeOnly": true, "destOverride": []string{"http", "tls", "quic"}}
+		}
+		inbounds = append(inbounds, inbound)
 	}
 	strategy := "AsIs"
 	if resolveIP {
 		strategy = "IPOnDemand"
 	}
 	config := map[string]any{
-		"log": map[string]any{"loglevel": "warning"}, "inbounds": []any{inbound}, "outbounds": outbounds,
-		"routing": map[string]any{"domainStrategy": strategy, "rules": rules},
+		"outbounds": outbounds,
+		"routing":   map[string]any{"domainStrategy": strategy, "rules": rules},
+	}
+	if len(inbounds) > 0 {
+		config["inbounds"] = inbounds
 	}
 	if len(balancers) > 0 {
 		routing := config["routing"].(map[string]any)

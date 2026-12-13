@@ -304,6 +304,10 @@ func composeNativeDNS(base, patch map[string]any) error {
 			}
 			known[tag] = true
 		}
+		if generated == nil {
+			generated = map[string]any{}
+			base["dns"] = generated
+		}
 		generated["servers"] = append(servers, extra...)
 		delete(dns, "servers")
 	}

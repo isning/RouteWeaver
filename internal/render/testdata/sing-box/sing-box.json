@@ -22,14 +22,10 @@
         "172.19.0.1/30"
       ],
       "auto_route": true,
-      "stack": "system",
       "tag": "rw-tun",
       "type": "tun"
     }
   ],
-  "log": {
-    "level": "warn"
-  },
   "outbounds": [
     {
       "server": "192.0.2.10",
@@ -71,7 +67,6 @@
     }
   ],
   "route": {
-    "auto_detect_interface": true,
     "default_domain_resolver": "dns",
     "final": "rw-direct",
     "rule_set": [

@@ -237,7 +237,7 @@ func validateNativeScope(target Target, patch map[string]any) error {
 	var allowed []string
 	switch target.AdapterID {
 	case "mihomo":
-		allowed = []string{"dns", "sniffer", "tun", "profile", "ipv6", "unified-delay", "tcp-concurrent", "keep-alive-interval", "keep-alive-idle", "find-process-mode", "log-level", "rules", "proxy-groups"}
+		allowed = []string{"mixed-port", "bind-address", "allow-lan", "mode", "dns", "sniffer", "tun", "profile", "ipv6", "unified-delay", "tcp-concurrent", "keep-alive-interval", "keep-alive-idle", "find-process-mode", "log-level", "rules", "proxy-groups"}
 	case "sing-box":
 		allowed = []string{"log", "dns", "route", "experimental", "outbounds"}
 	default:
