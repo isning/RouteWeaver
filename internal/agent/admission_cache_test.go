@@ -376,3 +376,55 @@ func TestCachedAdmissionRefreshProbeClosesWithFinalZeroAndHandlesTransientDenial
 		t.Fatalf("expected removed binding to bypass stale fallback cache and deny, got %+v %v", l, err)
 	}
 }
+
+func TestCachedAdmissionBindingDenialDoesNotRevokeOtherAccountEntries(t *testing.T) {
+	upstream := &stubAdmission{allowed: false, reason: "deployment-unverified", accountID: "acct-shared"}
+	cache := NewCachedAdmission(upstream, 10*time.Minute)
+	defer cache.Close()
+	baseNow := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	cache.now = func() time.Time { return baseNow }
+
+	bindings := []entrypolicy.Binding{
+		{EntryID: "entry-hy2", SubjectID: "sub-hy2", AccountID: "acct-shared", RouteID: "route-hy2", CredentialVersion: "v1"},
+		{EntryID: "entry-reality", SubjectID: "sub-reality", AccountID: "acct-shared", RouteID: "route-reality", CredentialVersion: "v1"},
+	}
+	cache.SyncBindings(bindings)
+
+	hy2Req := entrypolicy.AdmissionRequest{
+		EntryID: "entry-hy2", SubjectID: "sub-hy2", CredentialVersion: "v1", ClientIP: "1.2.3.4", PresenceID: "p-hy2-1",
+	}
+	realityReq := entrypolicy.AdmissionRequest{
+		EntryID: "entry-reality", SubjectID: "sub-reality", CredentialVersion: "v1", ClientIP: "1.2.3.4", PresenceID: "p-reality-1",
+	}
+
+	if l, err := cache.Acquire(context.Background(), hy2Req); err != nil || !l.Allowed {
+		t.Fatalf("cold hy2 acquire failed: %+v %v", l, err)
+	}
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		l, err := cache.Acquire(context.Background(), hy2Req)
+		if err == nil && !l.Allowed {
+			if l.Reason != "deployment-unverified" {
+				t.Fatalf("expected deployment-unverified reason, got %q", l.Reason)
+			}
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if l, err := cache.Acquire(context.Background(), hy2Req); err != nil || l.Allowed {
+		t.Fatalf("expected entry-hy2 to be denied locally, got %+v %v", l, err)
+	}
+
+	upstream.mu.Lock()
+	upstream.allowed = true
+	upstream.reason = ""
+	upstream.mu.Unlock()
+	if l, err := cache.Acquire(context.Background(), realityReq); err != nil || !l.Allowed {
+		t.Fatalf("binding-level denial on entry-hy2 poisoned sibling entry-reality: %+v %v", l, err)
+	}
+
+	cache.SyncBindings(bindings)
+	if l, err := cache.Acquire(context.Background(), hy2Req); err != nil || !l.Allowed {
+		t.Fatalf("expected SyncBindings to clear binding denial, got %+v %v", l, err)
+	}
+}

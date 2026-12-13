@@ -32,6 +32,11 @@ type admissionBindingKey struct {
 	credentialVersion string
 }
 
+type deniedBinding struct {
+	until  time.Time
+	reason string
+}
+
 type admissionCacheEntry struct {
 	lease      entrypolicy.Lease
 	cachedAt   time.Time
@@ -67,6 +72,7 @@ type CachedAdmission struct {
 	lastCleanup       time.Time
 	bindings          map[admissionBindingKey]entrypolicy.Binding
 	revoked           map[string]time.Time
+	deniedBindings    map[admissionBindingKey]deniedBinding
 	entries           map[admissionCacheKey]*admissionCacheEntry
 	inflight          map[admissionCacheKey]*admissionInflight
 	synthetic         map[string]time.Time
@@ -83,8 +89,9 @@ func NewCachedAdmission(upstream entrypolicy.Admission, ttl time.Duration) *Cach
 		maxSynthetic: admissionMaxSynthetic,
 		ctx:          ctx,
 		cancel:       cancel,
-		bindings:     make(map[admissionBindingKey]entrypolicy.Binding),
-		revoked:      make(map[string]time.Time),
+		bindings:       make(map[admissionBindingKey]entrypolicy.Binding),
+		revoked:        make(map[string]time.Time),
+		deniedBindings: make(map[admissionBindingKey]deniedBinding),
 		entries:      make(map[admissionCacheKey]*admissionCacheEntry),
 		inflight:     make(map[admissionCacheKey]*admissionInflight),
 		synthetic:    make(map[string]time.Time),
@@ -145,6 +152,7 @@ func (c *CachedAdmission) SyncBindings(bindings []entrypolicy.Binding) {
 	for acct := range activeAccounts {
 		delete(c.revoked, acct)
 	}
+	clear(c.deniedBindings)
 	c.mu.Unlock()
 }
 
@@ -208,10 +216,15 @@ func (c *CachedAdmission) maybeCleanupLocked(now time.Time) {
 		}
 	}
 
-	// 3. Evict expired account revocation entries.
+	// 3. Evict expired account revocation and per-binding denial entries.
 	for acct, until := range c.revoked {
 		if !now.Before(until) {
 			delete(c.revoked, acct)
+		}
+	}
+	for bk, d := range c.deniedBindings {
+		if !now.Before(d.until) {
+			delete(c.deniedBindings, bk)
 		}
 	}
 }
@@ -266,6 +279,17 @@ func (c *CachedAdmission) Acquire(ctx context.Context, req entrypolicy.Admission
 				return entrypolicy.Lease{Allowed: false, AccountID: b.AccountID, RouteID: b.RouteID, Reason: "account revoked"}, nil
 			}
 			delete(c.revoked, b.AccountID)
+		}
+		if d, isDenied := c.deniedBindings[bKey]; isDenied {
+			if now.Before(d.until) {
+				c.mu.Unlock()
+				reason := d.reason
+				if reason == "" {
+					reason = "binding denied"
+				}
+				return entrypolicy.Lease{Allowed: false, AccountID: b.AccountID, RouteID: b.RouteID, Reason: reason}, nil
+			}
+			delete(c.deniedBindings, bKey)
 		}
 		e, hasEntry := c.entries[key]
 		var base entrypolicy.Lease
@@ -444,10 +468,16 @@ func (c *CachedAdmission) refreshAsync(key admissionCacheKey, accountID string, 
 		}
 		return
 	}
+	bKey := admissionBindingKey{
+		entryID:           key.entryID,
+		subjectID:         key.subjectID,
+		credentialVersion: key.credentialVersion,
+	}
 	if lease.Allowed {
 		if lease.AccountID != "" {
 			delete(c.revoked, lease.AccountID)
 		}
+		delete(c.deniedBindings, bKey)
 		c.maybeCleanupLocked(now)
 		c.entries[key] = &admissionCacheEntry{
 			lease:     cloneLease(lease),
@@ -465,11 +495,21 @@ func (c *CachedAdmission) refreshAsync(key admissionCacheKey, accountID string, 
 		}
 		return
 	}
-	// Explicit account-level control-plane denial revokes locally with a bounded TTL.
-	if accountID != "" {
-		c.revoked[accountID] = now.Add(admissionRevokedTTL)
-	} else if lease.AccountID != "" {
-		c.revoked[lease.AccountID] = now.Add(admissionRevokedTTL)
+	if isAccountLevelAdmissionDenial(lease.Reason) {
+		// Explicit account-level control-plane denial revokes locally with a bounded TTL.
+		if accountID != "" {
+			c.revoked[accountID] = now.Add(admissionRevokedTTL)
+		} else if lease.AccountID != "" {
+			c.revoked[lease.AccountID] = now.Add(admissionRevokedTTL)
+		}
+	} else {
+		// Per-entry / per-route / per-binding denials (e.g. deployment-unverified,
+		// credential-revoked, route-not-entitled) must not poison other healthy
+		// entries belonging to the same account.
+		c.deniedBindings[bKey] = deniedBinding{
+			until:  now.Add(admissionRevokedTTL),
+			reason: lease.Reason,
+		}
 	}
 	delete(c.entries, key)
 }
@@ -487,7 +527,16 @@ func (c *CachedAdmission) closeRefreshProbeAsync(probe entrypolicy.AdmissionRequ
 
 func isTransientAdmissionDenial(reason string) bool {
 	switch strings.TrimSpace(strings.ToLower(reason)) {
-	case "ip-limit", "connection-limit", "presence-capacity", "quota-budget-pending":
+	case "ip-limit", "connection-limit", "presence-capacity", "quota-budget-pending", "accounting-pending":
+		return true
+	default:
+		return false
+	}
+}
+
+func isAccountLevelAdmissionDenial(reason string) bool {
+	switch strings.TrimSpace(strings.ToLower(reason)) {
+	case "disabled", "paused", "expired", "exhausted", "ambiguous", "service-missing", "unassigned", "not-started", "account revoked":
 		return true
 	default:
 		return false
