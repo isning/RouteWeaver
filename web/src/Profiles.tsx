@@ -302,6 +302,7 @@ export function ProfileEditor({
   };
   const [preview, setPreview] = useState<Preview | null>(null);
   const [error, setError] = useState<Error | null>(null);
+  const [quickPublishing, setQuickPublishing] = useState(false);
   const [errorRevision, setErrorRevision] = useState<number | null>(null);
   const editorID = useId();
   const actionControlID = (location: ActionLocation) =>
@@ -2147,11 +2148,54 @@ export function ProfileEditor({
                 submitting.current = false;
               }
             }}
-            variant="default"
-            pending={!!save.isPending}
+            variant={linkedOutputs.length > 0 ? "outline" : "default"}
+            pending={!!save.isPending && !quickPublishing}
           >
             {!persisted || changed ? "保存并检查" : "检查发布"}
           </ActionButton>
+          {linkedOutputs.length > 0 && (
+            <ActionButton
+              className="whitespace-nowrap"
+              aria-label="保存并立即发布"
+              aria-busy={quickPublishing}
+              disabled={
+                !draft.name.trim() ||
+                codeDirty ||
+                save.isPending ||
+                quickPublishing ||
+                draftConflict ||
+                !!sourceTask ||
+                unavailableSources.length > 0
+              }
+              onClick={async () => {
+                if (submitting.current || sourceOwner.current || draftConflict)
+                  return;
+                setError(null);
+                if (!checkDestinations()) return;
+                submitting.current = true;
+                setQuickPublishing(true);
+                try {
+                  if (!persisted || changed) await save.mutateAsync();
+                  for (const output of linkedOutputs) {
+                    await post<Output>(`/me/outputs/${output.id}/publish`, {});
+                  }
+                  client.invalidateQueries({ queryKey: ["outputs"] });
+                  message.success(
+                    `已保存并立即发布 ${linkedOutputs.length} 份订阅`,
+                  );
+                } catch (err) {
+                  setError(err instanceof Error ? err : new Error(String(err)));
+                } finally {
+                  setQuickPublishing(false);
+                  submitting.current = false;
+                }
+              }}
+              variant="default"
+              pending={quickPublishing}
+            >
+              保存并立即发布
+            </ActionButton>
+          )}
           </div>
         </div>
       </header>

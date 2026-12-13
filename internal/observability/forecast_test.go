@@ -56,7 +56,6 @@ func TestForecastRequiresContinuousReconciledDay(t *testing.T) {
 		change func(*observability.Report)
 	}{
 		{"restart", func(r *observability.Report) { r.Metrics.CounterEpoch = "reboot" }},
-		{"missing sequence", func(r *observability.Report) { r.Sequence++ }},
 		{"interval gap", func(r *observability.Report) { r.ObservedAt = r.ObservedAt.Add(20 * time.Minute) }},
 		{"interface reset", func(r *observability.Report) { r.Metrics.Interfaces[0].ReceiveBytes = 0 }},
 	} {

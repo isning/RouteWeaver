@@ -49,19 +49,18 @@ func Accept(s State, r Report, now time.Time) (State, Receipt, error) {
 	if s.Latest != nil {
 		prev := s.Latest.Report
 		switch {
-		case prev.Scope != r.Scope || prev.StreamEpoch != r.StreamEpoch:
-			reason = "observer_stream_changed"
-			snap.Continuity = "stream_reset"
-		case r.Sequence != prev.Sequence+1:
-			reason = "observation_sequence_gap"
-			snap.Continuity = "sequence_gap"
 		case prev.Metrics.CounterEpoch != r.Metrics.CounterEpoch:
 			reason = "node_restarted"
 			snap.Continuity = "counter_reset"
+		case prev.Scope != r.Scope:
+			reason = "observer_stream_changed"
+			snap.Continuity = "stream_reset"
 		case r.ObservedAt.Sub(prev.ObservedAt) > FreshFor:
 			reason = "observation_interval_gap"
 			snap.Continuity = "time_gap"
 		default:
+			// Same host CounterEpoch within FreshFor: Linux /proc/net/dev cumulative
+			// counters remain monotonic across agent reconnects or dropped ticks.
 			snap.Continuity = "continuous"
 			a, b := prev.Metrics, r.Metrics
 			previous := make(map[string]Interface, len(a.Interfaces))

@@ -1841,7 +1841,11 @@ func ValidateRuleResource(r RuleResource) error {
 		if f.Format == "mrs" && f.Behavior == "classical" {
 			return fmt.Errorf("resource formats[%d] mrs cannot use classical behavior", i)
 		}
-		if f.Revision == "" || !digestPattern.MatchString(f.Digest) {
+		if f.Location == "remote" && r.UpdatePolicy == "follow" {
+			if f.Digest != "" && !digestPattern.MatchString(f.Digest) {
+				return fmt.Errorf("resource formats[%d] digest must be a valid SHA-256 hex string", i)
+			}
+		} else if f.Revision == "" || !digestPattern.MatchString(f.Digest) {
 			return fmt.Errorf("resource formats[%d] revision and accepted SHA-256 digest required", i)
 		}
 		switch f.Location {

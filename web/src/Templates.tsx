@@ -928,6 +928,39 @@ export function TemplatesPage({ admin = false }: { admin?: boolean }) {
                   />
                 </label>
               ))}
+              {!!updateSpec?.resourceSlots?.length && (
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <span className="text-xs font-medium text-muted-foreground">
+                    规则资源绑定（{updateSpec.resourceSlots.length} 项）
+                  </span>
+                  <ActionButton
+                    size="sm"
+                    variant="outline"
+                    className="h-7 min-h-7 text-xs"
+                    onClick={() => {
+                      editUpdate();
+                      const pool = currentProfile?.ir.resources || [];
+                      const byId = new Map(pool.map((r) => [r.id, r.id]));
+                      const next = { ...updateBindings.resources };
+                      let matched = 0;
+                      for (const slot of updateSpec.resourceSlots || []) {
+                        const hit =
+                          byId.get(slot.id) ??
+                          byId.get(`res-${slot.id}`) ??
+                          byId.get(`rs-${slot.id}`);
+                        if (hit) {
+                          next[slot.id] = hit;
+                          matched++;
+                        }
+                      }
+                      setUpdateBindings({ ...updateBindings, resources: next });
+                      message.success(`已自动匹配 ${matched} / ${updateSpec.resourceSlots?.length || 0} 项规则资源`);
+                    }}
+                  >
+                    按 ID 自动匹配资源
+                  </ActionButton>
+                </div>
+              )}
               {updateSpec?.resourceSlots?.map((slot) => (
                 <label
                   className="standalone-label grid min-w-0 gap-2 text-sm font-medium"

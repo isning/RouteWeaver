@@ -161,13 +161,17 @@ export function ServerResourceOverview({ host, onOpenResources }: { host: HostRe
               {!provider?.observedAt && plan.mode !== "unlimited" && <p>尚未校准本周期已用流量</p>}
               {plan.expiresAt && <p>服务到期 {dateLabel(plan.expiresAt)}</p>}
             </>}
+            {providerNeedsReview && (
+              <div className="mt-2 space-y-2 rounded-md border border-warning/40 bg-warning/10 p-2.5 text-xs text-foreground">
+                <p className="min-w-0 break-words">{reasonLabel(provider!.statusReason)}</p>
+                <ActionButton variant="outline" size="sm" className="h-7 min-h-7 text-xs" onClick={onOpenResources}>
+                  更新已用流量
+                </ActionButton>
+              </div>
+            )}
           </Metric>
         </div>}
         {stale && <p className="text-xs text-muted-foreground">无法确认这些数据反映最近 15 分钟的情况，请刷新后再查看。</p>}
-        {providerNeedsReview && <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-muted p-3 text-sm">
-          <p className="min-w-0 break-words">{reasonLabel(provider!.statusReason)}</p>
-          <ActionButton variant="ghost" size="sm" onClick={onOpenResources}>校准供应商用量</ActionButton>
-        </div>}
     </Section>
     {data && Boolean(sample || data.config.observerKind === "host-agent" || data.config.observerInstanceId) && (
       <ResourceHistory key={host.id} nodeId={host.id} latest={sample} />

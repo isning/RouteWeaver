@@ -1197,39 +1197,45 @@ export function ResourcesPage() {
                       </div>
                     )}
 
-                    <div className="grid gap-3 sm:grid-cols-[140px_minmax(0,1fr)]">
-                      <label className="grid gap-1.5 text-sm">
-                        <span className="font-medium">版本标识</span>
-                        <Input
-                          aria-label={`格式 ${idx + 1} 版本标识`}
-                          value={entry.revision ?? ""}
-                          onChange={(e) => {
-                            updateFormats(
-                              formats.map((item, i) =>
-                                i === idx ? { ...item, revision: e.target.value } : item,
-                              ),
-                            );
-                          }}
-                        />
-                      </label>
-                      <label className="grid gap-1.5 text-sm">
-                        <span className="font-medium">SHA-256 校验值</span>
-                        <Input
-                          aria-label={`格式 ${idx + 1} SHA-256 校验值`}
-                          placeholder="64 位十六进制 SHA-256"
-                          className="font-mono text-xs"
-                          value={entry.digest ?? ""}
-                          onChange={(e) => {
-                            cancelInspection();
-                            updateFormats(
-                              formats.map((item, i) =>
-                                i === idx ? { ...item, digest: e.target.value } : item,
-                              ),
-                            );
-                          }}
-                        />
-                      </label>
-                    </div>
+                    <details className="rounded-md border bg-background/60 px-3 py-2">
+                      <summary className="cursor-pointer text-xs font-medium text-muted-foreground select-none">
+                        高级：版本标识与 SHA-256 校验（远程跟随更新时可选）
+                      </summary>
+                      <div className="mt-2.5 grid gap-3 sm:grid-cols-[140px_minmax(0,1fr)]">
+                        <label className="grid gap-1.5 text-sm">
+                          <span className="font-medium">版本标识</span>
+                          <Input
+                            aria-label={`格式 ${idx + 1} 版本标识`}
+                            placeholder="默认 follow"
+                            value={entry.revision ?? ""}
+                            onChange={(e) => {
+                              updateFormats(
+                                formats.map((item, i) =>
+                                  i === idx ? { ...item, revision: e.target.value } : item,
+                                ),
+                              );
+                            }}
+                          />
+                        </label>
+                        <label className="grid gap-1.5 text-sm">
+                          <span className="font-medium">SHA-256 校验值</span>
+                          <Input
+                            aria-label={`格式 ${idx + 1} SHA-256 校验值`}
+                            placeholder="留空则跳过静态校验；或填写 64 位十六进制"
+                            className="font-mono text-xs"
+                            value={entry.digest ?? ""}
+                            onChange={(e) => {
+                              cancelInspection();
+                              updateFormats(
+                                formats.map((item, i) =>
+                                  i === idx ? { ...item, digest: e.target.value } : item,
+                                ),
+                              );
+                            }}
+                          />
+                        </label>
+                      </div>
+                    </details>
                   </div>
                 );
               })}

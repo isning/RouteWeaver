@@ -355,6 +355,14 @@ func (h *server) authenticate(next http.Handler) http.Handler {
 		if strings.HasPrefix(header, "Bearer ") && len(h.opts.AdminToken) >= 32 && subtle.ConstantTimeCompare([]byte(strings.TrimPrefix(header, "Bearer ")), []byte(h.opts.AdminToken)) == 1 {
 			p.Account = store.Account{ID: "operator", Name: "Operator", Role: "admin"}
 			p.Bearer = true
+			if actAs := strings.TrimSpace(r.Header.Get("X-RouteWeaver-Owner")); actAs != "" && actAs != "operator" {
+				var target store.Account
+				if err := h.s.Get("accounts", actAs, &target); err != nil {
+					fail(w, 404, "unknown X-RouteWeaver-Owner account")
+					return
+				}
+				p.Account = target
+			}
 		} else {
 			cookie, e := r.Cookie("routeweaver_session")
 			if e != nil {

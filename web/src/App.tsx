@@ -253,24 +253,22 @@ const navigationGroups: {
   adminOnly?: boolean;
   discoverable?: boolean;
 }[] = [
-  { label: "订阅与分流", pages: ["overview", "subscriptions"], discoverable: true },
   {
-    label: "订阅素材",
-    pages: ["sources", "collections", "resources", "templates"],
+    label: "订阅与分流",
+    pages: ["overview", "subscriptions", "resources", "sources", "collections", "templates"],
+    discoverable: true,
   },
   {
-    label: "网络资源",
-    pages: ["servers", "published-routes", "nodes"],
+    label: "节点与线路",
+    pages: ["servers", "published-routes", "fleet", "nodes"],
     discoverable: true,
     adminOnly: true,
   },
-  { label: "用户与权限", pages: ["users", "services"], adminOnly: true },
   {
-    label: "运维与设置",
-    pages: ["fleet", "activity", "notifications", "settings"],
+    label: "系统管理",
+    pages: ["users", "services", "settings", "notifications", "activity", "legacy-routes"],
     adminOnly: true,
   },
-  { label: "连接诊断", pages: ["legacy-routes"], adminOnly: true },
 ];
 const quickJumpKeywords: Partial<Record<Page, string[]>> = {
   overview: ["overview", "首页", "概览", "额度", "用量", "在线设备", "ip"],

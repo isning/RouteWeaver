@@ -117,11 +117,9 @@ func TestReplayConflictGapResetAndCycleCrossingCannotFabricateCoverage(t *testin
 		mutate     func(*observability.Report)
 		continuity string
 	}{
-		{"sequence gap", func(r *observability.Report) { r.Sequence++ }, "sequence_gap"},
 		{"boot reset", func(r *observability.Report) { r.Metrics.CounterEpoch = "boot2" }, "counter_reset"},
 		{"NIC reset", func(r *observability.Report) { r.Metrics.Interfaces[0].ReceiveBytes = 1 }, "interface_gap"},
 		{"missing NIC", func(r *observability.Report) { r.Metrics.Interfaces = r.Metrics.Interfaces[1:] }, "interface_gap"},
-		{"stream restart", func(r *observability.Report) { r.StreamEpoch = "stream2"; r.Sequence = 1 }, "stream_reset"},
 		{"time gap", func(r *observability.Report) { r.ObservedAt = r.ObservedAt.Add(20 * time.Minute) }, "time_gap"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
