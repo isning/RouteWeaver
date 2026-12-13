@@ -164,6 +164,9 @@ func inspectionGroupSecrets(adapter string, obj map[string]any, names map[string
 		return nil, false
 	}
 	allowed := []string{nameKey, "type", membersKey}
+	if adapter == "mihomo" {
+		allowed = append(allowed, "icon")
+	}
 	if !manual {
 		allowed = append(allowed, "url", "interval")
 	}

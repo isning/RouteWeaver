@@ -194,7 +194,8 @@ type PolicyGroup struct {
 	Kind                   string          `json:"kind"` // manual, url-test, fallback, load-balance
 	Members                []ActionRef     `json:"members"`
 	Dynamic                *EndpointFilter `json:"dynamic,omitempty"`
-	EmptyFallback          string          `json:"emptyFallback,omitempty"` // "", "direct"
+	EmptyFallback          string          `json:"emptyFallback,omitempty"` // "", "direct", "omit"
+	Icon                   string          `json:"icon,omitempty"`
 	TestURL                string          `json:"testUrl,omitempty"`
 	IntervalSeconds        int             `json:"intervalSeconds,omitempty"`
 	ToleranceMS            int             `json:"toleranceMs,omitempty"`

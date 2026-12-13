@@ -552,6 +552,7 @@ export interface Group {
   members: ActionRef[];
   dynamic?: EndpointFilter;
   emptyFallback?: string;
+  icon?: string;
   testUrl?: string;
   intervalSeconds?: number;
   toleranceMs?: number;

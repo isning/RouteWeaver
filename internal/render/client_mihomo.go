@@ -247,6 +247,9 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 		}
 		resolved = filteredResolved
 		group := map[string]any{"name": names[g.ID], "type": kind, "proxies": members}
+		if g.Icon != "" {
+			group["icon"] = g.Icon
+		}
 		if g.Kind != "manual" {
 			group["url"] = g.TestURL
 			group["interval"] = g.IntervalSeconds

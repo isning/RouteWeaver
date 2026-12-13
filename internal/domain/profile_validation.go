@@ -1310,11 +1310,20 @@ func ValidateClientProfile(p ClientProfileIR) error {
 				return fmt.Errorf("groups[%d].dynamic: %w", i, err)
 			}
 		}
-		if g.EmptyFallback != "" && g.EmptyFallback != "direct" {
+		if g.EmptyFallback != "" && g.EmptyFallback != "direct" && g.EmptyFallback != "omit" {
 			return fmt.Errorf("groups[%d].emptyFallback: unsupported empty fallback %q", i, g.EmptyFallback)
 		}
+		if g.Icon != "" {
+			if strings.ContainsAny(g.Icon, " \t\r\n") {
+				return fmt.Errorf("groups[%d].icon: invalid whitespace in icon URI", i)
+			}
+			u, err := url.Parse(g.Icon)
+			if err != nil || ((u.Scheme != "https" && u.Scheme != "http" && u.Scheme != "data") || ((u.Scheme == "https" || u.Scheme == "http") && u.Host == "")) {
+				return fmt.Errorf("groups[%d].icon: must be an http(s) URL or data URI", i)
+			}
+		}
 		members := ResolveGroupMembers(g, p.Endpoints)
-		if len(members) == 0 {
+		if len(members) == 0 && g.EmptyFallback != "omit" {
 			return fmt.Errorf("groups[%d]: no members after selection", i)
 		}
 		for _, m := range members {
@@ -1554,6 +1563,89 @@ func ResolveGroupMembers(g PolicyGroup, endpoints []ClientEndpoint) []ActionRef 
 		out = append(out, ActionRef{Kind: "direct"})
 	}
 	return out
+}
+
+// PruneOmittedGroups removes PolicyGroups configured with EmptyFallback=="omit"
+// that resolve to zero members (transitively across parent groups) and strips
+// references to omitted groups from surviving groups, rules, resources, and
+// DefaultAction — matching Sub-Store-style dynamic regional group pruning.
+func PruneOmittedGroups(p ClientProfileIR) ClientProfileIR {
+	omitted := map[string]bool{}
+	for {
+		changed := false
+		for _, g := range p.Groups {
+			if omitted[g.ID] || g.EmptyFallback != "omit" {
+				continue
+			}
+			resolved := ResolveGroupMembers(g, p.Endpoints)
+			live := 0
+			for _, m := range resolved {
+				if m.Kind == "group" && omitted[m.Ref] {
+					continue
+				}
+				live++
+			}
+			if live == 0 {
+				omitted[g.ID] = true
+				changed = true
+			}
+		}
+		if !changed {
+			break
+		}
+	}
+	if len(omitted) == 0 {
+		return p
+	}
+	fallbackDefault := p.DefaultAction
+	if fallbackDefault.Kind == "group" && omitted[fallbackDefault.Ref] {
+		fallbackDefault = ActionRef{Kind: "direct"}
+	}
+	p.DefaultAction = fallbackDefault
+
+	keptGroups := make([]PolicyGroup, 0, len(p.Groups)-len(omitted))
+	for _, g := range p.Groups {
+		if omitted[g.ID] {
+			continue
+		}
+		if len(g.Members) > 0 {
+			nextMembers := make([]ActionRef, 0, len(g.Members))
+			for _, m := range g.Members {
+				if m.Kind == "group" && omitted[m.Ref] {
+					continue
+				}
+				nextMembers = append(nextMembers, m)
+			}
+			g.Members = nextMembers
+		}
+		if len(ResolveGroupMembers(g, p.Endpoints)) == 0 {
+			g.Members = []ActionRef{{Kind: "direct"}}
+		}
+		keptGroups = append(keptGroups, g)
+	}
+	p.Groups = keptGroups
+
+	if len(p.Rules) > 0 {
+		nextRules := make([]PolicyRule, len(p.Rules))
+		for i, r := range p.Rules {
+			if r.Action.Kind == "group" && omitted[r.Action.Ref] {
+				r.Action = fallbackDefault
+			}
+			nextRules[i] = r
+		}
+		p.Rules = nextRules
+	}
+	if len(p.Resources) > 0 {
+		nextRes := make([]RuleResource, len(p.Resources))
+		for i, res := range p.Resources {
+			if res.DownloadVia != nil && res.DownloadVia.Kind == "group" && omitted[res.DownloadVia.Ref] {
+				res.DownloadVia = nil
+			}
+			nextRes[i] = res
+		}
+		p.Resources = nextRes
+	}
+	return p
 }
 
 func validateMatch(m MatchExpression, resources map[string]bool, depth int) error {

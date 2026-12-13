@@ -49,6 +49,7 @@ type Group struct {
 	Members         []domain.ActionRef `json:"members"`
 	Dynamic         *Filter            `json:"dynamic,omitempty"`
 	EmptyFallback   string             `json:"emptyFallback,omitempty"`
+	Icon            string             `json:"icon,omitempty"`
 	IntervalSeconds int                `json:"intervalSeconds,omitempty"`
 	ToleranceMS     int                `json:"toleranceMs,omitempty"`
 	Strategy        string             `json:"strategy,omitempty"`
@@ -225,7 +226,7 @@ func (s Spec) Instantiate(local domain.ClientProfileIR, b Bindings) (domain.Clie
 		}
 	}
 	for _, g := range s.Groups {
-		d := domain.PolicyGroup{ID: g.ID, Name: g.Name, Kind: g.Kind, Members: clone(g.Members), EmptyFallback: g.EmptyFallback, IntervalSeconds: g.IntervalSeconds, ToleranceMS: g.ToleranceMS, Strategy: g.Strategy}
+		d := domain.PolicyGroup{ID: g.ID, Name: g.Name, Kind: g.Kind, Members: clone(g.Members), EmptyFallback: g.EmptyFallback, Icon: g.Icon, IntervalSeconds: g.IntervalSeconds, ToleranceMS: g.ToleranceMS, Strategy: g.Strategy}
 		if g.Dynamic != nil {
 			f := g.Dynamic.domain()
 			d.Dynamic = &f
@@ -283,7 +284,7 @@ func SanitizeProfile(p domain.ClientProfileIR) (Spec, error) {
 		}
 	}
 	for _, g := range p.Groups {
-		v := Group{ID: g.ID, Name: g.Name, Kind: g.Kind, Members: clone(g.Members), EmptyFallback: g.EmptyFallback, IntervalSeconds: g.IntervalSeconds, ToleranceMS: g.ToleranceMS, Strategy: g.Strategy}
+		v := Group{ID: g.ID, Name: g.Name, Kind: g.Kind, Members: clone(g.Members), EmptyFallback: g.EmptyFallback, Icon: g.Icon, IntervalSeconds: g.IntervalSeconds, ToleranceMS: g.ToleranceMS, Strategy: g.Strategy}
 		if g.Dynamic != nil {
 			f, e := filter(*g.Dynamic)
 			if e != nil {

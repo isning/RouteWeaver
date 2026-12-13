@@ -163,7 +163,7 @@ func (r *ClientRegistry) render(p domain.ClientProfileIR, target Target, mode Ou
 				g.XrayFallbackEndpointID = ""
 			}
 			resolved := domain.ResolveGroupMembers(g, p.Endpoints)
-			if len(resolved) == 0 {
+			if len(resolved) == 0 && g.EmptyFallback != "omit" {
 				g.Dynamic = nil
 				g.Members = []domain.ActionRef{{Kind: "direct"}}
 				resolved = g.Members
@@ -206,6 +206,7 @@ func (r *ClientRegistry) render(p domain.ClientProfileIR, target Target, mode Ou
 			p.Resources = filteredResources
 		}
 	}
+	p = domain.PruneOmittedGroups(p)
 	for i, g := range p.Groups {
 		if g.XrayFallbackEndpointID != "" && c.AdapterID != "xray" {
 			return ClientResult{}, fmt.Errorf("GROUP_FALLBACK_UNSUPPORTED: groups[%d] use an Xray-only fallback endpoint", i)
