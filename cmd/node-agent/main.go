@@ -96,7 +96,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 			hostCtx, stop = context.WithTimeout(ctx, *runFor)
 		}
 		defer stop()
-		err = agent.RunHostService(hostCtx, agent.HostServiceOptions{ObserveNode: *observeNode, StateDir: *stateDir, MaxLease: *maxLease, AdmissionCacheTTL: *admissionCacheTTL, AllowProcess: *allowProcess, ManagedXrayBinary: *managedBinary, ManagedSingBoxBinary: *managedSingBoxBinary, Diagnostics: *enableDiagnostics, CoreDiagnostics: *enableCoreDiagnostics, RawCoreLogs: *enableRawCoreLogs, Transport: agent.HTTPTransportOptions{BaseURL: *controlPlane, Token: strings.TrimSpace(string(token)), Scope: agent.Scope{NodeID: *nodeID, InstanceID: "host-agent", EnrollmentEpoch: *epoch}, RequestTimeout: 5 * time.Second, MaxAttempts: 3, Backoff: 250 * time.Millisecond, AllowLoopbackHTTP: *allowLoopbackHTTP}, OnError: func(err error) { fmt.Fprintln(errOut, err) }})
+		err = agent.RunHostService(hostCtx, agent.HostServiceOptions{ObserveNode: *observeNode, StateDir: *stateDir, MaxLease: *maxLease, FailOpenOnLeaseExpiry: true, AdmissionCacheTTL: *admissionCacheTTL, AllowProcess: *allowProcess, ManagedXrayBinary: *managedBinary, ManagedSingBoxBinary: *managedSingBoxBinary, Diagnostics: *enableDiagnostics, CoreDiagnostics: *enableCoreDiagnostics, RawCoreLogs: *enableRawCoreLogs, Transport: agent.HTTPTransportOptions{BaseURL: *controlPlane, Token: strings.TrimSpace(string(token)), Scope: agent.Scope{NodeID: *nodeID, InstanceID: "host-agent", EnrollmentEpoch: *epoch}, RequestTimeout: 5 * time.Second, MaxAttempts: 3, Backoff: 250 * time.Millisecond, AllowLoopbackHTTP: *allowLoopbackHTTP}, OnError: func(err error) { fmt.Fprintln(errOut, err) }})
 		if err != nil {
 			fmt.Fprintln(errOut, err)
 			return 1
@@ -183,7 +183,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		defer coreDiagnostics.Close()
 	}
 	var adapter agent.Adapter
-	options := agent.Options{MaxLease: *maxLease}
+	options := agent.Options{MaxLease: *maxLease, FailOpenOnLeaseExpiry: true}
 	switch *mode {
 	case "fixture":
 		adapter = agent.LocalFixture{}

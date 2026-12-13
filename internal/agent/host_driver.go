@@ -36,9 +36,10 @@ type HostDriverOptions struct {
 	ObserveHost      func(context.Context) error
 	NodeID           string
 	EnrollmentEpoch  string
-	PollInterval     time.Duration
-	ShutdownTimeout  time.Duration
-	StartInstance    func(context.Context, controlprotocol.HostAssignment) error
+	PollInterval          time.Duration
+	ShutdownTimeout       time.Duration
+	FailOpenOnLeaseExpiry bool
+	StartInstance         func(context.Context, controlprotocol.HostAssignment) error
 	OnInstanceError  func(string, error)
 	OnTransportError func(error)
 }
@@ -138,7 +139,7 @@ func RunHostDriver(parent context.Context, tr HostControlPlaneTransport, o HostD
 			if result.err != nil && worker.pending == nil && ctx.Err() == nil && o.OnInstanceError != nil {
 				o.OnInstanceError(result.id, result.err)
 			}
-			if worker.pending != nil && time.Now().Before(expires) && ctx.Err() == nil {
+			if worker.pending != nil && (o.FailOpenOnLeaseExpiry || time.Now().Before(expires)) && ctx.Err() == nil {
 				next := *worker.pending
 				delete(workers, result.id)
 				start(next, 0)
@@ -152,12 +153,12 @@ func RunHostDriver(parent context.Context, tr HostControlPlaneTransport, o HostD
 				worker.nextRetry = time.Now().Add(hostWorkerBackoff(worker.failures, o.PollInterval))
 			}
 		case <-timer.C:
-			if !expires.IsZero() && !time.Now().Before(expires) {
+			if !o.FailOpenOnLeaseExpiry && !expires.IsZero() && !time.Now().Before(expires) {
 				return stopAll()
 			}
 			pollCtx := ctx
 			stopPoll := func() {}
-			if !expires.IsZero() {
+			if !o.FailOpenOnLeaseExpiry && !expires.IsZero() {
 				pollCtx, stopPoll = context.WithDeadline(ctx, expires)
 			}
 			manifest, err := tr.ReceiveHostAssignments(pollCtx)
@@ -178,20 +179,28 @@ func RunHostDriver(parent context.Context, tr HostControlPlaneTransport, o HostD
 					o.OnTransportError(err)
 				}
 				// An accepted authority deadline is independent of successful polling.
-				if !expires.IsZero() && !time.Now().Before(expires) {
+				if !o.FailOpenOnLeaseExpiry && !expires.IsZero() && !time.Now().Before(expires) {
 					return stopAll()
 				}
-				timer.Reset(hostPollDelay(o.PollInterval, expires))
+				if o.FailOpenOnLeaseExpiry {
+					timer.Reset(o.PollInterval)
+				} else {
+					timer.Reset(hostPollDelay(o.PollInterval, expires))
+				}
 				continue
 			}
 			if err = validateHostAssignments(manifest, o); err != nil {
 				if o.OnTransportError != nil {
 					o.OnTransportError(err)
 				}
-				if !expires.IsZero() && !time.Now().Before(expires) {
+				if !o.FailOpenOnLeaseExpiry && !expires.IsZero() && !time.Now().Before(expires) {
 					return stopAll()
 				}
-				timer.Reset(hostPollDelay(o.PollInterval, expires))
+				if o.FailOpenOnLeaseExpiry {
+					timer.Reset(o.PollInterval)
+				} else {
+					timer.Reset(hostPollDelay(o.PollInterval, expires))
+				}
 				continue
 			}
 			expires = manifest.ExpiresAt

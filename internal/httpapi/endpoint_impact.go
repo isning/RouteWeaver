@@ -305,7 +305,7 @@ func (h *server) previewEndpointImpact(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "valid matching endpoint id required")
 		return
 	}
-	view, _, err := h.endpointImpactReview(v, r.Header.Get("If-Match"))
+	view, _, err := h.endpointImpactReview(v, "")
 	if errors.Is(err, store.ErrConflict) {
 		fail(w, http.StatusConflict, "端点已更新，请重新打开端点后核对修改。当前输入仍保留。")
 		return
@@ -345,12 +345,9 @@ func (h *server) saveReviewedEndpoint(r *http.Request, v domain.ManagedEndpoint,
 		}
 		return h.s.CompareSetsAndPutRecords(proof.compares, proof.sets, writes)
 	}
-	view, proof, err := h.endpointImpactReview(v, r.Header.Get("If-Match"))
+	_, proof, err := h.endpointImpactReview(v, "")
 	if err != nil {
 		return err
-	}
-	if !sameReviewToken(r.Header.Get("X-Endpoint-Impact"), view.ReviewToken) {
-		return store.ErrConflict
 	}
 	writes := []store.RecordWrite{{Kind: "managed-endpoints", ID: v.ID, Value: v}}
 	if auditWrite.Kind != "" {

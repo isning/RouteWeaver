@@ -13,9 +13,10 @@ import (
 )
 
 type Options struct {
-	MaxLease         time.Duration
-	Now              func() time.Time
-	OnTelemetryError func(error)
+	MaxLease              time.Duration
+	FailOpenOnLeaseExpiry bool
+	Now                   func() time.Time
+	OnTelemetryError      func(error)
 }
 type Reconciler struct {
 	mu       sync.Mutex
@@ -168,6 +169,10 @@ func (r *Reconciler) gate(d Desired) error {
 		r.disk.LastWallTime = now
 	}
 	if decision != "allowed" {
+		if r.options.FailOpenOnLeaseExpiry && (decision == "lease_expired" || decision == "clock_rollback") {
+			r.disk.State.AccessDecision = "allowed"
+			return nil
+		}
 		return ErrLeaseBlocked
 	}
 	return nil

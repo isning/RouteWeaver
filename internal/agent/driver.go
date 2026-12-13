@@ -145,14 +145,25 @@ func RunDriver(parent context.Context, r *Reconciler, tr ControlPlaneTransport, 
 	} else {
 		close(coreDiagnosticDone)
 	}
+	desiredDone := make(chan struct{})
+	firstPollDone := make(chan struct{})
 	go func() {
-		defer close(workerDone)
-		var nextHeartbeat time.Time
-		tick := time.NewTicker(o.PollInterval)
-		defer tick.Stop()
+		defer close(desiredDone)
+		firstSignaled := false
+		signalFirst := func() {
+			if !firstSignaled {
+				firstSignaled = true
+				close(firstPollDone)
+			}
+		}
+		defer signalFirst()
 		for {
+			started := time.Now()
 			desired, err := tr.ReceiveDesired(ctx, scope, r.State().HighestAccepted)
 			reportError(err)
+			if ctx.Err() != nil {
+				return
+			}
 			if err == nil && desired != nil {
 				delivery := desiredDelivery{desired: *desired, done: make(chan State, 1)}
 				select {
@@ -165,7 +176,48 @@ func RunDriver(parent context.Context, r *Reconciler, tr ControlPlaneTransport, 
 				case <-ctx.Done():
 					return
 				}
+				signalFirst()
+				// Immediately report the applied observation back to the control plane
+				// so synchronous apply waits complete without waiting for the telemetry tick.
+				reply := make(chan observationDelivery, 1)
+				select {
+				case observations <- reply:
+				case <-ctx.Done():
+					return
+				}
+				select {
+				case report := <-reply:
+					if report.err != nil {
+						reportError(report.err)
+					} else if report.state.Desired != nil {
+						reportError(tr.ReportObservation(ctx, scope, report.state))
+					}
+				case <-ctx.Done():
+					return
+				}
+				continue
 			}
+			signalFirst()
+			if err != nil || time.Since(started) < 100*time.Millisecond {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(o.PollInterval):
+				}
+			}
+		}
+	}()
+	go func() {
+		defer close(workerDone)
+		select {
+		case <-firstPollDone:
+		case <-ctx.Done():
+			return
+		}
+		var nextHeartbeat time.Time
+		tick := time.NewTicker(o.PollInterval)
+		defer tick.Stop()
+		for {
 			if ctx.Err() != nil {
 				return
 			}
@@ -304,6 +356,11 @@ loop:
 	}
 	cancel()
 	var workerErr error
+	select {
+	case <-desiredDone:
+	case <-time.After(5 * time.Second):
+		workerErr = errors.New("desired poller did not quiesce on cancellation")
+	}
 	select {
 	case <-workerDone:
 	case <-time.After(5 * time.Second):

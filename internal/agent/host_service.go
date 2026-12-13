@@ -15,8 +15,9 @@ type HostServiceOptions struct {
 	ObserveNode          bool
 	StateDir             string
 	Transport            HTTPTransportOptions
-	MaxLease             time.Duration
-	AdmissionCacheTTL    time.Duration
+	MaxLease              time.Duration
+	FailOpenOnLeaseExpiry bool
+	AdmissionCacheTTL     time.Duration
 	AllowProcess         bool
 	ManagedXrayBinary    string
 	ManagedSingBoxBinary string
@@ -88,7 +89,7 @@ func RunHostService(ctx context.Context, o HostServiceOptions) error {
 		}
 		observeHost = func(ctx context.Context) error { return observer.Observe(ctx, transport) }
 	}
-	return RunHostDriver(ctx, transport, HostDriverOptions{ObserveHost: observeHost, NodeID: identity.NodeID, EnrollmentEpoch: identity.EnrollmentEpoch, PollInterval: time.Second, ShutdownTimeout: 30 * time.Second, OnTransportError: o.OnError, OnInstanceError: func(id string, err error) {
+	return RunHostDriver(ctx, transport, HostDriverOptions{ObserveHost: observeHost, NodeID: identity.NodeID, EnrollmentEpoch: identity.EnrollmentEpoch, PollInterval: time.Second, ShutdownTimeout: 30 * time.Second, FailOpenOnLeaseExpiry: o.FailOpenOnLeaseExpiry, OnTransportError: o.OnError, OnInstanceError: func(id string, err error) {
 		if o.OnError != nil {
 			o.OnError(hostWorkerError(id, err))
 		}
@@ -99,7 +100,7 @@ func RunHostService(ctx context.Context, o HostServiceOptions) error {
 func runHostInstance(ctx context.Context, root string, o HostServiceOptions, a controlprotocol.HostAssignment) error {
 	stateDir := filepath.Join(root, "instances", a.Instance.ID, a.Scope.EnrollmentEpoch)
 	registry := NewRegistry()
-	options := Options{MaxLease: o.MaxLease}
+	options := Options{MaxLease: o.MaxLease, FailOpenOnLeaseExpiry: o.FailOpenOnLeaseExpiry}
 	transportOptions := o.Transport
 	transportOptions.Token = a.Token
 	transportOptions.Scope = a.Scope

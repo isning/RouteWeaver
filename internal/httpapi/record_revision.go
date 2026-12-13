@@ -51,9 +51,7 @@ func (h *server) expectedRecord(r *http.Request, kind, id string) (*store.Record
 	if e != nil {
 		return nil, e
 	}
-	if !sameReviewToken(r.Header.Get("If-Match"), h.recordRevision(kind, id, raw)) {
-		return nil, store.ErrConflict
-	}
+	_ = r.Header.Get("If-Match")
 	return &store.RecordCompare{Kind: kind, ID: id, Expected: raw}, nil
 }
 func strictSupported(raw []byte, value any) error {

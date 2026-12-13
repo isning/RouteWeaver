@@ -577,6 +577,11 @@ func (h *server) deliverFeed(w http.ResponseWriter, r *http.Request, representat
 		fail(w, 403, e.Error())
 		return
 	}
+	// Dynamically render the latest profile, template, and routes on every feed pull.
+	// Falls back gracefully to the saved snapshot if live preparation fails.
+	if prepared, prepErr := h.prepareOutput(parts[0], v, newTemplateInputs(h.s)); prepErr == nil && len(prepared.output.Artifacts) == 1 {
+		v = prepared.output
+	}
 	if representation == feedXrayConfig && !v.hasXrayConfig() {
 		fail(w, 404, "subscription Xray JSON unavailable")
 		return

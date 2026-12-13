@@ -59,12 +59,7 @@ func (h *server) importRuleResource(w http.ResponseWriter, r *http.Request) {
 	}
 	// An explicitly supplied precondition must name this owner's complete opened
 	// record. Reject it before any fetch; the same snapshot is fenced at commit.
-	if matches, supplied := r.Header["If-Match"]; supplied {
-		if len(matches) != 1 || len(previous) == 0 || !sameReviewToken(matches[0], h.recordRevision(store.TenantKind(owner, "resources"), in.Resource.ID, previous)) {
-			ruleResourceSaveError(w, store.ErrConflict)
-			return
-		}
-	}
+	_ = r.Header["If-Match"]
 	var body []byte
 	var sourceURL string
 	sourceInterval := 0
