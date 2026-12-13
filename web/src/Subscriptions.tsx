@@ -4,8 +4,6 @@ import type { AccessSubscription as AccessSubscriptionComponent } from "./Subscr
 import { previewUsesBundle, PublicationTechnicalPreview } from "./SubscriptionPreview";
 export { previewUsesBundle, PublicationTechnicalPreview } from "./SubscriptionPreview";
 import { SubscriptionStart } from "./ui-patterns/subscription-start";
-import { IndependentOutputCreate, IndependentOutputTasks } from "./IndependentOutputPublication";
-import { meteringReasonCopyForRole } from "./metering-copy";
 import {
   Table, TableHeader, TableBody, TableRow, TableHead, TableCell,
 } from "@/components/ui/table";
@@ -1519,7 +1517,6 @@ export function SubscriptionsPage({
       <div className="@container/subscription-tasks min-w-0">
       <div className={cn("grid min-w-0 items-start gap-6", view === "overview" && availableRoutes && "@min-[62rem]/subscription-tasks:grid-cols-[minmax(0,1fr)_16rem]")}>
       <div className="subscription-task-main min-w-0 space-y-6">
-      <IndependentOutputTasks search={search} statusFilter={status} />
       <section
         aria-label={
           view === "outputs" ? "客户端订阅清单" : "分流配置与客户端订阅"
@@ -2245,12 +2242,10 @@ export function PublishOutput({
   onRepair?: (issue: MissingActionReference) => void;
   suspended?: boolean;
 }) {
-  const isAdmin = useOptionalSessionAccess()?.snapshot.session?.user.role === "admin";
   const [form] = useForm();
   const client = useQueryClient();
   const message = toast;
   const [created, setCreated] = useState<Output | null>(null);
-  const [independentLocked, setIndependentLocked] = useState(false);
   const [preview, setPreview] = useState<Preview | null>(null);
   const creationWasUncertain = useRef(false);
   const [pendingCreation, setPendingCreation] = useState<
@@ -2291,10 +2286,6 @@ export function PublishOutput({
       ? { profile, profileRead, writeReady }
       : lastPresentation.current;
   const displayProfile = presentation.profile;
-  const platformOnly = !!displayProfile?.platformEntryIds?.length && !displayProfile?.sourceIds?.length && !displayProfile?.collectionId && !displayProfile?.ir?.endpoints?.some(endpoint => endpoint.origin === "imported");
-  const metering = preview?.independentMetering;
-  const independent = metering?.required === true || (metering?.required !== false && platformOnly);
-  const independentReady = metering?.required === true && metering.available === true;
 
 
   const displayRead = presentation.profileRead;
@@ -2493,7 +2484,7 @@ export function PublishOutput({
   }, [suspended]);
   const busy = inspect.isPending || mutation.isPending || recover.isPending;
   const bundlePreview = previewUsesBundle(preview);
-  const locked = busy || !!pendingCreation || independentLocked;
+  const locked = busy || !!pendingCreation;
   const pendingTransportError =
     !!pendingCreation &&
     mutation.error instanceof APIError &&
@@ -2582,7 +2573,6 @@ export function PublishOutput({
     if (!profile) return;
     outputID.current = newID("output");
     creationWasUncertain.current = false;
-    setIndependentLocked(false);
     mutation.reset();
     inspect.reset();
     recover.reset();
@@ -2710,14 +2700,6 @@ export function PublishOutput({
                 >
                   重试上次发布
                 </ActionButton>
-              ) : independent && reviewedCreation ? (
-                <IndependentOutputCreate
-                  key={`${reviewedCreation.id}:${preview?.previewDigest || "direct"}`}
-                  creation={{ ...reviewedCreation, ...(preview?.previewDigest ? { previewDigest: preview.previewDigest } : {}) }}
-                  enabled={!busy && presentation.writeReady && independentReady}
-                  onLocked={setIndependentLocked}
-                  onAccepted={() => { toast.success("创建请求已提交，可在订阅页查看进度"); onClose(); }}
-                />
               ) : (
                 <ActionButton
                   key="confirm-publication"
@@ -2780,7 +2762,7 @@ export function PublishOutput({
             setPreview(null);
           }}
           onFinish={() =>
-            !independent && mutation.mutate({
+            mutation.mutate({
               retry: pendingCreation || undefined,
               owner: opening.current,
             })
@@ -2837,13 +2819,6 @@ export function PublishOutput({
           )}
           {pendingCreation && (
             <h2 className="mb-4 font-medium">本次发布的选项</h2>
-          )}
-          {preview && independent && (
-            <div className="space-y-2 rounded-lg border p-3">
-              <p className="text-sm font-medium">按订阅单独计量</p>
-              <p className="text-sm text-muted-foreground">会生成连接凭据并重载相关服务器，现有连接可能短暂中断。</p>
-              {!independentReady && <Notice tone="warning">{meteringReasonCopyForRole(metering?.reason, isAdmin)}</Notice>}
-            </div>
           )}
           <AppField
             name="name"

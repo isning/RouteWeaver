@@ -86,7 +86,6 @@ async function check(
       if (path === "/api/me/openvpn-entries") return json([]);
       if (path === "/api/me/profiles")
         return json(profileRecord ? [profileRecord] : []);
-      if (method === "GET" && path === "/api/me/outputs/independent") return json({ items: [] });
       if (path === "/api/me/outputs") return json([output]);
       if (path === "/api/me/profiles/profile/preview")
         return json({
@@ -146,13 +145,12 @@ it("states the accepted-source scope beside an unchanged configuration text resu
     within(dialog).getByText("生成的配置文本与已发布版本相同。"),
   ).toBeTruthy();
   expect(within(dialog).getByText(scopeNote)).toBeTruthy();
-  expect(requests).toHaveLength(8);
+  expect(requests).toHaveLength(7);
   expect(requests.map(({ method, path }) => `${method} ${path}`).sort()).toEqual([
     "GET /api/me/openvpn-entries",
     "GET /api/me/outputs",
     "GET /api/me/outputs",
     "GET /api/me/outputs",
-    "GET /api/me/outputs/independent",
     "GET /api/me/overview",
     "GET /api/me/profiles",
     "POST /api/me/profiles/profile/preview",

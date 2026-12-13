@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-func TestAttributedPlatformSnapshotCapturesOnlyOwnerIntentAndExtraEvidence(t *testing.T) {
+func TestAttributedPlatformSnapshotCapturesOnlyOwnerAndExtraEvidence(t *testing.T) {
 	s, now := platformSnapshotFixture(t)
 	put := func(kind, id string, v any) {
 		t.Helper()
@@ -16,11 +16,11 @@ func TestAttributedPlatformSnapshotCapturesOnlyOwnerIntentAndExtraEvidence(t *te
 			t.Fatal(e)
 		}
 	}
-	extra := []string{"entry-admission-bindings", "output-attribution-claims", "core-instances", "node-observability", TenantKind("owner", "output-attribution-intents")}
+	extra := []string{"entry-admission-bindings", "output-attribution-claims", "core-instances", "node-observability"}
 	for _, kind := range extra {
 		put(kind, "evidence", map[string]string{"value": "v1"})
 	}
-	put(TenantKind("other", "output-attribution-intents"), "secret", map[string]string{"value": "other"})
+	put(TenantKind("other", "outputs"), "secret", map[string]string{"value": "other"})
 	b := 2 << 20
 	p, e := s.AttributedPlatformComparisonSnapshot(context.Background(), "owner", now, &b)
 	if e != nil {
@@ -40,10 +40,10 @@ func TestAttributedPlatformSnapshotCapturesOnlyOwnerIntentAndExtraEvidence(t *te
 		}
 	}
 	var value any
-	if e = p.TenantGet("other", "output-attribution-intents", "secret", &value); !errors.Is(e, ErrPlatformComparisonUnavailable) {
+	if e = p.TenantGet("other", "outputs", "secret", &value); !errors.Is(e, ErrPlatformComparisonUnavailable) {
 		t.Fatal("cross-owner read", e)
 	}
-	if _, e = p.List(TenantKind("other", "output-attribution-intents")); !errors.Is(e, ErrPlatformComparisonUnavailable) {
+	if _, e = p.List(TenantKind("other", "outputs")); !errors.Is(e, ErrPlatformComparisonUnavailable) {
 		t.Fatal("cross-owner list", e)
 	}
 	for _, kind := range extra {
@@ -68,7 +68,7 @@ func TestAttributedPlatformSnapshotCapturesOnlyOwnerIntentAndExtraEvidence(t *te
 }
 
 func TestAttributedPlatformSnapshotExtraGrowthDoesNotAffectOrdinary(t *testing.T) {
-	for _, kind := range []string{"entry-admission-bindings", "output-attribution-claims", "core-instances", "node-observability", TenantKind("owner", "output-attribution-intents")} {
+	for _, kind := range []string{"entry-admission-bindings", "output-attribution-claims", "core-instances", "node-observability"} {
 		t.Run(kind, func(t *testing.T) {
 			s, now := platformSnapshotFixture(t)
 			before := capturePlatform(t, s, now)
@@ -88,6 +88,7 @@ func TestAttributedPlatformSnapshotExtraGrowthDoesNotAffectOrdinary(t *testing.T
 		})
 	}
 }
+
 func TestAttributedPlatformSnapshotByteAndSharedBudgets(t *testing.T) {
 	for _, mode := range []string{"record", "shared", "other-owner"} {
 		t.Run(mode, func(t *testing.T) {
@@ -103,7 +104,7 @@ func TestAttributedPlatformSnapshotByteAndSharedBudgets(t *testing.T) {
 			}
 			if mode == "other-owner" {
 				for i := 0; i < 70; i++ {
-					if e := s.TenantPut("other", "output-attribution-intents", fmt.Sprint(i), strings.Repeat("x", 65536)); e != nil {
+					if e := s.TenantPut("other", "outputs", fmt.Sprint(i), strings.Repeat("x", 65536)); e != nil {
 						t.Fatal(e)
 					}
 				}

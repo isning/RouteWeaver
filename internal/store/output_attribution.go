@@ -1,21 +1,27 @@
 package store
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"routeweaver/internal/domain"
 	"routeweaver/internal/service"
+	"strings"
 	"time"
 )
 
-type outputAttributionIntent struct {
-	Revision string `json:"revision"`
-	State    string `json:"state"`
+type attributedOutputSummary struct {
+	ID          string `json:"id"`
+	Status      string `json:"status"`
+	Attribution *struct {
+		Revision string            `json:"revision"`
+		Grants   map[string]string `json:"grants"`
+	} `json:"attribution,omitempty"`
 }
 
-// Claims contain no credentials. They are immutable provenance snapshots, not
-// authorization to publish a deployment or to expose an output.
+// OutputAttributionClaim is an immutable provenance snapshot without raw secrets.
 type OutputAttributionClaim struct {
 	Binding EntryAdmissionBinding `json:"binding"`
 }
@@ -37,128 +43,248 @@ func (s *Store) outputAttributionEligibleTx(tx *sql.Tx, b EntryAdmissionBinding,
 	if claim.Binding != b {
 		return ErrConflict
 	}
-	var intent outputAttributionIntent
-	if err := s.getTx(tx, TenantKind(b.UserID, "output-attribution-intents"), b.OutputID, &intent); err != nil {
+	var out attributedOutputSummary
+	if err := s.getTx(tx, TenantKind(b.UserID, "outputs"), b.OutputID, &out); err != nil {
 		return err
 	}
-	if intent.Revision != b.OutputRevision || intent.State != "published" {
+	if out.ID != b.OutputID || out.Status != "published" || out.Attribution == nil || out.Attribution.Revision != b.OutputRevision {
 		return ErrConflict
 	}
 	return nil
 }
 
-// ComparePolicyAndPutAttributedRecords provisions new bindings only against an
-// existing owner-scoped reservation. All grant/deployment writes, immutable
-// claims, bindings, and policy comparisons commit or roll back together.
-// The caller must separately fence inventory, deployment and credential inputs.
-// This helper does not publish a deployment and cannot upgrade a legacy binding.
-func (s *Store) ComparePolicyAndPutAttributedRecords(expected service.EffectivePolicy, outputID, revision string, bindings []EntryAdmissionBinding, compares []RecordCompare, writes []RecordWrite) error {
-	if !domain.ValidID(expected.UserID) || !domain.ValidID(outputID) || !domain.ValidID(revision) || len(bindings) == 0 || len(bindings) > 100 {
-		return fmt.Errorf("bounded complete output attribution required")
+// CompareOutputWithAttributionAndToken commits a subscription record, bearer
+// token transition, optional new per-subscription attribution bindings/claims,
+// and companion route/grant/revocation writes in a single atomic transaction.
+func (s *Store) CompareOutputWithAttributionAndToken(
+	owner, outputID string,
+	expectedOutput, value any,
+	indexKind, oldDigest, newDigest, recordID string,
+	expectedPolicy *service.EffectivePolicy,
+	attributionRevision string,
+	newBindings []EntryAdmissionBinding,
+	inputs []RecordCompare,
+	sets []RecordSetCompare,
+	extraWrites []RecordWrite,
+) error {
+	if !domain.ValidID(owner) || !domain.ValidID(outputID) {
+		return fmt.Errorf("valid owner and output id required")
 	}
+	if len(newBindings) > 0 {
+		if expectedPolicy == nil || expectedPolicy.UserID != owner || !domain.ValidID(attributionRevision) || len(newBindings) > 100 {
+			return fmt.Errorf("bounded complete output attribution required")
+		}
+	}
+	outputKind := TenantKind(owner, "outputs")
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	tx, err := s.db.Begin()
+	tx, err := s.beginWriteTx()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err = tx.Exec(`UPDATE counters SET value=value WHERE kind='admission-lock'`); err != nil {
+
+	if expectedPolicy != nil {
+		if _, err = tx.Exec(`UPDATE counters SET value=value WHERE kind='admission-lock'`); err != nil {
+			return err
+		}
+		actual, err := s.effectivePolicyTx(tx, expectedPolicy.UserID, time.Now().UTC())
+		if err != nil {
+			return err
+		}
+		if actual.Status != "active" || !effectivePolicyEqual(actual, *expectedPolicy) {
+			return ErrConflict
+		}
+	}
+
+	compares := append([]RecordCompare{{Kind: outputKind, ID: outputID, Expected: expectedOutput}}, inputs...)
+	if err = s.compareRecordsTx(tx, compares, sets); err != nil {
 		return err
 	}
-	actual, err := s.effectivePolicyTx(tx, expected.UserID, time.Now().UTC())
-	if err != nil {
-		return err
+
+	writes := make([]RecordWrite, 0, 1+len(extraWrites)+len(newBindings)*2)
+	writes = append(writes, RecordWrite{Kind: outputKind, ID: outputID, Value: value})
+	writes = append(writes, extraWrites...)
+
+	if len(newBindings) > 0 {
+		writes, err = s.prepareOutputAttributionWritesTx(tx, *expectedPolicy, outputID, attributionRevision, newBindings, writes)
+		if err != nil {
+			return err
+		}
+	} else {
+		seen := make(map[string]bool, len(writes))
+		for _, w := range writes {
+			key := w.Kind + "\x00" + w.ID
+			if seen[key] || w.Kind == "output-attribution-claims" || w.Kind == "entry-admission-bindings" {
+				return ErrConflict
+			}
+			seen[key] = true
+		}
 	}
-	if actual.Status != "active" || !effectivePolicyEqual(actual, expected) {
-		return ErrConflict
-	}
-	if err = s.compareRecordsTx(tx, compares, nil); err != nil {
-		return err
-	}
-	all, err := s.prepareOutputAttributionWritesTx(tx, expected, outputID, revision, bindings, writes)
-	if err != nil {
-		return err
-	}
-	for _, w := range all {
+
+	for _, w := range writes {
 		if err = s.putTx(tx, w.Kind, w.ID, w.Value); err != nil {
+			return err
+		}
+	}
+
+	effectiveRecordID := recordID
+	if effectiveRecordID == "" {
+		effectiveRecordID = tokenRecordID(outputKind, outputID)
+	}
+	if oldDigest != "" {
+		if _, err = tx.Exec(`DELETE FROM token_index WHERE kind=? AND digest=? AND record_id=?`, indexKind, oldDigest, effectiveRecordID); err != nil {
+			return err
+		}
+	}
+	if newDigest != "" {
+		if _, err = tx.Exec(`INSERT INTO token_index(kind,digest,record_id) VALUES(?,?,?)`, indexKind, newDigest, effectiveRecordID); err != nil {
 			return err
 		}
 	}
 	return tx.Commit()
 }
 
-// prepareOutputAttributionWritesTx is for the atomic service-migration publisher.
-// Its caller must acquire the writer lock and fence the current effective policy
-// before calling, then commit these returned records with desired generations.
+// CompareMutateWithToken atomically fences the primary record and extra
+// compares/sets, applies companion writes (e.g. revoking owned sub-grants and
+// cleaning ForwardingPath hops), updates or deletes the primary record, deletes
+// optional companion records, and updates token_index.
+func (s *Store) CompareMutateWithToken(
+	kind, id string,
+	expected, value any,
+	deletePrimary bool,
+	indexKind, oldDigest, newDigest, recordID string,
+	extraCompares []RecordCompare,
+	sets []RecordSetCompare,
+	extraWrites []RecordWrite,
+	optionalDeletes []RecordDelete,
+) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.beginWriteTx()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	compares := append([]RecordCompare{{Kind: kind, ID: id, Expected: expected}}, extraCompares...)
+	if err = s.compareRecordsTx(tx, compares, sets); err != nil {
+		return err
+	}
+	for _, w := range extraWrites {
+		if w.Kind == kind && w.ID == id {
+			return ErrConflict
+		}
+		if err = s.putTx(tx, w.Kind, w.ID, w.Value); err != nil {
+			return err
+		}
+	}
+	if deletePrimary {
+		n, err := s.deleteTx(tx, kind, id)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return ErrNotFound
+		}
+	} else {
+		if err = s.putTx(tx, kind, id, value); err != nil {
+			return err
+		}
+	}
+	for _, opt := range optionalDeletes {
+		if _, err = s.deleteTx(tx, opt.Kind, opt.ID); err != nil {
+			return err
+		}
+	}
+	effectiveRecordID := recordID
+	if effectiveRecordID == "" {
+		effectiveRecordID = tokenRecordID(kind, id)
+	}
+	if oldDigest != "" {
+		if _, err = tx.Exec(`DELETE FROM token_index WHERE kind=? AND digest=? AND record_id=?`, indexKind, oldDigest, effectiveRecordID); err != nil {
+			return err
+		}
+	}
+	if newDigest != "" {
+		if _, err = tx.Exec(`INSERT INTO token_index(kind,digest,record_id) VALUES(?,?,?)`, indexKind, newDigest, effectiveRecordID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 func (s *Store) prepareOutputAttributionWritesTx(tx *sql.Tx, expected service.EffectivePolicy, outputID, revision string, bindings []EntryAdmissionBinding, writes []RecordWrite) ([]RecordWrite, error) {
 	if !domain.ValidID(expected.UserID) || !domain.ValidID(outputID) || !domain.ValidID(revision) || len(bindings) == 0 || len(bindings) > 100 {
 		return nil, fmt.Errorf("bounded complete output attribution required")
 	}
-	var err error
-	var intent outputAttributionIntent
-	if err = s.getTx(tx, TenantKind(expected.UserID, "output-attribution-intents"), outputID, &intent); err != nil {
-		return nil, err
-	}
-	if intent.Revision != revision || (intent.State != "reserved" && intent.State != "provisioning") {
-		return nil, ErrConflict
-	}
-	// Reject duplicate caller writes and any attempt to replace generated claims.
-	keys := map[string]bool{}
+	outputKind := TenantKind(expected.UserID, "outputs")
+	hasPublishedOutput := false
+	keys := make(map[string]bool, len(writes)+len(bindings)*2)
 	for _, w := range writes {
 		key := w.Kind + "\x00" + w.ID
 		if keys[key] || w.Kind == "output-attribution-claims" || w.Kind == "entry-admission-bindings" {
 			return nil, ErrConflict
 		}
 		keys[key] = true
-		if w.Kind == TenantKind(expected.UserID, "output-attribution-intents") && w.ID == outputID {
-			raw, e := json.Marshal(w.Value)
-			if e != nil {
-				return nil, e
+		if w.Kind == outputKind && w.ID == outputID {
+			raw, err := json.Marshal(w.Value)
+			if err != nil {
+				return nil, err
 			}
-			var next outputAttributionIntent
-			if json.Unmarshal(raw, &next) != nil || next.Revision != revision || next.State != "provisioning" {
+			var out attributedOutputSummary
+			if json.Unmarshal(raw, &out) != nil || out.ID != outputID || out.Status != "published" || out.Attribution == nil || out.Attribution.Revision != revision {
 				return nil, ErrConflict
 			}
+			hasPublishedOutput = true
 		}
 	}
-	generated := []RecordWrite{}
+	if !hasPublishedOutput {
+		var out attributedOutputSummary
+		if err := s.getTx(tx, outputKind, outputID, &out); err != nil {
+			return nil, err
+		}
+		if out.ID != outputID || out.Status != "published" || out.Attribution == nil || out.Attribution.Revision != revision {
+			return nil, ErrConflict
+		}
+	}
+
+	generated := make([]RecordWrite, 0, len(bindings)*2)
 	for _, b := range bindings {
 		if b.UserID != expected.UserID || b.OutputID != outputID || b.OutputRevision != revision || !expected.AllowsRoute(b.RouteID) {
 			return nil, ErrConflict
 		}
-		record, e := EntryAdmissionBindingRecord(b)
-		if e != nil {
-			return nil, e
+		record, err := EntryAdmissionBindingRecord(b)
+		if err != nil {
+			return nil, err
 		}
 		if keys[record.Kind+"\x00"+record.ID] {
 			return nil, ErrConflict
 		}
 		keys[record.Kind+"\x00"+record.ID] = true
-		// No legacy migration and no mutation of previously claimed principals.
 		var old json.RawMessage
-		if e = s.getTx(tx, record.Kind, record.ID, &old); e != ErrNotFound {
-			if e == nil {
+		if err = s.getTx(tx, record.Kind, record.ID, &old); err != ErrNotFound {
+			if err == nil {
 				return nil, ErrConflict
 			}
-			return nil, e
+			return nil, err
 		}
-		if e = s.getTx(tx, "output-attribution-claims", record.ID, &old); e != ErrNotFound {
-			if e == nil {
+		if err = s.getTx(tx, "output-attribution-claims", record.ID, &old); err != ErrNotFound {
+			if err == nil {
 				return nil, ErrConflict
 			}
-			return nil, e
+			return nil, err
 		}
 		var instance domain.CoreInstance
-		if e = s.getTx(tx, "core-instances", b.InstanceID, &instance); e != nil {
-			return nil, e
+		if err = s.getTx(tx, "core-instances", b.InstanceID, &instance); err != nil {
+			return nil, err
 		}
 		if !domain.IsManagedServerAdapter(instance.AdapterID) {
 			return nil, fmt.Errorf("attribution requires managed entry runtime")
 		}
 		var endpoint domain.ManagedEndpoint
-		if e = s.getTx(tx, "managed-endpoints", b.EntryID, &endpoint); e != nil {
-			return nil, e
+		if err = s.getTx(tx, "managed-endpoints", b.EntryID, &endpoint); err != nil {
+			return nil, err
 		}
 		if endpoint.InstanceID != b.InstanceID {
 			return nil, ErrConflict
@@ -167,12 +293,12 @@ func (s *Store) prepareOutputAttributionWritesTx(tx *sql.Tx, expected service.Ef
 		found := false
 		for _, w := range writes {
 			if w.Kind == TenantKind(b.UserID, "platform-entries") && w.ID == b.GrantID {
-				raw, e := json.Marshal(w.Value)
-				if e != nil {
-					return nil, e
+				raw, mErr := json.Marshal(w.Value)
+				if mErr != nil {
+					return nil, mErr
 				}
-				if e = json.Unmarshal(raw, &g); e != nil {
-					return nil, e
+				if uErr := json.Unmarshal(raw, &g); uErr != nil {
+					return nil, uErr
 				}
 				found = true
 			}
@@ -180,11 +306,11 @@ func (s *Store) prepareOutputAttributionWritesTx(tx *sql.Tx, expected service.Ef
 		if !found {
 			return nil, ErrConflict
 		}
-		if e = s.getTx(tx, TenantKind(b.UserID, "platform-entries"), b.GrantID, &old); e != ErrNotFound {
-			if e == nil {
+		if err = s.getTx(tx, TenantKind(b.UserID, "platform-entries"), b.GrantID, &old); err != ErrNotFound {
+			if err == nil {
 				return nil, ErrConflict
 			}
-			return nil, e
+			return nil, err
 		}
 		if g.Revoked || g.ID != b.GrantID || g.UserID != b.UserID || g.RouteID != b.RouteID || g.PublishedRouteID != b.RouteID || g.SubjectID != b.SubjectID || g.CredentialVersion != b.CredentialVersion || g.DeploymentID == "" || g.OutputID != outputID || g.OutputRevision != revision {
 			return nil, ErrConflict
@@ -200,31 +326,206 @@ func (s *Store) CompareServicePolicyAndGenerateRecords(fence ServicePolicyFence,
 	return s.compareSetsAndGenerateRecords(kind, ids, compares, sets, build, &fence)
 }
 
-// CompareAttributedServicePolicyAndGenerateRecords commits attribution and
-// every instance's desired generation in one transaction. Its callback is pure.
-func (s *Store) CompareAttributedServicePolicyAndGenerateRecords(fence ServicePolicyFence, ownerPolicy service.EffectivePolicy, outputID, revision, kind string, ids []string, bindings []EntryAdmissionBinding, compares []RecordCompare, sets []RecordSetCompare, build func(map[string]uint64) ([]RecordWrite, error)) (map[string]uint64, error) {
-	ownerFenced := false
-	for _, c := range fence.Checks {
-		if c.Policy.UserID == ownerPolicy.UserID {
-			if !effectivePolicyEqual(c.Policy, ownerPolicy) {
-				return nil, ErrConflict
-			}
-			routes := map[string]bool{}
-			for _, r := range c.RouteIDs {
-				routes[r] = true
-			}
-			for _, b := range bindings {
-				if !routes[b.RouteID] {
-					return nil, ErrConflict
+func legacyTransitConnectorID(subjectID, endpointID string) string {
+	sum := sha256.Sum256([]byte(subjectID + ":" + endpointID))
+	return "transit_" + base64.RawURLEncoding.EncodeToString(sum[:18])
+}
+
+// PurgeLegacyAttributionState deletes removed split-subsystem record kinds
+// (output-attribution-intents, output-attribution-queue, principal-delegations,
+// principal-provisioning-locks, principal-service-migrations), strips stale
+// migrationId fields from agent-service-intents, and marks orphan unrevoked
+// per-output sub-grants as revoked while removing their principals from
+// forwarding-paths.
+func (s *Store) PurgeLegacyAttributionState() (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.beginWriteTx()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+
+	cleaned := 0
+	rows, err := tx.Query(`SELECT kind, id FROM records WHERE kind IN ('output-attribution-queue','principal-delegations','principal-provisioning-locks','principal-service-migrations') OR (kind >= 'tenant/' AND kind < 'tenant0' AND kind LIKE 'tenant/%/output-attribution-intents')`)
+	if err != nil {
+		return 0, err
+	}
+	type recordRef struct{ kind, id string }
+	var toDelete []recordRef
+	for rows.Next() {
+		var r recordRef
+		if err = rows.Scan(&r.kind, &r.id); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		toDelete = append(toDelete, r)
+	}
+	if err = rows.Err(); err != nil {
+		rows.Close()
+		return 0, err
+	}
+	rows.Close()
+	for _, r := range toDelete {
+		n, err := s.deleteTx(tx, r.kind, r.id)
+		if err != nil {
+			return 0, err
+		}
+		cleaned += int(n)
+	}
+
+	// Strip legacy migrationId from agent-service-intents if present.
+	siRows, err := tx.Query(`SELECT id, data FROM records WHERE kind='agent-service-intents'`)
+	if err != nil {
+		return 0, err
+	}
+	type rawRow struct {
+		kind, id string
+		data     []byte
+	}
+	var serviceRows []rawRow
+	for siRows.Next() {
+		var r rawRow
+		r.kind = "agent-service-intents"
+		if err = siRows.Scan(&r.id, &r.data); err != nil {
+			siRows.Close()
+			return 0, err
+		}
+		serviceRows = append(serviceRows, r)
+	}
+	if err = siRows.Err(); err != nil {
+		siRows.Close()
+		return 0, err
+	}
+	siRows.Close()
+	for _, r := range serviceRows {
+		var obj map[string]any
+		if s.open(r.kind, r.id, r.data, &obj) == nil {
+			if _, has := obj["migrationId"]; has {
+				delete(obj, "migrationId")
+				if err = s.putTx(tx, r.kind, r.id, obj); err != nil {
+					return 0, err
 				}
+				cleaned++
 			}
-			ownerFenced = true
 		}
 	}
-	if !ownerFenced {
-		return nil, ErrConflict
+
+	// Scan tenant/*/platform-entries for orphan unrevoked sub-grants (outputId != "")
+	// whose owning output does not exist in published state with matching revision.
+	peRows, err := tx.Query(`SELECT kind, id, data FROM records WHERE kind >= 'tenant/' AND kind < 'tenant0' AND kind LIKE 'tenant/%/platform-entries'`)
+	if err != nil {
+		return 0, err
 	}
-	return s.compareSetsAndGenerateRecordsPrepared(kind, ids, compares, sets, build, &fence, func(tx *sql.Tx, writes []RecordWrite) ([]RecordWrite, error) {
-		return s.prepareOutputAttributionWritesTx(tx, ownerPolicy, outputID, revision, bindings, writes)
-	})
+	var entryRows []rawRow
+	for peRows.Next() {
+		var r rawRow
+		if err = peRows.Scan(&r.kind, &r.id, &r.data); err != nil {
+			peRows.Close()
+			return 0, err
+		}
+		entryRows = append(entryRows, r)
+	}
+	if err = peRows.Err(); err != nil {
+		peRows.Close()
+		return 0, err
+	}
+	peRows.Close()
+
+	dirtyPaths := map[string]*domain.ForwardingPath{}
+	now := time.Now().UTC()
+	for _, r := range entryRows {
+		owner, tail, ok := strings.Cut(strings.TrimPrefix(r.kind, "tenant/"), "/")
+		if !ok || tail != "platform-entries" || !domain.ValidID(owner) {
+			continue
+		}
+		var gMap map[string]any
+		if s.open(r.kind, r.id, r.data, &gMap) != nil {
+			continue
+		}
+		outputID, _ := gMap["outputId"].(string)
+		if outputID == "" {
+			continue
+		}
+		revoked, _ := gMap["revoked"].(bool)
+		if revoked {
+			continue
+		}
+		outputRev, _ := gMap["outputRevision"].(string)
+		var out attributedOutputSummary
+		validOwner := false
+		if s.getTx(tx, TenantKind(owner, "outputs"), outputID, &out) == nil &&
+			out.ID == outputID && out.Status == "published" &&
+			out.Attribution != nil && out.Attribution.Revision == outputRev {
+			for _, gid := range out.Attribution.Grants {
+				if gid == r.id {
+					validOwner = true
+					break
+				}
+			}
+		}
+		if validOwner {
+			continue
+		}
+		gMap["revoked"] = true
+		if err = s.putTx(tx, r.kind, r.id, gMap); err != nil {
+			return 0, err
+		}
+		cleaned++
+
+		pubRouteID, _ := gMap["publishedRouteId"].(string)
+		subjectID, _ := gMap["subjectId"].(string)
+		routeID, _ := gMap["routeId"].(string)
+		if pubRouteID == "" || subjectID == "" {
+			continue
+		}
+		fp := dirtyPaths[pubRouteID]
+		if fp == nil {
+			var loaded domain.ForwardingPath
+			if s.getTx(tx, "forwarding-paths", pubRouteID, &loaded) == nil {
+				fp = &loaded
+				dirtyPaths[pubRouteID] = fp
+			}
+		}
+		if fp != nil {
+			changed := false
+			for i := range fp.Hops {
+				hop := &fp.Hops[i]
+				filtered := hop.Principals[:0]
+				for _, pr := range hop.Principals {
+					if pr.SubjectID == subjectID && (routeID == "" || pr.RouteID == routeID) {
+						changed = true
+						continue
+					}
+					filtered = append(filtered, pr)
+				}
+				hop.Principals = filtered
+				if len(hop.Connectors) > 0 && i+1 < len(fp.Hops) && fp.Hops[i+1].Kind == domain.PublishedHopManaged {
+					targetConn := legacyTransitConnectorID(subjectID, fp.Hops[i+1].EndpointID)
+					conns := hop.Connectors[:0]
+					for _, c := range hop.Connectors {
+						if c.ID == targetConn {
+							changed = true
+							continue
+						}
+						conns = append(conns, c)
+					}
+					hop.Connectors = conns
+				}
+			}
+			if changed {
+				fp.UpdatedAt = now
+			}
+		}
+	}
+	for id, fp := range dirtyPaths {
+		if err = s.putTx(tx, "forwarding-paths", id, *fp); err != nil {
+			return 0, err
+		}
+	}
+
+	if err = tx.Commit(); err != nil {
+		return 0, err
+	}
+	return cleaned, nil
 }

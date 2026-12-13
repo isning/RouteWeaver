@@ -109,7 +109,7 @@ func (s *Store) capturePlatformComparisonSnapshot(ctx context.Context, owner str
 		kinds = append(kinds, TenantKind(owner, kind))
 	}
 	if attributed {
-		kinds = append(kinds, "entry-admission-bindings", "output-attribution-claims", "core-instances", "node-observability", TenantKind(owner, "output-attribution-intents"))
+		kinds = append(kinds, "entry-admission-bindings", "output-attribution-claims", "core-instances", "node-observability")
 	}
 	err := s.readSnapshot(ctx, func(tx *sql.Tx) error {
 		count, encryptedBytes, plainBytes := 0, 0, 0

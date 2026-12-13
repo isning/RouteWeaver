@@ -59,7 +59,7 @@ it("owns accessible loading without Suspense, ignores inactive completion and re
     vi.fn(async (url: string, init?: RequestInit) => {
       (init?.method && init.method !== "GET" ? writes : reads).push(url);
       return json(
-        url.endsWith("/overview") ? { status: "active", routes: [] } : url.endsWith("/outputs/independent") ? { items: [] } : [],
+        url.endsWith("/overview") ? { status: "active", routes: [] } : [],
       );
     }),
   );
@@ -124,7 +124,7 @@ it("a cached public module cannot start business reads while the real session bo
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string) =>
-      json(url.endsWith("/overview") ? { status: "active", routes: [] } : url.endsWith("/outputs/independent") ? { items: [] } : []),
+      json(url.endsWith("/overview") ? { status: "active", routes: [] } : []),
     ),
   );
   const primed = mount(<SubscriptionPageLoader />);
@@ -144,7 +144,7 @@ it("a cached public module cannot start business reads while the real session bo
       return url.endsWith("/auth/me")
         ? auth
         : json(
-            url.endsWith("/overview") ? { status: "active", routes: [] } : url.endsWith("/outputs/independent") ? { items: [] } : [],
+            url.endsWith("/overview") ? { status: "active", routes: [] } : [],
           );
     }),
   );
@@ -165,7 +165,6 @@ it("a cached public module cannot start business reads while the real session bo
     "/api/me/openvpn-entries",
     "/api/me/outputs",
     "/api/me/outputs",
-    "/api/me/outputs/independent",
     "/api/me/overview",
     "/api/me/profiles",
   ]);

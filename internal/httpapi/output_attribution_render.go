@@ -16,6 +16,7 @@ type attributedOutputReader struct {
 	owner               string
 	outputID            string
 	attribution         *outputAttribution
+	overlay             map[string]PublicEntryGrant
 	bestEffortUnapplied bool
 }
 
@@ -41,18 +42,25 @@ func (r attributedOutputReader) TenantGet(owner, kind, id string, out any) error
 	if src == nil {
 		src = r.inputs
 	}
-	if kind != "platform-entries" {
+	if kind != "platform-entries" || r.attribution == nil {
 		return src.TenantGet(owner, kind, id, out)
 	}
 	grantID, ok := r.attribution.Grants[id]
 	if !ok {
-		return fmt.Errorf("profile added a route without an isolated credential; create a new independently metered subscription")
+		return src.TenantGet(owner, kind, id, out)
 	}
 	var grant PublicEntryGrant
-	if err := src.TenantGet(owner, kind, grantID, &grant); err != nil {
-		return err
+	if r.overlay != nil {
+		if ov, exists := r.overlay[grantID]; exists {
+			grant = ov
+		}
 	}
-	if grant.ID != grantID || grant.UserID != owner || grant.OutputID != r.outputID || grant.OutputRevision != r.attribution.Revision || grant.PublishedRouteID == "" {
+	if grant.ID == "" {
+		if err := src.TenantGet(owner, kind, grantID, &grant); err != nil {
+			return err
+		}
+	}
+	if grant.ID != grantID || grant.UserID != owner || grant.OutputID != r.outputID || grant.OutputRevision != r.attribution.Revision || grant.PublishedRouteID == "" || (grant.ParentGrantID != "" && grant.ParentGrantID != id) {
 		return fmt.Errorf("isolated credential does not belong to this output")
 	}
 	// Profile references remain stable; access dependencies below retain the real

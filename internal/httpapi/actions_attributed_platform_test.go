@@ -2,18 +2,50 @@ package httpapi_test
 
 import (
 	"encoding/json"
+	"io"
+	"net/http"
 	"reflect"
 	"testing"
 	"time"
 
+	"routeweaver/internal/controlprotocol"
 	"routeweaver/internal/domain"
 	"routeweaver/internal/httpapi"
 	"routeweaver/internal/observability"
+	"routeweaver/internal/render"
 	"routeweaver/internal/store"
 )
 
-// Exercise actual reservation, provisioning and publication. Applied observations
-// are synthetic; no native process or production deployment runs in this test.
+func observeRotationDeploymentServices(t *testing.T, f *rotationRecoveryFixture, reqID string) {
+	t.Helper()
+	input := map[string]any{"action": "configure", "deploymentId": "rotation-path", "targetIds": []string{"rotation-core", "rotation-transit"}, "continuousService": true}
+	plan := f.postAdmin("admin/fleet-batches/preview", input)
+	input["expectedFingerprint"] = plan["fingerprint"]
+	input["leaseSeconds"] = 300
+	batch := f.postAdmin("admin/fleet-batches", input)
+	f.postAdmin("admin/fleet-batches/"+batch["id"].(string)+"/execute", map[string]any{"stage": 0, "requestId": reqID})
+	for _, id := range []string{"rotation-core", "rotation-transit"} {
+		var d controlprotocol.Desired
+		if e := f.s.Get("agent-desired", id, &d); e != nil {
+			t.Fatal(e)
+		}
+		identity := d.Identity()
+		if e := f.s.Put("agent-observations", id, controlprotocol.State{
+			Desired:       &identity,
+			Phase:         controlprotocol.ObservedConformant,
+			NativeChecked: true,
+			Observed: &controlprotocol.Observation{
+				Identity:   identity,
+				Known:      true,
+				Quiescent:  true,
+				ObservedAt: time.Now().UTC(),
+			},
+		}); e != nil {
+			t.Fatal(e)
+		}
+	}
+}
+
 func newActionsAttributedFixture(t *testing.T, extra ...string) *rotationRecoveryFixture {
 	t.Helper()
 	return newActionsAttributedFixtureFromRotation(t, newRotationRecoveryFixture(t, extra...), extra...)
@@ -31,28 +63,15 @@ func newActionsAttributedFixtureFromRotation(t *testing.T, f *rotationRecoveryFi
 			t.Fatal(err)
 		}
 	}
-	input := map[string]any{"action": "configure", "deploymentId": "rotation-path", "targetIds": []string{"rotation-core", "rotation-transit"}, "continuousService": true}
-	plan := f.postAdmin("admin/fleet-batches/preview", input)
-	input["expectedFingerprint"] = plan["fingerprint"]
-	input["leaseSeconds"] = 300
-	batch := f.postAdmin("admin/fleet-batches", input)
-	f.postAdmin("admin/fleet-batches/"+batch["id"].(string)+"/execute", map[string]any{"stage": 0, "requestId": "actions-attributed-baseline"})
-	httpapi.ObserveAttributionServicesForTest(t, f.s)
-	code, _, raw := req(t, f.admin, "PUT", f.srv.URL+"/api/server-deployments/rotation-path/principal-delegation", "", map[string]any{"enabled": true, "allowedRouteIds": []string{"rotation-line"}, "maxPrincipalsPerUser": 8, "maxPendingIntents": 2, "allowRuntimeRestart": true, "expiresAt": time.Now().Add(time.Hour)})
-	if code != 200 {
-		t.Fatal(raw)
+	observeRotationDeploymentServices(t, f, "actions-attributed-baseline")
+	code, created, raw := req(t, f.owner.c, "POST", f.srv.URL+"/api/me/outputs", f.owner.csrf, map[string]string{"id": "isolated", "name": "Independent", "profileId": "rotation-profile"})
+	if code != 201 {
+		t.Fatal(code, raw)
 	}
-	code, _, raw = req(t, f.owner.c, "POST", f.srv.URL+"/api/me/outputs/independent", f.owner.csrf, map[string]string{"id": "isolated", "name": "Independent", "profileId": "rotation-profile"})
-	if code != 202 {
-		t.Fatal(raw)
+	if created["trafficAttribution"] != "independent-managed" {
+		t.Fatalf("expected unified independent-managed attribution, got %v", created["trafficAttribution"])
 	}
-	if state := httpapi.AdvanceAttributedOutputForTest(t, f.s, f.owner.id, "isolated"); state != "provisioning" {
-		t.Fatal(state)
-	}
-	httpapi.ObserveAttributionServicesForTest(t, f.s)
-	if state := httpapi.AdvanceAttributedOutputForTest(t, f.s, f.owner.id, "isolated"); state != "published" {
-		t.Fatal(state)
-	}
+	observeRotationDeploymentServices(t, f, "actions-attributed-applied")
 	return f
 }
 
@@ -68,21 +87,24 @@ func TestActionsAttributedPlatformRealPublication(t *testing.T) {
 		if code != 200 {
 			t.Fatal(raw)
 		}
-		found := false
-		for _, x := range v["items"].([]any) {
-			i := x.(map[string]any)
-			if i["id"] == "output:isolated" && i["kind"] == "output-changed" {
-				found = true
-			}
-		}
 		deferred := false
 		for _, x := range v["uncheckedOutputs"].([]any) {
 			if x.(map[string]any)["id"] == "isolated" {
 				deferred = true
 			}
 		}
-		if found != changed || deferred != unchecked {
-			t.Fatalf("changed=%v unchecked=%v: %s", changed, unchecked, raw)
+		if deferred != unchecked {
+			t.Fatalf("unchecked=%v want=%v: %s", deferred, unchecked, raw)
+		}
+		if !unchecked {
+			got := httpapi.CompareAttributedCaptureForTest(t, f.s, f.owner.id, "isolated", func() {})
+			wantState := "unchanged"
+			if changed {
+				wantState = "changed"
+			}
+			if got["state"] != wantState {
+				t.Fatalf("state=%q want=%q (%v)", got["state"], wantState, got)
+			}
 		}
 		var saved httpapi.Output
 		if err := f.s.TenantGet(f.owner.id, "outputs", "isolated", &saved); err != nil || !reflect.DeepEqual(saved, output) {
@@ -99,7 +121,7 @@ func TestActionsAttributedPlatformRealPublication(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(t, true, false)
-	// Find the real isolated binding emitted by the provisioning transaction.
+
 	rows, err := f.s.List("entry-admission-bindings")
 	if err != nil {
 		t.Fatal(err)
@@ -110,7 +132,7 @@ func TestActionsAttributedPlatformRealPublication(t *testing.T) {
 		if json.Unmarshal(raw, &b) != nil {
 			t.Fatal("binding decode")
 		}
-		if b.OutputID == "isolated" {
+		if b.OutputID == "isolated" && !b.TransitRelay {
 			binding = b
 			break
 		}
@@ -122,7 +144,6 @@ func TestActionsAttributedPlatformRealPublication(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Each corruption must fail closed, then recover without republishing.
 	mutate := func(name, kind, id string, change func(map[string]any)) {
 		t.Helper()
 		t.Run(name, func(t *testing.T) {
@@ -161,13 +182,9 @@ func TestActionsAttributedPlatformRealPublication(t *testing.T) {
 	mutate("isolated-revoked", grantKind, binding.GrantID, func(v map[string]any) { v["revoked"] = true })
 	mutate("isolated-foreign-owner", grantKind, binding.GrantID, func(v map[string]any) { v["userId"] = f.other.id })
 	mutate("isolated-version", grantKind, binding.GrantID, func(v map[string]any) { v["outputRevision"] = "different" })
+	mutate("isolated-parent-mismatch", grantKind, binding.GrantID, func(v map[string]any) { v["parentGrantId"] = "different" })
 	mutate("binding-version", "entry-admission-bindings", record.ID, func(v map[string]any) { v["outputRevision"] = "different" })
 	mutate("claim-owner", "output-attribution-claims", record.ID, func(v map[string]any) { v["binding"].(map[string]any)["userId"] = f.other.id })
-	mutate("intent-state", store.TenantKind(f.owner.id, "output-attribution-intents"), "isolated", func(v map[string]any) { v["state"] = "cancelling" })
-	mutate("intent-version", store.TenantKind(f.owner.id, "output-attribution-intents"), "isolated", func(v map[string]any) { v["revision"] = "different" })
-	mutate("intent-mapping", store.TenantKind(f.owner.id, "output-attribution-intents"), "isolated", func(v map[string]any) {
-		v["output"].(map[string]any)["attribution"].(map[string]any)["grants"].(map[string]any)["rotation-grant"] = "different"
-	})
 
 	for _, kind := range []string{"entry-admission-bindings", "output-attribution-claims"} {
 		t.Run("missing-"+kind, func(t *testing.T) {
@@ -220,7 +237,7 @@ func TestActionsAttributedPlatformRealPublication(t *testing.T) {
 		t.Fatal(e)
 	}
 	check(t, true, false)
-	// Revocation of the original shared credential does not revoke its isolated sibling.
+
 	var original httpapi.PublicEntryGrant
 	if err := f.s.TenantGet(f.owner.id, "platform-entries", "rotation-grant", &original); err != nil {
 		t.Fatal(err)
@@ -230,14 +247,20 @@ func TestActionsAttributedPlatformRealPublication(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(t, true, false)
-	// No provider policy and advisory are supported; enforcement is deliberately deferred.
-	for _, mode := range []string{"advisory", "suspend-managed"} {
-		state := observability.State{Config: observability.Config{Provider: &observability.ProviderConfig{ExhaustionAction: mode}}}
-		if err := f.s.Put("node-observability", "rotation-host", state); err != nil {
-			t.Fatal(err)
-		}
-		check(t, mode == "advisory", mode != "advisory")
+
+	nowExhaust := time.Now().UTC()
+	exhausted := observability.State{
+		Config: observability.Config{Provider: &observability.ProviderConfig{
+			Name: "Provider", Mode: "limited", Allowance: 1, Unit: "GB",
+			CycleID: "cycle", CycleStart: nowExhaust.Add(-time.Hour), CycleEnd: nowExhaust.Add(time.Hour),
+			NotificationSource: "provider_statement", ExhaustionAction: "suspend-managed",
+		}},
+		Statement: &observability.Statement{StatementInput: observability.StatementInput{CycleID: "cycle", UsedBytes: 2 << 30, ObservedAt: nowExhaust}},
 	}
+	if err := f.s.Put("node-observability", "rotation-host", exhausted); err != nil {
+		t.Fatal(err)
+	}
+	check(t, false, true)
 
 	now := time.Now().UTC()
 	fresh := observability.State{Config: observability.Config{Provider: &observability.ProviderConfig{Name: "Provider", Mode: "limited", Allowance: 1, Unit: "GB", CycleID: "cycle", CycleStart: now.Add(-time.Hour), CycleEnd: now.Add(time.Hour), NotificationSource: "provider_statement", ExhaustionAction: "suspend-managed"}}, Statement: &observability.Statement{StatementInput: observability.StatementInput{CycleID: "cycle", UsedBytes: 10, ObservedAt: now}}}
@@ -297,4 +320,229 @@ func TestActionsAttributedMappingCannotSwapIsolatedGrants(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(false)
+}
+
+func TestUnifiedSubscriptionMeteringZeroChurnRepublishAndRevokeCleanup(t *testing.T) {
+	f := newActionsAttributedFixture(t)
+	var first httpapi.Output
+	if err := f.s.TenantGet(f.owner.id, "outputs", "isolated", &first); err != nil {
+		t.Fatal(err)
+	}
+	if first.Attribution == nil || len(first.Attribution.Grants) != 1 {
+		t.Fatalf("expected isolated sub-grant on creation, got %+v", first.Attribution)
+	}
+	subGrantID := first.Attribution.Grants["rotation-grant"]
+	attrRev := first.Attribution.Revision
+
+	// 1. Rule-only profile edit + POST /api/me/outputs/isolated/publish must reuse
+	// the exact same sub-grant and Attribution.Revision (zero credential churn).
+	var p httpapi.Profile
+	if err := f.s.TenantGet(f.owner.id, "profiles", "rotation-profile", &p); err != nil {
+		t.Fatal(err)
+	}
+	p.IR.Rules = []domain.PolicyRule{{ID: "r1", Match: domain.MatchExpression{Op: "domain", Value: "test.invalid"}, Action: domain.ActionRef{Kind: "direct"}}}
+	if err := f.s.TenantPut(f.owner.id, "profiles", p.ID, p); err != nil {
+		t.Fatal(err)
+	}
+	code, _, raw := req(t, f.owner.c, "POST", f.srv.URL+"/api/me/outputs/isolated/publish", f.owner.csrf, map[string]any{})
+	if code != 200 {
+		t.Fatal(code, raw)
+	}
+	var second httpapi.Output
+	if err := f.s.TenantGet(f.owner.id, "outputs", "isolated", &second); err != nil {
+		t.Fatal(err)
+	}
+	if second.Attribution == nil || second.Attribution.Revision != attrRev || second.Attribution.Grants["rotation-grant"] != subGrantID {
+		t.Fatalf("expected zero-churn attribution reuse (%s -> %s), got %+v", attrRev, subGrantID, second.Attribution)
+	}
+	if second.Token != first.Token {
+		t.Fatalf("expected feed token preserved on republish")
+	}
+
+	// 2. Revoking the subscription marks the owned sub-grant Revoked and strips its principal.
+	code, accessView, raw := req(t, f.owner.c, "GET", f.srv.URL+"/api/me/outputs", "", nil)
+	if code != 200 {
+		t.Fatal(code, raw)
+	}
+	var list []map[string]any
+	if err := json.Unmarshal([]byte(raw), &list); err != nil || len(list) == 0 {
+		t.Fatal(err, accessView, raw)
+	}
+	accessRev := list[0]["accessRevision"].(string)
+	revokeReq, err := http.NewRequest("POST", f.srv.URL+"/api/me/outputs/isolated/revoke", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revokeReq.Header.Set("X-CSRF-Token", f.owner.csrf)
+	revokeReq.Header.Set("If-Match", accessRev)
+	revokeResp, err := f.owner.c.Do(revokeReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawBytes, _ := io.ReadAll(revokeResp.Body)
+	revokeResp.Body.Close()
+	code, raw = revokeResp.StatusCode, string(rawBytes)
+	if code != 200 {
+		t.Fatal(code, raw)
+	}
+	var subGrant httpapi.PublicEntryGrant
+	if err := f.s.TenantGet(f.owner.id, "platform-entries", subGrantID, &subGrant); err != nil {
+		t.Fatal(err)
+	}
+	if !subGrant.Revoked {
+		t.Fatalf("expected sub-grant %s marked revoked on output revoke", subGrantID)
+	}
+	var dep httpapi.ServerDeployment
+	if err := f.s.Get("server-deployments", "rotation-path", &dep); err != nil {
+		t.Fatal(err)
+	}
+	for _, prog := range dep.IR.Programs {
+		for _, pr := range prog.Principals {
+			if pr.SubjectID == subGrant.SubjectID {
+				t.Fatalf("expected revoked sub-grant principal %s stripped from deployment", subGrant.SubjectID)
+			}
+		}
+	}
+}
+
+func TestUnifiedForwardingPathSubscriptionIndependentMeteringAndCascadeRevoke(t *testing.T) {
+	f := newPathFixture(t)
+	alice := inviteClient(t, f.s, f.srv, "fp-unified-sub-user")
+	f.addEndpoint(t, domain.ManagedEndpoint{
+		ID: "ep-fp-unified", Name: "FP VLESS", InstanceID: "core-us", Authentication: "principals",
+		Connection: domain.Connection{Protocol: "vless", Host: "127.0.0.1", Port: 19443},
+	})
+	f.call(t, "POST", "forwarding-paths", map[string]any{
+		"id": "fp-unified", "name": "Unified FP", "enabled": true, "exposure": "public",
+		"publicHost": "127.0.0.1", "publicPort": 19443,
+		"hops": []map[string]any{{"kind": "managed", "endpointId": "ep-fp-unified"}},
+	}, 200)
+
+	routeIDs := []string{"fp-unified"}
+	var entRaw json.RawMessage
+	if err := f.s.Get("entitlements", alice.id, &entRaw); err == nil {
+		var ent map[string]any
+		_ = json.Unmarshal(entRaw, &ent)
+		ent["routeIdsOverride"] = routeIDs
+		_ = f.s.Put("entitlements", alice.id, ent)
+	} else {
+		_ = f.s.Put("entitlements", alice.id, map[string]any{
+			"userId":           alice.id,
+			"startsAt":         time.Now().Add(-time.Hour),
+			"routeIdsOverride": routeIDs,
+			"cycle":            map[string]any{"mode": "none", "timezone": "UTC+8"},
+		})
+	}
+
+	baseRes := f.call(t, "POST", "forwarding-paths/fp-unified/principals", map[string]any{
+		"accountId":         alice.id,
+		"credentialVersion": "v1",
+	}, 201)
+	baseEntryID := baseRes["entryId"].(string)
+	prev := f.call(t, "GET", "instance-deployments/core-us/preview", nil, 200)
+	f.call(t, "POST", "instance-deployments/deploy", map[string]any{
+		"operationId":          "op-fp-unified-base",
+		"leaseSeconds":         300,
+		"accessAllowed":        true,
+		"quotaCertain":         true,
+		"expectedFingerprints": map[string]string{"core-us": prev["fingerprint"].(string)},
+	}, 200)
+	f.observeCurrentDesired(t, "core-us")
+
+	// Removed split endpoints must not exist.
+	code, _, _ := req(t, alice.c, "POST", f.srv.URL+"/api/me/outputs/independent", alice.csrf, map[string]any{})
+	if code != 404 && code != 405 {
+		t.Fatalf("expected /api/me/outputs/independent removed (404/405), got %d", code)
+	}
+	code, _, _ = req(t, operatorClient(), "GET", f.srv.URL+"/api/server-deployments/instdeploy_core-us/principal-delegation", "", nil)
+	if code != 404 && code != 405 {
+		t.Fatalf("expected /principal-delegation removed (404/405), got %d", code)
+	}
+
+	prof := map[string]any{
+		"id":               "prof-fp-unified",
+		"name":             "Unified Profile",
+		"platformEntryIds": []string{baseEntryID},
+		"target":           render.Target{AdapterID: "mihomo", Version: render.MihomoVersion},
+		"mode":             "nodes-only",
+		"ir":               map[string]any{"id": "prof-fp-unified", "name": "Unified Profile", "defaultAction": map[string]any{"kind": "direct"}},
+	}
+	if code, _, raw := req(t, alice.c, "POST", f.srv.URL+"/api/me/profiles", alice.csrf, prof); code != 200 {
+		t.Fatalf("save profile failed: %d %s", code, raw)
+	}
+
+	// Create two subscriptions on the same profile; each gets its own isolated UUID & meter binding.
+	code, sub1, raw1 := req(t, alice.c, "POST", f.srv.URL+"/api/me/outputs", alice.csrf, map[string]any{
+		"id": "sub-phone", "name": "Phone", "profileId": "prof-fp-unified",
+	})
+	if code != 201 || sub1["trafficAttribution"] != "independent-managed" {
+		t.Fatalf("sub-phone creation failed: %d %s", code, raw1)
+	}
+	code, sub2, raw2 := req(t, alice.c, "POST", f.srv.URL+"/api/me/outputs", alice.csrf, map[string]any{
+		"id": "sub-laptop", "name": "Laptop", "profileId": "prof-fp-unified",
+	})
+	if code != 201 || sub2["trafficAttribution"] != "independent-managed" {
+		t.Fatalf("sub-laptop creation failed: %d %s", code, raw2)
+	}
+
+	var out1, out2 httpapi.Output
+	if err := f.s.TenantGet(alice.id, "outputs", "sub-phone", &out1); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.TenantGet(alice.id, "outputs", "sub-laptop", &out2); err != nil {
+		t.Fatal(err)
+	}
+	var baseGrant, grant1, grant2 httpapi.PublicEntryGrant
+	_ = f.s.TenantGet(alice.id, "platform-entries", baseEntryID, &baseGrant)
+	_ = f.s.TenantGet(alice.id, "platform-entries", out1.Attribution.Grants[baseEntryID], &grant1)
+	_ = f.s.TenantGet(alice.id, "platform-entries", out2.Attribution.Grants[baseEntryID], &grant2)
+
+	if grant1.Connection.UUID == "" || grant2.Connection.UUID == "" ||
+		grant1.Connection.UUID == baseGrant.Connection.UUID ||
+		grant1.Connection.UUID == grant2.Connection.UUID {
+		t.Fatalf("expected distinct per-subscription UUIDs: base=%q sub1=%q sub2=%q", baseGrant.Connection.UUID, grant1.Connection.UUID, grant2.Connection.UUID)
+	}
+	if grant1.ParentGrantID != baseEntryID || grant2.ParentGrantID != baseEntryID {
+		t.Fatalf("expected ParentGrantID=%q on sub-grants, got %q and %q", baseEntryID, grant1.ParentGrantID, grant2.ParentGrantID)
+	}
+
+	// Base GET /api/me/platform-entries must hide per-subscription sub-grants.
+	code, _, entriesRaw := req(t, alice.c, "GET", f.srv.URL+"/api/me/platform-entries", "", nil)
+	if code != 200 {
+		t.Fatal(code, entriesRaw)
+	}
+	var visibleEntries []map[string]any
+	_ = json.Unmarshal([]byte(entriesRaw), &visibleEntries)
+	if len(visibleEntries) != 1 || visibleEntries[0]["id"] != baseEntryID {
+		t.Fatalf("expected only base entry visible in /api/me/platform-entries, got %s", entriesRaw)
+	}
+
+	// Deleting sub-laptop removes its principal from ForwardingPath while keeping sub-phone and base.
+	accessRev2 := sub2["accessRevision"].(string)
+	delReq, _ := http.NewRequest("DELETE", f.srv.URL+"/api/me/outputs/sub-laptop", nil)
+	delReq.Header.Set("X-CSRF-Token", alice.csrf)
+	delReq.Header.Set("If-Match", accessRev2)
+	delResp, err := alice.c.Do(delReq)
+	if err != nil || delResp.StatusCode != 200 {
+		t.Fatalf("DELETE sub-laptop failed: %v status=%v", err, delResp)
+	}
+	delResp.Body.Close()
+
+	var fpAfterDel domain.ForwardingPath
+	_ = f.s.Get("forwarding-paths", "fp-unified", &fpAfterDel)
+	if len(fpAfterDel.Hops[0].Principals) != 2 {
+		t.Fatalf("expected 2 principals (base + sub-phone) after deleting sub-laptop, got %d", len(fpAfterDel.Hops[0].Principals))
+	}
+
+	// Admin revoking the base entry cascade-revokes sub-phone's sub-grant and clears ForwardingPath principals.
+	f.call(t, "DELETE", "users/"+alice.id+"/entries/"+baseEntryID, nil, 200)
+	_ = f.s.TenantGet(alice.id, "platform-entries", grant1.ID, &grant1)
+	if !grant1.Revoked {
+		t.Fatalf("expected child sub-grant %s cascade-revoked when base entry %s was revoked", grant1.ID, baseEntryID)
+	}
+	var fpAfterCascade domain.ForwardingPath
+	_ = f.s.Get("forwarding-paths", "fp-unified", &fpAfterCascade)
+	if len(fpAfterCascade.Hops[0].Principals) != 0 {
+		t.Fatalf("expected 0 principals on ForwardingPath after base grant cascade revocation, got %+v", fpAfterCascade.Hops[0].Principals)
+	}
 }

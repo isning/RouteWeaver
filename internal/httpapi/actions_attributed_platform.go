@@ -41,16 +41,18 @@ func validComparisonAttribution(owner string, output Output, p Profile, snapshot
 	if !smallAttributionShape(output, p) {
 		return false
 	}
-	var intent attributedOutputIntent
-	if snapshot.TenantGet(owner, "output-attribution-intents", output.ID, &intent) != nil || intent.ID != output.ID || intent.Owner != owner || intent.Revision != output.Attribution.Revision || intent.State != "published" || intent.Output.ID != output.ID || !reflect.DeepEqual(intent.Output.Attribution, output.Attribution) || len(intent.Plans) != len(output.Attribution.Grants) {
+	var stored Output
+	if snapshot.TenantGet(owner, "outputs", output.ID, &stored) != nil || stored.ID != output.ID || stored.Status != "published" || !reflect.DeepEqual(stored.Attribution, output.Attribution) {
 		return false
 	}
-	seen := map[string]bool{}
-	for _, plan := range intent.Plans {
-		if seen[plan.OriginalGrantID] || output.Attribution.Grants[plan.OriginalGrantID] != plan.Grant.ID {
+	for origID, isolatedID := range output.Attribution.Grants {
+		var g PublicEntryGrant
+		if snapshot.TenantGet(owner, "platform-entries", isolatedID, &g) != nil {
 			return false
 		}
-		seen[plan.OriginalGrantID] = true
+		if g.ID != isolatedID || g.UserID != owner || g.Revoked || g.OutputID != output.ID || g.OutputRevision != output.Attribution.Revision || g.PublishedRouteID == "" || (g.ParentGrantID != "" && g.ParentGrantID != origID) {
+			return false
+		}
 	}
 	return true
 }
@@ -62,7 +64,11 @@ func (h *server) resolveAttributedComparisonEntry(owner, id string, output Outpu
 	}
 	actual := output.Attribution.Grants[id]
 	var grant PublicEntryGrant
-	if !domain.ValidID(id) || !domain.ValidID(actual) || reader.snapshot.TenantGet(owner, "platform-entries", actual, &grant) != nil || grant.ID != actual || grant.UserID != owner || grant.Revoked || grant.OutputID != output.ID || grant.OutputRevision != output.Attribution.Revision || grant.PublishedRouteID == "" || grant.PublishedRouteID != grant.RouteID {
+	if !domain.ValidID(id) || !domain.ValidID(actual) || reader.snapshot.TenantGet(owner, "platform-entries", actual, &grant) != nil || grant.ID != actual || grant.UserID != owner || grant.Revoked || grant.OutputID != output.ID || grant.OutputRevision != output.Attribution.Revision || grant.PublishedRouteID == "" || grant.PublishedRouteID != grant.RouteID || (grant.ParentGrantID != "" && grant.ParentGrantID != id) {
+		return domain.ClientEndpoint{}, unavailable
+	}
+	var stored Output
+	if reader.snapshot.TenantGet(owner, "outputs", output.ID, &stored) != nil || stored.ID != output.ID || stored.Status != "published" || stored.Attribution == nil || stored.Attribution.Revision != output.Attribution.Revision || stored.Attribution.Grants[id] != actual {
 		return domain.ClientEndpoint{}, unavailable
 	}
 	if reader.snapshot.Eligible(grant.RouteID) != nil {
@@ -76,8 +82,6 @@ func (h *server) resolveAttributedComparisonEntry(owner, id string, output Outpu
 	if err != nil {
 		return domain.ClientEndpoint{}, unavailable
 	}
-	// The snapshot's frozen path, not mutable endpoint drafts, determines the
-	// exact admitted listener identity. Never check the original shared grant.
 	expected := store.EntryAdmissionBinding{ID: grant.SubjectID, InstanceID: bundle.Entry.Program.Instance.ID, EntryID: bundle.Entry.Program.Listener.ID, SubjectID: grant.SubjectID, UserID: owner, RouteID: grant.RouteID, GrantID: actual, CredentialVersion: grant.CredentialVersion, OutputID: output.ID, OutputRevision: output.Attribution.Revision}
 	record, err := store.EntryAdmissionBindingRecord(expected)
 	if err != nil {
@@ -88,12 +92,6 @@ func (h *server) resolveAttributedComparisonEntry(owner, id string, output Outpu
 	if reader.snapshot.Get(record.Kind, record.ID, &binding) != nil || binding != expected || reader.snapshot.Get("output-attribution-claims", record.ID, &claim) != nil || claim.Binding != binding {
 		return domain.ClientEndpoint{}, unavailable
 	}
-	var intent attributedOutputIntent
-	if reader.snapshot.TenantGet(owner, "output-attribution-intents", output.ID, &intent) != nil || intent.ID != output.ID || intent.Owner != owner || intent.State != "published" || intent.Revision != output.Attribution.Revision {
-		return domain.ClientEndpoint{}, unavailable
-	}
-	// Provider evidence is read from the same bounded snapshot as the path.
-	// Reuse live policy semantics, without acquiring or settling a lease.
 	if len(bundle.Identities) != len(bundle.Programs) {
 		return domain.ClientEndpoint{}, unavailable
 	}
@@ -122,8 +120,6 @@ func (h *server) resolveAttributedComparisonEntry(owner, id string, output Outpu
 			return domain.ClientEndpoint{}, unavailable
 		}
 		if err == nil {
-			// Persisted counters are nonnegative. Be conservative if storage is
-			// damaged rather than letting subtraction invent available quota.
 			if state.Config.Provider != nil && state.Config.Provider.ExhaustionAction != "advisory" {
 				if state.ObservedNICBytes < 0 || (state.Statement != nil && state.Statement.UsedBytes < 0) || (state.Baseline != nil && (state.Baseline.UsedBytes < 0 || state.Baseline.NICBytesAtBaseline < 0 || state.Baseline.NICBytesAtBaseline > state.ObservedNICBytes)) {
 					return domain.ClientEndpoint{}, unavailable

@@ -62,7 +62,6 @@ type batchUserUpdateResponse struct {
 }
 
 func (h *server) registerAdmin(r chi.Router) {
-	h.registerPrincipalDelegationAdmin(r)
 	h.registerSubscriptionOriginAdmin(r)
 	h.registerSubscriptionDeliveryAdmin(r)
 	h.registerAccessPolicyAdmin(r)

@@ -31,6 +31,7 @@ func mixedFenceStore(t *testing.T) (*Store, *Store) {
 	}
 	return s, other
 }
+
 func mixedFenceCapture(t *testing.T, s *Store) *MixedRetargetFence {
 	t.Helper()
 	f, e := s.CaptureMixedRetargetFence(context.Background(), "target", "target", func(_, _ string, _ json.RawMessage) error { return nil })
@@ -39,21 +40,23 @@ func mixedFenceCapture(t *testing.T, s *Store) *MixedRetargetFence {
 	}
 	return f
 }
+
 func mixedFenceCommit(s *Store, f *MixedRetargetFence) error {
 	return s.CompareMixedRetargetAndPutRecords(context.Background(), f, []RecordCompare{{Kind: "published-routes", ID: "target", Expected: map[string]int{"version": 1}}, {Kind: "server-deployments", ID: "target", Expected: map[string]int{"version": 1}}}, nil, []RecordWrite{{Kind: "published-routes", ID: "target", Value: map[string]int{"version": 2}}, {Kind: "server-deployments", ID: "target", Value: map[string]int{"version": 2}}})
 }
+
 func TestMixedRetargetCanonicalMembershipFence(t *testing.T) {
 	for _, change := range []string{"new-owner", "new-unrelated-tenant-kind", "value", "delete", "global-binding", "orphan-restored-grant"} {
 		t.Run(change, func(t *testing.T) {
 			s, other := mixedFenceStore(t)
-			kind := TenantKind("owner", "output-attribution-intents")
-			if e := s.Put(kind, "intent", map[string]string{"state": "cancelled"}); e != nil {
+			kind := TenantKind("owner", "platform-entries")
+			if e := s.Put(kind, "entry", map[string]string{"outputId": "output", "revoked": "true"}); e != nil {
 				t.Fatal(e)
 			}
 			f := mixedFenceCapture(t, s)
 			switch change {
 			case "new-owner":
-				if e := other.Put(TenantKind("new-owner", "output-attribution-intents"), "new", map[string]string{"state": "reserved"}); e != nil {
+				if e := other.Put(TenantKind("new-owner", "platform-entries"), "new", map[string]string{"outputId": "out-2"}); e != nil {
 					t.Fatal(e)
 				}
 			case "new-unrelated-tenant-kind":
@@ -61,11 +64,11 @@ func TestMixedRetargetCanonicalMembershipFence(t *testing.T) {
 					t.Fatal(e)
 				}
 			case "value":
-				if e := other.Put(kind, "intent", map[string]string{"state": "published"}); e != nil {
+				if e := other.Put(kind, "entry", map[string]string{"outputId": "output", "revoked": "false"}); e != nil {
 					t.Fatal(e)
 				}
 			case "delete":
-				if e := other.Remove(kind, "intent"); e != nil {
+				if e := other.Remove(kind, "entry"); e != nil {
 					t.Fatal(e)
 				}
 			case "global-binding":
@@ -89,9 +92,10 @@ func TestMixedRetargetCanonicalMembershipFence(t *testing.T) {
 		})
 	}
 }
+
 func TestMixedRetargetClassifierCompleteAndImmutable(t *testing.T) {
 	s, _ := mixedFenceStore(t)
-	kinds := []string{TenantKind("orphan", "output-attribution-intents"), TenantKind("orphan", "platform-entries"), "entry-admission-bindings", "output-attribution-claims", "principal-service-migrations", "principal-provisioning-locks"}
+	kinds := []string{TenantKind("orphan", "platform-entries"), "entry-admission-bindings", "output-attribution-claims"}
 	for _, kind := range kinds {
 		if e := s.Put(kind, mixedFenceID(kind, "record"), map[string]string{"marker": "original"}); e != nil {
 			t.Fatal(e)
@@ -113,6 +117,7 @@ func TestMixedRetargetClassifierCompleteAndImmutable(t *testing.T) {
 		t.Fatal("classifier refusal ignored")
 	}
 }
+
 func TestMixedRetargetBudgetsAndMalformedRecords(t *testing.T) {
 	for _, mode := range []string{"tenant-metadata", "selected-count", "large-record", "total-bytes", "invalid-tenant-kind", "duplicate-json", "deep-json"} {
 		t.Run(mode, func(t *testing.T) {
@@ -131,7 +136,7 @@ func TestMixedRetargetBudgetsAndMalformedRecords(t *testing.T) {
 					}
 				}
 			case "large-record":
-				if e := s.Put(TenantKind("owner", "output-attribution-intents"), "large", map[string]string{"v": strings.Repeat("x", 64<<10)}); e != nil {
+				if e := s.Put(TenantKind("owner", "platform-entries"), "large", map[string]string{"v": strings.Repeat("x", 64<<10)}); e != nil {
 					t.Fatal(e)
 				}
 			case "total-bytes":
@@ -141,7 +146,7 @@ func TestMixedRetargetBudgetsAndMalformedRecords(t *testing.T) {
 					}
 				}
 			case "invalid-tenant-kind":
-				if e := s.Put("tenant/owner/nested/output-attribution-intents", "bad", map[string]int{"v": 1}); e != nil {
+				if e := s.Put("tenant/owner/nested/platform-entries", "bad", map[string]int{"v": 1}); e != nil {
 					t.Fatal(e)
 				}
 			case "duplicate-json":
@@ -160,6 +165,7 @@ func TestMixedRetargetBudgetsAndMalformedRecords(t *testing.T) {
 		})
 	}
 }
+
 func TestMixedRetargetUsesIndexedRangePlans(t *testing.T) {
 	s, _ := mixedFenceStore(t)
 	for _, q := range []string{`SELECT length(kind),length(id),length(data) FROM records WHERE kind >= 'tenant/' AND kind < 'tenant0' ORDER BY kind,id LIMIT 257`, `SELECT length(kind),length(id),length(data) FROM records WHERE kind='output-attribution-claims' ORDER BY kind,id LIMIT 65`} {
@@ -182,6 +188,7 @@ func TestMixedRetargetUsesIndexedRangePlans(t *testing.T) {
 		}
 	}
 }
+
 func TestMixedRetargetCannotForgeOrBroadenWriter(t *testing.T) {
 	s, other := mixedFenceStore(t)
 	if e := mixedFenceCommit(s, &MixedRetargetFence{}); !errors.Is(e, ErrMixedRetargetUnavailable) {

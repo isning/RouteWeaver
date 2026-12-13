@@ -33,7 +33,6 @@ it("offers a user-owned imported OpenVPN profile as a downloadable .ovpn file", 
     }
     const value = path === "/me/profiles" ? [profile]
       : path === "/me/overview" ? { status: "active", routes: [] }
-        : path === "/me/outputs/independent" ? { items: [] }
           : [];
     return Response.json(value);
   }));

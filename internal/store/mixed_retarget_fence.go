@@ -28,8 +28,8 @@ type mixedRetargetRecord struct {
 	raw      json.RawMessage
 }
 
-// MixedRetargetFence is immutable evidence from the canonical records, not the
-// recoverable queue. Only CaptureMixedRetargetFence can construct a valid one.
+// MixedRetargetFence is immutable evidence from the canonical records.
+// Only CaptureMixedRetargetFence can construct a valid one.
 type MixedRetargetFence struct {
 	store                 *Store
 	routeID, deploymentID string
@@ -46,7 +46,7 @@ func (f *MixedRetargetFence) Fingerprint() string {
 
 // CaptureMixedRetargetFence requires a pure, fail-closed classifier using the
 // consumer's complete domain types. It must reject unknown fields and every
-// relevant attribution reference, including terminal history and frozen plans.
+// relevant attribution reference.
 // Each raw value passed to classify is a copy, never the retained proof bytes.
 func (s *Store) CaptureMixedRetargetFence(ctx context.Context, routeID, deploymentID string, classify func(kind, id string, raw json.RawMessage) error) (*MixedRetargetFence, error) {
 	if !domain.ValidID(routeID) || !domain.ValidID(deploymentID) || classify == nil {
@@ -129,7 +129,7 @@ func (s *Store) readMixedRetargetRecords(ctx context.Context, tx *sql.Tx) ([]mix
 		return nil, err
 	}
 	globalStart := len(records)
-	for _, kind := range []string{"entry-admission-bindings", "output-attribution-claims", "principal-service-migrations", "principal-provisioning-locks"} {
+	for _, kind := range []string{"entry-admission-bindings", "output-attribution-claims"} {
 		left := mixedRetargetRows - (len(records) - globalStart)
 		if err := scan(`kind=?`, []any{kind}, left); err != nil {
 			return nil, err
@@ -144,7 +144,7 @@ func (s *Store) readMixedRetargetRecords(ctx context.Context, tx *sql.Tx) ([]mix
 			if !ok || !domain.ValidID(owner) || tail == "" || strings.Contains(tail, "/") {
 				return nil, ErrMixedRetargetUnavailable
 			}
-			include = tail == "output-attribution-intents" || tail == "platform-entries"
+			include = tail == "platform-entries"
 		}
 		if !include {
 			continue
@@ -245,7 +245,6 @@ func mixedRetargetJSON(raw []byte) bool {
 
 // CompareMixedRetargetAndPutRecords rechecks canonical membership and exact raw
 // values under the SAME writer reservation as the route/deployment mutation.
-// Neither new owners nor orphaned/restored intents can evade this fence.
 func (s *Store) CompareMixedRetargetAndPutRecords(ctx context.Context, f *MixedRetargetFence, compares []RecordCompare, sets []RecordSetCompare, writes []RecordWrite) error {
 	if f == nil || f.store != s || f.fingerprint == "" {
 		return ErrMixedRetargetUnavailable

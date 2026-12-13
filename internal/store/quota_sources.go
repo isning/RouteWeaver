@@ -209,10 +209,24 @@ func (s *Store) quotaSourcesTx(tx *sql.Tx, account string, now time.Time) (quota
 		if grant.ID != b.GrantID || grant.UserID != account || grant.RouteID != b.RouteID || grant.CredentialVersion != b.CredentialVersion || grant.SubjectID != b.SubjectID || grant.PublishedRouteID != b.RouteID || grant.DeploymentID == "" || grant.OutputID != b.OutputID || grant.OutputRevision != b.OutputRevision {
 			return quotaSourceUnavailable("legacy_or_mismatched_grant")
 		}
-		if b.TransitRelay {
-			if b.OutputID != "" {
-				return quotaSourceUnavailable("legacy_or_mismatched_grant")
+		if b.OutputID != "" {
+			var claim OutputAttributionClaim
+			key := admissionBindingKey(b.InstanceID, b.EntryID, b.SubjectID, b.CredentialVersion)
+			if e = r.read("output-attribution-claims", key, &claim); e != nil {
+				return quotaSourceFailure(e)
 			}
+			if claim.Binding != b {
+				return quotaSourceUnavailable("attribution_mismatch")
+			}
+			var out attributedOutputSummary
+			if e = r.read(TenantKind(account, "outputs"), b.OutputID, &out); e != nil {
+				return quotaSourceFailure(e)
+			}
+			if out.ID != b.OutputID || out.Status != "published" || out.Attribution == nil || out.Attribution.Revision != b.OutputRevision {
+				return quotaSourceUnavailable("attribution_pending")
+			}
+		}
+		if b.TransitRelay {
 			m, ok := manifests[b.InstanceID]
 			if !ok {
 				m, e = loadManifest(b.InstanceID)
@@ -225,23 +239,6 @@ func (s *Store) quotaSourcesTx(tx *sql.Tx, account string, now time.Time) (quota
 				return quotaSourceUnavailable("not_managed_entry")
 			}
 			continue
-		}
-		if b.OutputID != "" {
-			var claim OutputAttributionClaim
-			key := admissionBindingKey(b.InstanceID, b.EntryID, b.SubjectID, b.CredentialVersion)
-			if e = r.read("output-attribution-claims", key, &claim); e != nil {
-				return quotaSourceFailure(e)
-			}
-			if claim.Binding != b {
-				return quotaSourceUnavailable("attribution_mismatch")
-			}
-			var intent outputAttributionIntent
-			if e = r.read(TenantKind(account, "output-attribution-intents"), b.OutputID, &intent); e != nil {
-				return quotaSourceFailure(e)
-			}
-			if intent.Revision != b.OutputRevision || intent.State != "published" {
-				return quotaSourceUnavailable("attribution_pending")
-			}
 		}
 		m, ok := manifests[b.InstanceID]
 		if !ok {

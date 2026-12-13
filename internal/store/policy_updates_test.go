@@ -201,7 +201,7 @@ func TestCompareInputsAndRemoveWithTokenIsAtomic(t *testing.T) {
 
 	outKind := TenantKind("alice", "outputs")
 	devKind := TenantKind("alice", "output-devices")
-	intentKind := TenantKind("alice", "output-attribution-intents")
+	intentKind := TenantKind("alice", "output-metadata")
 	outRec := map[string]string{"id": "out-1", "tokenDigest": "tok-1"}
 	devRec := map[string]string{"id": "out-1", "count": "1"}
 	intentRec := map[string]string{"id": "out-1", "state": "cancelled"}

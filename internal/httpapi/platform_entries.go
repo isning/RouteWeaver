@@ -18,6 +18,7 @@ import (
 // Configuration records do not establish that a node has applied credentials.
 type PublicEntryGrant struct {
 	StaticPrincipal          bool                       `json:"staticPrincipal,omitempty"`
+	ParentGrantID            string                     `json:"parentGrantId,omitempty"`
 	OutputID                 string                     `json:"outputId,omitempty"`
 	OutputRevision           string                     `json:"outputRevision,omitempty"`
 	PublishedRouteID         string                     `json:"publishedRouteId,omitempty"`
@@ -52,6 +53,7 @@ type entryRevocationResponse struct {
 
 type entrySecretReveal struct {
 	StaticPrincipal          bool              `json:"staticPrincipal,omitempty"`
+	ParentGrantID            string            `json:"parentGrantId,omitempty"`
 	OutputID                 string            `json:"outputId,omitempty"`
 	OutputRevision           string            `json:"outputRevision,omitempty"`
 	PublishedRouteID         string            `json:"publishedRouteId,omitempty"`
@@ -70,7 +72,7 @@ type entrySecretReveal struct {
 
 func revealEntrySecret(v PublicEntryGrant) entrySecretReveal {
 	return entrySecretReveal{
-		StaticPrincipal: v.StaticPrincipal, OutputID: v.OutputID, OutputRevision: v.OutputRevision,
+		StaticPrincipal: v.StaticPrincipal, ParentGrantID: v.ParentGrantID, OutputID: v.OutputID, OutputRevision: v.OutputRevision,
 		PublishedRouteID: v.PublishedRouteID, SubjectID: v.SubjectID, DeploymentID: v.DeploymentID,
 		Revoked: v.Revoked, ID: v.ID, UserID: v.UserID, RouteID: v.RouteID, Name: v.Name,
 		CredentialVersion: v.CredentialVersion, Connection: v.Connection,
@@ -188,7 +190,7 @@ func (h *server) registerEntryAdmin(r chi.Router) {
 		if !decode(w, r, &v) {
 			return
 		}
-		if v.StaticPrincipal || v.PublishedRouteID != "" || v.SubjectID != "" || v.DeploymentID != "" || v.OutputID != "" || v.OutputRevision != "" {
+		if v.StaticPrincipal || v.ParentGrantID != "" || v.PublishedRouteID != "" || v.SubjectID != "" || v.DeploymentID != "" || v.OutputID != "" || v.OutputRevision != "" {
 			fail(w, 400, "managed grants must be provisioned through their published route")
 			return
 		}
@@ -483,6 +485,61 @@ func (h *server) revokeEntries(targets []entryRevocation, actor string, compares
 	deploymentIDs := []string{}
 	paths := make(map[string]*pathUpdate)
 	pathIDs := []string{}
+	// Cascade revocation to any unrevoked per-subscription sub-grants derived from
+	// revoked base entries so subscription traffic stops when the base grant is revoked.
+	seenTargets := make(map[string]bool, len(targets))
+	baseByOwner := map[string]map[string]PublicEntryGrant{}
+	for _, t := range targets {
+		seenTargets[t.kind+"\x00"+t.grant.ID] = true
+		if t.grant.OutputID == "" && !t.grant.Revoked && t.grant.UserID != "" {
+			if baseByOwner[t.grant.UserID] == nil {
+				baseByOwner[t.grant.UserID] = map[string]PublicEntryGrant{}
+			}
+			baseByOwner[t.grant.UserID][t.grant.ID] = t.grant
+		}
+	}
+	for userID, baseGrants := range baseByOwner {
+		kind := store.TenantKind(userID, "platform-entries")
+		raws, err := h.s.TenantList(userID, "platform-entries")
+		if err != nil {
+			return nil, err
+		}
+		outputsCache := map[string]*Output{}
+		for _, cRaw := range raws {
+			var child PublicEntryGrant
+			if json.Unmarshal(cRaw, &child) != nil || child.ID == "" || child.Revoked || child.OutputID == "" {
+				continue
+			}
+			if seenTargets[kind+"\x00"+child.ID] {
+				continue
+			}
+			matched := false
+			if child.ParentGrantID != "" {
+				_, matched = baseGrants[child.ParentGrantID]
+			} else {
+				outPtr, loaded := outputsCache[child.OutputID]
+				if !loaded {
+					var o Output
+					if h.s.TenantGet(userID, "outputs", child.OutputID, &o) == nil {
+						outPtr = &o
+					}
+					outputsCache[child.OutputID] = outPtr
+				}
+				if outPtr != nil && outPtr.Attribution != nil {
+					for baseID := range baseGrants {
+						if outPtr.Attribution.Grants[baseID] == child.ID {
+							matched = true
+							break
+						}
+					}
+				}
+			}
+			if matched {
+				seenTargets[kind+"\x00"+child.ID] = true
+				targets = append(targets, entryRevocation{kind: kind, raw: cRaw, grant: child})
+			}
+		}
+	}
 	var writes []store.RecordWrite
 	now := time.Now().UTC()
 	for _, target := range targets {

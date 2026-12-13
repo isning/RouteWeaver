@@ -14,8 +14,6 @@ import { list, post, request, saveRecord } from "./api";
 import { useOptionalSessionAccess } from "./SessionBoundary";
 import { clientTarget, clientTargets } from "./client-targets";
 import { ErrorNotice, QueryState } from "./components";
-import { IndependentOutputCreate } from "./IndependentOutputPublication";
-import { meteringReasonCopyForRole } from "./metering-copy";
 import { emptyProfile, newID } from "./model";
 import { invalidateOutputInputs } from "./output-comparison";
 import { sourceSelectionIssue, sourceSelectionLabel } from "./SourceSelectionIssues";
@@ -97,7 +95,6 @@ export function QuickSubscriptionDialog({
   const [savedProfile, setSavedProfile] = useState<Profile | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [reviewedCreation, setReviewedCreation] = useState<OutputCreation | null>(null);
-  const [independentLocked, setIndependentLocked] = useState(false);
 
   const cleanupOrphanProfile = (clearState = true) => {
     const orphanId = orphanProfileIdRef.current;
@@ -126,7 +123,6 @@ export function QuickSubscriptionDialog({
       setPreview(null);
       setReviewedCreation(null);
       setSavedProfile(null);
-      setIndependentLocked(false);
       return;
     }
     const seedKey = `${seed?.sourceId || ""}:${seed?.collectionId || ""}`;
@@ -138,7 +134,6 @@ export function QuickSubscriptionDialog({
     setSavedProfile(null);
     setPreview(null);
     setReviewedCreation(null);
-    setIndependentLocked(false);
     setTargetAdapter("mihomo");
     setMode("full");
     setNameEdited(false);
@@ -291,7 +286,7 @@ export function QuickSubscriptionDialog({
   const publishMutation = useMutation({
     onMutate: () => invalidateOutputInputs(client),
     onSettled: () => invalidateOutputInputs(client),
-    mutationFn: async (): Promise<{ kind: "published"; output: Output } | { kind: "independent" }> => {
+    mutationFn: async (): Promise<{ kind: "published"; output: Output }> => {
       const profilePayload = buildDraftProfile();
       const createdFreshProfile = !savedProfile;
       const persisted = await saveRecord<Profile>(
@@ -309,11 +304,6 @@ export function QuickSubscriptionDialog({
         mode: profilePayload.mode || mode,
       };
       try {
-        if (preview?.independentMetering?.required === true) {
-          setReviewedCreation(creation);
-          void client.invalidateQueries({ queryKey: ["profiles"] });
-          return { kind: "independent" };
-        }
         const created = await post<Output>("/me/outputs", creation);
         orphanProfileIdRef.current = null;
         setSavedProfile(null);
@@ -330,9 +320,6 @@ export function QuickSubscriptionDialog({
       }
     },
     onSuccess: (result) => {
-      if (result.kind === "independent") {
-        return;
-      }
       void client.invalidateQueries({ queryKey: ["outputs"] });
       void client.invalidateQueries({ queryKey: ["profiles"] });
       toast.success("订阅已发布");
@@ -340,21 +327,13 @@ export function QuickSubscriptionDialog({
     },
   });
 
-  const busy = reviewMutation.isPending || publishMutation.isPending || independentLocked;
+  const busy = reviewMutation.isPending || publishMutation.isPending;
   const inventoryPending = entries.isPending || sources.isPending || collections.isPending;
   const inventoryError = entries.error || sources.error || collections.error;
   const totalAvailableCount =
     (entries.data?.length ?? 0) +
     (sources.data?.length ?? 0) +
     (collections.data?.length ?? 0);
-
-  const independent = preview?.independentMetering?.required === true;
-  const independentReady =
-    preview?.independentMetering?.required === true &&
-    preview.independentMetering.available === true;
-  const independentReason = preview?.independentMetering?.reason
-    ? meteringReasonCopyForRole(preview.independentMetering.reason, isAdmin)
-    : undefined;
 
   const entryOptions = (entries.data || []).map((entry) => ({
     value: entry.id,
@@ -422,21 +401,7 @@ export function QuickSubscriptionDialog({
             >
               取消
             </ActionButton>
-            {independent && reviewedCreation ? (
-              <IndependentOutputCreate
-                key={`${reviewedCreation.id}:${preview?.previewDigest || "direct"}`}
-                creation={{ ...reviewedCreation, ...(preview?.previewDigest ? { previewDigest: preview.previewDigest } : {}) }}
-                enabled={!busy && independentReady}
-                onLocked={setIndependentLocked}
-                onAccepted={() => {
-                  orphanProfileIdRef.current = null;
-                  setSavedProfile(null);
-                  toast.success("创建请求已提交，可在订阅页查看进度");
-                  onClose();
-                }}
-              />
-            ) : (
-              <>
+            <>
                 <ActionButton
                   type="button"
                   variant="outline"
@@ -459,7 +424,6 @@ export function QuickSubscriptionDialog({
                   创建并获取订阅
                 </ActionButton>
               </>
-            )}
           </div>
         </div>
       }
@@ -663,13 +627,9 @@ export function QuickSubscriptionDialog({
                     </MetadataItem>
                   )}
                 </Metadata>
-                {independent && !independentReady && independentReason ? (
-                  <p className="text-destructive">{independentReason}</p>
-                ) : (
-                  <p className="text-xs text-muted-foreground">
-                    将保存「{name.trim() || "日常订阅"}」并创建新的独立订阅链接，发布后立即显示二维码。
-                  </p>
-                )}
+                <p className="text-xs text-muted-foreground">
+                  将保存「{name.trim() || "日常订阅"}」并创建专属独立计量的订阅链接，发布后立即显示二维码。
+                </p>
               </div>
             )}
           </div>

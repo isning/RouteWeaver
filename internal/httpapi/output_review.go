@@ -45,6 +45,10 @@ type preparedOutput struct {
 }
 
 func (h *server) prepareOutput(owner string, output Output, inputs *templateInputs) (preparedOutput, error) {
+	return h.prepareOutputWithAttribution(owner, output, inputs, nil, output.Attribution != nil && inputs.platform == nil)
+}
+
+func (h *server) prepareOutputWithAttribution(owner string, output Output, inputs *templateInputs, overlay map[string]PublicEntryGrant, bestEffortUnapplied bool) (preparedOutput, error) {
 	var candidate preparedOutput
 	if output.Name == "" {
 		return candidate, fmt.Errorf("subscription name required")
@@ -55,20 +59,10 @@ func (h *server) prepareOutput(owner string, output Output, inputs *templateInpu
 	}
 	var reader tenantRecordReader = inputs
 	if output.Attribution != nil {
-		reader = attributedOutputReader{inputs: inputs, owner: owner, outputID: output.ID, attribution: output.Attribution}
+		reader = attributedOutputReader{inputs: inputs, owner: owner, outputID: output.ID, attribution: output.Attribution, overlay: overlay, bestEffortUnapplied: bestEffortUnapplied}
 	}
 	if err := h.materializeProfileWithReader(owner, &p, reader); err != nil {
 		return candidate, err
-	}
-	if output.Attribution != nil {
-		if len(p.IR.Endpoints) != len(output.Attribution.Grants) {
-			return candidate, fmt.Errorf("independent metering requires only its isolated managed routes")
-		}
-		for _, endpoint := range p.IR.Endpoints {
-			if endpoint.Origin != "platform-entry" {
-				return candidate, fmt.Errorf("imported routes cannot be independently metered by this platform")
-			}
-		}
 	}
 	boundedRender := inputs.platform != nil || (inputs.readBudget != nil && p.IR.NativeOverride != nil)
 	if !boundedRender {
@@ -130,7 +124,9 @@ func (h *server) prepareOutput(owner string, output Output, inputs *templateInpu
 		ref := endpoint.Provenance[0]
 		dependencyID := endpoint.ID
 		if output.Attribution != nil {
-			dependencyID = output.Attribution.Grants[endpoint.ID]
+			if isolated, ok := output.Attribution.Grants[endpoint.ID]; ok && isolated != "" {
+				dependencyID = isolated
+			}
 		}
 		output.PlatformDependencies = append(output.PlatformDependencies, EntryDependency{ID: dependencyID, RouteID: ref.SourceID, CredentialVersion: ref.SnapshotID, ConnectionDigest: connectionDigest(endpoint.Connection)})
 	}
@@ -249,7 +245,6 @@ func (p preparedOutput) publicationEffect() *outputPublicationEffect {
 }
 
 type outputRoutingReview struct {
-	IndependentMetering  *independentMeteringEligibility
 	SemanticChanges      *outputSemanticChanges
 	NodeChanges          *outputNodeChanges
 	PlatformEntryRefresh *outputPlatformEntryRefresh
@@ -276,9 +271,6 @@ func writeProfilePreview(w http.ResponseWriter, result render.ClientResult, outp
 	}
 	response := map[string]any{"outputId": outputID, "previewScope": scope, "valid": true, "nativeChecked": false, "artifacts": artifacts, "resources": resourceMetadata, "names": result.Names, "nativeOverride": result.NativeOverride, "diagnostics": []string{}}
 	if routing != nil {
-		if routing.IndependentMetering != nil {
-			response["independentMetering"] = routing.IndependentMetering
-		}
 		if routing.Candidate != nil {
 			response["routingSummary"] = routing.Candidate
 		}
@@ -348,8 +340,7 @@ func (h *server) previewNewOutput(w http.ResponseWriter, r *http.Request) {
 		failProfileValidation(w, 422, err)
 		return
 	}
-	eligibility := h.independentMeteringEligibility(owner, in)
-	writeProfilePreview(w, prepared.result, in.ID, "new-output", prepared.digest, &outputRoutingReview{IndependentMetering: &eligibility, Candidate: prepared.output.RoutingSummary, CandidateIntent: prepared.output.RoutingIntent})
+	writeProfilePreview(w, prepared.result, in.ID, "new-output", prepared.digest, &outputRoutingReview{Candidate: prepared.output.RoutingSummary, CandidateIntent: prepared.output.RoutingIntent})
 }
 
 func liveAllocatedNames(ir domain.ClientProfileIR) (map[string]string, error) {
@@ -389,16 +380,6 @@ func (h *server) renderFeedLive(owner string, output Output, representation feed
 	if err := h.materializeProfileWithReader(owner, &p, reader); err != nil {
 		return output, err
 	}
-	if output.Attribution != nil {
-		if len(p.IR.Endpoints) != len(output.Attribution.Grants) {
-			return output, fmt.Errorf("independent metering requires only its isolated managed routes")
-		}
-		for _, endpoint := range p.IR.Endpoints {
-			if endpoint.Origin != "platform-entry" {
-				return output, fmt.Errorf("imported routes cannot be independently metered by this platform")
-			}
-		}
-	}
 	if err := domain.ValidateClientProfile(p.IR); err != nil {
 		return output, err
 	}
@@ -420,7 +401,9 @@ func (h *server) renderFeedLive(owner string, output Output, representation feed
 		ref := endpoint.Provenance[0]
 		dependencyID := endpoint.ID
 		if output.Attribution != nil {
-			dependencyID = output.Attribution.Grants[endpoint.ID]
+			if isolated, ok := output.Attribution.Grants[endpoint.ID]; ok && isolated != "" {
+				dependencyID = isolated
+			}
 		}
 		output.PlatformDependencies = append(output.PlatformDependencies, EntryDependency{
 			ID:                dependencyID,

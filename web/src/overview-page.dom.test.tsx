@@ -113,7 +113,6 @@ function mount(fail = false, shell = false, namesFail = false, connections?: unk
         ]);
       if (url.endsWith("/me/output-usage"))
         return json({ error: "usage unavailable" }, 503);
-      if (url.endsWith("/me/outputs/independent")) return json({ items: [] });
       if (url.endsWith("/me/subscription-fetches"))
         return json({
           items: [

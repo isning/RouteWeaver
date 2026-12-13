@@ -48,9 +48,8 @@ func TestEntryAdministrationDoesNotReviveRetiredFeedCredentials(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("mixed preview %d %s", code, raw)
 	}
-	eligibility := preview["independentMetering"].(map[string]any)
-	if eligibility["required"] != false || eligibility["reason"] != "not_platform_only" {
-		t.Fatalf("mixed eligibility %v", eligibility)
+	if _, exists := preview["independentMetering"]; exists {
+		t.Fatalf("unexpected legacy independentMetering field %v", preview["independentMetering"])
 	}
 	code, out, raw := req(t, user.c, "POST", srv.URL+"/api/me/outputs", user.csrf, map[string]string{"id": "o", "name": "Feed", "profileId": "p"})
 	if code != 201 {

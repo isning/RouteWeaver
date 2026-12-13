@@ -398,13 +398,11 @@ func run() error {
 		}()
 		defer func() { cancelIPUpdater(); <-ipUpdaterDone }()
 	}
-	independentCtx, cancelIndependent := context.WithCancel(ctx)
-	independentDone := make(chan struct{})
-	go func() {
-		defer close(independentDone)
-		httpapi.RunIndependentOutputProvisioning(independentCtx, s, apiOptions)
-	}()
-	defer func() { cancelIndependent(); <-independentDone }()
+	if cleaned, purgeErr := s.PurgeLegacyAttributionState(); purgeErr != nil {
+		log.Printf("Legacy attribution cleanup warning: %v", purgeErr)
+	} else if cleaned > 0 {
+		log.Printf("Purged %d legacy independent-metering records", cleaned)
+	}
 	subscriptionCtx, cancelSubscriptions := context.WithCancel(ctx)
 	subscriptionsDone := make(chan struct{})
 	go func() {

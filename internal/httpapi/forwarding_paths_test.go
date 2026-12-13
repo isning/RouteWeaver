@@ -1666,11 +1666,6 @@ func TestForwardingPathBatchValidationMixedRejectionAndDelegationGuards(t *testi
 		t.Fatalf("expected EXIT_USE_FORWARDING_PATH_API, got %+v", retRes)
 	}
 
-	// 5. PrincipalDelegation on instdeploy_* deployment is rejected with 422.
-	f.call(t, "PUT", "server-deployments/instdeploy_core-us/principal-delegation", map[string]any{
-		"enabled": false,
-	}, 422)
-
 	// 6. Batch revocation across two ForwardingPaths on the same core succeeds and returns instdeploy_core-us.
 	e0 := entries[0].(map[string]any)
 	e1 := entries[1].(map[string]any)

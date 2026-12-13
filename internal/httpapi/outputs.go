@@ -119,8 +119,6 @@ func (h *server) outputView(owner string, o Output) map[string]any {
 	return view
 }
 func (h *server) registerOutputs(r chi.Router) {
-	r.Post("/outputs/independent", h.reserveAttributedOutput)
-	h.registerAttributedOutputLifecycle(r)
 	r.Put("/outputs/{id}/device-limit", h.setOutputDeviceLimit)
 	r.Get("/outputs/{id}/devices", h.listOutputDevices)
 	r.Delete("/outputs/{id}/devices", h.clearOutputDevices)
@@ -197,40 +195,30 @@ func (h *server) registerOutputs(r chi.Router) {
 		}
 		v := in.output()
 		inputs := newTemplateInputs(h.s)
-		prepared, e := h.prepareOutput(owner, v, inputs)
+		var reviewDigest string
+		if in.PreviewDigest != nil {
+			baseInputs := newTemplateInputs(h.s)
+			basePrepared, baseErr := h.prepareOutput(owner, v, baseInputs)
+			if baseErr != nil {
+				fail(w, 422, baseErr.Error())
+				return
+			}
+			reviewDigest = basePrepared.digest
+		}
+		attrPlan, err := h.planOutputAttribution(owner, v, nil, inputs)
+		if err != nil {
+			fail(w, 422, err.Error())
+			return
+		}
+		v.Attribution = attrPlan.Attribution
+		prepared, e := h.prepareOutputWithAttribution(owner, v, inputs, attrPlan.Overlay, attrPlan.BestEffortUnapplied)
 		if e != nil {
 			fail(w, 422, e.Error())
 			return
 		}
-		// Reservation fences guard the write, not the reviewed configuration.
-		// Capture them after hashing the same inputs as the preview endpoint.
-		if err := inputs.expectRecord(owner, "output-attribution-intents", in.ID); err != nil {
-			storeError(w, err)
-			return
-		}
-		for _, c := range inputs.compares() {
-			if c.Kind == store.TenantKind(owner, "output-attribution-intents") && c.Expected != nil {
-				fail(w, 409, "output ID is reserved by independent provisioning")
-				return
-			}
-		}
-		// Read through the same tracked inputs as preparation. A concurrent
-		// profile edit cannot bypass this requirement at the final CAS.
-		var creationProfile Profile
-		if err := inputs.TenantGet(owner, "profiles", in.ProfileID, &creationProfile); err != nil {
-			storeError(w, err)
-			return
-		}
-		if required, err := h.requiresIndependentMetering(owner, creationProfile, inputs); err != nil {
-			storeError(w, err)
-			return
-		} else if required {
-			fail(w, 422, errIndependentMeteringRequired.Error())
-			return
-		}
 		v = prepared.output
 		if in.PreviewDigest != nil {
-			v.CreationReviewDigest = prepared.digest
+			v.CreationReviewDigest = reviewDigest
 		}
 		if e = stampPublishedOutput(&v); e != nil {
 			fail(w, 500, "cannot prepare publication")
@@ -242,10 +230,16 @@ func (h *server) registerOutputs(r chi.Router) {
 			return
 		}
 		v.TokenDigest = auth.Digest(v.Token)
-		if e = h.s.CompareInputsAndPutWithToken(store.TenantKind(owner, "outputs"), v.ID, nil, v, "feeds", "", v.TokenDigest, owner+"/"+v.ID, inputs.compares(), inputs.sets); e != nil {
+		attrRev := ""
+		if v.Attribution != nil {
+			attrRev = v.Attribution.Revision
+		}
+		allCompares := append(inputs.compares(), attrPlan.ExtraCompares...)
+		if e = h.s.CompareOutputWithAttributionAndToken(owner, v.ID, nil, v, "feeds", "", v.TokenDigest, owner+"/"+v.ID, attrPlan.ExpectedPolicy, attrRev, attrPlan.NewBindings, allCompares, inputs.sets, attrPlan.ExtraWrites); e != nil {
 			storeError(w, e)
 			return
 		}
+		h.pushForwardingPathInstancesBestEffort(attrPlan.AffectedInstances)
 		out := h.outputView(current(r).Account.ID, v)
 		out["feedPath"] = "/feed/" + v.Token
 		out["bundlePath"] = "/feed/" + v.Token + "/bundle"
@@ -265,24 +259,17 @@ func (h *server) registerOutputs(r chi.Router) {
 			storeError(w, e)
 			return
 		}
-		prepared, e := h.prepareOutput(owner, expected, inputs)
+		attrPlan, err := h.planOutputAttribution(owner, expected, expected.Attribution, inputs)
+		if err != nil {
+			fail(w, 422, err.Error())
+			return
+		}
+		candidate := expected
+		candidate.Attribution = attrPlan.Attribution
+		prepared, e := h.prepareOutputWithAttribution(owner, candidate, inputs, attrPlan.Overlay, attrPlan.BestEffortUnapplied)
 		if e != nil {
 			fail(w, 422, e.Error())
 			return
-		}
-		if expected.Attribution == nil {
-			var publishProfile Profile
-			if err := inputs.TenantGet(owner, "profiles", expected.ProfileID, &publishProfile); err != nil {
-				storeError(w, err)
-				return
-			}
-			if required, err := h.requiresIndependentMetering(owner, publishProfile, inputs); err != nil {
-				storeError(w, err)
-				return
-			} else if required {
-				fail(w, 422, errIndependentMeteringRequired.Error())
-				return
-			}
 		}
 		v := prepared.output
 		v.CreationReviewDigest = "" // A later publication is not the reviewed creation.
@@ -298,10 +285,21 @@ func (h *server) registerOutputs(r chi.Router) {
 			}
 			v.TokenDigest = auth.Digest(v.Token)
 		}
-		if e = h.s.CompareInputsAndPutWithToken(store.TenantKind(owner, "outputs"), v.ID, expected, v, "feeds", expected.TokenDigest, v.TokenDigest, owner+"/"+v.ID, inputs.compares(), inputs.sets); e != nil {
+		attrRev := ""
+		if v.Attribution != nil {
+			attrRev = v.Attribution.Revision
+		}
+		oldDigest := expected.TokenDigest
+		newDigest := v.TokenDigest
+		if oldDigest == newDigest {
+			oldDigest, newDigest = "", ""
+		}
+		allCompares := append(inputs.compares(), attrPlan.ExtraCompares...)
+		if e = h.s.CompareOutputWithAttributionAndToken(owner, v.ID, expected, v, "feeds", oldDigest, newDigest, owner+"/"+v.ID, attrPlan.ExpectedPolicy, attrRev, attrPlan.NewBindings, allCompares, inputs.sets, attrPlan.ExtraWrites); e != nil {
 			storeError(w, e)
 			return
 		}
+		h.pushForwardingPathInstancesBestEffort(attrPlan.AffectedInstances)
 		writeJSON(w, 200, h.outputView(current(r).Account.ID, v))
 	})
 	r.Post("/outputs/{id}/rotate", func(w http.ResponseWriter, r *http.Request) {
@@ -340,13 +338,20 @@ func (h *server) registerOutputs(r chi.Router) {
 		}
 		expected := v
 		old := v.TokenDigest
+		revCompares, revWrites, affectedInstances, err := h.planOutputAttributionRevocation(owner, expected)
+		if err != nil {
+			storeError(w, err)
+			return
+		}
 		v.Status = "revoked"
 		v.Token = ""
 		v.TokenDigest = ""
-		if e := h.s.CompareAndPutWithToken(store.TenantKind(owner, "outputs"), v.ID, expected, v, "feeds", old, "", ""); e != nil {
+		v.Attribution = nil
+		if e := h.s.CompareMutateWithToken(store.TenantKind(owner, "outputs"), v.ID, expected, v, false, "feeds", old, "", owner+"/"+v.ID, revCompares, nil, revWrites, nil); e != nil {
 			outputAccessMutationError(w, e)
 			return
 		}
+		h.pushForwardingPathInstancesBestEffort(affectedInstances)
 		writeJSON(w, 200, h.outputView(current(r).Account.ID, v))
 	})
 	r.Delete("/outputs/{id}", func(w http.ResponseWriter, r *http.Request) {
@@ -359,58 +364,33 @@ func (h *server) registerOutputs(r chi.Router) {
 		if !h.checkOutputAccessRevision(w, r, owner, v) {
 			return
 		}
-		if v.Attribution != nil {
-			outputKind := store.TenantKind(owner, "outputs")
-			intentKind := store.TenantKind(owner, "output-attribution-intents")
-			devicesKind := subscriptionDeviceKind(owner)
-			var intentRaw json.RawMessage
-			var expectedIntent any
-			hasIntent := false
-			if err := h.s.Get(intentKind, id, &intentRaw); err == nil {
-				expectedIntent = intentRaw
-				hasIntent = true
-			} else if !errors.Is(err, store.ErrNotFound) {
-				storeError(w, err)
-				return
-			}
-			var devicesRaw json.RawMessage
-			var expectedDevices any
-			hasDevices := false
-			if err := h.s.Get(devicesKind, v.ID, &devicesRaw); err == nil {
-				expectedDevices = devicesRaw
-				hasDevices = true
-			} else if !errors.Is(err, store.ErrNotFound) {
-				storeError(w, err)
-				return
-			}
-			var optionalDeletes []store.RecordDelete
-			if hasDevices {
-				optionalDeletes = append(optionalDeletes, store.RecordDelete{Kind: devicesKind, ID: v.ID})
-			}
-			if hasIntent {
-				queueRec := store.OutputAttributionQueueRecord(owner, id)
-				optionalDeletes = append(optionalDeletes,
-					store.RecordDelete{Kind: intentKind, ID: id},
-					store.RecordDelete{Kind: queueRec.Kind, ID: queueRec.ID},
-				)
-			}
-			extraCompares := []store.RecordCompare{
-				{Kind: intentKind, ID: id, Expected: expectedIntent},
-				{Kind: devicesKind, ID: v.ID, Expected: expectedDevices},
-			}
-			if e := h.s.CompareInputsAndRemoveWithToken(outputKind, v.ID, v, "feeds", v.TokenDigest, optionalDeletes, extraCompares, nil); e != nil {
-				outputAccessMutationError(w, e)
-				return
-			}
-		} else {
-			optionalDeletes := []store.RecordDelete{
-				{Kind: subscriptionDeviceKind(owner), ID: v.ID},
-			}
-			if e := h.s.CompareAndRemoveWithToken(store.TenantKind(owner, "outputs"), v.ID, v, "feeds", v.TokenDigest, optionalDeletes); e != nil {
-				outputAccessMutationError(w, e)
-				return
-			}
+		outputKind := store.TenantKind(owner, "outputs")
+		devicesKind := subscriptionDeviceKind(owner)
+		revCompares, revWrites, affectedInstances, err := h.planOutputAttributionRevocation(owner, v)
+		if err != nil {
+			storeError(w, err)
+			return
 		}
+		var devicesRaw json.RawMessage
+		var expectedDevices any
+		hasDevices := false
+		if err := h.s.Get(devicesKind, v.ID, &devicesRaw); err == nil {
+			expectedDevices = devicesRaw
+			hasDevices = true
+		} else if !errors.Is(err, store.ErrNotFound) {
+			storeError(w, err)
+			return
+		}
+		var optionalDeletes []store.RecordDelete
+		if hasDevices {
+			optionalDeletes = append(optionalDeletes, store.RecordDelete{Kind: devicesKind, ID: v.ID})
+		}
+		extraCompares := append(revCompares, store.RecordCompare{Kind: devicesKind, ID: v.ID, Expected: expectedDevices})
+		if e := h.s.CompareMutateWithToken(outputKind, v.ID, v, nil, true, "feeds", v.TokenDigest, "", owner+"/"+v.ID, extraCompares, nil, revWrites, optionalDeletes); e != nil {
+			outputAccessMutationError(w, e)
+			return
+		}
+		h.pushForwardingPathInstancesBestEffort(affectedInstances)
 		writeJSON(w, 200, map[string]any{"ok": true, "id": v.ID})
 	})
 }

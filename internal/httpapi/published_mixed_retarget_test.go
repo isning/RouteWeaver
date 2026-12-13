@@ -112,7 +112,7 @@ func TestMixedRetargetPreservesPrefixAndOtherRoute(t *testing.T) {
 }
 
 func TestMixedRetargetRejectsCanonicalIndependentReference(t *testing.T) {
-	for _, scenario := range []string{"reserved-without-queue", "cancelled-without-queue", "unknown-intent", "orphan-grant", "migration", "lock", "isolated-principal", "record-added-after-review"} {
+	for _, scenario := range []string{"orphan-grant", "unknown-grant-field", "isolated-principal", "record-added-after-review"} {
 		t.Run(scenario, func(t *testing.T) {
 			s, srv, _ := seedMixedPath(t, "fra", "x", "uk")
 			_, opened, _ := req(t, operatorClient(), "GET", srv.URL+"/api/published-routes/route/resolve", "", nil)
@@ -135,34 +135,21 @@ func TestMixedRetargetRejectsCanonicalIndependentReference(t *testing.T) {
 					}
 					return
 				}
-				if scenario == "migration" {
-					if err := s.Put("principal-service-migrations", "migration", map[string]any{"id": "migration", "owner": "orphan-owner", "outputId": "output", "outputRevision": "revision", "deploymentId": "deployment", "state": "applied"}); err != nil {
+				if scenario == "unknown-grant-field" {
+					record := map[string]any{
+						"id": "isolated", "userId": "orphan-owner", "routeId": "other",
+						"credentialVersion": "v1", "futureSemantic": true,
+					}
+					if err := s.TenantPut("orphan-owner", "platform-entries", "isolated", record); err != nil {
 						t.Fatal(err)
 					}
 					return
 				}
-				if scenario == "lock" {
-					if err := s.Put("principal-provisioning-locks", "deployment", map[string]any{"owner": "orphan-owner", "outputId": "output", "outputRevision": "revision", "migrationId": "migration"}); err != nil {
-						t.Fatal(err)
-					}
-					return
-				}
-
-				if scenario == "orphan-grant" {
-					if err := s.TenantPut("orphan-owner", "platform-entries", "isolated", httpapi.PublicEntryGrant{ID: "isolated", UserID: "orphan-owner", RouteID: "route", PublishedRouteID: "route", DeploymentID: "deployment", SubjectID: "isolated-subject", CredentialVersion: "out-rev", OutputID: "output", OutputRevision: "revision"}); err != nil {
-						t.Fatal(err)
-					}
-					return
-				}
-				state := "reserved"
-				if scenario == "cancelled-without-queue" {
-					state = "cancelled"
-				}
-				record := map[string]any{"id": "output", "owner": "orphan-owner", "revision": "revision", "state": state, "plans": []any{map[string]any{"originalGrantId": "old", "instanceId": "fra-core", "entryId": "fra", "grant": map[string]any{"id": "isolated", "userId": "orphan-owner", "routeId": "route", "deploymentId": "deployment", "outputId": "output", "outputRevision": "revision"}, "principal": map[string]any{"subjectId": "isolated-subject", "accountId": "orphan-owner", "routeId": "route"}}}}
-				if scenario == "unknown-intent" {
-					record["futureSemantic"] = true
-				}
-				if err := s.TenantPut("orphan-owner", "output-attribution-intents", "output", record); err != nil {
+				if err := s.TenantPut("orphan-owner", "platform-entries", "isolated", httpapi.PublicEntryGrant{
+					ID: "isolated", UserID: "orphan-owner", RouteID: "route", PublishedRouteID: "route",
+					DeploymentID: "deployment", SubjectID: "isolated-subject", CredentialVersion: "out-rev",
+					OutputID: "output", OutputRevision: "revision",
+				}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -203,26 +190,22 @@ func TestMixedRetargetRejectsCanonicalIndependentReference(t *testing.T) {
 func TestMixedRetargetAllowsUnrelatedRealAttributionHistory(t *testing.T) {
 	f := newActionsAttributedFixture(t)
 	s, srv, _ := seedMixedPath(t, "fra", "x", "uk")
-	// Copy canonical unrelated records as a restored historical fixture, including
-	// real composite SQL keys; no account list or queue is used for discovery.
-	for _, tail := range []string{"platform-entries", "output-attribution-intents"} {
-		rows, err := f.s.TenantList(f.owner.id, tail)
-		if err != nil {
+	rows, err := f.s.TenantList(f.owner.id, "platform-entries")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range rows {
+		var identity struct {
+			ID string `json:"id"`
+		}
+		if err = json.Unmarshal(raw, &identity); err != nil {
 			t.Fatal(err)
 		}
-		for _, raw := range rows {
-			var identity struct {
-				ID string `json:"id"`
-			}
-			if err = json.Unmarshal(raw, &identity); err != nil {
-				t.Fatal(err)
-			}
-			if err = s.TenantPut(f.owner.id, tail, identity.ID, raw); err != nil {
-				t.Fatal(err)
-			}
+		if err = s.TenantPut(f.owner.id, "platform-entries", identity.ID, raw); err != nil {
+			t.Fatal(err)
 		}
 	}
-	for _, kind := range []string{"entry-admission-bindings", "output-attribution-claims", "principal-service-migrations"} {
+	for _, kind := range []string{"entry-admission-bindings", "output-attribution-claims"} {
 		rows, err := f.s.List(kind)
 		if err != nil {
 			t.Fatal(err)

@@ -23,7 +23,6 @@ function mountRead(hash: string, endpoint: string, result: unknown, role = "admi
     "/api/auth/me": { user: { id: "reader", name: "Reader", role }, csrfToken: "synthetic" },
     "/api/auth/sessions": [], "/api/admin/accounts": [], "/api/state": inventory,
     "/api/services": [], "/api/settings": {}, "/api/published-routes": [], "/api/audit": [],
-    "/api/me/outputs/independent": { items: [] },
     "/api/me/sources": [], "/api/me/resources": [],
     "/api/me/actions": { asOf: "2026-11-15T08:00:00Z", items: [], partial: false, uncheckedOutputs: [], platformRouteIds: [], platformRoutesComplete: true },
     "/api/me/insights": {daily: [], routes: [], admission: {available: false}, limits: {}},

@@ -27,21 +27,24 @@ func TestActionsAttributedProviderEvidence(t *testing.T) {
 		if code != 200 {
 			t.Fatal(raw)
 		}
-		found := false
-		for _, x := range v["items"].([]any) {
-			i := x.(map[string]any)
-			if i["id"] == "output:isolated" && i["kind"] == "output-changed" {
-				found = true
-			}
-		}
 		deferred := false
 		for _, x := range v["uncheckedOutputs"].([]any) {
 			if x.(map[string]any)["id"] == "isolated" {
 				deferred = true
 			}
 		}
-		if found != changed || deferred != unchecked {
-			t.Fatal(raw)
+		if deferred != unchecked {
+			t.Fatalf("unchecked=%v want=%v: %s", deferred, unchecked, raw)
+		}
+		if !unchecked {
+			got := httpapi.CompareAttributedCaptureForTest(t, f.s, f.owner.id, "isolated", func() {})
+			wantState := "unchanged"
+			if changed {
+				wantState = "changed"
+			}
+			if got["state"] != wantState {
+				t.Fatalf("state=%q want=%q (%v)", got["state"], wantState, got)
+			}
 		}
 		var after httpapi.Output
 		if e := f.s.TenantGet(f.owner.id, "outputs", "isolated", &after); e != nil || !reflect.DeepEqual(after, published) {

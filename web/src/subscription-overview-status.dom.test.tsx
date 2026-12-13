@@ -34,7 +34,6 @@ function mountWorkspace(
     },
     "/api/me/profiles": inventory.profiles,
     "/api/me/outputs": inventory.outputs,
-    "/api/me/outputs/independent": { items: [] },
     "/api/me/openvpn-entries": [],
   };
   vi.stubGlobal(
@@ -236,7 +235,6 @@ for (const role of ["user", "admin"]) {
         return json([]);
       }
       if (url === "/api/me/overview") return json({ user: { id: "inventory-reader", name: "Reader" }, status: "active", quotaBytes: 0, usage: { rawBytes: 0, weightedBytes: 0 }, routes: [] });
-      if (url === "/api/me/outputs/independent") return json({ items: [] });
       if (url === "/api/me/openvpn-entries") return json([]);
       if (["/api/me/profiles", "/api/me/outputs"].includes(url)) return json([]);
       unexpectedRequests.push(url); throw new Error(`Unexpected inventory request ${url}`);
