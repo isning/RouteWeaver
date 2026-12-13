@@ -26,7 +26,7 @@ type DriverOptions struct {
 	AdmissionCacheTTL time.Duration
 	OnTransportError  func(error)
 }
-const steadyObservationReportInterval = 15 * time.Second
+const steadyObservationReportInterval = 5 * time.Second
 
 type observationDelivery struct {
 	state   State
@@ -36,6 +36,10 @@ type observationDelivery struct {
 type observationRequest struct {
 	reply chan observationDelivery
 	force bool
+}
+type observationAck struct {
+	state      State
+	reportedAt time.Time
 }
 type heartbeatDelivery struct {
 	heartbeat controlprotocol.ServiceHeartbeat
@@ -93,6 +97,7 @@ func RunDriver(parent context.Context, r *Reconciler, tr ControlPlaneTransport, 
 	// running loop can retry observation, never replay the uncertain mutation.
 	deliveries := make(chan desiredDelivery)
 	observations := make(chan observationRequest)
+	observationAcks := make(chan observationAck)
 	heartbeatRequests := make(chan chan heartbeatDelivery)
 	policyRefreshes := make(chan policyDelivery)
 	// Observation shares the mutation lane and never replays a Desired.
@@ -197,8 +202,17 @@ func RunDriver(parent context.Context, r *Reconciler, tr ControlPlaneTransport, 
 						reportError(report.err)
 					} else if report.state.Desired != nil && !report.skipped {
 						obsCtx, obsCancel := context.WithTimeout(ctx, 2*time.Second)
-						reportError(tr.ReportObservation(obsCtx, scope, report.state))
+						obsErr := tr.ReportObservation(obsCtx, scope, report.state)
 						obsCancel()
+						if obsErr == nil {
+							select {
+							case observationAcks <- observationAck{state: report.state, reportedAt: time.Now()}:
+							case <-ctx.Done():
+								return
+							}
+						} else {
+							reportError(obsErr)
+						}
 					}
 				case <-ctx.Done():
 					return
@@ -272,7 +286,15 @@ func RunDriver(parent context.Context, r *Reconciler, tr ControlPlaneTransport, 
 				} else if hasDesired && !report.skipped {
 					obsErr := tr.ReportObservation(ctx, scope, report.state)
 					lastObservationFailed = obsErr != nil
-					reportError(obsErr)
+					if obsErr == nil {
+						select {
+						case observationAcks <- observationAck{state: report.state, reportedAt: time.Now()}:
+						case <-ctx.Done():
+							return
+						}
+					} else {
+						reportError(obsErr)
+					}
 				}
 			case <-ctx.Done():
 				return
@@ -366,12 +388,11 @@ loop:
 				continue
 			}
 			report, err := r.ObservationReport()
-			if err == nil {
-				lastReportedState = report
-				hasLastReported = true
-				nextSteadyReport = now.Add(steadyObservationReportInterval)
-			}
 			req.reply <- observationDelivery{state: report, err: err}
+		case ack := <-observationAcks:
+			lastReportedState = ack.state
+			hasLastReported = true
+			nextSteadyReport = ack.reportedAt.Add(steadyObservationReportInterval)
 		case reply := <-heartbeatRequests:
 			factCtx, stop := context.WithTimeout(ctx, time.Second)
 			fact, err := r.ServiceHeartbeat(factCtx)

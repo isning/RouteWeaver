@@ -496,7 +496,7 @@ func TestReconcilerFailOpenAllNonAccessDeniedAndSelfHealNewGeneration(t *testing
 		t.Fatal(err)
 	}
 
-	// All non-access_denied lease failures must fail-open when FailOpenOnLeaseExpiry is true.
+	// Transient clock/expiry/quota lease failures must fail-open when FailOpenOnLeaseExpiry is true.
 	cases := []struct {
 		name  string
 		lease PolicyLease
@@ -505,7 +505,6 @@ func TestReconcilerFailOpenAllNonAccessDeniedAndSelfHealNewGeneration(t *testing
 		{"lease_expired", d.Lease, now.Add(2 * time.Hour)},
 		{"clock_rollback", d.Lease, now.Add(-2 * time.Hour)},
 		{"lease_not_yet_valid", PolicyLease{Revision: "p1", IssuedAt: now.Add(time.Hour), ExpiresAt: now.Add(2 * time.Hour), AccessAllowed: true, QuotaCertain: true}, now},
-		{"invalid_lease", PolicyLease{Revision: "p1", IssuedAt: now, ExpiresAt: now.Add(24 * time.Hour), AccessAllowed: true, QuotaCertain: true}, now},
 		{"quota_uncertain", PolicyLease{Revision: "p1", IssuedAt: now.Add(-time.Minute), ExpiresAt: now.Add(time.Minute), AccessAllowed: true, QuotaCertain: false}, now},
 	}
 	for _, tc := range cases {
@@ -513,6 +512,11 @@ func TestReconcilerFailOpenAllNonAccessDeniedAndSelfHealNewGeneration(t *testing
 		if got := r.evaluateLease(tc.lease, now); got != "allowed" {
 			t.Fatalf("%s: expected fail-open allowed, got %s", tc.name, got)
 		}
+	}
+	// Invalid leases (e.g. exceeding MaxLease) must NOT fail-open.
+	invalidLease := PolicyLease{Revision: "p1", IssuedAt: now, ExpiresAt: now.Add(24 * time.Hour), AccessAllowed: true, QuotaCertain: true}
+	if got := r.evaluateLease(invalidLease, now); got != "invalid_lease" {
+		t.Fatalf("invalid_lease must not fail-open: got %s", got)
 	}
 	// Explicit access_denied must still be blocked.
 	denied := d.Lease

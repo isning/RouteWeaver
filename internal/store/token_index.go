@@ -8,7 +8,7 @@ import (
 
 func (s *Store) LookupToken(kind, digest string) (string, error) {
 	var id string
-	e := s.db.QueryRow(`SELECT record_id FROM token_index WHERE kind=? AND digest=?`, kind, digest).Scan(&id)
+	e := s.readDB().QueryRow(`SELECT record_id FROM token_index WHERE kind=? AND digest=?`, kind, digest).Scan(&id)
 	if e == sql.ErrNoRows {
 		e = ErrNotFound
 	}

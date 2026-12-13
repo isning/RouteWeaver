@@ -155,9 +155,6 @@ func (h *server) processServiceHeartbeat(enrollment Enrollment, fact controlprot
 	if fact.PolicyIssuedAt != intent.Lease.IssuedAt && (intent.PendingRefresh == nil || fact.PolicyIssuedAt != intent.PendingRefresh.Lease.IssuedAt) {
 		return result, fmt.Errorf("unrecognized policy receipt")
 	}
-	if live && intent.PendingRefresh == nil && !now.Before(intent.Lease.ExpiresAt) {
-		return result, nil
-	}
 	// Rate-limit expensive compiler work with a durable CAS claim. A crash only
 	// delays another attempt; concurrent handlers cannot issue multiple grants.
 	if now.Before(intent.ValidationNotBefore) {
@@ -244,17 +241,14 @@ func (h *server) processServiceHeartbeat(enrollment Enrollment, fact controlprot
 			e = h.s.CompareServicePolicyAndPutRecords(fence, prepared.Compares, prepared.Sets, []store.RecordWrite{{Kind: "agent-service-intents", ID: desired.InstanceID, Value: next}, {Kind: "published-manifests", ID: desired.RevisionID, Value: manifest}})
 			return result, e
 		}
-		if !now.Before(intent.Lease.ExpiresAt) {
-			return result, nil
-		}
-		if intent.Lease.ExpiresAt.Before(fence.ValidUntil) {
-			fence.ValidUntil = intent.Lease.ExpiresAt
+		if pending.Lease.ExpiresAt.Before(fence.ValidUntil) {
+			fence.ValidUntil = pending.Lease.ExpiresAt
 		}
 		// A retry is the exact durable grant, never another sequence.
 		result.PolicyRefresh = &pending
 		return result, h.s.CompareServicePolicyAndPutRecords(fence, prepared.Compares, prepared.Sets, nil)
 	}
-	if !now.Before(intent.Lease.ExpiresAt) || intent.Sequence == math.MaxUint64 {
+	if intent.Sequence == math.MaxUint64 {
 		return result, nil
 	}
 	lease := controlprotocol.PolicyLease{Revision: desired.Lease.Revision, IssuedAt: now, ExpiresAt: now.Add(time.Duration(record.Batch.LeaseSeconds) * time.Second), AccessAllowed: true, QuotaCertain: true}
@@ -265,10 +259,13 @@ func (h *server) processServiceHeartbeat(enrollment Enrollment, fact controlprot
 	if !lease.IssuedAt.After(intent.Lease.IssuedAt) || !lease.ExpiresAt.After(lease.IssuedAt) {
 		return result, nil
 	}
-	if intent.Lease.ExpiresAt.Before(fence.ValidUntil) {
-		fence.ValidUntil = intent.Lease.ExpiresAt
+	if lease.ExpiresAt.Before(fence.ValidUntil) {
+		fence.ValidUntil = lease.ExpiresAt
 	}
 	next := intent
+	if intent.PendingRefresh != nil && fact.PolicyIssuedAt == intent.PendingRefresh.Lease.IssuedAt {
+		next.Lease = intent.PendingRefresh.Lease
+	}
 	next.Sequence++
 	next.PendingRefresh = &controlprotocol.PolicyRefresh{Identity: desired.Identity(), IntentID: intent.ID, Sequence: next.Sequence, Lease: lease}
 	e = h.s.CompareServicePolicyAndPutRecords(fence, prepared.Compares, prepared.Sets, []store.RecordWrite{{Kind: "agent-service-intents", ID: desired.InstanceID, Value: next}, {Kind: "audit", ID: fmt.Sprintf("service-refresh-%s-%d", intent.ID, next.Sequence), Value: store.AuditEvent{ID: fmt.Sprintf("service-refresh-%s-%d", intent.ID, next.Sequence), ActorID: intent.ActorID, Action: "service.policy.refresh.issued", TargetID: desired.InstanceID + "/" + intent.ID, At: now}}})
@@ -402,11 +399,8 @@ func (h *server) processInstanceDeploymentServiceHeartbeat(
 				{Kind: "published-manifests", ID: desired.RevisionID, Value: manifest},
 			})
 		}
-		if !now.Before(intent.Lease.ExpiresAt) {
-			return result, nil
-		}
-		if intent.Lease.ExpiresAt.Before(fence.ValidUntil) {
-			fence.ValidUntil = intent.Lease.ExpiresAt
+		if pending.Lease.ExpiresAt.Before(fence.ValidUntil) {
+			fence.ValidUntil = pending.Lease.ExpiresAt
 		}
 		if err := commitWithFence(fence, nil); err != nil {
 			return result, err
@@ -414,7 +408,7 @@ func (h *server) processInstanceDeploymentServiceHeartbeat(
 		result.PolicyRefresh = &pending
 		return result, nil
 	}
-	if !now.Before(intent.Lease.ExpiresAt) || intent.Sequence == math.MaxUint64 {
+	if intent.Sequence == math.MaxUint64 {
 		return result, nil
 	}
 	leaseSecs := intent.LeaseSeconds
@@ -435,10 +429,13 @@ func (h *server) processInstanceDeploymentServiceHeartbeat(
 	if !lease.IssuedAt.After(intent.Lease.IssuedAt) || !lease.ExpiresAt.After(lease.IssuedAt) {
 		return result, nil
 	}
-	if intent.Lease.ExpiresAt.Before(fence.ValidUntil) {
-		fence.ValidUntil = intent.Lease.ExpiresAt
+	if lease.ExpiresAt.Before(fence.ValidUntil) {
+		fence.ValidUntil = lease.ExpiresAt
 	}
 	next := intent
+	if intent.PendingRefresh != nil && fact.PolicyIssuedAt == intent.PendingRefresh.Lease.IssuedAt {
+		next.Lease = intent.PendingRefresh.Lease
+	}
 	next.Sequence++
 	next.PendingRefresh = &controlprotocol.PolicyRefresh{
 		Identity: desired.Identity(),

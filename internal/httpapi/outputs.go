@@ -566,18 +566,14 @@ func (h *server) deliverFeed(w http.ResponseWriter, r *http.Request, representat
 	}
 	if representation == feedMetadata {
 		rendered := storedOutput
-		if r.Method != http.MethodHead {
-			if liveOut, liveErr := h.renderFeedLive(parts[0], storedOutput, feedMetadata); liveErr == nil {
-				rendered = liveOut
-			}
+		if liveOut, liveErr := h.renderFeedLive(parts[0], storedOutput, feedMetadata); liveErr == nil {
+			rendered = liveOut
 		}
 		overview, authErr := h.authorizeOutputDelivery(parts[0], rendered)
 		if authErr != nil && h.reconcileForwardingPathOutputIfEligible(parts[0], &storedOutput) {
 			rendered = storedOutput
-			if r.Method != http.MethodHead {
-				if liveOut, liveErr := h.renderFeedLive(parts[0], storedOutput, feedMetadata); liveErr == nil {
-					rendered = liveOut
-				}
+			if liveOut, liveErr := h.renderFeedLive(parts[0], storedOutput, feedMetadata); liveErr == nil {
+				rendered = liveOut
 			}
 			overview, authErr = h.authorizeOutputDelivery(parts[0], rendered)
 		}
@@ -665,26 +661,23 @@ func (h *server) deliverFeed(w http.ResponseWriter, r *http.Request, representat
 	}
 	servePage := negotiated && delivery.BuiltInProfilePage && acceptsSubscriptionPage(r.Header.Values("Accept"), configMediaType)
 	renderRep := representation
-	if servePage {
+	if servePage || r.Method == http.MethodHead {
 		renderRep = feedMetadata
 	}
-	// Dynamically render only the single negotiated format on GET requests.
-	// Skip live re-rendering on HEAD, and fall back smoothly to storedOutput on error.
+	// Dynamically render only the single negotiated format on GET requests,
+	// and refresh ResourceFiles and PlatformDependencies via feedMetadata on HEAD.
+	// Fall back smoothly to storedOutput on error.
 	rendered := storedOutput
-	if r.Method != http.MethodHead {
-		if liveOut, liveErr := h.renderFeedLive(parts[0], storedOutput, renderRep); liveErr == nil {
-			rendered = liveOut
-		}
+	if liveOut, liveErr := h.renderFeedLive(parts[0], storedOutput, renderRep); liveErr == nil {
+		rendered = liveOut
 	}
 	// Authorize using the latest rendered PlatformDependencies so overview and
 	// Subscription-Userinfo always reflect the active routes being delivered.
 	overview, e := h.authorizeOutputDelivery(parts[0], rendered)
 	if e != nil && h.reconcileForwardingPathOutputIfEligible(parts[0], &storedOutput) {
 		rendered = storedOutput
-		if r.Method != http.MethodHead {
-			if liveOut, liveErr := h.renderFeedLive(parts[0], storedOutput, renderRep); liveErr == nil {
-				rendered = liveOut
-			}
+		if liveOut, liveErr := h.renderFeedLive(parts[0], storedOutput, renderRep); liveErr == nil {
+			rendered = liveOut
 		}
 		overview, e = h.authorizeOutputDelivery(parts[0], rendered)
 	}
@@ -707,6 +700,17 @@ func (h *server) deliverFeed(w http.ResponseWriter, r *http.Request, representat
 			return subscriptionTemplateURL("", "", token, format)
 		})
 		return
+	}
+	if negotiated && ((representation == feedXrayConfig && !rendered.hasXrayConfig()) ||
+		(representation == feedMihomoAlternative && rendered.MihomoAlternative == "") ||
+		(representation == feedSingBoxAlternative && rendered.SingBoxAlternative == "")) {
+		representation = feedConfiguration
+		negotiatedXray = false
+		if r.Method != http.MethodHead {
+			if liveOut, liveErr := h.renderFeedLive(parts[0], storedOutput, feedConfiguration); liveErr == nil && len(liveOut.Artifacts) == 1 {
+				rendered = liveOut
+			}
+		}
 	}
 	if representation == feedXrayConfig && !rendered.hasXrayConfig() {
 		fail(w, 404, "subscription Xray JSON unavailable")

@@ -173,8 +173,12 @@ func (h *server) prepareOutput(owner string, output Output, inputs *templateInpu
 		}
 	} else if output.Target.AdapterID == "xray" {
 		output.XrayFullConfig = result.Artifacts[0].Content
-	} else {
-		output.XrayFullConfig = render.XrayFullConfig(p.IR, result.Names)
+	} else if p.IR.NativeOverride == nil {
+		alternate := p.IR
+		alternate.NameAllocations = result.NameAllocations
+		if compiled, err := render.DefaultClients().RenderBounded(alternate, render.Target{AdapterID: "xray", Version: render.ClientXrayVersion}, output.Mode); err == nil && len(compiled.Artifacts) == 1 && len(compiled.Resources) == 0 && len(compiled.Artifacts[0].Content) <= 1<<20 {
+			output.XrayFullConfig = compiled.Artifacts[0].Content
+		}
 	}
 	output.SemanticSnapshot = result.Semantics
 	output.RoutingSummary = summarizeOutputRouting(p, output.Mode, result.Names)
@@ -271,7 +275,9 @@ func writeProfilePreview(w http.ResponseWriter, result render.ClientResult, outp
 		if routing.IndependentMetering != nil {
 			response["independentMetering"] = routing.IndependentMetering
 		}
-		response["routingSummary"] = routing.Candidate
+		if routing.Candidate != nil {
+			response["routingSummary"] = routing.Candidate
+		}
 		if routing.CandidateIntent != nil {
 			response["routingIntent"] = routing.CandidateIntent
 		}
@@ -500,14 +506,19 @@ func (h *server) renderFeedLive(owner string, output Output, representation feed
 			return output, err
 		}
 		output.ResourceFiles = files
-		names, err := liveAllocatedNames(p.IR)
-		if err != nil {
-			return output, err
-		}
 		if output.Mode == render.NodesOnly {
+			names, err := liveAllocatedNames(p.IR)
+			if err != nil {
+				return output, err
+			}
 			output.XrayNodeConfigs = render.XrayNodeConfigs(p.IR, names)
 		} else {
-			output.XrayFullConfig = render.XrayFullConfig(p.IR, names)
+			output.XrayFullConfig = ""
+			if p.IR.NativeOverride == nil {
+				if compiled, err := render.DefaultClients().RenderBounded(p.IR, render.Target{AdapterID: "xray", Version: render.ClientXrayVersion}, output.Mode); err == nil && len(compiled.Artifacts) == 1 && len(compiled.Resources) == 0 && len(compiled.Artifacts[0].Content) <= 1<<20 {
+					output.XrayFullConfig = compiled.Artifacts[0].Content
+				}
+			}
 		}
 		return output, nil
 

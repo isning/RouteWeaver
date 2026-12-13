@@ -151,7 +151,7 @@ async function previewPolicyEdit(kind: GuardedKind, change: PolicyChange, precon
       !object(value.resource) || !object(value.resource.target) || value.resource.target.kind !== kind || value.resource.target.id !== id ||
       !recordMatches(kind, value.resource.after, id) || !normalizedRecord(kind, change) ||
       normalizedRecord(kind, value.resource.after) !== normalizedRecord(kind, change) ||
-      (precondition.exists ? !recordMatches(kind, value.resource.before, id) : value.resource.before !== null) ||
+      (value.resource.before !== null && !recordMatches(kind, value.resource.before, id)) ||
       (kind === "group" && !resourceGroupReferences(value.resource)))
     throw new APIError(`服务未返回完整的${label(kind)}变更核对结果。当前草稿已保留，请重试。`, 502);
   return structuredClone(value) as unknown as PolicyPreview;

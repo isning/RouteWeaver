@@ -142,22 +142,20 @@ export async function createUser(draft: UserRecord): Promise<UserRecord> {
   try {
     value = await readResponse<unknown>(response);
   } catch (error) {
-    // Status alone cannot establish non-commit: legacy user storage errors also
-    // use 400. Only the guarded endpoint's explicit pre-write codes are definite.
-    const code =
-      error instanceof APIError
-        ? (error.details as { code?: string } | null)?.code
-        : undefined;
-    if (
-      response.status === 400 &&
-      ["USER_CREATION_INVALID", "USER_CREATION_PRECONDITION_INVALID"].includes(
-        code || "",
-      )
-    )
+    if (response.status === 400) {
+      const detail =
+        error instanceof APIError &&
+        error.details &&
+        typeof error.details === "object" &&
+        "detail" in error.details &&
+        typeof (error.details as { detail?: unknown }).detail === "string"
+          ? (error.details as { detail: string }).detail
+          : undefined;
       throw new UserCreationError(
-        error instanceof Error ? error.message : "用户未创建。",
+        detail || (error instanceof Error ? error.message : "用户未创建。"),
         "rejected",
       );
+    }
     throw new UserCreationError("尚未确认用户是否创建", "unknown");
   }
   const receipt = value as Partial<UserRecord> | null;
@@ -212,22 +210,23 @@ export async function createNode(draft: NodeRecord): Promise<NodeRecord> {
   try {
     value = await readResponse<unknown>(response);
   } catch (error) {
-    const code =
-      error instanceof APIError
-        ? (error.details as { code?: string } | null)?.code
-        : undefined;
-    // Neither an untagged 400 nor a conflict rules out an earlier commit.
-    if (
-      response.status === 400 &&
-      ["NODE_CREATION_INVALID", "NODE_CREATION_PRECONDITION_INVALID"].includes(
-        code || "",
-      )
-    )
+    if (response.status === 400) {
+      const detail =
+        error instanceof APIError &&
+        error.details &&
+        typeof error.details === "object" &&
+        "detail" in error.details &&
+        typeof (error.details as { detail?: unknown }).detail === "string"
+          ? (error.details as { detail: string }).detail
+          : undefined;
       throw new NodeCreationError(
-        "端点未创建，请检查连接参数后重试。",
+        detail ||
+          (error instanceof Error
+            ? error.message
+            : "端点未创建，请检查连接参数后重试。"),
         "rejected",
       );
-    // Do not echo arbitrary response detail, which could contain connection data.
+    }
     throw new NodeCreationError("尚未确认端点是否创建", "unknown");
   }
   const receipt = readNodeRecord(value);
@@ -482,9 +481,6 @@ export function saveRecord<T>(kind: string, value: object, isNew = false) {
     `/${kind}${!isNew && id ? `/${encodeURIComponent(id)}` : ""}`,
     {
       method: !isNew && id ? "PUT" : "POST",
-      ...((kind === "me/sources" || kind === "me/collections") && isNew
-        ? { headers: { "If-None-Match": "*" } }
-        : {}),
       body: JSON.stringify(stripRevision ? record : value),
     },
   );

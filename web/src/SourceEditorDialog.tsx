@@ -447,13 +447,8 @@ function SourceEditorSession({
     if (focused === document.body || (focused instanceof Node && modalBody.current?.contains(focused)))
       sourceNameInput.current?.focus();
   }, [reloadFocus, reload.isPending]);
-  const sourceConflict = (
-    mutation.error instanceof APIError && (
-      mutation.error.status === 409 ||
-      (mutation.error.status === 412 &&
-        (mutation.error.details as { code?: string } | undefined)?.code === "SOURCE_CREATION_CONFLICT")
-    )
-  );
+  const sourceConflict =
+    mutation.error instanceof APIError && mutation.error.status === 409;
   const canReload = saveUncertain || sourceConflict;
   const reviewReload = () => {
     if (!active.current || !open || closing.current || saving.current || reloading.current || discardReview.current)

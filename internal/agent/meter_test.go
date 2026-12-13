@@ -105,3 +105,49 @@ func TestMeterSpoolCompactsAtCapacityWithoutFailing(t *testing.T) {
 		t.Fatalf("expected empty pending after ack, got %d", len(s.Pending()))
 	}
 }
+
+func TestMeterSpoolCompactionProtectsZeroBaselineAndTerminalBarrier(t *testing.T) {
+	root := t.TempDir()
+	os.Chmod(root, 0700)
+	scope := testDesired(t, 1).Scope
+	s, err := OpenMeterSpool(root, scope, "stream-zero")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	now := time.Now().UTC()
+	// Batch 1 (immutable head)
+	if _, err := s.Enqueue([]MeterSample{{
+		SampleID: "head", CounterEpoch: "epoch-0", SubjectID: "user-0", RouteID: "route-a",
+		PolicyRevision: "policy-1", CycleID: "cycle-1", MeasurementLayer: "entry_payload",
+		CumulativeBytes: 10, ObservedAt: now,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	// Batch 2: zero-baseline sample for user-z
+	if _, err := s.Enqueue([]MeterSample{{
+		SampleID: "zero-z", CounterEpoch: "epoch-z", SubjectID: "user-z", RouteID: "route-a",
+		PolicyRevision: "policy-1", CycleID: "cycle-1", MeasurementLayer: "entry_payload",
+		CumulativeBytes: 0, ObservedAt: now.Add(time.Second),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	// Trigger compaction by enqueuing 135 more non-zero batches including user-z.
+	for i := 1; i <= 135; i++ {
+		if _, err := s.Enqueue([]MeterSample{{
+			SampleID: fmt.Sprintf("z-%d", i), CounterEpoch: "epoch-z", SubjectID: "user-z", RouteID: "route-a",
+			PolicyRevision: "policy-1", CycleID: "cycle-1", MeasurementLayer: "entry_payload",
+			CumulativeBytes: uint64(i * 100), ObservedAt: now.Add(time.Duration(i+1) * time.Second),
+		}}); err != nil {
+			t.Fatalf("enqueue %d failed: %v", i, err)
+		}
+	}
+	pending := s.Pending()
+	if len(pending) > 128 {
+		t.Fatalf("pending exceeded 128: %d", len(pending))
+	}
+	// Batch at index 1 must still be the zero-baseline sample (never merged forward into non-zero).
+	if len(pending) < 2 || len(pending[1].Samples) != 1 || pending[1].Samples[0].CumulativeBytes != 0 {
+		t.Fatalf("zero-baseline batch was overwritten during compaction: %+v", pending[1])
+	}
+}

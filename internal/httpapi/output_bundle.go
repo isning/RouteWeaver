@@ -52,10 +52,12 @@ func (h *server) deliverOutputBundle(w http.ResponseWriter, r *http.Request, own
 	}
 	head := r.Method == http.MethodHead
 	rendered := storedOutput
-	if !head {
-		if liveOut, liveErr := h.renderFeedLive(owner, storedOutput, feedConfiguration); liveErr == nil && len(liveOut.Artifacts) == 1 {
-			rendered = liveOut
-		}
+	renderRep := feedConfiguration
+	if head {
+		renderRep = feedMetadata
+	}
+	if liveOut, liveErr := h.renderFeedLive(owner, storedOutput, renderRep); liveErr == nil && len(liveOut.Artifacts) == 1 {
+		rendered = liveOut
 	}
 	if _, err := h.authorizeOutputDelivery(owner, rendered); err != nil {
 		fail(w, 403, err.Error())

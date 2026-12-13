@@ -214,3 +214,85 @@ rules:
 		})
 	}
 }
+
+func TestParseMihomoProfileIncludeAllWithProxyProvidersOnlySetsEmptyFallback(t *testing.T) {
+	content := `
+proxy-providers:
+  airport:
+    type: http
+    url: https://example.com/sub
+proxy-groups:
+  - name: All
+    type: select
+    include-all: true
+rules:
+  - MATCH,All
+`
+	profile, warnings, err := ParseMihomoProfile(ClientProfileImportRequest{
+		ProfileID: "imported", Name: "Imported", OwnerID: "alice", Revision: "r1", Content: []byte(content),
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(profile.Groups) != 1 || profile.Groups[0].Dynamic == nil || profile.Groups[0].EmptyFallback != "direct" {
+		t.Fatalf("expected include-all group to set EmptyFallback=direct: %+v", profile.Groups)
+	}
+	if len(warnings) == 0 {
+		t.Fatal("expected proxy-providers warning")
+	}
+	if err := domain.ValidateClientProfile(profile); err != nil {
+		t.Fatalf("imported profile should validate: %v", err)
+	}
+}
+
+func TestParseMihomoProfilePreservesSkippedNodeWarnings(t *testing.T) {
+	content := `
+proxies:
+  - name: west
+    type: socks5
+    server: 192.0.2.10
+    port: 1080
+  - name: broken
+    type: socks5
+    server: 192.0.2.11
+    port: 0
+proxy-groups:
+  - name: proxy
+    type: select
+    proxies: [west]
+rules:
+  - MATCH,proxy
+`
+	profile, warnings, err := ParseMihomoProfile(ClientProfileImportRequest{
+		ProfileID: "imported", Name: "Imported", OwnerID: "alice", Revision: "r1", Content: []byte(content),
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(profile.Endpoints) != 1 {
+		t.Fatalf("expected 1 valid endpoint, got %d", len(profile.Endpoints))
+	}
+	foundSkipped := false
+	for _, w := range warnings {
+		if w.Code == "skipped-node" {
+			foundSkipped = true
+			break
+		}
+	}
+	if !foundSkipped {
+		t.Fatalf("expected skipped-node warning to be preserved, got %+v", warnings)
+	}
+}
+
+func TestParseAutoDetectsMihomoJSONWithProxyProvidersOnly(t *testing.T) {
+	content := `{"proxy-providers":{"airport":{"type":"http","url":"https://example.com/sub"}},"proxy-groups":[],"rules":["MATCH,DIRECT"]}`
+	res, err := Parse(Request{
+		SourceID: "src-1", SourceName: "sub", OwnerID: "alice", SnapshotID: "snap-1", Format: "auto", Data: []byte(content),
+	})
+	if err != nil {
+		t.Fatalf("expected auto-detect to accept mihomo JSON with proxy-providers: %v", err)
+	}
+	if len(res.Snapshot.Endpoints) != 0 {
+		t.Fatalf("expected 0 endpoints, got %d", len(res.Snapshot.Endpoints))
+	}
+}

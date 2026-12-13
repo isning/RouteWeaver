@@ -180,10 +180,16 @@ func mergeMeterSamples(older, newer []MeterSample) []MeterSample {
 	for _, k := range order {
 		out = append(out, byKey[k])
 	}
-	if len(out) > 1000 {
-		out = out[len(out)-1000:]
-	}
 	return out
+}
+
+func batchHasZeroBaseline(b MeterBatch) bool {
+	for _, sample := range b.Samples {
+		if sample.CumulativeBytes == 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func resequencePending(d *meterDisk) error {
@@ -218,38 +224,37 @@ func compactPendingOutbox(next *meterDisk) error {
 			break
 		}
 		if len(next.Pending) <= 2 {
+			return errors.New("meter spool bounds exceeded")
+		}
+		// Keep next.Pending[0] immutable. Treat TerminalEvidence as an
+		// uncrossable compaction barrier, and never overwrite zero-baseline
+		// samples by merging a zero-baseline batch forward into a later batch.
+		mergedOne := false
+		for i := 1; i+1 < len(next.Pending); i++ {
+			if next.Pending[i].TerminalEvidence != nil || next.Pending[i+1].TerminalEvidence != nil {
+				continue
+			}
+			if batchHasZeroBaseline(next.Pending[i]) {
+				continue
+			}
+			mergedSamples := mergeMeterSamples(next.Pending[i].Samples, next.Pending[i+1].Samples)
+			if len(mergedSamples) > 1000 {
+				continue
+			}
+			merged := next.Pending[i+1]
+			merged.Samples = mergedSamples
+			signed, signErr := signMeterBatch(merged)
+			if signErr != nil {
+				continue
+			}
+			next.Pending[i+1] = signed
+			next.Pending = append(next.Pending[:i], next.Pending[i+1:]...)
+			compacted = true
+			mergedOne = true
 			break
 		}
-		compacted = true
-		// Keep next.Pending[0] immutable and prefer merging the two oldest
-		// non-terminal sample batches in next.Pending[1:] to retain the latest
-		// monotonic cumulative value per counter.
-		firstNonTerm, secondNonTerm := -1, -1
-		for i := 1; i < len(next.Pending); i++ {
-			if next.Pending[i].TerminalEvidence == nil {
-				if firstNonTerm == -1 {
-					firstNonTerm = i
-				} else {
-					secondNonTerm = i
-					break
-				}
-			}
-		}
-		if firstNonTerm != -1 && secondNonTerm != -1 {
-			merged := next.Pending[secondNonTerm]
-			merged.Samples = mergeMeterSamples(next.Pending[firstNonTerm].Samples, next.Pending[secondNonTerm].Samples)
-			if signed, signErr := signMeterBatch(merged); signErr == nil {
-				next.Pending[secondNonTerm] = signed
-			}
-			next.Pending = append(next.Pending[:firstNonTerm], next.Pending[firstNonTerm+1:]...)
-			continue
-		}
-		// Otherwise drop the oldest compactable batch in next.Pending[1:] so
-		// next.Pending[0] stays immutable and the latest snapshot is preserved.
-		if firstNonTerm != -1 && firstNonTerm < len(next.Pending)-1 {
-			next.Pending = append(next.Pending[:firstNonTerm], next.Pending[firstNonTerm+1:]...)
-		} else {
-			next.Pending = append(next.Pending[:1], next.Pending[2:]...)
+		if !mergedOne {
+			return errors.New("meter spool bounds exceeded")
 		}
 	}
 	if compacted {

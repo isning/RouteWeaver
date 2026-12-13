@@ -551,7 +551,12 @@ func (h *server) previewProfile(w http.ResponseWriter, r *http.Request) {
 		failProfileValidation(w, 422, e)
 		return
 	}
-	writeProfilePreview(w, v, outputID, previewScope, "", nil)
+	var routing *outputRoutingReview
+	if len(p.PlatformEntryIDs) > 0 {
+		eligibility := h.independentMeteringEligibilityForProfile(owner, p)
+		routing = &outputRoutingReview{IndependentMetering: &eligibility}
+	}
+	writeProfilePreview(w, v, outputID, previewScope, "", routing)
 }
 func renderProfileDraft(owner string, p Profile, inputs tenantRecordReader) (render.ClientResult, error) {
 	ir := p.IR

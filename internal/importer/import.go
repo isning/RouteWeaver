@@ -70,7 +70,9 @@ func Parse(req Request) (Result, error) {
 			if json.Unmarshal(req.Data, &meta) != nil {
 				return result, ErrInput
 			}
-			_, hasMihomo := meta["proxies"]
+			_, hasProxies := meta["proxies"]
+			_, hasProxyProviders := meta["proxy-providers"]
+			hasMihomo := hasProxies || hasProxyProviders
 			outbounds, hasOutbounds := meta["outbounds"]
 			if hasMihomo == hasOutbounds {
 				return result, ErrInput

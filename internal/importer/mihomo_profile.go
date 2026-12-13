@@ -196,6 +196,9 @@ func ParseMihomoProfile(req ClientProfileImportRequest) (domain.ClientProfileIR,
 		}
 		if imported.IncludeAll {
 			group.Dynamic = &domain.EndpointFilter{}
+			if len(profile.Endpoints) == 0 || proxyProvidersOmitted {
+				group.EmptyFallback = "direct"
+			}
 		}
 		if kind == "load-balance" {
 			switch imported.Strategy {
@@ -347,6 +350,10 @@ func MihomoProviderResourceMatches(provider MihomoRuleProvider, resource domain.
 func importedMihomoWarnings(warnings []Diagnostic, importedDNS bool) []Diagnostic {
 	result := make([]Diagnostic, 0, len(warnings))
 	for _, warning := range warnings {
+		if len(warning.Sections) == 0 {
+			result = append(result, warning)
+			continue
+		}
 		sections := make([]string, 0, len(warning.Sections))
 		for _, section := range warning.Sections {
 			if section == "策略组" || section == "路由规则" || section == "DNS" && importedDNS {

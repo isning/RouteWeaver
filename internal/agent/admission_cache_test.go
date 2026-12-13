@@ -14,7 +14,9 @@ import (
 type stubAdmission struct {
 	mu          sync.Mutex
 	allowed     bool
+	reason      string
 	accountID   string
+	reqs        []entrypolicy.AdmissionRequest
 	acquireHits atomic.Int64
 	releaseHits atomic.Int64
 	blockCh     chan struct{}
@@ -30,12 +32,15 @@ func (s *stubAdmission) Acquire(ctx context.Context, req entrypolicy.AdmissionRe
 		}
 	}
 	s.mu.Lock()
+	s.reqs = append(s.reqs, req)
 	allowed := s.allowed
+	reason := s.reason
 	accountID := s.accountID
 	s.mu.Unlock()
 	budget := uint64(1 << 30)
 	return entrypolicy.Lease{
 		Allowed:      allowed,
+		Reason:       reason,
 		LeaseID:      fmt.Sprintf("real-%s", req.PresenceID),
 		AccountID:    accountID,
 		RouteID:      "route-1",
@@ -257,5 +262,117 @@ func TestCachedAdmissionGenerationDropsStaleRefreshAndBoundsMemory(t *testing.T)
 	cache.mu.Unlock()
 	if entriesLen > 10 || syntheticLen > 10 {
 		t.Fatalf("cache maps exceeded bounds: entries=%d synthetic=%d", entriesLen, syntheticLen)
+	}
+}
+
+func TestCachedAdmissionRefreshProbeClosesWithFinalZeroAndHandlesTransientDenialsAndRouteSwitch(t *testing.T) {
+	upstream := &stubAdmission{allowed: true, accountID: "acct-1"}
+	cache := NewCachedAdmission(upstream, 10*time.Minute)
+	defer cache.Close()
+	baseNow := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	cache.now = func() time.Time { return baseNow }
+
+	cache.SyncBindings([]entrypolicy.Binding{{
+		EntryID:           "entry-1",
+		SubjectID:         "sub-1",
+		AccountID:         "acct-1",
+		RouteID:           "route-1",
+		CredentialVersion: "v1",
+	}})
+
+	req := entrypolicy.AdmissionRequest{
+		EntryID: "entry-1", SubjectID: "sub-1", CredentialVersion: "v1", ClientIP: "1.2.3.4", PresenceID: "p-1",
+	}
+	if l, err := cache.Acquire(context.Background(), req); err != nil || !l.Allowed {
+		t.Fatalf("initial acquire failed: %+v %v", l, err)
+	}
+
+	// Wait for refreshAsync probe + Final=true close call.
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		upstream.mu.Lock()
+		n := len(upstream.reqs)
+		upstream.mu.Unlock()
+		if n >= 2 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	upstream.mu.Lock()
+	reqs := append([]entrypolicy.AdmissionRequest(nil), upstream.reqs...)
+	upstream.mu.Unlock()
+	if len(reqs) < 2 || reqs[0].Final || !reqs[1].Final || reqs[1].AdmittedBytes != 0 || reqs[0].PresenceID != reqs[1].PresenceID {
+		t.Fatalf("expected refresh probe followed by Final=true AdmittedBytes=0 with same PresenceID, got %+v", reqs)
+	}
+	if upstream.releaseHits.Load() != 0 {
+		t.Fatalf("expected refresh probe to close via Final Acquire instead of Release, got %d releases", upstream.releaseHits.Load())
+	}
+
+	// Transient denial (ip-limit / quota-budget-pending) must NOT revoke the account.
+	for _, reason := range []string{"ip-limit", "connection-limit", "presence-capacity", "quota-budget-pending"} {
+		upstream.mu.Lock()
+		upstream.allowed = false
+		upstream.reason = reason
+		upstream.mu.Unlock()
+		baseNow = baseNow.Add(6 * time.Minute)
+		if l, err := cache.Acquire(context.Background(), req); err != nil || !l.Allowed {
+			t.Fatalf("acquire triggering %s failed: %+v %v", reason, l, err)
+		}
+		time.Sleep(25 * time.Millisecond)
+		if l, err := cache.Acquire(context.Background(), req); err != nil || !l.Allowed {
+			t.Fatalf("transient denial %s must not revoke account: %+v %v", reason, l, err)
+		}
+	}
+
+	// Account-level revocation revokes locally and auto-recovers after 60s TTL.
+	upstream.mu.Lock()
+	upstream.allowed = false
+	upstream.reason = "disabled"
+	upstream.mu.Unlock()
+	baseNow = baseNow.Add(6 * time.Minute)
+	if _, err := cache.Acquire(context.Background(), req); err != nil {
+		t.Fatalf("acquire triggering disabled failed: %v", err)
+	}
+	deadline = time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		l, err := cache.Acquire(context.Background(), req)
+		if err == nil && !l.Allowed {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if l, err := cache.Acquire(context.Background(), req); err != nil || l.Allowed {
+		t.Fatalf("expected local revocation on disabled, got %+v %v", l, err)
+	}
+	// Advance past 60s revocation TTL -> should auto-recover locally.
+	upstream.mu.Lock()
+	upstream.allowed = true
+	upstream.reason = ""
+	upstream.mu.Unlock()
+	baseNow = baseNow.Add(61 * time.Second)
+	if l, err := cache.Acquire(context.Background(), req); err != nil || !l.Allowed {
+		t.Fatalf("expected revocation TTL auto-recovery, got %+v %v", l, err)
+	}
+
+	// Route switch in SyncBindings evicts stale cache entry immediately.
+	cache.SyncBindings([]entrypolicy.Binding{{
+		EntryID:           "entry-1",
+		SubjectID:         "sub-1",
+		AccountID:         "acct-1",
+		RouteID:           "route-2",
+		CredentialVersion: "v1",
+	}})
+	if l, err := cache.Acquire(context.Background(), req); err != nil || !l.Allowed || l.RouteID != "route-2" {
+		t.Fatalf("expected new route-2 after SyncBindings, got %+v %v", l, err)
+	}
+
+	// Removing binding in SyncBindings disables stale fallback cache hit.
+	upstream.mu.Lock()
+	upstream.allowed = false
+	upstream.reason = "entry-not-bound"
+	upstream.mu.Unlock()
+	cache.SyncBindings(nil)
+	if l, err := cache.Acquire(context.Background(), req); err != nil || l.Allowed {
+		t.Fatalf("expected removed binding to bypass stale fallback cache and deny, got %+v %v", l, err)
 	}
 }

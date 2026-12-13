@@ -986,7 +986,6 @@ export function CollectionsPage({
   const [isNew, setIsNew] = useState(false);
   const [error, setError] = useState<Error | null>(null);
   const [conflicted, setConflicted] = useState(false);
-  const [creationConflict, setCreationConflict] = useState(false);
   const [creationUncertain, setCreationUncertain] = useState(false);
   const [preview, setPreview] = useState<Preview | null>(null);
   const collectionSession = useRef(0);
@@ -1124,11 +1123,7 @@ export function CollectionsPage({
       // A rejected retry cannot resolve an earlier response lost after commit.
       if (task.creating && !(error instanceof CollectionSaveNotSentError) && (!(error instanceof APIError) || error.status === 0 ||
         error.status >= 500 || error.status === 200)) setCreationUncertain(true);
-      if (task.creating && error instanceof APIError && error.status === 412 &&
-        (error.details as { code?: string } | undefined)?.code === "COLLECTION_CREATION_CONFLICT") {
-        setCreationConflict(true);
-        setError(null);
-      } else setError(error);
+      setError(error);
     },
   });
   const inspect = useMutation({
@@ -1165,7 +1160,6 @@ export function CollectionsPage({
       setIsNew(false);
       changeDraft(value);
       setConflicted(false);
-      setCreationConflict(false);
       setCreationUncertain(false);
       setError(null);
       setReloadFocus((version) => version + 1);
@@ -1191,7 +1185,7 @@ export function CollectionsPage({
     collectionName.current?.focus();
   }, [reloadFocus, pending]);
   const reviewReload = () => {
-    if (!draft || !(conflicted || creationConflict || creationUncertain) || sourceOwner.current || busy()) return;
+    if (!draft || !(conflicted || creationUncertain) || sourceOwner.current || busy()) return;
     const task = { id: draft.id, owner: collectionSession.current, version: revision.current };
     let confirmed = false;
     const review = confirm({
@@ -1228,7 +1222,6 @@ export function CollectionsPage({
     setIsNew(!item);
     setError(null);
     setConflicted(false);
-    setCreationConflict(false);
     setCreationUncertain(false);
     setPreview(null);
     setSourceNotice(null);
@@ -1475,8 +1468,8 @@ export function CollectionsPage({
         {draft && (
           <fieldset className="min-w-0 space-y-6" disabled={pending || !!sourceTask} inert={pending || !!sourceTask}>
             <ErrorNotice error={error} />
-            {(conflicted || creationConflict || creationUncertain) && (
-              <Notice tone="warning" title={creationConflict ? "集合创建发生冲突" : creationUncertain ? "集合保存结果尚未确认" : "集合或来源已变化"} action={
+            {(conflicted || creationUncertain) && (
+              <Notice tone="warning" title={creationUncertain ? "集合保存结果尚未确认" : "集合或来源已变化"} action={
                 <ActionButton variant="outline" onClick={reviewReload}
                   pending={reload.isPending}
                   onKeyDown={(event) => {
@@ -1485,9 +1478,7 @@ export function CollectionsPage({
                   读取最新集合
                 </ActionButton>
               }>
-                {creationConflict
-                  ? creationUncertain ? "此前保存结果尚未确认。当前输入已保留，不能覆盖已保存的集合。" : "当前输入已保留，不能覆盖已保存的集合。"
-                  : creationUncertain ? "当前输入已保留。重试不会覆盖已保存的集合。"
+                {creationUncertain ? "当前输入已保留。重试不会覆盖已保存的集合。"
                   : isNew ? "当前输入已保留。可重试创建，或读取已保存的集合。"
                   : "当前输入已保留，不能覆盖新版本。"}
               </Notice>

@@ -36,13 +36,14 @@ type HTTPTransportOptions struct {
 	AllowLoopbackHTTP bool
 }
 type HTTPTransport struct {
-	base      string
-	token     string
-	scope     Scope
-	client    *http.Client
-	attempts  int
-	backoff   time.Duration
-	transport *http.Transport
+	base           string
+	token          string
+	scope          Scope
+	client         *http.Client
+	requestTimeout time.Duration
+	attempts       int
+	backoff        time.Duration
+	transport      *http.Transport
 }
 type TransportError struct {
 	Status int
@@ -71,15 +72,24 @@ func NewHTTPTransport(o HTTPTransportOptions) (*HTTPTransport, error) {
 	if o.RequestTimeout <= 0 || o.RequestTimeout > time.Minute || o.MaxAttempts < 1 || o.MaxAttempts > 5 || o.Backoff <= 0 || o.Backoff > 10*time.Second {
 		return nil, errors.New("explicit bounded transport timeout and retry policy required")
 	}
-	tr := &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: o.RequestTimeout, KeepAlive: 30 * time.Second}).DialContext, ForceAttemptHTTP2: true, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: o.RootCAs}, TLSHandshakeTimeout: o.RequestTimeout, ResponseHeaderTimeout: o.RequestTimeout, IdleConnTimeout: 10 * time.Minute, MaxIdleConns: 16, MaxIdleConnsPerHost: 8, MaxConnsPerHost: 16, MaxResponseHeaderBytes: 32 << 10}
-	client := &http.Client{Transport: tr, Timeout: o.RequestTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	return &HTTPTransport{base: strings.TrimRight(u.String(), "/"), token: o.Token, scope: o.Scope, client: client, transport: tr, attempts: o.MaxAttempts, backoff: o.Backoff}, nil
+	tr := &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: o.RequestTimeout, KeepAlive: 30 * time.Second}).DialContext, ForceAttemptHTTP2: true, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: o.RootCAs}, TLSHandshakeTimeout: o.RequestTimeout, IdleConnTimeout: 10 * time.Minute, MaxIdleConns: 16, MaxIdleConnsPerHost: 8, MaxConnsPerHost: 16, MaxResponseHeaderBytes: 32 << 10}
+	client := &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	return &HTTPTransport{base: strings.TrimRight(u.String(), "/"), token: o.Token, scope: o.Scope, client: client, requestTimeout: o.RequestTimeout, transport: tr, attempts: o.MaxAttempts, backoff: o.Backoff}, nil
 }
 func (t *HTTPTransport) Close() { t.transport.CloseIdleConnections() }
 func (t *HTTPTransport) endpoint(suffix string) string {
 	return "/api/agent/instances/" + url.PathEscape(t.scope.InstanceID) + suffix
 }
 func (t *HTTPTransport) request(ctx context.Context, method, path string, payload any) ([]byte, int, error) {
+	return t.requestWithOptions(ctx, method, path, payload, t.attempts, t.requestTimeout)
+}
+func (t *HTTPTransport) requestWithOptions(ctx context.Context, method, path string, payload any, maxAttempts int, reqTimeout time.Duration) ([]byte, int, error) {
+	if maxAttempts < 1 {
+		maxAttempts = 1
+	}
+	if reqTimeout <= 0 {
+		reqTimeout = t.requestTimeout
+	}
 	var body []byte
 	var err error
 	if payload != nil {
@@ -96,12 +106,14 @@ func (t *HTTPTransport) request(ctx context.Context, method, path string, payloa
 		sum := sha256.Sum256(body)
 		key = hex.EncodeToString(sum[:])
 	}
-	for attempt := 0; attempt < t.attempts; attempt++ {
+	for attempt := 0; attempt < maxAttempts; attempt++ {
 		if err = ctx.Err(); err != nil {
 			return nil, 0, err
 		}
-		req, err := http.NewRequestWithContext(ctx, method, t.base+path, bytes.NewReader(body))
+		attemptCtx, attemptCancel := context.WithTimeout(ctx, reqTimeout)
+		req, err := http.NewRequestWithContext(attemptCtx, method, t.base+path, bytes.NewReader(body))
 		if err != nil {
+			attemptCancel()
 			return nil, 0, errors.New("invalid control-plane request")
 		}
 		req.Header.Set("Authorization", "Bearer "+t.token)
@@ -117,6 +129,7 @@ func (t *HTTPTransport) request(ctx context.Context, method, path string, payloa
 		var result []byte
 		var status int
 		if requestErr != nil {
+			attemptCancel()
 			if ctx.Err() != nil {
 				return nil, 0, ctx.Err()
 			}
@@ -127,6 +140,7 @@ func (t *HTTPTransport) request(ctx context.Context, method, path string, payloa
 			retry = status == 429 || status == 502 || status == 503 || status == 504
 			result, err = io.ReadAll(io.LimitReader(response.Body, (12<<20)+1))
 			closeErr := response.Body.Close()
+			attemptCancel()
 			if err != nil || closeErr != nil {
 				if ctx.Err() != nil {
 					return nil, status, ctx.Err()
@@ -145,7 +159,7 @@ func (t *HTTPTransport) request(ctx context.Context, method, path string, payloa
 				err = &TransportError{Status: status, Code: "request_rejected"}
 			}
 		}
-		if !retry || attempt == t.attempts-1 {
+		if !retry || attempt == maxAttempts-1 {
 			return nil, status, err
 		}
 		delay := t.backoff * time.Duration(1<<attempt)
@@ -176,10 +190,17 @@ func (t *HTTPTransport) ReceiveDesired(ctx context.Context, scope Scope, after u
 		return nil, errors.New("transport scope mismatch")
 	}
 	path := t.endpoint("/desired") + "?after=" + strconv.FormatUint(after, 10)
-	if t.client.Timeout >= 4*time.Second {
+	attempts := t.attempts
+	reqTimeout := t.requestTimeout
+	if t.requestTimeout >= 4*time.Second {
+		const longPollWait = 3 * time.Second
 		path += "&wait=3s"
+		attempts = 1
+		if relaxed := longPollWait + 10*time.Second; relaxed > reqTimeout {
+			reqTimeout = relaxed
+		}
 	}
-	b, status, err := t.request(ctx, http.MethodGet, path, nil)
+	b, status, err := t.requestWithOptions(ctx, http.MethodGet, path, nil, attempts, reqTimeout)
 	if err != nil {
 		return nil, err
 	}

@@ -105,25 +105,32 @@ func (h *server) reserveAttributedOutput(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, 202, attributionIntentView(intent))
 }
 func (h *server) prepareAttributedOutputReservation(owner string, in outputCreationRequest, digest string, now time.Time) (attributedOutputIntent, preparedFleet, error) {
+	return h.prepareAttributedOutputReservationWithProfile(owner, in, nil, digest, now)
+}
+func (h *server) prepareAttributedOutputReservationWithProfile(owner string, in outputCreationRequest, draftProfile *Profile, digest string, now time.Time) (attributedOutputIntent, preparedFleet, error) {
 	result := attributedOutputIntent{}
 	proof := preparedFleet{}
 	inputs := newTemplateInputs(h.s)
 	// Keep identity reservation fences out of the configuration review digest.
 	// They still participate in the final atomic reservation transaction.
 	reservationInputs := newTemplateInputs(h.s)
-	if err := reservationInputs.expectRecord(owner, "outputs", in.ID); err != nil {
-		return result, proof, err
-	}
-	if err := reservationInputs.expectRecord(owner, "output-attribution-intents", in.ID); err != nil {
-		return result, proof, err
-	}
-	for _, c := range reservationInputs.compares() {
-		if c.Expected != nil {
-			return result, proof, fmt.Errorf("output ID already reserved")
+	if draftProfile == nil {
+		if err := reservationInputs.expectRecord(owner, "outputs", in.ID); err != nil {
+			return result, proof, err
+		}
+		if err := reservationInputs.expectRecord(owner, "output-attribution-intents", in.ID); err != nil {
+			return result, proof, err
+		}
+		for _, c := range reservationInputs.compares() {
+			if c.Expected != nil {
+				return result, proof, fmt.Errorf("output ID already reserved")
+			}
 		}
 	}
 	var profile Profile
-	if err := inputs.TenantGet(owner, "profiles", in.ProfileID, &profile); err != nil {
+	if draftProfile != nil {
+		profile = *draftProfile
+	} else if err := inputs.TenantGet(owner, "profiles", in.ProfileID, &profile); err != nil {
 		return result, proof, err
 	}
 	if len(profile.PlatformEntryIDs) < 1 || len(profile.PlatformEntryIDs) > 16 || len(profile.SourceIDs) > 0 || profile.CollectionID != "" {
@@ -137,10 +144,12 @@ func (h *server) prepareAttributedOutputReservation(owner string, in outputCreat
 			return result, proof, fmt.Errorf("independent metering cannot cover imported endpoints")
 		}
 	}
-	// Reject unsupported target/mode or invalid profile references before any
-	// shared runtime mutation. The old-credential render is discarded, never issued.
-	if _, err := h.prepareOutput(owner, in.output(), inputs); err != nil {
-		return result, proof, err
+	if draftProfile == nil {
+		// Reject unsupported target/mode or invalid profile references before any
+		// shared runtime mutation. The old-credential render is discarded, never issued.
+		if _, err := h.prepareOutput(owner, in.output(), inputs); err != nil {
+			return result, proof, err
+		}
 	}
 
 	overview, err := h.overview(owner, now)

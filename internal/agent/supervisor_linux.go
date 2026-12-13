@@ -282,7 +282,47 @@ func (s *ProcessSupervisor) Stop(ctx context.Context, root string) error {
 
 // CleanupStale clears stale or Pending process records and makes a best-effort
 // attempt to stop an old owned process so a newer generation can self-heal.
+func (s *ProcessSupervisor) waitGroupGone(ctx context.Context, pid int) error {
+	zombieDeadline := time.Now().Add(time.Second)
+	postReapDeadline := time.Time{}
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		groupErr := syscall.Kill(-pid, 0)
+		if errors.Is(groupErr, syscall.ESRCH) {
+			return nil
+		}
+		if groupErr != nil && !errors.Is(groupErr, syscall.EPERM) {
+			return groupErr
+		}
+		now := time.Now()
+		if processLeaderZombie(pid) && now.Before(zombieDeadline) {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(time.Millisecond):
+			}
+			continue
+		}
+		if postReapDeadline.IsZero() {
+			postReapDeadline = now.Add(100 * time.Millisecond)
+		}
+		if !now.Before(postReapDeadline) {
+			return errors.New("owned group has unobserved descendants")
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Millisecond):
+		}
+	}
+}
+
 func (s *ProcessSupervisor) CleanupStale(ctx context.Context, root string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	var p processRecord
 	err := readJSON(processFile(root), &p)
 	if errors.Is(err, os.ErrNotExist) {
@@ -296,18 +336,33 @@ func (s *ProcessSupervisor) CleanupStale(ctx context.Context, root string) error
 		if stopErr := s.Stop(ctx, root); stopErr == nil {
 			return nil
 		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 	}
 	if p.PID > 1 {
 		currentBoot, bootErr := bootID()
-		sameBoot := bootErr == nil && (p.BootID == "" || p.BootID == currentBoot)
+		if bootErr != nil {
+			return bootErr
+		}
+		sameBoot := p.BootID == "" || p.BootID == currentBoot
 		if sameBoot {
 			start, exe, alive, idErr := processIdentity(p.PID)
-			resolved, resErr := filepath.EvalSymlinks(s.checker.binary)
-			normalizedExe := strings.TrimSuffix(exe, " (deleted)")
-			if idErr == nil && alive && resErr == nil &&
-				(p.StartTicks == "" || p.StartTicks == start) &&
-				(normalizedExe == resolved || (p.Executable != "" && normalizedExe == p.Executable)) {
-				if pidfd, fdErr := unix.PidfdOpen(p.PID, 0); fdErr == nil {
+			if idErr != nil {
+				return idErr
+			}
+			if alive {
+				resolved, resErr := filepath.EvalSymlinks(s.checker.binary)
+				if resErr != nil {
+					return resErr
+				}
+				normalizedExe := strings.TrimSuffix(exe, " (deleted)")
+				if (p.StartTicks == "" || p.StartTicks == start) &&
+					(normalizedExe == resolved || (p.Executable != "" && normalizedExe == p.Executable)) {
+					pidfd, fdErr := unix.PidfdOpen(p.PID, 0)
+					if fdErr != nil {
+						return fdErr
+					}
 					_ = unix.PidfdSendSignal(pidfd, syscall.SIGTERM, nil, 0)
 					stopGrace := s.options.StopTimeout
 					if stopGrace <= 0 || stopGrace > 2*time.Second {
@@ -315,35 +370,74 @@ func (s *ProcessSupervisor) CleanupStale(ctx context.Context, root string) error
 					}
 					deadline := time.Now().Add(stopGrace)
 					for time.Now().Before(deadline) {
-						_, _, stillAlive, _ := processIdentity(p.PID)
+						if err := ctx.Err(); err != nil {
+							unix.Close(pidfd)
+							return err
+						}
+						_, _, stillAlive, checkErr := processIdentity(p.PID)
+						if checkErr != nil {
+							unix.Close(pidfd)
+							return checkErr
+						}
 						if !stillAlive {
 							break
 						}
 						select {
 						case <-ctx.Done():
-							deadline = time.Time{}
+							unix.Close(pidfd)
+							return ctx.Err()
 						case <-time.After(10 * time.Millisecond):
 						}
 					}
-					if _, _, stillAlive, _ := processIdentity(p.PID); stillAlive {
+					_, _, stillAlive, checkErr := processIdentity(p.PID)
+					if checkErr != nil {
+						unix.Close(pidfd)
+						return checkErr
+					}
+					if stillAlive {
 						_ = unix.PidfdSendSignal(pidfd, syscall.SIGKILL, nil, 0)
 						killDeadline := time.Now().Add(time.Second)
 						for time.Now().Before(killDeadline) {
-							_, _, stillAlive, _ = processIdentity(p.PID)
+							if err := ctx.Err(); err != nil {
+								unix.Close(pidfd)
+								return err
+							}
+							_, _, stillAlive, checkErr = processIdentity(p.PID)
+							if checkErr != nil {
+								unix.Close(pidfd)
+								return checkErr
+							}
 							if !stillAlive {
 								break
 							}
 							select {
 							case <-ctx.Done():
-								killDeadline = time.Time{}
+								unix.Close(pidfd)
+								return ctx.Err()
 							case <-time.After(10 * time.Millisecond):
 							}
 						}
 					}
 					unix.Close(pidfd)
+					if err := ctx.Err(); err != nil {
+						return err
+					}
+					_, _, stillAlive, checkErr = processIdentity(p.PID)
+					if checkErr != nil {
+						return checkErr
+					}
+					if stillAlive {
+						return ErrUnknownRuntime
+					}
 				}
 			}
+			if err := s.waitGroupGone(ctx, p.PID); err != nil {
+				return err
+			}
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	p.Pending = false
 	p.Absent = true
@@ -477,11 +571,30 @@ func (s *ProcessSupervisor) Activate(ctx context.Context, st Staged) error {
 		cleanup()
 		return err
 	}
+	gracefulCleanup := func() {
+		stopTimeout := s.options.StopTimeout
+		if stopTimeout <= 0 {
+			stopTimeout = 2 * time.Second
+		}
+		stopCtx, stopCancel := context.WithTimeout(context.Background(), stopTimeout)
+		defer stopCancel()
+		_ = cmd.Process.Signal(syscall.SIGTERM)
+		select {
+		case <-done:
+			return
+		case <-stopCtx.Done():
+		}
+		_ = cmd.Process.Kill()
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+		}
+	}
 	timer := time.NewTimer(s.options.StartupGrace)
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
-		cleanup()
+		gracefulCleanup()
 		if err := s.recordStartupAbsence(st.Root, p); err != nil {
 			return err
 		}
@@ -503,7 +616,7 @@ func (s *ProcessSupervisor) Activate(ctx context.Context, st Staged) error {
 		for !processOwnsListeners(p.PID, ports) {
 			select {
 			case <-ctx.Done():
-				cleanup()
+				gracefulCleanup()
 				if err := s.recordStartupAbsence(st.Root, p); err != nil {
 					return err
 				}

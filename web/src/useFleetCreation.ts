@@ -121,15 +121,24 @@ export function useFleetCreation(lifecycle: SessionLifecycle | undefined) {
       publish({ ...current.current, result, busy: false });
     } catch (error) {
       if (!owns()) return;
-      // Only a typed rejection of the first send can resolve noncreation. A
-      // restored envelope, previous response loss or retry keeps uncertainty.
-      if (mode === "first" && error instanceof APIError && error.status === 409 &&
-        error.details && typeof error.details === "object" && "code" in error.details &&
-        error.details.code === "FLEET_REVIEW_CHANGED") {
+      // Deterministic server rejections on the first send confirm noncreation.
+      // Network errors, timeouts, 5xx, or retries/restored envelopes keep uncertainty.
+      if (mode === "first" && error instanceof APIError &&
+        [400, 401, 403, 409, 422].includes(error.status)) {
+        const isReviewChanged =
+          error.status === 409 &&
+          error.details !== null && typeof error.details === "object" && "code" in error.details &&
+          error.details.code === "FLEET_REVIEW_CHANGED";
         try {
           remove(envelope);
-          publish({ ...empty(), storageReady: true, reviewChanged: true,
-            error: "计划需要重新核对，尚未创建批次。请重新预览后再创建。" });
+          publish({
+            ...empty(),
+            storageReady: true,
+            reviewChanged: isReviewChanged,
+            error: isReviewChanged
+              ? "计划需要重新核对，尚未创建批次。请重新预览后再创建。"
+              : error.message,
+          });
           return;
         } catch { /* Keep the original envelope if cleanup cannot be verified. */ }
       }

@@ -41,7 +41,6 @@ import {
 } from "lucide-react";
 import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { PolicyDateInput } from "./PolicyDateInput";
-import { AccountingRecovery } from "./AccountingRecovery";
 import { post, request } from "./api";
 import {
   CodePreview,
@@ -2185,7 +2184,6 @@ function InstanceDetail({
                     <Section title="核心运行状态">
                       <InstanceObservation instanceId={instance.id} />
                     </Section>
-                    <AccountingRecovery instanceId={instance.id} />
                   </div>
                 </div>
               </div>

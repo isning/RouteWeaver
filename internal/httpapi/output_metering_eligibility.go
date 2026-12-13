@@ -119,11 +119,20 @@ func (h *server) requiresIndependentMetering(owner string, p Profile, inputs *te
 // credential, service job, or configuration is persisted or returned. The eventual
 // POST still performs its own atomic authorization and configuration comparisons.
 func (h *server) independentMeteringEligibility(owner string, in outputCreationRequest) independentMeteringEligibility {
-	result := independentMeteringEligibility{Reason: "unavailable"}
 	var p Profile
 	if err := h.s.TenantGet(owner, "profiles", in.ProfileID, &p); err != nil {
-		return result
+		return independentMeteringEligibility{Reason: "unavailable"}
 	}
+	return h.independentMeteringEligibilityWithProfile(owner, in, p, nil)
+}
+
+func (h *server) independentMeteringEligibilityForProfile(owner string, p Profile) independentMeteringEligibility {
+	in := outputCreationRequest{Name: p.Name, ProfileID: p.ID, Target: p.Target, Mode: p.Mode}
+	return h.independentMeteringEligibilityWithProfile(owner, in, p, &p)
+}
+
+func (h *server) independentMeteringEligibilityWithProfile(owner string, in outputCreationRequest, p Profile, draftProfile *Profile) independentMeteringEligibility {
+	result := independentMeteringEligibility{Reason: "unavailable"}
 	if !platformOnlyProfile(p) {
 		result.Reason = "not_platform_only"
 		return result
@@ -145,7 +154,7 @@ func (h *server) independentMeteringEligibility(owner string, in outputCreationR
 	}
 	// A preview establishes a new review, not a reservation of a previous digest.
 	in.PreviewDigest = nil
-	_, _, err = h.prepareAttributedOutputReservation(owner, in, "", now)
+	_, _, err = h.prepareAttributedOutputReservationWithProfile(owner, in, draftProfile, "", now)
 	if err == nil {
 		result.Available = true
 		result.Reason = ""

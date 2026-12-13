@@ -16,6 +16,7 @@ const (
 	admissionMaxEntries   = 10000
 	admissionMaxSynthetic = 50000
 	admissionCleanupEvery = time.Minute
+	admissionRevokedTTL   = 60 * time.Second
 )
 
 type admissionCacheKey struct {
@@ -59,16 +60,17 @@ type CachedAdmission struct {
 	ctx          context.Context
 	cancel       context.CancelFunc
 
-	mu          sync.Mutex
-	closed      bool
-	generation  uint64
-	lastCleanup time.Time
-	bindings    map[admissionBindingKey]entrypolicy.Binding
-	revoked     map[string]struct{}
-	entries     map[admissionCacheKey]*admissionCacheEntry
-	inflight    map[admissionCacheKey]*admissionInflight
-	synthetic   map[string]time.Time
-	seq         atomic.Uint64
+	mu                sync.Mutex
+	closed            bool
+	generation        uint64
+	hasSyncedBindings bool
+	lastCleanup       time.Time
+	bindings          map[admissionBindingKey]entrypolicy.Binding
+	revoked           map[string]time.Time
+	entries           map[admissionCacheKey]*admissionCacheEntry
+	inflight          map[admissionCacheKey]*admissionInflight
+	synthetic         map[string]time.Time
+	seq               atomic.Uint64
 }
 
 func NewCachedAdmission(upstream entrypolicy.Admission, ttl time.Duration) *CachedAdmission {
@@ -82,7 +84,7 @@ func NewCachedAdmission(upstream entrypolicy.Admission, ttl time.Duration) *Cach
 		ctx:          ctx,
 		cancel:       cancel,
 		bindings:     make(map[admissionBindingKey]entrypolicy.Binding),
-		revoked:      make(map[string]struct{}),
+		revoked:      make(map[string]time.Time),
 		entries:      make(map[admissionCacheKey]*admissionCacheEntry),
 		inflight:     make(map[admissionCacheKey]*admissionInflight),
 		synthetic:    make(map[string]time.Time),
@@ -127,7 +129,19 @@ func (c *CachedAdmission) SyncBindings(bindings []entrypolicy.Binding) {
 	}
 	c.mu.Lock()
 	c.generation++
+	c.hasSyncedBindings = true
 	c.bindings = next
+	for k, e := range c.entries {
+		bKey := admissionBindingKey{
+			entryID:           k.entryID,
+			subjectID:         k.subjectID,
+			credentialVersion: k.credentialVersion,
+		}
+		b, ok := next[bKey]
+		if !ok || e.lease.RouteID != b.RouteID || e.lease.AccountID != b.AccountID {
+			delete(c.entries, k)
+		}
+	}
 	for acct := range activeAccounts {
 		delete(c.revoked, acct)
 	}
@@ -193,6 +207,13 @@ func (c *CachedAdmission) maybeCleanupLocked(now time.Time) {
 			delete(c.synthetic, id)
 		}
 	}
+
+	// 3. Evict expired account revocation entries.
+	for acct, until := range c.revoked {
+		if !now.Before(until) {
+			delete(c.revoked, acct)
+		}
+	}
 }
 
 func (c *CachedAdmission) Acquire(ctx context.Context, req entrypolicy.AdmissionRequest) (entrypolicy.Lease, error) {
@@ -239,9 +260,12 @@ func (c *CachedAdmission) Acquire(ctx context.Context, req entrypolicy.Admission
 
 	// 1. Local authoritative binding fast-path: 0 synchronous remote RPCs even on cold start.
 	if b, ok := c.bindings[bKey]; ok {
-		if _, isRevoked := c.revoked[b.AccountID]; isRevoked {
-			c.mu.Unlock()
-			return entrypolicy.Lease{Allowed: false, AccountID: b.AccountID, RouteID: b.RouteID, Reason: "account revoked"}, nil
+		if until, isRevoked := c.revoked[b.AccountID]; isRevoked {
+			if now.Before(until) {
+				c.mu.Unlock()
+				return entrypolicy.Lease{Allowed: false, AccountID: b.AccountID, RouteID: b.RouteID, Reason: "account revoked"}, nil
+			}
+			delete(c.revoked, b.AccountID)
 		}
 		e, hasEntry := c.entries[key]
 		var base entrypolicy.Lease
@@ -279,7 +303,8 @@ func (c *CachedAdmission) Acquire(ctx context.Context, req entrypolicy.Admission
 	}
 
 	// 2. Fallback cache hit when bindings were not explicitly synced.
-	if e, ok := c.entries[key]; ok && now.Before(e.expiresAt) {
+	if !c.hasSyncedBindings {
+		if e, ok := c.entries[key]; ok && now.Before(e.expiresAt) {
 		base := e.lease
 		if req.PresenceID != "" {
 			c.synthetic[req.PresenceID] = now
@@ -294,7 +319,8 @@ func (c *CachedAdmission) Acquire(ctx context.Context, req entrypolicy.Admission
 		if needRefresh && !closed {
 			go c.refreshAsync(key, base.AccountID, req, gen)
 		}
-		return c.syntheticLease(base, req.PresenceID, now), nil
+			return c.syntheticLease(base, req.PresenceID, now), nil
+		}
 	}
 
 	// 3. Coalesce concurrent cold-cache misses into one upstream RPC.
@@ -368,9 +394,10 @@ func (c *CachedAdmission) InvalidateAccount(accountID string) {
 	if c == nil || accountID == "" {
 		return
 	}
+	now := c.now()
 	c.mu.Lock()
 	c.generation++
-	c.revoked[accountID] = struct{}{}
+	c.revoked[accountID] = now.Add(admissionRevokedTTL)
 	for k, e := range c.entries {
 		if e.lease.AccountID == accountID {
 			delete(c.entries, k)
@@ -402,12 +429,8 @@ func (c *CachedAdmission) refreshAsync(key admissionCacheKey, accountID string, 
 			}
 		}
 		c.mu.Unlock()
-		if !closed && err == nil && lease.Allowed && lease.LeaseID != "" {
-			go func(id string) {
-				relCtx, relCancel := context.WithTimeout(c.ctx, 5*time.Second)
-				defer relCancel()
-				_ = c.upstream.Release(relCtx, id)
-			}(lease.LeaseID)
+		if !closed && err == nil && lease.Allowed {
+			c.closeRefreshProbeAsync(probe)
 		}
 		return
 	}
@@ -431,22 +454,44 @@ func (c *CachedAdmission) refreshAsync(key admissionCacheKey, accountID string, 
 			cachedAt:  now,
 			expiresAt: now.Add(c.ttl),
 		}
-		if lease.LeaseID != "" {
-			go func(id string) {
-				relCtx, relCancel := context.WithTimeout(c.ctx, 5*time.Second)
-				defer relCancel()
-				_ = c.upstream.Release(relCtx, id)
-			}(lease.LeaseID)
+		c.closeRefreshProbeAsync(probe)
+		return
+	}
+	// Transient connection/capacity limits must not revoke the account locally.
+	if isTransientAdmissionDenial(lease.Reason) {
+		if ok {
+			e.refreshing = false
+			e.nextRetry = now.Add(30 * time.Second)
 		}
 		return
 	}
-	// Explicit control-plane denial revokes locally.
+	// Explicit account-level control-plane denial revokes locally with a bounded TTL.
 	if accountID != "" {
-		c.revoked[accountID] = struct{}{}
+		c.revoked[accountID] = now.Add(admissionRevokedTTL)
 	} else if lease.AccountID != "" {
-		c.revoked[lease.AccountID] = struct{}{}
+		c.revoked[lease.AccountID] = now.Add(admissionRevokedTTL)
 	}
 	delete(c.entries, key)
+}
+
+func (c *CachedAdmission) closeRefreshProbeAsync(probe entrypolicy.AdmissionRequest) {
+	finalProbe := probe
+	finalProbe.Final = true
+	finalProbe.AdmittedBytes = 0
+	go func() {
+		relCtx, relCancel := context.WithTimeout(c.ctx, 5*time.Second)
+		defer relCancel()
+		_, _ = c.upstream.Acquire(relCtx, finalProbe)
+	}()
+}
+
+func isTransientAdmissionDenial(reason string) bool {
+	switch strings.TrimSpace(strings.ToLower(reason)) {
+	case "ip-limit", "connection-limit", "presence-capacity", "quota-budget-pending":
+		return true
+	default:
+		return false
+	}
 }
 
 func (c *CachedAdmission) syntheticLease(base entrypolicy.Lease, presenceID string, now time.Time) entrypolicy.Lease {

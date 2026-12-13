@@ -200,36 +200,43 @@ type staleRuntimeCleaner interface {
 	CleanupStale(context.Context, string) error
 }
 
-func (r *Reconciler) cleanupStaleRuntimeLocked(ctx context.Context, target Adapter, prevPayload *Desired) {
-	clean := func(a Adapter) {
+func (r *Reconciler) cleanupStaleRuntimeLocked(ctx context.Context, target Adapter, prevPayload *Desired) error {
+	clean := func(a Adapter) error {
 		if a == nil {
-			return
+			return nil
 		}
 		if cleaner, ok := a.(staleRuntimeCleaner); ok {
-			_ = cleaner.CleanupStale(ctx, r.root)
-			return
+			return cleaner.CleanupStale(ctx, r.root)
 		}
 		if restrictor, ok := a.(PolicyRestrictor); ok {
-			_ = restrictor.Restrict(ctx, r.root)
+			return restrictor.Restrict(ctx, r.root)
 		}
+		return nil
 	}
 	if r.disk.LastValid != nil {
 		if old, err := r.adapterForDesiredLocked(*r.disk.LastValid); err == nil {
-			clean(old)
+			if err := clean(old); err != nil {
+				return err
+			}
 		}
 	}
 	if prevPayload != nil {
 		if prev, err := r.adapterForDesiredLocked(*prevPayload); err == nil {
-			clean(prev)
+			if err := clean(prev); err != nil {
+				return err
+			}
 		}
 	}
-	clean(target)
+	return clean(target)
 }
 
 func (r *Reconciler) evaluateLease(l PolicyLease, now time.Time) string {
 	decision := leaseDecision(l, now, r.disk.LastWallTime, r.options.MaxLease)
-	if decision != "allowed" && r.options.FailOpenOnLeaseExpiry && decision != "access_denied" {
-		return "allowed"
+	if r.options.FailOpenOnLeaseExpiry {
+		switch decision {
+		case "lease_expired", "clock_rollback", "lease_not_yet_valid", "quota_uncertain":
+			return "allowed"
+		}
 	}
 	return decision
 }
@@ -392,7 +399,10 @@ func (r *Reconciler) Submit(ctx context.Context, d Desired) (State, error) {
 		return r.restrictLocked(ctx)
 	}
 	if needsStaleCleanup {
-		r.cleanupStaleRuntimeLocked(ctx, a, prevPayload)
+		if err := r.cleanupStaleRuntimeLocked(ctx, a, prevPayload); err != nil {
+			r.disk.State.RecoveryRequired = true
+			return r.fail(Unknown, "stale_runtime_cleanup_failed", err)
+		}
 		r.disk.State.Observed = nil
 	}
 	r.disk.State.Phase = Applying

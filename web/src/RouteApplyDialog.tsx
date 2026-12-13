@@ -14,7 +14,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { Code2, Rocket } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { post, request } from "./api";
+import { APIError, post, request } from "./api";
 import { CodePreview, ErrorNotice, QueryState, StatusBadge } from "./components";
 import { newID } from "./model";
 import type {
@@ -106,6 +106,8 @@ export function RouteApplyDialog({
     .map((p) => `${p.instanceId}:${p.fingerprint || ""}`)
     .sort()
     .join("|");
+  const parsedLease = Number.parseInt(leaseSeconds.trim(), 10);
+  const operationKey = `${fingerprintKey}|${Number.isInteger(parsedLease) ? parsedLease : leaseSeconds.trim()}`;
   const operationIdRef = useRef<{ key: string; id: string } | null>(null);
 
   useEffect(() => {
@@ -117,10 +119,10 @@ export function RouteApplyDialog({
   }, [open]);
 
   useEffect(() => {
-    if (operationIdRef.current && operationIdRef.current.key !== fingerprintKey) {
+    if (operationIdRef.current && operationIdRef.current.key !== operationKey) {
       operationIdRef.current = null;
     }
-  }, [fingerprintKey]);
+  }, [operationKey]);
 
   const deployMutation = useMutation({
     mutationFn: async () => {
@@ -138,8 +140,9 @@ export function RouteApplyDialog({
       if (Object.keys(expectedFingerprints).length === 0) {
         throw new Error("当前没有可应用到核心实例的启用线路。");
       }
-      if (!operationIdRef.current || operationIdRef.current.key !== fingerprintKey) {
-        operationIdRef.current = { key: fingerprintKey, id: newID("deploy") };
+      const key = `${fingerprintKey}|${lease}`;
+      if (!operationIdRef.current || operationIdRef.current.key !== key) {
+        operationIdRef.current = { key, id: newID("deploy") };
       }
       return post<InstanceDeployResponse>("/instance-deployments/deploy", {
         operationId: operationIdRef.current.id,
@@ -175,6 +178,15 @@ export function RouteApplyDialog({
       }
     },
     onError: (err) => {
+      if (
+        err instanceof APIError &&
+        typeof err.details === "object" &&
+        err.details !== null &&
+        "code" in err.details &&
+        (err.details as { code?: string }).code === "PUBLICATION_OPERATION_REUSED"
+      ) {
+        operationIdRef.current = null;
+      }
       setDeployError(err as Error);
     },
   });

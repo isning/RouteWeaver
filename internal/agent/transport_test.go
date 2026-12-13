@@ -163,3 +163,35 @@ func TestNewHTTPTransportEnablesHTTP2AndConcurrencyPool(t *testing.T) {
 		t.Fatalf("expected increased connection pool, got MaxConnsPerHost=%d MaxIdleConnsPerHost=%d", tr.transport.MaxConnsPerHost, tr.transport.MaxIdleConnsPerHost)
 	}
 }
+
+func TestOutboundTransportLongPollReceiveDesiredDisablesInternalRetry(t *testing.T) {
+	d := testDesired(t, 1)
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.URL.Query().Get("wait") != "3s" {
+			t.Errorf("expected wait=3s query param, got %q", r.URL.RawQuery)
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+	tr, err := NewHTTPTransport(HTTPTransportOptions{
+		BaseURL:           server.URL,
+		Token:             "fixture-longpoll",
+		Scope:             d.Scope,
+		AllowLoopbackHTTP: true,
+		RequestTimeout:    5 * time.Second,
+		MaxAttempts:       3,
+		Backoff:           time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tr.Close()
+	if _, err := tr.ReceiveDesired(context.Background(), d.Scope, 0); err == nil {
+		t.Fatal("expected 503 error")
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("long-poll ReceiveDesired must use 1 attempt without internal retries, got %d", calls.Load())
+	}
+}
