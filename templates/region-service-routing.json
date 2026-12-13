@@ -1,137 +1,145 @@
 {
   "id": "region-service-routing",
-  "name": "地区与服务分流",
+  "name": "地区与服务分流 (Sub-Store 同步版)",
   "kind": "client-profile",
   "expectedVersion": 0,
   "spec": {
     "resourceSlots": [
       {
         "id": "openai",
-        "name": "OpenAI规则"
+        "name": "OpenAI (openai.mrs)"
       },
       {
         "id": "gemini",
-        "name": "Gemini规则"
+        "name": "Google Gemini (google-gemini.mrs)"
       },
       {
         "id": "claude",
-        "name": "Claude规则"
+        "name": "Anthropic Claude (anthropic.mrs)"
       },
       {
         "id": "copilot",
-        "name": "GitHub Copilot规则"
+        "name": "GitHub Copilot (github-copilot.mrs)"
       },
       {
         "id": "perplexity",
-        "name": "Perplexity规则"
+        "name": "Perplexity (perplexity.mrs)"
       },
       {
         "id": "grok",
-        "name": "Grok规则"
+        "name": "xAI Grok (xai.mrs)"
       },
       {
-        "id": "ms-copilot",
-        "name": "Microsoft Copilot规则"
+        "id": "private-ip",
+        "name": "私有 IP (private-ip)"
       },
       {
         "id": "ads",
-        "name": "广告拦截规则"
+        "name": "广告拦截 (ADBlock)"
       },
       {
         "id": "sogou",
-        "name": "搜狗输入法规则"
-      },
-      {
-        "id": "truth",
-        "name": "Truth Social规则"
+        "name": "搜狗输入法 (SogouInput)"
       },
       {
         "id": "static",
-        "name": "静态资源规则"
+        "name": "静态资源 / CDN (StaticResources)"
       },
       {
         "id": "crypto",
-        "name": "加密货币规则"
+        "name": "加密货币 (category-cryptocurrency)"
       },
       {
         "id": "finance",
-        "name": "金融服务规则"
+        "name": "金融服务 (category-finance)"
       },
       {
         "id": "ai",
-        "name": "AI服务规则"
+        "name": "AI服务 (category-ai-!cn)"
       },
       {
         "id": "bilibili",
-        "name": "哔哩哔哩规则"
+        "name": "哔哩哔哩 (bilibili)"
       },
       {
         "id": "youtube",
-        "name": "Youtube规则"
+        "name": "YouTube (youtube)"
       },
       {
         "id": "telegram",
-        "name": "Telegram规则"
+        "name": "Telegram 域名 (telegram)"
+      },
+      {
+        "id": "telegram-ip",
+        "name": "Telegram IP (telegram-ip)"
       },
       {
         "id": "xbox",
-        "name": "Xbox规则"
+        "name": "Xbox (xbox)"
       },
       {
         "id": "github",
-        "name": "Github规则"
+        "name": "GitHub (github)"
       },
       {
         "id": "netflix",
-        "name": "Netflix规则"
+        "name": "Netflix 域名 (netflix)"
       },
       {
         "id": "twitch",
-        "name": "Twitch规则"
+        "name": "Twitch (twitch)"
+      },
+      {
+        "id": "netflix-ip",
+        "name": "Netflix IP (netflix-ip)"
       },
       {
         "id": "spotify",
-        "name": "Spotify规则"
+        "name": "Spotify (spotify)"
       },
       {
         "id": "bahamut",
-        "name": "巴哈姆特规则"
+        "name": "巴哈姆特 (bahamut)"
       },
       {
         "id": "pikpak",
-        "name": "PikPak网盘规则"
+        "name": "PikPak网盘 (pikpak)"
       },
       {
         "id": "twitter",
-        "name": "Twitter规则"
+        "name": "Twitter (twitter)"
       },
       {
         "id": "weibo",
-        "name": "新浪微博规则"
+        "name": "新浪微博 (Weibo)"
       },
       {
         "id": "ehentai",
-        "name": "E-Hentai规则"
+        "name": "E-Hentai (EHentai)"
       },
       {
         "id": "tiktok",
-        "name": "TikTok规则"
+        "name": "TikTok (TikTok)"
       },
       {
         "id": "apple",
-        "name": "苹果服务规则"
+        "name": "苹果服务 (apple)"
       },
       {
         "id": "microsoft",
-        "name": "微软服务规则"
+        "name": "微软服务 (microsoft)"
       },
       {
         "id": "google",
-        "name": "谷歌服务规则"
+        "name": "谷歌服务 (google)"
       },
       {
-        "id": "cn",
-        "name": "中国大陆直连规则"
+        "id": "gfwlist",
+        "name": "GFWList (gfw)"
+      },
+      {
+        "id": "cn-ip",
+        "name": "中国大陆 IP (cn-ip)"
       }
     ],
     "groups": [
@@ -139,17 +147,16 @@
         "id": "auto",
         "name": "自动选择",
         "kind": "url-test",
-        "members": [],
-        "intervalSeconds": 60,
-        "toleranceMs": 20
+        "intervalSeconds": 300,
+        "toleranceMs": 50,
+        "members": []
       },
       {
         "id": "fallback",
         "name": "故障转移",
         "kind": "fallback",
-        "members": [],
-        "intervalSeconds": 60,
-        "toleranceMs": 20
+        "intervalSeconds": 300,
+        "members": []
       },
       {
         "id": "manual",
@@ -744,6 +751,47 @@
         ]
       }
     ],
+    "automaticGroups": {
+      "includeIn": [
+        "proxy",
+        "static",
+        "ai",
+        "crypto",
+        "finance",
+        "apple",
+        "google",
+        "microsoft",
+        "xbox",
+        "github",
+        "bilibili",
+        "bahamut",
+        "youtube",
+        "twitch",
+        "netflix",
+        "tiktok",
+        "spotify",
+        "telegram",
+        "twitter",
+        "weibo",
+        "truth",
+        "ehentai",
+        "pikpak",
+        "openai",
+        "gemini",
+        "claude",
+        "copilot",
+        "perplexity",
+        "grok",
+        "ms-copilot"
+      ],
+      "regionIncludeIn": [
+        "auto",
+        "fallback"
+      ],
+      "allEndpointsIn": [
+        "manual"
+      ]
+    },
     "rules": [
       {
         "id": "rule-openai",
@@ -812,15 +860,37 @@
         }
       },
       {
-        "id": "rule-ms-copilot",
+        "id": "rule-ms-copilot-suffix",
         "match": {
-          "op": "resource",
-          "value": "ms-copilot"
+          "op": "domain-suffix",
+          "value": "copilot.microsoft.com"
         },
         "action": {
           "kind": "group",
           "ref": "ms-copilot"
         }
+      },
+      {
+        "id": "rule-ms-copilot-bing",
+        "match": {
+          "op": "domain",
+          "value": "edgeservices.bing.com"
+        },
+        "action": {
+          "kind": "group",
+          "ref": "ms-copilot"
+        }
+      },
+      {
+        "id": "rule-private-ip",
+        "match": {
+          "op": "resource",
+          "value": "private-ip"
+        },
+        "action": {
+          "kind": "direct"
+        },
+        "noResolve": true
       },
       {
         "id": "rule-ads",
@@ -845,8 +915,8 @@
       {
         "id": "rule-truth",
         "match": {
-          "op": "resource",
-          "value": "truth"
+          "op": "domain-suffix",
+          "value": "truthsocial.com"
         },
         "action": {
           "kind": "group",
@@ -931,6 +1001,18 @@
         }
       },
       {
+        "id": "rule-telegram-ip",
+        "match": {
+          "op": "resource",
+          "value": "telegram-ip"
+        },
+        "action": {
+          "kind": "group",
+          "ref": "telegram"
+        },
+        "noResolve": true
+      },
+      {
         "id": "rule-xbox",
         "match": {
           "op": "resource",
@@ -973,6 +1055,18 @@
           "kind": "group",
           "ref": "twitch"
         }
+      },
+      {
+        "id": "rule-netflix-ip",
+        "match": {
+          "op": "resource",
+          "value": "netflix-ip"
+        },
+        "action": {
+          "kind": "group",
+          "ref": "netflix"
+        },
+        "noResolve": true
       },
       {
         "id": "rule-spotify",
@@ -1085,10 +1179,21 @@
         }
       },
       {
-        "id": "rule-cn",
+        "id": "rule-gfwlist",
         "match": {
           "op": "resource",
-          "value": "cn"
+          "value": "gfwlist"
+        },
+        "action": {
+          "kind": "group",
+          "ref": "proxy"
+        }
+      },
+      {
+        "id": "rule-cn-ip",
+        "match": {
+          "op": "resource",
+          "value": "cn-ip"
         },
         "action": {
           "kind": "direct"
@@ -1101,48 +1206,25 @@
     },
     "runtime": {
       "mixedPort": 7890,
-      "sniff": true
-    },
-    "automaticGroups": {
-      "includeIn": [
-        "proxy",
-        "static",
-        "ai",
-        "crypto",
-        "finance",
-        "apple",
-        "google",
-        "microsoft",
-        "xbox",
-        "github",
-        "bilibili",
-        "bahamut",
-        "youtube",
-        "twitch",
-        "netflix",
-        "tiktok",
-        "spotify",
-        "telegram",
-        "twitter",
-        "weibo",
-        "truth",
-        "ehentai",
-        "pikpak",
-        "openai",
-        "gemini",
-        "claude",
-        "copilot",
-        "perplexity",
-        "grok",
-        "ms-copilot"
-      ],
-      "regionIncludeIn": [
-        "auto",
-        "fallback"
-      ],
-      "allEndpointsIn": [
-        "manual"
-      ]
+      "sniff": true,
+      "dns": {
+        "servers": [
+          {
+            "id": "dns-local",
+            "type": "udp",
+            "address": "223.5.5.5",
+            "port": 53
+          },
+          {
+            "id": "dns-remote",
+            "type": "https",
+            "address": "1.1.1.1",
+            "port": 443,
+            "path": "/dns-query"
+          }
+        ],
+        "final": "dns-remote"
+      }
     }
   }
 }

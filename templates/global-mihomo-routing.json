@@ -1,1608 +1,185 @@
 {
   "id": "global-mihomo-routing",
-  "name": "全局地区与服务分流 (3x-ui 迁移版)",
+  "name": "地区与服务分流 (Sub-Store 同步版)",
   "kind": "client-profile",
   "expectedVersion": 0,
   "spec": {
     "resourceSlots": [
       {
-        "id": "private-domain",
-        "name": "私有域名 (private.mrs)"
-      },
-      {
-        "id": "private-ip",
-        "name": "私有 IP (private-ip.mrs)"
-      },
-      {
-        "id": "ads",
-        "name": "广告拦截 (category-ads-all.mrs)"
-      },
-      {
         "id": "openai",
         "name": "OpenAI (openai.mrs)"
       },
       {
-        "id": "google-gemini",
+        "id": "gemini",
         "name": "Google Gemini (google-gemini.mrs)"
       },
       {
-        "id": "google-deepmind",
-        "name": "Google DeepMind (google-deepmind.mrs)"
-      },
-      {
-        "id": "anthropic",
+        "id": "claude",
         "name": "Anthropic Claude (anthropic.mrs)"
       },
       {
-        "id": "github-copilot",
+        "id": "copilot",
         "name": "GitHub Copilot (github-copilot.mrs)"
-      },
-      {
-        "id": "bing",
-        "name": "Bing / Copilot (bing.mrs)"
       },
       {
         "id": "perplexity",
         "name": "Perplexity (perplexity.mrs)"
       },
       {
-        "id": "xai",
+        "id": "grok",
         "name": "xAI Grok (xai.mrs)"
       },
       {
-        "id": "ai-global",
-        "name": "其他海外 AI (category-ai-!cn.mrs)"
+        "id": "private-ip",
+        "name": "私有 IP (private-ip)"
+      },
+      {
+        "id": "ads",
+        "name": "广告拦截 (ADBlock)"
+      },
+      {
+        "id": "sogou",
+        "name": "搜狗输入法 (SogouInput)"
+      },
+      {
+        "id": "static",
+        "name": "静态资源 / CDN (StaticResources)"
+      },
+      {
+        "id": "crypto",
+        "name": "加密货币 (category-cryptocurrency)"
+      },
+      {
+        "id": "finance",
+        "name": "金融服务 (category-finance)"
+      },
+      {
+        "id": "ai",
+        "name": "AI服务 (category-ai-!cn)"
+      },
+      {
+        "id": "bilibili",
+        "name": "哔哩哔哩 (bilibili)"
       },
       {
         "id": "youtube",
-        "name": "YouTube (youtube.mrs)"
+        "name": "YouTube (youtube)"
       },
       {
-        "id": "netflix-domain",
-        "name": "Netflix 域名 (netflix.mrs)"
-      },
-      {
-        "id": "netflix-ip",
-        "name": "Netflix IP (netflix-ip.mrs)"
-      },
-      {
-        "id": "disney",
-        "name": "Disney+ (disney.mrs)"
-      },
-      {
-        "id": "spotify",
-        "name": "Spotify (spotify.mrs)"
-      },
-      {
-        "id": "tiktok",
-        "name": "TikTok (tiktok.mrs)"
-      },
-      {
-        "id": "telegram-domain",
-        "name": "Telegram 域名 (telegram.mrs)"
+        "id": "telegram",
+        "name": "Telegram 域名 (telegram)"
       },
       {
         "id": "telegram-ip",
-        "name": "Telegram IP (telegram-ip.mrs)"
+        "name": "Telegram IP (telegram-ip)"
+      },
+      {
+        "id": "xbox",
+        "name": "Xbox (xbox)"
       },
       {
         "id": "github",
-        "name": "GitHub (github.mrs)"
+        "name": "GitHub (github)"
       },
       {
-        "id": "google-domain",
-        "name": "Google 域名 (google.mrs)"
+        "id": "netflix",
+        "name": "Netflix 域名 (netflix)"
       },
       {
-        "id": "google-ip",
-        "name": "Google IP (google-ip.mrs)"
+        "id": "twitch",
+        "name": "Twitch (twitch)"
       },
       {
-        "id": "microsoft",
-        "name": "Microsoft (microsoft.mrs)"
+        "id": "netflix-ip",
+        "name": "Netflix IP (netflix-ip)"
+      },
+      {
+        "id": "spotify",
+        "name": "Spotify (spotify)"
+      },
+      {
+        "id": "bahamut",
+        "name": "巴哈姆特 (bahamut)"
+      },
+      {
+        "id": "pikpak",
+        "name": "PikPak网盘 (pikpak)"
+      },
+      {
+        "id": "twitter",
+        "name": "Twitter (twitter)"
+      },
+      {
+        "id": "weibo",
+        "name": "新浪微博 (Weibo)"
+      },
+      {
+        "id": "ehentai",
+        "name": "E-Hentai (EHentai)"
+      },
+      {
+        "id": "tiktok",
+        "name": "TikTok (TikTok)"
       },
       {
         "id": "apple",
-        "name": "Apple (apple.mrs)"
+        "name": "苹果服务 (apple)"
       },
       {
-        "id": "cn-domain",
-        "name": "中国大陆域名 (cn.mrs)"
+        "id": "microsoft",
+        "name": "微软服务 (microsoft)"
+      },
+      {
+        "id": "google",
+        "name": "谷歌服务 (google)"
+      },
+      {
+        "id": "gfwlist",
+        "name": "GFWList (gfw)"
       },
       {
         "id": "cn-ip",
-        "name": "中国大陆 IP (cn-ip.mrs)"
+        "name": "中国大陆 IP (cn-ip)"
       }
     ],
     "groups": [
       {
-        "id": "grp-proxy",
-        "name": "PROXY",
-        "kind": "manual",
-        "members": [
-          {
-            "kind": "group",
-            "ref": "grp-auto"
-          },
-          {
-            "kind": "group",
-            "ref": "grp-countries"
-          },
-          {
-            "kind": "group",
-            "ref": "grp-all"
-          },
-          {
-            "kind": "group",
-            "ref": "grp-direct-nodes"
-          },
-          {
-            "kind": "direct"
-          }
-        ]
-      },
-      {
-        "id": "grp-auto",
-        "name": "⚡ Auto",
+        "id": "auto",
+        "name": "自动选择",
         "kind": "url-test",
-        "members": [],
-        "dynamic": {
-          "namePattern": ".*"
-        },
-        "emptyFallback": "direct",
         "intervalSeconds": 300,
-        "toleranceMs": 50
+        "toleranceMs": 50,
+        "members": []
       },
       {
-        "id": "grp-all",
-        "name": "🌐 All",
+        "id": "fallback",
+        "name": "故障转移",
+        "kind": "fallback",
+        "intervalSeconds": 300,
+        "members": []
+      },
+      {
+        "id": "manual",
+        "name": "手动选择",
         "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": ".*"
-        },
-        "emptyFallback": "direct"
+        "members": []
       },
       {
-        "id": "grp-countries",
-        "name": "🌍 Countries",
+        "id": "proxy",
+        "name": "选择代理",
         "kind": "manual",
         "members": [
           {
             "kind": "group",
-            "ref": "country-hk"
+            "ref": "auto"
           },
           {
             "kind": "group",
-            "ref": "country-tw"
+            "ref": "fallback"
           },
           {
             "kind": "group",
-            "ref": "country-jp"
-          },
-          {
-            "kind": "group",
-            "ref": "country-kr"
-          },
-          {
-            "kind": "group",
-            "ref": "country-sg"
-          },
-          {
-            "kind": "group",
-            "ref": "country-cn"
-          },
-          {
-            "kind": "group",
-            "ref": "country-mo"
-          },
-          {
-            "kind": "group",
-            "ref": "country-my"
-          },
-          {
-            "kind": "group",
-            "ref": "country-th"
-          },
-          {
-            "kind": "group",
-            "ref": "country-vn"
-          },
-          {
-            "kind": "group",
-            "ref": "country-ph"
-          },
-          {
-            "kind": "group",
-            "ref": "country-id"
-          },
-          {
-            "kind": "group",
-            "ref": "country-in"
-          },
-          {
-            "kind": "group",
-            "ref": "country-pk"
-          },
-          {
-            "kind": "group",
-            "ref": "country-bd"
-          },
-          {
-            "kind": "group",
-            "ref": "country-lk"
-          },
-          {
-            "kind": "group",
-            "ref": "country-np"
-          },
-          {
-            "kind": "group",
-            "ref": "country-kh"
-          },
-          {
-            "kind": "group",
-            "ref": "country-mm"
-          },
-          {
-            "kind": "group",
-            "ref": "country-mn"
-          },
-          {
-            "kind": "group",
-            "ref": "country-kz"
-          },
-          {
-            "kind": "group",
-            "ref": "country-uz"
-          },
-          {
-            "kind": "group",
-            "ref": "country-au"
-          },
-          {
-            "kind": "group",
-            "ref": "country-nz"
-          },
-          {
-            "kind": "group",
-            "ref": "country-us"
-          },
-          {
-            "kind": "group",
-            "ref": "country-ca"
-          },
-          {
-            "kind": "group",
-            "ref": "country-mx"
-          },
-          {
-            "kind": "group",
-            "ref": "country-br"
-          },
-          {
-            "kind": "group",
-            "ref": "country-ar"
-          },
-          {
-            "kind": "group",
-            "ref": "country-cl"
-          },
-          {
-            "kind": "group",
-            "ref": "country-co"
-          },
-          {
-            "kind": "group",
-            "ref": "country-pe"
-          },
-          {
-            "kind": "group",
-            "ref": "country-uy"
-          },
-          {
-            "kind": "group",
-            "ref": "country-pa"
-          },
-          {
-            "kind": "group",
-            "ref": "country-cr"
-          },
-          {
-            "kind": "group",
-            "ref": "country-uk"
-          },
-          {
-            "kind": "group",
-            "ref": "country-ie"
-          },
-          {
-            "kind": "group",
-            "ref": "country-fr"
-          },
-          {
-            "kind": "group",
-            "ref": "country-de"
-          },
-          {
-            "kind": "group",
-            "ref": "country-nl"
-          },
-          {
-            "kind": "group",
-            "ref": "country-be"
-          },
-          {
-            "kind": "group",
-            "ref": "country-lu"
-          },
-          {
-            "kind": "group",
-            "ref": "country-ch"
-          },
-          {
-            "kind": "group",
-            "ref": "country-at"
-          },
-          {
-            "kind": "group",
-            "ref": "country-it"
-          },
-          {
-            "kind": "group",
-            "ref": "country-es"
-          },
-          {
-            "kind": "group",
-            "ref": "country-pt"
-          },
-          {
-            "kind": "group",
-            "ref": "country-se"
-          },
-          {
-            "kind": "group",
-            "ref": "country-no"
-          },
-          {
-            "kind": "group",
-            "ref": "country-dk"
-          },
-          {
-            "kind": "group",
-            "ref": "country-fi"
-          },
-          {
-            "kind": "group",
-            "ref": "country-is"
-          },
-          {
-            "kind": "group",
-            "ref": "country-pl"
-          },
-          {
-            "kind": "group",
-            "ref": "country-cz"
-          },
-          {
-            "kind": "group",
-            "ref": "country-sk"
-          },
-          {
-            "kind": "group",
-            "ref": "country-hu"
-          },
-          {
-            "kind": "group",
-            "ref": "country-ro"
-          },
-          {
-            "kind": "group",
-            "ref": "country-bg"
-          },
-          {
-            "kind": "group",
-            "ref": "country-gr"
-          },
-          {
-            "kind": "group",
-            "ref": "country-hr"
-          },
-          {
-            "kind": "group",
-            "ref": "country-si"
-          },
-          {
-            "kind": "group",
-            "ref": "country-rs"
-          },
-          {
-            "kind": "group",
-            "ref": "country-ee"
-          },
-          {
-            "kind": "group",
-            "ref": "country-lv"
-          },
-          {
-            "kind": "group",
-            "ref": "country-lt"
-          },
-          {
-            "kind": "group",
-            "ref": "country-ua"
-          },
-          {
-            "kind": "group",
-            "ref": "country-ru"
-          },
-          {
-            "kind": "group",
-            "ref": "country-tr"
-          },
-          {
-            "kind": "group",
-            "ref": "country-il"
-          },
-          {
-            "kind": "group",
-            "ref": "country-ae"
-          },
-          {
-            "kind": "group",
-            "ref": "country-sa"
-          },
-          {
-            "kind": "group",
-            "ref": "country-qa"
-          },
-          {
-            "kind": "group",
-            "ref": "country-bh"
-          },
-          {
-            "kind": "group",
-            "ref": "country-kw"
-          },
-          {
-            "kind": "group",
-            "ref": "country-om"
-          },
-          {
-            "kind": "group",
-            "ref": "country-za"
-          },
-          {
-            "kind": "group",
-            "ref": "country-eg"
-          },
-          {
-            "kind": "group",
-            "ref": "country-ke"
-          },
-          {
-            "kind": "group",
-            "ref": "country-ng"
-          },
-          {
-            "kind": "group",
-            "ref": "country-ma"
-          }
-        ]
-      },
-      {
-        "id": "country-hk",
-        "name": "🇭🇰 HK",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇭🇰|香港|Hong ?Kong|(^|[^A-Za-z])HK([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-tw",
-        "name": "🇹🇼 TW",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇹🇼|台湾|台灣|Taiwan|Taipei|台北|(^|[^A-Za-z])TW([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-jp",
-        "name": "🇯🇵 JP",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇯🇵|日本|Japan|Tokyo|东京|東京|Osaka|大阪|(^|[^A-Za-z])JP([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-kr",
-        "name": "🇰🇷 KR",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇰🇷|韩国|韓國|Korea|South ?Korea|Seoul|首尔|首爾|(^|[^A-Za-z])KR([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-sg",
-        "name": "🇸🇬 SG",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇸🇬|新加坡|Singapore|(^|[^A-Za-z])SG([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-cn",
-        "name": "🇨🇳 CN",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇨🇳|中国|中國|China|Mainland|大陆|大陸|(^|[^A-Za-z])CN([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-mo",
-        "name": "🇲🇴 MO",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇲🇴|澳门|澳門|Macao|Macau|(^|[^A-Za-z])MO([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-my",
-        "name": "🇲🇾 MY",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇲🇾|马来西亚|馬來西亞|Malaysia|Kuala ?Lumpur|(^|[^A-Za-z])MY([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-th",
-        "name": "🇹🇭 TH",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇹🇭|泰国|泰國|Thailand|Bangkok|曼谷|(^|[^A-Za-z])TH([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-vn",
-        "name": "🇻🇳 VN",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇻🇳|越南|Vietnam|Viet ?Nam|Hanoi|胡志明|(^|[^A-Za-z])VN([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-ph",
-        "name": "🇵🇭 PH",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇵🇭|菲律宾|菲律賓|Philippines|Manila|马尼拉|馬尼拉|(^|[^A-Za-z])PH([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-id",
-        "name": "🇮🇩 ID",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇮🇩|印度尼西亚|印度尼西亞|Indonesia|Jakarta|雅加达|雅加達|(^|[^A-Za-z])ID([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-in",
-        "name": "🇮🇳 IN",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇮🇳|印度|India|Mumbai|孟买|孟買|Delhi|德里|Bangalore|Bengaluru|(^|[^A-Za-z])IN([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-pk",
-        "name": "🇵🇰 PK",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇵🇰|巴基斯坦|Pakistan|Karachi|(^|[^A-Za-z])PK([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-bd",
-        "name": "🇧🇩 BD",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇧🇩|孟加拉|Bangladesh|Dhaka|(^|[^A-Za-z])BD([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-lk",
-        "name": "🇱🇰 LK",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇱🇰|斯里兰卡|斯里蘭卡|Sri ?Lanka|Colombo|(^|[^A-Za-z])LK([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-np",
-        "name": "🇳🇵 NP",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇳🇵|尼泊尔|尼泊爾|Nepal|Kathmandu|(^|[^A-Za-z])NP([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-kh",
-        "name": "🇰🇭 KH",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇰🇭|柬埔寨|Cambodia|Phnom ?Penh|(^|[^A-Za-z])KH([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-mm",
-        "name": "🇲🇲 MM",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇲🇲|缅甸|緬甸|Myanmar|Burma|Yangon|(^|[^A-Za-z])MM([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-mn",
-        "name": "🇲🇳 MN",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇲🇳|蒙古|Mongolia|Ulaanbaatar|(^|[^A-Za-z])MN([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-kz",
-        "name": "🇰🇿 KZ",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇰🇿|哈萨克斯坦|哈薩克斯坦|Kazakhstan|Almaty|Astana|(^|[^A-Za-z])KZ([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-uz",
-        "name": "🇺🇿 UZ",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇺🇿|乌兹别克斯坦|烏茲別克斯坦|Uzbekistan|Tashkent|(^|[^A-Za-z])UZ([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-au",
-        "name": "🇦🇺 AU",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇦🇺|澳大利亚|澳大利亞|Australia|Sydney|悉尼|Melbourne|墨尔本|墨爾本|(^|[^A-Za-z])AU([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-nz",
-        "name": "🇳🇿 NZ",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇳🇿|新西兰|紐西蘭|New ?Zealand|Auckland|奥克兰|奧克蘭|(^|[^A-Za-z])NZ([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-us",
-        "name": "🇺🇸 US",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇺🇸|美国|美國|United ?States|(^|[^A-Za-z])USA([^A-Za-z]|$)|(^|[^A-Za-z])US([^A-Za-z]|$)|Los ?Angeles|San ?Jose|Seattle|Dallas|Chicago|New ?York)"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-ca",
-        "name": "🇨🇦 CA",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇨🇦|加拿大|Canada|Toronto|Vancouver|Montreal|(^|[^A-Za-z])CA([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-mx",
-        "name": "🇲🇽 MX",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇲🇽|墨西哥|Mexico|Mexico ?City|(^|[^A-Za-z])MX([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-br",
-        "name": "🇧🇷 BR",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇧🇷|巴西|Brazil|Sao ?Paulo|São ?Paulo|Rio|(^|[^A-Za-z])BR([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-ar",
-        "name": "🇦🇷 AR",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇦🇷|阿根廷|Argentina|Buenos ?Aires|(^|[^A-Za-z])AR([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-cl",
-        "name": "🇨🇱 CL",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇨🇱|智利|Chile|Santiago|(^|[^A-Za-z])CL([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-co",
-        "name": "🇨🇴 CO",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇨🇴|哥伦比亚|哥倫比亞|Colombia|Bogota|Bogotá|(^|[^A-Za-z])CO([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-pe",
-        "name": "🇵🇪 PE",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇵🇪|秘鲁|秘魯|Peru|Lima|(^|[^A-Za-z])PE([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-uy",
-        "name": "🇺🇾 UY",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇺🇾|乌拉圭|烏拉圭|Uruguay|Montevideo|(^|[^A-Za-z])UY([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-pa",
-        "name": "🇵🇦 PA",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇵🇦|巴拿马|巴拿馬|Panama|(^|[^A-Za-z])PA([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-cr",
-        "name": "🇨🇷 CR",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇨🇷|哥斯达黎加|哥斯達黎加|Costa ?Rica|San ?Jose|(^|[^A-Za-z])CR([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-uk",
-        "name": "🇬🇧 UK",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇬🇧|英国|英國|United ?Kingdom|Great ?Britain|Britain|England|London|伦敦|倫敦|(^|[^A-Za-z])UK([^A-Za-z]|$)|(^|[^A-Za-z])GB([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-ie",
-        "name": "🇮🇪 IE",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇮🇪|爱尔兰|愛爾蘭|Ireland|Dublin|都柏林|(^|[^A-Za-z])IE([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-fr",
-        "name": "🇫🇷 FR",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇫🇷|法国|法國|France|Paris|巴黎|(^|[^A-Za-z])FR([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-de",
-        "name": "🇩🇪 DE",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇩🇪|德国|德國|Germany|Frankfurt|法兰克福|法蘭克福|Berlin|柏林|(^|[^A-Za-z])DE([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-nl",
-        "name": "🇳🇱 NL",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇳🇱|荷兰|荷蘭|Netherlands|Holland|Amsterdam|阿姆斯特丹|(^|[^A-Za-z])NL([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-be",
-        "name": "🇧🇪 BE",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇧🇪|比利时|比利時|Belgium|Brussels|布鲁塞尔|布魯塞爾|(^|[^A-Za-z])BE([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-lu",
-        "name": "🇱🇺 LU",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇱🇺|卢森堡|盧森堡|Luxembourg|(^|[^A-Za-z])LU([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-ch",
-        "name": "🇨🇭 CH",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇨🇭|瑞士|Switzerland|Zurich|Zürich|苏黎世|蘇黎世|(^|[^A-Za-z])CH([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-at",
-        "name": "🇦🇹 AT",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇦🇹|奥地利|奧地利|Austria|Vienna|维也纳|維也納|(^|[^A-Za-z])AT([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-it",
-        "name": "🇮🇹 IT",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇮🇹|意大利|義大利|Italy|Milan|米兰|米蘭|Rome|罗马|羅馬|(^|[^A-Za-z])IT([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-es",
-        "name": "🇪🇸 ES",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇪🇸|西班牙|Spain|Madrid|马德里|馬德里|Barcelona|巴塞罗那|巴塞羅那|(^|[^A-Za-z])ES([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-pt",
-        "name": "🇵🇹 PT",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇵🇹|葡萄牙|Portugal|Lisbon|里斯本|(^|[^A-Za-z])PT([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-se",
-        "name": "🇸🇪 SE",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇸🇪|瑞典|Sweden|Stockholm|斯德哥尔摩|斯德哥爾摩|(^|[^A-Za-z])SE([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-no",
-        "name": "🇳🇴 NO",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇳🇴|挪威|Norway|Oslo|奥斯陆|奧斯陸|(^|[^A-Za-z])NO([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-dk",
-        "name": "🇩🇰 DK",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇩🇰|丹麦|丹麥|Denmark|Copenhagen|哥本哈根|(^|[^A-Za-z])DK([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-fi",
-        "name": "🇫🇮 FI",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇫🇮|芬兰|芬蘭|Finland|Helsinki|赫尔辛基|赫爾辛基|(^|[^A-Za-z])FI([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-is",
-        "name": "🇮🇸 IS",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇮🇸|冰岛|冰島|Iceland|Reykjavik|(^|[^A-Za-z])IS([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-pl",
-        "name": "🇵🇱 PL",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇵🇱|波兰|波蘭|Poland|Warsaw|华沙|華沙|(^|[^A-Za-z])PL([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-cz",
-        "name": "🇨🇿 CZ",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇨🇿|捷克|Czech|Czechia|Prague|布拉格|(^|[^A-Za-z])CZ([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-sk",
-        "name": "🇸🇰 SK",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇸🇰|斯洛伐克|Slovakia|Bratislava|(^|[^A-Za-z])SK([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-hu",
-        "name": "🇭🇺 HU",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇭🇺|匈牙利|Hungary|Budapest|布达佩斯|布達佩斯|(^|[^A-Za-z])HU([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-ro",
-        "name": "🇷🇴 RO",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇷🇴|罗马尼亚|羅馬尼亞|Romania|Bucharest|(^|[^A-Za-z])RO([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-bg",
-        "name": "🇧🇬 BG",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇧🇬|保加利亚|保加利亞|Bulgaria|Sofia|(^|[^A-Za-z])BG([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-gr",
-        "name": "🇬🇷 GR",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇬🇷|希腊|希臘|Greece|Athens|雅典|(^|[^A-Za-z])GR([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-hr",
-        "name": "🇭🇷 HR",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇭🇷|克罗地亚|克羅地亞|Croatia|Zagreb|(^|[^A-Za-z])HR([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-si",
-        "name": "🇸🇮 SI",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇸🇮|斯洛文尼亚|斯洛文尼亞|Slovenia|Ljubljana|(^|[^A-Za-z])SI([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-rs",
-        "name": "🇷🇸 RS",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇷🇸|塞尔维亚|塞爾維亞|Serbia|Belgrade|(^|[^A-Za-z])RS([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-ee",
-        "name": "🇪🇪 EE",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇪🇪|爱沙尼亚|愛沙尼亞|Estonia|Tallinn|(^|[^A-Za-z])EE([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-lv",
-        "name": "🇱🇻 LV",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇱🇻|拉脱维亚|拉脫維亞|Latvia|Riga|(^|[^A-Za-z])LV([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-lt",
-        "name": "🇱🇹 LT",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇱🇹|立陶宛|Lithuania|Vilnius|(^|[^A-Za-z])LT([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-ua",
-        "name": "🇺🇦 UA",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇺🇦|乌克兰|烏克蘭|Ukraine|Kyiv|Kiev|基辅|基輔|(^|[^A-Za-z])UA([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-ru",
-        "name": "🇷🇺 RU",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇷🇺|俄罗斯|俄羅斯|Russia|Moscow|莫斯科|(^|[^A-Za-z])RU([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-tr",
-        "name": "🇹🇷 TR",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇹🇷|土耳其|Turkey|Türkiye|Istanbul|伊斯坦布尔|伊斯坦布爾|(^|[^A-Za-z])TR([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-il",
-        "name": "🇮🇱 IL",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇮🇱|以色列|Israel|Tel ?Aviv|(^|[^A-Za-z])IL([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-ae",
-        "name": "🇦🇪 AE",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇦🇪|阿联酋|阿聯酋|United ?Arab ?Emirates|UAE|Dubai|迪拜|(^|[^A-Za-z])AE([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-sa",
-        "name": "🇸🇦 SA",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇸🇦|沙特|沙烏地|Saudi ?Arabia|Riyadh|(^|[^A-Za-z])SA([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-qa",
-        "name": "🇶🇦 QA",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇶🇦|卡塔尔|卡塔爾|Qatar|Doha|(^|[^A-Za-z])QA([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-bh",
-        "name": "🇧🇭 BH",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇧🇭|巴林|Bahrain|Manama|(^|[^A-Za-z])BH([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-kw",
-        "name": "🇰🇼 KW",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇰🇼|科威特|Kuwait|(^|[^A-Za-z])KW([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-om",
-        "name": "🇴🇲 OM",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇴🇲|阿曼|Oman|Muscat|(^|[^A-Za-z])OM([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-za",
-        "name": "🇿🇦 ZA",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇿🇦|南非|South ?Africa|Johannesburg|Cape ?Town|(^|[^A-Za-z])ZA([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-eg",
-        "name": "🇪🇬 EG",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇪🇬|埃及|Egypt|Cairo|开罗|開羅|(^|[^A-Za-z])EG([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-ke",
-        "name": "🇰🇪 KE",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇰🇪|肯尼亚|肯尼亞|Kenya|Nairobi|(^|[^A-Za-z])KE([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-ng",
-        "name": "🇳🇬 NG",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇳🇬|尼日利亚|尼日利亞|Nigeria|Lagos|(^|[^A-Za-z])NG([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "country-ma",
-        "name": "🇲🇦 MA",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)(🇲🇦|摩洛哥|Morocco|Casablanca|(^|[^A-Za-z])MA([^A-Za-z]|$))"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "grp-direct-nodes",
-        "name": "🔗 Direct Nodes",
-        "kind": "manual",
-        "members": [],
-        "dynamic": {
-          "namePattern": "(?i)\\[Direct\\]"
-        },
-        "emptyFallback": "direct"
-      },
-      {
-        "id": "svc-openai",
-        "name": "🤖 OpenAI",
-        "kind": "manual",
-        "members": [
-          {
-            "kind": "group",
-            "ref": "country-us"
-          },
-          {
-            "kind": "group",
-            "ref": "country-uk"
-          },
-          {
-            "kind": "group",
-            "ref": "country-jp"
-          },
-          {
-            "kind": "group",
-            "ref": "country-sg"
-          },
-          {
-            "kind": "group",
-            "ref": "grp-countries"
-          },
-          {
-            "kind": "group",
-            "ref": "grp-proxy"
-          }
-        ]
-      },
-      {
-        "id": "svc-gemini",
-        "name": "🤖 Gemini",
-        "kind": "manual",
-        "members": [
-          {
-            "kind": "group",
-            "ref": "country-us"
-          },
-          {
-            "kind": "group",
-            "ref": "country-uk"
-          },
-          {
-            "kind": "group",
-            "ref": "country-jp"
-          },
-          {
-            "kind": "group",
-            "ref": "country-sg"
-          },
-          {
-            "kind": "group",
-            "ref": "grp-countries"
-          },
-          {
-            "kind": "group",
-            "ref": "grp-proxy"
-          }
-        ]
-      },
-      {
-        "id": "svc-claude",
-        "name": "🤖 Claude",
-        "kind": "manual",
-        "members": [
-          {
-            "kind": "group",
-            "ref": "country-us"
-          },
-          {
-            "kind": "group",
-            "ref": "country-uk"
-          },
-          {
-            "kind": "group",
-            "ref": "country-jp"
-          },
-          {
-            "kind": "group",
-            "ref": "country-sg"
-          },
-          {
-            "kind": "group",
-            "ref": "grp-countries"
-          },
-          {
-            "kind": "group",
-            "ref": "grp-proxy"
-          }
-        ]
-      },
-      {
-        "id": "svc-github-copilot",
-        "name": "🤖 GitHub Copilot",
-        "kind": "manual",
-        "members": [
-          {
-            "kind": "group",
-            "ref": "country-us"
-          },
-          {
-            "kind": "group",
-            "ref": "country-uk"
-          },
-          {
-            "kind": "group",
-            "ref": "country-jp"
-          },
-          {
-            "kind": "group",
-            "ref": "country-sg"
-          },
-          {
-            "kind": "group",
-            "ref": "grp-countries"
-          },
-          {
-            "kind": "group",
-            "ref": "grp-proxy"
-          }
-        ]
-      },
-      {
-        "id": "svc-microsoft-copilot",
-        "name": "🤖 Microsoft Copilot",
-        "kind": "manual",
-        "members": [
-          {
-            "kind": "group",
-            "ref": "country-us"
-          },
-          {
-            "kind": "group",
-            "ref": "country-uk"
-          },
-          {
-            "kind": "group",
-            "ref": "country-jp"
-          },
-          {
-            "kind": "group",
-            "ref": "country-sg"
-          },
-          {
-            "kind": "group",
-            "ref": "grp-countries"
-          },
-          {
-            "kind": "group",
-            "ref": "grp-proxy"
-          }
-        ]
-      },
-      {
-        "id": "svc-perplexity",
-        "name": "🤖 Perplexity",
-        "kind": "manual",
-        "members": [
-          {
-            "kind": "group",
-            "ref": "country-us"
-          },
-          {
-            "kind": "group",
-            "ref": "country-uk"
-          },
-          {
-            "kind": "group",
-            "ref": "country-jp"
-          },
-          {
-            "kind": "group",
-            "ref": "country-sg"
-          },
-          {
-            "kind": "group",
-            "ref": "grp-countries"
-          },
-          {
-            "kind": "group",
-            "ref": "grp-proxy"
-          }
-        ]
-      },
-      {
-        "id": "svc-grok",
-        "name": "🤖 Grok",
-        "kind": "manual",
-        "members": [
-          {
-            "kind": "group",
-            "ref": "country-us"
-          },
-          {
-            "kind": "group",
-            "ref": "country-uk"
-          },
-          {
-            "kind": "group",
-            "ref": "country-jp"
-          },
-          {
-            "kind": "group",
-            "ref": "country-sg"
-          },
-          {
-            "kind": "group",
-            "ref": "grp-countries"
-          },
-          {
-            "kind": "group",
-            "ref": "grp-proxy"
-          }
-        ]
-      },
-      {
-        "id": "svc-other-ai",
-        "name": "🤖 Other AI",
-        "kind": "manual",
-        "members": [
-          {
-            "kind": "group",
-            "ref": "country-us"
-          },
-          {
-            "kind": "group",
-            "ref": "country-uk"
-          },
-          {
-            "kind": "group",
-            "ref": "country-jp"
-          },
-          {
-            "kind": "group",
-            "ref": "country-sg"
-          },
-          {
-            "kind": "group",
-            "ref": "grp-countries"
-          },
-          {
-            "kind": "group",
-            "ref": "grp-proxy"
-          }
-        ]
-      },
-      {
-        "id": "svc-google",
-        "name": "🔎 Google",
-        "kind": "manual",
-        "members": [
-          {
-            "kind": "group",
-            "ref": "country-us"
-          },
-          {
-            "kind": "group",
-            "ref": "country-uk"
-          },
-          {
-            "kind": "group",
-            "ref": "country-jp"
-          },
-          {
-            "kind": "group",
-            "ref": "country-sg"
-          },
-          {
-            "kind": "group",
-            "ref": "grp-countries"
-          },
-          {
-            "kind": "group",
-            "ref": "grp-proxy"
-          }
-        ]
-      },
-      {
-        "id": "svc-github",
-        "name": "🐙 GitHub",
-        "kind": "manual",
-        "members": [
-          {
-            "kind": "group",
-            "ref": "grp-proxy"
-          },
-          {
-            "kind": "group",
-            "ref": "country-us"
-          },
-          {
-            "kind": "group",
-            "ref": "country-uk"
-          },
-          {
-            "kind": "group",
-            "ref": "country-jp"
-          },
-          {
-            "kind": "group",
-            "ref": "grp-countries"
+            "ref": "manual"
           },
           {
             "kind": "direct"
@@ -1610,8 +187,62 @@
         ]
       },
       {
-        "id": "svc-microsoft",
-        "name": "🪟 Microsoft",
+        "id": "static",
+        "name": "静态资源",
+        "kind": "manual",
+        "members": [
+          {
+            "kind": "group",
+            "ref": "proxy"
+          },
+          {
+            "kind": "group",
+            "ref": "manual"
+          },
+          {
+            "kind": "direct"
+          }
+        ]
+      },
+      {
+        "id": "ai",
+        "name": "AI服务",
+        "kind": "manual",
+        "members": [
+          {
+            "kind": "group",
+            "ref": "proxy"
+          },
+          {
+            "kind": "group",
+            "ref": "manual"
+          },
+          {
+            "kind": "direct"
+          }
+        ]
+      },
+      {
+        "id": "crypto",
+        "name": "加密货币",
+        "kind": "manual",
+        "members": [
+          {
+            "kind": "group",
+            "ref": "proxy"
+          },
+          {
+            "kind": "group",
+            "ref": "manual"
+          },
+          {
+            "kind": "direct"
+          }
+        ]
+      },
+      {
+        "id": "finance",
+        "name": "金融服务",
         "kind": "manual",
         "members": [
           {
@@ -1619,25 +250,107 @@
           },
           {
             "kind": "group",
-            "ref": "grp-proxy"
+            "ref": "proxy"
           },
           {
             "kind": "group",
-            "ref": "country-us"
-          },
-          {
-            "kind": "group",
-            "ref": "country-uk"
-          },
-          {
-            "kind": "group",
-            "ref": "grp-countries"
+            "ref": "manual"
           }
         ]
       },
       {
-        "id": "svc-apple",
-        "name": "🍎 Apple",
+        "id": "apple",
+        "name": "苹果服务",
+        "kind": "manual",
+        "members": [
+          {
+            "kind": "group",
+            "ref": "proxy"
+          },
+          {
+            "kind": "group",
+            "ref": "manual"
+          },
+          {
+            "kind": "direct"
+          }
+        ]
+      },
+      {
+        "id": "google",
+        "name": "谷歌服务",
+        "kind": "manual",
+        "members": [
+          {
+            "kind": "group",
+            "ref": "proxy"
+          },
+          {
+            "kind": "group",
+            "ref": "manual"
+          },
+          {
+            "kind": "direct"
+          }
+        ]
+      },
+      {
+        "id": "microsoft",
+        "name": "微软服务",
+        "kind": "manual",
+        "members": [
+          {
+            "kind": "group",
+            "ref": "proxy"
+          },
+          {
+            "kind": "group",
+            "ref": "manual"
+          },
+          {
+            "kind": "direct"
+          }
+        ]
+      },
+      {
+        "id": "xbox",
+        "name": "Xbox",
+        "kind": "manual",
+        "members": [
+          {
+            "kind": "group",
+            "ref": "proxy"
+          },
+          {
+            "kind": "group",
+            "ref": "manual"
+          },
+          {
+            "kind": "direct"
+          }
+        ]
+      },
+      {
+        "id": "github",
+        "name": "Github",
+        "kind": "manual",
+        "members": [
+          {
+            "kind": "group",
+            "ref": "proxy"
+          },
+          {
+            "kind": "group",
+            "ref": "manual"
+          },
+          {
+            "kind": "direct"
+          }
+        ]
+      },
+      {
+        "id": "bilibili",
+        "name": "哔哩哔哩",
         "kind": "manual",
         "members": [
           {
@@ -1645,208 +358,392 @@
           },
           {
             "kind": "group",
-            "ref": "grp-proxy"
+            "ref": "proxy"
           },
           {
             "kind": "group",
-            "ref": "country-us"
-          },
-          {
-            "kind": "group",
-            "ref": "country-jp"
-          },
-          {
-            "kind": "group",
-            "ref": "grp-countries"
+            "ref": "manual"
           }
         ]
       },
       {
-        "id": "svc-youtube",
-        "name": "🎬 YouTube",
+        "id": "bahamut",
+        "name": "巴哈姆特",
         "kind": "manual",
         "members": [
           {
             "kind": "group",
-            "ref": "grp-proxy"
+            "ref": "proxy"
           },
           {
             "kind": "group",
-            "ref": "country-us"
+            "ref": "manual"
           },
           {
-            "kind": "group",
-            "ref": "country-jp"
-          },
-          {
-            "kind": "group",
-            "ref": "country-sg"
-          },
-          {
-            "kind": "group",
-            "ref": "grp-countries"
+            "kind": "direct"
           }
         ]
       },
       {
-        "id": "svc-netflix",
-        "name": "🎬 Netflix",
+        "id": "youtube",
+        "name": "Youtube",
         "kind": "manual",
         "members": [
           {
             "kind": "group",
-            "ref": "grp-proxy"
+            "ref": "proxy"
           },
           {
             "kind": "group",
-            "ref": "country-us"
+            "ref": "manual"
           },
           {
-            "kind": "group",
-            "ref": "country-uk"
-          },
-          {
-            "kind": "group",
-            "ref": "country-jp"
-          },
-          {
-            "kind": "group",
-            "ref": "country-sg"
-          },
-          {
-            "kind": "group",
-            "ref": "grp-countries"
+            "kind": "direct"
           }
         ]
       },
       {
-        "id": "svc-disney",
-        "name": "🎬 Disney+",
+        "id": "twitch",
+        "name": "Twitch",
         "kind": "manual",
         "members": [
           {
             "kind": "group",
-            "ref": "grp-proxy"
+            "ref": "proxy"
           },
           {
             "kind": "group",
-            "ref": "country-us"
+            "ref": "manual"
           },
           {
-            "kind": "group",
-            "ref": "country-uk"
-          },
-          {
-            "kind": "group",
-            "ref": "country-jp"
-          },
-          {
-            "kind": "group",
-            "ref": "country-sg"
-          },
-          {
-            "kind": "group",
-            "ref": "grp-countries"
+            "kind": "direct"
           }
         ]
       },
       {
-        "id": "svc-spotify",
-        "name": "🎵 Spotify",
+        "id": "netflix",
+        "name": "Netflix",
         "kind": "manual",
         "members": [
           {
             "kind": "group",
-            "ref": "grp-proxy"
+            "ref": "proxy"
           },
           {
             "kind": "group",
-            "ref": "country-us"
+            "ref": "manual"
           },
           {
-            "kind": "group",
-            "ref": "country-uk"
-          },
-          {
-            "kind": "group",
-            "ref": "country-jp"
-          },
-          {
-            "kind": "group",
-            "ref": "grp-countries"
+            "kind": "direct"
           }
         ]
       },
       {
-        "id": "svc-tiktok",
-        "name": "📱 TikTok",
+        "id": "tiktok",
+        "name": "TikTok",
         "kind": "manual",
         "members": [
           {
             "kind": "group",
-            "ref": "grp-proxy"
+            "ref": "proxy"
           },
           {
             "kind": "group",
-            "ref": "country-us"
+            "ref": "manual"
           },
           {
-            "kind": "group",
-            "ref": "country-uk"
-          },
-          {
-            "kind": "group",
-            "ref": "country-jp"
-          },
-          {
-            "kind": "group",
-            "ref": "country-sg"
-          },
-          {
-            "kind": "group",
-            "ref": "grp-countries"
+            "kind": "direct"
           }
         ]
       },
       {
-        "id": "svc-telegram",
-        "name": "💬 Telegram",
+        "id": "spotify",
+        "name": "Spotify",
         "kind": "manual",
         "members": [
           {
             "kind": "group",
-            "ref": "grp-proxy"
+            "ref": "proxy"
           },
           {
             "kind": "group",
-            "ref": "country-sg"
+            "ref": "manual"
           },
           {
-            "kind": "group",
-            "ref": "country-jp"
-          },
-          {
-            "kind": "group",
-            "ref": "country-us"
-          },
-          {
-            "kind": "group",
-            "ref": "country-uk"
-          },
-          {
-            "kind": "group",
-            "ref": "grp-countries"
+            "kind": "direct"
           }
         ]
       },
       {
-        "id": "grp-final",
-        "name": "🎯 FINAL",
+        "id": "telegram",
+        "name": "Telegram",
         "kind": "manual",
         "members": [
           {
             "kind": "group",
-            "ref": "grp-proxy"
+            "ref": "proxy"
+          },
+          {
+            "kind": "group",
+            "ref": "manual"
+          },
+          {
+            "kind": "direct"
+          }
+        ]
+      },
+      {
+        "id": "twitter",
+        "name": "Twitter",
+        "kind": "manual",
+        "members": [
+          {
+            "kind": "group",
+            "ref": "proxy"
+          },
+          {
+            "kind": "group",
+            "ref": "manual"
+          },
+          {
+            "kind": "direct"
+          }
+        ]
+      },
+      {
+        "id": "weibo",
+        "name": "新浪微博",
+        "kind": "manual",
+        "members": [
+          {
+            "kind": "direct"
+          },
+          {
+            "kind": "group",
+            "ref": "proxy"
+          },
+          {
+            "kind": "group",
+            "ref": "manual"
+          }
+        ]
+      },
+      {
+        "id": "truth",
+        "name": "Truth Social",
+        "kind": "manual",
+        "members": [
+          {
+            "kind": "group",
+            "ref": "proxy"
+          },
+          {
+            "kind": "group",
+            "ref": "manual"
+          },
+          {
+            "kind": "direct"
+          }
+        ]
+      },
+      {
+        "id": "ehentai",
+        "name": "E-Hentai",
+        "kind": "manual",
+        "members": [
+          {
+            "kind": "group",
+            "ref": "proxy"
+          },
+          {
+            "kind": "group",
+            "ref": "manual"
+          },
+          {
+            "kind": "direct"
+          }
+        ]
+      },
+      {
+        "id": "pikpak",
+        "name": "PikPak网盘",
+        "kind": "manual",
+        "members": [
+          {
+            "kind": "group",
+            "ref": "proxy"
+          },
+          {
+            "kind": "group",
+            "ref": "manual"
+          },
+          {
+            "kind": "direct"
+          }
+        ]
+      },
+      {
+        "id": "openai",
+        "name": "OpenAI",
+        "kind": "manual",
+        "members": [
+          {
+            "kind": "group",
+            "ref": "ai"
+          },
+          {
+            "kind": "group",
+            "ref": "proxy"
+          },
+          {
+            "kind": "group",
+            "ref": "manual"
+          },
+          {
+            "kind": "direct"
+          }
+        ]
+      },
+      {
+        "id": "gemini",
+        "name": "Gemini",
+        "kind": "manual",
+        "members": [
+          {
+            "kind": "group",
+            "ref": "ai"
+          },
+          {
+            "kind": "group",
+            "ref": "proxy"
+          },
+          {
+            "kind": "group",
+            "ref": "manual"
+          },
+          {
+            "kind": "direct"
+          }
+        ]
+      },
+      {
+        "id": "claude",
+        "name": "Claude",
+        "kind": "manual",
+        "members": [
+          {
+            "kind": "group",
+            "ref": "ai"
+          },
+          {
+            "kind": "group",
+            "ref": "proxy"
+          },
+          {
+            "kind": "group",
+            "ref": "manual"
+          },
+          {
+            "kind": "direct"
+          }
+        ]
+      },
+      {
+        "id": "copilot",
+        "name": "GitHub Copilot",
+        "kind": "manual",
+        "members": [
+          {
+            "kind": "group",
+            "ref": "ai"
+          },
+          {
+            "kind": "group",
+            "ref": "proxy"
+          },
+          {
+            "kind": "group",
+            "ref": "manual"
+          },
+          {
+            "kind": "direct"
+          }
+        ]
+      },
+      {
+        "id": "perplexity",
+        "name": "Perplexity",
+        "kind": "manual",
+        "members": [
+          {
+            "kind": "group",
+            "ref": "ai"
+          },
+          {
+            "kind": "group",
+            "ref": "proxy"
+          },
+          {
+            "kind": "group",
+            "ref": "manual"
+          },
+          {
+            "kind": "direct"
+          }
+        ]
+      },
+      {
+        "id": "grok",
+        "name": "Grok",
+        "kind": "manual",
+        "members": [
+          {
+            "kind": "group",
+            "ref": "ai"
+          },
+          {
+            "kind": "group",
+            "ref": "proxy"
+          },
+          {
+            "kind": "group",
+            "ref": "manual"
+          },
+          {
+            "kind": "direct"
+          }
+        ]
+      },
+      {
+        "id": "ms-copilot",
+        "name": "Microsoft Copilot",
+        "kind": "manual",
+        "members": [
+          {
+            "kind": "group",
+            "ref": "ai"
+          },
+          {
+            "kind": "group",
+            "ref": "proxy"
+          },
+          {
+            "kind": "group",
+            "ref": "manual"
+          },
+          {
+            "kind": "direct"
+          }
+        ]
+      },
+      {
+        "id": "final",
+        "name": "Final",
+        "kind": "manual",
+        "members": [
+          {
+            "kind": "group",
+            "ref": "proxy"
           },
           {
             "kind": "direct"
@@ -1854,19 +751,138 @@
         ]
       }
     ],
+    "automaticGroups": {
+      "includeIn": [
+        "proxy",
+        "static",
+        "ai",
+        "crypto",
+        "finance",
+        "apple",
+        "google",
+        "microsoft",
+        "xbox",
+        "github",
+        "bilibili",
+        "bahamut",
+        "youtube",
+        "twitch",
+        "netflix",
+        "tiktok",
+        "spotify",
+        "telegram",
+        "twitter",
+        "weibo",
+        "truth",
+        "ehentai",
+        "pikpak",
+        "openai",
+        "gemini",
+        "claude",
+        "copilot",
+        "perplexity",
+        "grok",
+        "ms-copilot"
+      ],
+      "regionIncludeIn": [
+        "auto",
+        "fallback"
+      ],
+      "allEndpointsIn": [
+        "manual"
+      ]
+    },
     "rules": [
       {
-        "id": "rule-01-private-domain",
+        "id": "rule-openai",
         "match": {
           "op": "resource",
-          "value": "private-domain"
+          "value": "openai"
         },
         "action": {
-          "kind": "direct"
+          "kind": "group",
+          "ref": "openai"
         }
       },
       {
-        "id": "rule-02-private-ip",
+        "id": "rule-gemini",
+        "match": {
+          "op": "resource",
+          "value": "gemini"
+        },
+        "action": {
+          "kind": "group",
+          "ref": "gemini"
+        }
+      },
+      {
+        "id": "rule-claude",
+        "match": {
+          "op": "resource",
+          "value": "claude"
+        },
+        "action": {
+          "kind": "group",
+          "ref": "claude"
+        }
+      },
+      {
+        "id": "rule-copilot",
+        "match": {
+          "op": "resource",
+          "value": "copilot"
+        },
+        "action": {
+          "kind": "group",
+          "ref": "copilot"
+        }
+      },
+      {
+        "id": "rule-perplexity",
+        "match": {
+          "op": "resource",
+          "value": "perplexity"
+        },
+        "action": {
+          "kind": "group",
+          "ref": "perplexity"
+        }
+      },
+      {
+        "id": "rule-grok",
+        "match": {
+          "op": "resource",
+          "value": "grok"
+        },
+        "action": {
+          "kind": "group",
+          "ref": "grok"
+        }
+      },
+      {
+        "id": "rule-ms-copilot-suffix",
+        "match": {
+          "op": "domain-suffix",
+          "value": "copilot.microsoft.com"
+        },
+        "action": {
+          "kind": "group",
+          "ref": "ms-copilot"
+        }
+      },
+      {
+        "id": "rule-ms-copilot-bing",
+        "match": {
+          "op": "domain",
+          "value": "edgeservices.bing.com"
+        },
+        "action": {
+          "kind": "group",
+          "ref": "ms-copilot"
+        }
+      },
+      {
+        "id": "rule-private-ip",
         "match": {
           "op": "resource",
           "value": "private-ip"
@@ -1877,7 +893,7 @@
         "noResolve": true
       },
       {
-        "id": "rule-03-ads",
+        "id": "rule-ads",
         "match": {
           "op": "resource",
           "value": "ads"
@@ -1887,275 +903,306 @@
         }
       },
       {
-        "id": "rule-04-openai",
+        "id": "rule-sogou",
         "match": {
           "op": "resource",
-          "value": "openai"
+          "value": "sogou"
         },
         "action": {
-          "kind": "group",
-          "ref": "svc-openai"
+          "kind": "direct"
         }
       },
       {
-        "id": "rule-05-google-gemini",
+        "id": "rule-truth",
         "match": {
-          "op": "resource",
-          "value": "google-gemini"
+          "op": "domain-suffix",
+          "value": "truthsocial.com"
         },
         "action": {
           "kind": "group",
-          "ref": "svc-gemini"
+          "ref": "truth"
         }
       },
       {
-        "id": "rule-06-google-deepmind",
+        "id": "rule-static",
         "match": {
           "op": "resource",
-          "value": "google-deepmind"
+          "value": "static"
         },
         "action": {
           "kind": "group",
-          "ref": "svc-gemini"
+          "ref": "static"
         }
       },
       {
-        "id": "rule-07-anthropic",
+        "id": "rule-crypto",
         "match": {
           "op": "resource",
-          "value": "anthropic"
+          "value": "crypto"
         },
         "action": {
           "kind": "group",
-          "ref": "svc-claude"
+          "ref": "crypto"
         }
       },
       {
-        "id": "rule-08-github-copilot",
+        "id": "rule-finance",
         "match": {
           "op": "resource",
-          "value": "github-copilot"
+          "value": "finance"
         },
         "action": {
           "kind": "group",
-          "ref": "svc-github-copilot"
+          "ref": "finance"
         }
       },
       {
-        "id": "rule-09-bing",
+        "id": "rule-ai",
         "match": {
           "op": "resource",
-          "value": "bing"
+          "value": "ai"
         },
         "action": {
           "kind": "group",
-          "ref": "svc-microsoft-copilot"
+          "ref": "ai"
         }
       },
       {
-        "id": "rule-10-perplexity",
+        "id": "rule-bilibili",
         "match": {
           "op": "resource",
-          "value": "perplexity"
+          "value": "bilibili"
         },
         "action": {
           "kind": "group",
-          "ref": "svc-perplexity"
+          "ref": "bilibili"
         }
       },
       {
-        "id": "rule-11-xai",
-        "match": {
-          "op": "resource",
-          "value": "xai"
-        },
-        "action": {
-          "kind": "group",
-          "ref": "svc-grok"
-        }
-      },
-      {
-        "id": "rule-12-ai-global",
-        "match": {
-          "op": "resource",
-          "value": "ai-global"
-        },
-        "action": {
-          "kind": "group",
-          "ref": "svc-other-ai"
-        }
-      },
-      {
-        "id": "rule-13-youtube",
+        "id": "rule-youtube",
         "match": {
           "op": "resource",
           "value": "youtube"
         },
         "action": {
           "kind": "group",
-          "ref": "svc-youtube"
+          "ref": "youtube"
         }
       },
       {
-        "id": "rule-14-netflix-domain",
+        "id": "rule-telegram",
         "match": {
           "op": "resource",
-          "value": "netflix-domain"
+          "value": "telegram"
         },
         "action": {
           "kind": "group",
-          "ref": "svc-netflix"
+          "ref": "telegram"
         }
       },
       {
-        "id": "rule-15-netflix-ip",
-        "match": {
-          "op": "resource",
-          "value": "netflix-ip"
-        },
-        "action": {
-          "kind": "group",
-          "ref": "svc-netflix"
-        },
-        "noResolve": true
-      },
-      {
-        "id": "rule-16-disney",
-        "match": {
-          "op": "resource",
-          "value": "disney"
-        },
-        "action": {
-          "kind": "group",
-          "ref": "svc-disney"
-        }
-      },
-      {
-        "id": "rule-17-spotify",
-        "match": {
-          "op": "resource",
-          "value": "spotify"
-        },
-        "action": {
-          "kind": "group",
-          "ref": "svc-spotify"
-        }
-      },
-      {
-        "id": "rule-18-tiktok",
-        "match": {
-          "op": "resource",
-          "value": "tiktok"
-        },
-        "action": {
-          "kind": "group",
-          "ref": "svc-tiktok"
-        }
-      },
-      {
-        "id": "rule-19-telegram-domain",
-        "match": {
-          "op": "resource",
-          "value": "telegram-domain"
-        },
-        "action": {
-          "kind": "group",
-          "ref": "svc-telegram"
-        }
-      },
-      {
-        "id": "rule-20-telegram-ip",
+        "id": "rule-telegram-ip",
         "match": {
           "op": "resource",
           "value": "telegram-ip"
         },
         "action": {
           "kind": "group",
-          "ref": "svc-telegram"
+          "ref": "telegram"
         },
         "noResolve": true
       },
       {
-        "id": "rule-21-github",
+        "id": "rule-xbox",
+        "match": {
+          "op": "resource",
+          "value": "xbox"
+        },
+        "action": {
+          "kind": "group",
+          "ref": "xbox"
+        }
+      },
+      {
+        "id": "rule-github",
         "match": {
           "op": "resource",
           "value": "github"
         },
         "action": {
           "kind": "group",
-          "ref": "svc-github"
+          "ref": "github"
         }
       },
       {
-        "id": "rule-22-google-domain",
+        "id": "rule-netflix",
         "match": {
           "op": "resource",
-          "value": "google-domain"
+          "value": "netflix"
         },
         "action": {
           "kind": "group",
-          "ref": "svc-google"
+          "ref": "netflix"
         }
       },
       {
-        "id": "rule-23-google-ip",
+        "id": "rule-twitch",
         "match": {
           "op": "resource",
-          "value": "google-ip"
+          "value": "twitch"
         },
         "action": {
           "kind": "group",
-          "ref": "svc-google"
+          "ref": "twitch"
+        }
+      },
+      {
+        "id": "rule-netflix-ip",
+        "match": {
+          "op": "resource",
+          "value": "netflix-ip"
+        },
+        "action": {
+          "kind": "group",
+          "ref": "netflix"
         },
         "noResolve": true
       },
       {
-        "id": "rule-24-microsoft",
+        "id": "rule-spotify",
         "match": {
           "op": "resource",
-          "value": "microsoft"
+          "value": "spotify"
         },
         "action": {
           "kind": "group",
-          "ref": "svc-microsoft"
+          "ref": "spotify"
         }
       },
       {
-        "id": "rule-25-apple",
+        "id": "rule-bahamut",
+        "match": {
+          "op": "resource",
+          "value": "bahamut"
+        },
+        "action": {
+          "kind": "group",
+          "ref": "bahamut"
+        }
+      },
+      {
+        "id": "rule-pikpak",
+        "match": {
+          "op": "resource",
+          "value": "pikpak"
+        },
+        "action": {
+          "kind": "group",
+          "ref": "pikpak"
+        }
+      },
+      {
+        "id": "rule-twitter",
+        "match": {
+          "op": "resource",
+          "value": "twitter"
+        },
+        "action": {
+          "kind": "group",
+          "ref": "twitter"
+        }
+      },
+      {
+        "id": "rule-weibo",
+        "match": {
+          "op": "resource",
+          "value": "weibo"
+        },
+        "action": {
+          "kind": "group",
+          "ref": "weibo"
+        }
+      },
+      {
+        "id": "rule-ehentai",
+        "match": {
+          "op": "resource",
+          "value": "ehentai"
+        },
+        "action": {
+          "kind": "group",
+          "ref": "ehentai"
+        }
+      },
+      {
+        "id": "rule-tiktok",
+        "match": {
+          "op": "resource",
+          "value": "tiktok"
+        },
+        "action": {
+          "kind": "group",
+          "ref": "tiktok"
+        }
+      },
+      {
+        "id": "rule-apple",
         "match": {
           "op": "resource",
           "value": "apple"
         },
         "action": {
           "kind": "group",
-          "ref": "svc-apple"
+          "ref": "apple"
         }
       },
       {
-        "id": "rule-26-cn-domain",
+        "id": "rule-microsoft",
         "match": {
           "op": "resource",
-          "value": "cn-domain"
+          "value": "microsoft"
         },
         "action": {
-          "kind": "direct"
+          "kind": "group",
+          "ref": "microsoft"
         }
       },
       {
-        "id": "rule-27-cn-ip",
+        "id": "rule-google",
+        "match": {
+          "op": "resource",
+          "value": "google"
+        },
+        "action": {
+          "kind": "group",
+          "ref": "google"
+        }
+      },
+      {
+        "id": "rule-gfwlist",
+        "match": {
+          "op": "resource",
+          "value": "gfwlist"
+        },
+        "action": {
+          "kind": "group",
+          "ref": "proxy"
+        }
+      },
+      {
+        "id": "rule-cn-ip",
         "match": {
           "op": "resource",
           "value": "cn-ip"
         },
         "action": {
           "kind": "direct"
-        },
-        "noResolve": true
+        }
       }
     ],
     "defaultAction": {
       "kind": "group",
-      "ref": "grp-final"
+      "ref": "final"
     },
     "runtime": {
       "mixedPort": 7890,

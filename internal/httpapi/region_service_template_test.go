@@ -38,7 +38,7 @@ func TestRegionServiceTemplatePublishesThroughValidatedCatalog(t *testing.T) {
 	}
 }
 
-func TestGlobalMihomoTemplateEmptyFallbackAndNoResolveInvariants(t *testing.T) {
+func TestGlobalMihomoTemplateSubStoreRoutingAndNoResolveInvariants(t *testing.T) {
 	raw, err := os.ReadFile("../../templates/global-mihomo-routing.json")
 	if err != nil {
 		t.Fatal(err)
@@ -50,7 +50,7 @@ func TestGlobalMihomoTemplateEmptyFallbackAndNoResolveInvariants(t *testing.T) {
 	if err := json.Unmarshal(raw, &input); err != nil {
 		t.Fatal(err)
 	}
-	ipSlots := map[string]bool{"private-ip": true, "netflix-ip": true, "telegram-ip": true, "google-ip": true, "cn-ip": true}
+	ipSlots := map[string]bool{"private-ip": true, "netflix-ip": true, "telegram-ip": true, "cn-ip": true}
 	local := domain.ClientProfileIR{
 		SchemaVersion: "1.0",
 		ID:            "prof-test",
@@ -58,9 +58,9 @@ func TestGlobalMihomoTemplateEmptyFallbackAndNoResolveInvariants(t *testing.T) {
 		OwnerID:       "alice",
 		Revision:      "1",
 		Endpoints: []domain.ClientEndpoint{
-			{ID: "ep-us", Name: "US 1 VLESS WS (CF)", OwnerID: "alice", Origin: "platform-entry", Connection: domain.Connection{Protocol: "vless", Host: "p-us-cf.isning.moe", Port: 443, UUID: "00000000-0000-4000-8000-000000000001", TLS: &domain.TLSOptions{Enabled: true, ServerName: "p-us-cf.isning.moe", ALPN: []string{"http/1.1"}}, Transport: &domain.TransportOptions{Type: "ws", Path: "/wss", Host: "p-us-cf.isning.moe"}}},
-			{ID: "ep-uk", Name: "UK GTT VLESS Reality", OwnerID: "alice", Origin: "platform-entry", Connection: domain.Connection{Protocol: "socks", Host: "192.0.2.2", Port: 1080}},
-			{ID: "ep-de", Name: "DE FRA 1 Hysteria2", OwnerID: "alice", Origin: "platform-entry", Connection: domain.Connection{Protocol: "socks", Host: "192.0.2.3", Port: 1080}},
+			{ID: "ep-us", Name: "US 1 VLESS WS (CF)", Region: "US", OwnerID: "alice", Origin: "platform-entry", Connection: domain.Connection{Protocol: "vless", Host: "p-us-cf.isning.moe", Port: 443, UUID: "00000000-0000-4000-8000-000000000001", TLS: &domain.TLSOptions{Enabled: true, ServerName: "p-us-cf.isning.moe", ALPN: []string{"http/1.1"}}, Transport: &domain.TransportOptions{Type: "ws", Path: "/wss", Host: "p-us-cf.isning.moe"}}},
+			{ID: "ep-uk", Name: "UK GTT VLESS Reality", Region: "UK", OwnerID: "alice", Origin: "platform-entry", Connection: domain.Connection{Protocol: "socks", Host: "192.0.2.2", Port: 1080}},
+			{ID: "ep-de", Name: "DE FRA 1 Hysteria2", Region: "DE", OwnerID: "alice", Origin: "platform-entry", Connection: domain.Connection{Protocol: "socks", Host: "192.0.2.3", Port: 1080}},
 		},
 	}
 	bindings := reuse.Bindings{Resources: map[string]string{}}
@@ -98,12 +98,29 @@ func TestGlobalMihomoTemplateEmptyFallbackAndNoResolveInvariants(t *testing.T) {
 		t.Fatal(err)
 	}
 	content := res.Artifacts[0].Content
-	for _, ipID := range []string{"rs-private-ip,DIRECT,no-resolve", "rs-netflix-ip,🎬 Netflix,no-resolve", "rs-telegram-ip,💬 Telegram,no-resolve", "rs-google-ip,🔎 Google,no-resolve", "rs-cn-ip,DIRECT,no-resolve"} {
-		if !strings.Contains(content, ipID) {
-			t.Fatalf("expected %q in rendered Mihomo config", ipID)
+	for _, expected := range []string{
+		"RULE-SET,rs-private-ip,DIRECT,no-resolve",
+		"RULE-SET,rs-telegram-ip,Telegram,no-resolve",
+		"RULE-SET,rs-netflix-ip,Netflix,no-resolve",
+		"RULE-SET,rs-gfwlist,选择代理",
+		"RULE-SET,rs-cn-ip,DIRECT",
+		"DOMAIN-SUFFIX,copilot.microsoft.com,Microsoft Copilot",
+		"DOMAIN,edgeservices.bing.com,Microsoft Copilot",
+		"DOMAIN-SUFFIX,truthsocial.com,Truth Social",
+		"地区 · US",
+		"地区 · UK",
+		"地区 · DE",
+	} {
+		if !strings.Contains(content, expected) {
+			t.Fatalf("expected %q in rendered Mihomo config", expected)
 		}
 	}
-	if strings.Contains(content, "rs-openai,🤖 OpenAI,no-resolve") {
-		t.Fatal("domain rule-set unexpectedly received no-resolve")
+	for _, forbidden := range []string{
+		"rs-openai,OpenAI,no-resolve",
+		"rs-cn-ip,DIRECT,no-resolve",
+	} {
+		if strings.Contains(content, forbidden) {
+			t.Fatalf("unexpected %q in rendered Mihomo config", forbidden)
+		}
 	}
 }
