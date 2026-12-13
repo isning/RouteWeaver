@@ -6,6 +6,9 @@ import (
 	"encoding/binary"
 	"encoding/pem"
 	"fmt"
+	"encoding/hex"
+	"crypto/x509"
+	"crypto/sha256"
 	"net/netip"
 	"strings"
 )
@@ -225,7 +228,7 @@ func validateMasquePath(path string) error {
 }
 
 func PublicPrincipalConnection(route PublishedRoute, listener ManagedEndpoint, principal ServerPrincipal) (Connection, error) {
-	return publicPrincipalConnection(route, listener, nil, nil, principal)
+	return publicPrincipalConnection(route, listener, nil, nil, nil, principal)
 }
 
 // PublicPrincipalConnectionForPrograms projects the child listener's protocol,
@@ -267,10 +270,21 @@ func PublicPrincipalConnectionForPrograms(route PublishedRoute, listener Managed
 			ingressRule = &rule
 		}
 	}
-	return publicPrincipalConnection(route, listener, ingress, ingressRule, principal)
+	var serverTLS *ServerTLSOptions
+	targetID := listener.ID
+	if ingress != nil {
+		targetID = ingress.ID
+	}
+	for i := range programs {
+		if programs[i].Listener.ID == targetID {
+			serverTLS = programs[i].TLS
+			break
+		}
+	}
+	return publicPrincipalConnection(route, listener, ingress, ingressRule, serverTLS, principal)
 }
 
-func publicPrincipalConnection(route PublishedRoute, listener ManagedEndpoint, ingress *ManagedEndpoint, ingressRule *ListenerFallback, principal ServerPrincipal) (Connection, error) {
+func publicPrincipalConnection(route PublishedRoute, listener ManagedEndpoint, ingress *ManagedEndpoint, ingressRule *ListenerFallback, serverTLS *ServerTLSOptions, principal ServerPrincipal) (Connection, error) {
 	if err := validateShadowTLSListener(listener); err != nil {
 		return Connection{}, err
 	}
@@ -376,6 +390,15 @@ func publicPrincipalConnection(route PublishedRoute, listener ManagedEndpoint, i
 	if ingress != nil {
 		echKeyPEM = ingress.TLSECHKeyPEM
 	}
+	if serverTLS != nil && serverTLS.CertificatePEM != "" && serverTLS.Reality == nil &&
+		c.TLS != nil && c.TLS.Enabled && c.TLS.Reality == nil && c.TLS.CertFingerprint == "" &&
+		(entryIngress == nil || entryIngress.TLSMode == "" || entryIngress.TLSMode == IngressTLSModeInherit) {
+		if fp := SelfSignedCertSHA256(serverTLS.CertificatePEM); fp != "" {
+			options := *c.TLS
+			options.CertFingerprint = fp
+			c.TLS = &options
+		}
+	}
 	if echKeyPEM != "" && (c.Protocol == "vless" || c.Protocol == "vmess" || c.Protocol == "trojan" || c.Protocol == "naive") {
 		config, err := publicListenerECHConfig(echKeyPEM)
 		if err != nil {
@@ -448,3 +471,25 @@ func publicListenerECHConfig(keyPEM string) (string, error) {
 
 // DeploymentIdentity is the immutable, secret-free deployment fence. Its JSON
 // fields match the control protocol without making domain depend on transport.
+
+// SelfSignedCertSHA256 returns the lowercase hex SHA-256 fingerprint of the
+// leaf certificate in certPEM when that certificate is self-signed. Returns ""
+// for CA-signed certificates or invalid PEM.
+func SelfSignedCertSHA256(certPEM string) string {
+	block, _ := pem.Decode([]byte(certPEM))
+	if block == nil {
+		return ""
+	}
+	leaf, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return ""
+	}
+	if leaf.Issuer.String() != leaf.Subject.String() {
+		return ""
+	}
+	if err := leaf.CheckSignatureFrom(leaf); err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(leaf.Raw)
+	return hex.EncodeToString(sum[:])
+}

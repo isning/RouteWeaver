@@ -520,7 +520,7 @@ func ValidateConnection(c Connection) error {
 		if len(c.TLS.ALPN) != 0 && (len(c.TLS.ALPN) != 1 || c.TLS.ALPN[0] != "h3") {
 			return fmt.Errorf("Hysteria2 requires h3 ALPN")
 		}
-		return nil
+		return validateCertFingerprint(c.TLS.CertFingerprint)
 	}
 	if c.Protocol == "anytls" {
 		if err := ValidateNode(Node{ID: "connection", Name: "connection", Host: c.Host, Port: c.Port, Protocol: "socks"}); err != nil {
@@ -845,8 +845,16 @@ func ValidateConnection(c Connection) error {
 	}
 	if c.TLS != nil {
 		t := c.TLS
-		if !t.Enabled && (t.ServerName != "" || t.Fingerprint != "" || len(t.ALPN) > 0 || t.Reality != nil || t.ECHConfig != "" || t.HasSingBoxAdvancedOptions()) {
+		if !t.Enabled && (t.ServerName != "" || t.Fingerprint != "" || t.CertFingerprint != "" || len(t.ALPN) > 0 || t.Reality != nil || t.ECHConfig != "" || t.HasSingBoxAdvancedOptions()) {
 			return fmt.Errorf("disabled TLS contains active security fields")
+		}
+		if t.CertFingerprint != "" {
+			if t.Reality != nil {
+				return fmt.Errorf("TLS certificate fingerprint cannot be combined with REALITY")
+			}
+			if err := validateCertFingerprint(t.CertFingerprint); err != nil {
+				return err
+			}
 		}
 		if strings.ContainsAny(t.ServerName, " /\r\n") {
 			return fmt.Errorf("invalid TLS server name")
@@ -2238,6 +2246,19 @@ func validateOpenVPNClientConnection(c Connection) error {
 	plain := Connection{Protocol: "openvpn", Host: c.Host, Port: c.Port, Username: c.Username, Password: c.Password}
 	if !reflect.DeepEqual(c, plain) {
 		return fmt.Errorf("OpenVPN connection contains unsupported connection options")
+	}
+	return nil
+}
+
+func validateCertFingerprint(fp string) error {
+	if fp == "" {
+		return nil
+	}
+	if len(fp) != 64 {
+		return fmt.Errorf("TLS certificate fingerprint must be a 64-character SHA-256 hex digest")
+	}
+	if _, err := hex.DecodeString(fp); err != nil {
+		return fmt.Errorf("TLS certificate fingerprint must be valid hex")
 	}
 	return nil
 }

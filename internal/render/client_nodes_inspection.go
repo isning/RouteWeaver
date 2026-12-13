@@ -715,7 +715,7 @@ func inspectionNodeShape(adapter string, m map[string]any) ([]string, bool) {
 				}
 			}
 		} else {
-			allowed = append(allowed, "udp", "sni", "alpn", "ech-opts")
+			allowed = append(allowed, "udp", "sni", "alpn", "ech-opts", "fingerprint")
 			if kind == "anytls" {
 				allowed = append(allowed, "idle-session-check-interval", "idle-session-timeout", "min-idle-session")
 				if !inspectionBoundedIntegers(m, 86400, "idle-session-check-interval", "idle-session-timeout", "min-idle-session") {
@@ -728,7 +728,7 @@ func inspectionNodeShape(adapter string, m map[string]any) ([]string, bool) {
 					return nil, false
 				}
 			}
-			if !str(m, "sni", false) || !stringsArray(m, "alpn") {
+			if !str(m, "sni", false) || !str(m, "fingerprint", false) || !stringsArray(m, "alpn") {
 				return nil, false
 			}
 			if present(m, "ech-opts") {
@@ -809,10 +809,10 @@ func inspectionNodeShape(adapter string, m map[string]any) ([]string, bool) {
 				}
 			}
 		}
-		if !keysOnly(m, name, "type", "server", port, "udp", credential, "alterId", "cipher", "packet-encoding", "flow", "tls", serverName, "client-fingerprint", "alpn", "reality-opts", "ech-opts", "network", "ws-opts", "grpc-opts") || !optionalStrings(m, "packet-encoding", "flow", serverName, "client-fingerprint", "network") || !truth(m, "tls", false) || !stringsArray(m, "alpn") {
+		if !keysOnly(m, name, "type", "server", port, "udp", credential, "alterId", "cipher", "packet-encoding", "flow", "tls", serverName, "client-fingerprint", "fingerprint", "alpn", "reality-opts", "ech-opts", "network", "ws-opts", "grpc-opts") || !optionalStrings(m, "packet-encoding", "flow", serverName, "client-fingerprint", "fingerprint", "network") || !truth(m, "tls", false) || !stringsArray(m, "alpn") {
 			return nil, false
 		}
-		for _, k := range []string{"servername", "client-fingerprint", "alpn", "reality-opts", "ech-opts"} {
+		for _, k := range []string{"servername", "client-fingerprint", "fingerprint", "alpn", "reality-opts", "ech-opts"} {
 			if kind != "trojan" && present(m, k) && !present(m, "tls") {
 				return nil, false
 			}

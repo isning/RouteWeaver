@@ -87,6 +87,9 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 				if c.TLS.Fingerprint != "" {
 					proxy["client-fingerprint"] = strings.ToLower(c.TLS.Fingerprint)
 				}
+				if c.TLS.CertFingerprint != "" {
+					proxy["fingerprint"] = strings.ToLower(c.TLS.CertFingerprint)
+				}
 				if len(c.TLS.ALPN) > 0 {
 					proxy["alpn"] = c.TLS.ALPN
 				}

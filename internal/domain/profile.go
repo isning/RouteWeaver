@@ -472,6 +472,7 @@ type TLSOptions struct {
 	Enabled               bool            `json:"enabled"`
 	ServerName            string          `json:"serverName,omitempty"`
 	Fingerprint           string          `json:"fingerprint,omitempty"`
+	CertFingerprint       string          `json:"certFingerprint,omitempty"`
 	ALPN                  []string        `json:"alpn,omitempty"`
 	Reality               *RealityOptions `json:"reality,omitempty"`
 	Fragment              bool            `json:"fragment,omitempty"`

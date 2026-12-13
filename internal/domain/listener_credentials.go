@@ -653,7 +653,11 @@ func ResolvePublishedPrincipal(manifest PublishedManifest, subject, account, rou
 	}
 	for _, principal := range entry.Principals {
 		if principal.SubjectID == subject && principal.AccountID == account && principal.RouteID == routeID && principal.CredentialVersion == version {
-			c, err := PublicPrincipalConnectionForPrograms(route, entry.Listener, manifest.Programs, principal)
+			programs := manifest.Programs
+			if len(programs) == 0 {
+				programs = []ServerProgram{manifest.Program}
+			}
+			c, err := PublicPrincipalConnectionForPrograms(route, entry.Listener, programs, principal)
 			return c, route, err
 		}
 	}

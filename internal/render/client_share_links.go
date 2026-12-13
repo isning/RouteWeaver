@@ -70,6 +70,10 @@ func clientShareLinkForClient(connection domain.Connection, label string, shadow
 		case "hysteria2":
 			projection.TLS.ALPN = connection.TLS.ALPN
 			setShareParameter(query, "alpn", strings.Join(connection.TLS.ALPN, ","))
+			if connection.TLS.CertFingerprint != "" {
+				projection.TLS.CertFingerprint = connection.TLS.CertFingerprint
+				setShareParameter(query, "pinSHA256", strings.ToLower(connection.TLS.CertFingerprint))
+			}
 			if options := connection.Hysteria2; options != nil {
 				hysteria := domain.Hysteria2Options{Obfs: options.Obfs}
 				if options.Obfs != nil {
