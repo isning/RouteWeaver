@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -112,5 +113,28 @@ func TestRejectAliasedJSONFieldsRecursesIntoSlicesAndMaps(t *testing.T) {
 	}
 	if err := rejectAliasedJSONFields([]byte(`{"items":[{"host":"a"}],"byKey":{"k":{"host":"b"}}}`), reflect.TypeOf(wrapper{})); err != nil {
 		t.Fatalf("expected clean nested slice/map to pass, got %v", err)
+	}
+}
+
+func TestDecodeMihomoDocumentRejectsMultiDocAliasBombWithoutExpansion(t *testing.T) {
+	// Build a second YAML document containing a 25-level alias bomb (2^25 elements if expanded into any).
+	var bomb strings.Builder
+	bomb.WriteString("proxies: []\n---\n")
+	bomb.WriteString("a0: &a0 [x, x]\n")
+	for i := 1; i <= 25; i++ {
+		fmt.Fprintf(&bomb, "a%d: &a%d [*a%d, *a%d]\n", i, i, i-1, i-1)
+	}
+	start := time.Now()
+	if _, err := decodeMihomoDocument([]byte(bomb.String())); err == nil {
+		t.Fatal("expected multi-document Mihomo YAML with trailing alias bomb to be rejected")
+	}
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("decodeMihomoDocument took too long on trailing alias bomb: %v", elapsed)
+	}
+
+	// First document with alias followed by a second document must also be rejected cleanly.
+	firstAlias := "a: &a [1, 2]\nb: *a\n---\nproxies: []\n"
+	if _, err := decodeMihomoDocument([]byte(firstAlias)); err == nil {
+		t.Fatal("expected Mihomo YAML with alias in first document to be rejected")
 	}
 }

@@ -23,7 +23,7 @@ import type { ActionOption } from "./ProfileActionReferences";
 import { actionValue } from "./model";
 import type { ActionRef, Group, Source } from "./types";
 
-export const GROUP_KIND_META: Record<
+const GROUP_KIND_META: Record<
   string,
   {
     label: string;

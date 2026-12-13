@@ -25,9 +25,6 @@ func validateOpenVPNClientConnector(connector domain.ServerConnector, instance d
 	if connector.OpenVPNDNS != nil && connector.OpenVPNDNS.UseAsDefault && (connector.OpenVPNDNS.AcceptDefaultResolvers == nil || !*connector.OpenVPNDNS.AcceptDefaultResolvers) {
 		return fmt.Errorf("OpenVPN default DNS requires accepting pushed default resolvers")
 	}
-	if connector.OpenVPNDNS != nil && !connector.OpenVPNDNS.Enabled && (connector.OpenVPNDNS.UseAsDefault || connector.OpenVPNDNS.AcceptDefaultResolvers != nil || connector.OpenVPNDNS.AcceptSearchDomain != nil) {
-		return fmt.Errorf("OpenVPN DNS options require pushed DNS to be enabled")
-	}
 	connection := connector.Connection
 	if err := domain.ValidateConnection(domain.Connection{Protocol: "socks", Host: connection.Host, Port: connection.Port}); err != nil {
 		return fmt.Errorf("OpenVPN server: %w", err)

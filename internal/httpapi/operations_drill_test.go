@@ -49,12 +49,13 @@ func TestOperationalNotificationFailureVisibleAndRetry(t *testing.T) {
 	}
 	view.Webhook = notifications.WebhookSettings{Enabled: true, URL: "https://synthetic.example.test/events"}
 	secret := "synthetic-operational-signing-key"
-	if _, err = service.SaveSettings(notifications.SettingsInput{Settings: view.Settings, WebhookSecret: &secret}); err != nil {
+	saved, err := service.SaveSettings(notifications.SettingsInput{Settings: view.Settings, WebhookSecret: &secret})
+	if err != nil {
 		t.Fatal(err)
 	}
 	admin := notifications.Recipient{ID: "operator", Role: "admin", Enabled: true}
 	now := time.Now().UTC()
-	id, err := service.Test("webhook", admin, now)
+	id, err := service.TestWithSettingsRevision("webhook", admin, now, &saved.Revision)
 	if err != nil {
 		t.Fatal(err)
 	}

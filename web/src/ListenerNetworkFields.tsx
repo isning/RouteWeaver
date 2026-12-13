@@ -148,7 +148,6 @@ export function ListenerNetworkFields({ adapter, protocol, version, tcpOnly, lis
     !["hysteria", "hysteria2", "tuic", "masque"].includes(protocol || "");
   const supportsSingBoxClientKeyPin = singBox && supportsTLSBounds;
   const supportsSingBoxCertProvider = isSingBoxAdapter && !!connection?.tls?.enabled && !connection.tls.reality;
-  const supportsXrayFallback = false;
   const supportsSingBoxTrojanFallback = singBox && protocol === "trojan";
   const tlsVersions = ["1.0", "1.1", "1.2", "1.3"].map(value => ({ value, label: `TLS ${value}` }));
   const showInterface = !tcpOnly && isSingBoxAdapter;
@@ -166,7 +165,7 @@ export function ListenerNetworkFields({ adapter, protocol, version, tcpOnly, lis
   const hasCipherSuites = !!(cipherSuites?.length || (supportsTLSBounds && minTLS !== "1.3" && (!maxTLS || maxTLS >= (minTLS || "1.2"))));
   const hasCurves = !!(supportsTLSBounds || curves?.length);
   const hasTLSPolicyFields = !!((singBox && supportsTLSBounds) || supportsSingBoxKernelTLS || supportsSingBoxClientKeyPin || supportsSingBoxCertProvider || handshakeTimeout || (xray && supportsTLSBounds) || sessionResumption || rejectUnknownSni || supportsTLSBounds || minTLS || maxTLS || hasCipherSuites || hasCurves || clientCA || clientAuth || clientPublicKeySha256?.length || tlsKernelTx || tlsKernelRx || tlsCertificateProvider || tlsCertificateProviderConfig || echKey);
-  const hasFallbackFields = !!(fallbackPort || fallbackHost || fallbackListenerId || fallbackProxyVersion || fallbacks?.length || supportsXrayFallback || supportsSingBoxTrojanFallback);
+  const hasFallbackFields = !!(fallbackPort || fallbackHost || fallbackListenerId || fallbackProxyVersion || fallbacks?.length || supportsSingBoxTrojanFallback);
   if (!hasTrafficAndAccessFields && !hasTLSPolicyFields && !hasFallbackFields && !showTCP && !showUDP && !xray && !incompatibleTCP && !incompatibleUDP && !incompatibleUDPFragment && !incompatibleProxy) return null;
   return (
     <div className={sectioned ? "rounded-lg border bg-card p-5 sm:p-6" : "border-t pt-5"}>
@@ -716,11 +715,6 @@ export function ListenerNetworkFields({ adapter, protocol, version, tcpOnly, lis
                     }
                     return Promise.resolve();
                   }
-                  if ((defaultUnixFallback ? !value : !!value) && supportsXrayFallback &&
-                    (!connection?.transport || connection.transport.type === "tcp") && connection?.tls?.enabled &&
-                    !connection.tls.reality && connection.tls.alpn?.includes("http/1.1")) {
-                    return Promise.resolve();
-                  }
                   return Promise.reject(new Error("请使用支持回落的 TLS 监听，TCP 目标需要端口，Unix socket 请留空端口"));
                 } },
               ]}>
@@ -728,10 +722,10 @@ export function ListenerNetworkFields({ adapter, protocol, version, tcpOnly, lis
               </AppField>
             </div>}
           </div>
-          {((supportsXrayFallback && (fallbackPort || defaultUnixFallback || fallbackListenerId)) || fallbackProxyVersion) ? (
+          {fallbackProxyVersion ? (
             <FallbackProxyVersion
               name="fallbackProxyVersion"
-              unsupportedMessage={!supportsXrayFallback ? "sing-box Trojan 不支持发送 PROXY 协议头，请选为关闭" : undefined}
+              unsupportedMessage="sing-box Trojan 不支持发送 PROXY 协议头，请选为关闭"
             />
           ) : null}
           {(fallbackPort || defaultUnixFallback || fallbackListenerId || fallbacks?.length || supportsSingBoxTrojanFallback) ? (
@@ -746,9 +740,9 @@ export function ListenerNetworkFields({ adapter, protocol, version, tcpOnly, lis
                           <ChoiceSelect clearable placeholder="手动填写地址和端口" options={fallbackListenerOptions} />
                         </AppField>}
                         <div className={pairedFields}>
-                          {(supportsXrayFallback || !!fallbacks?.[field.name]?.serverName) && (
+                          {!!fallbacks?.[field.name]?.serverName && (
                             <AppField name={[field.name, "serverName"]} label="SNI"
-                              rules={[{ validator: (_, value?: string) => !value?.trim() || supportsXrayFallback
+                              rules={[{ validator: (_, value?: string) => !value?.trim()
                                 ? Promise.resolve() : Promise.reject(new Error("sing-box Trojan 不支持按 SNI 匹配，请清空")) }]}>
                               <Input placeholder="example.com" />
                             </AppField>
@@ -757,9 +751,9 @@ export function ListenerNetworkFields({ adapter, protocol, version, tcpOnly, lis
                             rules={supportsSingBoxTrojanFallback ? [{ required: true, whitespace: true, message: "请选择 ALPN" }] : []}>
                             <ChoiceSelect clearable={!supportsSingBoxTrojanFallback} options={(connection?.tls?.alpn || []).map(value => ({ value, label: value }))} />
                           </AppField>
-                          {(supportsXrayFallback || !!fallbacks?.[field.name]?.path) && (
+                          {!!fallbacks?.[field.name]?.path && (
                             <AppField name={[field.name, "path"]} label="请求路径"
-                              rules={[{ validator: (_, value?: string) => !value?.trim() || supportsXrayFallback
+                              rules={[{ validator: (_, value?: string) => !value?.trim()
                                 ? Promise.resolve() : Promise.reject(new Error("sing-box Trojan 不支持按路径匹配，请清空")) }]}>
                               <Input placeholder="/path" />
                             </AppField>
@@ -786,10 +780,10 @@ export function ListenerNetworkFields({ adapter, protocol, version, tcpOnly, lis
                             <NumericInput min={1} max={65535} />
                           </AppField>
                           </>}
-                          {(supportsXrayFallback || !!fallbacks?.[field.name]?.proxyVersion) && (
+                          {!!fallbacks?.[field.name]?.proxyVersion && (
                             <FallbackProxyVersion
                               name={[field.name, "proxyVersion"]}
-                              unsupportedMessage={!supportsXrayFallback ? "sing-box Trojan 不支持发送 PROXY 协议头，请选为关闭" : undefined}
+                              unsupportedMessage="sing-box Trojan 不支持发送 PROXY 协议头，请选为关闭"
                             />
                           )}
                         </div>
@@ -797,8 +791,7 @@ export function ListenerNetworkFields({ adapter, protocol, version, tcpOnly, lis
                       </FieldSet>
                     </div>
                   ))}
-                  {((supportsXrayFallback && (fallbackPort || defaultUnixFallback || fallbackListenerId) && fields.length < 32) ||
-                    (supportsSingBoxTrojanFallback && !!connection?.tls?.enabled && !connection.tls.reality && fields.length < 32)) && (
+                  {(supportsSingBoxTrojanFallback && !!connection?.tls?.enabled && !connection.tls.reality && fields.length < 32) && (
                     <ActionButton type="button" variant="outline" onClick={() => add({})}>添加回落规则</ActionButton>
                   )}
                 </div>

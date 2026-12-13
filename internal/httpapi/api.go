@@ -251,6 +251,19 @@ func newRouter(s *store.Store, registry *render.Registry, opts Options, verifica
 										addBinding(rule.Action.Ref, name)
 									}
 								}
+								for _, bal := range hop.Balancers {
+									for _, cid := range bal.ConnectorIDs {
+										addBinding(cid, name)
+									}
+									if bal.FallbackID != "" {
+										addBinding(bal.FallbackID, name)
+									}
+								}
+								for _, conn := range hop.Connectors {
+									if conn.Via != "" {
+										addBinding(conn.Via, name)
+									}
+								}
 							}
 						}
 					}

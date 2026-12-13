@@ -29,6 +29,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import { CommaSeparatedInput } from "@/ui-patterns/comma-separated-input";
 import { Notice } from "@/ui-patterns/notice";
 import { MultiChoice, ChoiceSelect } from "@/ui-patterns/choice-select";
 import { Badge } from "@/components/ui/badge";
@@ -134,7 +135,6 @@ import {
 } from "./SourceSelectionIssues";
 import { FilterFields } from "./Pipeline";
 import { AccessSubscription } from "./SubscriptionAccess";
-import { SubscriptionsPage } from "./Subscriptions";
 import { NativeOverrideEditor, NativeOverrideResult } from "./NativeOverride";
 import { RuntimeEditor, exactRuntimePort, readableRuntimeDNS } from "./ProfileRuntimeEditor";
 import { ActionReferenceDetails, filterActionOption, renderActionOption, type ActionOption } from "./ProfileActionReferences";
@@ -157,10 +157,6 @@ function automaticMemberSummary(group: Group, sources: Source[]) {
   return `按条件自动加入${criteria.length ? `（${criteria.join("；")}）` : "（其他筛选条件）"}`;
 }
 
-// Legacy imports use the same workspace, not a separate publication lifecycle.
-export function ProfilesPage() {
-  return <SubscriptionsPage view="profiles" />;
-}
 export function ProfileEditor({
   initial,
   isNew,
@@ -1310,7 +1306,7 @@ export function ProfileEditor({
                                 </label>
                                 <label className="grid min-w-0 gap-2 text-sm font-medium">
                                   ALPN（逗号分隔）
-                                  <Input aria-label={`${resource.name || resource.id} 下载 TLS ALPN`} value={(http.tls.alpn || []).join(", ")} placeholder="例如 h2, http/1.1" onChange={(event) => updateTLS({ alpn: event.target.value.split(",").map((value) => value.trim()).filter(Boolean) })} />
+                                  <CommaSeparatedInput aria-label={`${resource.name || resource.id} 下载 TLS ALPN`} value={http.tls.alpn || []} placeholder="例如 h2, http/1.1" onValuesChange={(alpn) => updateTLS({ alpn })} />
                                 </label>
                                 {http.engine !== "apple" ? <label className="grid min-w-0 gap-2 text-sm font-medium">
                                   uTLS 指纹
@@ -1341,7 +1337,7 @@ export function ProfileEditor({
                                 </label>
                                 <label className="grid min-w-0 gap-2 text-sm font-medium">
                                   证书公钥 SHA-256 pin（Base64，逗号分隔）
-                                  <Input aria-label={`${resource.name || resource.id} 下载 TLS 证书公钥 pin`} value={(http.tls.certificatePublicKeySha256 || []).join(", ")} placeholder="Base64 编码的 SHA-256" onChange={(event) => updateTLS({ certificatePublicKeySha256: event.target.value.split(",").map((value) => value.trim()).filter(Boolean), certificate: undefined, certificatePath: undefined })} />
+                                  <CommaSeparatedInput aria-label={`${resource.name || resource.id} 下载 TLS 证书公钥 pin`} value={http.tls.certificatePublicKeySha256 || []} placeholder="Base64 编码的 SHA-256" onValuesChange={(certificatePublicKeySha256) => updateTLS({ certificatePublicKeySha256, certificate: undefined, certificatePath: undefined })} />
                                 </label>
                                 <section className="grid min-w-0 gap-3 rounded-lg border p-3 sm:col-span-2" aria-label={`${resource.name || resource.id} TLS 客户端证书`}>
                                   <div>
@@ -1851,8 +1847,11 @@ export function ProfileEditor({
             numericResetKey={runtimeNumericLifetime}
             numericIDPrefix={`${editorID}-runtime-`}
             numericErrors={runtimeNumericErrors}
-            onNumericEdit={(key, raw) => {
-              setRuntimeNumericErrors((previous) => ({ ...previous, [key]: exactRuntimePort(raw) === undefined }));
+            onNumericEdit={(key, raw, optional = false) => {
+              setRuntimeNumericErrors((previous) => ({
+                ...previous,
+                [key]: optional && raw.trim() === "" ? false : exactRuntimePort(raw) === undefined,
+              }));
               update({});
             }}
             onRepairDNS={() => {

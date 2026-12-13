@@ -65,6 +65,7 @@ export function serverConnectorReferences(program: ServerProgram, id: string): s
   if (program.defaultAction?.ref === id) references.push("默认去向");
   for (const [index, rule] of (program.rules || []).entries()) if (rule?.action?.ref === id) references.push(`规则 ${index + 1}`);
   for (const [index, principal] of (program.principals || []).entries()) if (principal.action?.ref === id) references.push(`用户入口 ${index + 1}`);
+  for (const [index, resource] of (program.resources || []).entries()) if (resource?.downloadVia?.ref === id) references.push(`规则资源 ${index + 1}`);
   for (const [index, connector] of (program.connectors || []).entries()) if (connector.via === id) references.push(`连接器 ${index + 1} 的上游`);
   return references;
 }
@@ -72,10 +73,35 @@ function extraKeys(value: object | undefined, known: string[]) {
   return !!value && Object.entries(value).some(([key, field]) => field !== undefined && !known.includes(key));
 }
 function unknownConnection(c: ServerProgram["listener"]["connection"]) {
-  return extraKeys(c, ["host", "port", "protocol", "username", "password", "method", "uuid", "flow", "packetEncoding", "vmessSecurity", "tls", "transport"]) ||
-    extraKeys(c?.tls, ["enabled", "serverName", "fingerprint", "alpn", "reality"]) ||
+  return extraKeys(c, [
+    "masque", "naiveQuic", "shadowTlsVersion", "naiveHeaders", "naiveConcurrency",
+    "naiveReceiveWindow", "naiveQuicSessionReceiveWindow", "naiveQuicCongestionControl",
+    "snell", "sshHostKey", "sshAlgorithms", "sshPrivateKey", "sshPrivateKeyPassphrase",
+    "tuic", "hysteria2", "hysteria", "host", "port", "protocol", "username", "password",
+    "method", "uuid", "flow", "packetEncoding", "vmessSecurity", "udpOverTcpVersion",
+    "multiplex", "tls", "transport",
+  ]) ||
+    extraKeys(c?.tls, [
+      "enabled", "serverName", "fingerprint", "alpn", "reality", "echConfig",
+      "fragment", "fragmentFallbackDelay", "recordFragment", "kernelTx", "kernelRx",
+      "spoof", "spoofMethod",
+    ]) ||
     extraKeys(c?.tls?.reality, ["publicKey", "shortId"]) ||
-    extraKeys(c?.transport, ["type", "path", "host", "serviceName", "headers", "authority"]);
+    extraKeys(c?.transport, [
+      "type", "path", "host", "serviceName", "headers", "authority", "mode",
+      "maxEarlyData", "earlyDataHeaderName", "grpcKeepalive", "grpcMultiMode",
+      "httpHosts", "httpMethod", "httpIdleTimeoutSeconds", "httpPingTimeoutSeconds",
+      "tcpHttpHeader", "tcpHttpPath", "tcpHttpMethod", "tcpHttpStatus",
+      "tcpHttpRequestHeaderValues", "tcpHttpResponseHeaderValues", "tcpHttpResponseHeaders",
+      "mkcp", "finalMask", "finalMaskDraft",
+      "xhttpMultiplex", "xhttpPaddingBytes", "xhttpUplinkHttpMethod", "xhttpMaxEachPostBytes",
+      "xhttpMinPostsIntervalMs", "xhttpStreamUpServerSecs", "xhttpMaxBufferedPosts",
+      "xhttpNoGrpcHeader", "xhttpNoSseHeader", "xhttpPaddingObfsMode", "xhttpPaddingKey",
+      "xhttpPaddingHeader", "xhttpPaddingPlacement", "xhttpPaddingMethod",
+      "xhttpServerMaxHeaderBytes", "xhttpSessionIDPlacement", "xhttpSessionIDKey",
+      "xhttpSessionIDTable", "xhttpSessionIDLength", "xhttpSeqPlacement", "xhttpSeqKey",
+      "xhttpUplinkDataPlacement", "xhttpUplinkDataKey", "xhttpUplinkChunkSize",
+    ]);
 }
 function unknownCondition(match: ServerProgram["rules"][number]["match"]) {
   const queue = [match];
@@ -83,7 +109,13 @@ function unknownCondition(match: ServerProgram["rules"][number]["match"]) {
   for (let index = 0; index < queue.length; index++) {
     const condition = queue[index];
     if (!condition || typeof condition !== "object" || seen.has(condition) || extraKeys(condition, ["op", "value", "children"]) ||
-      !["domain", "domain-suffix", "ip-cidr", "geoip", "geosite", "source-ip-cidr", "destination-port", "source-port", "network", "application-protocol", "resource", "and", "or", "not"].includes(condition.op)) return true;
+      ![
+        "domain", "domain-suffix", "domain-keyword", "domain-regex", "ip-version",
+        "ip-cidr", "geoip", "geosite", "source-ip-cidr", "interface-address",
+        "destination-port", "source-port", "network", "application-protocol",
+        "local-ip-cidr", "vless-route", "server-principal", "resource",
+        "and", "or", "not",
+      ].includes(condition.op)) return true;
     seen.add(condition);
     if (condition.children !== undefined) {
       if (!Array.isArray(condition.children)) return true;
@@ -119,7 +151,7 @@ function unknownReferences(program: ServerProgram) {
     extraKeys(program.directOutbound, ["bindInterface", "routingMark", "sourceAddress"])) return true;
   if (extraKeys(program.defaultAction, ["kind", "ref"]) || (program.defaultAction && !["direct", "reject", "forward"].includes(program.defaultAction.kind))) return true;
   for (const rule of program.rules || []) if (!rule?.action || extraKeys(rule, ["id", "match", "action"]) || extraKeys(rule.action, ["kind", "ref"]) || !["direct", "reject", "forward"].includes(rule.action.kind) || unknownCondition(rule.match)) return true;
-  for (const resource of program.resources || []) if (extraKeys(resource, ["revisionToken", "acceptedVersion", "sizeBytes", "canRefresh", "acceptedAt", "refreshStatus", "lastRefreshError", "inspection", "id", "name", "ownerId", "revision", "digest", "format", "formatVersion", "behavior", "location", "path", "url", "visibility", "updatePolicy", "intervalSeconds"])) return true;
+  for (const resource of program.resources || []) if (extraKeys(resource, ["revisionToken", "acceptedVersion", "sizeBytes", "canRefresh", "acceptedAt", "refreshStatus", "lastRefreshError", "inspection", "id", "name", "ownerId", "revision", "digest", "format", "formatVersion", "behavior", "location", "path", "url", "visibility", "updatePolicy", "intervalSeconds", "downloadVia", "downloadHTTP", "variants"])) return true;
   for (const connector of program.connectors || []) if (extraKeys(connector, [
     "id", "name", "connection", "via", "wireGuard", "openVpn", "openVpnDns", "openConnect", "tailscale",
     "tcp", "sourceAddress", "ipv4BindAddress", "ipv6BindAddress", "bindInterface", "connectTimeoutSeconds",

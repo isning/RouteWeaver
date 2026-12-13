@@ -2849,7 +2849,7 @@ function ServerRouteDetail({
               <div className="space-y-1 text-sm leading-relaxed">
                 <p>
                   <strong className="font-medium">
-                    将更新 {programs.length} 个核心实例
+                    将更新 {new Set(programs.map((p) => p.instance.id)).size} 个核心实例
                   </strong>
                   。已有连接可能中断；应用后会分别核对实际状态。
                 </p>

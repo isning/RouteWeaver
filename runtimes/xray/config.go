@@ -33,6 +33,7 @@ const AdapterID = "routeweaver/managed-xray"
 const Version = "26.10.31-rw1"
 const CoreVersion = "26.10.31"
 const PolicyFile = "entry-policy.json"
+const maxJSONDepth = 128
 
 var identifier = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 
@@ -295,6 +296,9 @@ func (s managedStreamProfile) validate(inbound bool, protocol string, depth int)
 	}
 	if inbound && s.Sockopt.dialerProxy != "" {
 		return errors.New("dialerProxy unsupported on managed inbound")
+	}
+	if depth > 0 && s.Sockopt.dialerProxy != "" {
+		return errors.New("dialerProxy unsupported in nested xhttp downloadSettings")
 	}
 	if err := s.REALITY.validate(); err != nil {
 		return err
@@ -849,6 +853,9 @@ func inspectStreamConfig(sc *internet.StreamConfig, inbound bool, protocol strin
 		if inbound && ss.DialerProxy != "" {
 			return errors.New("dialerProxy unsupported on managed inbound")
 		}
+		if depth > 0 && ss.DialerProxy != "" {
+			return errors.New("dialerProxy unsupported in nested splithttp downloadSettings")
+		}
 		ss.TrustedXForwardedFor = nil
 	}
 	for _, mask := range append(append([]*serial.TypedMessage(nil), sc.Tcpmasks...), sc.Udpmasks...) {
@@ -1000,7 +1007,7 @@ func validateNoDuplicateOrCaseVariantJSONKeys(raw []byte) error {
 	if err != nil {
 		return fmt.Errorf("invalid native JSON: %w", err)
 	}
-	if err := validateJSONToken(dec, tok); err != nil {
+	if err := validateJSONToken(dec, tok, 0); err != nil {
 		return err
 	}
 	if _, err := dec.Token(); err != io.EOF {
@@ -1009,13 +1016,16 @@ func validateNoDuplicateOrCaseVariantJSONKeys(raw []byte) error {
 	return nil
 }
 
-func validateJSONToken(dec *json.Decoder, tok json.Token) error {
+func validateJSONToken(dec *json.Decoder, tok json.Token, depth int) error {
 	delim, ok := tok.(json.Delim)
 	if !ok {
 		return nil
 	}
 	switch delim {
 	case '{':
+		if depth >= maxJSONDepth {
+			return errors.New("native JSON nesting depth exceeds limit")
+		}
 		seen := make(map[string]struct{})
 		for dec.More() {
 			kTok, err := dec.Token()
@@ -1035,7 +1045,7 @@ func validateJSONToken(dec *json.Decoder, tok json.Token) error {
 			if err != nil {
 				return fmt.Errorf("invalid native JSON: %w", err)
 			}
-			if err := validateJSONToken(dec, vTok); err != nil {
+			if err := validateJSONToken(dec, vTok, depth+1); err != nil {
 				return err
 			}
 		}
@@ -1043,12 +1053,15 @@ func validateJSONToken(dec *json.Decoder, tok json.Token) error {
 			return fmt.Errorf("invalid native JSON: %w", err)
 		}
 	case '[':
+		if depth >= maxJSONDepth {
+			return errors.New("native JSON nesting depth exceeds limit")
+		}
 		for dec.More() {
 			vTok, err := dec.Token()
 			if err != nil {
 				return fmt.Errorf("invalid native JSON: %w", err)
 			}
-			if err := validateJSONToken(dec, vTok); err != nil {
+			if err := validateJSONToken(dec, vTok, depth+1); err != nil {
 				return err
 			}
 		}

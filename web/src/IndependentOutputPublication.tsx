@@ -25,7 +25,7 @@ export interface IndependentOutputIntent {
   failureCode: string;
   coverage: "managed-platform-routes";
 }
-export const independentTasksKey = ["independent-output-tasks"];
+const independentTasksKey = ["independent-output-tasks"];
 type Creation = OutputCreation & { previewDigest: string };
 const pendingKey = ["independent-output-pending-requests"];
 function forgetPending(client: QueryClient, id: string) {

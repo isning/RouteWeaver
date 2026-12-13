@@ -351,6 +351,18 @@ func (h *server) updateCandidate(owner, id string, bindings *reuse.Bindings, req
 	}
 	return c, err
 }
+func writeTemplateUpdateError(w http.ResponseWriter, e error, fallback string) {
+	switch {
+	case errors.Is(e, store.ErrNotFound):
+		storeError(w, e)
+	case errors.Is(e, store.ErrConflict), errors.Is(e, errTemplateUpdateConflict):
+		fail(w, 409, e.Error())
+	case errors.Is(e, errTemplateUpdateInvalid):
+		fail(w, 400, e.Error())
+	default:
+		fail(w, 500, fallback)
+	}
+}
 func (h *server) previewTemplateUpdate(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Bindings *reuse.Bindings `json:"bindings,omitempty"`
@@ -361,16 +373,7 @@ func (h *server) previewTemplateUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	c, e := h.updateCandidate(current(r).Account.ID, chi.URLParam(r, "id"), in.Bindings, in.Version)
 	if e != nil {
-		switch {
-		case errors.Is(e, store.ErrNotFound):
-			storeError(w, e)
-		case errors.Is(e, store.ErrConflict), errors.Is(e, errTemplateUpdateConflict):
-			fail(w, 409, e.Error())
-		case errors.Is(e, errTemplateUpdateInvalid):
-			fail(w, 400, e.Error())
-		default:
-			fail(w, 500, "cannot preview template update")
-		}
+		writeTemplateUpdateError(w, e, "cannot preview template update")
 		return
 	}
 	writeJSON(w, 200, c.view)
@@ -387,7 +390,7 @@ func (h *server) applyTemplateUpdate(w http.ResponseWriter, r *http.Request) {
 	owner := current(r).Account.ID
 	c, e := h.updateCandidate(owner, chi.URLParam(r, "id"), in.Bindings, in.Version)
 	if e != nil {
-		storeError(w, e)
+		writeTemplateUpdateError(w, e, "cannot apply template update")
 		return
 	}
 	if in.PreviewDigest == "" || in.PreviewDigest != c.view.PreviewDigest {

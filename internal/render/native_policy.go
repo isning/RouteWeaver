@@ -379,7 +379,7 @@ func validateSingBoxClientV2Scope(patch map[string]any) error {
 			return nativeError("PROTECTED_FIELD", "/"+safeField(key), "unknown or protected field; select a valid sing-box section")
 		}
 	}
-	return walkSingBoxSafetyTree(patch, "", false, nativeError)
+	return walkSingBoxSafetyTree(patch, "", false, false, nativeError)
 }
 
 func composeSingBoxClientV2(p domain.ClientProfileIR, base, patch map[string]any, ruleMode string) error {

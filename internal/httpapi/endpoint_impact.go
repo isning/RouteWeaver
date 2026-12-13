@@ -316,7 +316,7 @@ func (h *server) previewEndpointImpact(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, view)
 }
-func (h *server) saveReviewedEndpoint(r *http.Request, v domain.ManagedEndpoint) error {
+func (h *server) saveReviewedEndpoint(r *http.Request, v domain.ManagedEndpoint, auditCompare store.RecordCompare, auditWrite store.RecordWrite) error {
 	if r.Method == http.MethodPost {
 		proof := endpointImpactProof{compares: []store.RecordCompare{{Kind: "managed-endpoints", ID: v.ID}}}
 		if err := domain.ValidateManagedEndpoint(v); err != nil {
@@ -338,7 +338,12 @@ func (h *server) saveReviewedEndpoint(r *http.Request, v domain.ManagedEndpoint)
 		if err := render.ValidateEndpointReality(v, instance); err != nil {
 			return err
 		}
-		return h.s.CompareSetsAndPutRecords(proof.compares, proof.sets, []store.RecordWrite{{Kind: "managed-endpoints", ID: v.ID, Value: v}})
+		writes := []store.RecordWrite{{Kind: "managed-endpoints", ID: v.ID, Value: v}}
+		if auditWrite.Kind != "" {
+			proof.compares = append(proof.compares, auditCompare)
+			writes = append(writes, auditWrite)
+		}
+		return h.s.CompareSetsAndPutRecords(proof.compares, proof.sets, writes)
 	}
 	view, proof, err := h.endpointImpactReview(v, r.Header.Get("If-Match"))
 	if err != nil {
@@ -347,7 +352,12 @@ func (h *server) saveReviewedEndpoint(r *http.Request, v domain.ManagedEndpoint)
 	if !sameReviewToken(r.Header.Get("X-Endpoint-Impact"), view.ReviewToken) {
 		return store.ErrConflict
 	}
-	return h.s.CompareSetsAndPutRecords(proof.compares, proof.sets, []store.RecordWrite{{Kind: "managed-endpoints", ID: v.ID, Value: v}})
+	writes := []store.RecordWrite{{Kind: "managed-endpoints", ID: v.ID, Value: v}}
+	if auditWrite.Kind != "" {
+		proof.compares = append(proof.compares, auditCompare)
+		writes = append(writes, auditWrite)
+	}
+	return h.s.CompareSetsAndPutRecords(proof.compares, proof.sets, writes)
 }
 
 func validateFallbackListenerReferences(proof *endpointImpactProof, s *store.Store, listener domain.ManagedEndpoint, instance domain.CoreInstance) error {

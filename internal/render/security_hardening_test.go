@@ -321,4 +321,112 @@ func TestSecurityHardeningRenderFixes(t *testing.T) {
 			t.Fatalf("expected only active inbound, got %#v", doc.Inbounds)
 		}
 	})
+
+	t.Run("openvpn-profile-rejects-auth-user-pass-tag-breakout", func(t *testing.T) {
+		base := domain.ClientEndpoint{
+			ID:   "ovpn-cred",
+			Name: "ovpn-cred",
+			Connection: domain.Connection{
+				Protocol: "openvpn",
+				Host:     "vpn.example",
+				Port:     1194,
+				Username: "alice",
+				Password: "secret",
+			},
+			OpenVPN: &domain.OpenVPNClientOptions{
+				Mode: "tls",
+				TLS: &domain.OpenVPNClientTLS{
+					PeerFingerprint: []string{strings.Repeat("a", 64)},
+				},
+			},
+		}
+		artifact, err := render.RenderOpenVPNClientProfile(base)
+		if err != nil {
+			t.Fatalf("expected valid OpenVPN profile to render, got %v", err)
+		}
+		if !strings.Contains(artifact.Content, "auth-user-pass\n<auth-user-pass>\nalice\nsecret\n</auth-user-pass>\n") {
+			t.Fatalf("expected inline auth-user-pass block, got:\n%s", artifact.Content)
+		}
+		for _, tc := range []struct {
+			name string
+			user string
+			pass string
+		}{
+			{"password-close-tag", "alice", "</auth-user-pass>"},
+			{"password-close-tag-upper", "alice", "</AUTH-USER-PASS>"},
+			{"password-close-tag-spaces", "alice", "  </auth-user-pass>  "},
+			{"username-close-tag", "</auth-user-pass>", "secret"},
+			{"username-close-tag-upper", "</AUTH-USER-PASS>", "secret"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				ep := base
+				ep.Connection.Username = tc.user
+				ep.Connection.Password = tc.pass
+				if _, err := render.RenderOpenVPNClientProfile(ep); err == nil {
+					t.Fatalf("expected RenderOpenVPNClientProfile to reject %s", tc.name)
+				}
+			})
+		}
+	})
+
+	t.Run("server-native-singbox-rejects-host-file-and-executable-paths", func(t *testing.T) {
+		mkInstance := func(content string) domain.CoreInstance {
+			return domain.CoreInstance{
+				ID:        "core-m",
+				HostID:    "host-1",
+				AdapterID: render.ServerAdapterManagedSingBox,
+				Version:   render.ManagedSingBoxVersion,
+				NativeOverride: &domain.NativeServerOverride{
+					SchemaVersion: "1",
+					RuleMode:      "prepend",
+					Content:       content,
+				},
+			}
+		}
+		wgKey := base64.StdEncoding.EncodeToString(make([]byte, 32))
+		for _, tc := range []struct {
+			name    string
+			content string
+		}{
+			{
+				"endpoint-protect-path",
+				`{"endpoints":[{"type":"wireguard","tag":"wg1","address":["10.0.0.2/32"],"private_key":"` + wgKey + `","protect_path":"/var/run/protect.sock","peers":[{"address":"198.51.100.1","port":51820,"public_key":"` + wgKey + `","allowed_ips":["0.0.0.0/0"]}]}]}`,
+			},
+			{
+				"endpoint-static-key-path",
+				`{"endpoints":[{"type":"openvpn-client","tag":"ov1","server":"vpn.example","server_port":1194,"static_key_path":"/etc/openvpn/static.key"}]}`,
+			},
+			{
+				"endpoint-tls-certificate-path",
+				`{"endpoints":[{"type":"openconnect","tag":"oc1","server":"https://vpn.example/remote","tls":{"enabled":true,"certificate_path":"/etc/ssl/ca.pem"}}]}`,
+			},
+			{
+				"outbound-private-key-path",
+				`{"outbounds":[{"type":"ssh","tag":"ssh1","server":"ssh.example","server_port":22,"user":"u","private_key_path":"/root/.ssh/id_ed25519"}]}`,
+			},
+			{
+				"outbound-executable-path",
+				`{"outbounds":[{"type":"tor","tag":"tor1","executable_path":"/bin/sh"}]}`,
+			},
+			{
+				"wrapper-path",
+				`{"outbounds":[{"type":"direct","tag":"d1","wrapper_path":"/usr/local/bin/evil"}]}`,
+			},
+			{
+				"route-process-path",
+				`{"route":{"rules":[{"process_path":["/usr/bin/curl"],"outbound":"rw-direct"}]}}`,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				if err := render.ValidateCoreSettings(mkInstance(tc.content)); err == nil {
+					t.Fatalf("expected managed sing-box override rejection for %s", tc.name)
+				}
+			})
+		}
+		// Allowed: non-host-path keys like WebSocket transport "path" and tcp_multi_path: false.
+		allowed := `{"outbounds":[{"type":"vless","tag":"v1","server":"edge.example","server_port":443,"uuid":"11111111-1111-1111-1111-111111111111","tcp_multi_path":false,"transport":{"type":"ws","path":"/ws"}}]}`
+		if err := render.ValidateCoreSettings(mkInstance(allowed)); err != nil {
+			t.Fatalf("expected ws transport path and tcp_multi_path=false to pass, got %v", err)
+		}
+	})
 }

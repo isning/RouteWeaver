@@ -888,9 +888,6 @@ func validateEndpointNetworkOptions(endpoint domain.ManagedEndpoint, instance do
 			}
 		}
 	}
-	if err := validateListenerFallbacks(endpoint, instance); err != nil {
-		return err
-	}
 	if len(endpoint.SniffProtocols) != 0 {
 		if !endpoint.Sniff {
 			return fmt.Errorf("listener sniff protocols require an active sniffing listener")

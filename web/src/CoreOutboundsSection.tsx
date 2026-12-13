@@ -25,7 +25,7 @@ import type {
 
 export type CoreOutboundConnector = NonNullable<ServerProgram["connectors"]>[number];
 
-export function connectorProtocolLabel(c: CoreOutboundConnector): string {
+function connectorProtocolLabel(c: CoreOutboundConnector): string {
   if (c.wireGuard) return "WireGuard";
   if (c.openVpn) return "OpenVPN";
   if (c.openConnect) return "OpenConnect";
@@ -33,7 +33,7 @@ export function connectorProtocolLabel(c: CoreOutboundConnector): string {
   return (c.connection?.protocol || "proxy").toUpperCase();
 }
 
-export function connectorAddressSummary(c: CoreOutboundConnector): string {
+function connectorAddressSummary(c: CoreOutboundConnector): string {
   if (c.wireGuard) {
     const first = c.wireGuard.peers?.[0]?.endpoint;
     return first || `${c.wireGuard.peers?.length || 0} 个对端`;

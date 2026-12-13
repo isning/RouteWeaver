@@ -15,9 +15,13 @@ class Client:
         with self.http.open(request,timeout=30) as r:
             assert r.status==200
             return json.loads(r.read())
+def owned_data_bytes(root):
+    return sum(p.stat().st_size for p in root.rglob('*') if p.is_file())
+def summarize_setup(mode,elapsed_seconds,samples,root):
+    return {'kind':mode,'elapsed_seconds':elapsed_seconds,'max_rss_kib':max((m['rss_kib'] for m in samples),default=0),'sampled_cpu_seconds':samples[-1]['cpu_seconds'] if samples else 0,'owned_data_bytes':samples[-1]['owned_data_bytes'] if samples else owned_data_bytes(root)}
 def metrics(pid,root):
     stat=Path(f'/proc/{pid}/stat').read_text().split(') ',1)[1].split()
-    return {'rss_kib':int(re.search(r'VmRSS:\s+(\d+)',Path(f'/proc/{pid}/status').read_text())[1]),'cpu_seconds':(int(stat[11])+int(stat[12]))/os.sysconf('SC_CLK_TCK'),'owned_data_bytes':sum(p.stat().st_size for p in root.rglob('*') if p.is_file())}
+    return {'rss_kib':int(re.search(r'VmRSS:\s+(\d+)',Path(f'/proc/{pid}/status').read_text())[1]),'cpu_seconds':(int(stat[11])+int(stat[12]))/os.sysconf('SC_CLK_TCK'),'owned_data_bytes':owned_data_bytes(root)}
 def stop(p):
     if p.poll() is None:
         p.terminate()
@@ -50,7 +54,7 @@ def main():
                 assert fixture.returncode==0
             finally:
                 if fixture.poll() is None:fixture.kill();fixture.wait()
-            report['setup'].append({'kind':mode,'elapsed_seconds':time.monotonic()-began,'max_rss_kib':max(m['rss_kib'] for m in samples),'sampled_cpu_seconds':samples[-1]['cpu_seconds'],'owned_data_bytes':samples[-1]['owned_data_bytes']})
+            report['setup'].append(summarize_setup(mode,time.monotonic()-began,samples,root))
             with sqlite3.connect(f'file:{db}?mode=ro',uri=True) as c:
                 count=c.execute("SELECT count(*) FROM records WHERE kind='ledger'").fetchone()[0]
                 assert count==history

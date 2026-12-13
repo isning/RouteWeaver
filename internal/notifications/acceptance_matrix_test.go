@@ -181,17 +181,21 @@ func TestNotificationExplicitChannelFailureRetryMatrix(t *testing.T) {
 			sink := &matrixSink{fail: true}
 			s := notifications.New(repo(t), sink)
 			matrixSettings(t, s, false)
+			current, err := s.Settings()
+			if err != nil {
+				t.Fatal(err)
+			}
 			admin := notifications.Recipient{ID: "operator", Role: "admin", Enabled: true}
 			user := notifications.Recipient{ID: "alice", Role: "user", Enabled: true}
 			disabled := admin
 			disabled.Enabled = false
 			now := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
 			for _, r := range []notifications.Recipient{user, disabled} {
-				if _, err := s.Test(channel, r, now); err == nil {
+				if _, err := s.TestWithSettingsRevision(channel, r, now, &current.Revision); err == nil {
 					t.Fatal("unauthorized explicit test")
 				}
 			}
-			id, err := s.Test(channel, admin, now)
+			id, err := s.TestWithSettingsRevision(channel, admin, now, &current.Revision)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -239,9 +243,13 @@ func TestNotificationExternalTerminalFailureMatrix(t *testing.T) {
 			sink := &matrixSink{fail: true}
 			s := notifications.New(repo(t), sink)
 			matrixSettings(t, s, false)
+			current, err := s.Settings()
+			if err != nil {
+				t.Fatal(err)
+			}
 			admin := notifications.Recipient{ID: "operator", Role: "admin", Enabled: true}
 			now := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
-			id, err := s.Test(channel, admin, now)
+			id, err := s.TestWithSettingsRevision(channel, admin, now, &current.Revision)
 			if err != nil {
 				t.Fatal(err)
 			}

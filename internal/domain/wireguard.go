@@ -87,8 +87,8 @@ func validWireGuardKey(value string) bool {
 }
 
 func validWireGuardEndpointHost(host string) bool {
-	if _, err := netip.ParseAddr(host); err == nil {
-		return !strings.ContainsAny(host, "\r\n\t #=")
+	if addr, err := netip.ParseAddr(host); err == nil {
+		return addr.Zone() == "" && !strings.ContainsAny(host, "\r\n\t #=")
 	}
 	name := strings.TrimSuffix(host, ".")
 	if len(name) > 253 {

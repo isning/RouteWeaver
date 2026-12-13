@@ -324,9 +324,11 @@ func writeAll(w io.Writer, p []byte) error {
 	}
 	return nil
 }
+const maxPrivateIPCJSONDepth = 128
+
 func strictJSON(b []byte, out any) error {
 	duplicate := json.NewDecoder(bytes.NewReader(b))
-	if e := uniqueValue(duplicate); e != nil {
+	if e := uniqueValue(duplicate, 0); e != nil {
 		return e
 	}
 	if _, e := duplicate.Token(); e != io.EOF {
@@ -342,7 +344,7 @@ func strictJSON(b []byte, out any) error {
 	}
 	return nil
 }
-func uniqueValue(d *json.Decoder) error {
+func uniqueValue(d *json.Decoder, depth int) error {
 	t, e := d.Token()
 	if e != nil {
 		return e
@@ -353,6 +355,9 @@ func uniqueValue(d *json.Decoder) error {
 	}
 	switch delim {
 	case '{':
+		if depth >= maxPrivateIPCJSONDepth {
+			return errors.New("private IPC JSON nesting depth exceeds limit")
+		}
 		seen := map[string]bool{}
 		for d.More() {
 			key, e := d.Token()
@@ -368,15 +373,18 @@ func uniqueValue(d *json.Decoder) error {
 				return errors.New("duplicate private IPC field")
 			}
 			seen[name] = true
-			if e = uniqueValue(d); e != nil {
+			if e = uniqueValue(d, depth+1); e != nil {
 				return e
 			}
 		}
 		_, e = d.Token()
 		return e
 	case '[':
+		if depth >= maxPrivateIPCJSONDepth {
+			return errors.New("private IPC JSON nesting depth exceeds limit")
+		}
 		for d.More() {
-			if e = uniqueValue(d); e != nil {
+			if e = uniqueValue(d, depth+1); e != nil {
 				return e
 			}
 		}

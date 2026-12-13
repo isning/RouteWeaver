@@ -230,11 +230,10 @@ func RenderOpenVPNClientProfile(endpoint domain.ClientEndpoint) (domain.Artifact
 			if strings.ContainsAny(endpoint.Connection.Username+endpoint.Connection.Password, "\r\n\x00") || strings.Contains(endpoint.Connection.Username, ":") {
 				return domain.Artifact{}, fmt.Errorf("invalid OpenVPN credentials")
 			}
-			b.WriteString("auth-user-pass\n<auth-user-pass>\n")
-			b.WriteString(endpoint.Connection.Username)
-			b.WriteByte('\n')
-			b.WriteString(endpoint.Connection.Password)
-			b.WriteString("\n</auth-user-pass>\n")
+			b.WriteString("auth-user-pass\n")
+			if err := writeOpenVPNInline(&b, "auth-user-pass", []string{endpoint.Connection.Username, endpoint.Connection.Password}); err != nil {
+				return domain.Artifact{}, fmt.Errorf("invalid OpenVPN credentials")
+			}
 		}
 		tls := options.TLS
 		if tls == nil {

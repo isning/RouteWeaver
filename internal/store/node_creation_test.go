@@ -42,7 +42,7 @@ func TestCreateNodeRequiresAbsenceAndReturnsCommittedOptions(t *testing.T) {
 	}
 	newer := expected
 	newer.Name, newer.Host = "Newer", "edited.invalid"
-	if err := s.PutNode(newer); err != nil {
+	if err := s.Put("nodes", newer.ID, newer); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.CreateNode(input); !errors.Is(err, store.ErrNodeExists) {
@@ -128,22 +128,21 @@ func TestCreateNodeValidationAndLegacyUpsertRemainIntact(t *testing.T) {
 		if _, err := s.CreateNode(input); !errors.Is(err, store.ErrInvalidNodeInput) {
 			t.Fatalf("invalid creation was not classified: %v", err)
 		}
-		if err := s.PutNode(input); err == nil {
-			t.Fatal("legacy validation was bypassed")
-		}
 	}
 	if state, err := s.State(); err != nil || len(state.Nodes) != 0 {
 		t.Fatalf("invalid input persisted nodes: %v", err)
 	}
-	for _, name := range []string{"Original", "Updated"} {
-		valid.Name, valid.Status = name, "online"
-		if err := s.PutNode(valid); err != nil {
-			t.Fatal(err)
-		}
-		var saved domain.Node
-		if err := s.Get("nodes", valid.ID, &saved); err != nil || saved.Name != name || saved.Status != "unregistered" {
-			t.Fatalf("legacy upsert changed: %v", err)
-		}
+	valid.Name, valid.Status = "Original", "online"
+	if _, err := s.CreateNode(valid); err != nil {
+		t.Fatal(err)
+	}
+	var saved domain.Node
+	if err := s.Get("nodes", valid.ID, &saved); err != nil || saved.Name != "Original" || saved.Status != "unregistered" {
+		t.Fatalf("created node unexpected: %v", err)
+	}
+	valid.Name = "Updated"
+	if _, err := s.CreateNode(valid); !errors.Is(err, store.ErrNodeExists) {
+		t.Fatalf("duplicate CreateNode did not conflict: %v", err)
 	}
 }
 

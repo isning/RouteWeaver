@@ -170,3 +170,67 @@ func TestDiagnosticLostReceiptRetriesPersistedResultWithoutTraffic(t *testing.T)
 		t.Fatalf("result retry re-ran traffic %+v requests %d", reports, calls.Load())
 	}
 }
+
+func TestOpenDiagnosticWorkerRejectsUnsafeJournalFile(t *testing.T) {
+	scope := agent.Scope{NodeID: "node", InstanceID: "core", EnrollmentEpoch: "epoch"}
+	ex := agent.NewDiagnosticExecutor(agent.DiagnosticExecutorOptions{})
+	validBody, err := json.Marshal(map[string]any{"scope": scope, "acknowledged": false})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("symlink", func(t *testing.T) {
+		root := filepath.Join(t.TempDir(), "journal")
+		if err := os.MkdirAll(root, 0700); err != nil {
+			t.Fatal(err)
+		}
+		target := filepath.Join(t.TempDir(), "target.json")
+		if err := os.WriteFile(target, validBody, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, filepath.Join(root, "diagnostic.json")); err != nil {
+			t.Fatal(err)
+		}
+		w, err := agent.OpenDiagnosticWorker(root, scope, ex)
+		if err == nil {
+			w.Close()
+			t.Fatal("expected symlink diagnostic.json to be rejected")
+		}
+	})
+
+	t.Run("permissive-mode", func(t *testing.T) {
+		root := filepath.Join(t.TempDir(), "journal")
+		if err := os.MkdirAll(root, 0700); err != nil {
+			t.Fatal(err)
+		}
+		journalPath := filepath.Join(root, "diagnostic.json")
+		if err := os.WriteFile(journalPath, validBody, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(journalPath, 0644); err != nil {
+			t.Fatal(err)
+		}
+		w, err := agent.OpenDiagnosticWorker(root, scope, ex)
+		if err == nil {
+			w.Close()
+			t.Fatal("expected group/world-readable diagnostic.json to be rejected")
+		}
+	})
+
+	t.Run("oversized", func(t *testing.T) {
+		root := filepath.Join(t.TempDir(), "journal")
+		if err := os.MkdirAll(root, 0700); err != nil {
+			t.Fatal(err)
+		}
+		journalPath := filepath.Join(root, "diagnostic.json")
+		oversized := append(validBody, []byte(strings.Repeat(" ", 65<<10))...)
+		if err := os.WriteFile(journalPath, oversized, 0600); err != nil {
+			t.Fatal(err)
+		}
+		w, err := agent.OpenDiagnosticWorker(root, scope, ex)
+		if err == nil {
+			w.Close()
+			t.Fatal("expected oversized diagnostic.json to be rejected")
+		}
+	})
+}

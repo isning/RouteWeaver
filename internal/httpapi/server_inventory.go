@@ -6,9 +6,11 @@ import (
 	"net/http"
 	"reflect"
 	"regexp"
+	"routeweaver/internal/auth"
 	"routeweaver/internal/domain"
 	"routeweaver/internal/render"
 	"routeweaver/internal/store"
+	"time"
 )
 
 func (h *server) saveInventory(w http.ResponseWriter, r *http.Request, kind string) {
@@ -132,13 +134,18 @@ func (h *server) saveInventory(w http.ResponseWriter, r *http.Request, kind stri
 		fail(w, 400, "valid stable id required")
 		return
 	}
+	auditCompare, auditWrite, err := newAuditWrite(current(r).Account.ID, "inventory.saved", kind+"/"+id)
+	if err != nil {
+		fail(w, http.StatusServiceUnavailable, "required audit unavailable")
+		return
+	}
 	var saveErr error
 	if kind == "core-instances" {
-		saveErr = h.saveHostCore(value.(domain.CoreInstance))
+		saveErr = h.saveHostCore(value.(domain.CoreInstance), auditCompare, auditWrite)
 	} else if kind == "managed-endpoints" {
-		saveErr = h.saveReviewedEndpoint(r, value.(domain.ManagedEndpoint))
+		saveErr = h.saveReviewedEndpoint(r, value.(domain.ManagedEndpoint), auditCompare, auditWrite)
 	} else {
-		saveErr = h.s.Put(kind, id, value)
+		saveErr = h.s.CompareAndPutRecords([]store.RecordCompare{auditCompare}, []store.RecordWrite{{Kind: kind, ID: id, Value: value}, auditWrite})
 	}
 	if e := saveErr; e != nil {
 		if kind == "managed-endpoints" && r.Method == http.MethodPut && errors.Is(e, store.ErrConflict) {
@@ -146,10 +153,6 @@ func (h *server) saveInventory(w http.ResponseWriter, r *http.Request, kind stri
 			return
 		}
 		storeError(w, e)
-		return
-	}
-	if e := h.s.Audit(current(r).Account.ID, "inventory.saved", kind+"/"+id); e != nil {
-		fail(w, http.StatusServiceUnavailable, "required audit unavailable")
 		return
 	}
 	if kind == "managed-endpoints" {
@@ -213,4 +216,19 @@ func (h *server) verifyServerInventory(ir domain.ServerDeploymentIR) error {
 		}
 	}
 	return nil
+}
+
+func newAuditWrite(actor, action, target string) (store.RecordCompare, store.RecordWrite, error) {
+	id, err := auth.Token()
+	if err != nil {
+		return store.RecordCompare{}, store.RecordWrite{}, err
+	}
+	ev := store.AuditEvent{
+		ID:       id,
+		ActorID:  actor,
+		Action:   action,
+		TargetID: target,
+		At:       time.Now().UTC(),
+	}
+	return store.RecordCompare{Kind: "audit", ID: id, Expected: nil}, store.RecordWrite{Kind: "audit", ID: id, Value: ev}, nil
 }

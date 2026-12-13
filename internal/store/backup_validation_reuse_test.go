@@ -20,7 +20,7 @@ func TestBackupRelationshipLookupReuseRetainsValidationAndFreshness(t *testing.T
 	defer s.Close()
 	n := notifications.New(s, nil)
 	for i, id := range []string{"a", "much-longer-owner-b"} {
-		if _, err := n.Test("in-app", notifications.Recipient{ID: id, Role: "admin", Enabled: true}, time.Date(2026, 11, 1, 0, 0, i, 0, time.UTC)); err != nil {
+		if _, err := n.TestWithSettingsRevision("in-app", notifications.Recipient{ID: id, Role: "admin", Enabled: true}, time.Date(2026, 11, 1, 0, 0, i, 0, time.UTC), nil); err != nil {
 			t.Fatal(err)
 		}
 	}

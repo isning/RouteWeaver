@@ -107,6 +107,7 @@ function WireGuardClientDialog({ onClose }: { onClose: () => void }) {
         </>}
     </div>}>
     <ErrorNotice error={records.error ?? reveal.error ?? save.error ?? remove.error} />
+    {inputError && <p role="alert" className="text-sm text-destructive">{inputError}</p>}
     {importing ? <form id={formId} noValidate className="space-y-4" onChange={() => setDirty(true)} onSubmit={async event => {
       event.preventDefault();
       if (pending) return;
@@ -122,11 +123,9 @@ function WireGuardClientDialog({ onClose }: { onClose: () => void }) {
         setReadingFile(false);
       }
     }}>
-      {inputError && <p role="alert" className="text-sm text-destructive">{inputError}</p>}
       <label className="grid gap-2 text-sm">名称<Input value={name} required maxLength={128} onChange={event => setName(event.target.value)} /></label>
       <label className="grid gap-2 text-sm">WireGuard 配置文件<Input type="file" accept=".conf" required onChange={event => setFile(event.target.files?.[0])} /></label>
     </form> : editing ? <>
-      {inputError && <p role="alert" className="text-sm text-destructive">{inputError}</p>}
       <WireGuardConnectorFields initial={editing.tunnel} formId={formId} onChange={() => setDirty(true)} onSubmit={tunnel => {
         if (pending) return;
         if (!name.trim() || !tunnel.privateKey || !tunnel.addresses.length || !tunnel.peers.length) {

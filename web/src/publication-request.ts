@@ -42,7 +42,7 @@ const shape = (v: unknown, keys: string[]): v is Record<string, unknown> =>
   !Array.isArray(v) &&
   Object.keys(v).length === keys.length &&
   keys.every((k) => Object.hasOwn(v, k));
-export function validPublicationRequest(v: unknown): v is PublicationRequest {
+function validPublicationRequest(v: unknown): v is PublicationRequest {
   return (
     shape(v, [
       "leaseSeconds",

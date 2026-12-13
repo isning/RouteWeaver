@@ -309,7 +309,12 @@ func ApplyEndpointIngressToConnection(base Connection, ing ResolvedEndpointIngre
 	}
 	if ing.TransportHost != "" && c.Transport != nil {
 		tr := *c.Transport
-		tr.Host = ing.TransportHost
+		if len(tr.HTTPHosts) > 0 {
+			tr.HTTPHosts = []string{ing.TransportHost}
+			tr.Host = ""
+		} else {
+			tr.Host = ing.TransportHost
+		}
 		if len(tr.Headers) > 0 {
 			headers := make(map[string]string, len(tr.Headers))
 			for k, v := range tr.Headers {
@@ -320,6 +325,17 @@ func ApplyEndpointIngressToConnection(base Connection, ing ResolvedEndpointIngre
 				}
 			}
 			tr.Headers = headers
+		}
+		if len(tr.TCPHTTPRequestHeaderValues) > 0 {
+			headerValues := make(map[string][]string, len(tr.TCPHTTPRequestHeaderValues))
+			for k, v := range tr.TCPHTTPRequestHeaderValues {
+				if strings.EqualFold(k, "Host") {
+					headerValues[k] = []string{ing.TransportHost}
+				} else {
+					headerValues[k] = append([]string(nil), v...)
+				}
+			}
+			tr.TCPHTTPRequestHeaderValues = headerValues
 		}
 		c.Transport = &tr
 	}

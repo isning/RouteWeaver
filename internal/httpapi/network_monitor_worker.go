@@ -576,7 +576,6 @@ func runNetworkMonitorBatch(ctx context.Context, s *store.Store, g *globalpingCl
 		started := now
 		m.StartedAt = &started
 		m.Queued = false
-		m.LastRequestedAt = &started
 		m.Revision++
 		if err := saveNetworkMonitor(s, host, previous, m); err != nil {
 			if errors.Is(err, store.ErrConflict) {

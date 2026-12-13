@@ -796,7 +796,7 @@ export function TaskPage({
   useEffect(() => {
     if (!open || pending) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       if (
         document.querySelector(
           '[role="dialog"],[role="alertdialog"],[role="listbox"],[role="menu"]',

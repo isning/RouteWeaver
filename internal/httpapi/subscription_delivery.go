@@ -259,16 +259,17 @@ func (h *server) registerSubscriptionDeliveryAdmin(r chi.Router) {
 			*field.value = pattern
 		}
 		settings.Revision++
+		auditCompare, auditWrite, err := newAuditWrite(current(r).Account.ID, "subscription-delivery.saved", subscriptionDeliveryKey)
+		if err != nil {
+			fail(w, http.StatusServiceUnavailable, "required audit unavailable")
+			return
+		}
 		err = h.s.CompareAndPutRecords(
-			[]store.RecordCompare{{Kind: "settings", ID: subscriptionDeliveryKey, Expected: previous}},
-			[]store.RecordWrite{{Kind: "settings", ID: subscriptionDeliveryKey, Value: settings}},
+			[]store.RecordCompare{{Kind: "settings", ID: subscriptionDeliveryKey, Expected: previous}, auditCompare},
+			[]store.RecordWrite{{Kind: "settings", ID: subscriptionDeliveryKey, Value: settings}, auditWrite},
 		)
 		if err != nil {
 			storeError(w, err)
-			return
-		}
-		if err = h.s.Audit(current(r).Account.ID, "subscription-delivery.saved", subscriptionDeliveryKey); err != nil {
-			fail(w, http.StatusServiceUnavailable, "required audit unavailable")
 			return
 		}
 		writeJSON(w, 200, settings)

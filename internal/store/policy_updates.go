@@ -164,10 +164,6 @@ func (s *Store) SetUserServiceBatch(actor string, ids []string, serviceID string
 }
 
 func (s *Store) updateEntitlementsBatch(actor string, ids []string, action string, update func(*service.Entitlement) bool) error {
-	return s.updateEntitlementsBatchValidated(actor, ids, action, nil, update)
-}
-
-func (s *Store) updateEntitlementsBatchValidated(actor string, ids []string, action string, validate func(*sql.Tx) error, update func(*service.Entitlement) bool) error {
 	if err := validateUserBatch(ids); err != nil {
 		return err
 	}
@@ -178,11 +174,6 @@ func (s *Store) updateEntitlementsBatchValidated(actor string, ids []string, act
 		return err
 	}
 	defer tx.Rollback()
-	if validate != nil {
-		if err := validate(tx); err != nil {
-			return err
-		}
-	}
 	now := time.Now().UTC()
 	for _, id := range ids {
 		var entitlement service.Entitlement
@@ -226,12 +217,6 @@ func (s *Store) putBudgetPolicy(kind, id string, value any) error {
 			return e
 		}
 	}
-	if kind == "entitlements" {
-		v := value.(service.Entitlement)
-		if _, _, value, e = s.policyChangeRecord(tx, service.PolicyChange{Entitlement: &v}); e != nil {
-			return e
-		}
-	}
 	if e = s.guardBudgetPolicyUpdate(tx, kind, id, value, time.Now().UTC()); e != nil {
 		return e
 	}
@@ -248,7 +233,12 @@ func (s *Store) guardBudgetPolicyUpdateAt(tx *sql.Tx, kind, id string, value any
 		}
 		var current service.Entitlement
 		err := s.getTx(tx, "entitlements", id, &current)
-		if err == nil && !cyclePolicyEqual(current.Cycle, candidate.Cycle) {
+		if err == ErrNotFound {
+			current.Cycle = service.CyclePolicy{Mode: "none", Timezone: "UTC+8"}
+		} else if err != nil {
+			return err
+		}
+		if !cyclePolicyEqual(current.Cycle, candidate.Cycle) {
 			hasHistory, err := s.hasAccountPolicyHistoryTx(tx, id)
 			if err != nil {
 				return err
@@ -256,8 +246,6 @@ func (s *Store) guardBudgetPolicyUpdateAt(tx *sql.Tx, kind, id string, value any
 			if hasHistory {
 				return fmt.Errorf("该账号已有用量或重置记录，不能更改周期起点或重置规则，避免历史用量被重新归类")
 			}
-		} else if err != nil && err != ErrNotFound {
-			return err
 		}
 	}
 	active, e := s.activePolicyLimitsTx(tx, now)

@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"routeweaver/internal/domain"
+	"routeweaver/internal/service"
 	"sync"
 	"time"
 )
@@ -177,16 +178,6 @@ func (s *Store) state() (State, error) {
 	}
 	return st, rows.Err()
 }
-func (s *Store) PutNode(v domain.Node) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if e := domain.ValidateNode(v); e != nil {
-		return e
-	}
-	v.Status = "unregistered"
-	return s.put("nodes", v.ID, v)
-}
-
 // CreateNode requires absence by kind and ID under a database writer reservation.
 // The committed receipt does not depend on a subsequent State read. This creates
 // only the connection record; it does not register or provision a server.
@@ -397,7 +388,8 @@ func (s *Store) Delete(kind, id string) error {
 		return e
 	}
 	defer tx.Rollback()
-	if kind != "routes" {
+	switch kind {
+	case "nodes", "users":
 		rawRoutes, e := s.listTx(tx, "routes")
 		if e != nil {
 			return e
@@ -413,9 +405,18 @@ func (s *Store) Delete(kind, id string) error {
 			}
 			for _, ref := range refs {
 				if ref == id {
-					return fmt.Errorf("resource is referenced by route %s", r.ID)
+					return fmt.Errorf("resource is referenced by route %s: %w", r.ID, ErrConflict)
 				}
 			}
+		}
+		if kind == "users" {
+			if e = s.guardUserDeleteTx(tx, id); e != nil {
+				return e
+			}
+		}
+	case "routes":
+		if e = s.guardRouteDeleteTx(tx, id); e != nil {
+			return e
 		}
 	}
 	n, e := s.deleteTx(tx, kind, id)
@@ -426,6 +427,208 @@ func (s *Store) Delete(kind, id string) error {
 		return ErrNotFound
 	}
 	return tx.Commit()
+}
+
+func (s *Store) guardUserDeleteTx(tx *sql.Tx, id string) error {
+	var exists int
+	for _, depKind := range []string{"accounts", "entitlements"} {
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM records WHERE kind=? AND id=?)`, depKind, id).Scan(&exists); err != nil {
+			return err
+		}
+		if exists != 0 {
+			return fmt.Errorf("user has dependent %s record: %w", depKind, ErrConflict)
+		}
+	}
+	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM identities WHERE account_id=?)`, id).Scan(&exists); err != nil {
+		return err
+	}
+	if exists != 0 {
+		return fmt.Errorf("user has dependent identity record: %w", ErrConflict)
+	}
+	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM records WHERE instr(kind, ?) = 1)`, "tenant/"+id+"/").Scan(&exists); err != nil {
+		return err
+	}
+	if exists != 0 {
+		return fmt.Errorf("user has dependent tenant records: %w", ErrConflict)
+	}
+	sessions, err := s.listTx(tx, "sessions")
+	if err != nil {
+		return err
+	}
+	for _, raw := range sessions {
+		var sess Session
+		if err := json.Unmarshal(raw, &sess); err != nil {
+			return err
+		}
+		if sess.AccountID == id {
+			return fmt.Errorf("user has dependent session: %w", ErrConflict)
+		}
+	}
+	groups, err := s.listTx(tx, "user-groups")
+	if err != nil {
+		return err
+	}
+	for _, raw := range groups {
+		var g service.Group
+		if err := json.Unmarshal(raw, &g); err != nil {
+			return err
+		}
+		for _, member := range g.MemberIDs {
+			if member == id {
+				return fmt.Errorf("user is referenced by group %s: %w", g.ID, ErrConflict)
+			}
+		}
+	}
+	budgets, err := s.listTx(tx, "admission-budgets")
+	if err != nil {
+		return err
+	}
+	for _, raw := range budgets {
+		var b admissionBudget
+		if err := json.Unmarshal(raw, &b); err != nil {
+			return err
+		}
+		if b.AccountID == id {
+			return fmt.Errorf("user has dependent admission budget: %w", ErrConflict)
+		}
+	}
+	leases, err := s.listTx(tx, "entry-admission-leases")
+	if err != nil {
+		return err
+	}
+	for _, raw := range leases {
+		var l admissionLease
+		if err := json.Unmarshal(raw, &l); err != nil {
+			return err
+		}
+		if l.Binding.UserID == id {
+			return fmt.Errorf("user has dependent admission lease: %w", ErrConflict)
+		}
+	}
+	bindings, err := s.listTx(tx, "entry-admission-bindings")
+	if err != nil {
+		return err
+	}
+	for _, raw := range bindings {
+		var b EntryAdmissionBinding
+		if err := json.Unmarshal(raw, &b); err != nil {
+			return err
+		}
+		if b.UserID == id {
+			return fmt.Errorf("user has dependent admission binding: %w", ErrConflict)
+		}
+	}
+	return nil
+}
+
+func (s *Store) guardRouteDeleteTx(tx *sql.Tx, id string) error {
+	var exists int
+	for _, depKind := range []string{"published-routes", "forwarding-paths"} {
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM records WHERE kind=? AND id=?)`, depKind, id).Scan(&exists); err != nil {
+			return err
+		}
+		if exists != 0 {
+			return fmt.Errorf("route is referenced by %s record %s: %w", depKind, id, ErrConflict)
+		}
+	}
+	services, err := s.listTx(tx, "services")
+	if err != nil {
+		return err
+	}
+	for _, raw := range services {
+		var plan service.Plan
+		if err := json.Unmarshal(raw, &plan); err != nil {
+			return err
+		}
+		for _, ref := range plan.RouteIDs {
+			if ref == id {
+				return fmt.Errorf("route is referenced by service %s: %w", plan.ID, ErrConflict)
+			}
+		}
+	}
+	entitlements, err := s.listTx(tx, "entitlements")
+	if err != nil {
+		return err
+	}
+	for _, raw := range entitlements {
+		var ent service.Entitlement
+		if err := json.Unmarshal(raw, &ent); err != nil {
+			return err
+		}
+		if ent.RouteIDsOverride != nil {
+			for _, ref := range *ent.RouteIDsOverride {
+				if ref == id {
+					return fmt.Errorf("route is referenced by entitlement %s: %w", ent.UserID, ErrConflict)
+				}
+			}
+		}
+	}
+	rates, err := s.listTx(tx, "rates")
+	if err != nil {
+		return err
+	}
+	for _, raw := range rates {
+		var r service.Rate
+		if err := json.Unmarshal(raw, &r); err != nil {
+			return err
+		}
+		if r.RouteID == id {
+			return fmt.Errorf("route is referenced by rate %s: %w", r.ID, ErrConflict)
+		}
+	}
+	budgets, err := s.listTx(tx, "admission-budgets")
+	if err != nil {
+		return err
+	}
+	for _, raw := range budgets {
+		var b admissionBudget
+		if err := json.Unmarshal(raw, &b); err != nil {
+			return err
+		}
+		if b.RouteID == id {
+			return fmt.Errorf("route has dependent admission budget: %w", ErrConflict)
+		}
+	}
+	leases, err := s.listTx(tx, "entry-admission-leases")
+	if err != nil {
+		return err
+	}
+	for _, raw := range leases {
+		var l admissionLease
+		if err := json.Unmarshal(raw, &l); err != nil {
+			return err
+		}
+		if l.Binding.RouteID == id {
+			return fmt.Errorf("route has dependent admission lease: %w", ErrConflict)
+		}
+	}
+	bindings, err := s.listTx(tx, "entry-admission-bindings")
+	if err != nil {
+		return err
+	}
+	for _, raw := range bindings {
+		var b EntryAdmissionBinding
+		if err := json.Unmarshal(raw, &b); err != nil {
+			return err
+		}
+		if b.RouteID == id {
+			return fmt.Errorf("route has dependent admission binding: %w", ErrConflict)
+		}
+	}
+	meterBindings, err := s.listTx(tx, "meter-bindings")
+	if err != nil {
+		return err
+	}
+	for _, raw := range meterBindings {
+		var b MeterBinding
+		if err := json.Unmarshal(raw, &b); err != nil {
+			return err
+		}
+		if b.RouteID == id {
+			return fmt.Errorf("route has dependent meter binding: %w", ErrConflict)
+		}
+	}
+	return nil
 }
 func (s *Store) RecordRevision(v domain.Revision) error {
 	s.mu.Lock()

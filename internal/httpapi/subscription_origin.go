@@ -99,8 +99,17 @@ func (h *server) readSubscriptionOrigin() (subscriptionOriginRecord, any, error)
 	}
 	return v, v, err
 }
-func (h *server) saveSubscriptionOrigin(previous any, v subscriptionOriginRecord) error {
-	return h.s.CompareAndPutRecords([]store.RecordCompare{{Kind: "settings", ID: "subscription-origin", Expected: previous}}, []store.RecordWrite{{Kind: "settings", ID: "subscription-origin", Value: v}})
+func (h *server) saveSubscriptionOrigin(previous any, v subscriptionOriginRecord, extra ...store.RecordWrite) error {
+	compares := []store.RecordCompare{{Kind: "settings", ID: "subscription-origin", Expected: previous}}
+	writes := make([]store.RecordWrite, 0, 1+len(extra))
+	writes = append(writes, store.RecordWrite{Kind: "settings", ID: "subscription-origin", Value: v})
+	for _, w := range extra {
+		if w.Kind == "audit" {
+			compares = append(compares, store.RecordCompare{Kind: w.Kind, ID: w.ID, Expected: nil})
+		}
+		writes = append(writes, w)
+	}
+	return h.s.CompareAndPutRecords(compares, writes)
 }
 func (h *server) defaultSubscriptionOrigin() string {
 	if h.opts.SubscriptionPublicOrigin != "" {
@@ -212,16 +221,17 @@ func (h *server) registerSubscriptionOriginAdmin(r chi.Router) {
 			v.EffectiveRevision = v.ConfiguredRevision
 			v.ActivatedAt = &now
 		}
-		if err = h.saveSubscriptionOrigin(previous, v); err != nil {
-			storeError(w, err)
-			return
-		}
 		action := "subscription-origin.staged"
 		if in.ApplyImmediately {
 			action = "subscription-origin.activated"
 		}
-		if err = h.s.Audit(current(r).Account.ID, action, "subscription-origin"); err != nil {
+		_, auditWrite, err := newAuditWrite(current(r).Account.ID, action, "subscription-origin")
+		if err != nil {
 			fail(w, http.StatusServiceUnavailable, "required audit unavailable")
+			return
+		}
+		if err = h.saveSubscriptionOrigin(previous, v, auditWrite); err != nil {
+			storeError(w, err)
 			return
 		}
 		writeJSON(w, 200, h.subscriptionOriginView(v))
@@ -288,16 +298,17 @@ func (h *server) verifySubscriptionOrigin(w http.ResponseWriter, r *http.Request
 		v.VerificationExpiresAt = &expiry
 		v.LastFailure = ""
 	}
-	if saveErr := h.saveSubscriptionOrigin(previous, v); saveErr != nil {
-		storeError(w, saveErr)
-		return
-	}
 	action := "subscription-origin.verified"
 	if err != nil {
 		action = "subscription-origin.verification-failed"
 	}
-	if auditErr := h.s.Audit(current(r).Account.ID, action, "subscription-origin"); auditErr != nil {
+	_, auditWrite, auditErr := newAuditWrite(current(r).Account.ID, action, "subscription-origin")
+	if auditErr != nil {
 		fail(w, http.StatusServiceUnavailable, "required audit unavailable")
+		return
+	}
+	if saveErr := h.saveSubscriptionOrigin(previous, v, auditWrite); saveErr != nil {
+		storeError(w, saveErr)
 		return
 	}
 	if err != nil {
@@ -320,12 +331,13 @@ func (h *server) activateSubscriptionOrigin(w http.ResponseWriter, r *http.Reque
 	v.EffectiveOrigin = v.DraftOrigin
 	v.EffectiveRevision = v.ConfiguredRevision
 	v.ActivatedAt = &now
-	if err := h.saveSubscriptionOrigin(previous, v); err != nil {
-		storeError(w, err)
+	_, auditWrite, err := newAuditWrite(current(r).Account.ID, "subscription-origin.activated", "subscription-origin")
+	if err != nil {
+		fail(w, http.StatusServiceUnavailable, "required audit unavailable")
 		return
 	}
-	if err := h.s.Audit(current(r).Account.ID, "subscription-origin.activated", "subscription-origin"); err != nil {
-		fail(w, http.StatusServiceUnavailable, "required audit unavailable")
+	if err := h.saveSubscriptionOrigin(previous, v, auditWrite); err != nil {
+		storeError(w, err)
 		return
 	}
 	writeJSON(w, 200, h.subscriptionOriginView(v))

@@ -44,14 +44,22 @@ export function OpenVPNConnectorFields({
   const [acceptSearchDomain, setAcceptSearchDomain] = useState(initialDNS?.acceptSearchDomain ?? true);
   const [error, setError] = useState("");
   const [advanced, setAdvanced] = useState<OpenVPNClientOptions>(() => structuredClone(initialOptions));
-  const patchOption = <K extends keyof OpenVPNClientOptions,>(key: K, value: OpenVPNClientOptions[K]) =>
+  const patchOption = <K extends keyof OpenVPNClientOptions,>(key: K, value: OpenVPNClientOptions[K]) => {
     setAdvanced(current => ({ ...current, [key]: value }));
-  const patchTLS = (key: keyof NonNullable<OpenVPNClientOptions["tls"]>, value: unknown) =>
+    onChange();
+  };
+  const patchTLS = (key: keyof NonNullable<OpenVPNClientOptions["tls"]>, value: unknown) => {
     setAdvanced(current => ({ ...current, tls: { ...current.tls, [key]: value } }));
-  const patchWrap = (key: "type" | "key" | "direction", value: unknown) =>
+    onChange();
+  };
+  const patchWrap = (key: "type" | "key" | "direction", value: unknown) => {
     setAdvanced(current => ({ ...current, tls: { ...current.tls, controlWrap: { ...current.tls?.controlWrap, [key]: value } } }));
-  const patchResolver = (key: "server" | "timeout" | "strategy" | "disableCache" | "disableOptimisticCache" | "rewriteTtl" | "clientSubnet", value: unknown) =>
+    onChange();
+  };
+  const patchResolver = (key: "server" | "timeout" | "strategy" | "disableCache" | "disableOptimisticCache" | "rewriteTtl" | "clientSubnet", value: unknown) => {
     setAdvanced(current => ({ ...current, domainResolver: { server: current.domainResolver?.server || "rw-system-dns", ...current.domainResolver, [key]: value } }));
+    onChange();
+  };
   const numberField = (value: number | undefined) => value == null ? "" : String(value);
   const parseNumber = (value: string) => value === "" ? undefined : Number(value);
   return <form id={formId} className="space-y-4" onChange={onChange} onSubmit={(event: FormEvent) => {

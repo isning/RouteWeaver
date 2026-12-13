@@ -37,9 +37,13 @@ func TestBatchClaimsFreshLeaseAfterSlowEarlierSend(t *testing.T) {
 	})
 	s := notifications.New(db, transport)
 	configuredWebhook(t, s)
+	current, err := s.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
 	admin := notifications.Recipient{ID: "operator", Role: "admin", Enabled: true}
 	for i := 0; i < 6; i++ {
-		if _, err := s.Test("webhook", admin, now); err != nil {
+		if _, err := s.TestWithSettingsRevision("webhook", admin, now, &current.Revision); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -85,8 +89,12 @@ func testRetryDelay(t *testing.T, rateLimited bool) {
 	})
 	s := notifications.New(db, transport)
 	configuredWebhook(t, s)
+	current, err := s.Settings()
+	if err != nil {
+		t.Fatal(err)
+	}
 	admin := notifications.Recipient{ID: "operator", Role: "admin", Enabled: true}
-	if _, err := s.Test("webhook", admin, now); err != nil {
+	if _, err := s.TestWithSettingsRevision("webhook", admin, now, &current.Revision); err != nil {
 		t.Fatal(err)
 	}
 	dispatch := func() {
@@ -182,15 +190,16 @@ func TestProviderCooldownDefersOtherMessagesOnSameChannel(t *testing.T) {
 		t.Fatal(err)
 	}
 	endpoint := "https://discord.com/api/webhooks/123/fixture-only"
-	if _, err := n.SaveSettings(notifications.SettingsInput{
+	saved, err := n.SaveSettings(notifications.SettingsInput{
 		Settings: settings.Settings, DiscordOverride: &notifications.DiscordSettings{Enabled: true},
 		DiscordWebhookURL: &endpoint,
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
 	admin := notifications.Recipient{ID: "operator", Role: "admin", Enabled: true}
 	for _, channel := range []string{"discord", "discord", "in-app"} {
-		if _, err := n.Test(channel, admin, now); err != nil {
+		if _, err := n.TestWithSettingsRevision(channel, admin, now, &saved.Revision); err != nil {
 			t.Fatal(err)
 		}
 	}

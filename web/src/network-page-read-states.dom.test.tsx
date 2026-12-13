@@ -19,7 +19,6 @@ it.each([
   ["servers", "/api/hosts", "服务器", "添加首台服务器"],
   ["published-routes", "/api/forwarding-paths", "线路", "暂无线路"],
   ["published-routes", "/api/hosts", "线路", "暂无线路"],
-  ["forwarding-paths", "/api/hosts", "线路", "暂无线路"],
   ["fleet", "/api/admin/fleet-batches", "执行任务", "暂无批量变更"],
   ["fleet", "/api/core-instances", "执行任务", "暂无批量变更"],
 ])("allows administrator #%s entry and separates unavailable %s from authoritative empty", async (hash, heldEndpoint, heading, empty) => {
@@ -53,7 +52,7 @@ it.each([
   await userEvent.click(within(main).getByRole("button", { name: "重试" }));
   await within(main).findByText(empty);
   expect(within(main).queryByText(`${heading}列表暂不可用`)).toBeNull();
-  if (hash === "forwarding-paths" || hash === "published-routes") {
+  if (hash === "published-routes") {
     expect(within(main).getAllByRole("button", { name: "新建线路" })).toHaveLength(1);
     expect(within(main).queryByRole("search", { name: "查找线路" })).toBeNull();
   }

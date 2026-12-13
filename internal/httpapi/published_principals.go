@@ -473,6 +473,14 @@ func (h *server) provisionPublishedPrincipals(w http.ResponseWriter, r *http.Req
 				ID: id, ActorID: actor, Action: "published-principal.saved", TargetID: result.EntryID, At: now,
 			}})
 		}
+	} else {
+		auditCompare, auditWrite, err := newAuditWrite(actor, "published-principal.saved", results[0].EntryID)
+		if err != nil {
+			fail(w, http.StatusServiceUnavailable, "required audit unavailable")
+			return
+		}
+		compares = append(compares, auditCompare)
+		writes = append(writes, auditWrite)
 	}
 	if e = h.s.ComparePoliciesAndPutRecords(policies, compares, writes); e != nil {
 		storeError(w, e)
@@ -480,10 +488,6 @@ func (h *server) provisionPublishedPrincipals(w http.ResponseWriter, r *http.Req
 	}
 	if batch {
 		writeJSON(w, 201, publishedPrincipalBatchResponse{Entries: results})
-		return
-	}
-	if e = h.s.Audit(actor, "published-principal.saved", results[0].EntryID); e != nil {
-		fail(w, http.StatusServiceUnavailable, "required audit unavailable")
 		return
 	}
 	writeJSON(w, 201, results[0])

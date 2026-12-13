@@ -338,7 +338,7 @@ func (h *server) prepareFleetWithOverlay(in fleet.Input, writes []store.RecordWr
 		parts := []domain.Artifact{}
 		for _, a := range allArtifacts {
 			if strings.HasPrefix(a.Path, id+"/") {
-				parts = append(parts, domain.Artifact{Path: strings.TrimPrefix(a.Path, id+"/"), Content: a.Content})
+				parts = append(parts, domain.Artifact{Path: strings.TrimPrefix(a.Path, id+"/"), Content: a.Content, Encoding: a.Encoding})
 			}
 		}
 		if in.Action == "stop" {

@@ -276,10 +276,10 @@ export function SubscriptionsPage({
   const sourceDraftToken = scope.get("sourceDraft");
   const replaceView = useWorkspaceViewEntry();
   const [profileScope, setProfileScope] = useState<string | undefined>(
-    scope.get("profile") || scope.get("profileId") || undefined,
+    scope.get("profile") || undefined,
   );
   const [selectedID, setSelectedID] = useState<string | undefined>(
-    scope.get("output") || scope.get("outputId") || undefined,
+    scope.get("output") || undefined,
   );
   const [requestedAccessID, setRequestedAccessID] = useState<string | undefined>(
     () => scope.get("access") || undefined,
@@ -573,12 +573,10 @@ export function SubscriptionsPage({
     checkSequence.current++;
     setCheckingID(null);
     const params = new URLSearchParams(location.hash.split("?")[1] || "");
-    params.delete(`${key}Id`);
     if (value) params.set(key, value);
     else params.delete(key);
     if (key === "profile") {
       params.delete("output");
-      params.delete("outputId");
     }
     const destination = `${location.hash.split("?")[0] || "#subscriptions"}${params.size ? `?${params}` : ""}`;
     if (workspaceHistory?.current) {
@@ -609,10 +607,10 @@ export function SubscriptionsPage({
       setEditError(null);
       const params = new URLSearchParams(location.hash.split("?")[1] || "");
       setProfileScope(
-        params.get("profile") || params.get("profileId") || undefined,
+        params.get("profile") || undefined,
       );
       setSelectedID(
-        params.get("output") || params.get("outputId") || undefined,
+        params.get("output") || undefined,
       );
       setRequestedAccessID(params.get("access") || undefined);
     };
@@ -2243,10 +2241,6 @@ export function SubscriptionsPage({
       </WorkspaceFrame>
     </div>
   );
-}
-// Historical entrypoints retain scope and enter the same relational workspace.
-export function OutputsPage() {
-  return <SubscriptionsPage view="outputs" />;
 }
 // Delivery is derived from the checked candidate, never the cached Output or
 // the mere presence of a remote rule-file reference.

@@ -338,8 +338,14 @@ func synthesizePathPrograms(
 				if !ok {
 					return nil, fmt.Errorf("forwarding path %q references missing transit endpoint %q", fp.Name, nextHop.EndpointID)
 				}
-				nextInst := instances[nextEP.InstanceID]
-				nextHost := hosts[nextInst.HostID]
+				nextInst, ok := instances[nextEP.InstanceID]
+				if !ok {
+					return nil, fmt.Errorf("forwarding path %q hop %d -> %d: transit endpoint %q references missing core instance %q", fp.Name, i+1, i+2, nextEP.ID, nextEP.InstanceID)
+				}
+				nextHost, ok := hosts[nextInst.HostID]
+				if !ok {
+					return nil, fmt.Errorf("forwarding path %q hop %d -> %d: transit instance %q references missing host %q", fp.Name, i+1, i+2, nextInst.ID, nextInst.HostID)
+				}
 				baseDial, resolvedIng, err := domain.ResolveEndpointIngressConnection(nextEP, nextHost.Address, nextHop.IngressID)
 				if err != nil {
 					return nil, fmt.Errorf("forwarding path %q hop %d -> %d: %w", fp.Name, i+1, i+2, err)
@@ -530,6 +536,23 @@ func scopedSharedRuleID(pathID, ruleID string, used map[string]bool) string {
 	}
 }
 
+func normalizedAllowCIDRs(p *domain.DestinationPolicy) []string {
+	if p == nil || len(p.AllowCIDRs) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(p.AllowCIDRs))
+	for _, cidr := range p.AllowCIDRs {
+		if trimmed := strings.TrimSpace(cidr); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
 // mergeSharedListenerPrograms folds multiple logical ServerPrograms targeting
 // the same principals-authenticated ManagedEndpoint on one CoreInstance into a
 // single physical ServerProgram with per-principal routing isolation.
@@ -564,9 +587,8 @@ func mergeSharedListenerPrograms(logical []compiledLogicalProgram) ([]domain.Ser
 			DefaultAction: domain.ActionRef{Kind: "reject"},
 		}
 
-		var allowCIDRs []string
-		hasDestPolicy := false
-		seenCIDR := map[string]bool{}
+		baseAllowCIDRs := normalizedAllowCIDRs(base.DestinationPolicy)
+		hasDestPolicy := base.DestinationPolicy != nil
 
 		seenSubjects := map[string]string{} // subjectID -> pathName
 		seenCredKeys := map[string]string{} // credKey -> pathName
@@ -577,7 +599,7 @@ func mergeSharedListenerPrograms(logical []compiledLogicalProgram) ([]domain.Ser
 
 		proto := base.Listener.Connection.Protocol
 
-		for _, lp := range group {
+		for idx, lp := range group {
 			prog := lp.Program
 			if prog.TLS != nil {
 				if merged.TLS == nil {
@@ -605,12 +627,9 @@ func mergeSharedListenerPrograms(logical []compiledLogicalProgram) ([]domain.Ser
 			}
 			if prog.DestinationPolicy != nil {
 				hasDestPolicy = true
-				for _, cidr := range prog.DestinationPolicy.AllowCIDRs {
-					if !seenCIDR[cidr] {
-						seenCIDR[cidr] = true
-						allowCIDRs = append(allowCIDRs, cidr)
-					}
-				}
+			}
+			if idx > 0 && !slices.Equal(baseAllowCIDRs, normalizedAllowCIDRs(prog.DestinationPolicy)) {
+				diagnostics = append(diagnostics, fmt.Sprintf("共享监听「%s」上的目标访问策略在不同线路间冲突", base.Listener.Name))
 			}
 
 			for _, c := range prog.Connectors {
@@ -684,8 +703,7 @@ func mergeSharedListenerPrograms(logical []compiledLogicalProgram) ([]domain.Ser
 		}
 
 		if hasDestPolicy {
-			slices.Sort(allowCIDRs)
-			merged.DestinationPolicy = &domain.DestinationPolicy{AllowCIDRs: allowCIDRs}
+			merged.DestinationPolicy = &domain.DestinationPolicy{AllowCIDRs: baseAllowCIDRs}
 		}
 
 		mergedPrograms = append(mergedPrograms, merged)

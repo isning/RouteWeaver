@@ -52,11 +52,14 @@ func TestExplicitTestRejectsChangedReviewedSettingsBeforeEnqueue(t *testing.T) {
 	if len(transport.events) != 1 {
 		t.Fatalf("expected one mock delivery, got %d", len(transport.events))
 	}
-	// Legacy callers deliberately request the current saved settings.
-	if _, err := s.Test("webhook", admin, now); err != nil {
+	// External channels require an explicit reviewed settings revision.
+	if id, err := s.TestWithSettingsRevision("webhook", admin, now, nil); !errors.Is(err, notifications.ErrConflict) || id != "" {
+		t.Fatalf("nil revision accepted for external channel: %q %v", id, err)
+	}
+	// In-app tests have no external destination to bind (nil or stale revision allowed).
+	if _, err := s.TestWithSettingsRevision("in-app", admin, now, nil); err != nil {
 		t.Fatal(err)
 	}
-	// In-app tests have no external destination to bind.
 	if _, err := s.TestWithSettingsRevision("in-app", admin, now, &reviewed.Revision); err != nil {
 		t.Fatal(err)
 	}

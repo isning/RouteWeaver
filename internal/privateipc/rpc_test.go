@@ -6,6 +6,7 @@ import (
 	"io"
 	"routeweaver/internal/entrypolicy"
 	"routeweaver/internal/privateipc"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -132,5 +133,26 @@ func TestShortPipeWritesPreserveFraming(t *testing.T) {
 	defer cancel()
 	if _, e := client.Acquire(ctx, entrypolicy.AdmissionRequest{PresenceID: "p"}); e != nil {
 		t.Fatal(e)
+	}
+}
+
+func TestDeeplyNestedJSONFrameClosesChannel(t *testing.T) {
+	for _, raw := range []string{
+		`{"version":1,"method":"Admission.Acquire","sequence":1,"body":` + strings.Repeat("[", 130) + strings.Repeat("]", 130) + `}`,
+		`{"version":1,"method":"Admission.Acquire","sequence":1,"body":` + strings.Repeat(`{"a":`, 130) + `1` + strings.Repeat(`}`, 130) + `}`,
+	} {
+		a, b := pair()
+		go privateipc.ServeAdmission(b, authority{})
+		go func() {
+			defer a.Close()
+			binary.Write(a, binary.BigEndian, uint32(len(raw)))
+			io.WriteString(a, raw)
+			io.Copy(io.Discard, a)
+		}()
+		select {
+		case <-b.Done():
+		case <-time.After(time.Second):
+			t.Fatal("deeply nested JSON frame did not close channel")
+		}
 	}
 }

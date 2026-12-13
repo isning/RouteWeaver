@@ -51,23 +51,31 @@ func (s *Store) EnsureAdmin(username, password string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	tx, e := s.beginWriteTx()
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
 	var id string
-	e = s.db.QueryRow(`SELECT account_id FROM identities WHERE username=?`, username).Scan(&id)
+	e = tx.QueryRow(`SELECT account_id FROM identities WHERE username=?`, username).Scan(&id)
 	if e == nil {
 		return nil
 	}
 	if e != sql.ErrNoRows {
 		return e
 	}
-	records, e := s.list("accounts")
-	if e != nil {
+	var hasAccounts int
+	if e = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM records WHERE kind='accounts')`).Scan(&hasAccounts); e != nil {
 		return e
 	}
-	if len(records) > 0 {
+	if hasAccounts != 0 {
 		return fmt.Errorf("bootstrap only allowed before any local accounts exist")
 	}
 	a := Account{ID: "admin", Name: "Administrator", Username: username, Role: "admin", PasswordHash: hash}
-	return s.createAccount(a, nil)
+	if e = s.createAccountTx(tx, a, nil); e != nil {
+		return e
+	}
+	return tx.Commit()
 }
 
 var ErrRegistrationClosed = fmt.Errorf("registration closed")
@@ -78,6 +86,14 @@ func (s *Store) createAccount(a Account, invite *Invite) error {
 		return e
 	}
 	defer tx.Rollback()
+	if e = s.createAccountTx(tx, a, invite); e != nil {
+		return e
+	}
+	return tx.Commit()
+}
+
+func (s *Store) createAccountTx(tx *sql.Tx, a Account, invite *Invite) error {
+	var e error
 	if invite != nil {
 		var settings struct {
 			Registration string `json:"registration"`
@@ -115,7 +131,7 @@ func (s *Store) createAccount(a Account, invite *Invite) error {
 			return e
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 func prepareInvite(name, role string, expires time.Time) (Invite, string, error) {
 	if name == "" || (role != "user" && role != "admin") || !expires.After(time.Now()) {

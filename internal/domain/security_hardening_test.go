@@ -2,6 +2,9 @@ package domain_test
 
 import (
 	"strings"
+	"encoding/base64"
+	"math"
+	"reflect"
 	"testing"
 
 	"routeweaver/internal/domain"
@@ -91,6 +94,129 @@ func TestSecurityHardeningDomainValidation(t *testing.T) {
 		}
 		if err := domain.ValidateFilter(domain.EndpointFilter{NamePattern: strings.Repeat("a", 257)}); err == nil {
 			t.Fatal("expected 257-byte NamePattern to be rejected")
+		}
+	})
+
+	t.Run("endpoint-ingress-updates-http-hosts-and-tcp-http-request-header-values", func(t *testing.T) {
+		origHTTPHosts := []string{"origin-a.example", "origin-b.example"}
+		httpConn := domain.Connection{
+			Protocol: "vless",
+			Host:     "origin.example",
+			Port:     443,
+			UUID:     "11111111-1111-1111-1111-111111111111",
+			TLS:      &domain.TLSOptions{Enabled: true, ServerName: "origin.example"},
+			Transport: &domain.TransportOptions{
+				Type:      "http",
+				Path:      "/h2",
+				HTTPHosts: origHTTPHosts,
+			},
+		}
+		projectedHTTP := domain.ApplyEndpointIngressToConnection(httpConn, domain.ResolvedEndpointIngress{
+			Host:          "edge.example",
+			Port:          443,
+			TransportHost: "cdn.example",
+		})
+		if projectedHTTP.Transport.Host != "" {
+			t.Fatalf("expected Transport.Host to stay empty when HTTPHosts is used, got %q", projectedHTTP.Transport.Host)
+		}
+		if !reflect.DeepEqual(projectedHTTP.Transport.HTTPHosts, []string{"cdn.example"}) {
+			t.Fatalf("expected HTTPHosts=[cdn.example], got %#v", projectedHTTP.Transport.HTTPHosts)
+		}
+		if err := domain.ValidateConnection(projectedHTTP); err != nil {
+			t.Fatalf("expected projected HTTP connection to remain valid, got %v", err)
+		}
+		if !reflect.DeepEqual(origHTTPHosts, []string{"origin-a.example", "origin-b.example"}) {
+			t.Fatalf("original HTTPHosts slice was mutated: %#v", origHTTPHosts)
+		}
+
+		origReqHeaders := map[string][]string{
+			"hOsT":     {"origin.example", "alt.example"},
+			"X-Custom": {"v1", "v2"},
+		}
+		tcpConn := domain.Connection{
+			Protocol: "vmess",
+			Host:     "origin.example",
+			Port:     80,
+			UUID:     "11111111-1111-1111-1111-111111111111",
+			Transport: &domain.TransportOptions{
+				Type:                       "tcp",
+				TCPHTTPHeader:              true,
+				TCPHTTPRequestHeaderValues: origReqHeaders,
+			},
+		}
+		projectedTCP := domain.ApplyEndpointIngressToConnection(tcpConn, domain.ResolvedEndpointIngress{
+			Host:          "edge.example",
+			Port:          80,
+			TransportHost: "cdn.example",
+		})
+		if !reflect.DeepEqual(projectedTCP.Transport.TCPHTTPRequestHeaderValues["hOsT"], []string{"cdn.example"}) {
+			t.Fatalf("expected case-insensitive Host header values updated to [cdn.example], got %#v", projectedTCP.Transport.TCPHTTPRequestHeaderValues)
+		}
+		if !reflect.DeepEqual(projectedTCP.Transport.TCPHTTPRequestHeaderValues["X-Custom"], []string{"v1", "v2"}) {
+			t.Fatalf("expected non-Host header values preserved, got %#v", projectedTCP.Transport.TCPHTTPRequestHeaderValues)
+		}
+		projectedTCP.Transport.TCPHTTPRequestHeaderValues["X-Custom"][0] = "mutated"
+		if origReqHeaders["hOsT"][0] != "origin.example" || origReqHeaders["X-Custom"][0] != "v1" {
+			t.Fatalf("original TCPHTTPRequestHeaderValues map/slices were mutated: %#v", origReqHeaders)
+		}
+	})
+
+	t.Run("wireguard-rejects-scoped-ipv6-zone-ids", func(t *testing.T) {
+		key := base64.StdEncoding.EncodeToString(make([]byte, 32))
+		validWG := domain.WireGuardOptions{
+			Addresses:  []string{"10.0.0.2/32"},
+			PrivateKey: key,
+			Peers: []domain.WireGuardPeer{
+				{
+					PublicKey:  key,
+					Endpoint:   "[fe80::1]:51820",
+					AllowedIPs: []string{"0.0.0.0/0"},
+				},
+			},
+		}
+		if err := domain.ValidateWireGuard(validWG); err != nil {
+			t.Fatalf("expected unscoped IPv6 WireGuard endpoint to pass, got %v", err)
+		}
+		scopedPeer := validWG
+		scopedPeer.Peers = []domain.WireGuardPeer{validWG.Peers[0]}
+		scopedPeer.Peers[0].Endpoint = "[fe80::1%eth0]:51820"
+		if err := domain.ValidateWireGuard(scopedPeer); err == nil {
+			t.Fatal("expected ValidateWireGuard to reject scoped IPv6 zone ID in peer endpoint")
+		}
+		for _, badDNS := range []string{"fe80::1%eth0", "fe80::1%eth0,1.1.1.1"} {
+			client := domain.WireGuardClientOptions{
+				WireGuardOptions: validWG,
+				DNS:              []string{badDNS},
+			}
+			if err := domain.ValidateWireGuardClient(client); err == nil {
+				t.Fatalf("expected ValidateWireGuardClient to reject scoped IPv6 DNS %q", badDNS)
+			}
+		}
+		validClient := domain.WireGuardClientOptions{
+			WireGuardOptions: validWG,
+			DNS:              []string{"2001:4860:4860::8888"},
+		}
+		if err := domain.ValidateWireGuardClient(validClient); err != nil {
+			t.Fatalf("expected unscoped IPv6 DNS to pass, got %v", err)
+		}
+	})
+
+	t.Run("xray-least-load-rejects-nan-floats", func(t *testing.T) {
+		if err := domain.ValidateXrayLeastLoadSettings(&domain.XrayLeastLoad{
+			FailureTolerance: math.NaN(),
+		}); err == nil {
+			t.Fatal("expected ValidateXrayLeastLoadSettings to reject NaN FailureTolerance")
+		}
+		if err := domain.ValidateXrayLeastLoadSettings(&domain.XrayLeastLoad{
+			Costs: []domain.XrayLeastLoadCost{{Match: "node-a", Value: math.NaN()}},
+		}); err == nil {
+			t.Fatal("expected ValidateXrayLeastLoadSettings to reject NaN Cost.Value")
+		}
+		if err := domain.ValidateXrayLeastLoadSettings(&domain.XrayLeastLoad{
+			FailureTolerance: 0.5,
+			Costs:            []domain.XrayLeastLoadCost{{Match: "node-a", Value: 1.5}},
+		}); err != nil {
+			t.Fatalf("expected finite leastLoad settings to pass, got %v", err)
 		}
 	})
 }

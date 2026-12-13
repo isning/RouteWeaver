@@ -316,11 +316,14 @@ func resolveNodeOutboundsForProgram(prog *domain.ServerProgram, nodes map[string
 
 	var ensure func(id string, stack map[string]bool) error
 	ensure = func(id string, stack map[string]bool) error {
-		if id == "" || have[id] {
+		if id == "" {
 			return nil
 		}
 		if stack[id] {
 			return fmt.Errorf("outbound via cycle detected at %q", id)
+		}
+		if have[id] {
+			return nil
 		}
 		node, ok := nodes[id]
 		if !ok {
@@ -342,9 +345,11 @@ func resolveNodeOutboundsForProgram(prog *domain.ServerProgram, nodes map[string
 	stack := map[string]bool{}
 	for _, c := range append([]domain.ServerConnector(nil), prog.Connectors...) {
 		if c.Via != "" {
+			stack[c.ID] = true
 			if err := ensure(c.Via, stack); err != nil {
 				return err
 			}
+			delete(stack, c.ID)
 		}
 	}
 	if prog.DefaultAction.Kind == "forward" && prog.DefaultAction.Ref != "" {

@@ -104,15 +104,16 @@ func (h *server) uploadServerCertificate(w http.ResponseWriter, r *http.Request)
 		storeError(w, err)
 		return
 	}
-	if err := h.s.CompareAndPutRecords(
-		[]store.RecordCompare{{Kind: serverCertificateKind, ID: summary.ID, Expected: expected}},
-		[]store.RecordWrite{{Kind: serverCertificateKind, ID: summary.ID, Value: material}},
-	); err != nil {
-		storeError(w, err)
+	auditCompare, auditWrite, err := newAuditWrite(current(r).Account.ID, "server-tls-certificate.uploaded", summary.ID)
+	if err != nil {
+		fail(w, http.StatusServiceUnavailable, "required audit unavailable")
 		return
 	}
-	if err := h.s.Audit(current(r).Account.ID, "server-tls-certificate.uploaded", summary.ID); err != nil {
-		fail(w, http.StatusServiceUnavailable, "required audit unavailable")
+	if err := h.s.CompareAndPutRecords(
+		[]store.RecordCompare{{Kind: serverCertificateKind, ID: summary.ID, Expected: expected}, auditCompare},
+		[]store.RecordWrite{{Kind: serverCertificateKind, ID: summary.ID, Value: material}, auditWrite},
+	); err != nil {
+		storeError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, summary)

@@ -13,7 +13,7 @@ export interface EffectiveEndpointIngress {
   transportHost?: string;
 }
 
-export function isLoopbackListenHost(host?: string): boolean {
+function isLoopbackListenHost(host?: string): boolean {
   const trimmed = (host || "").trim().toLowerCase();
   if (!trimmed) return false;
   return (
@@ -25,7 +25,7 @@ export function isLoopbackListenHost(host?: string): boolean {
   );
 }
 
-export function isWildcardListenHost(host?: string): boolean {
+function isWildcardListenHost(host?: string): boolean {
   const trimmed = (host || "").trim();
   return !trimmed || trimmed === "0.0.0.0" || trimmed === "::" || trimmed === "[::]";
 }

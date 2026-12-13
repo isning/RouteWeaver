@@ -571,17 +571,6 @@ func parseURI(raw string) (candidate, error) {
 					}
 					c.Transport.XHTTPSessionIDLength = bounds
 				}
-				c.Transport.XHTTPSessionIDPlacement, c.Transport.XHTTPSessionIDKey = fields.SessionIDPlacement, fields.SessionIDKey
-				c.Transport.XHTTPSessionIDTable, c.Transport.XHTTPSeqPlacement, c.Transport.XHTTPSeqKey = fields.SessionIDTable, fields.SeqPlacement, fields.SeqKey
-				c.Transport.XHTTPUplinkDataPlacement, c.Transport.XHTTPUplinkDataKey = fields.UplinkDataPlacement, fields.UplinkDataKey
-				c.Transport.XHTTPUplinkChunkSize = fields.UplinkChunkSize
-				if fields.SessionIDLength != "" {
-					bounds, e := parseXHTTPRangeShareValue(fields.SessionIDLength)
-					if e != nil {
-						return candidate{}, ErrInput
-					}
-					c.Transport.XHTTPSessionIDLength = bounds
-				}
 				if fields.Padding != "" {
 					bounds, e := parseXHTTPRangeShareValue(fields.Padding)
 					if e != nil {

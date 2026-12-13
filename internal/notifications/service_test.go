@@ -148,9 +148,13 @@ func TestDurableOutboxRestartStableIdentityAndBoundedRetries(t *testing.T) {
 	local := &localDelivery{fail: true}
 	s := notifications.New(db, local)
 	configuredWebhook(t, s)
+	current, e := s.Settings()
+	if e != nil {
+		t.Fatal(e)
+	}
 	admin := notifications.Recipient{ID: "operator", Role: "admin", Enabled: true}
 	now := time.Date(2026, 10, 19, 12, 0, 0, 0, time.UTC)
-	id, e := s.Test("webhook", admin, now)
+	id, e := s.TestWithSettingsRevision("webhook", admin, now, &current.Revision)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -185,7 +189,7 @@ func TestDurableOutboxRestartStableIdentityAndBoundedRetries(t *testing.T) {
 		t.Fatal("accepted event sent again")
 	}
 	local.fail = true
-	failureID, e := s.Test("webhook", admin, now.Add(time.Hour))
+	failureID, e := s.TestWithSettingsRevision("webhook", admin, now.Add(time.Hour), &current.Revision)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -213,9 +217,13 @@ func TestCrashAfterAcceptanceReusesEventIDAndRechecksSettings(t *testing.T) {
 	local := &localDelivery{crash: true}
 	s := notifications.New(db, local)
 	configuredWebhook(t, s)
+	current, e := s.Settings()
+	if e != nil {
+		t.Fatal(e)
+	}
 	admin := notifications.Recipient{ID: "operator", Role: "admin", Enabled: true}
 	now := time.Date(2026, 10, 19, 12, 0, 0, 0, time.UTC)
-	id, e := s.Test("webhook", admin, now)
+	id, e := s.TestWithSettingsRevision("webhook", admin, now, &current.Revision)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -241,7 +249,7 @@ func TestCrashAfterAcceptanceReusesEventIDAndRechecksSettings(t *testing.T) {
 	if len(local.events) != 2 || local.events[1].EventID != id {
 		t.Fatal("at-least-once retry changed identity")
 	}
-	pending, e := s.Test("webhook", admin, now.Add(time.Hour))
+	pending, e := s.TestWithSettingsRevision("webhook", admin, now.Add(time.Hour), &current.Revision)
 	if e != nil {
 		t.Fatal(e)
 	}

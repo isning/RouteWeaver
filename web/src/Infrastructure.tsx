@@ -1621,7 +1621,7 @@ export function InstanceObservation({ instanceId }: { instanceId: string }) {
           "recovery_queued",
         ].includes(q.state.data.serviceIntent.status))
         ? 5000
-        : q.state.data?.state?.xrayTraffic ? 5000
+        : q.state.data?.state?.xrayTraffic || q.state.data?.state?.singBoxUserTraffic ? 5000
         : 30000,
   });
   const data = query.data;

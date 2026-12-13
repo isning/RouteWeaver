@@ -276,12 +276,15 @@ func (h *server) registerEntryAdmin(r chi.Router) {
 			compares = append(compares, store.RecordCompare{Kind: versionsKind, ID: versionID, Expected: nil})
 			writes = append(writes, store.RecordWrite{Kind: versionsKind, ID: versionID, Value: connectionDigest(grant.Connection)})
 		}
-		if e := h.s.ComparePolicyAndPutRecords(o.EffectivePolicy, compares, writes); e != nil {
-			storeError(w, e)
+		auditCompare, auditWrite, err := newAuditWrite(current(r).Account.ID, "entry.granted", v.ID)
+		if err != nil {
+			fail(w, http.StatusServiceUnavailable, "required audit unavailable")
 			return
 		}
-		if e := h.s.Audit(current(r).Account.ID, "entry.granted", v.ID); e != nil {
-			fail(w, http.StatusServiceUnavailable, "required audit unavailable")
+		compares = append(compares, auditCompare)
+		writes = append(writes, auditWrite)
+		if e := h.s.ComparePolicyAndPutRecords(o.EffectivePolicy, compares, writes); e != nil {
+			storeError(w, e)
 			return
 		}
 		writeJSON(w, 201, entrySummary(v))

@@ -25,7 +25,7 @@ export function sameSnapshot(a: unknown, b: unknown) {
     );
   return stringify(a) === stringify(b);
 }
-export function listenerAddress(connection: Connection) {
+function listenerAddress(connection: Connection) {
   const host = connection.host.includes(":")
     ? `[${connection.host}]`
     : connection.host;

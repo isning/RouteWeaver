@@ -430,6 +430,7 @@ func (h *server) deployInstanceDeployments(w http.ResponseWriter, r *http.Reques
 	desireds := map[string]controlprotocol.Desired{}
 	manifests := map[string]domain.PublishedManifest{}
 	serviceIntents := map[string]serviceIntent{}
+	ownerships := map[string]instanceOwnership{}
 	compiledDeployments := map[string]ServerDeployment{}
 
 	now := time.Now().UTC()
@@ -484,42 +485,34 @@ func (h *server) deployInstanceDeployments(w http.ResponseWriter, r *http.Reques
 			return
 		}
 
-		var ownerRaw json.RawMessage
-		var ownerExpected any
-		if err := h.s.Get("instance-owners", id, &ownerRaw); err == nil {
-			var owner instanceOwner
-			if err := json.Unmarshal(ownerRaw, &owner); err != nil {
-				storeError(w, err)
-				return
-			}
-			if (owner.Unconfigured && owner.DeploymentID != "") || (!owner.Unconfigured && owner.DeploymentID == "") {
+		action := "configure"
+		if !*in.AccessAllowed {
+			action = "stop"
+		}
+		ownerProof := &preparedFleet{}
+		ownership, err := h.prepareInstanceOwnership(ownerProof, id, compiled.DeploymentID, action)
+		if err != nil {
+			var conflict *ownershipConflict
+			if errors.As(err, &conflict) {
 				writeJSON(w, 200, instanceDeployResponse{
 					OperationID: in.OperationID,
 					Status:      "definitively-rejected",
 					Code:        "INSTANCE_OWNERSHIP_CONFLICT",
-					Detail:      fmt.Sprintf("实例 %s 的所有权记录无效，请先核查实例部署历史", id),
+					Detail:      conflict.Error(),
 					Instances:   []publicationInstance{},
 				})
 				return
 			}
-			if owner.DeploymentID != "" && owner.DeploymentID != compiled.DeploymentID {
-				writeJSON(w, 200, instanceDeployResponse{
-					OperationID: in.OperationID,
-					Status:      "definitively-rejected",
-					Code:        "INSTANCE_OWNERSHIP_CONFLICT",
-					Detail:      fmt.Sprintf("实例 %s 已被部署 %s 占用，无法被 %s 覆盖", id, owner.DeploymentID, compiled.DeploymentID),
-					Instances:   []publicationInstance{},
-				})
-				return
-			}
-			ownerExpected = ownerRaw
-		} else if !errors.Is(err, store.ErrNotFound) {
 			storeError(w, err)
 			return
 		}
-		if !seenCompare["instance-owners\x00"+id] {
-			seenCompare["instance-owners\x00"+id] = true
-			allCompares = append(allCompares, store.RecordCompare{Kind: "instance-owners", ID: id, Expected: ownerExpected})
+		ownerships[id] = ownership
+		for _, c := range ownerProof.Compares {
+			k := c.Kind + "\x00" + c.ID
+			if !seenCompare[k] {
+				seenCompare[k] = true
+				allCompares = append(allCompares, c)
+			}
 		}
 
 		var prevDepRaw json.RawMessage
@@ -540,7 +533,10 @@ func (h *server) deployInstanceDeployments(w http.ResponseWriter, r *http.Reques
 		var prevServiceExpected any
 		if err := h.s.Get("agent-service-intents", id, &prevServiceRaw); err == nil {
 			prevServiceExpected = prevServiceRaw
-			_ = json.Unmarshal(prevServiceRaw, &prevService)
+			if err := json.Unmarshal(prevServiceRaw, &prevService); err != nil {
+				storeError(w, err)
+				return
+			}
 		} else if !errors.Is(err, store.ErrNotFound) {
 			storeError(w, err)
 			return
@@ -575,10 +571,6 @@ func (h *server) deployInstanceDeployments(w http.ResponseWriter, r *http.Reques
 		leaseExpires := now.Add(time.Duration(in.LeaseSeconds) * time.Second)
 		if compiled.Enrollment.ExpiresAt.Before(leaseExpires) {
 			leaseExpires = compiled.Enrollment.ExpiresAt
-		}
-		action := "configure"
-		if !*in.AccessAllowed {
-			action = "stop"
 		}
 		desired := controlprotocol.Desired{
 			Action:      action,
@@ -674,7 +666,10 @@ func (h *server) deployInstanceDeployments(w http.ResponseWriter, r *http.Reques
 			var existingRoute domain.PublishedRoute
 			if err := h.s.Get("published-routes", route.ID, &existingRouteRaw); err == nil {
 				expectedRoute = existingRouteRaw
-				_ = json.Unmarshal(existingRouteRaw, &existingRoute)
+				if err := json.Unmarshal(existingRouteRaw, &existingRoute); err != nil {
+					storeError(w, err)
+					return
+				}
 			} else if !errors.Is(err, store.ErrNotFound) {
 				storeError(w, err)
 				return
@@ -713,8 +708,12 @@ func (h *server) deployInstanceDeployments(w http.ResponseWriter, r *http.Reques
 			manifest.Identity.Generation = generations[id]
 			compiled := compiledByID[id]
 
+			ownerWrites, err := ownerships[id].queueWrites(id, desired.Action, generations[id])
+			if err != nil {
+				return nil, err
+			}
+			writes = append(writes, ownerWrites...)
 			writes = append(writes,
-				store.RecordWrite{Kind: "instance-owners", ID: id, Value: instanceOwner{DeploymentID: compiled.DeploymentID}},
 				store.RecordWrite{Kind: "server-deployments", ID: compiled.DeploymentID, Value: compiledDeployments[id]},
 				store.RecordWrite{Kind: "agent-desired", ID: id, Value: desired},
 				store.RecordWrite{Kind: "published-manifests", ID: desired.RevisionID, Value: manifest},
@@ -765,6 +764,17 @@ func (h *server) deployInstanceDeployments(w http.ResponseWriter, r *http.Reques
 				return
 			}
 			writeJSON(w, 200, priorReceipt.Response)
+			return
+		}
+		var conflict *ownershipConflict
+		if errors.As(err, &conflict) {
+			writeJSON(w, 200, instanceDeployResponse{
+				OperationID: in.OperationID,
+				Status:      "definitively-rejected",
+				Code:        "INSTANCE_OWNERSHIP_CONFLICT",
+				Detail:      conflict.Error(),
+				Instances:   []publicationInstance{},
+			})
 			return
 		}
 		if errors.Is(err, store.ErrConflict) {

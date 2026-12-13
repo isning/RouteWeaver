@@ -52,7 +52,7 @@ func TestNodeCreationInvalidHeadersNeverDowngradeToUpsert(t *testing.T) {
 	s, srv := makeServer(t)
 	admin := operatorClient()
 	original := domain.Node{ID: "existing", Name: "Original", Host: "endpoint.invalid", Port: 1080, Protocol: "socks", Status: "unregistered"}
-	if err := s.PutNode(original); err != nil {
+	if err := s.Put("nodes", original.ID, original); err != nil {
 		t.Fatal(err)
 	}
 	for _, conditions := range [][]string{

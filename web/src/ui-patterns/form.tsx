@@ -252,11 +252,11 @@ export function AppField<Values = Record<string, unknown>>({
       disabled: disabled || children.props.disabled,
       "aria-invalid": invalid || children.props["aria-invalid"] || undefined,
       "aria-required": isRequired || children.props["aria-required"] || undefined,
-      "aria-labelledby": children.props["aria-labelledby"] || (label != null ? `${id}-label` : undefined),
+      "aria-labelledby": children.props["aria-labelledby"] || (!noStyle && label != null ? `${id}-label` : undefined),
       "aria-describedby": [
         children.props["aria-describedby"],
-        description ? descriptionId : undefined,
-        invalid ? errorId : undefined,
+        !noStyle && description ? descriptionId : undefined,
+        !noStyle && invalid ? errorId : undefined,
       ].filter(Boolean).join(" ") || undefined,
     });
   const control = (

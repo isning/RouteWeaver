@@ -35,7 +35,7 @@ type quotaCoverageCheckpoint struct {
 
 func quotaSourceMutationKind(kind string) bool {
 	switch kind {
-	case "entry-admission-bindings", "meter-bindings", "agent-observations", "agent-desired", "agent-enrollments", "instance-enrollments", "published-manifests", "published-routes", "forwarding-paths", "server-deployments", "managed-endpoints", "core-instances", "users", "rates", "issued-principal-credentials", "output-attribution-claims", "output-attribution-intents", "memberships", "group-memberships", "ledger":
+	case "entry-admission-bindings", "meter-bindings", "agent-observations", "agent-desired", "agent-enrollments", "instance-enrollments", "published-manifests", "published-routes", "forwarding-paths", "server-deployments", "managed-endpoints", "core-instances", "users", "entitlements", "user-groups", "rates", "issued-principal-credentials", "output-attribution-claims", "output-attribution-intents", "ledger":
 		return true
 	}
 	return strings.HasPrefix(kind, "tenant/") && (strings.HasSuffix(kind, "/platform-entries") || strings.HasSuffix(kind, "/entry-versions") || strings.HasSuffix(kind, "/output-attribution-intents"))
@@ -85,10 +85,11 @@ func (s *Store) prepareQuotaCoverageMutationTx(tx *sql.Tx, kind, id string, next
 			continue
 		}
 		var fields struct {
-			UserID    string `json:"userId"`
-			AccountID string `json:"accountId"`
-			RouteID   string `json:"routeId"`
-			BudgetID  string `json:"budgetId"`
+			UserID    string   `json:"userId"`
+			AccountID string   `json:"accountId"`
+			RouteID   string   `json:"routeId"`
+			BudgetID  string   `json:"budgetId"`
+			MemberIDs []string `json:"memberIds"`
 		}
 		if err = s.open(kind, id, raw, &fields); err != nil {
 			uncertain = true
@@ -104,6 +105,11 @@ func (s *Store) prepareQuotaCoverageMutationTx(tx *sql.Tx, kind, id string, next
 		}
 		if fields.AccountID != "" {
 			owners[fields.AccountID] = true
+		}
+		for _, memberID := range fields.MemberIDs {
+			if memberID != "" {
+				owners[memberID] = true
+			}
 		}
 		if fields.RouteID != "" {
 			routes[fields.RouteID] = true
@@ -262,16 +268,3 @@ func (s *Store) readQuotaCheckpointTx(tx *sql.Tx, account string) (quotaCoverage
 	return c, true, nil
 }
 
-// Legacy/manual usage is not part of the managed budget proof. A quota limit
-// edit itself is not usage and must not restart an otherwise complete window.
-func (s *Store) invalidateQuotaAccountTx(tx *sql.Tx, account string) error {
-	c, found, err := s.readQuotaCheckpointTx(tx, account)
-	if err != nil {
-		return err
-	}
-	if !found || c.Invalid {
-		return nil
-	}
-	c.invalidateQuota()
-	return s.putTx(tx, quotaCoverageKind, account, c)
-}

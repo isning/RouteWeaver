@@ -313,9 +313,88 @@ func registerCRUD(api huma.API, s *store.Store, registry *render.Registry) {
 								return nil, huma.Error409Conflict(fmt.Sprintf("此连接端点正被线路「%s」的分流规则使用，请先移除后再删除", fp.Name))
 							}
 						}
+						for _, bal := range hop.Balancers {
+							for _, cid := range bal.ConnectorIDs {
+								if cid == in.ID {
+									return nil, huma.Error409Conflict(fmt.Sprintf("此连接端点正被线路「%s」的负载均衡组使用，请先移除后再删除", fp.Name))
+								}
+							}
+							if bal.FallbackID == in.ID {
+								return nil, huma.Error409Conflict(fmt.Sprintf("此连接端点正被线路「%s」的负载均衡回退使用，请先移除后再删除", fp.Name))
+							}
+						}
+						for _, conn := range hop.Connectors {
+							if conn.Via == in.ID {
+								return nil, huma.Error409Conflict(fmt.Sprintf("此连接端点正被线路「%s」的前置代理链使用，请先移除后再删除", fp.Name))
+							}
+						}
 					}
 				}
 				sets = append(sets, store.RecordSetCompare{Kind: "forwarding-paths", IDs: pathIDs})
+
+				nodeRaws, err := s.List("nodes")
+				if err != nil {
+					return nil, huma.Error500InternalServerError("cannot check nodes")
+				}
+				nodeIDs := make([]string, 0, len(nodeRaws))
+				for _, raw := range nodeRaws {
+					var n domain.Node
+					if err := json.Unmarshal(raw, &n); err != nil {
+						return nil, huma.Error500InternalServerError("cannot decode node")
+					}
+					if n.ID != "" {
+						nodeIDs = append(nodeIDs, n.ID)
+						if n.ID != in.ID {
+							compares = append(compares, store.RecordCompare{Kind: "nodes", ID: n.ID, Expected: raw})
+						}
+					}
+					if n.ID != in.ID && n.Outbound != nil && n.Outbound.Via == in.ID {
+						return nil, huma.Error409Conflict(fmt.Sprintf("此连接端点正被连接端点「%s」用作前置代理，请先移除后再删除", n.Name))
+					}
+				}
+				sets = append(sets, store.RecordSetCompare{Kind: "nodes", IDs: nodeIDs})
+
+				depRaws, err := s.List("server-deployments")
+				if err != nil {
+					return nil, huma.Error500InternalServerError("cannot check server deployments")
+				}
+				depIDs := make([]string, 0, len(depRaws))
+				for _, raw := range depRaws {
+					var dep ServerDeployment
+					if err := json.Unmarshal(raw, &dep); err != nil {
+						return nil, huma.Error500InternalServerError("cannot decode server deployment")
+					}
+					if dep.ID != "" {
+						depIDs = append(depIDs, dep.ID)
+						compares = append(compares, store.RecordCompare{Kind: "server-deployments", ID: dep.ID, Expected: raw})
+					}
+					for _, prog := range dep.IR.Programs {
+						if prog.DefaultAction.Ref == in.ID {
+							return nil, huma.Error409Conflict(fmt.Sprintf("此连接端点正被部署「%s」使用，请先移除并重新下发后再删除", dep.Name))
+						}
+						for _, rule := range prog.Rules {
+							if rule.Action.Ref == in.ID {
+								return nil, huma.Error409Conflict(fmt.Sprintf("此连接端点正被部署「%s」的分流规则使用，请先移除并重新下发后再删除", dep.Name))
+							}
+						}
+						for _, bal := range prog.Balancers {
+							for _, cid := range bal.ConnectorIDs {
+								if cid == in.ID {
+									return nil, huma.Error409Conflict(fmt.Sprintf("此连接端点正被部署「%s」的负载均衡组使用，请先移除并重新下发后再删除", dep.Name))
+								}
+							}
+							if bal.FallbackID == in.ID {
+								return nil, huma.Error409Conflict(fmt.Sprintf("此连接端点正被部署「%s」的负载均衡回退使用，请先移除并重新下发后再删除", dep.Name))
+							}
+						}
+						for _, conn := range prog.Connectors {
+							if conn.ID == in.ID || conn.Via == in.ID {
+								return nil, huma.Error409Conflict(fmt.Sprintf("此连接端点正被部署「%s」的出站连接器使用，请先移除并重新下发后再删除", dep.Name))
+							}
+						}
+					}
+				}
+				sets = append(sets, store.RecordSetCompare{Kind: "server-deployments", IDs: depIDs})
 
 				if e := s.CompareSetsAndRemoveRecords([]store.RecordDelete{{Kind: "nodes", ID: in.ID}}, compares, sets); e != nil {
 					if errors.Is(e, store.ErrNotFound) {

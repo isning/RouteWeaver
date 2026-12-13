@@ -18,7 +18,6 @@ import (
 	"routeweaver/internal/domain"
 	"routeweaver/internal/entrypolicy"
 	"routeweaver/internal/render"
-	"routeweaver/internal/service"
 	"routeweaver/internal/store"
 )
 
@@ -1035,8 +1034,8 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 	var compares []store.RecordCompare
 	var writes []store.RecordWrite
 	results := make([]publishedPrincipalResult, 0, len(inputs)*len(pathIDs))
-	policies := make([]service.EffectivePolicy, 0, len(inputs))
-	seenPolicyUsers := map[string]bool{}
+	policyChecks := map[string]*store.ServicePolicyCheck{}
+	policyCheckOrder := make([]string, 0, len(inputs))
 	issuedCredSeen := map[string]bool{}
 	now := time.Now().UTC()
 
@@ -1209,9 +1208,21 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 					cred.Password = token
 				}
 			}
-			credentialKey := strings.ToLower(cred.UUID)
+			tok, err := auth.Token()
+			if err != nil {
+				fail(w, 500, "cannot generate subject id")
+				return
+			}
+			subjectID := "sub_" + tok
+			if domain.PrincipalUsesUsername(proto) && cred.Username == "" {
+				cred.Username = subjectID
+			}
+			credentialKey := principalCredentialIdentityKey(proto, cred)
 			if credentialKey == "" {
-				credentialKey = "password:" + cred.Password
+				credentialKey = strings.ToLower(cred.UUID)
+				if credentialKey == "" {
+					credentialKey = "password:" + cred.Password
+				}
 			}
 			issuedCredentialID := entryInst.ID + ":" + auth.Digest(credentialKey)
 			var issuedSubject string
@@ -1225,15 +1236,6 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 			} else if !errors.Is(err, store.ErrNotFound) {
 				storeError(w, err)
 				return
-			}
-			tok, err := auth.Token()
-			if err != nil {
-				fail(w, 500, "cannot generate subject id")
-				return
-			}
-			subjectID := "sub_" + tok
-			if domain.PrincipalUsesUsername(proto) && cred.Username == "" {
-				cred.Username = subjectID
 			}
 			selfOwnerKey := fp.ID + "\x00" + subjectID
 			if entryCredKey := principalCredentialIdentityKey(proto, cred); entryCredKey != "" {
@@ -1383,9 +1385,16 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 				store.RecordWrite{Kind: "issued-principal-credentials", ID: issuedCredentialID, Value: principal.SubjectID},
 			)
 			for _, rec := range transitRecords {
-				transitKey := strings.ToLower(rec.Credential.UUID)
+				transitProto := ""
+				if tEP, ok := endpoints[rec.EndpointID]; ok {
+					transitProto = tEP.Connection.Protocol
+				}
+				transitKey := principalCredentialIdentityKey(transitProto, rec.Credential)
 				if transitKey == "" {
-					transitKey = "password:" + rec.Credential.Password
+					transitKey = strings.ToLower(rec.Credential.UUID)
+					if transitKey == "" {
+						transitKey = "password:" + rec.Credential.Password
+					}
 				}
 				transitID := rec.InstanceID + ":" + auth.Digest(transitKey)
 				var previousTransitSubject string
@@ -1425,9 +1434,14 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 				compares = append(compares, store.RecordCompare{Kind: transitBindingRecord.Kind, ID: transitBindingRecord.ID, Expected: nil})
 				writes = append(writes, transitBindingRecord)
 			}
-			if !seenPolicyUsers[overview.EffectivePolicy.UserID] {
-				seenPolicyUsers[overview.EffectivePolicy.UserID] = true
-				policies = append(policies, overview.EffectivePolicy)
+			check, ok := policyChecks[overview.EffectivePolicy.UserID]
+			if !ok {
+				check = &store.ServicePolicyCheck{Policy: overview.EffectivePolicy}
+				policyChecks[overview.EffectivePolicy.UserID] = check
+				policyCheckOrder = append(policyCheckOrder, overview.EffectivePolicy.UserID)
+			}
+			if !slices.Contains(check.RouteIDs, route.ID) {
+				check.RouteIDs = append(check.RouteIDs, route.ID)
 			}
 			results = append(results, publishedPrincipalResult{
 				EntryID:           grant.ID,
@@ -1517,11 +1531,33 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 		}
 	}
 
-	if err := h.s.ComparePoliciesAndPutRecords(policies, compares, writes); err != nil {
+	allPathIDs := make([]string, 0, len(siblingRawByID))
+	for pid := range siblingRawByID {
+		allPathIDs = append(allPathIDs, pid)
+	}
+	sets := []store.RecordSetCompare{{Kind: "forwarding-paths", IDs: allPathIDs}}
+	checks := make([]store.ServicePolicyCheck, 0, len(policyCheckOrder))
+	for _, uid := range policyCheckOrder {
+		checks = append(checks, *policyChecks[uid])
+	}
+	fence := store.ServicePolicyFence{ValidUntil: time.Now().UTC().Add(30 * time.Second), Checks: checks}
+	auditID, err := auth.Token()
+	if err != nil {
+		fail(w, http.StatusServiceUnavailable, "required audit unavailable")
+		return
+	}
+	compares = append(compares, store.RecordCompare{Kind: "audit", ID: auditID, Expected: nil})
+	writes = append(writes, store.RecordWrite{Kind: "audit", ID: auditID, Value: store.AuditEvent{
+		ID:       auditID,
+		ActorID:  current(r).Account.ID,
+		Action:   "forwarding-path.principals.provisioned",
+		TargetID: strings.Join(pathIDs, ","),
+		At:       now,
+	}})
+	if err := h.s.CompareServicePolicyAndPutRecords(fence, compares, sets, writes); err != nil {
 		storeError(w, err)
 		return
 	}
-	h.s.Audit(current(r).Account.ID, "forwarding-path.principals.provisioned", strings.Join(pathIDs, ","))
 	if batch {
 		writeJSON(w, 201, publishedPrincipalBatchResponse{Entries: results})
 		return

@@ -135,7 +135,7 @@ func referenceRoute(path string) string {
 		return "other"
 	}
 	switch parts[4] {
-	case "admission-leases", "desired", "observations", "meter-batches", "accounting-pending", "meter-baseline", "meter-bindings", "service-heartbeat", "node-observations", "entry-bindings":
+	case "admission-leases", "desired", "observations", "meter-batches", "meter-bindings", "service-heartbeat", "node-observations", "entry-bindings":
 		return parts[4]
 	}
 	return "other"

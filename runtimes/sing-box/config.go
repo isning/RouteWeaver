@@ -23,6 +23,7 @@ const (
 	AdapterID      = entrypolicy.TerminalManagedSingBoxAdapter
 	CoreVersion    = "1.14.4"
 	maxConfigBytes = 8 << 20
+	maxJSONDepth   = 128
 )
 
 var (
@@ -142,6 +143,7 @@ func parseAndValidate(raw []byte, d entrypolicy.Descriptor) (*parsedConfig, erro
 	if doc == nil {
 		return nil, errors.New("empty sing-box JSON object")
 	}
+	doc = normalizeJSONValue(doc).(map[string]any)
 
 	if err := validateNativeSafety(doc); err != nil {
 		return nil, err
@@ -197,6 +199,16 @@ func parseAndValidate(raw []byte, d entrypolicy.Descriptor) (*parsedConfig, erro
 }
 
 func validateNativeSafety(doc map[string]any) error {
+	if services, exists := doc["services"]; exists && services != nil {
+		switch s := services.(type) {
+		case []any:
+			if len(s) > 0 {
+				return errors.New("managed sing-box forbids top-level services")
+			}
+		default:
+			return errors.New("managed sing-box forbids top-level services")
+		}
+	}
 	if exp, ok := doc["experimental"].(map[string]any); ok {
 		if exp["v2ray_api"] != nil {
 			return errors.New("managed sing-box forbids experimental.v2ray_api")
@@ -529,13 +541,48 @@ func stringSlice(v any) []string {
 	return nil
 }
 
+func foldJSONKey(key string) string {
+	lower := strings.ToLower(key)
+	if !strings.ContainsAny(lower, "ſK") {
+		return lower
+	}
+	return strings.Map(func(r rune) rune {
+		switch r {
+		case 'ſ': // Latin small letter long s folds to 's' under strings.EqualFold
+			return 's'
+		case 'K': // Kelvin sign folds to 'k' under strings.EqualFold
+			return 'k'
+		default:
+			return r
+		}
+	}, lower)
+}
+
+func normalizeJSONValue(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, child := range x {
+			out[foldJSONKey(k)] = normalizeJSONValue(child)
+		}
+		return out
+	case []any:
+		for i, child := range x {
+			x[i] = normalizeJSONValue(child)
+		}
+		return x
+	default:
+		return v
+	}
+}
+
 func validateNoDuplicateOrCaseVariantJSONKeys(raw []byte) error {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	tok, err := dec.Token()
 	if err != nil {
 		return fmt.Errorf("invalid sing-box JSON: %w", err)
 	}
-	if err := validateJSONToken(dec, tok); err != nil {
+	if err := validateJSONToken(dec, tok, 0); err != nil {
 		return err
 	}
 	if _, err := dec.Token(); err != io.EOF {
@@ -544,13 +591,16 @@ func validateNoDuplicateOrCaseVariantJSONKeys(raw []byte) error {
 	return nil
 }
 
-func validateJSONToken(dec *json.Decoder, tok json.Token) error {
+func validateJSONToken(dec *json.Decoder, tok json.Token, depth int) error {
 	delim, ok := tok.(json.Delim)
 	if !ok {
 		return nil
 	}
 	switch delim {
 	case '{':
+		if depth >= maxJSONDepth {
+			return errors.New("sing-box JSON nesting depth exceeds limit")
+		}
 		seen := make(map[string]struct{})
 		for dec.More() {
 			kTok, err := dec.Token()
@@ -561,16 +611,16 @@ func validateJSONToken(dec *json.Decoder, tok json.Token) error {
 			if !ok {
 				return errors.New("invalid sing-box JSON object key")
 			}
-			lower := strings.ToLower(key)
-			if _, dup := seen[lower]; dup {
+			folded := foldJSONKey(key)
+			if _, dup := seen[folded]; dup {
 				return fmt.Errorf("duplicate or case-variant JSON key %q", key)
 			}
-			seen[lower] = struct{}{}
+			seen[folded] = struct{}{}
 			vTok, err := dec.Token()
 			if err != nil {
 				return fmt.Errorf("invalid sing-box JSON: %w", err)
 			}
-			if err := validateJSONToken(dec, vTok); err != nil {
+			if err := validateJSONToken(dec, vTok, depth+1); err != nil {
 				return err
 			}
 		}
@@ -578,12 +628,15 @@ func validateJSONToken(dec *json.Decoder, tok json.Token) error {
 			return fmt.Errorf("invalid sing-box JSON: %w", err)
 		}
 	case '[':
+		if depth >= maxJSONDepth {
+			return errors.New("sing-box JSON nesting depth exceeds limit")
+		}
 		for dec.More() {
 			vTok, err := dec.Token()
 			if err != nil {
 				return fmt.Errorf("invalid sing-box JSON: %w", err)
 			}
-			if err := validateJSONToken(dec, vTok); err != nil {
+			if err := validateJSONToken(dec, vTok, depth+1); err != nil {
 				return err
 			}
 		}
@@ -595,6 +648,9 @@ func validateJSONToken(dec *json.Decoder, tok json.Token) error {
 }
 
 func validateCompiledOptions(opts option.Options) error {
+	if len(opts.Services) > 0 {
+		return errors.New("managed sing-box forbids top-level services")
+	}
 	if opts.Experimental != nil {
 		if opts.Experimental.V2RayAPI != nil {
 			return errors.New("managed sing-box forbids experimental.v2ray_api")

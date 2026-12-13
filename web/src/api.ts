@@ -2,7 +2,6 @@ import type { State, Session, UserRecord, NodeRecord } from "./types";
 import { readNodeRecord } from "./node-creation";
 let adminToken = "";
 let tokenRevision = 0;
-let legacyTokenValidated = false;
 let csrfToken = "";
 type SessionTransport = {
   beforeRequest: () => {
@@ -24,7 +23,6 @@ const isSessionEntry = (path: string) =>
 export function setToken(value: string) {
   tokenRevision++;
   adminToken = value;
-  legacyTokenValidated = false;
 }
 export function setCSRF(value: string) {
   csrfToken = value;
@@ -382,9 +380,18 @@ export async function downloadAuthenticatedFile(
   path: string,
   fallbackFilename: string,
 ): Promise<void> {
+  const owner = tokenRevision;
+  const transport = sessionTransport;
+  const assertCurrent = () => {
+    if (owner !== tokenRevision || transport !== sessionTransport)
+      throw new APIError("登录状态已变化，请重新下载。", 409);
+  };
+  assertCurrent();
   const response = await send(path, { redirect: "error" });
   if (!response.ok) await readResponse<never>(response);
   const blob = await response.blob();
+  await responseGuards.get(response)?.();
+  assertCurrent();
   const disposition = response.headers.get("content-disposition") || "";
   const utf8Match = /filename\*\s*=\s*UTF-8''([^;\r\n]+)/i.exec(disposition);
   const plainMatch = /filename\s*=\s*"?([^";\r\n]+)"?/i.exec(disposition);
@@ -437,24 +444,8 @@ export async function requestOutputBundle(id: string, signal?: AbortSignal) {
   return { blob, assertCurrent };
 }
 export const loadState = () => request<State>("/state");
-async function validateLegacyToken(signal?: AbortSignal): Promise<Session> {
-  if (!adminToken) throw new APIError("请输入管理员令牌。", 401);
-  // Only an explicit token login (or its subsequent validation) can use this
-  // bootstrap read. The ordinary /state request remains behind the session gate.
-  await readResponse(await send("/state", { signal }, true));
-  return {
-    user: { id: "operator", name: "管理员", role: "admin" },
-    csrfToken: "",
-  };
-}
-export const getSession = async (signal?: AbortSignal): Promise<Session> => {
-  try {
-    return await request<Session>("/auth/me", { signal });
-  } catch (error) {
-    if (legacyTokenValidated) return validateLegacyToken(signal);
-    throw error;
-  }
-};
+export const getSession = (signal?: AbortSignal): Promise<Session> =>
+  request<Session>("/auth/me", { signal });
 export async function loginWithToken(token: string): Promise<Session> {
   setToken(token);
   const owner = tokenRevision;
@@ -463,17 +454,9 @@ export async function loginWithToken(token: string): Promise<Session> {
       throw new APIError("登录方式已变更，请使用当前登录结果。", 409);
   };
   try {
-    try {
-      const session = await getSession();
-      requireOwner();
-      return session;
-    } catch {
-      requireOwner();
-      const session = await validateLegacyToken();
-      requireOwner();
-      legacyTokenValidated = true;
-      return session;
-    }
+    const session = await getSession();
+    requireOwner();
+    return session;
   } catch (error) {
     if (owner === tokenRevision) setToken("");
     throw error;

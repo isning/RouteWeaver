@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sagernet/sing-box/option"
 	"routeweaver/internal/entrypolicy"
 )
 
@@ -247,4 +248,84 @@ func TestConfigValidationDuplicateCaseVariantAndCompiledOptions(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestConfigValidationForbidsServicesMixedCaseRouteBypassAndDeepNesting(t *testing.T) {
+	d := baseDescriptor()
+
+	t.Run("compiled-options-forbids-services", func(t *testing.T) {
+		err := validateCompiledOptions(option.Options{
+			Services: []option.Service{{Type: "resolved", Tag: "dns-svc"}},
+		})
+		if err == nil || !strings.Contains(err.Error(), "top-level services") {
+			t.Fatalf("expected top-level services rejection, got %v", err)
+		}
+	})
+
+	rejectCases := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{
+			name: "top-level-services-lowercase",
+			raw:  `{"services":[{"type":"resolved","tag":"dns-svc","listen":"127.0.0.1","listen_port":5353}],"inbounds":[{"type":"vless","tag":"entry-1","listen":"127.0.0.1","listen_port":10001,"users":[{"name":"sub_alice","uuid":"00000000-0000-4000-8000-000000000001"}]}],"outbounds":[{"type":"direct","tag":"rw-direct"}],"route":{"rules":[{"inbound":["entry-1"],"auth_user":["sub_alice"],"action":"route","outbound":"rw-direct"}]}}`,
+			want: "top-level services",
+		},
+		{
+			name: "top-level-services-mixed-case",
+			raw:  `{"Services":[{"type":"resolved","tag":"dns-svc","listen":"127.0.0.1","listen_port":5353}],"inbounds":[{"type":"vless","tag":"entry-1","listen":"127.0.0.1","listen_port":10001,"users":[{"name":"sub_alice","uuid":"00000000-0000-4000-8000-000000000001"}]}],"outbounds":[{"type":"direct","tag":"rw-direct"}],"route":{"rules":[{"inbound":["entry-1"],"auth_user":["sub_alice"],"action":"route","outbound":"rw-direct"}]}}`,
+			want: "top-level services",
+		},
+		{
+			name: "top-level-services-unicode-fold",
+			raw:  `{"ſervices":[{"type":"resolved","tag":"dns-svc","listen":"127.0.0.1","listen_port":5353}],"inbounds":[{"type":"vless","tag":"entry-1","listen":"127.0.0.1","listen_port":10001,"users":[{"name":"sub_alice","uuid":"00000000-0000-4000-8000-000000000001"}]}],"outbounds":[{"type":"direct","tag":"rw-direct"}],"route":{"rules":[{"inbound":["entry-1"],"auth_user":["sub_alice"],"action":"route","outbound":"rw-direct"}]}}`,
+			want: "top-level services",
+		},
+		{
+			name: "mixed-case-route-unknown-principal",
+			raw:  `{"inbounds":[{"type":"vless","tag":"entry-1","listen":"127.0.0.1","listen_port":10001,"users":[{"name":"sub_alice","uuid":"00000000-0000-4000-8000-000000000001"}]}],"outbounds":[{"type":"direct","tag":"rw-direct"}],"Route":{"Rules":[{"Inbound":["entry-1"],"Auth_User":["sub_missing"],"Action":"route","Outbound":"rw-direct"}]}}`,
+			want: "unknown principal",
+		},
+		{
+			name: "mixed-case-route-duplicate-principal",
+			raw:  `{"inbounds":[{"type":"vless","tag":"entry-1","listen":"127.0.0.1","listen_port":10001,"users":[{"name":"sub_alice","uuid":"00000000-0000-4000-8000-000000000001"}]}],"outbounds":[{"type":"direct","tag":"rw-direct"}],"Route":{"Rules":[{"Inbound":["entry-1"],"Auth_User":["sub_alice"],"Action":"route","Outbound":"rw-direct"},{"Inbound":["entry-1"],"Auth_User":["sub_alice"],"Action":"route","Outbound":"rw-direct"}]}}`,
+			want: "duplicates principal rule",
+		},
+		{
+			name: "unicode-fold-rules-unknown-principal",
+			raw:  `{"inbounds":[{"type":"vless","tag":"entry-1","listen":"127.0.0.1","listen_port":10001,"users":[{"name":"sub_alice","uuid":"00000000-0000-4000-8000-000000000001"}]}],"outbounds":[{"type":"direct","tag":"rw-direct"}],"Route":{"ruleſ":[{"Inbound":["entry-1"],"Auth_User":["sub_missing"],"Action":"route","Outbound":"rw-direct"}]}}`,
+			want: "unknown principal",
+		},
+		{
+			name: "deeply-nested-json-array",
+			raw:  `{"a":` + strings.Repeat("[", 130) + strings.Repeat("]", 130) + `}`,
+			want: "nesting depth exceeds limit",
+		},
+		{
+			name: "deeply-nested-json-object",
+			raw:  strings.Repeat(`{"a":`, 130) + `1` + strings.Repeat(`}`, 130),
+			want: "nesting depth exceeds limit",
+		},
+	}
+
+	for _, tc := range rejectCases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := Validate([]byte(tc.raw), d)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected error containing %q, got %v", tc.want, err)
+			}
+		})
+	}
+
+	t.Run("mixed-case-route-populates-route-outbounds", func(t *testing.T) {
+		raw := []byte(`{"inbounds":[{"type":"vless","tag":"entry-1","listen":"127.0.0.1","listen_port":10001,"users":[{"name":"sub_alice","uuid":"00000000-0000-4000-8000-000000000001"}]}],"outbounds":[{"type":"direct","tag":"rw-direct"}],"Route":{"Rules":[{"Inbound":["entry-1"],"Auth_User":["sub_alice"],"Action":"route","Outbound":"rw-direct"}]}}`)
+		parsed, err := parseAndValidate(raw, d)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if parsed.routeOutbounds["entry-1\x00route_a"] != "rw-direct" {
+			t.Fatalf("expected mapped route outbound rw-direct, got %#v", parsed.routeOutbounds)
+		}
+	})
 }

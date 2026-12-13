@@ -218,7 +218,7 @@ export function evaluateMatchExpression(
   }
 }
 
-export function summarizeMatch(
+function summarizeMatch(
   expr: MatchExpression,
   resources: RuleResource[],
   depth = 0,

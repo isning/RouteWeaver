@@ -116,10 +116,14 @@ func compareOutputNodes(published Output, candidate preparedOutput) *outputNodeC
 			nextOrder = append(nextOrder, n.ID())
 		}
 	}
-	for i, id := range oldOrder {
-		if nextOrder[i] != id {
-			detail.OrderChanged = true
-			break
+	if len(oldOrder) != len(nextOrder) {
+		detail.OrderChanged = true
+	} else {
+		for i, id := range oldOrder {
+			if nextOrder[i] != id {
+				detail.OrderChanged = true
+				break
+			}
 		}
 	}
 	result.State = "available"

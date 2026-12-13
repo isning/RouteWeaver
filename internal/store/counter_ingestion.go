@@ -467,16 +467,7 @@ func (s *Store) acceptCounterBatchTx(tx *sql.Tx, batch CounterBatch, original an
 		} else if e != nil {
 			return e
 		}
-		resolutionID := receiptID
-		var priorResolution BaselineResolution
-		if e = get("meter-baseline-resolutions", receiptID, &priorResolution); e == nil {
-			// Preserve a pre-upgrade operator resolution when a different sample
-			// in the same batch still needs automatic boundary recovery.
-			resolutionID += ":automatic"
-		} else if e != ErrNotFound {
-			return e
-		}
-		if e = put("meter-baseline-resolutions", resolutionID, resolution); e != nil {
+		if e = put("meter-baseline-resolutions", receiptID, resolution); e != nil {
 			return e
 		}
 		audit := AuditEvent{ID: "meter-baseline-automatic:" + receiptID, ActorID: "system", Action: "automatically-establish-meter-baseline-without-retroactive-charge", TargetID: receiptID, At: now}

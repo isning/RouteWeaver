@@ -271,7 +271,7 @@ it("keeps first-use empty, saved draft and search no-match as different states",
 it.each(["profiles", "outputs"])(
   "honors #%s and query aliases as an explicit Output context",
   async (alias) => {
-    history.replaceState(null, "", `#${alias}?profileId=shared&outputId=phone`);
+    history.replaceState(null, "", `#${alias}?profile=shared&output=phone`);
     const calls = inventory(
       [profile],
       [output("phone", "Phone"), output("laptop", "Laptop")],
@@ -285,7 +285,7 @@ it.each(["profiles", "outputs"])(
       "/api/me/outputs/phone/status",
     ]);
     await userEvent.click(within(dialog).getByRole("button", { name: "关闭" }));
-    expect(location.hash).toBe(`#${alias}?profileId=shared`);
+    expect(location.hash).toBe(`#${alias}?profile=shared`);
   },
 );
 

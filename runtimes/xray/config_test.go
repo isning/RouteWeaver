@@ -379,3 +379,26 @@ func TestRejectsDuplicateAndCaseVariantJSONKeys(t *testing.T) {
 		})
 	}
 }
+
+func TestRejectsExcessiveJSONNestingDepth(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		raw  string
+	}{
+		{
+			name: "nested-arrays",
+			raw:  `{"a":` + strings.Repeat("[", 130) + strings.Repeat("]", 130) + `}`,
+		},
+		{
+			name: "nested-objects",
+			raw:  strings.Repeat(`{"a":`, 130) + `1` + strings.Repeat(`}`, 130),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := managed.Validate([]byte(tc.raw), descriptor())
+			if err == nil || !strings.Contains(err.Error(), "nesting depth exceeds limit") {
+				t.Fatalf("expected nesting depth rejection, got %v", err)
+			}
+		})
+	}
+}

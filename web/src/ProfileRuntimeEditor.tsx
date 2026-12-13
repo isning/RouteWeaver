@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { ActionButton } from "@/ui-patterns/actions";
 import { ChoiceSelect, MultiChoice } from "@/ui-patterns/choice-select";
 import { Notice } from "@/ui-patterns/notice";
+import { CommaSeparatedInput } from "@/ui-patterns/comma-separated-input";
 import { NumericInput } from "@/ui-patterns/numeric-input";
 import { newID } from "./model";
 import type { ProfileIR } from "./types";
@@ -117,7 +118,7 @@ export function RuntimeEditor({
   numericIDPrefix: string;
   numericResetKey: number;
   numericErrors: Record<string, boolean>;
-  onNumericEdit: (key: string, raw: string) => void;
+  onNumericEdit: (key: string, raw: string, optional?: boolean) => void;
 }) {
   const runtime = value.runtime;
   const defaultDNS = useRef<HTMLButtonElement>(null);
@@ -268,7 +269,18 @@ export function RuntimeEditor({
                       id={`${numericIDPrefix}dns-${server.id}`}
                       aria-invalid={numericErrors[`dns-${server.id}`] || undefined}
                       onInputText={(raw) => {
-                        onNumericEdit(`dns-${server.id}`, raw);
+                        onNumericEdit(`dns-${server.id}`, raw, true);
+                        if (raw.trim() === "") {
+                          update({
+                            dns: {
+                              ...runtime.dns!,
+                              servers: runtime.dns!.servers.map((s, i) =>
+                                i === index ? { ...s, port: undefined } : s,
+                              ),
+                            },
+                          });
+                          return;
+                        }
                         const port = exactRuntimePort(raw);
                         if (port === undefined) return;
                         update({
@@ -467,7 +479,7 @@ export function RuntimeEditor({
                     </label>
                     {rule.addresses !== undefined ? <label className="grid min-w-0 gap-2 text-sm font-medium">
                       固定 IP（逗号分隔）
-                      <Input aria-label={`DNS 固定 IP ${index + 1}`} value={rule.addresses.join(", ")} placeholder="192.0.2.10, 2001:db8::10" onChange={(event) => update({ dns: { ...runtime.dns!, rules: (runtime.dns!.rules || []).map((item, i) => i === index ? { ...item, addresses: event.target.value.trim() ? event.target.value.split(/[,\s]+/).filter(Boolean) : [""] } : item) } })} />
+                      <CommaSeparatedInput aria-label={`DNS 固定 IP ${index + 1}`} value={rule.addresses} placeholder="192.0.2.10, 2001:db8::10" parse={(raw) => (raw.trim() ? raw.split(/[,\s]+/).filter(Boolean) : [""])} onValuesChange={(addresses) => update({ dns: { ...runtime.dns!, rules: (runtime.dns!.rules || []).map((item, i) => i === index ? { ...item, addresses } : item) } })} />
                     </label> : <label className="grid min-w-0 gap-2 text-sm font-medium">
                       使用解析器
                       <ChoiceSelect

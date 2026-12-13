@@ -222,10 +222,11 @@ func testBackupRestoreComposedResult(t *testing.T, mode string) {
 		t.Fatal(err)
 	}
 	const pass = "synthetic-backup-result-password"
-	archive, err := backup.Create(context.Background(), live, pass)
-	if err != nil {
+	var archiveBuf bytes.Buffer
+	if err := backup.CreateStream(context.Background(), live, pass, &archiveBuf, backup.DefaultLimits()); err != nil {
 		t.Fatal(err)
 	}
+	archive := archiveBuf.Bytes()
 	if err = live.Put("ledger", "fixture", map[string]string{"value": "live after backup"}); err != nil {
 		t.Fatal(err)
 	}

@@ -1410,7 +1410,7 @@ func ValidateXrayLeastLoadSettings(settings *XrayLeastLoad) error {
 		return nil
 	}
 	if settings.Expected < 0 || settings.Expected > 100 || settings.MaxRTTMS < 0 || settings.MaxRTTMS > 600000 ||
-		settings.FailureTolerance < 0 || settings.FailureTolerance > 1 || len(settings.BaselinesMS) > 16 || len(settings.Costs) > 128 {
+		math.IsNaN(settings.FailureTolerance) || settings.FailureTolerance < 0 || settings.FailureTolerance > 1 || len(settings.BaselinesMS) > 16 || len(settings.Costs) > 128 {
 		return fmt.Errorf("setting out of range")
 	}
 	for _, baseline := range settings.BaselinesMS {
@@ -1420,7 +1420,7 @@ func ValidateXrayLeastLoadSettings(settings *XrayLeastLoad) error {
 	}
 	for i, cost := range settings.Costs {
 		_, regexErr := regexp.Compile(cost.Match)
-		if cost.Match == "" || len(cost.Match) > 256 || cost.Value <= 0 || cost.Value > 1000 || cost.Regexp && regexErr != nil {
+		if cost.Match == "" || len(cost.Match) > 256 || math.IsNaN(cost.Value) || cost.Value <= 0 || cost.Value > 1000 || cost.Regexp && regexErr != nil {
 			return fmt.Errorf("cost %d has invalid match or weight", i)
 		}
 	}

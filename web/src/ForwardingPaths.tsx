@@ -911,7 +911,7 @@ export function ForwardingPathsPage() {
     }
     if (!inventory.endpoints.length) return;
     const params = new URLSearchParams(queryPart);
-    const entryEndpoint = params.get("entryEndpoint") || params.get("quickEndpoint");
+    const entryEndpoint = params.get("entryEndpoint");
     if (!entryEndpoint) {
       consumedEntryParam.current = null;
       return;

@@ -195,10 +195,14 @@ func sourceDiff(before, after *domain.SourceSnapshot) SourceDiff {
 		}
 	}
 	if before != nil && after != nil && len(diff.Added) == 0 && len(diff.Removed) == 0 {
-		for i, e := range before.Endpoints {
-			if after.Endpoints[i].ID != e.ID {
-				diff.Reordered = true
-				break
+		if len(before.Endpoints) != len(after.Endpoints) {
+			diff.Reordered = true
+		} else {
+			for i, e := range before.Endpoints {
+				if after.Endpoints[i].ID != e.ID {
+					diff.Reordered = true
+					break
+				}
 			}
 		}
 	}

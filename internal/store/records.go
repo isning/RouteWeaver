@@ -162,19 +162,34 @@ func (s *Store) list(kind string) ([]json.RawMessage, error) {
 
 // Tenant-scoped kinds ensure a guessed ID cannot select another owner's record.
 func TenantKind(owner, kind string) string { return "tenant/" + owner + "/" + kind }
+func validateTenantOwner(owner string) error {
+	if owner == "" || strings.Contains(owner, "/") {
+		return fmt.Errorf("owner required")
+	}
+	return nil
+}
 func (s *Store) TenantGet(owner, kind, id string, out any) error {
+	if err := validateTenantOwner(owner); err != nil {
+		return err
+	}
 	return s.Get(TenantKind(owner, kind), id, out)
 }
 func (s *Store) TenantPut(owner, kind, id string, value any) error {
-	if owner == "" || strings.Contains(owner, "/") {
-		return fmt.Errorf("owner required")
+	if err := validateTenantOwner(owner); err != nil {
+		return err
 	}
 	return s.Put(TenantKind(owner, kind), id, value)
 }
 func (s *Store) TenantList(owner, kind string) ([]json.RawMessage, error) {
+	if err := validateTenantOwner(owner); err != nil {
+		return nil, err
+	}
 	return s.List(TenantKind(owner, kind))
 }
 func (s *Store) TenantRemove(owner, kind, id string) error {
+	if err := validateTenantOwner(owner); err != nil {
+		return err
+	}
 	return s.Remove(TenantKind(owner, kind), id)
 }
 

@@ -165,3 +165,79 @@ func TestManagedDetourSocketOptionsFailClosed(t *testing.T) {
 		})
 	}
 }
+
+func TestManagedRejectsDialerProxyInNestedDownloadSettings(t *testing.T) {
+	cases := []struct {
+		name     string
+		settings map[string]any
+	}{
+		{
+			name: "xhttpSettings.downloadSettings",
+			settings: map[string]any{
+				"network": "xhttp", "security": "none",
+				"xhttpSettings": map[string]any{
+					"path": "/x",
+					"downloadSettings": map[string]any{
+						"network": "tcp", "security": "none",
+						"sockopt": map[string]any{"dialerProxy": "missing"},
+					},
+				},
+			},
+		},
+		{
+			name: "splithttpSettings.downloadSettings",
+			settings: map[string]any{
+				"network": "splithttp", "security": "none",
+				"splithttpSettings": map[string]any{
+					"path": "/x",
+					"downloadSettings": map[string]any{
+						"network": "tcp", "security": "none",
+						"sockopt": map[string]any{"dialerProxy": "first"},
+					},
+				},
+			},
+		},
+		{
+			name: "xhttpSettings.extra.downloadSettings",
+			settings: map[string]any{
+				"network": "xhttp", "security": "none",
+				"xhttpSettings": map[string]any{
+					"path": "/x",
+					"extra": map[string]any{
+						"downloadSettings": map[string]any{
+							"network": "tcp", "security": "none",
+							"sockopt": map[string]any{"dialerProxy": "missing"},
+						},
+					},
+				},
+			},
+		},
+		{
+			name: "splithttpSettings.extra.downloadSettings",
+			settings: map[string]any{
+				"network": "splithttp", "security": "none",
+				"splithttpSettings": map[string]any{
+					"path": "/x",
+					"extra": map[string]any{
+						"downloadSettings": map[string]any{
+							"network": "tcp", "security": "none",
+							"sockopt": map[string]any{"dialerProxy": "first"},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out := detourOutbound("last", "", "vless", 21002)
+			out["streamSettings"] = tc.settings
+			outbounds := []any{out, detourOutbound("first", "", "vless", 21001)}
+			err := managed.Validate(detourConfig(t, 22001, outbounds), descriptor())
+			if err == nil || !strings.Contains(err.Error(), "dialerProxy") {
+				t.Fatalf("expected nested downloadSettings dialerProxy rejection, got %v", err)
+			}
+		})
+	}
+}

@@ -342,19 +342,15 @@ func run() error {
 		apiOptions.IPMetadataRefreshStatus = ipUpdater.Status
 	}
 	registry := render.Default()
-	type binding struct {
-		server   *http.Server
-		listener net.Listener
-	}
-	bind := func(options listenerOptions, tlsConfig *tls.Config) (binding, error) {
+	bind := func(options listenerOptions, tlsConfig *tls.Config) (serverBinding, error) {
 		listener, err := listenControlPlane(context.Background(), options.address)
 		if err != nil {
-			return binding{}, err
+			return serverBinding{}, err
 		}
 		server := &http.Server{Addr: options.address, TLSConfig: tlsConfig, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 1 << 20}
-		return binding{server: server, listener: listener}, nil
+		return serverBinding{server: server, listener: listener}, nil
 	}
-	scheme := func(endpoint binding) string {
+	scheme := func(endpoint serverBinding) string {
 		if endpoint.server.TLSConfig != nil {
 			return "https"
 		}
@@ -368,7 +364,7 @@ func run() error {
 		return err
 	}
 	defer panel.listener.Close()
-	bindings := []binding{panel}
+	bindings := []serverBinding{panel}
 	if subscriptionOptions.address != "" {
 		subscriptions, err := bind(subscriptionOptions, subscriptionTLS)
 		if err != nil {
@@ -452,8 +448,27 @@ func run() error {
 		})
 	}()
 	defer func() { cancelNotifications(); <-notificationsDone }()
+	return serveBindings(ctx, bindings, reloadTLS, func() {
+		if panelTLS == nil && subscriptionTLS == nil {
+			return
+		}
+		if err := loadCertificates(); err != nil {
+			log.Printf("TLS reload failed; keeping current certificates: %v", err)
+		} else {
+			log.Print("TLS certificates reloaded")
+		}
+	}, 10*time.Second)
+}
+
+type serverBinding struct {
+	server   *http.Server
+	listener net.Listener
+}
+
+func serveBindings(ctx context.Context, bindings []serverBinding, reloadTLS <-chan os.Signal, onReloadTLS func(), shutdownTimeout time.Duration) error {
 	done := make(chan error, len(bindings))
 	for _, endpoint := range bindings {
+		endpoint := endpoint
 		defer endpoint.server.Close()
 		go func() {
 			if endpoint.server.TLSConfig != nil {
@@ -463,37 +478,36 @@ func run() error {
 			}
 		}()
 	}
+	shutdownAll := func(firstErr error, remaining int) error {
+		shutdown, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+		defer cancel()
+		var errs []error
+		if firstErr != nil && !errors.Is(firstErr, http.ErrServerClosed) {
+			errs = append(errs, firstErr)
+		}
+		for _, endpoint := range bindings {
+			if err := endpoint.server.Shutdown(shutdown); err != nil {
+				errs = append(errs, err)
+				_ = endpoint.server.Close()
+			}
+		}
+		for i := 0; i < remaining; i++ {
+			if err := <-done; err != nil && !errors.Is(err, http.ErrServerClosed) {
+				errs = append(errs, err)
+			}
+		}
+		return errors.Join(errs...)
+	}
 	for {
 		select {
 		case err := <-done:
-			if !errors.Is(err, http.ErrServerClosed) {
-				return err
-			}
-			return nil
+			return shutdownAll(err, len(bindings)-1)
 		case <-reloadTLS:
-			if panelTLS == nil && subscriptionTLS == nil {
-				continue
-			}
-			if err := loadCertificates(); err != nil {
-				log.Printf("TLS reload failed; keeping current certificates: %v", err)
-			} else {
-				log.Print("TLS certificates reloaded")
+			if onReloadTLS != nil {
+				onReloadTLS()
 			}
 		case <-ctx.Done():
-			shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			var shutdownErrs []error
-			for _, endpoint := range bindings {
-				if err := endpoint.server.Shutdown(shutdown); err != nil {
-					shutdownErrs = append(shutdownErrs, err)
-				}
-			}
-			for range bindings {
-				if err := <-done; err != nil && !errors.Is(err, http.ErrServerClosed) {
-					shutdownErrs = append(shutdownErrs, err)
-				}
-			}
-			return errors.Join(shutdownErrs...)
+			return shutdownAll(nil, len(bindings))
 		}
 	}
 }

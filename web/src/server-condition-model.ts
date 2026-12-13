@@ -1,7 +1,7 @@
 import type { MatchExpression, RuleResource, ServerProgram } from "./types";
 
 export const conditionDepthLimit = 128;
-export const leafConditionOptions = [
+const leafConditionOptions = [
   { value: "domain", label: "完整域名" },
   { value: "domain-suffix", label: "域名后缀" },
   { value: "domain-keyword", label: "域名包含关键字" },
@@ -28,7 +28,7 @@ export const getLeafConditionOptions = (program: ServerProgram) =>
   [...(program.instance.adapterId === "routeweaver/managed-xray" ? [...leafConditionOptions.filter(option => option.value !== "interface-address"), ...xrayLocalConditionOptions, ...geoConditionOptions] : [...leafConditionOptions, ...geoConditionOptions]),
     ...((program.principals?.length ?? 0) > 0 ? [{ value: "server-principal", label: "用户账号" }] : [])];
 const leafOps = [...leafConditionOptions, ...geoConditionOptions, ...xrayLocalConditionOptions, { value: "server-principal", label: "用户账号" }].map((option) => option.value);
-export function conditionTargetSupported(program: ServerProgram, schemaVersion: string) {
+function conditionTargetSupported(program: ServerProgram, schemaVersion: string) {
   const optionalListsAreWellFormed =
     (program.egress == null || Array.isArray(program.egress)) &&
     (program.principals == null || Array.isArray(program.principals));
@@ -41,7 +41,7 @@ export const hasStructuredConditions = (program: ServerProgram) =>
 const supportsRuleResources = (program: ServerProgram) => program.instance.adapterId === "routeweaver/managed-sing-box";
 
 // Shape checks protect extension data. Value errors remain editable.
-export function knownConditionShape(match: MatchExpression): boolean {
+function knownConditionShape(match: MatchExpression): boolean {
   if (!match || typeof match !== "object" || Array.isArray(match) ||
     Object.keys(match).some((key) => !["op", "value", "children"].includes(key))) return false;
   if (["and", "or", "not"].includes(match.op))
@@ -96,7 +96,7 @@ export function selectableConditionResources(program: ServerProgram): RuleResour
   });
 }
 
-export function leafConditionError(match: MatchExpression) {
+function leafConditionError(match: MatchExpression) {
   const value = match.value || "";
   if (!value) return "请输入条件值。";
   if (isGeoCondition(match.op)) {

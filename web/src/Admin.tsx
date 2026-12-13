@@ -2789,6 +2789,8 @@ function BatchUserEditor({ users, services, ready, onClose }: { users: UserRecor
       }
       void client.invalidateQueries({ queryKey: ["admin-state"] });
       void client.invalidateQueries({ queryKey: ["effective-policy"] });
+      void client.invalidateQueries({ queryKey: ["entitlement"] });
+      void client.invalidateQueries({ queryKey: ["overview"] });
     },
   });
   return (

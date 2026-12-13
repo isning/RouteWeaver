@@ -361,12 +361,12 @@ func decodeMihomoDocument(data []byte) (map[string]json.RawMessage, error) {
 	if err := decoder.Decode(&document); err != nil || len(document.Content) != 1 {
 		return nil, ErrInput
 	}
-	var extra any
-	if err := decoder.Decode(&extra); err != io.EOF {
-		return nil, ErrInput
-	}
 	if err := validateMihomoYAMLNode(&document); err != nil {
 		return nil, err
+	}
+	var extra yaml.Node
+	if err := decoder.Decode(&extra); err != io.EOF {
+		return nil, ErrInput
 	}
 	var tree map[string]any
 	if err := document.Decode(&tree); err != nil || tree == nil {

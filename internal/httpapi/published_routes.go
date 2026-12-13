@@ -111,12 +111,15 @@ func (h *server) registerPublishedRouteAdmin(r chi.Router) {
 				for _, link := range links {
 					writes = append(writes, store.RecordWrite{Kind: "links", ID: link.ID, Value: link})
 				}
-				if e = h.s.CompareSetsAndPutRecords(proof.Compares, proof.Sets, writes); e != nil {
-					storeError(w, e)
+				auditCompare, auditWrite, err := newAuditWrite(current(r).Account.ID, "published-route.saved", route.ID)
+				if err != nil {
+					fail(w, http.StatusServiceUnavailable, "required audit unavailable")
 					return
 				}
-				if e = h.s.Audit(current(r).Account.ID, "published-route.saved", route.ID); e != nil {
-					fail(w, http.StatusServiceUnavailable, "required audit unavailable")
+				proof.Compares = append(proof.Compares, auditCompare)
+				writes = append(writes, auditWrite)
+				if e = h.s.CompareSetsAndPutRecords(proof.Compares, proof.Sets, writes); e != nil {
+					storeError(w, e)
 					return
 				}
 			}

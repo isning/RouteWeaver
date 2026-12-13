@@ -490,7 +490,7 @@ func TestUsageRebuildBackupRestoreOmitsOnlyDerivedProgress(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, kind := range []string{"meter-inbox", "meter-receipts", "meter-pending", "accounting-holds"} {
+	for _, kind := range []string{"meter-inbox", "meter-receipts", "meter-pending-history", "accounting-holds"} {
 		if err := s.Put(kind, "retained", map[string]string{"evidence": "synthetic retained fact"}); err != nil {
 			t.Fatal(err)
 		}
@@ -522,7 +522,7 @@ func TestUsageRebuildBackupRestoreOmitsOnlyDerivedProgress(t *testing.T) {
 	}
 	p := finishRebuild(t, target, now, 1, 4)
 	assertRebuildMatchesCanonical(t, target, p, time.Time{}, time.Time{})
-	for _, kind := range []string{"meter-inbox", "meter-receipts", "meter-pending", "accounting-holds"} {
+	for _, kind := range []string{"meter-inbox", "meter-receipts", "meter-pending-history", "accounting-holds"} {
 		rows, err := target.List(kind)
 		if err != nil || len(rows) != 1 {
 			t.Fatalf("lost %s: %v %v", kind, rows, err)

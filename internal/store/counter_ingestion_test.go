@@ -3,7 +3,6 @@ package store_test
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"routeweaver/internal/domain"
@@ -328,90 +327,3 @@ func installZeroBaseline(t *testing.T, s *store.Store, instance string, sample s
 	}
 }
 
-func TestOperatorBaselineIsAuditedAndDoesNotChargeUnknownInterval(t *testing.T) {
-	s, err := store.Open(filepath.Join(t.TempDir(), "db"), bytes.Repeat([]byte{17}, 32))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	if err = s.PutUser(domain.User{ID: "u", Name: "User", Enabled: true}); err != nil {
-		t.Fatal(err)
-	}
-	binding := store.MeterBinding{ID: "b", InstanceID: "i", SubjectID: "u", UserID: "u", RouteID: "r", PolicyRevision: "p", CycleID: "c", MeasurementLayer: "entry_payload"}
-	if err = s.SetMeterBinding(binding); err != nil {
-		t.Fatal(err)
-	}
-	sample := store.CounterSample{SampleID: "s", CounterEpoch: "boot", SubjectID: "u", RouteID: "r", PolicyRevision: "p", CycleID: "c", MeasurementLayer: "entry_payload", CumulativeBytes: 100, ObservedAt: time.Now().UTC().Add(-time.Minute)}
-	batch := store.CounterBatch{InstanceID: "i", EnrollmentEpoch: "e", StreamEpoch: "main", Sequence: 1, Digest: "first", Samples: []store.CounterSample{sample}}
-	seedLegacyCounterPending(t, s, batch, "u")
-	pending, err := s.PendingCounterBatches("i")
-	if err != nil || len(pending) != 1 {
-		t.Fatalf("pending %+v %v", pending, err)
-	}
-	receipt := pending[0].ReceiptID
-	if _, err = s.EstablishCounterBaseline("i", receipt, "stale", "operator", "Begin from known observation"); err != store.ErrConflict {
-		t.Fatalf("stale baseline %v", err)
-	}
-	result, err := s.EstablishCounterBaseline("i", receipt, batch.Digest, "operator", "Begin from known observation")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(result.Samples) != 1 || result.Samples[0].UnattributedBytes != 100 {
-		t.Fatalf("lost historical amount %+v", result)
-	}
-	if _, err = s.EstablishCounterBaseline("other", receipt, batch.Digest, "operator", "Begin from known observation"); err != store.ErrConflict {
-		t.Fatalf("cross-instance replay %v", err)
-	}
-	if _, err = s.EstablishCounterBaseline("i", receipt, batch.Digest, "operator", "Begin from known observation"); err != nil {
-		t.Fatal(err)
-	}
-	if held, err := s.HasAccountingHold("u"); err != nil || !held {
-		t.Fatalf("hold cleared before replay %v %v", held, err)
-	}
-	if err = s.AcceptCounterBatch(batch, batch); err != nil {
-		t.Fatal(err)
-	}
-	if usage, err := s.Usage("u", time.Time{}, time.Time{}); err != nil || usage.RawBytes != 0 {
-		t.Fatalf("retroactive charge %+v %v", usage, err)
-	}
-	if held, err := s.HasAccountingHold("u"); err != nil || held {
-		t.Fatalf("resolved hold %v %v", held, err)
-	}
-	history, err := s.List("meter-pending-history")
-	if err != nil || len(history) != 1 {
-		t.Fatal("pending evidence erased")
-	}
-	audit, err := s.List("audit")
-	if err != nil || len(audit) != 1 {
-		t.Fatal("baseline audit missing or duplicated")
-	}
-	batch.Sequence = 2
-	batch.Digest = "second"
-	batch.Samples[0].CumulativeBytes = 130
-	batch.Samples[0].ObservedAt = sample.ObservedAt.Add(time.Second)
-	if err = s.AcceptCounterBatch(batch, batch); err != nil {
-		t.Fatal(err)
-	}
-	if usage, err := s.Usage("u", time.Time{}, time.Time{}); err != nil || usage.RawBytes != 30 {
-		t.Fatalf("new measured interval %+v %v", usage, err)
-	}
-}
-
-// Seed the persisted pre-upgrade contract, not the new ingestion implementation.
-func seedLegacyCounterPending(t *testing.T, s *store.Store, batch store.CounterBatch, user string) {
-	t.Helper()
-	receipt := fmt.Sprintf("%s:%s:%s:%d", batch.InstanceID, batch.EnrollmentEpoch, batch.StreamEpoch, batch.Sequence)
-	raw, err := json.Marshal(batch)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pending := store.PendingCounterBatch{ReceiptID: receipt, Batch: batch, Original: raw, Reason: "legacy pending attribution", CreatedAt: time.Now().UTC()}
-	for _, kind := range []string{"meter-pending", "meter-pending-history"} {
-		if err = s.Put(kind, receipt, pending); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err = s.Put("accounting-holds", user+":"+receipt, store.AccountingHold{UserID: user, ReceiptID: receipt, Reason: pending.Reason, CreatedAt: pending.CreatedAt}); err != nil {
-		t.Fatal(err)
-	}
-}

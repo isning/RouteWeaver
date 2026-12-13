@@ -17,7 +17,7 @@ func TestNotificationBackupRejectsIncompleteIndexesWithoutReplacingTarget(t *tes
 		t.Fatal(err)
 	}
 	defer source.Close()
-	if _, err = notifications.New(source, nil).Test("in-app", notifications.Recipient{ID: "admin", Role: "admin", Enabled: true}, time.Now().UTC()); err != nil {
+	if _, err = notifications.New(source, nil).TestWithSettingsRevision("in-app", notifications.Recipient{ID: "admin", Role: "admin", Enabled: true}, time.Now().UTC(), nil); err != nil {
 		t.Fatal(err)
 	}
 	snapshot, err := source.ExportSnapshot(context.Background())

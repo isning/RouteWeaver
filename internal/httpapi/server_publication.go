@@ -213,7 +213,11 @@ func (h *server) publishServer(w http.ResponseWriter, r *http.Request) {
 			result.Instances = append(result.Instances, publicationInstance{InstanceID: id, Generation: fmt.Sprintf("%d", generations[id]), OperationID: desired.OperationID, RevisionID: desired.RevisionID})
 			writes = append(writes, store.RecordWrite{Kind: "agent-desired", ID: id, Value: desired}, store.RecordWrite{Kind: "published-manifests", ID: desired.RevisionID, Value: manifest})
 		}
-		writes = append(writes, store.RecordWrite{Kind: "publication-receipts", ID: a.receiptID, Value: a.receipt(result)})
+		_, auditWrite, err := newAuditWrite(current(r).Account.ID, "deployment.queued", v.ID)
+		if err != nil {
+			return nil, err
+		}
+		writes = append(writes, store.RecordWrite{Kind: "publication-receipts", ID: a.receiptID, Value: a.receipt(result)}, auditWrite)
 		return writes, nil
 	})
 	if e != nil {
@@ -226,11 +230,6 @@ func (h *server) publishServer(w http.ResponseWriter, r *http.Request) {
 		} else {
 			writePublicationOperationalError(w, e)
 		}
-		return
-	}
-
-	if e = h.s.Audit(current(r).Account.ID, "deployment.queued", v.ID); e != nil {
-		fail(w, http.StatusServiceUnavailable, "required audit unavailable")
 		return
 	}
 	writeJSON(w, 200, result)

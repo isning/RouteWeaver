@@ -9,6 +9,7 @@ import { supportsOpenConnectConnector, supportsOpenVPNConnector, supportsTailsca
 import { ServerConnectorEditor } from "./ServerConnectorEditor";
 import { ActionButton } from "@/ui-patterns/actions";
 import { ChoiceSelect } from "@/ui-patterns/choice-select";
+import { CommaSeparatedInput } from "@/ui-patterns/comma-separated-input";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -745,7 +746,7 @@ const filterSummary = source.filter ? [source.filter.protocol, source.filter.reg
                       /></label>
                       <label className="grid gap-1 text-sm">地区<Input aria-label={`订阅节点地区筛选 ${group.name}`} placeholder="全部地区" value={sourceFilter.region || ""} onChange={(event) => updateSourceFilter({ region: event.target.value || undefined })} /></label>
                       <label className="grid gap-1 text-sm">名称正则<Input aria-label={`订阅节点名称筛选 ${group.name}`} placeholder="留空包含全部名称" value={sourceFilter.namePattern || ""} onChange={(event) => updateSourceFilter({ namePattern: event.target.value || undefined })} /></label>
-                      <label className="grid gap-1 text-sm">标签（逗号分隔）<Input aria-label={`订阅节点标签筛选 ${group.name}`} placeholder="必须同时包含这些标签" value={(sourceFilter.tags || []).join(", ")} onChange={(event) => updateSourceFilter({ tags: event.target.value.split(",").map((tag) => tag.trim()).filter(Boolean) })} /></label>
+                      <label className="grid gap-1 text-sm">标签（逗号分隔）<CommaSeparatedInput aria-label={`订阅节点标签筛选 ${group.name}`} placeholder="必须同时包含这些标签" value={sourceFilter.tags || []} onValuesChange={(tags) => updateSourceFilter({ tags })} /></label>
                       <ChoiceSelect
                         aria-label={`选择订阅来源 ${group.name}`}
                         value=""

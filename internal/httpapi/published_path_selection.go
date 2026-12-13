@@ -191,16 +191,19 @@ func (h *server) registerPathSelection(r chi.Router) {
 				for _, link := range prepared.links {
 					writes = append(writes, store.RecordWrite{Kind: "links", ID: link.ID, Value: link})
 				}
+				auditCompare, auditWrite, err := newAuditWrite(current(r).Account.ID, "published-route.path-selected", id)
+				if err != nil {
+					fail(w, http.StatusServiceUnavailable, "required audit unavailable")
+					return
+				}
+				prepared.proof.Compares = append(prepared.proof.Compares, auditCompare)
+				writes = append(writes, auditWrite)
 				if err = h.s.CompareSetsAndPutRecords(prepared.proof.Compares, prepared.proof.Sets, writes); err != nil {
 					writePathSelectionError(w, err)
 					return
 				}
 				prepared.review.Status = "draft-saved"
 				prepared.review.RevisionToken = h.recordRevision("published-routes", id, prepared.route)
-				if err = h.s.Audit(current(r).Account.ID, "published-route.path-selected", id); err != nil {
-					fail(w, http.StatusServiceUnavailable, "required audit unavailable")
-					return
-				}
 			}
 			writeJSON(w, 200, prepared.review)
 		}

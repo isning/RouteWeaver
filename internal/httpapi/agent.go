@@ -215,36 +215,6 @@ func (h *server) registerAgentAdmin(r chi.Router) {
 		}
 		writeJSON(w, 200, evidence)
 	})
-	r.Get("/agent/instances/{instanceId}/accounting-pending", func(w http.ResponseWriter, r *http.Request) {
-		pending, e := h.s.PendingCounterBatches(chi.URLParam(r, "instanceId"))
-		if e != nil {
-			storeError(w, e)
-			return
-		}
-		// Technical details contain only measured identities and counters, not
-		// the raw request or any enrollment token.
-		out := []map[string]any{}
-		for _, p := range pending {
-			out = append(out, map[string]any{"receiptId": p.ReceiptID, "batch": p.Batch, "reason": p.Reason, "createdAt": p.CreatedAt})
-		}
-		writeJSON(w, 200, out)
-	})
-	r.Post("/agent/instances/{instanceId}/meter-baseline", func(w http.ResponseWriter, r *http.Request) {
-		var in struct {
-			ReceiptID      string `json:"receiptId"`
-			ExpectedDigest string `json:"expectedDigest"`
-			Reason         string `json:"reason"`
-		}
-		if !decode(w, r, &in) {
-			return
-		}
-		resolution, e := h.s.EstablishCounterBaseline(chi.URLParam(r, "instanceId"), in.ReceiptID, in.ExpectedDigest, current(r).Account.ID, in.Reason)
-		if e != nil {
-			storeError(w, e)
-			return
-		}
-		writeJSON(w, 200, map[string]any{"resolution": resolution, "awaitingBatchReplay": true, "retroactiveCharge": false})
-	})
 	r.Post("/agent/instances/{instanceId}/meter-bindings", func(w http.ResponseWriter, r *http.Request) {
 		var binding store.MeterBinding
 		if !decode(w, r, &binding) {

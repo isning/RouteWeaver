@@ -331,6 +331,7 @@ function SourceReviewSession({
     onSuccess: (result, action) => {
       invalidate();
       if (!alive.current) return;
+      if (result.candidate?.id !== source.candidate?.id) setIdentityMapping({});
       setSource(result);
       setNeedsVerification(false);
       setOperationError(null);
@@ -354,6 +355,7 @@ function SourceReviewSession({
             )?.source
           : undefined;
       if (retained?.id === source.id && retained.revision) {
+        if (retained.candidate?.id !== source.candidate?.id) setIdentityMapping({});
         setSource(retained);
         setNeedsVerification(false);
         setNeedsRefresh(false);

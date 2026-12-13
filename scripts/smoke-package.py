@@ -14,7 +14,6 @@ import re
 import secrets
 import shutil
 import socket
-import sqlite3
 import subprocess
 import tarfile
 import tempfile
@@ -233,11 +232,6 @@ def smoke(archive_path):
             feed_path, original = create_subscription(client)
         if not database.is_file():
             raise RuntimeError("Persistent package did not create a database")
-        # Keep a read snapshot open so the next process commits into WAL rather
-        # than checkpointing on close. This is synthetic local state, not a CP.
-        wal_reader = sqlite3.connect(database)
-        wal_reader.execute("BEGIN")
-        wal_reader.execute("SELECT count(*) FROM records").fetchone()
         # Same key/database, no bootstrap credentials: real restart, not a demo reset.
         with server(executable, workspace, ["--db", str(database)], persistent) as client:
             anonymous = Client(client.origin)
@@ -251,32 +245,6 @@ def smoke(archive_path):
             if rotated == feed_path or anonymous.request(rotated)[0] != original:
                 raise RuntimeError("Rotated subscription did not retain its published content")
             anonymous.request(feed_path, expected=404)
-        try:
-            wal = Path(str(database) + "-wal")
-            if not wal.is_file() or wal.stat().st_size == 0:
-                raise RuntimeError("Maintenance smoke did not establish committed WAL state")
-            before = {path: hashlib.sha256(path.read_bytes()).hexdigest() for path in (database, wal)}
-            migrated = workspace / "migrated.db"
-            command = [str(maintenance), "--source", str(database), "--output", str(migrated),
-                       "--max-record-bytes", "1048576", "--memory-budget-bytes", "536870912", "--timeout", "1m"]
-            result = subprocess.run(command, env=persistent, capture_output=True, timeout=90)
-            if result.returncode or not migrated.is_file():
-                raise RuntimeError("Packaged maintenance tool failed fresh-copy migration")
-            output_digest = hashlib.sha256(migrated.read_bytes()).hexdigest()
-            refused = subprocess.run(command, env=persistent, capture_output=True, timeout=90)
-            if refused.returncode == 0 or hashlib.sha256(migrated.read_bytes()).hexdigest() != output_digest:
-                raise RuntimeError("Packaged maintenance tool did not preserve occupied output")
-            if any(hashlib.sha256(path.read_bytes()).hexdigest() != digest for path, digest in before.items()):
-                raise RuntimeError("Packaged maintenance tool changed source DB/WAL application bytes")
-        finally:
-            wal_reader.close()
-        # Activation here is solely a disposable fixture: migration itself never
-        # starts a service. The WAL-only token rotation must survive in the copy.
-        with server(executable, workspace, ["--db", str(migrated)], persistent) as client:
-            client.login(username, password)
-            if Client(client.origin).request(rotated)[0] != original:
-                raise RuntimeError("Fresh migrated database lost committed WAL subscription state")
-            Client(client.origin).request(feed_path, expected=404)
         backup_set_recovery(executable, workspace, database, persistent, username, password,
                             rotated, original, feed_path)
         if list(workspace.glob("routeweaver-demo-*")):
@@ -285,13 +253,11 @@ def smoke(archive_path):
                "checks": ["packaged-readme-local-links", "demo-static-ui-and-auth", "missing-key-startup-rejected", "fresh-non-demo-inventories-empty",
                           "non-demo-source-profile-publication",
                           "anonymous-subscription", "persistent-restart-without-bootstrap", "rotation-and-old-link-denial", "clean-shutdown",
-                          "offline-maintenance-wal-fresh-copy", "offline-maintenance-no-overwrite",
-                          "offline-maintenance-source-db-wal-unchanged", "offline-maintenance-copy-reopen",
                           "backup-set-create-restore-with-fresh-key", "restored-login-and-published-feed",
                           "backup-set-original-db-and-key-still-usable"],
                "limitations": "No Chromium, real client, native process, node deployment, TLS proxy, or production acceptance."}
     Path(str(archive_path) + ".smoke.json").write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
-    print("PASS: extracted package static/auth, fresh non-demo empty inventories, persistence, anonymous subscription, rotation, offline migration and fresh-key backup-set recovery. Not browser or deployment acceptance.")
+    print("PASS: extracted package static/auth, fresh non-demo empty inventories, persistence, anonymous subscription, rotation and fresh-key backup-set recovery. Not browser or deployment acceptance.")
 
 
 def main():

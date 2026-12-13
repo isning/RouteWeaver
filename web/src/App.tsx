@@ -360,9 +360,6 @@ const quickJumpKeywords: Partial<Record<Page, string[]>> = {
 };
 function initialPage(): Page {
   const name = location.hash.slice(1).split("?")[0];
-  if (name === "forwarding-paths" || name === "deployments") {
-    return "published-routes";
-  }
   return name === "profiles" ||
     name === "outputs" ||
     name === "routes" ||
@@ -999,8 +996,6 @@ function Workspace() {
             "profiles",
             "outputs",
             "routes",
-            "forwarding-paths",
-            "deployments",
             ...personal.map((item) => item.id),
             ...admin.map((item) => item.id),
           ].includes(route)

@@ -3,7 +3,6 @@
 package backup
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -92,13 +91,4 @@ func ValidatePassword(password string) error {
 		return errors.New("backup passphrase must contain at least 12 characters and at most 1024 bytes")
 	}
 	return nil
-}
-
-// Create produces an in-memory v2 streaming backup archive.
-func Create(ctx context.Context, s *store.Store, password string) ([]byte, error) {
-	var dst bytes.Buffer
-	if err := CreateStream(ctx, s, password, &dst, DefaultLimits()); err != nil {
-		return nil, err
-	}
-	return dst.Bytes(), nil
 }

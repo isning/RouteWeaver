@@ -224,6 +224,13 @@ func (h *server) registerRouteRetarget(r chi.Router) {
 			if prepared.mixedFence != nil {
 				e = h.s.CompareMixedRetargetAndPutRecords(r.Context(), prepared.mixedFence, prepared.proof.Compares, prepared.proof.Sets, writes)
 			} else {
+				auditCompare, auditWrite, err := newAuditWrite(actor, "published-route.exit-draft-saved", routeID)
+				if err != nil {
+					fail(w, http.StatusServiceUnavailable, "required audit unavailable")
+					return
+				}
+				prepared.proof.Compares = append(prepared.proof.Compares, auditCompare)
+				writes = append(writes, auditWrite)
 				e = h.s.CompareSetsAndPutRecords(prepared.proof.Compares, prepared.proof.Sets, writes)
 			}
 			if e != nil {
@@ -235,9 +242,11 @@ func (h *server) registerRouteRetarget(r chi.Router) {
 				writeExitError(w, e)
 				return
 			}
-			if e = h.s.Audit(actor, "published-route.exit-draft-saved", routeID); e != nil {
-				fail(w, http.StatusServiceUnavailable, "required audit unavailable")
-				return
+			if prepared.mixedFence != nil {
+				if e = h.s.Audit(actor, "published-route.exit-draft-saved", routeID); e != nil {
+					fail(w, http.StatusServiceUnavailable, "required audit unavailable")
+					return
+				}
 			}
 			writeJSON(w, 200, result)
 		}

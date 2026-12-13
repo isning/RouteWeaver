@@ -362,16 +362,9 @@ func (s *Service) Outbox() ([]OutboxItem, error) {
 	return out, nil
 }
 
-// Test records explicit permission for exactly this event/channel. Saving
-// settings alone never performs this operation or grants automatic delivery.
-// Test preserves the legacy contract: explicitly test the current saved settings.
-func (s *Service) Test(channel string, r Recipient, now time.Time) (string, error) {
-	return s.TestWithSettingsRevision(channel, r, now, nil)
-}
-
-// TestWithSettingsRevision binds an external test to the configuration reviewed
-// by its caller. Compare inside the enqueue transaction, not a preceding read.
-// A nil revision retains current-settings semantics for existing API clients.
+// TestWithSettingsRevision records explicit permission for exactly this
+// event/channel and binds external channel tests to the configuration revision
+// reviewed by the caller inside the enqueue transaction.
 func (s *Service) TestWithSettingsRevision(channel string, r Recipient, now time.Time, expected *uint64) (string, error) {
 	if r.Role != "admin" || !r.Enabled {
 		return "", fmt.Errorf("administrator required")
@@ -382,11 +375,11 @@ func (s *Service) TestWithSettingsRevision(channel string, r Recipient, now time
 	}
 	id := hex.EncodeToString(idBytes)
 	err := s.update(Scope{EventIDs: []string{id}}, func(st *State) error {
-		if channel != "in-app" && expected != nil && *expected != st.Settings.Revision {
-			return ErrConflict
-		}
 		if channel != "in-app" && channel != "email" && channel != "webhook" && channel != "discord" && channel != "telegram" {
 			return fmt.Errorf("unsupported channel")
+		}
+		if channel != "in-app" && (expected == nil || *expected != st.Settings.Revision) {
+			return ErrConflict
 		}
 		if channel == "email" && !st.Settings.Email.Enabled || channel == "webhook" && !st.Settings.Webhook.Enabled || channel == "discord" && !st.Settings.Discord.Enabled || channel == "telegram" && !st.Settings.Telegram.Enabled {
 			return fmt.Errorf("channel must be configured and enabled before an explicit test")

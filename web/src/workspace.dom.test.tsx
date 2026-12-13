@@ -25,7 +25,7 @@ import { StepsEditor } from "./Pipeline";
 import type { PipelineStep } from "./types";
 import { SourcesPage } from "./Sources";
 import { sourceRowAction } from "./test-support/source-row-actions";
-import { ProfilesPage } from "./Profiles";
+import { SubscriptionsPage } from "./Subscriptions";
 import { BackupSettings } from "./Backup";
 import { serviceEditFixture } from "./test-support/service-edit-fixture";
 const json = (data: unknown, status = 200) =>
@@ -174,7 +174,7 @@ describe("real component user tasks (DOM, not browser rendering)", () => {
           : json([]),
       ),
     );
-    mount(<ProfilesPage />);
+    mount(<SubscriptionsPage view="profiles" />);
     const user = userEvent.setup();
     await user.click(
       await screen.findByRole("button", { name: "新建分流配置" }),
@@ -524,7 +524,7 @@ it("shows a failed source request as a retryable error rather than an empty coll
         : json([]),
     ),
   );
-  mount(<ProfilesPage />);
+  mount(<SubscriptionsPage view="profiles" />);
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "新建分流配置" }));
   expect(await screen.findByText("Source list unavailable")).toBeTruthy();
@@ -1039,7 +1039,7 @@ it("keeps malformed native client text after a rejected preview and saves the ex
       return json([]);
     }),
   );
-  mount(<ProfilesPage />);
+  mount(<SubscriptionsPage view="profiles" />);
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "新建分流配置" }));
   await user.type(screen.getByLabelText("配置名称"), "Native draft");
@@ -1083,7 +1083,7 @@ it("keeps native text and its original binding when the profile client changes",
       return json([]);
     }),
   );
-  mount(<ProfilesPage />);
+  mount(<SubscriptionsPage view="profiles" />);
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "新建分流配置" }));
   await user.click(within(await screen.findByRole("navigation", { name: "创建订阅步骤" })).getByRole("button", { name: "检查配置" }));

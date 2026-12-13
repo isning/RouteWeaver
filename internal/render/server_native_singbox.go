@@ -211,7 +211,7 @@ func validateSingBoxServerPatchScope(patch map[string]any, hasBalancers bool) er
 			return serverNativeError("PROTECTED_FIELD", "/experimental/clash_api", "clash_api is reserved for RouteWeaver core statistics and health groups")
 		}
 	}
-	if err := walkSingBoxSafetyTree(patch, "", true, serverNativeError); err != nil {
+	if err := walkSingBoxSafetyTree(patch, "", true, true, serverNativeError); err != nil {
 		return err
 	}
 	if route, ok := patch["route"].(map[string]any); ok {
@@ -302,11 +302,11 @@ func validateManagedSingBoxRuleSafety(rule any, path string) error {
 	return nil
 }
 
-func walkSingBoxSafetyTree(tree any, path string, forbidMPTCP bool, errFn func(code, path, msg string) error) error {
-	return walkSingBoxSafetyNode(tree, path, forbidMPTCP, false, errFn)
+func walkSingBoxSafetyTree(tree any, path string, forbidMPTCP, forbidHostPaths bool, errFn func(code, path, msg string) error) error {
+	return walkSingBoxSafetyNode(tree, path, forbidMPTCP, forbidHostPaths, false, errFn)
 }
 
-func walkSingBoxSafetyNode(tree any, path string, forbidMPTCP, inTLS bool, errFn func(code, path, msg string) error) error {
+func walkSingBoxSafetyNode(tree any, path string, forbidMPTCP, forbidHostPaths, inTLS bool, errFn func(code, path, msg string) error) error {
 	switch v := tree.(type) {
 	case nil:
 		return errFn("DELETE_CONFLICT", path, "null deletion is not supported; omit the field instead")
@@ -318,6 +318,9 @@ func walkSingBoxSafetyNode(tree any, path string, forbidMPTCP, inTLS bool, errFn
 					return errFn("PROTECTED_FIELD", next, "tcp_multi_path is unsupported")
 				}
 			}
+			if forbidHostPaths && key != "tcp_multi_path" && strings.HasSuffix(key, "_path") {
+				return errFn("PROTECTED_FIELD", next, "node-local file and executable paths are unsupported in server native overrides")
+			}
 			if inTLS && key == "insecure" {
 				if enabled, ok := value.(bool); ok && enabled {
 					return errFn("PROTECTED_FIELD", next, "insecure TLS is unsupported")
@@ -328,13 +331,13 @@ func walkSingBoxSafetyNode(tree any, path string, forbidMPTCP, inTLS bool, errFn
 					return errFn("PROTECTED_FIELD", next, "allow_insecure_crypto is unsupported")
 				}
 			}
-			if err := walkSingBoxSafetyNode(value, next, forbidMPTCP, key == "tls", errFn); err != nil {
+			if err := walkSingBoxSafetyNode(value, next, forbidMPTCP, forbidHostPaths, key == "tls", errFn); err != nil {
 				return err
 			}
 		}
 	case []any:
 		for i, item := range v {
-			if err := walkSingBoxSafetyNode(item, path+"/"+strconv.Itoa(i), forbidMPTCP, false, errFn); err != nil {
+			if err := walkSingBoxSafetyNode(item, path+"/"+strconv.Itoa(i), forbidMPTCP, forbidHostPaths, false, errFn); err != nil {
 				return err
 			}
 		}

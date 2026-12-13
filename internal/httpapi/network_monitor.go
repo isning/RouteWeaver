@@ -194,8 +194,17 @@ func validNetworkTarget(target string) bool {
 	}
 	return true
 }
-func saveNetworkMonitor(s *store.Store, host domain.Host, previous any, m networkMonitor) error {
-	return s.CompareAndPutRecords([]store.RecordCompare{{Kind: "hosts", ID: host.ID, Expected: host}, {Kind: networkMonitorKind, ID: host.ID, Expected: previous}}, []store.RecordWrite{{Kind: networkMonitorKind, ID: host.ID, Value: m}})
+func saveNetworkMonitor(s *store.Store, host domain.Host, previous any, m networkMonitor, extra ...store.RecordWrite) error {
+	compares := []store.RecordCompare{{Kind: "hosts", ID: host.ID, Expected: host}, {Kind: networkMonitorKind, ID: host.ID, Expected: previous}}
+	writes := make([]store.RecordWrite, 0, 1+len(extra))
+	writes = append(writes, store.RecordWrite{Kind: networkMonitorKind, ID: host.ID, Value: m})
+	for _, w := range extra {
+		if w.Kind == "audit" {
+			compares = append(compares, store.RecordCompare{Kind: w.Kind, ID: w.ID, Expected: nil})
+		}
+		writes = append(writes, w)
+	}
+	return s.CompareAndPutRecords(compares, writes)
 }
 func (h *server) registerNetworkMonitors(r chi.Router) {
 	const path = networkMonitorPath
@@ -339,12 +348,13 @@ func (h *server) registerNetworkMonitors(r chi.Router) {
 			now := time.Now().UTC()
 			m.NextCheckAt = &now
 		}
-		if err = saveNetworkMonitor(h.s, host, previous, m); err != nil {
-			storeError(w, err)
+		_, auditWrite, err := newAuditWrite(current(r).Account.ID, "network-monitor.updated", host.ID)
+		if err != nil {
+			fail(w, http.StatusServiceUnavailable, "required audit unavailable")
 			return
 		}
-		if err = h.s.Audit(current(r).Account.ID, "network-monitor.updated", host.ID); err != nil {
-			fail(w, http.StatusServiceUnavailable, "required audit unavailable")
+		if err = saveNetworkMonitor(h.s, host, previous, m, auditWrite); err != nil {
+			storeError(w, err)
 			return
 		}
 		writeJSON(w, 200, networkView(m, host))
@@ -376,12 +386,13 @@ func (h *server) registerNetworkMonitors(r chi.Router) {
 		m.Queued = true
 		m.LastRequestedAt = &now
 		m.Revision++
-		if err = saveNetworkMonitor(h.s, host, previous, m); err != nil {
-			storeError(w, err)
+		_, auditWrite, err := newAuditWrite(current(r).Account.ID, "network-monitor.check-requested", host.ID)
+		if err != nil {
+			fail(w, http.StatusServiceUnavailable, "required audit unavailable")
 			return
 		}
-		if err = h.s.Audit(current(r).Account.ID, "network-monitor.check-requested", host.ID); err != nil {
-			fail(w, http.StatusServiceUnavailable, "required audit unavailable")
+		if err = saveNetworkMonitor(h.s, host, previous, m, auditWrite); err != nil {
+			storeError(w, err)
 			return
 		}
 		writeJSON(w, 202, networkView(m, host))

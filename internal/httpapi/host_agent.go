@@ -383,7 +383,7 @@ func (h *server) registerHostAgentAdmin(r chi.Router) {
 
 // Server-owned core bindings inherit the one host agent authority. Existing
 // instance scopes remain independent for generation, recovery and accounting.
-func (h *server) saveHostCore(instance domain.CoreInstance) error {
+func (h *server) saveHostCore(instance domain.CoreInstance, auditCompare store.RecordCompare, auditWrite store.RecordWrite) error {
 	proof := preparedFleet{}
 	var host domain.Host
 	if err := h.fleetRead(&proof, "hosts", instance.HostID, &host, false); err != nil {
@@ -453,6 +453,10 @@ func (h *server) saveHostCore(instance domain.CoreInstance) error {
 			return err
 		}
 		writes = append(writes, store.RecordWrite{Kind: "instance-enrollments", ID: instance.ID, Value: next}, store.RecordWrite{Kind: "agent-enrollments", ID: next.TokenDigest, Value: next})
+	}
+	if auditWrite.Kind != "" {
+		proof.Compares = append(proof.Compares, auditCompare)
+		writes = append(writes, auditWrite)
 	}
 	return h.s.CompareSetsAndPutRecords(proof.Compares, proof.Sets, writes)
 }

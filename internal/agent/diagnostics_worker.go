@@ -13,6 +13,8 @@ import (
 	"time"
 )
 
+const maxDiagnosticJournalBytes = 64 << 10
+
 type diagnosticJournal struct {
 	Scope        Scope               `json:"scope"`
 	Job          *diagnostics.Job    `json:"job,omitempty"`
@@ -46,7 +48,17 @@ func OpenDiagnosticWorker(root string, scope Scope, executor *DiagnosticExecutor
 		return nil, e
 	}
 	w := &DiagnosticWorker{root: root, scope: scope, executor: executor, lock: lock, disk: diagnosticJournal{Scope: scope}}
-	e = readJSON(filepath.Join(root, "diagnostic.json"), &w.disk)
+	journalPath := filepath.Join(root, "diagnostic.json")
+	if jInfo, statErr := os.Lstat(journalPath); statErr == nil {
+		if !jInfo.Mode().IsRegular() || jInfo.Size() > maxDiagnosticJournalBytes || jInfo.Mode().Perm()&0077 != 0 {
+			w.Close()
+			return nil, errors.New("invalid diagnostic journal file")
+		}
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		w.Close()
+		return nil, statErr
+	}
+	e = readJSON(journalPath, &w.disk)
 	if e != nil && !errors.Is(e, os.ErrNotExist) {
 		w.Close()
 		return nil, e

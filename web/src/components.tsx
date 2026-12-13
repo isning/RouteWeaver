@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, Check, Copy, RotateCw, Inbox, Search } from "lucide-react";
+import { ArrowLeft, Check, Copy, RotateCw, Inbox, Search } from "lucide-react";
 import {
   useId,
   useImperativeHandle,
@@ -442,25 +442,6 @@ export function Metric({
       </div>
       {note && <div className="text-xs text-muted-foreground">{note}</div>}
     </div>
-  );
-}
-export function TextLink({
-  children,
-  onClick,
-}: {
-  children: ReactNode;
-  onClick: () => void;
-}) {
-  return (
-    <Button
-      type="button"
-      variant="link"
-      onClick={onClick}
-      className="h-auto p-0"
-    >
-      {children}
-      <ArrowRight aria-hidden="true" />
-    </Button>
   );
 }
 export function CodePreview({
