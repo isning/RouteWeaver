@@ -652,13 +652,19 @@ func (h *server) resolveEntryWithReader(owner, id string, reader tenantRecordRea
 	if grant.PublishedRouteID != "" {
 		bundle, err := h.appliedPublishedPathBundle(grant.PublishedRouteID)
 		if err != nil {
-			return domain.ClientEndpoint{}, err
+			if !allowsUnappliedGrantFallback(reader) {
+				return domain.ClientEndpoint{}, err
+			}
+		} else {
+			connection, err := connectionForPublishedGrant(grant, bundle.Entry)
+			if err != nil {
+				if !allowsUnappliedGrantFallback(reader) {
+					return domain.ClientEndpoint{}, err
+				}
+			} else {
+				grant.Connection = connection
+			}
 		}
-		connection, err := connectionForPublishedGrant(grant, bundle.Entry)
-		if err != nil {
-			return domain.ClientEndpoint{}, err
-		}
-		grant.Connection = connection
 		return domain.ClientEndpoint{ID: grant.ID, Name: grant.Name, OwnerID: owner, Origin: "platform-entry", Connection: grant.Connection, Provenance: []domain.SourceRef{{SourceID: grant.RouteID, SnapshotID: grant.CredentialVersion, EndpointID: grant.ID}}}, nil
 	}
 	return domain.ClientEndpoint{ID: grant.ID, Name: grant.Name, OwnerID: owner, Origin: "platform-entry", Connection: grant.Connection, Provenance: []domain.SourceRef{{SourceID: grant.RouteID, SnapshotID: grant.CredentialVersion, EndpointID: grant.ID}}}, nil

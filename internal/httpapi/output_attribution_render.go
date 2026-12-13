@@ -11,11 +11,26 @@ type outputAttribution struct {
 }
 
 type attributedOutputReader struct {
-	reader      tenantRecordReader
-	inputs      *templateInputs
-	owner       string
-	outputID    string
-	attribution *outputAttribution
+	reader              tenantRecordReader
+	inputs              *templateInputs
+	owner               string
+	outputID            string
+	attribution         *outputAttribution
+	bestEffortUnapplied bool
+}
+
+type liveFeedReader struct {
+	tenantRecordReader
+}
+
+func allowsUnappliedGrantFallback(reader tenantRecordReader) bool {
+	if _, ok := reader.(liveFeedReader); ok {
+		return true
+	}
+	if attr, ok := reader.(attributedOutputReader); ok && attr.bestEffortUnapplied {
+		return true
+	}
+	return false
 }
 
 func (r attributedOutputReader) TenantGet(owner, kind, id string, out any) error {

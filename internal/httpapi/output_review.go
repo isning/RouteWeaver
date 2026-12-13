@@ -378,9 +378,9 @@ func (h *server) renderFeedLive(owner string, output Output, representation feed
 	if err := h.s.TenantGet(owner, "profiles", output.ProfileID, &p); err != nil {
 		return output, fmt.Errorf("profile missing or not owned")
 	}
-	var reader tenantRecordReader = h.s
+	var reader tenantRecordReader = liveFeedReader{h.s}
 	if output.Attribution != nil {
-		reader = attributedOutputReader{reader: h.s, owner: owner, outputID: output.ID, attribution: output.Attribution}
+		reader = attributedOutputReader{reader: h.s, owner: owner, outputID: output.ID, attribution: output.Attribution, bestEffortUnapplied: true}
 	}
 	if err := h.materializeProfileWithReader(owner, &p, reader); err != nil {
 		return output, err

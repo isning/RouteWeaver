@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"github.com/go-chi/chi/v5"
 	"net/http"
 	"net/url"
@@ -670,6 +671,8 @@ func (h *server) deliverFeed(w http.ResponseWriter, r *http.Request, representat
 	rendered := storedOutput
 	if liveOut, liveErr := h.renderFeedLive(parts[0], storedOutput, renderRep); liveErr == nil {
 		rendered = liveOut
+	} else {
+		log.Printf("live feed render fallback for %s/%s: %v", parts[0], storedOutput.ID, liveErr)
 	}
 	// Authorize using the latest rendered PlatformDependencies so overview and
 	// Subscription-Userinfo always reflect the active routes being delivered.
