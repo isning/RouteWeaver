@@ -1454,7 +1454,7 @@ export function AdminPage({ page: selectedPage }: { page: Page }) {
               return true;
             } catch (err) {
               setError(err as Error);
-              return false;
+              throw err;
             }
           }}
         />
@@ -2068,6 +2068,11 @@ function EntityEditor({
     onSuccess: (saved, { task, creationAttempt }) => {
       client.invalidateQueries({ queryKey: ["admin-state"] });
       client.invalidateQueries({ queryKey: ["effective-policy"] });
+      if (task.kind === "users") {
+        client.invalidateQueries({ queryKey: ["security-accounts"] });
+        client.invalidateQueries({ queryKey: ["admin-state-users"] });
+        client.invalidateQueries({ queryKey: ["announcement-users"] });
+      }
       if (task.kind === "nodes") {
         client.invalidateQueries({ queryKey: ["nodes"] });
       }
@@ -2788,6 +2793,9 @@ function BatchUserEditor({ users, services, ready, onClose }: { users: UserRecor
           : `已重置 ${result.users} 位用户的用量`);
       }
       void client.invalidateQueries({ queryKey: ["admin-state"] });
+      void client.invalidateQueries({ queryKey: ["security-accounts"] });
+      void client.invalidateQueries({ queryKey: ["admin-state-users"] });
+      void client.invalidateQueries({ queryKey: ["announcement-users"] });
       void client.invalidateQueries({ queryKey: ["effective-policy"] });
       void client.invalidateQueries({ queryKey: ["entitlement"] });
       void client.invalidateQueries({ queryKey: ["overview"] });

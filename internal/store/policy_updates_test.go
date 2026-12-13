@@ -65,7 +65,7 @@ func TestCompareAndRemoveWithTokenScopesDeleteByRecordID(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Token digest in token_index actually belongs to bob/out-b.
-	if err := s.SwapToken("feeds", "", "shared-digest", "bob/out-b"); err != nil {
+	if _, err := s.db.Exec(`INSERT INTO token_index(kind,digest,record_id) VALUES(?,?,?)`, "feeds", "shared-digest", "bob/out-b"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.CompareAndRemoveWithToken(TenantKind("alice", "outputs"), "out-a", rec, "feeds", "shared-digest", nil); err != nil {
@@ -155,16 +155,8 @@ func TestTokenIndexMutationsScopeDeleteByRecordID(t *testing.T) {
 	defer s.Close()
 
 	// Seed a foreign token entry owned by bob/out-b.
-	if err := s.SwapToken("feeds", "", "shared-digest", "bob/out-b"); err != nil {
+	if _, err := s.db.Exec(`INSERT INTO token_index(kind,digest,record_id) VALUES(?,?,?)`, "feeds", "shared-digest", "bob/out-b"); err != nil {
 		t.Fatal(err)
-	}
-
-	// SwapToken for alice/out-a must not delete bob/out-b's entry.
-	if err := s.SwapToken("feeds", "shared-digest", "alice-new", "alice/out-a"); err != nil {
-		t.Fatalf("SwapToken failed: %v", err)
-	}
-	if got, err := s.LookupToken("feeds", "shared-digest"); err != nil || got != "bob/out-b" {
-		t.Fatalf("SwapToken deleted foreign token_index entry: got=%q err=%v", got, err)
 	}
 
 	// PutWithToken revoking (recordID == "") for alice/out-a must not delete bob/out-b's entry.

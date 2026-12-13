@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"routeweaver/internal/domain"
 )
@@ -115,7 +116,7 @@ func RenderOpenVPNClientProfile(endpoint domain.ClientEndpoint) (domain.Artifact
 		}
 		if prefix.Addr().Is4() {
 			mask := net.CIDRMask(prefix.Bits(), 32)
-			if err := writeOpenVPNDirective(&b, "route", prefix.Addr().String()+" "+net.IP(mask).String()); err != nil {
+			if err := writeOpenVPNDirective(&b, "route", prefix.Addr().String(), net.IP(mask).String()); err != nil {
 				return domain.Artifact{}, err
 			}
 		} else if prefix.Addr().Is6() && !prefix.Addr().Is4In6() {
@@ -173,11 +174,11 @@ func RenderOpenVPNClientProfile(endpoint domain.ClientEndpoint) (domain.Artifact
 			b.WriteString("redirect-gateway\n")
 		} else {
 			for _, flag := range options.RedirectGatewayFlags {
-				if flag == "" || strings.TrimSpace(flag) != flag || strings.ContainsAny(flag, " \t\x00\r\n") {
+				if !validOpenVPNToken(flag) {
 					return domain.Artifact{}, fmt.Errorf("invalid OpenVPN redirect-gateway flag")
 				}
 			}
-			if err := writeOpenVPNDirective(&b, "redirect-gateway", strings.Join(options.RedirectGatewayFlags, " ")); err != nil {
+			if err := writeOpenVPNDirective(&b, "redirect-gateway", options.RedirectGatewayFlags...); err != nil {
 				return domain.Artifact{}, err
 			}
 		}
@@ -302,7 +303,7 @@ func RenderOpenVPNClientProfile(endpoint domain.ClientEndpoint) (domain.Artifact
 			if typeName != "name" && typeName != "subject" {
 				return domain.Artifact{}, fmt.Errorf("unsupported OpenVPN certificate name type")
 			}
-			if err := writeOpenVPNDirective(&b, "verify-x509-name", tls.ServerName+" "+typeName); err != nil {
+			if err := writeOpenVPNDirective(&b, "verify-x509-name", tls.ServerName, typeName); err != nil {
 				return domain.Artifact{}, err
 			}
 		}
@@ -371,15 +372,15 @@ func RenderOpenVPNClientProfile(endpoint domain.ClientEndpoint) (domain.Artifact
 		if options.ReplayWindow != nil && *options.ReplayWindow != 0 {
 			window = *options.ReplayWindow
 		}
-		value := strconv.FormatUint(uint64(window), 10)
+		args := []string{strconv.FormatUint(uint64(window), 10)}
 		if options.ReplayWindowTime != "" {
 			seconds, err := openVPNProfileSeconds(options.ReplayWindowTime)
 			if err != nil || seconds == 0 || seconds > 600 || window > 65536 {
 				return domain.Artifact{}, fmt.Errorf("invalid OpenVPN replay window")
 			}
-			value += " " + strconv.FormatInt(seconds, 10)
+			args = append(args, strconv.FormatInt(seconds, 10))
 		}
-		if err := writeOpenVPNDirective(&b, "replay-window", value); err != nil {
+		if err := writeOpenVPNDirective(&b, "replay-window", args...); err != nil {
 			return domain.Artifact{}, err
 		}
 	}
@@ -457,13 +458,32 @@ func normalizeOpenVPNPeerFingerprint(value string) (string, error) {
 	return strings.Join(parts, ":"), nil
 }
 
-func writeOpenVPNDirective(b *strings.Builder, name, value string) error {
-	if name == "" || strings.TrimSpace(value) != value || strings.ContainsAny(value, "\x00\r\n") {
+func validOpenVPNToken(value string) bool {
+	if value == "" {
+		return false
+	}
+	for _, r := range value {
+		if r <= 0x20 || r == 0x7f || unicode.IsSpace(r) || r == '"' || r == '\'' || r == '\\' {
+			return false
+		}
+	}
+	return true
+}
+
+func writeOpenVPNDirective(b *strings.Builder, name string, args ...string) error {
+	if !validOpenVPNToken(name) || len(args) == 0 {
 		return fmt.Errorf("invalid OpenVPN directive value")
 	}
+	for _, arg := range args {
+		if !validOpenVPNToken(arg) {
+			return fmt.Errorf("invalid OpenVPN directive value")
+		}
+	}
 	b.WriteString(name)
-	b.WriteByte(' ')
-	b.WriteString(value)
+	for _, arg := range args {
+		b.WriteByte(' ')
+		b.WriteString(arg)
+	}
 	b.WriteByte('\n')
 	return nil
 }

@@ -17,6 +17,7 @@ import (
 	"routeweaver/internal/domain"
 	"routeweaver/internal/fleet"
 	"routeweaver/internal/render"
+	"routeweaver/internal/service"
 	"routeweaver/internal/store"
 )
 
@@ -60,6 +61,7 @@ type compiledInstanceResult struct {
 	DesiredManifest  *domain.PublishedManifest
 	Compares         []store.RecordCompare
 	Sets             []store.RecordSetCompare
+	Policies         map[string]service.EffectivePolicy
 	Nodes            map[string]domain.Node
 	Endpoints        map[string]domain.ManagedEndpoint
 	Hosts            map[string]domain.Host
@@ -734,7 +736,9 @@ func (h *server) compileInstanceDeploymentWithInventory(instanceID string, inv *
 		Diagnostics:    []string{},
 		NextManagedHop: map[string]string{},
 		PathSnapshots:  map[string]domain.ForwardingPath{},
+		Policies:       map[string]service.EffectivePolicy{},
 	}
+	now := time.Now().UTC()
 
 	var instances map[string]domain.CoreInstance
 	var endpoints map[string]domain.ManagedEndpoint
@@ -960,6 +964,9 @@ func (h *server) compileInstanceDeploymentWithInventory(instanceID string, inv *
 		principalCount := 0
 		for _, prog := range synthesized {
 			if prog.Instance.ID == instanceID {
+				if err := h.filterInstanceProgramPrincipals(proof, res.Policies, &prog, fp.ID, now); err != nil {
+					return nil, err
+				}
 				logicalPrograms = append(logicalPrograms, compiledLogicalProgram{
 					PathID:           fp.ID,
 					PathName:         fp.Name,
@@ -1193,4 +1200,110 @@ func sortedKeys(m map[string]string) []string {
 	}
 	slices.Sort(keys)
 	return keys
+}
+
+// filterInstanceProgramPrincipals revalidates every principal on an instance
+// program against live unrevoked grants and current account/service overview,
+// mirroring refreshFleetPrincipals so disabled, retired, expired,
+// quota-exhausted, or de-authorized users are excluded from compiled configs.
+func (h *server) filterInstanceProgramPrincipals(
+	proof *preparedFleet,
+	policies map[string]service.EffectivePolicy,
+	prog *domain.ServerProgram,
+	pathID string,
+	now time.Time,
+) error {
+	if len(prog.Principals) == 0 {
+		return nil
+	}
+	entriesByAccount := map[string][]PublicEntryGrant{}
+	overviewByAccount := map[string]Overview{}
+	accepted := make([]domain.ServerPrincipal, 0, len(prog.Principals))
+	for _, principal := range prog.Principals {
+		if !domain.ValidID(principal.AccountID) || !domain.ValidID(principal.SubjectID) {
+			continue
+		}
+		grants, cached := entriesByAccount[principal.AccountID]
+		if !cached {
+			rawEntries, err := h.fleetList(proof, store.TenantKind(principal.AccountID, "platform-entries"))
+			if err != nil {
+				return err
+			}
+			grants = make([]PublicEntryGrant, 0, len(rawEntries))
+			for _, raw := range rawEntries {
+				var g PublicEntryGrant
+				if err := json.Unmarshal(raw, &g); err != nil {
+					return err
+				}
+				grants = append(grants, g)
+			}
+			entriesByAccount[principal.AccountID] = grants
+		}
+		var grant *PublicEntryGrant
+		for idx := range grants {
+			g := &grants[idx]
+			if g.SubjectID == principal.SubjectID && g.CredentialVersion == principal.CredentialVersion && !g.Revoked {
+				grant = g
+				break
+			}
+		}
+		if grant == nil || grant.UserID != principal.AccountID {
+			continue
+		}
+		routeID := principal.RouteID
+		if routeID == "" {
+			routeID = pathID
+		}
+		if routeID != "" && (grant.RouteID != routeID || (grant.PublishedRouteID != "" && grant.PublishedRouteID != routeID)) {
+			continue
+		}
+		ov, cachedOv := overviewByAccount[principal.AccountID]
+		if !cachedOv {
+			var user domain.User
+			if err := h.fleetRead(proof, "users", principal.AccountID, &user, true); err != nil {
+				return err
+			}
+			var account store.Account
+			if err := h.fleetRead(proof, "accounts", principal.AccountID, &account, true); err != nil {
+				return err
+			}
+			var entitlement json.RawMessage
+			if err := h.fleetRead(proof, "entitlements", principal.AccountID, &entitlement, true); err != nil {
+				return err
+			}
+			if user.ID != principal.AccountID || !user.Enabled || account.Disabled || account.Retired {
+				overviewByAccount[principal.AccountID] = Overview{Status: "disabled"}
+				continue
+			}
+			var err error
+			ov, err = h.overview(principal.AccountID, now)
+			if err != nil {
+				return err
+			}
+			if ov.Service != nil {
+				var raw json.RawMessage
+				if err := h.fleetRead(proof, "services", ov.Service.ID, &raw, true); err != nil {
+					return err
+				}
+			}
+			overviewByAccount[principal.AccountID] = ov
+		}
+		if ov.Status != "active" {
+			continue
+		}
+		allowed := false
+		for _, r := range ov.Routes {
+			if r.ID == routeID {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
+			continue
+		}
+		policies[principal.AccountID] = ov.EffectivePolicy
+		accepted = append(accepted, principal)
+	}
+	prog.Principals = accepted
+	return nil
 }

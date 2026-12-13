@@ -1,6 +1,8 @@
 package managedsingbox
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -90,15 +92,29 @@ func (j *Journal) Finish(final entrypolicy.Snapshot) error {
 	return j.syncDir()
 }
 
+func (j *Journal) createTemp(name string) (string, *os.File, error) {
+	var suffix [8]byte
+	if _, err := rand.Read(suffix[:]); err != nil {
+		return "", nil, err
+	}
+	tmp := "." + name + "." + hex.EncodeToString(suffix[:]) + ".tmp"
+	f, err := j.root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return "", nil, err
+	}
+	return tmp, f, nil
+}
+
 func (j *Journal) createExclusive(name string, v any) error {
 	raw, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
-	f, err := j.root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	tmp, f, err := j.createTemp(name)
 	if err != nil {
 		return err
 	}
+	defer func() { _ = j.root.Remove(tmp) }()
 	if _, err = f.Write(raw); err != nil {
 		_ = f.Close()
 		return err
@@ -110,6 +126,12 @@ func (j *Journal) createExclusive(name string, v any) error {
 	if err = f.Close(); err != nil {
 		return err
 	}
+	if err = j.root.Link(tmp, name); err != nil {
+		return err
+	}
+	if err = j.root.Remove(tmp); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	return j.syncDir()
 }
 
@@ -118,11 +140,16 @@ func (j *Journal) writePrivate(name string, v any) error {
 	if err != nil {
 		return err
 	}
-	tmp := name + ".tmp"
-	f, err := j.root.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+	tmp, f, err := j.createTemp(name)
 	if err != nil {
 		return err
 	}
+	renamed := false
+	defer func() {
+		if !renamed {
+			_ = j.root.Remove(tmp)
+		}
+	}()
 	if _, err = f.Write(raw); err != nil {
 		_ = f.Close()
 		return err
@@ -137,6 +164,7 @@ func (j *Journal) writePrivate(name string, v any) error {
 	if err = j.root.Rename(tmp, name); err != nil {
 		return err
 	}
+	renamed = true
 	return j.syncDir()
 }
 

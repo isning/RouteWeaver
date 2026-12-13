@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
 import { usePortalHost } from "./portal-host";
+import { visibleFocusCandidates } from "./focus-candidates";
 import { ArrowLeft, X } from "lucide-react";
 import {
   useCallback,
@@ -600,6 +601,7 @@ export function TaskPage({
   const returnFocusPendingRef = useRef(false);
   const pendingTimerRef = useRef<number | null>(null);
   const previouslyOpenRef = useRef(false);
+  const closeAutoFocusHandledRef = useRef(false);
   useLayoutEffect(() => {
     if (open && !previouslyOpenRef.current) {
       openerRef.current =
@@ -617,7 +619,18 @@ export function TaskPage({
     closingScope: HTMLElement | null,
     allowPending: boolean,
   ): "restored" | "declined" | "pending" => {
-    const { returnFocusDestination, returnFocusFallback } = latest.current;
+    const { onCloseAutoFocus, returnFocusDestination, returnFocusFallback } =
+      latest.current;
+    if (!closeAutoFocusHandledRef.current) {
+      closeAutoFocusHandledRef.current = true;
+      if (onCloseAutoFocus) {
+        const event = new Event("closeAutoFocus", { cancelable: true });
+        onCloseAutoFocus(event);
+        if (event.defaultPrevented) {
+          return "declined";
+        }
+      }
+    }
     let target: HTMLElement | null = null;
     if (returnFocusDestination) {
       target = returnFocusDestination();
@@ -662,13 +675,15 @@ export function TaskPage({
   };
 
   const focusInitial = () => {
+    const body = sectionRef.current?.querySelector<HTMLElement>(
+      "[data-task-overlay-body]",
+    );
     const initial =
       latest.current.initialFocus?.() ??
-      sectionRef.current
-        ?.querySelector<HTMLElement>("[data-task-overlay-body]")
-        ?.querySelector<HTMLElement>(
-          "input:not([disabled]):not([type=hidden]), textarea:not([disabled]), select:not([disabled]), button:not([disabled]), [role=combobox]:not([aria-disabled=true])",
-        ) ??
+      (body ? visibleFocusCandidates(body)[0] : undefined) ??
+      (sectionRef.current
+        ? visibleFocusCandidates(sectionRef.current)[0]
+        : undefined) ??
       sectionRef.current?.querySelector<HTMLElement>(
         "button:not([disabled])",
       );
@@ -722,6 +737,7 @@ export function TaskPage({
       wasOpenRef.current = true;
       openingFocusActiveRef.current = true;
       returnFocusPendingRef.current = false;
+      closeAutoFocusHandledRef.current = false;
       if (
         typeof window !== "undefined" &&
         typeof navigator !== "undefined" &&
@@ -811,19 +827,24 @@ export function TaskPage({
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [open, pending]);
 
+  const setSectionRef = useCallback(
+    (node: HTMLElement | null) => {
+      sectionRef.current = node as HTMLDivElement | null;
+      if (node) lastSectionNodeRef.current = node as HTMLDivElement;
+      if (typeof contentRef === "function") contentRef(node as HTMLDivElement | null);
+      else if (contentRef) {
+        (contentRef as { current: HTMLDivElement | null }).current = node as HTMLDivElement | null;
+      }
+    },
+    [contentRef],
+  );
+
   if (!open && !keepMounted) return null;
 
   return (
     <section
       {...contentProps}
-      ref={(node) => {
-        sectionRef.current = node as HTMLDivElement | null;
-        if (node) lastSectionNodeRef.current = node as HTMLDivElement;
-        if (typeof contentRef === "function") contentRef(node as HTMLDivElement | null);
-        else if (contentRef) {
-          (contentRef as { current: HTMLDivElement | null }).current = node as HTMLDivElement | null;
-        }
-      }}
+      ref={setSectionRef}
       aria-labelledby={titleId}
       aria-describedby={description ? descriptionId : undefined}
       aria-busy={pending || undefined}

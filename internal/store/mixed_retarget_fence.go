@@ -278,7 +278,8 @@ func (s *Store) CompareMixedRetargetAndPutRecords(ctx context.Context, f *MixedR
 			w.Kind == "links" || w.Kind == "route-exit-receipts" ||
 			w.Kind == "entry-admission-bindings" ||
 			(strings.HasPrefix(w.Kind, "tenant/") && strings.HasSuffix(w.Kind, "/platform-entries")) ||
-			w.Kind == "issued-principal-credentials"
+			w.Kind == "issued-principal-credentials" ||
+			w.Kind == "audit"
 		if !allowed {
 			return ErrMixedRetargetUnavailable
 		}

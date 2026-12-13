@@ -130,7 +130,10 @@ func registerCRUD(api huma.API, s *store.Store, registry *render.Registry) {
 		if e := s.PutUser(v); e != nil {
 			return nil, huma.Error400BadRequest(e.Error())
 		}
-		st, _ := s.State()
+		st, err := s.State()
+		if err != nil {
+			return nil, huma.Error500InternalServerError("cannot load state")
+		}
 		for _, u := range st.Users {
 			if u.ID == v.ID {
 				return &UserOutput{Body: u}, nil
@@ -406,7 +409,7 @@ func registerCRUD(api huma.API, s *store.Store, registry *render.Registry) {
 					return nil, huma.Error500InternalServerError(e.Error())
 				}
 			} else if e := s.Delete(kind, in.ID); e != nil {
-				if e == store.ErrNotFound {
+				if errors.Is(e, store.ErrNotFound) {
 					return nil, huma.Error404NotFound("not found")
 				}
 				return nil, huma.Error409Conflict(e.Error())

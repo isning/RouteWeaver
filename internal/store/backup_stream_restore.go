@@ -62,7 +62,11 @@ func restoreBackupFresh(ctx context.Context, target string, key []byte, source *
 	if err != nil {
 		return err
 	}
-	defer func() { s.Close() }()
+	defer func() {
+		if s != nil {
+			_ = s.Close()
+		}
+	}()
 	before := sha256.New()
 	importRows := s.importBackup
 	exportRows := func(src *Store, emit func(BackupFrame) error) error { return src.exportBackup(ctx, l, emit) }
@@ -92,16 +96,18 @@ func restoreBackupFresh(ctx context.Context, target string, key []byte, source *
 	if err = s.Close(); err != nil {
 		return err
 	}
+	s = nil
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		return err
 	}
 	db.SetMaxOpenConns(1)
-	s, err = newStore(db, key)
+	reopened, err := newStore(db, key)
 	if err != nil {
 		db.Close()
 		return err
 	}
+	s = reopened
 	after := sha256.New()
 	if err = exportRows(s, func(f BackupFrame) error { return json.NewEncoder(after).Encode(f) }); err != nil {
 		return err

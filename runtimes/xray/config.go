@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 
+	applog "github.com/xtls/xray-core/app/log"
 	"github.com/xtls/xray-core/app/proxyman"
 	"github.com/xtls/xray-core/common/geodata"
 	xnet "github.com/xtls/xray-core/common/net"
@@ -21,6 +22,15 @@ import (
 	"github.com/xtls/xray-core/core"
 	"github.com/xtls/xray-core/infra/conf"
 	"github.com/xtls/xray-core/proxy/freedom"
+	xhttp "github.com/xtls/xray-core/proxy/http"
+	"github.com/xtls/xray-core/proxy/shadowsocks"
+	"github.com/xtls/xray-core/proxy/shadowsocks_2022"
+	"github.com/xtls/xray-core/proxy/socks"
+	"github.com/xtls/xray-core/proxy/trojan"
+	"github.com/xtls/xray-core/proxy/vless"
+	vlessinbound "github.com/xtls/xray-core/proxy/vless/inbound"
+	"github.com/xtls/xray-core/proxy/vmess"
+	vmessinbound "github.com/xtls/xray-core/proxy/vmess/inbound"
 	"github.com/xtls/xray-core/transport/internet"
 	xreality "github.com/xtls/xray-core/transport/internet/reality"
 	"github.com/xtls/xray-core/transport/internet/splithttp"
@@ -399,6 +409,10 @@ func collectAllowCIDRs(d entrypolicy.Descriptor) []string {
 }
 
 type rawConfigDocument struct {
+	Log struct {
+		Access string `json:"access"`
+		Error  string `json:"error"`
+	} `json:"log"`
 	API       json.RawMessage `json:"api"`
 	Reverse   json.RawMessage `json:"reverse"`
 	FakeDNS   json.RawMessage `json:"fakedns"`
@@ -778,13 +792,229 @@ func validateInbounds(raw rawConfigDocument, bindings map[string]entrypolicy.Bin
 }
 
 var (
-	receiverConfigType  = serial.GetMessageType((*proxyman.ReceiverConfig)(nil))
-	senderConfigType    = serial.GetMessageType((*proxyman.SenderConfig)(nil))
-	tlsConfigType       = serial.GetMessageType((*xtls.Config)(nil))
-	realityConfigType   = serial.GetMessageType((*xreality.Config)(nil))
-	splithttpConfigType = serial.GetMessageType((*splithttp.Config)(nil))
-	freedomConfigType   = serial.GetMessageType((*freedom.Config)(nil))
+	logConfigType                  = serial.GetMessageType((*applog.Config)(nil))
+	receiverConfigType             = serial.GetMessageType((*proxyman.ReceiverConfig)(nil))
+	senderConfigType               = serial.GetMessageType((*proxyman.SenderConfig)(nil))
+	tlsConfigType                  = serial.GetMessageType((*xtls.Config)(nil))
+	realityConfigType              = serial.GetMessageType((*xreality.Config)(nil))
+	splithttpConfigType            = serial.GetMessageType((*splithttp.Config)(nil))
+	freedomConfigType              = serial.GetMessageType((*freedom.Config)(nil))
+	vlessInboundConfigType         = serial.GetMessageType((*vlessinbound.Config)(nil))
+	vlessAccountType               = serial.GetMessageType((*vless.Account)(nil))
+	vmessInboundConfigType         = serial.GetMessageType((*vmessinbound.Config)(nil))
+	vmessAccountType               = serial.GetMessageType((*vmess.Account)(nil))
+	trojanServerConfigType         = serial.GetMessageType((*trojan.ServerConfig)(nil))
+	trojanAccountType              = serial.GetMessageType((*trojan.Account)(nil))
+	shadowsocksServerConfigType    = serial.GetMessageType((*shadowsocks.ServerConfig)(nil))
+	shadowsocksAccountType         = serial.GetMessageType((*shadowsocks.Account)(nil))
+	shadowsocks2022MultiConfigType = serial.GetMessageType((*shadowsocks_2022.MultiUserServerConfig)(nil))
+	shadowsocks2022AccountType     = serial.GetMessageType((*shadowsocks_2022.Account)(nil))
+	socksServerConfigType          = serial.GetMessageType((*socks.ServerConfig)(nil))
+	httpServerConfigType           = serial.GetMessageType((*xhttp.ServerConfig)(nil))
 )
+
+func isAllowedXrayLogTarget(target string) bool {
+	switch target {
+	case "", "none", "stdout", "stderr":
+		return true
+	default:
+		return false
+	}
+}
+
+func inspectCompiledInboundProxy(tag string, ps *serial.TypedMessage, bindings map[string]entrypolicy.Binding, seen map[string]bool) error {
+	if ps == nil {
+		return errors.New("missing compiled inbound proxy settings")
+	}
+	identities := map[string]bool{}
+	credentials := map[string]bool{}
+	bindIdentity := func(subject, cred string) error {
+		if subject == "" || identities[subject] {
+			return errors.New("duplicate or missing compiled authenticated identity")
+		}
+		identities[subject] = true
+		if cred == "" || credentials[cred] {
+			return errors.New("missing or duplicate compiled credential")
+		}
+		credentials[cred] = true
+		key := tag + "\x00" + subject
+		if _, ok := bindings[key]; !ok || seen[key] {
+			return errors.New("compiled authenticated identity has no unique policy mapping")
+		}
+		seen[key] = true
+		return nil
+	}
+
+	switch ps.Type {
+	case vlessInboundConfigType:
+		var cfg vlessinbound.Config
+		if err := proto.Unmarshal(ps.Value, &cfg); err != nil {
+			return err
+		}
+		if cfg.Decryption == "" {
+			return errors.New("managed VLESS requires decryption setting")
+		}
+		if len(cfg.Fallbacks) > 0 {
+			return errors.New("inbound fallbacks unsupported on managed path")
+		}
+		if len(cfg.Users) == 0 {
+			return errors.New("managed inbound requires authenticated users")
+		}
+		for _, u := range cfg.Users {
+			if u == nil || u.Account == nil || u.Account.Type != vlessAccountType {
+				return errors.New("invalid compiled VLESS account")
+			}
+			var acct vless.Account
+			if err := proto.Unmarshal(u.Account.Value, &acct); err != nil {
+				return err
+			}
+			if acct.Reverse != nil {
+				return errors.New("reverse users are unsupported")
+			}
+			if !isValidVisionFlow(acct.Flow) {
+				return errors.New("unsupported VLESS flow")
+			}
+			if err := bindIdentity(u.Email, acct.Id); err != nil {
+				return err
+			}
+		}
+	case vmessInboundConfigType:
+		var cfg vmessinbound.Config
+		if err := proto.Unmarshal(ps.Value, &cfg); err != nil {
+			return err
+		}
+		if len(cfg.User) == 0 {
+			return errors.New("managed inbound requires authenticated users")
+		}
+		for _, u := range cfg.User {
+			if u == nil || u.Account == nil || u.Account.Type != vmessAccountType {
+				return errors.New("invalid compiled VMess account")
+			}
+			var acct vmess.Account
+			if err := proto.Unmarshal(u.Account.Value, &acct); err != nil {
+				return err
+			}
+			if err := bindIdentity(u.Email, acct.Id); err != nil {
+				return err
+			}
+		}
+	case trojanServerConfigType:
+		var cfg trojan.ServerConfig
+		if err := proto.Unmarshal(ps.Value, &cfg); err != nil {
+			return err
+		}
+		if len(cfg.Fallbacks) > 0 {
+			return errors.New("inbound fallbacks unsupported on managed path")
+		}
+		if len(cfg.Users) == 0 {
+			return errors.New("managed inbound requires authenticated users")
+		}
+		for _, u := range cfg.Users {
+			if u == nil || u.Account == nil || u.Account.Type != trojanAccountType {
+				return errors.New("invalid compiled Trojan account")
+			}
+			var acct trojan.Account
+			if err := proto.Unmarshal(u.Account.Value, &acct); err != nil {
+				return err
+			}
+			if err := bindIdentity(u.Email, acct.Password); err != nil {
+				return err
+			}
+		}
+	case shadowsocksServerConfigType:
+		var cfg shadowsocks.ServerConfig
+		if err := proto.Unmarshal(ps.Value, &cfg); err != nil {
+			return err
+		}
+		if len(cfg.Network) != 1 || cfg.Network[0] != xnet.Network_TCP {
+			return errors.New("managed Shadowsocks requires tcp network only")
+		}
+		if len(cfg.Users) == 0 {
+			return errors.New("managed Shadowsocks requires per-principal clients")
+		}
+		for _, u := range cfg.Users {
+			if u == nil || u.Account == nil || u.Account.Type != shadowsocksAccountType {
+				return errors.New("invalid compiled Shadowsocks account")
+			}
+			var acct shadowsocks.Account
+			if err := proto.Unmarshal(u.Account.Value, &acct); err != nil {
+				return err
+			}
+			switch acct.CipherType {
+			case shadowsocks.CipherType_AES_128_GCM,
+				shadowsocks.CipherType_AES_256_GCM,
+				shadowsocks.CipherType_CHACHA20_POLY1305,
+				shadowsocks.CipherType_XCHACHA20_POLY1305:
+			default:
+				return errors.New("managed legacy Shadowsocks client requires valid AEAD method")
+			}
+			if err := bindIdentity(u.Email, acct.Password); err != nil {
+				return err
+			}
+		}
+	case shadowsocks2022MultiConfigType:
+		var cfg shadowsocks_2022.MultiUserServerConfig
+		if err := proto.Unmarshal(ps.Value, &cfg); err != nil {
+			return err
+		}
+		if len(cfg.Network) != 1 || cfg.Network[0] != xnet.Network_TCP {
+			return errors.New("managed Shadowsocks requires tcp network only")
+		}
+		if !isSS2022MultiUserCipher(cfg.Method) || cfg.Key == "" {
+			return errors.New("managed SS2022 inbound requires supported cipher and server key")
+		}
+		if len(cfg.Users) == 0 {
+			return errors.New("managed Shadowsocks requires per-principal clients")
+		}
+		for _, u := range cfg.Users {
+			if u == nil || u.Account == nil || u.Account.Type != shadowsocks2022AccountType {
+				return errors.New("invalid compiled SS2022 account")
+			}
+			var acct shadowsocks_2022.Account
+			if err := proto.Unmarshal(u.Account.Value, &acct); err != nil {
+				return err
+			}
+			if err := bindIdentity(u.Email, acct.Key); err != nil {
+				return err
+			}
+		}
+	case socksServerConfigType:
+		var cfg socks.ServerConfig
+		if err := proto.Unmarshal(ps.Value, &cfg); err != nil {
+			return err
+		}
+		if cfg.AuthType != socks.AuthType_PASSWORD || cfg.UdpEnabled || len(cfg.Accounts) == 0 {
+			return errors.New("managed SOCKS requires password auth, udp=false, and accounts")
+		}
+		for user, pass := range cfg.Accounts {
+			if pass == "" {
+				return errors.New("managed SOCKS account requires password")
+			}
+			if err := bindIdentity(user, user+"\x00"+pass); err != nil {
+				return err
+			}
+		}
+	case httpServerConfigType:
+		var cfg xhttp.ServerConfig
+		if err := proto.Unmarshal(ps.Value, &cfg); err != nil {
+			return err
+		}
+		if cfg.AllowTransparent || len(cfg.Accounts) == 0 {
+			return errors.New("managed HTTP requires non-transparent accounts")
+		}
+		for user, pass := range cfg.Accounts {
+			if pass == "" {
+				return errors.New("managed HTTP account requires password")
+			}
+			if err := bindIdentity(user, user+"\x00"+pass); err != nil {
+				return err
+			}
+		}
+	default:
+		return errors.New("unsupported compiled inbound proxy protocol")
+	}
+	return nil
+}
 
 func inspectStreamConfig(sc *internet.StreamConfig, inbound bool, protocol string, depth int) error {
 	if sc == nil {
@@ -875,9 +1105,21 @@ func inspectStreamConfig(sc *internet.StreamConfig, inbound bool, protocol strin
 // Upstream Xray 26.10.31 applies defaultBlockPrivateRule on freedom for proxy
 // inbounds, so approved private/loopback CIDRs from entry-policy.json must be
 // explicitly appended without mutating the operator's on-disk config.json.
-func inspectAndSyncBuiltConfig(out *core.Config, allowCIDRs []string) error {
+func inspectAndSyncBuiltConfig(out *core.Config, allowCIDRs []string, bindings map[string]entrypolicy.Binding) error {
 	if len(out.Inbound) == 0 {
 		return errors.New("no compiled managed inbounds")
+	}
+	for _, app := range out.App {
+		if app == nil || app.Type != logConfigType {
+			continue
+		}
+		var lc applog.Config
+		if err := proto.Unmarshal(app.Value, &lc); err != nil {
+			return err
+		}
+		if !isAllowedXrayLogTarget(lc.AccessLogPath) || !isAllowedXrayLogTarget(lc.ErrorLogPath) {
+			return errors.New("managed xray forbids file log targets")
+		}
 	}
 	var cidrRules []*geodata.IPRule
 	if len(allowCIDRs) > 0 {
@@ -887,7 +1129,13 @@ func inspectAndSyncBuiltConfig(out *core.Config, allowCIDRs []string) error {
 			return fmt.Errorf("invalid destination policy CIDRs for native freedom sync: %w", err)
 		}
 	}
+	seenTags := map[string]bool{}
+	seenBindings := map[string]bool{}
 	for _, in := range out.Inbound {
+		if seenTags[in.Tag] || !identifier.MatchString(in.Tag) {
+			return errors.New("duplicate or invalid compiled inbound tag")
+		}
+		seenTags[in.Tag] = true
 		if in.ReceiverSettings == nil || in.ReceiverSettings.Type != receiverConfigType {
 			return errors.New("missing receiver configuration")
 		}
@@ -918,6 +1166,12 @@ func inspectAndSyncBuiltConfig(out *core.Config, allowCIDRs []string) error {
 			return err
 		}
 		in.ReceiverSettings = serial.ToTypedMessage(&rc)
+		if err := inspectCompiledInboundProxy(in.Tag, in.ProxySettings, bindings, seenBindings); err != nil {
+			return err
+		}
+	}
+	if len(seenBindings) != len(bindings) {
+		return errors.New("compiled inbound identities do not cover all policy bindings")
 	}
 	for _, outbound := range out.Outbound {
 		protoTag := ""
@@ -978,6 +1232,9 @@ func build(native []byte, d entrypolicy.Descriptor) (*core.Config, error) {
 	if dec.Decode(new(any)) != io.EOF {
 		return nil, errors.New("trailing native JSON data")
 	}
+	if !isAllowedXrayLogTarget(raw.Log.Access) || !isAllowedXrayLogTarget(raw.Log.Error) {
+		return nil, errors.New("managed xray forbids file log targets")
+	}
 	if len(raw.API) > 0 || len(raw.Reverse) > 0 || len(raw.FakeDNS) > 0 {
 		return nil, errors.New("dynamic inbound, reverse or fakedns APIs unsupported on managed path")
 	}
@@ -995,7 +1252,7 @@ func build(native []byte, d entrypolicy.Descriptor) (*core.Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("native config rejected: %w", err)
 	}
-	if err := inspectAndSyncBuiltConfig(out, collectAllowCIDRs(d)); err != nil {
+	if err := inspectAndSyncBuiltConfig(out, collectAllowCIDRs(d), bindings); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -1036,11 +1293,11 @@ func validateJSONToken(dec *json.Decoder, tok json.Token, depth int) error {
 			if !ok {
 				return errors.New("invalid native JSON object key")
 			}
-			lower := strings.ToLower(key)
-			if _, dup := seen[lower]; dup {
+			folded := foldJSONKey(key)
+			if _, dup := seen[folded]; dup {
 				return fmt.Errorf("duplicate or case-variant JSON key %q", key)
 			}
-			seen[lower] = struct{}{}
+			seen[folded] = struct{}{}
 			vTok, err := dec.Token()
 			if err != nil {
 				return fmt.Errorf("invalid native JSON: %w", err)
@@ -1070,4 +1327,21 @@ func validateJSONToken(dec *json.Decoder, tok json.Token, depth int) error {
 		}
 	}
 	return nil
+}
+
+func foldJSONKey(key string) string {
+	lower := strings.ToLower(key)
+	if !strings.ContainsAny(lower, "ſK") {
+		return lower
+	}
+	return strings.Map(func(r rune) rune {
+		switch r {
+		case 'ſ': // Latin small letter long s folds to 's' under strings.EqualFold
+			return 's'
+		case 'K': // Kelvin sign folds to 'k' under strings.EqualFold
+			return 'k'
+		default:
+			return r
+		}
+	}, lower)
 }

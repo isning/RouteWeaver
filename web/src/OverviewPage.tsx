@@ -18,7 +18,7 @@ import { ArrowRight, RefreshCw } from "lucide-react";
 import { request, list } from "./api";
 import { policyStatus, policyStatusLabel } from "./access-policy-model";
 import { quotaForecastText } from "./quota-forecast";
-import type { Overview, Output, Profile } from "./types";
+import type { Overview, Output } from "./types";
 import { bytesLabel, dateLabel } from "./model";
 import { InlineEmpty, PageHeader, QueryState } from "./components";
 import { WorkspaceHistoryContext } from "./SubscriptionContext";
@@ -86,10 +86,6 @@ export function OverviewPage() {
     queryKey: ["overview"],
     queryFn: () => request<Overview>("/me/overview"),
     refetchInterval: query => query.state.data?.quotaForecast?.available === true ? 60_000 : false,
-  });
-  const profiles = useQuery({
-    queryKey: ["profiles"],
-    queryFn: () => list<Profile>("/me/profiles"),
   });
   const outputs = useQuery({
     queryKey: ["outputs"],

@@ -545,10 +545,7 @@ func validateTUICListenerOptions(endpoint ManagedEndpoint) error {
 	return nil
 }
 
-func ValidateManagedEndpoint(endpoint ManagedEndpoint) error {
-	if err := ValidateListenerCredentialOwnership(endpoint); err != nil {
-		return err
-	}
+func validateManagedEndpointNonCredentialOptions(endpoint ManagedEndpoint) error {
 	if err := validateAnyTLSPaddingScheme(endpoint); err != nil {
 		return err
 	}
@@ -579,7 +576,14 @@ func ValidateManagedEndpoint(endpoint ManagedEndpoint) error {
 	if endpoint.Connection.Multiplex != nil {
 		return fmt.Errorf("listener multiplex belongs on the listener, not its connection")
 	}
-	if err := ValidateListenerTransport(endpoint.Connection); err != nil {
+	return ValidateListenerTransport(endpoint.Connection)
+}
+
+func ValidateManagedEndpoint(endpoint ManagedEndpoint) error {
+	if err := ValidateListenerCredentialOwnership(endpoint); err != nil {
+		return err
+	}
+	if err := validateManagedEndpointNonCredentialOptions(endpoint); err != nil {
 		return err
 	}
 	if endpoint.Authentication == "" {

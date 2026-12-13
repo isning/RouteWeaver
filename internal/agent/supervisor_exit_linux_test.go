@@ -277,3 +277,32 @@ func TestSupervisorActivateClosesLogWritersOnSetupAndStartError(t *testing.T) {
 		}
 	})
 }
+
+func TestSupervisorStopPersistsAbsentWhenProcessAlreadyDead(t *testing.T) {
+	cmd, supervisor, root, done := supervisorExitFixture(t, true, nil)
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("owned child was not reaped")
+	}
+	var before processRecord
+	if err := readJSON(processFile(root), &before); err != nil {
+		t.Fatal(err)
+	}
+	if before.Absent {
+		t.Fatal("expected processRecord.Absent to be false before Stop")
+	}
+	if err := supervisor.Stop(context.Background(), root); err != nil {
+		t.Fatalf("Stop failed on already-dead process: %v", err)
+	}
+	var after processRecord
+	if err := readJSON(processFile(root), &after); err != nil {
+		t.Fatal(err)
+	}
+	if !after.Absent {
+		t.Fatal("expected Stop to persist processRecord.Absent=true when process is already dead")
+	}
+}

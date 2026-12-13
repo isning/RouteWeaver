@@ -74,7 +74,7 @@ func TestAdmissionUnionCountsNormalizedIPsAcrossEntriesAndDurablyRenews(t *testi
 	if e != nil || !renew.Allowed || renew.LeaseID != first.LeaseID {
 		t.Fatalf("durable renewal %+v %v", renew, e)
 	}
-	insights, e := secondStore.UsageInsightsContext(context.Background(), "account", time.Time{}, now.Add(10*time.Second))
+	insights, _, _, e := secondStore.UserInsightsContext(context.Background(), "account", now.Add(10*time.Second))
 	if e != nil || !insights.Admission.Available || len(insights.Admission.Connections) != 1 {
 		t.Fatalf("renewal insight %+v %v", insights.Admission, e)
 	}

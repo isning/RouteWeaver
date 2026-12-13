@@ -156,8 +156,6 @@ func (h *server) registerSubscriptionDevice(w http.ResponseWriter, r *http.Reque
 	if output.DeviceLimit == 0 || r.Method == http.MethodHead {
 		return true
 	}
-	w.Header().Set("X-Hwid-Active", "true")
-	w.Header().Set("X-Hwid-Limit", strconv.Itoa(output.DeviceLimit))
 	values := r.Header.Values("X-HWID")
 	raw := ""
 	if len(values) == 1 {
@@ -187,17 +185,7 @@ func (h *server) registerSubscriptionDevice(w http.ResponseWriter, r *http.Reque
 			fail(w, http.StatusServiceUnavailable, "subscription device limit could not be checked")
 			return false
 		}
-		// Records created before the fingerprint was persisted cannot match a
-		// client ID. Discard those unverifiable slots when a client registers.
-		if len(set.Devices) > 0 {
-			valid := make([]subscriptionDeviceRecord, 0, len(set.Devices))
-			for _, device := range set.Devices {
-				if device.Fingerprint != "" {
-					valid = append(valid, device)
-				}
-			}
-			set.Devices = valid
-		}
+		
 		now := time.Now().UTC()
 		found := false
 		for index := range set.Devices {
@@ -211,6 +199,8 @@ func (h *server) registerSubscriptionDevice(w http.ResponseWriter, r *http.Reque
 			osVersion := boundedHeader(r.Header.Get("X-OS-Version"), 64)
 			model := boundedHeader(r.Header.Get("X-Device-Model"), 128)
 			if now.Sub(device.LastSeen) < 5*time.Minute && device.UserAgent == userAgent && device.OS == osName && device.OSVersion == osVersion && device.Model == model {
+				w.Header().Set("X-Hwid-Active", "true")
+				w.Header().Set("X-Hwid-Limit", strconv.Itoa(output.DeviceLimit))
 				return true
 			}
 			device.LastSeen, device.UserAgent = now, userAgent
@@ -235,6 +225,8 @@ func (h *server) registerSubscriptionDevice(w http.ResponseWriter, r *http.Reque
 			{Kind: kind, ID: output.ID, Expected: expectedSet},
 		}
 		if err := h.s.CompareAndPutRecords(compares, []store.RecordWrite{{Kind: kind, ID: output.ID, Value: set}}); err == nil {
+			w.Header().Set("X-Hwid-Active", "true")
+			w.Header().Set("X-Hwid-Limit", strconv.Itoa(output.DeviceLimit))
 			return true
 		} else if !errors.Is(err, store.ErrConflict) {
 			w.Header().Set("Retry-After", "5")

@@ -13,7 +13,7 @@ export function SearchField({ value, onValueChange, className, ref, disabled, ..
   "aria-label": string;
 }) {
   const input = useRef<HTMLInputElement>(null);
-  useImperativeHandle(ref, () => input.current!);
+  useImperativeHandle(ref, () => input.current!, []);
   return (
     <InputGroup className={cn("resource-search h-auto min-h-11 sm:min-h-9", className)}>
       <InputGroupAddon><Search aria-hidden="true" /></InputGroupAddon>

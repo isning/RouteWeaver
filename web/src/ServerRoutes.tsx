@@ -1829,7 +1829,7 @@ export function ServerRouteEditor({
                                   max={9223372036854}
                                   placeholder="留空表示不检查"
                                   value={p.tls?.reality?.maxTimeDifferenceMs ?? ""}
-                                  onChange={(e) => updateReality(index, { maxTimeDifferenceMs: Number(e.target.value) || undefined })}
+                                  onChange={(e) => updateReality(index, { maxTimeDifferenceMs: e.target.value === "" ? undefined : Number(e.target.value) })}
                                 />
                               </label>
                             </div>

@@ -446,9 +446,6 @@ func RestoreSet(ctx context.Context, dir, password, target string, key []byte, l
 			return ErrInvalid
 		}
 	}
-	if !filepath.IsAbs(target) || len(key) != 32 {
-		return errors.New("absolute fresh database target and 32-byte master key required")
-	}
 	if e := checkSetFreeSpace(filepath.Dir(target), 8*l.TotalBytes+(128<<20)); e != nil {
 		return e
 	}

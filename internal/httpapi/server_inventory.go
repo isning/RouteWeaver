@@ -82,7 +82,7 @@ func (h *server) saveInventory(w http.ResponseWriter, r *http.Request, kind stri
 			return
 		}
 		if e := domain.ValidateManagedEndpoint(v); e != nil {
-			storeError(w, e)
+			fail(w, 400, e.Error())
 			return
 		}
 		if e := validateProtocolEndpointTarget(v, instance); e != nil {

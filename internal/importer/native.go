@@ -200,8 +200,10 @@ func parseNative(data []byte, format string) ([]candidate, []Diagnostic, error) 
 	}
 	var endpointRows []json.RawMessage
 	if format == "sing-box" {
-		if raw, ok := root["endpoints"]; ok && json.Unmarshal(raw, &endpointRows) != nil {
-			return nil, nil, ErrInput
+		if raw, ok := root["endpoints"]; ok {
+			if json.Unmarshal(raw, &endpointRows) != nil || len(endpointRows) > 10000 || len(rows)+len(endpointRows) > 10000 {
+				return nil, nil, ErrInput
+			}
 		}
 	}
 	warnings := []Diagnostic{}

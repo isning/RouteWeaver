@@ -201,6 +201,10 @@ func (s *ProcessSupervisor) Stop(ctx context.Context, root string) error {
 		return err
 	}
 	if !alive {
+		if !p.Absent {
+			p.Absent = true
+			return writeJSON(processFile(root), p)
+		}
 		return nil
 	}
 	// Open a stable kernel process handle BEFORE final identity verification.
@@ -215,6 +219,10 @@ func (s *ProcessSupervisor) Stop(ctx context.Context, root string) error {
 		return err
 	}
 	if !alive {
+		if !p.Absent {
+			p.Absent = true
+			return writeJSON(processFile(root), p)
+		}
 		return nil
 	}
 	if err = unix.PidfdSendSignal(pidfd, syscall.SIGTERM, nil, 0); err != nil && !errors.Is(err, syscall.ESRCH) {

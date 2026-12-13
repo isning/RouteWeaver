@@ -18,10 +18,8 @@ multipart files, without base64 or whole-archive JSON copies.
   endpoint deadlines, one-operation concurrency, preview receipts, and explicit
   restore confirmation. Existing administrator authorization and session CSRF
   still run before these handlers.
-- `Create`/`Preview` and the Snapshot interface remain **v1 compatibility APIs**,
-  with their original 16 MiB archive / 15 MiB snapshot / 100,000-row limits. New
-  HTTP exports use v2. `PreviewStream` imports both v1 and v2, including formatted
-  v1 JSON; v1 still uses bounded in-memory decoding, not the larger stream limits.
+- `PreviewStream` accepts v2 streams only, and `RestoreSet` accepts v3 backup
+  sets only.
 
 ## Encryption and format
 

@@ -364,7 +364,11 @@ func (h *server) failFleetTarget(record fleetRecord, targetID, requestID, code, 
 	now := time.Now().UTC()
 	target.Attempts = append(target.Attempts, fleet.Attempt{Number: len(target.Attempts) + 1, RequestID: requestID, Status: "failed", Code: code, Detail: fleetFailureDetail(code), QueuedAt: now})
 	target.Status = "failed"
-	auditID := fmt.Sprintf("fleet-failure-%d", now.UnixNano())
+	auditToken, e := auth.Token()
+	if e != nil {
+		return e
+	}
+	auditID := "fleet-failure-" + auditToken
 	audit := store.AuditEvent{ID: auditID, ActorID: actor, Action: "fleet.target.failed", TargetID: record.Batch.ID + "/" + targetID, At: now}
 	return h.s.CompareAndPutRecords([]store.RecordCompare{{Kind: "fleet-batches", ID: record.Batch.ID, Expected: json.RawMessage(original)}}, []store.RecordWrite{{Kind: "fleet-batches", ID: record.Batch.ID, Value: record}, {Kind: "audit", ID: audit.ID, Value: audit}})
 }

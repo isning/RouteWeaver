@@ -70,9 +70,6 @@ func (s *insightSum) value() (InsightUsage, error) {
 	return InsightUsage{s.raw.Int64(), n.Int64()}, nil
 }
 
-func (s *Store) UsageInsightsContext(ctx context.Context, user string, cycleStart, now time.Time) (UsageInsights, error) {
-	return s.usageInsightsContext(ctx, user, cycleStart, now, nil, 14)
-}
 func (s *Store) UserInsightsContext(ctx context.Context, user string, now time.Time, window ...int) (UsageInsights, service.EffectivePolicy, service.CycleWindow, error) {
 	count := 14
 	if len(window) > 0 {

@@ -163,7 +163,11 @@ func (h *server) registerAgent(r chi.Router) {
 			counterBatch.Samples = append(counterBatch.Samples, store.CounterSample{LedgerMode: sample.LedgerMode, SampleID: sample.SampleID, CounterEpoch: sample.CounterEpoch, SubjectID: sample.SubjectID, RouteID: sample.RouteID, PolicyRevision: sample.PolicyRevision, CycleID: sample.CycleID, MeasurementLayer: sample.MeasurementLayer, CumulativeBytes: sample.CumulativeBytes, UploadBytes: sample.UploadBytes, DownloadBytes: sample.DownloadBytes, DirectionsKnown: sample.DirectionsKnown, ObservedAt: sample.ObservedAt})
 		}
 		if e := h.s.AcceptCounterBatch(counterBatch, batch); e != nil {
-			fail(w, 409, e.Error())
+			if isCounterBatchConflict(e) {
+				fail(w, 409, e.Error())
+				return
+			}
+			fail(w, http.StatusInternalServerError, "cannot record usage batch")
 			return
 		}
 		receipt := controlprotocol.MeterReceipt{StreamEpoch: batch.StreamEpoch, Sequence: batch.Sequence, Digest: batch.Digest}
@@ -253,9 +257,37 @@ func (h *server) registerAgentAdmin(r chi.Router) {
 			storeError(w, err)
 			return
 		}
+		var instRaw json.RawMessage
+		if e := h.s.Get("core-instances", in.InstanceID, &instRaw); e != nil {
+			if errors.Is(e, store.ErrNotFound) {
+				fail(w, 400, "instance does not belong to this host")
+				return
+			}
+			storeError(w, e)
+			return
+		}
 		var instance domain.CoreInstance
-		if e := h.s.Get("core-instances", in.InstanceID, &instance); e != nil || instance.HostID != in.NodeID {
+		if e := json.Unmarshal(instRaw, &instance); e != nil {
+			storeError(w, e)
+			return
+		}
+		if instance.HostID != in.NodeID {
 			fail(w, 400, "instance does not belong to this host")
+			return
+		}
+		var prevEnrollRaw json.RawMessage
+		var prevEnrollExpected any
+		var previous Enrollment
+		hasPrevious := false
+		if e := h.s.Get("instance-enrollments", in.InstanceID, &prevEnrollRaw); e == nil {
+			prevEnrollExpected = prevEnrollRaw
+			if e := json.Unmarshal(prevEnrollRaw, &previous); e != nil {
+				storeError(w, e)
+				return
+			}
+			hasPrevious = true
+		} else if !errors.Is(e, store.ErrNotFound) {
+			storeError(w, e)
 			return
 		}
 		token, e := auth.Token()
@@ -269,20 +301,22 @@ func (h *server) registerAgentAdmin(r chi.Router) {
 			return
 		}
 		v := Enrollment{Scope: controlprotocol.Scope{NodeID: in.NodeID, InstanceID: in.InstanceID, EnrollmentEpoch: "enr_" + epoch}, TokenDigest: auth.Digest(token), ExpiresAt: in.ExpiresAt}
-		if e = h.s.UpdateRecords("instance-enrollments", in.InstanceID, func(old json.RawMessage) ([]store.RecordWrite, error) {
-			writes := []store.RecordWrite{}
-			if len(old) > 0 {
-				var previous Enrollment
-				if err := json.Unmarshal(old, &previous); err != nil {
-					return nil, err
-				}
-				previous.Revoked = true
-				writes = append(writes, store.RecordWrite{Kind: "agent-enrollments", ID: previous.TokenDigest, Value: previous})
-			}
-			writes = append(writes, store.RecordWrite{Kind: "agent-enrollments", ID: v.TokenDigest, Value: v}, store.RecordWrite{Kind: "instance-enrollments", ID: in.InstanceID, Value: v})
-			return writes, nil
-		}); e != nil {
-			fail(w, 500, "cannot replace enrollment")
+		compares := []store.RecordCompare{
+			{Kind: "host-enrollments", ID: in.NodeID, Expected: nil},
+			{Kind: "core-instances", ID: in.InstanceID, Expected: instRaw},
+			{Kind: "instance-enrollments", ID: in.InstanceID, Expected: prevEnrollExpected},
+		}
+		writes := []store.RecordWrite{}
+		if hasPrevious {
+			previous.Revoked = true
+			writes = append(writes, store.RecordWrite{Kind: "agent-enrollments", ID: previous.TokenDigest, Value: previous})
+		}
+		writes = append(writes,
+			store.RecordWrite{Kind: "agent-enrollments", ID: v.TokenDigest, Value: v},
+			store.RecordWrite{Kind: "instance-enrollments", ID: in.InstanceID, Value: v},
+		)
+		if e = h.s.CompareAndPutRecords(compares, writes); e != nil {
+			storeError(w, e)
 			return
 		}
 		writeJSON(w, 201, map[string]any{"scope": v.Scope, "token": token, "expiresAt": v.ExpiresAt})
@@ -321,11 +355,51 @@ func (h *server) registerAgentAdmin(r chi.Router) {
 			storeError(w, e)
 			return
 		}
-		if compiled, err := h.compileInstanceDeployment(id); err == nil {
+		compiled, err := h.compileInstanceDeployment(id)
+		if err != nil {
+			if !errors.Is(err, store.ErrNotFound) {
+				storeError(w, err)
+				return
+			}
+		} else {
 			listeners, outbounds, _ := buildMaterializedInstanceViews(compiled)
 			out.MaterializedListeners = listeners
 			out.MaterializedOutbounds = outbounds
 		}
 		writeJSON(w, 200, out)
 	})
+}
+
+func isCounterBatchConflict(err error) bool {
+	if errors.Is(err, store.ErrConflict) {
+		return true
+	}
+	msg := err.Error()
+	for _, known := range []string{
+		"invalid counter batch",
+		"conflicting meter replay",
+		"terminal replay differs",
+		"meter sequence gap",
+		"invalid counter sample",
+		"duplicate sample id",
+		"verified meter binding required",
+		"directional counters",
+		"directional byte values",
+		"directional counter decreased",
+		"sing-box native counter",
+		"Xray native counter",
+		"meter ledger mode differs",
+		"counter decreased",
+		"counter delta exceeds",
+		"counter observation order",
+		"conflicting native cycle binding",
+		"bound immutable rate revision is missing",
+		"terminal evidence",
+		"terminal custody",
+	} {
+		if strings.Contains(msg, known) {
+			return true
+		}
+	}
+	return false
 }

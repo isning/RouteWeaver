@@ -99,7 +99,7 @@ export function ServerConnectorConnectionDialog({ program, schemaVersion, connec
     !!initial.tlsCaPem ||
     !!handshakeTimeout ||
     !!initial.tlsHandshakeTimeoutSeconds ||
-    (singBox && !original?.via) ||
+    (singBox && !currentVia) ||
     !!original?.connectTimeoutSeconds ||
     supportsRoutingMark ||
     !!original?.routingMark ||
@@ -465,7 +465,7 @@ export function ServerConnectorConnectionDialog({ program, schemaVersion, connec
           <NumericInput min={1} max={120} placeholder="核心默认" />
         </AppField>
       )}
-      {(singBox && !original?.via || !!original?.connectTimeoutSeconds) && (
+      {(singBox && !currentVia || !!original?.connectTimeoutSeconds) && (
         <AppField name="connectTimeoutSeconds" label="连接超时（秒）" trigger="onValueChange"
           rules={[{ type: "integer", min: 0, max: 2147483647 }]}>
           <NumericInput min={0} max={2147483647} placeholder="核心默认" />
@@ -491,7 +491,7 @@ export function ServerConnectorConnectionDialog({ program, schemaVersion, connec
           <Input placeholder="由系统选择" />
         </AppField>
       )}
-      {(singBox && !original?.via || !!initial.ipv4BindAddress || !!initial.ipv6BindAddress) && <div className="rounded-lg border bg-muted/20 p-4">
+      {(singBox && !currentVia || !!initial.ipv4BindAddress || !!initial.ipv6BindAddress) && <div className="rounded-lg border bg-muted/20 p-4">
         <FieldSet className="min-w-0 gap-3">
           <FieldLegend variant="label" className="mb-0 font-medium">地址族绑定</FieldLegend>
           <div className="grid gap-3 sm:grid-cols-2">
@@ -500,7 +500,7 @@ export function ServerConnectorConnectionDialog({ program, schemaVersion, connec
           </div>
         </FieldSet>
       </div>}
-      {(singBox && !original?.via || !!initial.protectPath || !!initial.domainResolver) && <div className="rounded-lg border bg-muted/20 p-4">
+      {(singBox && !currentVia || !!initial.protectPath || !!initial.domainResolver) && <div className="rounded-lg border bg-muted/20 p-4">
         <FieldSet className="min-w-0 gap-3">
           <FieldLegend variant="label" className="mb-0 font-medium">DNS 与套接字</FieldLegend>
           <div className="grid gap-3 sm:grid-cols-2">
@@ -531,7 +531,7 @@ export function ServerConnectorConnectionDialog({ program, schemaVersion, connec
           </div>
         </FieldSet>
       </div>}
-      {singBox && (!original?.via || !!original.bindInterface) && (
+      {singBox && (!currentVia || !!original?.bindInterface) && (
         <AppField name="bindInterface" label="绑定网卡" description="填写拨号服务器上的网卡名称，目标须使用非回环单播 IP"
           rules={[{ validator: async (_, value?: string) => {
             const name = value?.trim();
@@ -574,7 +574,7 @@ export function ServerConnectorConnectionDialog({ program, schemaVersion, connec
                   { value: "true", label: "启用" }, { value: "false", label: "关闭" },
                 ]} />
               </AppField>
-              {(singBox && !original?.via || initial.tcpMultiPath) && (
+              {(singBox && !currentVia || initial.tcpMultiPath) && (
                 <AppField name="tcpMultiPath" label="Multipath TCP" description="需要 sing-box 直接拨号，且服务器内核与网络路径支持。" valuePropName="checked" trigger="onCheckedChange">
                   <Switch />
                 </AppField>
@@ -593,7 +593,7 @@ export function ServerConnectorConnectionDialog({ program, schemaVersion, connec
                   <NumericInput min={0} max={2147483647} placeholder="核心默认" />
                 </AppField>
               </div>
-              {(singBox && !original?.via || initial.bindAddressNoPort || initial.reuseAddress) && <>
+              {(singBox && !currentVia || initial.bindAddressNoPort || initial.reuseAddress) && <>
                 <AppField name="bindAddressNoPort" label="延迟分配本地端口" description="绑定源 IP 时不预留源端口；仅 Linux sing-box 支持。" valuePropName="checked" trigger="onCheckedChange">
                   <Switch />
                 </AppField>
@@ -601,7 +601,7 @@ export function ServerConnectorConnectionDialog({ program, schemaVersion, connec
                   <Switch />
                 </AppField>
               </>}
-              {(singBox && !original?.via || initial.networkNamespace) && <AppField name="networkNamespace" label="网络命名空间" description="仅 Linux 支持，填写名称或路径" rules={[{ max: 256, message: "最多输入 256 个字符" }, { pattern: /^[^\x00\r\n]*$/, message: "不能包含换行或空字符" }]}>
+              {(singBox && !currentVia || initial.networkNamespace) && <AppField name="networkNamespace" label="网络命名空间" description="仅 Linux 支持，填写名称或路径" rules={[{ max: 256, message: "最多输入 256 个字符" }, { pattern: /^[^\x00\r\n]*$/, message: "不能包含换行或空字符" }]}>
                 <Input placeholder="当前网络命名空间" />
               </AppField>}
           </>

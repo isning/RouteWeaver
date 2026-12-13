@@ -23,7 +23,7 @@ func TestInsightsConnectionDetailsUseOwnedLiveEvidence(t *testing.T) {
 	}
 	check := func() {
 		t.Helper()
-		v, err := s.UsageInsightsContext(context.Background(), "u", time.Time{}, now)
+		v, err := s.usageInsightsContext(context.Background(), "u", time.Time{}, now, nil, 14)
 		if err != nil {
 			t.Fatal(err)
 		}

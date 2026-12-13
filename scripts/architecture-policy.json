@@ -38,7 +38,6 @@
       "domain"
     ],
     "httpapi": [
-      "application",
       "domain",
       "service",
       "store",
@@ -56,22 +55,6 @@
       "fleet",
       "diagnostics",
       "ipmeta"
-    ],
-    "application": [
-      "domain",
-      "service",
-      "conversion",
-      "render",
-      "store",
-      "auth",
-      "resources",
-      "importer",
-      "controlprotocol",
-      "backup",
-      "reuse",
-      "entrypolicy",
-      "notifications",
-      "observability"
     ],
     "importer": [
       "domain"

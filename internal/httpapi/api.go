@@ -11,6 +11,7 @@ import (
 	"github.com/danielgtaylor/huma/v2/adapters/humachi"
 	"github.com/go-chi/chi/v5"
 	"io"
+	"mime"
 	"net/http"
 	"net/netip"
 	"reflect"
@@ -331,7 +332,7 @@ func (h *server) headers(next http.Handler) http.Handler {
 		}
 		if r.URL.Path == "/api/admin/backups/preview" || r.URL.Path == "/api/admin/backups/restore" {
 			bodyLimit = 23 << 20
-			if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+			if isMultipartFormData(r) {
 				bodyLimit = backup.MaxStreamBytes + (64 << 10)
 			}
 		}
@@ -419,13 +420,106 @@ func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	}
 	return true
 }
+func isMultipartFormData(r *http.Request) bool {
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	return err == nil && mediaType == "multipart/form-data"
+}
+
+func decodeOptional(w http.ResponseWriter, r *http.Request, v any) (bool, bool) {
+	if r.Body == nil {
+		return false, true
+	}
+	d := json.NewDecoder(r.Body)
+	d.DisallowUnknownFields()
+	if e := d.Decode(v); e != nil {
+		if errors.Is(e, io.EOF) {
+			return false, true
+		}
+		fail(w, 400, "invalid JSON request")
+		return false, false
+	}
+	var extra any
+	if e := d.Decode(&extra); e != io.EOF {
+		fail(w, 400, "request must contain one JSON value")
+		return false, false
+	}
+	return true, true
+}
+
+type clientValidationError struct{ err error }
+
+func (e clientValidationError) Error() string { return e.err.Error() }
+func (e clientValidationError) Unwrap() error { return e.err }
+
+func badRequestError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return clientValidationError{err: err}
+}
+
+func isExplicitClientError(e error) bool {
+	var cve clientValidationError
+	if errors.As(e, &cve) {
+		return true
+	}
+	var missing *domain.MissingActionReferenceError
+	if errors.As(e, &missing) {
+		return true
+	}
+	if errors.Is(e, store.ErrInvalidCapacityLimits) ||
+		errors.Is(e, store.ErrInvalidSecurityAction) {
+		return true
+	}
+	msg := e.Error()
+	for _, prefix := range []string{
+		"policy change blocked:",
+		"guarded editing supports exactly one",
+		"exactly one service, group or entitlement change required",
+		"invalid entitlement limits",
+		"expiry must follow service start",
+		"invalid route override",
+		"invalid service plan",
+		"unknown service",
+		"group identity, name and service required",
+		"unknown group service",
+		"invalid member",
+		"unknown group member",
+		"unknown authorization route",
+		"unsupported policy edit target",
+		"invalid service id",
+		"invalid group id",
+		"invalid entitlement id",
+		"cycle ",
+		"invalid entitlement policy update",
+		"invalid terminal discovery scope",
+		"invalid terminal evidence cursor",
+		"service ID is required",
+		"user limit ",
+		"unsupported user limit field",
+		"select at least one user",
+		"at most ",
+		"该账号已有用量或重置记录",
+	} {
+		if strings.HasPrefix(msg, prefix) {
+			return true
+		}
+	}
+	if inner := errors.Unwrap(e); inner != nil {
+		return isExplicitClientError(inner)
+	}
+	return false
+}
+
 func storeError(w http.ResponseWriter, e error) {
 	if errors.Is(e, store.ErrConflict) {
 		fail(w, 409, e.Error())
 	} else if errors.Is(e, store.ErrNotFound) {
 		fail(w, 404, "not found")
-	} else {
+	} else if isExplicitClientError(e) {
 		fail(w, 400, e.Error())
+	} else {
+		fail(w, 500, "internal server error")
 	}
 }
 

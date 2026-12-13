@@ -98,3 +98,62 @@ func TestBeginJournalFailsClosedWhenRunningMarkerExists(t *testing.T) {
 		t.Fatalf("failed BeginJournal must not write new baseline, stat err=%v", err)
 	}
 }
+
+func TestJournalAtomicPublishLeavesNoTempFilesAndPreservesPerms(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "journal")
+	b := entrypolicy.Binding{
+		SubjectID:         "sub_a",
+		AccountID:         "acct_a",
+		RouteID:           "route_a",
+		EntryID:           "entry_a",
+		InboundTag:        "entry_a",
+		CredentialVersion: "v1",
+		PolicyRevision:    "p1",
+		CycleID:           "c1",
+	}
+	snap := entrypolicy.Snapshot{
+		LedgerMode:     "admission-budget",
+		ObservedAt:     time.Now().UTC(),
+		AdapterID:      AdapterID,
+		RuntimeVersion: Version,
+		CounterEpoch:   "epochatomic111111111111111111111",
+		ActiveFlows:    0,
+		Counters:       []entrypolicy.Counter{{CounterEpoch: "epochatomic111111111111111111111", Binding: b, MeasurementLayer: entrypolicy.MeasurementLayer}},
+	}
+	j, err := BeginJournal(dir, snap)
+	if err != nil {
+		t.Fatalf("BeginJournal failed: %v", err)
+	}
+	// Concurrent BeginJournal must fail closed via exclusive Link and clean up its temp file.
+	if _, err := BeginJournal(dir, snap); err == nil {
+		t.Fatal("expected BeginJournal to fail when running.json exists")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if filepath.Ext(e.Name()) == ".tmp" {
+			t.Fatalf("unexpected leftover temp file %q", e.Name())
+		}
+		info, err := e.Info()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if perm := info.Mode().Perm(); perm&0077 != 0 {
+			t.Fatalf("journal file %q has non-private permissions %o", e.Name(), perm)
+		}
+	}
+	if err := j.Finish(snap); err != nil {
+		t.Fatalf("Finish failed: %v", err)
+	}
+	entries, err = os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if filepath.Ext(e.Name()) == ".tmp" {
+			t.Fatalf("unexpected leftover temp file after Finish: %q", e.Name())
+		}
+	}
+}

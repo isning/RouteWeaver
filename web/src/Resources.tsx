@@ -239,7 +239,7 @@ export function ResourcesPage() {
   };
   const location = useWatch("location", form);
   const format = useWatch("format", form);
-  const variants = (useWatch("variants", form) as RuleResource["variants"]) || [];
+  const variants = (useWatch("variants", { form, preserve: true }) as RuleResource["variants"]) || [];
   const mutation = useMutation({
     onMutate: () => invalidateOutputInputs(client),
     onSettled: (_saved, _error, { task }) => {
@@ -673,7 +673,7 @@ export function ResourcesPage() {
             const needsVersion = v.format.startsWith("sing-box") || v.format === "srs";
             // Never turn invalid numeric intent into an omitted/defaulted payload.
             if ((v.location === "remote" && intervalSeconds === undefined) || (needsVersion && formatVersion === undefined)) return;
-            const cleanVariants = ((v.variants || []) as NonNullable<RuleResource["variants"]>)
+            const cleanVariants = ((v.variants ?? form.getFieldValue("variants") ?? []) as NonNullable<RuleResource["variants"]>)
               .map((item) => ({
                 format: item.format,
                 url: (item.url || "").trim(),

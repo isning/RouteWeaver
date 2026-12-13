@@ -36,21 +36,14 @@ func BeginJournal(dir string, s entrypolicy.Snapshot) (*Journal, error) {
 			return nil, errors.New("real zero snapshot required before runtime startup")
 		}
 	}
-	marker := filepath.Join(dir, "running.json")
-	f, err := os.OpenFile(marker, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	b, err := json.Marshal(map[string]string{"counterEpoch": s.CounterEpoch})
 	if err != nil {
-		return nil, errors.New("unclean or concurrent runtime epoch requires reconciliation")
+		return nil, err
 	}
-	b, _ := json.Marshal(map[string]string{"counterEpoch": s.CounterEpoch})
-	_, err = f.Write(b)
-	if err == nil {
-		err = f.Sync()
-	}
-	closeErr := f.Close()
-	if err == nil {
-		err = closeErr
-	}
-	if err != nil {
+	if err := writeFileAtomicExclusive(dir, "running.json", b); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return nil, errors.New("unclean or concurrent runtime epoch requires reconciliation")
+		}
 		return nil, err
 	}
 	j := &Journal{dir: dir, epoch: s.CounterEpoch}
@@ -59,6 +52,7 @@ func BeginJournal(dir string, s entrypolicy.Snapshot) (*Journal, error) {
 	}
 	return j, nil
 }
+
 func (j *Journal) write(s entrypolicy.Snapshot, kind string) error {
 	if s.CounterEpoch != j.epoch {
 		return errors.New("journal counter epoch mismatch")
@@ -67,12 +61,17 @@ func (j *Journal) write(s entrypolicy.Snapshot, kind string) error {
 	if err != nil {
 		return err
 	}
-	p := filepath.Join(j.dir, j.epoch+"."+kind+".json")
-	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	return writeFileAtomicExclusive(j.dir, j.epoch+"."+kind+".json", b)
+}
+
+func writeFileAtomicExclusive(dir, name string, data []byte) error {
+	f, err := os.CreateTemp(dir, "."+name+".*.tmp")
 	if err != nil {
 		return err
 	}
-	if _, err = f.Write(b); err == nil {
+	tmpPath := f.Name()
+	defer func() { _ = os.Remove(tmpPath) }()
+	if _, err = f.Write(data); err == nil {
 		err = f.Sync()
 	}
 	closeErr := f.Close()
@@ -82,8 +81,20 @@ func (j *Journal) write(s entrypolicy.Snapshot, kind string) error {
 	if err != nil {
 		return err
 	}
-	return syncDirectory(j.dir)
+	dst := filepath.Join(dir, name)
+	if err = os.Link(tmpPath, dst); err != nil {
+		var linkErr *os.LinkError
+		if errors.As(err, &linkErr) {
+			return &os.PathError{Op: linkErr.Op, Path: dst, Err: linkErr.Err}
+		}
+		return err
+	}
+	if err = os.Remove(tmpPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return syncDirectory(dir)
 }
+
 func (j *Journal) Finish(s entrypolicy.Snapshot) error {
 	if s.ActiveFlows != 0 {
 		return errors.New("runtime flows must be quiescent before final snapshot")
@@ -96,6 +107,7 @@ func (j *Journal) Finish(s entrypolicy.Snapshot) error {
 	}
 	return syncDirectory(j.dir)
 }
+
 func syncDirectory(path string) error {
 	f, err := os.Open(path)
 	if err != nil {

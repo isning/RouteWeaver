@@ -60,11 +60,11 @@ func strictSupported(raw []byte, value any) error {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(value); err != nil {
-		return fmt.Errorf("stored intent contains unsupported fields or shape")
+		return badRequestError(fmt.Errorf("stored intent contains unsupported fields or shape"))
 	}
 	var extra any
 	if decoder.Decode(&extra) != io.EOF {
-		return fmt.Errorf("stored intent contains unsupported fields or shape")
+		return badRequestError(fmt.Errorf("stored intent contains unsupported fields or shape"))
 	}
 	return nil
 }

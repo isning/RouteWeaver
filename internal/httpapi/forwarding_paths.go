@@ -97,51 +97,60 @@ func (h *server) loadPathInventoryMaps() (map[string]domain.Host, map[string]dom
 }
 
 func (h *server) loadPathInventoryMapsWithEndpointRaws() (map[string]domain.Host, map[string]domain.CoreInstance, map[string]domain.ManagedEndpoint, map[string]json.RawMessage, error) {
+	hosts, instances, endpoints, _, _, epRawByID, err := h.loadPathInventoryMapsWithRaws()
+	return hosts, instances, endpoints, epRawByID, err
+}
+
+func (h *server) loadPathInventoryMapsWithRaws() (map[string]domain.Host, map[string]domain.CoreInstance, map[string]domain.ManagedEndpoint, map[string]json.RawMessage, map[string]json.RawMessage, map[string]json.RawMessage, error) {
 	hosts := map[string]domain.Host{}
+	hostRawByID := map[string]json.RawMessage{}
 	hostRaws, err := h.s.List("hosts")
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, nil, err
 	}
 	for _, raw := range hostRaws {
 		var ho domain.Host
 		if err := json.Unmarshal(raw, &ho); err != nil {
-			return nil, nil, nil, nil, err
+			return nil, nil, nil, nil, nil, nil, err
 		}
 		if ho.ID != "" {
 			hosts[ho.ID] = ho
+			hostRawByID[ho.ID] = raw
 		}
 	}
 	instances := map[string]domain.CoreInstance{}
+	instRawByID := map[string]json.RawMessage{}
 	instRaws, err := h.s.List("core-instances")
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, nil, err
 	}
 	for _, raw := range instRaws {
 		var ci domain.CoreInstance
 		if err := json.Unmarshal(raw, &ci); err != nil {
-			return nil, nil, nil, nil, err
+			return nil, nil, nil, nil, nil, nil, err
 		}
 		if ci.ID != "" {
 			instances[ci.ID] = ci
+			instRawByID[ci.ID] = raw
 		}
 	}
 	endpoints := map[string]domain.ManagedEndpoint{}
 	epRawByID := map[string]json.RawMessage{}
 	epRaws, err := h.s.List("managed-endpoints")
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, nil, err
 	}
 	for _, raw := range epRaws {
 		var ep domain.ManagedEndpoint
 		if err := json.Unmarshal(raw, &ep); err != nil {
-			return nil, nil, nil, nil, err
+			return nil, nil, nil, nil, nil, nil, err
 		}
 		if ep.ID != "" {
 			endpoints[ep.ID] = ep
 			epRawByID[ep.ID] = raw
 		}
 	}
-	return hosts, instances, endpoints, epRawByID, nil
+	return hosts, instances, endpoints, hostRawByID, instRawByID, epRawByID, nil
 }
 
 func (h *server) loadNodeMap() (map[string]domain.Node, error) {
@@ -969,7 +978,7 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 			return
 		}
 	}
-	hosts, instances, endpoints, endpointRaws, err := h.loadPathInventoryMapsWithEndpointRaws()
+	hosts, instances, endpoints, hostRaws, instanceRaws, endpointRaws, err := h.loadPathInventoryMapsWithRaws()
 	if err != nil {
 		storeError(w, err)
 		return
@@ -1040,9 +1049,9 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 	now := time.Now().UTC()
 
 	for _, pathID := range pathIDs {
-		var raw json.RawMessage
-		if err := h.s.Get("forwarding-paths", pathID, &raw); err != nil {
-			storeError(w, err)
+		raw, ok := siblingRawByID[pathID]
+		if !ok {
+			storeError(w, store.ErrNotFound)
 			return
 		}
 		var fp domain.ForwardingPath
@@ -1096,6 +1105,26 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 			return
 		}
 
+		// Record originally persisted hop-owned connector IDs so global Node
+		// connectors and ephemeral hop_* template connectors synthesized below
+		// are never persisted back onto fp.Hops[i].Connectors.
+		hopOwnedConnectors := make([]map[string]bool, len(fp.Hops))
+		for i, hop := range fp.Hops {
+			if hop.Kind != domain.PublishedHopManaged {
+				continue
+			}
+			owned := make(map[string]bool, len(hop.Connectors))
+			for _, c := range hop.Connectors {
+				if strings.HasPrefix(c.ID, "hop_") {
+					continue
+				}
+				if _, isGlobalNode := nodes[c.ID]; isGlobalNode {
+					continue
+				}
+				owned[c.ID] = true
+			}
+			hopOwnedConnectors[i] = owned
+		}
 		// Synthesize a temporary IR containing all managed hops of this path so
 		// we can reuse provisionPublishedTransit verbatim!
 		synthesized, err := synthesizePathPrograms(fp, instances, endpoints, hosts, nodes)
@@ -1464,7 +1493,23 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 			}
 			if prog, ok := progByEndpoint[fp.Hops[i].EndpointID]; ok {
 				fp.Hops[i].Principals = prog.Principals
-				fp.Hops[i].Connectors = prog.Connectors
+				owned := hopOwnedConnectors[i]
+				persisted := make([]domain.ServerConnector, 0, len(prog.Connectors))
+				for _, c := range prog.Connectors {
+					if strings.HasPrefix(c.ID, "hop_") {
+						continue
+					}
+					if _, isGlobalNode := nodes[c.ID]; isGlobalNode {
+						continue
+					}
+					if transitConnector(c.ID) || owned[c.ID] {
+						persisted = append(persisted, c)
+					}
+				}
+				if len(persisted) == 0 {
+					persisted = nil
+				}
+				fp.Hops[i].Connectors = persisted
 			}
 		}
 		fp.UpdatedAt = now
@@ -1499,16 +1544,43 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 	}
 	for epID := range affectedEndpointSet {
 		k := "managed-endpoints\x00" + epID
-		if fencedCompare[k] {
+		if !fencedCompare[k] {
+			epRaw, ok := endpointRaws[epID]
+			if !ok {
+				storeError(w, store.ErrNotFound)
+				return
+			}
+			fencedCompare[k] = true
+			compares = append(compares, store.RecordCompare{Kind: "managed-endpoints", ID: epID, Expected: epRaw})
+		}
+		ep, ok := endpoints[epID]
+		if !ok {
 			continue
 		}
-		epRaw, ok := endpointRaws[epID]
-		if !ok {
-			storeError(w, store.ErrNotFound)
-			return
+		if ep.InstanceID != "" {
+			ik := "core-instances\x00" + ep.InstanceID
+			if !fencedCompare[ik] {
+				instRaw, ok := instanceRaws[ep.InstanceID]
+				if !ok {
+					storeError(w, store.ErrNotFound)
+					return
+				}
+				fencedCompare[ik] = true
+				compares = append(compares, store.RecordCompare{Kind: "core-instances", ID: ep.InstanceID, Expected: instRaw})
+			}
+			if inst, ok := instances[ep.InstanceID]; ok && inst.HostID != "" {
+				hk := "hosts\x00" + inst.HostID
+				if !fencedCompare[hk] {
+					hostRaw, ok := hostRaws[inst.HostID]
+					if !ok {
+						storeError(w, store.ErrNotFound)
+						return
+					}
+					fencedCompare[hk] = true
+					compares = append(compares, store.RecordCompare{Kind: "hosts", ID: inst.HostID, Expected: hostRaw})
+				}
+			}
 		}
-		fencedCompare[k] = true
-		compares = append(compares, store.RecordCompare{Kind: "managed-endpoints", ID: epID, Expected: epRaw})
 	}
 	for otherID, otherRaw := range siblingRawByID {
 		if targetPathSet[otherID] {

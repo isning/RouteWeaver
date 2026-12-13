@@ -277,7 +277,7 @@ func TestManagedSingBoxMultipleListenersKeepIndependentRoutes(t *testing.T) {
 		entrySniff = entrySniff || rule.Action == "sniff" && slices.Equal(rule.Inbound, []string{"entry"})
 		entrySourceReject = entrySourceReject || rule.Action == "reject" && slices.Equal(rule.Inbound, []string{"entry"}) && slices.Equal(rule.SourceCIDR, []string{"127.0.0.3/32"})
 		entryDirect = entryDirect || rule.Action == "route" && slices.Equal(rule.Inbound, []string{"entry"}) && rule.Outbound == "rw-1-rw-direct"
-		secondPortRoute = secondPortRoute || rule.Action == "route" && slices.Equal(rule.Inbound, []string{"second"}) && rule.Outbound == "rw-2-rw-direct" && slices.Equal(rule.Port, []int{443}) && slices.Equal(rule.PortRange, []string{"8000:8080"})
+		secondPortRoute = secondPortRoute || rule.Action == "route" && slices.Equal(rule.Inbound, []string{"second"}) && rule.Outbound == "rw-2-rw-direct" && len(rule.Port) == 0 && slices.Equal(rule.PortRange, []string{"443:443", "8000:8080"})
 		terminalReject = terminalReject || len(rule.Inbound) == 0 && rule.Action == "reject"
 	}
 	if !entrySniff || !entrySourceReject || !entryDirect || !secondPortRoute || !terminalReject {

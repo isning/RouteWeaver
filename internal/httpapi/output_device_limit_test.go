@@ -7,7 +7,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"routeweaver/internal/render"
 )
@@ -27,11 +26,6 @@ func TestSubscriptionDeviceLimitCoversFeedVariantsAndCanBeManaged(t *testing.T) 
 	feedURL := srv.URL + created["feedPath"].(string)
 	if code, _, raw = req(t, owner.c, "PUT", srv.URL+"/api/me/outputs/limited-feed/device-limit", owner.csrf, map[string]int{"limit": 1}); code != http.StatusOK {
 		t.Fatalf("set device limit: %d %s", code, raw)
-	}
-	if err := s.TenantPut(owner.id, "subscription-devices", "limited-feed", map[string]any{"devices": []any{map[string]any{
-		"id": "legacy-device", "fingerprint": "", "firstSeen": time.Now().Add(-time.Hour), "lastSeen": time.Now().Add(-time.Minute), "model": "old registration",
-	}}}); err != nil {
-		t.Fatal(err)
 	}
 	readAccessRevision := func() string {
 		t.Helper()

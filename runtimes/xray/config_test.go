@@ -402,3 +402,41 @@ func TestRejectsExcessiveJSONNestingDepth(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateXrayLogTargets(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for _, allowed := range []string{"", "none", "stdout", "stderr"} {
+		t.Run("allowed_"+allowed, func(t *testing.T) {
+			var doc map[string]any
+			if err := json.Unmarshal(config(22011), &doc); err != nil {
+				t.Fatal(err)
+			}
+			doc["log"] = map[string]any{"loglevel": "warning", "access": allowed, "error": allowed}
+			raw, _ := json.Marshal(doc)
+			if err := managed.Validate(raw, descriptor()); err != nil {
+				t.Fatalf("expected log target %q to be allowed, got %v", allowed, err)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name  string
+		field string
+		val   string
+	}{
+		{"access file", "access", "/tmp/xray-access.log"},
+		{"error file", "error", "/tmp/xray-error.log"},
+		{"relative path", "access", "access.log"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var doc map[string]any
+			if err := json.Unmarshal(config(22012), &doc); err != nil {
+				t.Fatal(err)
+			}
+			doc["log"] = map[string]any{"loglevel": "warning", tc.field: tc.val}
+			raw, _ := json.Marshal(doc)
+			if err := managed.Validate(raw, descriptor()); err == nil {
+				t.Fatalf("expected log.%s=%q to be rejected", tc.field, tc.val)
+			}
+		})
+	}
+}

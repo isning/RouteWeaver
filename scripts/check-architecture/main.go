@@ -24,6 +24,12 @@ type policy struct {
 
 func inspect(root string, p policy) ([]string, error) {
 	var violations []string
+	for module := range p.Allowed {
+		info, statErr := os.Stat(filepath.Join(root, "internal", module))
+		if module == "" || module == "." || module == ".." || strings.ContainsAny(module, "/\\") || statErr != nil || !info.IsDir() {
+			violations = append(violations, fmt.Sprintf("scripts/architecture-policy.json: allowed policy references non-existent internal module %s", module))
+		}
+	}
 	err := filepath.WalkDir(filepath.Join(root, "internal"), func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err

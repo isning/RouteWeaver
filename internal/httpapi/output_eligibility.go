@@ -43,6 +43,13 @@ func (h *server) outputAccessReadiness(owner string, output Output) (outputAcces
 		return "", errOutputAccessUnavailable
 	}
 	if len(output.PlatformDependencies) == 0 {
+		policy, err := h.s.EffectivePolicy(owner, time.Now())
+		if err != nil {
+			return "", fmt.Errorf("%w: %w", errOutputAccessUnknown, err)
+		}
+		if policy.Status == "not-started" {
+			return "", errOutputAccessUnavailable
+		}
 		return outputAccessReady, nil
 	}
 	overview, err := h.overview(owner, time.Now())

@@ -209,12 +209,22 @@ func validateNativeSafety(doc map[string]any) error {
 			return errors.New("managed sing-box forbids top-level services")
 		}
 	}
+	if logObj, ok := doc["log"].(map[string]any); ok {
+		if out, _ := logObj["output"].(string); out != "" {
+			return errors.New("managed sing-box forbids log.output")
+		}
+	}
 	if exp, ok := doc["experimental"].(map[string]any); ok {
 		if exp["v2ray_api"] != nil {
 			return errors.New("managed sing-box forbids experimental.v2ray_api")
 		}
 		if exp["clash_api"] != nil {
 			return errors.New("managed sing-box forbids experimental.clash_api")
+		}
+		if cf, ok := exp["cache_file"].(map[string]any); ok {
+			if path, _ := cf["path"].(string); path != "" {
+				return errors.New("managed sing-box forbids experimental.cache_file.path")
+			}
 		}
 	}
 	if err := forbidTreeMPTCP(doc); err != nil {
@@ -651,12 +661,18 @@ func validateCompiledOptions(opts option.Options) error {
 	if len(opts.Services) > 0 {
 		return errors.New("managed sing-box forbids top-level services")
 	}
+	if opts.Log != nil && opts.Log.Output != "" {
+		return errors.New("managed sing-box forbids log.output")
+	}
 	if opts.Experimental != nil {
 		if opts.Experimental.V2RayAPI != nil {
 			return errors.New("managed sing-box forbids experimental.v2ray_api")
 		}
 		if opts.Experimental.ClashAPI != nil {
 			return errors.New("managed sing-box forbids experimental.clash_api")
+		}
+		if opts.Experimental.CacheFile != nil && opts.Experimental.CacheFile.Path != "" {
+			return errors.New("managed sing-box forbids experimental.cache_file.path")
 		}
 	}
 	if err := forbidCompiledTCPMultiPath(reflect.ValueOf(opts)); err != nil {

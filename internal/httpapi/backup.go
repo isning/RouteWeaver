@@ -417,7 +417,7 @@ func readBackup(w http.ResponseWriter, r *http.Request) (backupRequest, []byte, 
 // enter URLs/headers and the server never invokes ParseMultipartForm (which can
 // spill unencrypted fields to disk). Remaining parts are rejected after EOF.
 func readBackupUpload(w http.ResponseWriter, r *http.Request) (backupRequest, io.Reader, func() bool, bool) {
-	if !strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+	if !isMultipartFormData(r) {
 		in, b, ok := readBackup(w, r)
 		return in, bytes.NewReader(b), func() bool { return true }, ok
 	}

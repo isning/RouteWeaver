@@ -27,7 +27,7 @@ func TestInsightsExactBucketsIsolationAndBoundaries(t *testing.T) {
 	put("old", "u", "r2", 9, 1000000, now.AddDate(0, 0, -20))
 	put("future", "u", "r2", 99, 1000000, now.Add(time.Second))
 	put("foreign", "other", "private-route", 999, 1000000, now)
-	v, e := s.UsageInsightsContext(context.Background(), "u", now.Add(-time.Hour), now)
+	v, e := s.usageInsightsContext(context.Background(), "u", now.Add(-time.Hour), now, nil, 14)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -40,13 +40,13 @@ func TestInsightsExactBucketsIsolationAndBoundaries(t *testing.T) {
 	if e = s.PutUser(domain.User{ID: "empty", Name: "Empty", Enabled: true}); e != nil {
 		t.Fatal(e)
 	}
-	empty, e := s.UsageInsightsContext(context.Background(), "empty", time.Time{}, now)
+	empty, e := s.usageInsightsContext(context.Background(), "empty", time.Time{}, now, nil, 14)
 	if e != nil || len(empty.Daily) != 14 || len(empty.Routes) != 0 || len(empty.Admission.OnlineIPs) != 0 {
 		t.Fatalf("empty: %+v %v", empty, e)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, e = s.UsageInsightsContext(ctx, "u", time.Time{}, now); !errors.Is(e, context.Canceled) {
+	if _, e = s.usageInsightsContext(ctx, "u", time.Time{}, now, nil, 14); !errors.Is(e, context.Canceled) {
 		t.Fatalf("cancel: %v", e)
 	}
 	// An authenticated count that contradicts returned membership is not trusted.
@@ -67,7 +67,7 @@ func TestInsightsExactBucketsIsolationAndBoundaries(t *testing.T) {
 	if e = tx.Commit(); e != nil {
 		t.Fatal(e)
 	}
-	if _, e = s.UsageInsightsContext(context.Background(), "u", time.Time{}, now); !errors.Is(e, ErrInsightsUnavailable) {
+	if _, e = s.usageInsightsContext(context.Background(), "u", time.Time{}, now, nil, 14); !errors.Is(e, ErrInsightsUnavailable) {
 		t.Fatalf("inconsistent count: %v", e)
 	}
 }
@@ -80,7 +80,7 @@ func TestInsightsRejectsUntrustedHistory(t *testing.T) {
 	if _, e := s.db.Exec(`DELETE FROM usage_history`); e != nil {
 		t.Fatal(e)
 	}
-	if _, e := s.UsageInsightsContext(context.Background(), "u", time.Time{}, now); !errors.Is(e, ErrInsightsUnavailable) {
+	if _, e := s.usageInsightsContext(context.Background(), "u", time.Time{}, now, nil, 14); !errors.Is(e, ErrInsightsUnavailable) {
 		t.Fatalf("false empty: %v", e)
 	}
 }
@@ -97,14 +97,14 @@ func TestInsightsTimeIndexAndAdmissionAvailability(t *testing.T) {
 	if e := s.Put("ledger", "recent", recent); e != nil {
 		t.Fatal(e)
 	}
-	v, e := s.UsageInsightsContext(context.Background(), "u", now.AddDate(0, 0, -2), now)
+	v, e := s.usageInsightsContext(context.Background(), "u", now.AddDate(0, 0, -2), now, nil, 14)
 	if e != nil || len(v.Routes) != 1 || v.Routes[0].RawBytes != 3 || !v.Admission.Available {
 		t.Fatalf("recent %+v %v", v, e)
 	}
 	if _, e = s.db.Exec(`UPDATE usage_history SET observed_second=observed_second-99999999 WHERE id='recent'`); e != nil {
 		t.Fatal(e)
 	}
-	if _, e = s.UsageInsightsContext(context.Background(), "u", now.AddDate(0, 0, -2), now); !errors.Is(e, ErrInsightsUnavailable) {
+	if _, e = s.usageInsightsContext(context.Background(), "u", now.AddDate(0, 0, -2), now, nil, 14); !errors.Is(e, ErrInsightsUnavailable) {
 		t.Fatalf("time predicate tamper hid usage: %v", e)
 	}
 }
@@ -139,11 +139,11 @@ func TestInsightsLargeHistoricalWindowAndLeaseProjection(t *testing.T) {
 	if e = s.initializeUsageProjection(); e != nil {
 		t.Fatal(e)
 	}
-	v, e := s.UsageInsightsContext(context.Background(), "u", now.AddDate(0, 0, -2), now)
+	v, e := s.usageInsightsContext(context.Background(), "u", now.AddDate(0, 0, -2), now, nil, 14)
 	if e != nil || len(v.Daily) != 14 || len(v.Routes) != 0 || v.Admission.Available {
 		t.Fatalf("old history must not disable recent usage; cold admission explicitly unavailable: %+v %v", v, e)
 	}
-	if _, e = s.UsageInsightsContext(context.Background(), "u", time.Time{}, now); !errors.Is(e, ErrInsightsUnavailable) {
+	if _, e = s.usageInsightsContext(context.Background(), "u", time.Time{}, now, nil, 14); !errors.Is(e, ErrInsightsUnavailable) {
 		t.Fatalf("selected oversized period: %v", e)
 	}
 	lease := admissionLease{ID: "live", Binding: EntryAdmissionBinding{UserID: "u"}, ClientIP: "192.0.2.1", ExpiresAt: now.Add(time.Second)}
@@ -160,11 +160,11 @@ func TestInsightsLargeHistoricalWindowAndLeaseProjection(t *testing.T) {
 	if e = tx.Commit(); e != nil {
 		t.Fatal(e)
 	}
-	v, e = s.UsageInsightsContext(context.Background(), "u", now.AddDate(0, 0, -2), now)
+	v, e = s.usageInsightsContext(context.Background(), "u", now.AddDate(0, 0, -2), now, nil, 14)
 	if e != nil || !v.Admission.Available || v.Admission.ActiveStreams != 1 || len(v.Admission.OnlineIPs) != 1 || v.Admission.OnlineIPs[0] != "192.0.2.1" {
 		t.Fatalf("hot projection %+v %v", v.Admission, e)
 	}
-	v, e = s.UsageInsightsContext(context.Background(), "u", now.AddDate(0, 0, -2), now.Add(2*time.Second))
+	v, e = s.usageInsightsContext(context.Background(), "u", now.AddDate(0, 0, -2), now.Add(2*time.Second), nil, 14)
 	if e != nil || !v.Admission.Available || v.Admission.ActiveStreams != 0 {
 		t.Fatalf("expired hot projection %+v %v", v.Admission, e)
 	}
@@ -209,7 +209,7 @@ func TestDailyInsightsFollowPlatformTimezoneAcrossDST(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	result, err := s.UsageInsightsContext(context.Background(), "u", now.AddDate(0, 0, -30), now)
+	result, err := s.usageInsightsContext(context.Background(), "u", now.AddDate(0, 0, -30), now, nil, 14)
 	if err != nil {
 		t.Fatal(err)
 	}

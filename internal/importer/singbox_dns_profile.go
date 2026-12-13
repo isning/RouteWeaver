@@ -18,8 +18,15 @@ func parseSingBoxProfileDNS(raw json.RawMessage, profileID string) (*domain.DNSI
 		return nil, false, nil, ErrInput
 	}
 	warnings := []Diagnostic{}
+	rawServers, ok := root["servers"]
+	if !ok || len(rawServers) == 0 {
+		return nil, false, warnings, nil
+	}
 	var servers []json.RawMessage
-	if len(root["servers"]) == 0 || json.Unmarshal(root["servers"], &servers) != nil || len(servers) == 0 || len(servers) > 10000 {
+	if json.Unmarshal(rawServers, &servers) != nil || servers == nil || len(servers) > 10000 {
+		return nil, false, nil, ErrInput
+	}
+	if len(servers) == 0 {
 		return nil, false, warnings, nil
 	}
 	intent := &domain.DNSIntent{Servers: []domain.DNSResolver{}, Rules: []domain.DNSRule{}}

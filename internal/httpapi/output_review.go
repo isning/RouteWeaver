@@ -329,6 +329,9 @@ func (h *server) previewNewOutput(w http.ResponseWriter, r *http.Request) {
 	if err := h.s.TenantGet(owner, "outputs", in.ID, &old); err == nil {
 		fail(w, 409, "output id already exists")
 		return
+	} else if !errors.Is(err, store.ErrNotFound) {
+		storeError(w, err)
+		return
 	}
 	prepared, err := h.prepareOutput(owner, in.output(), newTemplateInputs(h.s))
 	if err != nil {

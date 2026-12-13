@@ -620,7 +620,10 @@ function AccountRecoveryTask({
     },
     onSuccess: () => {
       if (!active.current) return;
+      client.invalidateQueries({ queryKey: ["admin-state"] });
       client.invalidateQueries({ queryKey: ["security-accounts"] });
+      client.invalidateQueries({ queryKey: ["admin-state-users"] });
+      client.invalidateQueries({ queryKey: ["announcement-users"] });
       form.resetFields();
       setDirty(false);
       toast.success("账号安全设置已更新");

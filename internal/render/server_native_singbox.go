@@ -302,6 +302,29 @@ func validateManagedSingBoxRuleSafety(rule any, path string) error {
 	return nil
 }
 
+func isSingBoxForbiddenHostPath(path, key, objType string) bool {
+	if key != "tcp_multi_path" && (strings.HasSuffix(key, "_path") || strings.HasSuffix(key, "_directory") || strings.HasSuffix(key, "_file")) {
+		return true
+	}
+	next := path + "/" + safeField(key)
+	switch next {
+	case "/log/output", "/experimental/cache_file/path", "/route/dhcp_lease_files":
+		return true
+	}
+	if key == "path" {
+		if strings.HasPrefix(path, "/network_namespaces/") {
+			return true
+		}
+		if objType == "local" && strings.HasPrefix(path, "/route/rule_set/") {
+			return true
+		}
+		if objType == "hosts" && strings.HasPrefix(path, "/dns/servers/") {
+			return true
+		}
+	}
+	return false
+}
+
 func walkSingBoxSafetyTree(tree any, path string, forbidMPTCP, forbidHostPaths bool, errFn func(code, path, msg string) error) error {
 	return walkSingBoxSafetyNode(tree, path, forbidMPTCP, forbidHostPaths, false, errFn)
 }
@@ -311,6 +334,7 @@ func walkSingBoxSafetyNode(tree any, path string, forbidMPTCP, forbidHostPaths, 
 	case nil:
 		return errFn("DELETE_CONFLICT", path, "null deletion is not supported; omit the field instead")
 	case map[string]any:
+		objType, _ := v["type"].(string)
 		for key, value := range v {
 			next := path + "/" + safeField(key)
 			if forbidMPTCP && key == "tcp_multi_path" {
@@ -318,7 +342,7 @@ func walkSingBoxSafetyNode(tree any, path string, forbidMPTCP, forbidHostPaths, 
 					return errFn("PROTECTED_FIELD", next, "tcp_multi_path is unsupported")
 				}
 			}
-			if forbidHostPaths && key != "tcp_multi_path" && strings.HasSuffix(key, "_path") {
+			if forbidHostPaths && isSingBoxForbiddenHostPath(path, key, objType) {
 				return errFn("PROTECTED_FIELD", next, "node-local file and executable paths are unsupported in server native overrides")
 			}
 			if inTLS && key == "insecure" {

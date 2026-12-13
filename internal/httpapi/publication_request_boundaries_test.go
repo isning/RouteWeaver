@@ -168,8 +168,9 @@ func TestPublicationRequestDependencyDecodeFailureRemainsRecoverable(t *testing.
 	if code != 404 {
 		t.Fatalf("operational error wrote receipt: %d %s", code, raw)
 	}
-	for _, desired := range publicationBoundaryDesired(t, f) {
-		if desired != nil {
+	for _, targetID := range f.in.TargetIDs {
+		var desired json.RawMessage
+		if err := f.s.Get("agent-desired", targetID, &desired); err == nil {
 			t.Fatal("operational error queued desired")
 		}
 	}

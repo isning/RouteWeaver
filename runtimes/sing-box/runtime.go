@@ -181,6 +181,7 @@ func safeLogOptions(in *option.LogOptions) *option.LogOptions {
 		return &option.LogOptions{Disabled: false, Output: "", Level: "warn"}
 	}
 	cp := *in
+	cp.Output = ""
 	if cp.Level == "" {
 		cp.Level = "warn"
 	}

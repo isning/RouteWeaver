@@ -205,6 +205,9 @@ func (h *server) registerOutputs(r chi.Router) {
 		if e := h.s.TenantGet(owner, "outputs", in.ID, &old); e == nil {
 			fail(w, 409, "output id already exists")
 			return
+		} else if !errors.Is(e, store.ErrNotFound) {
+			storeError(w, e)
+			return
 		}
 		v := in.output()
 		inputs := newTemplateInputs(h.s)
@@ -275,7 +278,7 @@ func (h *server) registerOutputs(r chi.Router) {
 		var in struct {
 			PreviewDigest *string `json:"previewDigest,omitempty"`
 		}
-		if r.ContentLength != 0 && !decode(w, r, &in) {
+		if _, ok := decodeOptional(w, r, &in); !ok {
 			return
 		}
 		inputs := newTemplateInputs(h.s)

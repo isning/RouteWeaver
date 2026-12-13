@@ -156,32 +156,11 @@ func ValidateServerListener(p ServerProgram) error {
 			return fmt.Errorf("Hysteria v1 network selection and port hopping are outbound-only")
 		}
 	}
-	if err := validateShadowTLSListener(p.Listener); err != nil {
+	if err := validateManagedEndpointNonCredentialOptions(p.Listener); err != nil {
 		return err
 	}
 	if p.Listener.ShadowTLS != nil && len(p.Principals) != 0 && p.Listener.Authentication != "principals" {
 		return fmt.Errorf("ShadowTLS users require principal authentication")
-	}
-	if err := validateAnyTLSPaddingScheme(p.Listener); err != nil {
-		return err
-	}
-	if err := validateHysteria2ListenerOptions(p.Listener); err != nil {
-		return err
-	}
-	if err := validateInboundTLSAdvancedOptions(p.Listener); err != nil {
-		return err
-	}
-	if err := validateHysteriaListenerOptions(p.Listener); err != nil {
-		return err
-	}
-	if err := validateTUICListenerOptions(p.Listener); err != nil {
-		return err
-	}
-	if err := validateEndpointIngresses(p.Listener); err != nil {
-		return err
-	}
-	if err := ValidateListenerTransport(p.Listener.Connection); err != nil {
-		return err
 	}
 	c := p.Listener.Connection
 	if c.TUIC != nil && c.TUIC.UDPRelayMode != "" {

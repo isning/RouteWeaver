@@ -133,10 +133,13 @@ export function redact(content: string) {
       "[私钥已隐藏]",
     )
     .replace(
-      /("(?:password|pass|uuid|token|private_key|privateKey|privateKeyPem|username|user|id|short_id|shortId)"\s*:\s*")[^"\\]*(?:\\.[^"\\]*)*(")/gi,
+      /("(?:password|pass|uuid|token|private[-_]key|privateKey|privateKeyPem|username|user|id|short[-_]id|shortId|psk|auth[-_]str|authStr)"\s*:\s*")[^"\\]*(?:\\.[^"\\]*)*(")/gi,
       "$1••••••$2",
     )
-    .replace(/(password:\s*)[^\n]+/gi, "$1••••••");
+    .replace(
+      /(^|[\s,{])((?:password|pass|uuid|token|private[-_]key|privateKey|privateKeyPem|short[-_]id|shortId|username|user|psk|auth[-_]str|authStr)[ \t]*:[ \t]*)([^\n,}\]]+)/gim,
+      "$1$2••••••",
+    );
 }
 export const actionValue = (action: { kind: string; ref?: string }) =>
   action.ref ? `${action.kind}:${action.ref}` : action.kind;

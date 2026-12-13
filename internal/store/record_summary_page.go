@@ -10,7 +10,10 @@ import (
 // TenantSummaryPage bounds background summaries before decrypting large records.
 // Partial means this is not a complete inventory, including an oversized row.
 func (s *Store) TenantSummaryPage(ctx context.Context, owner, kind string, limit, maxBytes int) ([]json.RawMessage, bool, error) {
-	if owner == "" || limit < 1 || limit > 100 || maxBytes < 1 || maxBytes > 4<<20 {
+	if err := validateTenantOwner(owner); err != nil {
+		return nil, false, err
+	}
+	if limit < 1 || limit > 100 || maxBytes < 1 || maxBytes > 4<<20 {
 		return nil, false, fmt.Errorf("invalid summary budget")
 	}
 	s.mu.Lock()
@@ -52,7 +55,10 @@ func (s *Store) TenantSummaryPage(ctx context.Context, owner, kind string, limit
 
 // TenantSummaryGet rejects oversized ciphertext before allocating/decrypting it.
 func (s *Store) TenantSummaryGet(owner, kind, id string, maxBytes int, out any) error {
-	if owner == "" || maxBytes < 1 || maxBytes > 4<<20 {
+	if err := validateTenantOwner(owner); err != nil {
+		return err
+	}
+	if maxBytes < 1 || maxBytes > 4<<20 {
 		return fmt.Errorf("invalid summary budget")
 	}
 	s.mu.Lock()

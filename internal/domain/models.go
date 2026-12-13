@@ -4,7 +4,7 @@ package domain
 import (
 	"encoding/base64"
 	"fmt"
-	"net"
+	"net/netip"
 	"regexp"
 	"strings"
 	"time"
@@ -144,7 +144,7 @@ func ValidateNode(n Node) error {
 	if n.Port < 1 || n.Port > 65535 {
 		return fmt.Errorf("port must be 1–65535")
 	}
-	if n.Host == "" || strings.ContainsAny(n.Host, " /\\\t\n\r") || strings.Contains(n.Host, ":") && net.ParseIP(n.Host) == nil {
+	if !validNodeHost(n.Host) {
 		return fmt.Errorf("host must be a hostname or IP, not a URL")
 	}
 	if n.Protocol != "hysteria2" && n.Hysteria2 != nil {
@@ -175,6 +175,9 @@ func ValidateNode(n Node) error {
 		}
 		if n.Protocol != "socks" && strings.ContainsAny(n.Username, ":\r\n\x00") {
 			return fmt.Errorf("HTTP proxy username contains an invalid character")
+		}
+		if strings.ContainsAny(n.Username, "\r\n\x00") || strings.ContainsAny(n.Password, "\r\n\x00") {
+			return fmt.Errorf("%s credentials contain an invalid character", n.Protocol)
 		}
 	case "shadowsocks":
 		if n.Username != "" {
@@ -208,6 +211,20 @@ func ValidateNode(n Node) error {
 	}
 	return nil
 }
+func validNodeHost(host string) bool {
+	if host == "" || strings.ContainsAny(host, "/\\?#@[],;") ||
+		strings.IndexFunc(host, func(r rune) bool { return r <= 0x20 || r == 0x7f }) >= 0 {
+		return false
+	}
+	if strings.Contains(host, ":") {
+		addr, err := netip.ParseAddr(host)
+		if err != nil || addr.Zone() != "" {
+			return false
+		}
+	}
+	return true
+}
+
 func ValidateRoute(r Route, nodes []Node) error {
 	if !ValidID(r.ID) || strings.TrimSpace(r.Name) == "" {
 		return fmt.Errorf("route id and name required")

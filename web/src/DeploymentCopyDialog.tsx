@@ -75,10 +75,10 @@ export function DeploymentCopyDialog({ source, hosts, onClose, onCopied }: {
     })),
     connectors: (program.connectors || []).map(connector => ({
       key: JSON.stringify([program.listener.id, "connector", connector.id]), name: connector.id, kind: "connector" as const,
-      id: connector.id, connection: connector.connection, bindInterface: connector.bindInterface, sourceAddress: connector.sourceAddress, wireGuard: connector.wireGuard,
+      id: connector.id, connection: connector.connection, bindInterface: connector.bindInterface, sourceAddress: connector.sourceAddress, wireGuard: connector.wireGuard, tailscale: connector.tailscale,
     })),
     fallbacks: [
-      ...(program.listener.fallbackHost || program.listener.fallbackPort ? [{
+      ...(!program.listener.fallbackListenerId && (program.listener.fallbackHost || program.listener.fallbackPort) ? [{
         key: JSON.stringify([program.listener.id, "default-fallback"]), name: "默认回落", kind: "fallback" as const, isFallback: true,
         connection: copiedFallback(program.listener.id, program.listener.fallbackHost || "127.0.0.1", program.listener.fallbackPort || 0),
       }] : []),
@@ -102,6 +102,10 @@ name: [`回落规则 ${index + 1}`, fallback.serverName, fallback.alpn, fallback
     if (item.kind === "connector" && item.wireGuard) {
       return item.wireGuard.peers.every((peer, index) => peerEndpoint(item.id, index, peer.endpoint));
     }
+    if (item.kind === "connector" && item.tailscale) {
+      return (!item.bindInterface || !!dialBindings[item.key]?.bindInterface?.trim()) &&
+        (!item.sourceAddress || !!dialBindings[item.key]?.sourceAddress?.trim());
+    }
     const value = upstreamValue(item);
     return value.host && value.port !== undefined &&
       (!("bindInterface" in item && item.bindInterface) || dialBindings[item.key]?.bindInterface?.trim()) &&
@@ -121,6 +125,9 @@ name: [`回落规则 ${index + 1}`, fallback.serverName, fallback.alpn, fallback
           egress: group.egress.map(upstreamValue),
           connectors: Object.fromEntries(group.connectors.map(item => [item.id, item.wireGuard ? {
             wireGuardEndpoints: item.wireGuard.peers.map((peer, index) => peerEndpoint(item.id, index, peer.endpoint)),
+          } : item.tailscale ? {
+            ...(item.bindInterface ? { bindInterface: dialBindings[item.key]?.bindInterface?.trim() } : {}),
+            ...(item.sourceAddress ? { sourceAddress: dialBindings[item.key]?.sourceAddress?.trim() } : {}),
           } : { ...upstreamValue(item),
             ...(item.bindInterface ? { bindInterface: dialBindings[item.key]?.bindInterface?.trim() } : {}),
             ...(item.sourceAddress ? { sourceAddress: dialBindings[item.key]?.sourceAddress?.trim() } : {}),
@@ -255,6 +262,31 @@ name: [`回落规则 ${index + 1}`, fallback.serverName, fallback.alpn, fallback
                         setReviewedUpstreams(false);
                       }} />
                   </label>;
+                })}
+              </fieldset>
+            ) : item.kind === "connector" && item.tailscale ? (
+              <fieldset key={item.key} className="grid min-w-0 gap-2">
+                <legend className="mb-2 text-sm">Tailscale 连接器 {item.name}</legend>
+                {!item.bindInterface && !item.sourceAddress && (
+                  <p className="text-xs text-muted-foreground">使用 Tailscale 节点连接，无需修改目标地址和端口</p>
+                )}
+                {([
+                  ["bindInterface", "目标拨号网卡"],
+                  ["sourceAddress", "目标源 IP"],
+                ] as const).map(([field, label]) => {
+                  const original = field === "bindInterface" ? item.bindInterface : item.sourceAddress;
+                  return typeof original === "string" && !!original && (
+                    <label key={field} className="grid gap-2 text-sm">
+                      {label}
+                      <Input aria-label={`${group.listener.name} ${item.name} ${label}`} disabled={copy.isPending}
+                        placeholder={original} value={dialBindings[item.key]?.[field] ?? ""}
+                        onChange={event => {
+                          const value = event.target.value;
+                          setDialBindings(current => ({ ...current, [item.key]: { ...current[item.key], [field]: value } }));
+                          setReviewedUpstreams(false);
+                        }} />
+                    </label>
+                  );
                 })}
               </fieldset>
             ) : (

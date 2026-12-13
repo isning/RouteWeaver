@@ -1716,7 +1716,7 @@ export function ForwardingPathsPage() {
                 return true;
               } catch (err) {
                 setSaveError(err as Error);
-                return false;
+                throw err;
               }
             }}
           />

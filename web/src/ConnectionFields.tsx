@@ -182,7 +182,12 @@ export function normalizeConnection(connection: Connection): Connection {
           .filter((row) => row.name?.trim())
           .map((row) => [row.name.trim(), row.value]))
       : transport?.tcpHttpResponseHeaders;
-    if (!transport?.type) delete copy.transport;
+    const hasFinalMaskDraft = !!transport?.finalMaskDraft?.trim();
+    if (!transport?.type) {
+      if (hasFinalMaskDraft) copy.transport = { type: "tcp" };
+      else if (transport?.finalMask) copy.transport = { type: "tcp", finalMask: transport.finalMask };
+      else delete copy.transport;
+    }
     else if (transport.type === "tcp") {
       const requestValues = rawHTTPHeaderValues(headers, transport.tcpHttpRequestHeaderValues);
       const responseValues = rawHTTPHeaderValues(responseHeaders, transport.tcpHttpResponseHeaderValues);
@@ -193,6 +198,7 @@ export function normalizeConnection(connection: Connection): Connection {
         ...(responseValues ? { tcpHttpResponseHeaderValues: responseValues } : responseHeaders && Object.keys(responseHeaders).length ? { tcpHttpResponseHeaders: responseHeaders } : {}),
         tcpHttpStatus: transport.tcpHttpStatus ? Number(transport.tcpHttpStatus) : undefined,
       };
+      else if (hasFinalMaskDraft) copy.transport = { type: "tcp" };
       else if (transport.finalMask) copy.transport = { type: "tcp", finalMask: transport.finalMask };
       else delete copy.transport;
     }
@@ -297,6 +303,9 @@ export function normalizeConnection(connection: Connection): Connection {
       }
     } else if (copy.transport && transport?.finalMask) {
       copy.transport.finalMask = transport.finalMask;
+    }
+    if (copy.transport?.type === "tcp" && !copy.transport.tcpHttpHeader && !copy.transport.finalMask) {
+      delete copy.transport;
     }
   }
   if (copy.protocol === "masque" && copy.masque?.headerRows) {
@@ -1747,7 +1756,7 @@ export function ConnectionFields({
                         validator: (_, value) =>
                           value || allowUnchangedUnsupportedProtocol
                             ? Promise.resolve()
-                            : Promise.reject(new Error(`${quicTransport ? "QUIC" : directTls ? directTlsName : shadowTLS ? "ShadowTLS" : protocol === "naive" ? "Naive" : "Trojan"} 必须启用 TLS`)),
+                            : Promise.reject(new Error(`${quicTransport ? "QUIC" : directTls ? directTlsName : shadowTLS ? "ShadowTLS" : masque ? "MASQUE" : protocol === "naive" ? "Naive" : "Trojan"} 必须启用 TLS`)),
                       },
                     ]
                   : []
@@ -2412,7 +2421,7 @@ function SecurityModePicker({
       }}
     >
       <label className={pillClass}>
-        <RadioGroupItem value="none" disabled={["trojan", "hysteria", "hysteria2", "anytls", "tuic", "shadowtls"].includes(protocol)} />无
+        <RadioGroupItem value="none" disabled={["trojan", "hysteria", "hysteria2", "anytls", "tuic", "masque", "naive", "shadowtls"].includes(protocol)} />无
       </label>
       <label className={pillClass}>
         <RadioGroupItem value="tls" />

@@ -396,7 +396,11 @@ func (h *server) registerAdmin(r chi.Router) {
 		if v.ServiceID != "" {
 			var p service.Plan
 			if e := h.s.Get("services", v.ServiceID, &p); e != nil {
-				fail(w, 400, "unknown service")
+				if errors.Is(e, store.ErrNotFound) {
+					fail(w, 400, "unknown service")
+					return
+				}
+				storeError(w, e)
 				return
 			}
 			if v.Cycle.Mode == "" {
@@ -429,7 +433,7 @@ func (h *server) registerAdmin(r chi.Router) {
 			v.Cycle.Mode = "none"
 		}
 		if e := v.Cycle.Validate(); e != nil {
-			storeError(w, e)
+			fail(w, 400, e.Error())
 			return
 		}
 		if v.ExpiresAt != nil && !v.ExpiresAt.After(v.StartsAt) || v.QuotaOverride != nil && *v.QuotaOverride < 0 {

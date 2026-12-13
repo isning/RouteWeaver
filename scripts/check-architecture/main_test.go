@@ -71,3 +71,12 @@ func TestIPMetadataCannotAddNetworkLookup(t *testing.T) {
 		t.Fatalf("network enrichment must be rejected: %v %v", got, err)
 	}
 }
+
+func TestGuardRejectsStaleAllowedPolicyModules(t *testing.T) {
+	p := policy{Module: "routeweaver", Allowed: map[string][]string{"domain": {}, "application": {"domain"}}}
+	root := fixture(t, map[string]string{"internal/domain/id.go": `package domain`})
+	got, err := inspect(root, p)
+	if err != nil || len(got) != 1 || !strings.Contains(got[0], "non-existent internal module application") {
+		t.Fatalf("stale allowed policy entry must be rejected: %v %v", got, err)
+	}
+}

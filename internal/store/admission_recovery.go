@@ -1,7 +1,9 @@
 package store
 
 import (
+	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -42,7 +44,14 @@ func budgetDigest(b admissionBudget) string {
 	return hex.EncodeToString(sum[:])
 }
 func (s *Store) AdmissionBudgetReviews(instance string, now time.Time) ([]AdmissionBudgetReview, error) {
-	raw, e := s.List("entry-admission-leases")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, e := s.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+	if e != nil {
+		return nil, e
+	}
+	defer tx.Rollback()
+	raw, e := s.listTx(tx, "entry-admission-leases")
 	if e != nil {
 		return nil, e
 	}
@@ -56,7 +65,7 @@ func (s *Store) AdmissionBudgetReviews(instance string, now time.Time) ([]Admiss
 			continue
 		}
 		var b admissionBudget
-		if e = s.Get("admission-budgets", lease.ID, &b); e == ErrNotFound {
+		if e = s.getTx(tx, "admission-budgets", lease.ID, &b); e == ErrNotFound {
 			continue
 		} else if e != nil {
 			return nil, e

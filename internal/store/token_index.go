@@ -6,26 +6,6 @@ import (
 	"strings"
 )
 
-func (s *Store) SwapToken(kind, oldDigest, newDigest, recordID string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	tx, e := s.beginWriteTx()
-	if e != nil {
-		return e
-	}
-	defer tx.Rollback()
-	if oldDigest != "" {
-		if _, e = tx.Exec(`DELETE FROM token_index WHERE kind=? AND digest=? AND record_id=?`, kind, oldDigest, recordID); e != nil {
-			return e
-		}
-	}
-	if newDigest != "" {
-		if _, e = tx.Exec(`INSERT INTO token_index(kind,digest,record_id) VALUES(?,?,?)`, kind, newDigest, recordID); e != nil {
-			return e
-		}
-	}
-	return tx.Commit()
-}
 func (s *Store) LookupToken(kind, digest string) (string, error) {
 	var id string
 	e := s.db.QueryRow(`SELECT record_id FROM token_index WHERE kind=? AND digest=?`, kind, digest).Scan(&id)

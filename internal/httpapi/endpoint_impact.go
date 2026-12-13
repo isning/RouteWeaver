@@ -91,26 +91,26 @@ func (h *server) endpointImpactReview(v domain.ManagedEndpoint, revision string)
 		return view, proof, store.ErrConflict
 	}
 	if v.Name == "" {
-		return view, proof, errors.New("endpoint name required")
+		return view, proof, badRequestError(errors.New("endpoint name required"))
 	}
 	if err := domain.ValidateManagedEndpoint(v); err != nil {
-		return view, proof, err
+		return view, proof, badRequestError(err)
 	}
 	var instance domain.CoreInstance
 	if err := proof.read(h.s, "core-instances", v.InstanceID, &instance); err != nil {
 		return view, proof, err
 	}
 	if err := validateProtocolEndpointTarget(v, instance); err != nil {
-		return view, proof, err
+		return view, proof, badRequestError(err)
 	}
 	if err := validateFallbackListenerReferences(&proof, h.s, v, instance); err != nil {
 		return view, proof, err
 	}
 	if err := render.ValidateListenerNetworkOptions(v, instance); err != nil {
-		return view, proof, err
+		return view, proof, badRequestError(err)
 	}
 	if err := render.ValidateEndpointReality(v, instance); err != nil {
-		return view, proof, err
+		return view, proof, badRequestError(err)
 	}
 	view.Endpoint = endpointImpactItem{ID: old.ID, Name: old.Name}
 	view.Proposed = endpointImpactTarget{Name: v.Name, InstanceID: instance.ID, InstanceName: instance.Name, Host: v.Connection.Host, Port: v.Connection.Port, Protocol: v.Connection.Protocol}
@@ -372,25 +372,65 @@ func validateFallbackListenerReferences(proof *endpointImpactProof, s *store.Sto
 		}
 		seen[id] = true
 		if id == listener.ID {
-			return errors.New("回落目标不能指向当前监听")
+			return badRequestError(errors.New("回落目标不能指向当前监听"))
 		}
 		var target domain.ManagedEndpoint
 		if err := proof.read(s, "managed-endpoints", id, &target); err != nil {
-			return fmt.Errorf("回落目标监听 %q 不存在: %w", id, err)
+			if errors.Is(err, store.ErrNotFound) {
+				return badRequestError(fmt.Errorf("回落目标监听 %q 不存在: %w", id, err))
+			}
+			return err
 		}
 		if target.InstanceID != listener.InstanceID {
-			return fmt.Errorf("回落目标监听 %q 必须属于同一核心", id)
+			return badRequestError(fmt.Errorf("回落目标监听 %q 必须属于同一核心", id))
 		}
 		var targetInstance domain.CoreInstance
 		if err := proof.read(s, "core-instances", target.InstanceID, &targetInstance); err != nil {
 			return err
 		}
 		if targetInstance.HostID != instance.HostID || targetInstance.ID != instance.ID {
-			return fmt.Errorf("回落目标监听 %q 必须属于同一核心和服务器", id)
+			return badRequestError(fmt.Errorf("回落目标监听 %q 必须属于同一核心和服务器", id))
 		}
 		if target.Connection.Port < 1 || target.Connection.Port > 65535 || target.Connection.Transport != nil && (target.Connection.Transport.Type == "quic" || target.Connection.Transport.Type == "mkcp") {
-			return fmt.Errorf("回落目标监听 %q 必须使用 TCP", id)
+			return badRequestError(fmt.Errorf("回落目标监听 %q 必须使用 TCP", id))
 		}
 	}
-	return nil
+	// Also list all managed-endpoints (adding them to proof) and ensure no other
+	// listener referencing listener.ID as a fallback target becomes invalid after
+	// listener's new InstanceID, HostID, port, or transport is applied.
+	return proof.list(s, "managed-endpoints", func(raw json.RawMessage) error {
+		var other domain.ManagedEndpoint
+		if err := strictSupported(raw, &other); err != nil {
+			return err
+		}
+		if other.ID == listener.ID {
+			return nil
+		}
+		refsListener := other.FallbackListenerID == listener.ID
+		if !refsListener {
+			for _, fb := range other.Fallbacks {
+				if fb.TargetListenerID == listener.ID {
+					refsListener = true
+					break
+				}
+			}
+		}
+		if !refsListener {
+			return nil
+		}
+		if other.InstanceID != listener.InstanceID {
+			return badRequestError(fmt.Errorf("监听 %q 将当前监听作为回落目标，必须属于同一核心", other.ID))
+		}
+		var otherInstance domain.CoreInstance
+		if err := proof.read(s, "core-instances", other.InstanceID, &otherInstance); err != nil {
+			return err
+		}
+		if otherInstance.HostID != instance.HostID || otherInstance.ID != instance.ID {
+			return badRequestError(fmt.Errorf("监听 %q 将当前监听作为回落目标，必须属于同一核心和服务器", other.ID))
+		}
+		if listener.Connection.Port < 1 || listener.Connection.Port > 65535 || (listener.Connection.Transport != nil && (listener.Connection.Transport.Type == "quic" || listener.Connection.Transport.Type == "mkcp")) {
+			return badRequestError(fmt.Errorf("监听 %q 将当前监听作为回落目标，当前监听必须使用 TCP", other.ID))
+		}
+		return nil
+	})
 }

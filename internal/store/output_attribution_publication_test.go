@@ -88,7 +88,7 @@ func TestAttributedPublicationAndCancellationAreAtomic(t *testing.T) {
 		t.Fatal("stale delete revoked token")
 	}
 	// An unrelated token remains untouched.
-	if e = s.SwapToken("feeds", "", "foreign-token", "other/other-output"); e != nil {
+	if _, e = s.db.Exec(`INSERT INTO token_index(kind,digest,record_id) VALUES(?,?,?)`, "feeds", "foreign-token", "other/other-output"); e != nil {
 		t.Fatal(e)
 	}
 	if e = s.CompareInputsAndCancelAttributedOutput(b.UserID, b.OutputID, b.OutputRevision, output, nil, nil); e != nil {
@@ -151,7 +151,7 @@ func TestAttributedPublicationRejectsTokenCollisionAndCancellationBeforePublish(
 	}
 	out := attributedTestOutput("one", "token")
 	digest := out["tokenDigest"].(string)
-	if e := s.SwapToken("feeds", "", digest, "foreign/output"); e != nil {
+	if _, e := s.db.Exec(`INSERT INTO token_index(kind,digest,record_id) VALUES(?,?,?)`, "feeds", digest, "foreign/output"); e != nil {
 		t.Fatal(e)
 	}
 	if e := s.CompareInputsAndPublishAttributedOutput(attributionPublicationFence(t, s), "owner", "one", "rev", out, digest, nil, nil); e == nil {

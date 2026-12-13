@@ -392,12 +392,18 @@ func hysteriaShareLink(connection domain.Connection, label string) string {
 			HopIntervalSeconds: options.HopIntervalSeconds,
 		}
 		setShareParameter(query, "obfs", options.Obfs)
-		setShareParameter(query, "upmbps", strconv.Itoa(options.UpMbps))
-		setShareParameter(query, "downmbps", strconv.Itoa(options.DownMbps))
+		if options.UpMbps > 0 {
+			setShareParameter(query, "upmbps", strconv.Itoa(options.UpMbps))
+		}
+		if options.DownMbps > 0 {
+			setShareParameter(query, "downmbps", strconv.Itoa(options.DownMbps))
+		}
 		if len(options.Network) == 1 {
 			setShareParameter(query, "protocol", options.Network[0])
 		}
-		setShareParameter(query, "hopInterval", strconv.Itoa(options.HopIntervalSeconds))
+		if options.HopIntervalSeconds > 0 {
+			setShareParameter(query, "hopInterval", strconv.Itoa(options.HopIntervalSeconds))
+		}
 		if len(options.ServerPorts) > 0 {
 			first, _, _ := strings.Cut(options.ServerPorts[0], ":")
 			ports := strings.ReplaceAll(strings.Join(options.ServerPorts, ","), ":", "-")

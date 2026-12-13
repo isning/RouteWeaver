@@ -2473,14 +2473,6 @@ func renderSingBoxServer(p domain.ServerProgram) (any, error) {
 			return nil, err
 		}
 	}
-	for _, c := range p.Egress {
-		if c.Transport != nil && c.Transport.GRPCMultiMode {
-			return nil, fmt.Errorf("GRPC_MULTI_MODE_UNSUPPORTED: select Xray")
-		}
-		if c.Transport != nil && c.Transport.Authority != "" {
-			return nil, fmt.Errorf("GRPC_AUTHORITY_UNSUPPORTED: egress")
-		}
-	}
 
 	c := p.Listener.Connection
 	inbound := map[string]any{"type": c.Protocol, "tag": p.Listener.ID, "listen": c.Host, "listen_port": c.Port}

@@ -75,3 +75,44 @@ func TestJournalEmptyFinalCannotBeOverwrittenOrClearRunningMarker(t *testing.T) 
 		t.Fatal("uncertain prior epoch admitted restart")
 	}
 }
+
+func TestJournalAtomicPublishLeavesNoTempFilesAndPreservesPerms(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "journal")
+	s := entrypolicy.Snapshot{CounterEpoch: "epoch-atomic", Counters: []entrypolicy.Counter{{CounterEpoch: "binding-atomic"}}}
+	j, err := managed.BeginJournal(dir, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Second concurrent BeginJournal must fail closed and leave no temp files behind.
+	if _, err := managed.BeginJournal(dir, s); err == nil {
+		t.Fatal("expected EEXIST failure for running.json")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if filepath.Ext(e.Name()) == ".tmp" {
+			t.Fatalf("unexpected leftover temp file %q", e.Name())
+		}
+		info, err := e.Info()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if perm := info.Mode().Perm(); perm&0077 != 0 {
+			t.Fatalf("journal file %q has non-private permissions %o", e.Name(), perm)
+		}
+	}
+	if err := j.Finish(s); err != nil {
+		t.Fatal(err)
+	}
+	entries, err = os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if filepath.Ext(e.Name()) == ".tmp" {
+			t.Fatalf("unexpected leftover temp file after Finish: %q", e.Name())
+		}
+	}
+}

@@ -267,14 +267,21 @@ func (h *server) resolveCollectionWithReader(owner string, v domain.Collection, 
 	for _, ref := range v.Sources {
 		var s Source
 		if e := reader.TenantGet(owner, "sources", ref.SourceID, &s); e != nil {
-			return conversion.CollectionResult{}, fmt.Errorf("source is missing or not owned")
+			if errors.Is(e, store.ErrNotFound) {
+				return conversion.CollectionResult{}, badRequestError(fmt.Errorf("source is missing or not owned"))
+			}
+			return conversion.CollectionResult{}, e
 		}
 		if !s.Enabled || s.Snapshot == nil {
-			return conversion.CollectionResult{}, fmt.Errorf("source has no enabled accepted snapshot")
+			return conversion.CollectionResult{}, badRequestError(fmt.Errorf("source has no enabled accepted snapshot"))
 		}
 		snaps = append(snaps, *s.Snapshot)
 	}
-	return conversion.ProcessCollection(v, snaps)
+	result, err := conversion.ProcessCollection(v, snaps)
+	if err != nil {
+		return conversion.CollectionResult{}, badRequestError(err)
+	}
+	return result, nil
 }
 func (h *server) collectionInput(w http.ResponseWriter, r *http.Request) (domain.Collection, bool) {
 	owner := current(r).Account.ID
@@ -341,13 +348,13 @@ func (h *server) previewCollection(w http.ResponseWriter, r *http.Request) {
 }
 func (h *server) materializeProfileWithReader(owner string, p *Profile, reader tenantRecordReader) error {
 	if e := ensureID(&p.ID); e != nil {
-		return e
+		return badRequestError(e)
 	}
 	if p.Name == "" {
-		return fmt.Errorf("profile name required")
+		return badRequestError(fmt.Errorf("profile name required"))
 	}
 	if e := sameOwner(&p.IR.OwnerID, owner); e != nil {
-		return e
+		return badRequestError(e)
 	}
 	p.IR.ID = p.ID
 	p.IR.Name = p.Name
@@ -360,7 +367,7 @@ func (h *server) materializeProfileWithReader(owner string, p *Profile, reader t
 	entryRefs := map[string]bool{}
 	for _, id := range p.PlatformEntryIDs {
 		if entryRefs[id] {
-			return fmt.Errorf("duplicate platform entry reference")
+			return badRequestError(fmt.Errorf("duplicate platform entry reference"))
 		}
 		entryRefs[id] = true
 	}
@@ -368,22 +375,22 @@ func (h *server) materializeProfileWithReader(owner string, p *Profile, reader t
 	for i := range p.IR.Endpoints {
 		entry := p.IR.Endpoints[i]
 		if e := sameOwner(&entry.OwnerID, owner); e != nil {
-			return e
+			return badRequestError(e)
 		}
 		if entry.Origin == "platform-entry" {
 			if !entryRefs[entry.ID] {
-				return fmt.Errorf("platform entries must reference an administrator-provisioned grant")
+				return badRequestError(fmt.Errorf("platform entries must reference an administrator-provisioned grant"))
 			}
 			continue
 		}
 		if entry.Origin != "imported" {
-			return fmt.Errorf("internal or unknown endpoint origin is not allowed")
+			return badRequestError(fmt.Errorf("internal or unknown endpoint origin is not allowed"))
 		}
 		imported = append(imported, entry)
 	}
 	p.IR.Endpoints = imported
 	if len(p.IR.Resources) > resources.MaxBundleFiles {
-		return fmt.Errorf("too many rule file resources")
+		return badRequestError(fmt.Errorf("too many rule file resources"))
 	}
 	var acceptedFileBytes int64
 	for i := range p.IR.Resources {
@@ -434,7 +441,10 @@ func (h *server) resolveProfile(owner string, p *Profile, inputs tenantRecordRea
 	if e := h.materializeProfileWithReader(owner, p, inputs); e != nil {
 		return e
 	}
-	return domain.ValidateClientProfile(p.IR)
+	if e := domain.ValidateClientProfile(p.IR); e != nil {
+		return badRequestError(e)
+	}
+	return nil
 }
 func (h *server) saveProfile(w http.ResponseWriter, r *http.Request) {
 	var p Profile
@@ -489,10 +499,11 @@ func (h *server) previewProfile(w http.ResponseWriter, r *http.Request) {
 			Target   *render.Target    `json:"target,omitempty"`
 			Mode     render.OutputMode `json:"mode,omitempty"`
 		}
-		if r.ContentLength != 0 {
-			if !decode(w, r, &in) {
-				return
-			}
+		present, ok := decodeOptional(w, r, &in)
+		if !ok {
+			return
+		}
+		if present {
 			if in.OutputID != "" {
 				var output Output
 				if err := inputs.TenantGet(owner, "outputs", in.OutputID, &output); err != nil {
@@ -580,7 +591,7 @@ func (h *server) saveResource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if e := domain.ValidateRuleResource(v); e != nil {
-		storeError(w, e)
+		fail(w, 400, e.Error())
 		return
 	}
 	kind := store.TenantKind(owner, "resources")

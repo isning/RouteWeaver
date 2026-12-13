@@ -114,7 +114,7 @@ func ValidateConnection(c Connection) error {
 		if err := ValidateNode(Node{ID: "connection", Name: "connection", Host: c.Host, Port: c.Port, Protocol: "socks"}); err != nil {
 			return err
 		}
-		if c.Username != "" || c.Password != "" || c.Method != "" || c.UUID != "" || c.Flow != "" || c.TLS != nil || c.Transport != nil || c.NaiveQUIC || c.Snell != nil || c.Hysteria2 != nil || c.TUIC != nil {
+		if !reflect.DeepEqual(c, Connection{Protocol: "openconnect", Host: c.Host, Port: c.Port}) {
 			return fmt.Errorf("OpenConnect credentials and TLS options belong to its endpoint settings")
 		}
 		return nil
@@ -714,6 +714,11 @@ func ValidateConnection(c Connection) error {
 		if t.XHTTPServerMaxHeaderBytes < 0 || t.XHTTPServerMaxHeaderBytes > 1<<30 {
 			return fmt.Errorf("invalid XHTTP server maximum header size")
 		}
+		if t.Type != "xhttp" && (t.XHTTPSessionIDPlacement != "" || t.XHTTPSeqPlacement != "" ||
+			t.XHTTPSessionIDTable != "" || t.XHTTPSessionIDKey != "" || t.XHTTPSeqKey != "" ||
+			t.XHTTPUplinkDataPlacement != "" || t.XHTTPUplinkDataKey != "") {
+			return fmt.Errorf("XHTTP session, sequence, and uplink options require XHTTP")
+		}
 		for label, placement := range map[string]string{"session ID": t.XHTTPSessionIDPlacement, "sequence": t.XHTTPSeqPlacement} {
 			switch placement {
 			case "", "path", "header", "cookie", "query":
@@ -739,6 +744,9 @@ func ValidateConnection(c Connection) error {
 		}
 		if (t.XHTTPUplinkDataPlacement == "header" || t.XHTTPUplinkDataPlacement == "cookie") && t.Mode != "packet-up" {
 			return fmt.Errorf("XHTTP header and cookie uplink placement require packet-up mode")
+		}
+		if len(t.XHTTPUplinkDataKey) > 128 || strings.ContainsAny(t.XHTTPUplinkDataKey, "\r\n\x00") {
+			return fmt.Errorf("invalid XHTTP uplink data key")
 		}
 		if t.XHTTPUplinkDataKey != "" && (t.XHTTPUplinkDataPlacement == "" || t.XHTTPUplinkDataPlacement == "body" || t.XHTTPUplinkDataPlacement == "auto") {
 			return fmt.Errorf("XHTTP uplink data key requires header or cookie placement")

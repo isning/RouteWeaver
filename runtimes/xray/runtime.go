@@ -485,7 +485,12 @@ func (f *flow) renew() {
 		cancel()
 		if f.ctx.Err() != nil {
 			if err == nil && lease.Allowed {
-				f.runtime.release(lease.LeaseID)
+				f.mu.Lock()
+				same := lease.LeaseID == f.lease.LeaseID
+				f.mu.Unlock()
+				if !same {
+					f.runtime.release(lease.LeaseID)
+				}
 			}
 			return
 		}

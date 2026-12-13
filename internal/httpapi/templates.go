@@ -368,7 +368,7 @@ func (h *server) previewTemplateUpdate(w http.ResponseWriter, r *http.Request) {
 		Bindings *reuse.Bindings `json:"bindings,omitempty"`
 		Version  int             `json:"version,omitempty"`
 	}
-	if r.ContentLength != 0 && !decode(w, r, &in) {
+	if _, ok := decodeOptional(w, r, &in); !ok {
 		return
 	}
 	c, e := h.updateCandidate(current(r).Account.ID, chi.URLParam(r, "id"), in.Bindings, in.Version)

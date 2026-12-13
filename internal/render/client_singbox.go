@@ -841,7 +841,8 @@ func singboxMatch(m domain.MatchExpression) map[string]any {
 		}
 		var ports []int
 		var ranges []string
-		for _, part := range strings.Split(m.Value, ",") {
+		parts := strings.Split(m.Value, ",")
+		for _, part := range parts {
 			if start, end, ok := strings.Cut(part, "-"); ok {
 				ranges = append(ranges, start+":"+end)
 			} else {
@@ -850,11 +851,24 @@ func singboxMatch(m domain.MatchExpression) map[string]any {
 			}
 		}
 		fields := map[string]any{}
-		if len(ports) != 0 {
-			fields[key] = ports
-		}
 		if len(ranges) != 0 {
-			fields[key+"_range"] = ranges
+			if len(ports) != 0 {
+				combined := make([]string, 0, len(parts))
+				for _, part := range parts {
+					if start, end, ok := strings.Cut(part, "-"); ok {
+						combined = append(combined, start+":"+end)
+					} else {
+						port, _ := strconv.Atoi(part)
+						p := strconv.Itoa(port)
+						combined = append(combined, p+":"+p)
+					}
+				}
+				fields[key+"_range"] = combined
+			} else {
+				fields[key+"_range"] = ranges
+			}
+		} else if len(ports) != 0 {
+			fields[key] = ports
 		}
 		return fields
 	case "source-ip-cidr":

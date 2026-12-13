@@ -232,6 +232,8 @@ func TestDeployInstanceDeploymentsOwnershipWhenOwnerAbsent(t *testing.T) {
 			}},
 		}},
 	}
+	acc := inviteClient(t, s, srv, "own-user")
+	fp.Hops[0].Principals[0].AccountID = acc.id
 	for _, rec := range []struct {
 		kind, id string
 		val      any
@@ -240,10 +242,23 @@ func TestDeployInstanceDeploymentsOwnershipWhenOwnerAbsent(t *testing.T) {
 		{"core-instances", inst.ID, inst},
 		{"managed-endpoints", ep.ID, ep},
 		{"forwarding-paths", fp.ID, fp},
+		{"published-routes", fp.ID, fp.ToPublishedRoute()},
+		{"services", "svc-own", map[string]any{"id": "svc-own", "name": "Svc Own", "routeIds": []string{fp.ID}, "cycle": map[string]any{"mode": "none", "timezone": "UTC+8"}}},
+		{"entitlements", acc.id, map[string]any{"userId": acc.id, "serviceId": "svc-own", "startsAt": time.Now().UTC().Add(-time.Hour), "cycle": map[string]any{"mode": "none", "timezone": "UTC+8"}}},
 	} {
 		if err := s.Put(rec.kind, rec.id, rec.val); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := s.TenantPut(acc.id, "platform-entries", "grant-own-1", httpapi.PublicEntryGrant{
+		ID:                "grant-own-1",
+		UserID:            acc.id,
+		RouteID:           fp.ID,
+		PublishedRouteID:  fp.ID,
+		SubjectID:         "sub-own-1",
+		CredentialVersion: "v1",
+	}); err != nil {
+		t.Fatal(err)
 	}
 	code, _, raw := req(t, admin, "POST", srv.URL+"/api/agent/enrollments", "", map[string]any{
 		"nodeId":     host.ID,

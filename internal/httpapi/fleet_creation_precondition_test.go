@@ -194,7 +194,7 @@ func TestFleetGuardedCreationKeepsUnreadableOccupiedSlot(t *testing.T) {
 	}
 	path := f.srv.URL + "/api/admin/fleet-batches/batch_unreadable"
 	code, _, before := req(t, operatorClient(), "GET", path, "", nil)
-	if code != 400 {
+	if code != 500 {
 		t.Fatalf("damaged fixture must fail to read: %d %s", code, before)
 	}
 	code, rejected, raw := createFleetWithCondition(t, f, input, "*")
@@ -202,7 +202,7 @@ func TestFleetGuardedCreationKeepsUnreadableOccupiedSlot(t *testing.T) {
 		t.Fatalf("unreadable occupied slot was not a creation conflict: %d %s", code, raw)
 	}
 	code, _, after := req(t, operatorClient(), "GET", path, "", nil)
-	if code != 400 || after != before {
+	if code != 500 || after != before {
 		t.Fatalf("guarded retry replaced damaged record: %d %s", code, after)
 	}
 	for _, id := range f.in.TargetIDs {
@@ -220,7 +220,7 @@ func TestFleetGuardedCreationDoesNotTreatStoreReadFailureAsConflict(t *testing.T
 		t.Fatal(err)
 	}
 	code, rejected, raw := createFleetWithCondition(t, f, input, "*")
-	if code != 400 || rejected["code"] == "FLEET_CREATION_CONFLICT" {
+	if code != 500 || rejected["code"] == "FLEET_CREATION_CONFLICT" {
 		t.Fatalf("failed existence read must not invent an occupied slot: %d %s", code, raw)
 	}
 }

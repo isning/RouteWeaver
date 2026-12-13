@@ -12,6 +12,7 @@ import (
 	"routeweaver/internal/controlprotocol"
 	"routeweaver/internal/domain"
 	"routeweaver/internal/fleet"
+	"routeweaver/internal/service"
 	"routeweaver/internal/store"
 	"sort"
 	"strconv"
@@ -433,6 +434,35 @@ func (h *server) deployInstanceDeployments(w http.ResponseWriter, r *http.Reques
 	ownerships := map[string]instanceOwnership{}
 	compiledDeployments := map[string]ServerDeployment{}
 
+	action := "configure"
+	if !*in.AccessAllowed {
+		action = "stop"
+	}
+	if *in.AccessAllowed && *in.QuotaCertain {
+		authority := serviceIntent{ActorID: actor}
+		if actor == "operator" {
+			authority.AuthorityDigest = auth.Digest(h.opts.AdminToken)
+		}
+		authorityProof := &preparedFleet{}
+		if err := h.checkServiceAuthority(authorityProof, authority); err != nil {
+			writeJSON(w, 200, instanceDeployResponse{
+				OperationID: in.OperationID,
+				Status:      "definitively-rejected",
+				Code:        "PUBLICATION_REJECTED",
+				Detail:      "持续服务需要有效的管理员授权",
+				Instances:   []publicationInstance{},
+			})
+			return
+		}
+		for _, c := range authorityProof.Compares {
+			k := c.Kind + "\x00" + c.ID
+			if !seenCompare[k] {
+				seenCompare[k] = true
+				allCompares = append(allCompares, c)
+			}
+		}
+	}
+
 	now := time.Now().UTC()
 	for _, id := range instanceIDs {
 		if !domain.ValidID(id) {
@@ -454,25 +484,38 @@ func (h *server) deployInstanceDeployments(w http.ResponseWriter, r *http.Reques
 			})
 			return
 		}
-		if len(compiled.IR.Programs) == 0 {
-			writeJSON(w, 200, instanceDeployResponse{
-				OperationID: in.OperationID,
-				Status:      "definitively-rejected",
-				Code:        "PUBLICATION_REJECTED",
-				Detail:      fmt.Sprintf("实例 %s 当前没有启用的转发路径可下发；如需停用核心请在执行任务中执行停止操作", id),
-				Instances:   []publicationInstance{},
-			})
-			return
-		}
-		if expected := in.ExpectedFingerprints[id]; expected == "" || expected != compiled.Fingerprint {
-			writeJSON(w, 200, instanceDeployResponse{
-				OperationID: in.OperationID,
-				Status:      "definitively-rejected",
-				Code:        "SERVER_DRAFT_CHANGED",
-				Detail:      fmt.Sprintf("实例 %s 的转发路径或端点配置已变化，请重新检查编译预览后再下发", id),
-				Instances:   []publicationInstance{},
-			})
-			return
+		if action != "stop" {
+			if len(compiled.IR.Programs) == 0 {
+				writeJSON(w, 200, instanceDeployResponse{
+					OperationID: in.OperationID,
+					Status:      "definitively-rejected",
+					Code:        "PUBLICATION_REJECTED",
+					Detail:      fmt.Sprintf("实例 %s 当前没有启用的转发路径可下发；如需停用核心请在执行任务中执行停止操作", id),
+					Instances:   []publicationInstance{},
+				})
+				return
+			}
+			if expected := in.ExpectedFingerprints[id]; expected == "" || expected != compiled.Fingerprint {
+				writeJSON(w, 200, instanceDeployResponse{
+					OperationID: in.OperationID,
+					Status:      "definitively-rejected",
+					Code:        "SERVER_DRAFT_CHANGED",
+					Detail:      fmt.Sprintf("实例 %s 的转发路径或端点配置已变化，请重新检查编译预览后再下发", id),
+					Instances:   []publicationInstance{},
+				})
+				return
+			}
+		} else if compiled.Fingerprint != "" {
+			if expected := in.ExpectedFingerprints[id]; expected == "" || expected != compiled.Fingerprint {
+				writeJSON(w, 200, instanceDeployResponse{
+					OperationID: in.OperationID,
+					Status:      "definitively-rejected",
+					Code:        "SERVER_DRAFT_CHANGED",
+					Detail:      fmt.Sprintf("实例 %s 的转发路径或端点配置已变化，请重新检查编译预览后再下发", id),
+					Instances:   []publicationInstance{},
+				})
+				return
+			}
 		}
 		if !compiled.Enrolled {
 			writeJSON(w, 200, instanceDeployResponse{
@@ -483,11 +526,6 @@ func (h *server) deployInstanceDeployments(w http.ResponseWriter, r *http.Reques
 				Instances:   []publicationInstance{},
 			})
 			return
-		}
-
-		action := "configure"
-		if !*in.AccessAllowed {
-			action = "stop"
 		}
 		ownerProof := &preparedFleet{}
 		ownership, err := h.prepareInstanceOwnership(ownerProof, id, compiled.DeploymentID, action)
@@ -547,16 +585,31 @@ func (h *server) deployInstanceDeployments(w http.ResponseWriter, r *http.Reques
 		}
 		serviceIntents[id] = prevService
 
-		digest, err := controlprotocol.ArtifactDigest(compiled.Artifacts)
-		if err != nil {
-			writeJSON(w, 200, instanceDeployResponse{
-				OperationID: in.OperationID,
-				Status:      "definitively-rejected",
-				Code:        "PUBLICATION_REJECTED",
-				Detail:      "编译产物校验失败",
-				Instances:   []publicationInstance{},
-			})
-			return
+		entryFile := "config.json"
+		artifacts := compiled.Artifacts
+		if action == "stop" && compiled.Desired != nil {
+			if compiled.Desired.EntryFile != "" {
+				entryFile = compiled.Desired.EntryFile
+			}
+			if len(artifacts) == 0 && len(compiled.Desired.Artifacts) > 0 {
+				artifacts = compiled.Desired.Artifacts
+			}
+		}
+		digest := ""
+		if len(artifacts) > 0 {
+			digest, err = controlprotocol.ArtifactDigest(artifacts)
+			if err != nil {
+				writeJSON(w, 200, instanceDeployResponse{
+					OperationID: in.OperationID,
+					Status:      "definitively-rejected",
+					Code:        "PUBLICATION_REJECTED",
+					Detail:      "编译产物校验失败",
+					Instances:   []publicationInstance{},
+				})
+				return
+			}
+		} else if action == "stop" && compiled.Desired != nil {
+			digest = compiled.Desired.Digest
 		}
 		revToken, err := auth.Token()
 		if err != nil {
@@ -572,6 +625,10 @@ func (h *server) deployInstanceDeployments(w http.ResponseWriter, r *http.Reques
 		if compiled.Enrollment.ExpiresAt.Before(leaseExpires) {
 			leaseExpires = compiled.Enrollment.ExpiresAt
 		}
+		leaseRevision := compiled.IR.TopologyRevision
+		if leaseRevision == "" && action == "stop" && compiled.Desired != nil {
+			leaseRevision = compiled.Desired.Lease.Revision
+		}
 		desired := controlprotocol.Desired{
 			Action:      action,
 			Scope:       compiled.Enrollment.Scope,
@@ -580,52 +637,56 @@ func (h *server) deployInstanceDeployments(w http.ResponseWriter, r *http.Reques
 			RevisionID:  "rev_" + revToken,
 			OperationID: "op_" + opToken,
 			Digest:      digest,
-			EntryFile:   "config.json",
-			Artifacts:   compiled.Artifacts,
+			EntryFile:   entryFile,
+			Artifacts:   artifacts,
 			Lease: controlprotocol.PolicyLease{
-				Revision:      compiled.IR.TopologyRevision,
+				Revision:      leaseRevision,
 				IssuedAt:      now,
 				ExpiresAt:     leaseExpires,
 				AccessAllowed: *in.AccessAllowed,
 				QuotaCertain:  *in.QuotaCertain,
 			},
 		}
-		identity := domain.DeploymentIdentity{
-			NodeID:          desired.NodeID,
-			InstanceID:      desired.InstanceID,
-			EnrollmentEpoch: desired.EnrollmentEpoch,
-			AdapterID:       desired.AdapterID,
-			CoreVersion:     desired.CoreVersion,
-			RevisionID:      desired.RevisionID,
-			OperationID:     desired.OperationID,
-			Digest:          desired.Digest,
-		}
-		manifest := domain.PublishedManifest{
-			PolicyExpiresAt: desired.Lease.ExpiresAt,
-			DeploymentID:    compiled.DeploymentID,
-			Fingerprint:     serverFingerprint(compiled.IR),
-			PathRevisions:   compiled.PathRevisions,
-			Identity:        identity,
-			Program:         compiled.IR.Programs[0],
-			Routes:          compiled.Routes,
-		}
-		if len(compiled.IR.Programs) > 1 {
-			manifest.Programs = compiled.IR.Programs
-		}
+		if action != "stop" {
+			identity := domain.DeploymentIdentity{
+				NodeID:          desired.NodeID,
+				InstanceID:      desired.InstanceID,
+				EnrollmentEpoch: desired.EnrollmentEpoch,
+				AdapterID:       desired.AdapterID,
+				CoreVersion:     desired.CoreVersion,
+				RevisionID:      desired.RevisionID,
+				OperationID:     desired.OperationID,
+				Digest:          desired.Digest,
+			}
+			manifest := domain.PublishedManifest{
+				PolicyExpiresAt: desired.Lease.ExpiresAt,
+				DeploymentID:    compiled.DeploymentID,
+				Fingerprint:     serverFingerprint(compiled.IR),
+				PathRevisions:   compiled.PathRevisions,
+				Identity:        identity,
+				Program:         compiled.IR.Programs[0],
+				Routes:          compiled.Routes,
+			}
+			if len(compiled.IR.Programs) > 1 {
+				manifest.Programs = compiled.IR.Programs
+			}
+			manifests[id] = manifest
+			allCompares = append(allCompares, store.RecordCompare{Kind: "published-manifests", ID: desired.RevisionID})
 
-		// Persist compiled ServerDeployment snapshot so Fleet operations (stop,
-		// upgrade, rollback) remain compatible with this instance deployment unit.
-		instName := compiled.Instance.Name
-		if instName == "" {
-			instName = compiled.Instance.ID
-		}
-		compiledDeployments[id] = ServerDeployment{
-			ID:          compiled.DeploymentID,
-			Name:        instName + "（实例部署单元）",
-			IR:          compiled.IR,
-			Status:      "compiled",
-			Diagnostics: []string{},
-			UpdatedAt:   now,
+			// Persist compiled ServerDeployment snapshot so Fleet operations (stop,
+			// upgrade, rollback) remain compatible with this instance deployment unit.
+			instName := compiled.Instance.Name
+			if instName == "" {
+				instName = compiled.Instance.ID
+			}
+			compiledDeployments[id] = ServerDeployment{
+				ID:          compiled.DeploymentID,
+				Name:        instName + "（实例部署单元）",
+				IR:          compiled.IR,
+				Status:      "compiled",
+				Diagnostics: []string{},
+				UpdatedAt:   now,
+			}
 		}
 
 		for _, c := range compiled.Compares {
@@ -641,55 +702,97 @@ func (h *server) deployInstanceDeployments(w http.ResponseWriter, r *http.Reques
 				allSets = append(allSets, s)
 			}
 		}
-		allCompares = append(allCompares, store.RecordCompare{Kind: "published-manifests", ID: desired.RevisionID})
 
 		compiledByID[id] = compiled
 		desireds[id] = desired
-		manifests[id] = manifest
 	}
 
 	// Keep published-routes and forwarding-paths public address projections
-	// aligned with the compiled routes. User PublicEntryGrants and active
-	// same-credential Outputs advance atomically upon ObservedConformant in
-	// reconcileAppliedInstanceDeployment so in-flight admission is never broken
-	// during reload.
+	// aligned with the compiled routes when configuring/serving traffic. User
+	// PublicEntryGrants and active same-credential Outputs advance atomically
+	// upon ObservedConformant in reconcileAppliedInstanceDeployment so in-flight
+	// admission is never broken during reload.
 	var routeSyncWrites []store.RecordWrite
-	syncedRoutes := map[string]bool{}
-	for _, id := range instanceIDs {
-		for _, route := range manifests[id].Routes {
-			if route.ID == "" || syncedRoutes[route.ID] {
-				continue
-			}
-			syncedRoutes[route.ID] = true
-			var existingRouteRaw json.RawMessage
-			var expectedRoute any
-			var existingRoute domain.PublishedRoute
-			if err := h.s.Get("published-routes", route.ID, &existingRouteRaw); err == nil {
-				expectedRoute = existingRouteRaw
-				if err := json.Unmarshal(existingRouteRaw, &existingRoute); err != nil {
+	if action != "stop" {
+		syncedRoutes := map[string]bool{}
+		for _, id := range instanceIDs {
+			for _, route := range manifests[id].Routes {
+				if route.ID == "" || syncedRoutes[route.ID] {
+					continue
+				}
+				syncedRoutes[route.ID] = true
+				var existingRouteRaw json.RawMessage
+				var expectedRoute any
+				var existingRoute domain.PublishedRoute
+				if err := h.s.Get("published-routes", route.ID, &existingRouteRaw); err == nil {
+					expectedRoute = existingRouteRaw
+					if err := json.Unmarshal(existingRouteRaw, &existingRoute); err != nil {
+						storeError(w, err)
+						return
+					}
+				} else if !errors.Is(err, store.ErrNotFound) {
 					storeError(w, err)
 					return
 				}
-			} else if !errors.Is(err, store.ErrNotFound) {
-				storeError(w, err)
-				return
-			}
-			if expectedRoute == nil || !reflect.DeepEqual(existingRoute, route) {
-				rk := "published-routes\x00" + route.ID
-				if !seenCompare[rk] {
-					seenCompare[rk] = true
-					allCompares = append(allCompares, store.RecordCompare{Kind: "published-routes", ID: route.ID, Expected: expectedRoute})
+				if expectedRoute == nil || !reflect.DeepEqual(existingRoute, route) {
+					rk := "published-routes\x00" + route.ID
+					if !seenCompare[rk] {
+						seenCompare[rk] = true
+						allCompares = append(allCompares, store.RecordCompare{Kind: "published-routes", ID: route.ID, Expected: expectedRoute})
+					}
+					routeSyncWrites = append(routeSyncWrites, store.RecordWrite{Kind: "published-routes", ID: route.ID, Value: route})
 				}
-				routeSyncWrites = append(routeSyncWrites, store.RecordWrite{Kind: "published-routes", ID: route.ID, Value: route})
+				if fp, ok := compiledByID[id].PathSnapshots[route.ID]; ok && fp.Enabled &&
+					(fp.Exposure == "" || fp.Exposure == domain.ForwardingPathExposurePublic) &&
+					(fp.PublicHost != route.PublicHost || fp.PublicPort != route.PublicPort) {
+					fp.PublicHost = route.PublicHost
+					fp.PublicPort = route.PublicPort
+					fp.UpdatedAt = now
+					routeSyncWrites = append(routeSyncWrites, store.RecordWrite{Kind: "forwarding-paths", ID: fp.ID, Value: fp})
+				}
 			}
-			if fp, ok := compiledByID[id].PathSnapshots[route.ID]; ok && fp.Enabled &&
-				(fp.Exposure == "" || fp.Exposure == domain.ForwardingPathExposurePublic) &&
-				(fp.PublicHost != route.PublicHost || fp.PublicPort != route.PublicPort) {
-				fp.PublicHost = route.PublicHost
-				fp.PublicPort = route.PublicPort
-				fp.UpdatedAt = now
-				routeSyncWrites = append(routeSyncWrites, store.RecordWrite{Kind: "forwarding-paths", ID: fp.ID, Value: fp})
+		}
+	}
+
+	deadline := now.Add(15 * time.Second)
+	for _, id := range instanceIDs {
+		if desireds[id].Lease.ExpiresAt.Before(deadline) {
+			deadline = desireds[id].Lease.ExpiresAt
+		}
+		if compiledByID[id].Enrollment.ExpiresAt.Before(deadline) {
+			deadline = compiledByID[id].Enrollment.ExpiresAt
+		}
+	}
+	fence := store.ServicePolicyFence{ValidUntil: deadline}
+	if action != "stop" {
+		routesByAccount := map[string]map[string]bool{}
+		policyByAccount := map[string]service.EffectivePolicy{}
+		for _, id := range instanceIDs {
+			compiled := compiledByID[id]
+			for accID, pol := range compiled.Policies {
+				policyByAccount[accID] = pol
 			}
+			for _, prog := range compiled.IR.Programs {
+				for _, pr := range prog.Principals {
+					if routesByAccount[pr.AccountID] == nil {
+						routesByAccount[pr.AccountID] = map[string]bool{}
+					}
+					routesByAccount[pr.AccountID][pr.RouteID] = true
+				}
+			}
+		}
+		accountIDs := make([]string, 0, len(routesByAccount))
+		for accID := range routesByAccount {
+			accountIDs = append(accountIDs, accID)
+		}
+		sort.Strings(accountIDs)
+		for _, accID := range accountIDs {
+			check := store.ServicePolicyCheck{Policy: policyByAccount[accID]}
+			for rid := range routesByAccount[accID] {
+				check.RouteIDs = append(check.RouteIDs, rid)
+			}
+			sort.Strings(check.RouteIDs)
+			fence.Checks = append(fence.Checks, check)
 		}
 	}
 
@@ -698,14 +801,12 @@ func (h *server) deployInstanceDeployments(w http.ResponseWriter, r *http.Reques
 		Status:      "publication-accepted",
 		Instances:   make([]publicationInstance, 0, len(instanceIDs)),
 	}
-	_, err = h.s.CompareSetsAndGenerateRecords("agent-desired", instanceIDs, allCompares, allSets, func(generations map[string]uint64) ([]store.RecordWrite, error) {
+	_, err = h.s.CompareServicePolicyAndGenerateRecords(fence, "agent-desired", instanceIDs, allCompares, allSets, func(generations map[string]uint64) ([]store.RecordWrite, error) {
 		result.Instances = result.Instances[:0]
 		writes := []store.RecordWrite{}
 		for _, id := range instanceIDs {
 			desired := desireds[id]
 			desired.Generation = generations[id]
-			manifest := manifests[id]
-			manifest.Identity.Generation = generations[id]
 			compiled := compiledByID[id]
 
 			ownerWrites, err := ownerships[id].queueWrites(id, desired.Action, generations[id])
@@ -713,11 +814,15 @@ func (h *server) deployInstanceDeployments(w http.ResponseWriter, r *http.Reques
 				return nil, err
 			}
 			writes = append(writes, ownerWrites...)
-			writes = append(writes,
-				store.RecordWrite{Kind: "server-deployments", ID: compiled.DeploymentID, Value: compiledDeployments[id]},
-				store.RecordWrite{Kind: "agent-desired", ID: id, Value: desired},
-				store.RecordWrite{Kind: "published-manifests", ID: desired.RevisionID, Value: manifest},
-			)
+			writes = append(writes, store.RecordWrite{Kind: "agent-desired", ID: id, Value: desired})
+			if action != "stop" {
+				manifest := manifests[id]
+				manifest.Identity.Generation = generations[id]
+				writes = append(writes,
+					store.RecordWrite{Kind: "server-deployments", ID: compiled.DeploymentID, Value: compiledDeployments[id]},
+					store.RecordWrite{Kind: "published-manifests", ID: desired.RevisionID, Value: manifest},
+				)
+			}
 			if *in.AccessAllowed && *in.QuotaCertain {
 				nextService := serviceIntent{
 					ID:           "service_" + desired.OperationID,

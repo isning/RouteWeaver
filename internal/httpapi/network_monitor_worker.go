@@ -347,7 +347,6 @@ func (g *globalpingClient) measureProbe(ctx context.Context, m networkMonitor, p
 }
 
 type networkBudget struct {
-	Reservations      []time.Time `json:"reservations"`
 	ProbeReservations []time.Time `json:"probeReservations,omitempty"`
 	BlockedUntil      time.Time   `json:"blockedUntil"`
 }
@@ -370,11 +369,6 @@ func reserveNetworkBudget(s *store.Store, now time.Time, counts ...int) (time.Ti
 	}
 	active := []time.Time{}
 	cutoff := now.Add(-time.Hour)
-	for _, t := range b.Reservations {
-		if t.After(cutoff) {
-			active = append(active, t, t, t)
-		}
-	}
 	for _, t := range b.ProbeReservations {
 		if t.After(cutoff) {
 			active = append(active, t)
@@ -384,7 +378,6 @@ func reserveNetworkBudget(s *store.Store, now time.Time, counts ...int) (time.Ti
 	if excess := len(active) + count - 240; excess > 0 {
 		return active[excess-1].Add(time.Hour), nil
 	}
-	b.Reservations = nil
 	for i := 0; i < count; i++ {
 		active = append(active, now)
 	}
@@ -663,13 +656,14 @@ func runNetworkMonitorBatch(ctx context.Context, s *store.Store, g *globalpingCl
 			}
 		}
 		cancel()
+		var budgetErr error
 		blockedUntil := g.currentBlockedUntil()
 		if g.now().Before(blockedUntil) {
 			if maxUntil := g.now().Add(maxNetworkMonitorRetryAfter); blockedUntil.After(maxUntil) {
 				blockedUntil = maxUntil
 			}
 			if err := blockNetworkBudget(s, blockedUntil); err != nil {
-				return err
+				budgetErr = err
 			}
 		}
 		finished := g.now().UTC()
@@ -701,12 +695,12 @@ func runNetworkMonitorBatch(ctx context.Context, s *store.Store, g *globalpingCl
 		updateNetworkIncidents(&m, host, round)
 		m.Revision++
 		if err := saveNetworkMonitor(s, host, claimed, m); err != nil {
-			return err
+			return errors.Join(budgetErr, err)
 		}
 		if err := flushNetworkAlerts(s, m); err != nil {
-			return err
+			return errors.Join(budgetErr, err)
 		}
-		return nil
+		return budgetErr
 	}
 	if len(batch) == 1 {
 		return errors.Join(claimErr, runOne(batch[0]))
