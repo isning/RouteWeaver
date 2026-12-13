@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"reflect"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -158,7 +159,13 @@ func ParseMihomoProfile(req ClientProfileImportRequest) (domain.ClientProfileIR,
 	omittedGroupAppearance := false
 	for i, row := range groupRows {
 		var group mihomoProfileGroup
-		if err := strictDecode(row, &group); err != nil || group.Name == "" || len(group.Name) > 160 {
+		if err := validateJSON(row); err != nil {
+			return domain.ClientProfileIR{}, nil, fmt.Errorf("%w: proxy group %d has unsupported or invalid fields", ErrInput, i+1)
+		}
+		if err := rejectAliasedJSONFields(row, reflect.TypeOf(&group)); err != nil {
+			return domain.ClientProfileIR{}, nil, fmt.Errorf("%w: proxy group %d has unsupported or invalid fields", ErrInput, i+1)
+		}
+		if err := json.Unmarshal(row, &group); err != nil || group.Name == "" || len(group.Name) > 160 {
 			return domain.ClientProfileIR{}, nil, fmt.Errorf("%w: proxy group %d has unsupported or invalid fields", ErrInput, i+1)
 		}
 		if _, exists := groupsByName[group.Name]; exists {

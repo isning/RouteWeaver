@@ -183,7 +183,7 @@ export const phaseLabel = (phase: string) =>
     native_validated: "核心校验通过",
     applying: "正在应用",
     applied_unobserved: "等待状态确认",
-    observed_conformant: "已确认生效",
+    observed_conformant: "运行中",
     validation_failed: "核心校验失败",
     apply_failed: "应用失败",
     unknown: "状态尚未确认",

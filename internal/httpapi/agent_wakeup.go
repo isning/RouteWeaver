@@ -170,18 +170,28 @@ func (h *server) waitForInstancesApplied(ctx context.Context, expectedRevisions 
 		pending := 0
 		for id, wantRev := range expectedRevisions {
 			var obs controlprotocol.State
-			if err := h.s.Get("agent-observations", id, &obs); err == nil && obs.Observed != nil && obs.Observed.RevisionID == wantRev {
-				if obs.Phase == controlprotocol.ObservedConformant && !obs.RecoveryRequired {
+			if err := h.s.Get("agent-observations", id, &obs); err == nil && obs.Desired != nil && obs.Desired.RevisionID == wantRev {
+				if obs.Observed != nil && obs.Observed.RevisionID == wantRev && obs.Phase == controlprotocol.ObservedConformant && !obs.RecoveryRequired {
 					confirmed++
 					continue
 				}
-				if obs.RecoveryRequired || obs.Code != "" {
+				if obs.RecoveryRequired || obs.Code != "" ||
+					obs.Phase == controlprotocol.ValidationFailed ||
+					obs.Phase == controlprotocol.ApplyFailed ||
+					obs.Phase == controlprotocol.Blocked ||
+					obs.Phase == controlprotocol.Unknown {
 					if failed == nil {
 						failed = make(map[string]string)
 					}
 					msg := obs.Code
 					if msg == "" {
-						msg = "agent recovery required"
+						if obs.RecoveryRequired {
+							msg = "agent recovery required"
+						} else if obs.Phase != "" {
+							msg = obs.Phase
+						} else {
+							msg = "agent recovery required"
+						}
 					}
 					failed[id] = msg
 					continue

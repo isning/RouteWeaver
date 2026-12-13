@@ -36,25 +36,34 @@ func xraySourceConnectionProtocol(protocol string) bool {
 
 // Xray node subscriptions contain independent client documents. Only extract
 // single-hop configurations whose settings this importer can represent.
-func parseXrayNodes(data []byte) ([]candidate, error) {
+func parseXrayNodes(data []byte) ([]candidate, []Diagnostic, error) {
 	if err := validateJSON(data); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var rows []json.RawMessage
 	if bytes.HasPrefix(bytes.TrimSpace(data), []byte("{")) {
 		rows = []json.RawMessage{data}
 	} else if err := json.Unmarshal(data, &rows); err != nil || len(rows) == 0 || len(rows) > 256 {
-		return nil, ErrInput
+		return nil, nil, ErrInput
 	}
 	nodes := make([]candidate, 0, len(rows))
+	warnings := []Diagnostic{}
+	var firstErr error
 	for i, row := range rows {
 		node, err := parseXrayNode(row)
 		if err != nil {
-			return nil, fmt.Errorf("%w: Xray node %d: %v", ErrInput, i+1, err)
+			if firstErr == nil {
+				firstErr = fmt.Errorf("%w: Xray node %d: %v", ErrInput, i+1, err)
+			}
+			warnings = append(warnings, Diagnostic{Code: "skipped-node", Index: i + 1, Message: fmt.Sprintf("skipped invalid Xray node %d", i+1)})
+			continue
 		}
 		nodes = append(nodes, node)
 	}
-	return nodes, nil
+	if len(nodes) == 0 && firstErr != nil {
+		return nil, nil, firstErr
+	}
+	return nodes, warnings, nil
 }
 
 func isXrayFullConfig(data []byte) bool {
@@ -110,13 +119,21 @@ func parseXrayConfig(data []byte) ([]candidate, []Diagnostic, error) {
 		}
 	}
 	nodes := make([]candidate, 0, len(rows))
+	var firstErr error
+	recordErr := func(index int, err error) {
+		if firstErr == nil {
+			firstErr = err
+		}
+		warnings = append(warnings, Diagnostic{Code: "skipped-node", Index: index, Message: fmt.Sprintf("skipped invalid Xray outbound %d", index)})
+	}
 	for i, row := range rows {
 		var meta struct {
 			Tag      string `json:"tag"`
 			Protocol string `json:"protocol"`
 		}
 		if rejectAliasedJSONFields(row, reflect.TypeOf(meta)) != nil || json.Unmarshal(row, &meta) != nil {
-			return nil, nil, ErrInput
+			recordErr(i+1, ErrInput)
+			continue
 		}
 		if !xraySourceConnectionProtocol(meta.Protocol) {
 			warnings = append(warnings, Diagnostic{Code: "non-connection-xray-outbound", Index: i + 1, Message: "An Xray direct, block or unsupported outbound was not imported as a connection option."})
@@ -124,7 +141,8 @@ func parseXrayConfig(data []byte) ([]candidate, []Diagnostic, error) {
 		}
 		outbounds, err := expandXrayUserOutbound(row)
 		if err != nil {
-			return nil, nil, fmt.Errorf("%w: Xray outbound %d: %v", ErrInput, i+1, err)
+			recordErr(i+1, fmt.Errorf("%w: Xray outbound %d: %v", ErrInput, i+1, err))
+			continue
 		}
 		if len(nodes)+len(outbounds) > 10000 {
 			return nil, nil, ErrInput
@@ -135,11 +153,13 @@ func parseXrayConfig(data []byte) ([]candidate, []Diagnostic, error) {
 				Outbounds []json.RawMessage `json:"outbounds"`
 			}{Remarks: meta.Tag, Outbounds: []json.RawMessage{outbound}})
 			if err != nil {
-				return nil, nil, ErrInput
+				recordErr(i+1, ErrInput)
+				continue
 			}
 			node, err := parseXrayNode(wrapped)
 			if err != nil {
-				return nil, nil, fmt.Errorf("%w: Xray outbound %d: %v", ErrInput, i+1, err)
+				recordErr(i+1, fmt.Errorf("%w: Xray outbound %d: %v", ErrInput, i+1, err))
+				continue
 			}
 			if len(outbounds) > 1 {
 				prefix := meta.Tag
@@ -150,6 +170,9 @@ func parseXrayConfig(data []byte) ([]candidate, []Diagnostic, error) {
 			}
 			nodes = append(nodes, node)
 		}
+	}
+	if len(nodes) == 0 && firstErr != nil {
+		return nil, nil, firstErr
 	}
 	return nodes, warnings, nil
 }

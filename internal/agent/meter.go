@@ -187,8 +187,14 @@ func mergeMeterSamples(older, newer []MeterSample) []MeterSample {
 }
 
 func resequencePending(d *meterDisk) error {
-	seq := d.Acked + 1
-	for i := range d.Pending {
+	if len(d.Pending) == 0 {
+		d.Next = d.Acked + 1
+		return nil
+	}
+	// Pending[0] is an immutable head batch (sequence d.Acked+1) so a lost ACK
+	// never causes its digest to change and trigger "conflicting meter replay".
+	seq := d.Acked + 2
+	for i := 1; i < len(d.Pending); i++ {
 		d.Pending[i].Sequence = seq
 		signed, err := signMeterBatch(d.Pending[i])
 		if err != nil {
@@ -211,14 +217,15 @@ func compactPendingOutbox(next *meterDisk) error {
 		if len(next.Pending) <= 128 && len(serialized) <= 8<<20 {
 			break
 		}
-		if len(next.Pending) <= 1 {
+		if len(next.Pending) <= 2 {
 			break
 		}
 		compacted = true
-		// Prefer merging the two oldest non-terminal sample batches to retain
-		// the latest monotonic cumulative value per counter.
+		// Keep next.Pending[0] immutable and prefer merging the two oldest
+		// non-terminal sample batches in next.Pending[1:] to retain the latest
+		// monotonic cumulative value per counter.
 		firstNonTerm, secondNonTerm := -1, -1
-		for i := range next.Pending {
+		for i := 1; i < len(next.Pending); i++ {
 			if next.Pending[i].TerminalEvidence == nil {
 				if firstNonTerm == -1 {
 					firstNonTerm = i
@@ -237,12 +244,12 @@ func compactPendingOutbox(next *meterDisk) error {
 			next.Pending = append(next.Pending[:firstNonTerm], next.Pending[firstNonTerm+1:]...)
 			continue
 		}
-		// Otherwise drop the oldest unacknowledged batch so the latest snapshot
-		// is always preserved and collection never enters a fatal crash loop.
-		if firstNonTerm != -1 {
+		// Otherwise drop the oldest compactable batch in next.Pending[1:] so
+		// next.Pending[0] stays immutable and the latest snapshot is preserved.
+		if firstNonTerm != -1 && firstNonTerm < len(next.Pending)-1 {
 			next.Pending = append(next.Pending[:firstNonTerm], next.Pending[firstNonTerm+1:]...)
 		} else {
-			next.Pending = append([]MeterBatch(nil), next.Pending[1:]...)
+			next.Pending = append(next.Pending[:1], next.Pending[2:]...)
 		}
 	}
 	if compacted {

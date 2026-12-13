@@ -162,3 +162,55 @@ func TestParseMihomoProfileRejectsDuplicateKeysAndAliases(t *testing.T) {
 		})
 	}
 }
+
+func TestParseMihomoProfileSupportsProxyProvidersOnlyAndUnknownGroupFields(t *testing.T) {
+	for name, content := range map[string]string{
+		"missing proxies": `
+proxy-providers:
+  airport:
+    type: http
+    url: https://example.com/sub
+proxy-groups:
+  - name: Auto
+    type: url-test
+    url: https://example.com/health
+    interval: 300
+    use: [airport]
+    filter: "HK|SG"
+    exclude-filter: "Expired"
+    lazy: true
+    expected-status: 204
+rules:
+  - MATCH,Auto
+`,
+		"null proxies": `
+proxies:
+proxy-providers:
+  airport:
+    type: http
+    url: https://example.com/sub
+proxy-groups:
+  - name: Select
+    type: select
+    use: [airport]
+    exclude-type: direct
+rules:
+  - MATCH,Select
+`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			profile, warnings, err := ParseMihomoProfile(ClientProfileImportRequest{
+				ProfileID: "imported", Name: "Imported", OwnerID: "alice", Revision: "r1", Content: []byte(content),
+			})
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if len(profile.Endpoints) != 0 || len(profile.Groups) != 1 {
+				t.Fatalf("unexpected profile shape: endpoints=%d groups=%d", len(profile.Endpoints), len(profile.Groups))
+			}
+			if len(warnings) == 0 {
+				t.Fatal("expected proxy-providers warning")
+			}
+		})
+	}
+}

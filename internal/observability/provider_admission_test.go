@@ -69,3 +69,26 @@ func TestProviderSuspensionEvidenceBoundaries(t *testing.T) {
 		})
 	}
 }
+
+func TestViewOfInvalidProviderConfigMatchesManagedAdmissionFailOpen(t *testing.T) {
+	now := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	s := observability.State{Config: observability.Config{Provider: &observability.ProviderConfig{
+		Name:               "Provider",
+		Mode:               "limited",
+		Allowance:          1,
+		Unit:               "GB",
+		CycleID:            "cycle",
+		CycleStart:         now.Add(-time.Hour),
+		CycleEnd:           now.Add(time.Hour),
+		NotificationSource: "none",
+		ExhaustionAction:   "suspend-managed",
+	}}}
+	if observability.ValidateConfig(s.Config) == nil {
+		t.Fatal("expected invalid config")
+	}
+	reason, _ := observability.ManagedAdmission(s, now)
+	view := observability.ViewOf("node", s, now)
+	if reason != "" || view.Provider.ManagedAdmissionReason != "" {
+		t.Fatalf("expected fail-open empty admission reason, got ManagedAdmission=%q ViewOf=%q", reason, view.Provider.ManagedAdmissionReason)
+	}
+}

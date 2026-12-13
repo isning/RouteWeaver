@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"routeweaver/internal/domain"
 	"strings"
 	"sync"
@@ -211,5 +212,29 @@ func TestFetchWithUserAgentUsesSourceOriginOnly(t *testing.T) {
 	}
 	if _, err := f.FetchWithUserAgent(context.Background(), "http://public.example/start", "valid\r\nX-Injected: yes"); err == nil || len(*dialed) != 3 {
 		t.Fatal("invalid User-Agent reached the transport")
+	}
+}
+
+func TestFetchViaLoopbackEnvironmentProxyBypassesSafeDialOnProxyAddress(t *testing.T) {
+	proxyAddr := "127.0.0.1:18080"
+	f, dialed := fixtureFetcher(t, func(req *http.Request) string {
+		return "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
+	})
+	f.proxy = func(*http.Request) (*url.URL, error) {
+		return url.Parse("http://" + proxyAddr)
+	}
+	f.lookup = func(context.Context, string, string) ([]netip.Addr, error) {
+		t.Fatal("direct DNS lookup should not run when dialing environment proxy")
+		return nil, ErrFetch
+	}
+	result, err := f.Fetch(context.Background(), "http://public.example/sub")
+	if err != nil || string(result.Body) != "ok" {
+		t.Fatalf("proxied fetch failed: result=%+v err=%v", result, err)
+	}
+	if len(*dialed) != 1 || (*dialed)[0] != proxyAddr {
+		t.Fatalf("expected proxy dial %s, got %v", proxyAddr, *dialed)
+	}
+	if _, err := f.Fetch(context.Background(), "http://127.0.0.1/secret"); !errors.Is(err, ErrAddress) {
+		t.Fatalf("private target URL was not rejected before proxy: %v", err)
 	}
 }

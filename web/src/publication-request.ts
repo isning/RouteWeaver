@@ -31,7 +31,7 @@ export type PublicationResult =
       deploymentId: string;
       status: "definitively-rejected";
       nativeChecked: false;
-      code: "SERVER_DRAFT_CHANGED" | "PUBLICATION_REJECTED";
+      code: "PUBLICATION_REJECTED";
       detail: string;
     };
 const id = (v: unknown): v is string =>
@@ -112,8 +112,7 @@ export function validatePublicationResult(
       "detail",
     ]) &&
       r.nativeChecked === false &&
-      (r.code === "SERVER_DRAFT_CHANGED" ||
-        r.code === "PUBLICATION_REJECTED") &&
+      r.code === "PUBLICATION_REJECTED" &&
       typeof r.detail === "string" &&
       !!r.detail.trim()
       ? (r as PublicationResult)

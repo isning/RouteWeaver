@@ -31,13 +31,20 @@ func (h *server) publishServer(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &wire) {
 		return
 	}
-	if wire.AccessAllowed == nil || wire.QuotaCertain == nil {
-		fail(w, 400, "explicit boolean acknowledgements are required")
-		return
+	accessAllowed := true
+	if wire.AccessAllowed != nil {
+		accessAllowed = *wire.AccessAllowed
 	}
-	in := publicationInput{OperationID: wire.OperationID, publicationIntent: publicationIntent{LeaseSeconds: wire.LeaseSeconds, AccessAllowed: *wire.AccessAllowed, QuotaCertain: *wire.QuotaCertain, ExpectedFingerprint: wire.ExpectedFingerprint}}
+	quotaCertain := true
+	if wire.QuotaCertain != nil {
+		quotaCertain = *wire.QuotaCertain
+	}
+	if wire.LeaseSeconds == 0 {
+		wire.LeaseSeconds = 3600
+	}
+	in := publicationInput{OperationID: wire.OperationID, publicationIntent: publicationIntent{LeaseSeconds: wire.LeaseSeconds, AccessAllowed: accessAllowed, QuotaCertain: quotaCertain, ExpectedFingerprint: wire.ExpectedFingerprint}}
 	if !domain.ValidID(in.OperationID) || !domain.ValidID(chi.URLParam(r, "id")) || !validPublicationIntent(in.publicationIntent) {
-		fail(w, 400, "bounded operation identity, checked fingerprint and explicit policy lease of 30–3600 seconds are required")
+		fail(w, 400, "bounded operation identity and explicit policy lease of 30–3600 seconds are required")
 		return
 	}
 	a, err := h.newPublicationAttempt(r, in)
@@ -58,15 +65,9 @@ func (h *server) publishServer(w http.ResponseWriter, r *http.Request) {
 		writePublicationOperationalError(w, e)
 		return
 	}
-	draftFingerprint := serverFingerprint(v.IR)
 	geo, geoErr := h.xrayGeoDataForDeployment(v.IR)
 	if geoErr != nil {
 		h.rejectPublication(w, a, "PUBLICATION_REJECTED", geoErr.Error())
-		return
-	}
-	currentFingerprint := serverPublicationGeoFingerprint(draftFingerprint, v.IR, geo)
-	if in.ExpectedFingerprint == "" || in.ExpectedFingerprint != currentFingerprint {
-		h.rejectPublication(w, a, "SERVER_DRAFT_CHANGED", "The configuration or user authorization changed. Check the deployment again before submitting.")
 		return
 	}
 	if e := h.verifyServerInventory(v.IR); e != nil {
@@ -232,6 +233,7 @@ func (h *server) publishServer(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	h.wakeup.notifyDesired(ids...)
 	writeJSON(w, 200, result)
 }
 

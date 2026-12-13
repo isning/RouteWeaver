@@ -112,7 +112,7 @@ func Parse(req Request) (Result, error) {
 	case "uri-list", "uri", "base64":
 		nodes, warnings, err = parseURIs(string(req.Data), req.Format == "base64")
 	case "xray-nodes":
-		nodes, err = parseXrayNodes(req.Data)
+		nodes, warnings, err = parseXrayNodes(req.Data)
 	case "xray-config":
 		nodes, warnings, err = parseXrayConfig(req.Data)
 	case "openvpn", "ovpn":

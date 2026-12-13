@@ -200,7 +200,7 @@ type staleRuntimeCleaner interface {
 	CleanupStale(context.Context, string) error
 }
 
-func (r *Reconciler) cleanupStaleRuntimeLocked(ctx context.Context, target Adapter) {
+func (r *Reconciler) cleanupStaleRuntimeLocked(ctx context.Context, target Adapter, prevPayload *Desired) {
 	clean := func(a Adapter) {
 		if a == nil {
 			return
@@ -218,8 +218,8 @@ func (r *Reconciler) cleanupStaleRuntimeLocked(ctx context.Context, target Adapt
 			clean(old)
 		}
 	}
-	if r.disk.Payload != nil {
-		if prev, err := r.adapterForDesiredLocked(*r.disk.Payload); err == nil {
+	if prevPayload != nil {
+		if prev, err := r.adapterForDesiredLocked(*prevPayload); err == nil {
 			clean(prev)
 		}
 	}
@@ -277,12 +277,16 @@ func (r *Reconciler) Submit(ctx context.Context, d Desired) (State, error) {
 	if same && requestDigest(d) != r.disk.RequestDigest {
 		return r.out(ErrGenerationConflict)
 	}
+	needsStaleCleanup := false
+	var prevPayload *Desired
+	if r.disk.Payload != nil {
+		copied := *r.disk.Payload
+		prevPayload = &copied
+	}
 	if r.disk.State.RecoveryRequired {
 		if _, err = r.recoverLocked(ctx); err != nil {
 			if !same {
-				r.cleanupStaleRuntimeLocked(ctx, a)
-				r.disk.State.RecoveryRequired = false
-				r.disk.State.Observed = nil
+				needsStaleCleanup = true
 			} else {
 				return r.out(err)
 			}
@@ -343,8 +347,8 @@ func (r *Reconciler) Submit(ctx context.Context, d Desired) (State, error) {
 	}
 	r.disk.Stage = stage
 	staged := Staged{Desired: d, Directory: filepath.Join(r.root, stage), Root: r.root, nativeReceipt: &nativeValidationReceipt{}}
-	if err = r.awaitPreparationLocked(ctx, func(ctx context.Context) error { return a.Validate(ctx, staged) }); err != nil {
-		if r.disk.State.RecoveryRequired {
+	if err, restrictionUnknown := r.awaitPreparationStatusLocked(ctx, func(ctx context.Context) error { return a.Validate(ctx, staged) }); err != nil {
+		if restrictionUnknown {
 			return r.fail(Unknown, "validation_policy_restriction_unknown", err)
 		}
 		return r.fail(ValidationFailed, "native_validation_failed", err)
@@ -365,20 +369,20 @@ func (r *Reconciler) Submit(ctx context.Context, d Desired) (State, error) {
 		return r.fail(Blocked, "staged_artifact_changed", err)
 	}
 	if verified, ok := a.(interface{ verifyPreparedActivation(context.Context, Staged) error }); ok {
-		if err = r.awaitPreparationLocked(ctx, func(ctx context.Context) error { return verified.verifyPreparedActivation(ctx, staged) }); err != nil {
-			if r.disk.State.RecoveryRequired {
+		if err, restrictionUnknown := r.awaitPreparationStatusLocked(ctx, func(ctx context.Context) error { return verified.verifyPreparedActivation(ctx, staged) }); err != nil {
+			if restrictionUnknown {
 				return r.fail(Unknown, "activation_input_policy_restriction_unknown", err)
 			}
 			return r.fail(ValidationFailed, "validated_activation_inputs_changed", err)
 		}
 	} else if verified, ok := a.(interface{ verifyPreparedActivation(Staged) error }); ok {
-		if err = r.awaitPreparationLocked(ctx, func(ctx context.Context) error {
+		if err, restrictionUnknown := r.awaitPreparationStatusLocked(ctx, func(ctx context.Context) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
 			return verified.verifyPreparedActivation(staged)
 		}); err != nil {
-			if r.disk.State.RecoveryRequired {
+			if restrictionUnknown {
 				return r.fail(Unknown, "activation_input_policy_restriction_unknown", err)
 			}
 			return r.fail(ValidationFailed, "validated_activation_inputs_changed", err)
@@ -386,6 +390,10 @@ func (r *Reconciler) Submit(ctx context.Context, d Desired) (State, error) {
 	}
 	if err = r.gate(d); err != nil {
 		return r.restrictLocked(ctx)
+	}
+	if needsStaleCleanup {
+		r.cleanupStaleRuntimeLocked(ctx, a, prevPayload)
+		r.disk.State.Observed = nil
 	}
 	r.disk.State.Phase = Applying
 	r.disk.State.RecoveryRequired = true
@@ -578,6 +586,11 @@ func (r *Reconciler) effectivePolicy() Desired {
 var preparationCancelGrace = 2 * time.Second
 
 func (r *Reconciler) awaitPreparationLocked(ctx context.Context, work func(context.Context) error) error {
+	err, _ := r.awaitPreparationStatusLocked(ctx, work)
+	return err
+}
+
+func (r *Reconciler) awaitPreparationStatusLocked(ctx context.Context, work func(context.Context) error) (error, bool) {
 	workCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	done := make(chan error, 1)
@@ -608,16 +621,16 @@ func (r *Reconciler) awaitPreparationLocked(ctx context.Context, work func(conte
 		select {
 		case err := <-done:
 			if policyErr := enforce(); policyErr != nil {
-				return policyErr
+				return policyErr, true
 			}
-			return err
+			return err, false
 		case <-ctx.Done():
 			waitDone()
-			return ctx.Err()
+			return ctx.Err(), false
 		case <-ticker.C:
 			if err := enforce(); err != nil {
 				waitDone()
-				return err
+				return err, true
 			}
 		}
 	}

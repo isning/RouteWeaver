@@ -86,7 +86,7 @@ function SourceTask({ deploymentId, listenerId, principal, onClose, onBeforeMana
   />;
   return <TaskSheet title="核对用户入口" open onOpenChange={open => { if (!open) onClose(); }}
     footer={source.data && !source.isError ? <div className="w-full space-y-3">
-      <p className="text-sm text-muted-foreground">当前路径草稿会保留；返回后需重新核对路径版本才能保存。</p>
+      <p className="text-sm text-muted-foreground">当前路径草稿会保留。</p>
       <div className="flex justify-end"><ActionButton className="w-full sm:w-auto" disabled={source.isFetching || source.isPaused} onClick={() => {
         if (managing || source.isFetching || source.isPaused || source.isError || !source.data) return;
         if (!onBeforeManage()) { setBlocked(true); return; }

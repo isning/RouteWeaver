@@ -13,8 +13,6 @@ func emptyNodeObservations() observability.State {
 	return observability.State{Config: observability.Config{BilledInterfaces: []string{}}}
 }
 func (s *Store) NodeObservations(id string) (observability.State, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	state := emptyNodeObservations()
 	if !domain.ValidID(id) {
 		return state, errors.New("valid node ID required")

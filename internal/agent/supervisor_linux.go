@@ -327,6 +327,18 @@ func (s *ProcessSupervisor) CleanupStale(ctx context.Context, root string) error
 					}
 					if _, _, stillAlive, _ := processIdentity(p.PID); stillAlive {
 						_ = unix.PidfdSendSignal(pidfd, syscall.SIGKILL, nil, 0)
+						killDeadline := time.Now().Add(time.Second)
+						for time.Now().Before(killDeadline) {
+							_, _, stillAlive, _ = processIdentity(p.PID)
+							if !stillAlive {
+								break
+							}
+							select {
+							case <-ctx.Done():
+								killDeadline = time.Time{}
+							case <-time.After(10 * time.Millisecond):
+							}
+						}
 					}
 					unix.Close(pidfd)
 				}

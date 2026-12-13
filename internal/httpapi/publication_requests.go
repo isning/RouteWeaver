@@ -54,7 +54,7 @@ type publicationAttempt struct {
 var publicationFingerprint = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 func validPublicationIntent(in publicationIntent) bool {
-	return in.LeaseSeconds >= 30 && in.LeaseSeconds <= 3600 && publicationFingerprint.MatchString(in.ExpectedFingerprint)
+	return in.LeaseSeconds >= 30 && in.LeaseSeconds <= 3600 && (in.ExpectedFingerprint == "" || publicationFingerprint.MatchString(in.ExpectedFingerprint))
 }
 func (h *server) newPublicationAttempt(r *http.Request, in publicationInput) (publicationAttempt, error) {
 	a := publicationAttempt{actor: current(r).Account.ID, deploymentID: chi.URLParam(r, "id"), operationID: in.OperationID, request: in.publicationIntent}

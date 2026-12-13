@@ -225,9 +225,6 @@ func ViewOf(id string, s State, now time.Time) View {
 	c := s.Config.Provider
 	if e := ValidateConfig(s.Config); e != nil {
 		p.StatusReason = "invalid_provider_configuration"
-		if c != nil && c.ExhaustionAction != "advisory" {
-			p.ManagedAdmissionReason = "provider-usage-unknown"
-		}
 		result.Provider = p
 		result.Forecast = ForecastOf(s, result.Provider, now)
 		return result

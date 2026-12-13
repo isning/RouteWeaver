@@ -396,6 +396,11 @@ func (c *CachedAdmission) refreshAsync(key admissionCacheKey, accountID string, 
 	c.mu.Lock()
 	if c.closed || c.generation != gen {
 		closed := c.closed
+		if !closed {
+			if e, ok := c.entries[key]; ok {
+				e.refreshing = false
+			}
+		}
 		c.mu.Unlock()
 		if !closed && err == nil && lease.Allowed && lease.LeaseID != "" {
 			go func(id string) {

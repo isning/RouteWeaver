@@ -38,6 +38,24 @@ function instanceStatusBadge(status: InstanceDeploymentSummary["status"]) {
   }
 }
 
+type InstanceDeployResponse = {
+  operationId: string;
+  status: string;
+  code?: string;
+  detail?: string;
+  confirmedCount?: number;
+  failedInstances?: Record<string, string>;
+  instances: { instanceId: string; generation: string; revisionId: string }[];
+};
+
+function isDeployAccepted(status?: string) {
+  return (
+    status === "publication-accepted" ||
+    status === "applied" ||
+    status === "confirmed"
+  );
+}
+
 function pathChangeBadge(change: CompiledPathChange["change"]) {
   switch (change) {
     case "added":
@@ -64,13 +82,7 @@ export function RouteApplyDialog({
 }) {
   const [leaseSeconds, setLeaseSeconds] = useState("300");
   const [deployError, setDeployError] = useState<Error | null>(null);
-  const [deployResult, setDeployResult] = useState<{
-    status: string;
-    detail?: string;
-    instances?: { instanceId: string; generation: string; revisionId: string }[];
-    confirmed?: (string | { instanceId: string; generation?: string; revisionId?: string })[];
-    failed?: (string | { instanceId: string; error?: string; detail?: string })[];
-  } | null>(null);
+  const [deployResult, setDeployResult] = useState<InstanceDeployResponse | null>(null);
 
   const previewsQuery = useQuery({
     queryKey: ["instance-deployment-previews", instanceIds],
@@ -129,15 +141,7 @@ export function RouteApplyDialog({
       if (!operationIdRef.current || operationIdRef.current.key !== fingerprintKey) {
         operationIdRef.current = { key: fingerprintKey, id: newID("deploy") };
       }
-      return post<{
-        operationId: string;
-        status: string;
-        code?: string;
-        detail?: string;
-        instances: { instanceId: string; generation: string; revisionId: string }[];
-        confirmed?: (string | { instanceId: string; generation?: string; revisionId?: string })[];
-        failed?: (string | { instanceId: string; error?: string; detail?: string })[];
-      }>("/instance-deployments/deploy", {
+      return post<InstanceDeployResponse>("/instance-deployments/deploy", {
         operationId: operationIdRef.current.id,
         leaseSeconds: lease,
         accessAllowed: true,
@@ -148,13 +152,22 @@ export function RouteApplyDialog({
     onSuccess: (res) => {
       setDeployError(null);
       setDeployResult(res);
-      if (res.status === "publication-accepted" || res.status === "applied" || res.status === "confirmed") {
-        const count = res.confirmed?.length ?? res.instances?.length ?? 0;
-        const failedCount = res.failed?.length ?? 0;
+      if (isDeployAccepted(res.status)) {
+        const totalCount = res.instances?.length ?? 0;
+        const confirmedCount = res.confirmedCount ?? 0;
+        const failedEntries = Object.entries(res.failedInstances ?? {});
+        const failedCount = failedEntries.length;
+        const pendingCount = Math.max(0, totalCount - confirmedCount - failedCount);
         if (failedCount > 0) {
-          toast.warning(`配置已下发：${count} 个成功，${failedCount} 个失败。`);
+          const summary =
+            pendingCount > 0
+              ? `配置已下发：${confirmedCount} 个已同步，${pendingCount} 个仍在同步中，${failedCount} 个失败。`
+              : `配置已下发：${confirmedCount} 个已同步，${failedCount} 个失败。`;
+          toast.error(summary);
+        } else if (confirmedCount < totalCount) {
+          toast.info(`配置已下发：${confirmedCount} 个已同步，${pendingCount} 个仍在同步中。`);
         } else {
-          toast.success(`配置已下发至 ${count} 个核心实例`);
+          toast.success(`配置已下发并同步至 ${totalCount} 个核心实例`);
         }
         onApplied();
       } else {
@@ -174,6 +187,22 @@ export function RouteApplyDialog({
     onClose();
   };
 
+  const acceptedDeployResult =
+    deployResult && isDeployAccepted(deployResult.status) ? deployResult : null;
+  const deployTotalCount = acceptedDeployResult?.instances?.length ?? 0;
+  const deployConfirmedCount = acceptedDeployResult?.confirmedCount ?? 0;
+  const deployFailedEntries = Object.entries(acceptedDeployResult?.failedInstances ?? {});
+  const deployFailedCount = deployFailedEntries.length;
+  const deployPendingCount = Math.max(
+    0,
+    deployTotalCount - deployConfirmedCount - deployFailedCount,
+  );
+  const deployNonFailedInstances = acceptedDeployResult
+    ? acceptedDeployResult.instances.filter(
+        (inst) => !(acceptedDeployResult.failedInstances && inst.instanceId in acceptedDeployResult.failedInstances),
+      )
+    : [];
+
   return (
     <TaskDialog
       open={open}
@@ -192,7 +221,7 @@ export function RouteApplyDialog({
           >
             关闭
           </ActionButton>
-          {!deployResult || !["publication-accepted", "applied", "confirmed"].includes(deployResult.status) ? (
+          {!acceptedDeployResult ? (
             <ActionButton
               pending={deployMutation.isPending}
               disabled={
@@ -214,49 +243,40 @@ export function RouteApplyDialog({
       <div className="space-y-5">
         <ErrorNotice error={deployError || (previewsQuery.error as Error | null)} />
 
-        {deployResult && ["publication-accepted", "applied", "confirmed"].includes(deployResult.status) && (
+        {acceptedDeployResult && (
           <Notice
-            tone={deployResult.failed?.length ? "warning" : "success"}
+            tone={
+              deployFailedCount > 0
+                ? "error"
+                : deployConfirmedCount < deployTotalCount
+                  ? "info"
+                  : "success"
+            }
             title={
-              deployResult.failed?.length
-                ? `配置已下发：${deployResult.confirmed?.length ?? deployResult.instances?.length ?? 0} 个核心实例已同步，${deployResult.failed.length} 个失败`
-                : `配置已下发至 ${deployResult.confirmed?.length ?? deployResult.instances?.length ?? 0} 个核心实例`
+              deployFailedCount > 0
+                ? deployPendingCount > 0
+                  ? `配置已下发：${deployConfirmedCount} 个核心实例已同步，${deployPendingCount} 个仍在同步中，${deployFailedCount} 个失败`
+                  : `配置已下发：${deployConfirmedCount} 个核心实例已同步，${deployFailedCount} 个失败`
+                : deployConfirmedCount < deployTotalCount
+                  ? `配置已下发：${deployConfirmedCount} 个核心实例已同步，${deployPendingCount} 个仍在同步中`
+                  : `配置已下发并同步至 ${deployTotalCount} 个核心实例`
             }
           >
-            {deployResult.confirmed && deployResult.confirmed.length > 0 && (
-              <ul className="mt-1 space-y-1 text-xs">
-                {deployResult.confirmed.map((item) => {
-                  const id = typeof item === "string" ? item : item.instanceId;
-                  return (
-                    <li key={`confirmed-${id}`}>
-                      <Metadata>
-                        <MetadataItem>核心 <code>{id}</code></MetadataItem>
-                        <MetadataItem>已同步</MetadataItem>
-                      </Metadata>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-            {deployResult.failed && deployResult.failed.length > 0 && (
+            {deployFailedEntries.length > 0 && (
               <ul className="mt-1 space-y-1 text-xs text-destructive">
-                {deployResult.failed.map((item) => {
-                  const id = typeof item === "string" ? item : item.instanceId;
-                  const reason = typeof item === "string" ? undefined : item.error || item.detail;
-                  return (
-                    <li key={`failed-${id}`}>
-                      <Metadata>
-                        <MetadataItem>核心 <code>{id}</code></MetadataItem>
-                        <MetadataItem>失败{reason ? `：${reason}` : ""}</MetadataItem>
-                      </Metadata>
-                    </li>
-                  );
-                })}
+                {deployFailedEntries.map(([id, reason]) => (
+                  <li key={`failed-${id}`}>
+                    <Metadata>
+                      <MetadataItem>核心 <code>{id}</code></MetadataItem>
+                      <MetadataItem>失败{reason ? `：${reason}` : ""}</MetadataItem>
+                    </Metadata>
+                  </li>
+                ))}
               </ul>
             )}
-            {!deployResult.confirmed?.length && !deployResult.failed?.length && deployResult.instances && deployResult.instances.length > 0 && (
+            {deployNonFailedInstances.length > 0 && (
               <ul className="mt-1 space-y-1 text-xs">
-                {deployResult.instances.map((inst) => (
+                {deployNonFailedInstances.map((inst) => (
                   <li key={inst.instanceId}>
                     <Metadata>
                       <MetadataItem>核心 <code>{inst.instanceId}</code></MetadataItem>
@@ -417,7 +437,7 @@ export function RouteApplyDialog({
             )}
 
             {actionablePreviews.length > 0 &&
-              deployResult?.status !== "publication-accepted" && (
+              !acceptedDeployResult && (
                 <div className="space-y-3 rounded-lg border bg-muted/30 p-4">
                   <div className="grid gap-3 sm:grid-cols-2">
                     <div className="space-y-1.5">

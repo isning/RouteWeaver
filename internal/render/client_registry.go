@@ -162,9 +162,22 @@ func (r *ClientRegistry) render(p domain.ClientProfileIR, target Target, mode Ou
 			if g.XrayFallbackEndpointID != "" && !survivingEndpoints[g.XrayFallbackEndpointID] {
 				g.XrayFallbackEndpointID = ""
 			}
-			if len(domain.ResolveGroupMembers(g, p.Endpoints)) == 0 {
+			resolved := domain.ResolveGroupMembers(g, p.Endpoints)
+			if len(resolved) == 0 {
 				g.Dynamic = nil
 				g.Members = []domain.ActionRef{{Kind: "direct"}}
+				resolved = g.Members
+			}
+			if c.AdapterID == "xray" && (g.Kind == "url-test" || g.Kind == "load-balance") && len(resolved) < 2 {
+				g.Kind = "manual"
+				g.Dynamic = nil
+				g.Members = []domain.ActionRef{resolved[0]}
+				g.TestURL = ""
+				g.IntervalSeconds = 0
+				g.ToleranceMS = 0
+				g.Strategy = ""
+				g.XrayFallbackEndpointID = ""
+				g.XrayLeastLoad = nil
 			}
 			filteredGroups[i] = g
 		}

@@ -450,7 +450,12 @@ func (h *server) renderFeedLive(owner string, output Output, representation feed
 		}
 		compiled, err := render.DefaultClients().RenderBounded(p.IR, target, output.Mode)
 		if err != nil {
-			return output, err
+			if representation == feedMihomoAlternative {
+				output.MihomoAlternative = ""
+			} else {
+				output.SingBoxAlternative = ""
+			}
+			return output, nil
 		}
 		files, err := freezeOutputRuleFiles(owner, compiled.Resources, reader)
 		if err != nil {

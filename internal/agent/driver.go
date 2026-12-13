@@ -26,9 +26,16 @@ type DriverOptions struct {
 	AdmissionCacheTTL time.Duration
 	OnTransportError  func(error)
 }
+const steadyObservationReportInterval = 15 * time.Second
+
 type observationDelivery struct {
-	state State
-	err   error
+	state   State
+	err     error
+	skipped bool
+}
+type observationRequest struct {
+	reply chan observationDelivery
+	force bool
 }
 type heartbeatDelivery struct {
 	heartbeat controlprotocol.ServiceHeartbeat
@@ -85,7 +92,7 @@ func RunDriver(parent context.Context, r *Reconciler, tr ControlPlaneTransport, 
 	// Recovery is observational. Unknown native completion stays blocked; the
 	// running loop can retry observation, never replay the uncertain mutation.
 	deliveries := make(chan desiredDelivery)
-	observations := make(chan chan observationDelivery)
+	observations := make(chan observationRequest)
 	heartbeatRequests := make(chan chan heartbeatDelivery)
 	policyRefreshes := make(chan policyDelivery)
 	// Observation shares the mutation lane and never replays a Desired.
@@ -180,7 +187,7 @@ func RunDriver(parent context.Context, r *Reconciler, tr ControlPlaneTransport, 
 				// so synchronous apply waits complete without waiting for the telemetry tick.
 				reply := make(chan observationDelivery, 1)
 				select {
-				case observations <- reply:
+				case observations <- observationRequest{reply: reply, force: true}:
 				case <-ctx.Done():
 					return
 				}
@@ -188,7 +195,7 @@ func RunDriver(parent context.Context, r *Reconciler, tr ControlPlaneTransport, 
 				case report := <-reply:
 					if report.err != nil {
 						reportError(report.err)
-					} else if report.state.Desired != nil {
+					} else if report.state.Desired != nil && !report.skipped {
 						obsCtx, obsCancel := context.WithTimeout(ctx, 2*time.Second)
 						reportError(tr.ReportObservation(obsCtx, scope, report.state))
 						obsCancel()
@@ -217,6 +224,7 @@ func RunDriver(parent context.Context, r *Reconciler, tr ControlPlaneTransport, 
 		}
 		var nextHeartbeat time.Time
 		var nextLiveCollect time.Time
+		lastObservationFailed := false
 		tick := time.NewTicker(o.PollInterval)
 		defer tick.Stop()
 		for {
@@ -250,7 +258,7 @@ func RunDriver(parent context.Context, r *Reconciler, tr ControlPlaneTransport, 
 			}
 			reply := make(chan observationDelivery, 1)
 			select {
-			case observations <- reply:
+			case observations <- observationRequest{reply: reply, force: lastObservationFailed}:
 			case <-ctx.Done():
 				return
 			}
@@ -259,9 +267,12 @@ func RunDriver(parent context.Context, r *Reconciler, tr ControlPlaneTransport, 
 			case report := <-reply:
 				hasDesired = report.state.Desired != nil
 				if report.err != nil {
+					lastObservationFailed = true
 					reportError(report.err)
-				} else if hasDesired {
-					reportError(tr.ReportObservation(ctx, scope, report.state))
+				} else if hasDesired && !report.skipped {
+					obsErr := tr.ReportObservation(ctx, scope, report.state)
+					lastObservationFailed = obsErr != nil
+					reportError(obsErr)
 				}
 			case <-ctx.Done():
 				return
@@ -331,6 +342,9 @@ func RunDriver(parent context.Context, r *Reconciler, tr ControlPlaneTransport, 
 	leaseTick := time.NewTicker(leaseInterval)
 	defer leaseTick.Stop()
 	var collectionErr error
+	var lastReportedState State
+	var hasLastReported bool
+	var nextSteadyReport time.Time
 loop:
 	for {
 		select {
@@ -339,10 +353,25 @@ loop:
 		case delivery := <-deliveries:
 			st, _ := r.Submit(ctx, delivery.desired)
 			delivery.done <- st
-		case reply := <-observations:
-			_ = observe()
-			state, err := r.ObservationReport()
-			reply <- observationDelivery{state: state, err: err}
+		case req := <-observations:
+			state := observe()
+			if state.Desired == nil {
+				req.reply <- observationDelivery{state: state, skipped: true}
+				continue
+			}
+			now := time.Now()
+			changed := !hasLastReported || !stateMaterialEqual(lastReportedState, state)
+			if !req.force && !changed && now.Before(nextSteadyReport) {
+				req.reply <- observationDelivery{state: state, skipped: true}
+				continue
+			}
+			report, err := r.ObservationReport()
+			if err == nil {
+				lastReportedState = report
+				hasLastReported = true
+				nextSteadyReport = now.Add(steadyObservationReportInterval)
+			}
+			req.reply <- observationDelivery{state: report, err: err}
 		case reply := <-heartbeatRequests:
 			factCtx, stop := context.WithTimeout(ctx, time.Second)
 			fact, err := r.ServiceHeartbeat(factCtx)
@@ -410,16 +439,18 @@ quiesceDone:
 	}
 	// Final delivery has a fresh, small context; a failed report does not turn a
 	// known local stop into a fictional remote acknowledgement.
-	reportCtx, reportCancel := context.WithTimeout(context.Background(), time.Second)
-	report, preparationErr := r.ObservationReport()
-	reportErr := preparationErr
-	if preparationErr == nil {
-		final = report
-		if report.Desired != nil {
+	var preparationErr, reportErr error
+	if final.Desired != nil {
+		reportCtx, reportCancel := context.WithTimeout(context.Background(), time.Second)
+		report, err := r.ObservationReport()
+		preparationErr = err
+		reportErr = err
+		if preparationErr == nil {
+			final = report
 			reportErr = tr.ReportObservation(reportCtx, scope, final)
 		}
+		reportCancel()
 	}
-	reportCancel()
 	if reportErr != nil && o.OnTransportError != nil {
 		o.OnTransportError(reportErr)
 	}

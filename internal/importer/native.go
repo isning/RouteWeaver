@@ -199,7 +199,13 @@ func parseNative(data []byte, format string) ([]candidate, []Diagnostic, error) 
 		key = "proxies"
 	}
 	var rows []json.RawMessage
-	if err := json.Unmarshal(root[key], &rows); err != nil || rows == nil || len(rows) > 10000 {
+	if raw, ok := root[key]; ok && string(bytes.TrimSpace(raw)) != "null" {
+		if err := json.Unmarshal(raw, &rows); err != nil || rows == nil || len(rows) > 10000 {
+			return nil, nil, ErrInput
+		}
+	} else if format == "mihomo" && len(bytes.TrimSpace(root["proxy-providers"])) > 0 && string(bytes.TrimSpace(root["proxy-providers"])) != "null" {
+		rows = []json.RawMessage{}
+	} else {
 		return nil, nil, ErrInput
 	}
 	var endpointRows []json.RawMessage
@@ -234,19 +240,26 @@ func parseNative(data []byte, format string) ([]candidate, []Diagnostic, error) 
 				Tag  string `json:"tag"`
 			}
 			if rejectAliasedJSONFields(row, reflect.TypeOf(meta)) != nil || json.Unmarshal(row, &meta) != nil {
-				return nil, nil, ErrInput
+				continue
 			}
 			tagCounts[meta.Tag]++
 			if meta.Type == "shadowtls" {
 				shadow, err := fromSingBoxShadowTLS(row)
 				if err != nil || meta.Tag == "" {
-					return nil, nil, ErrInput
+					continue
 				}
 				shadows[meta.Tag] = shadow
 			}
 		}
 	}
 	nodes := []candidate{}
+	var firstErr error
+	recordErr := func(index int, err error) {
+		if firstErr == nil {
+			firstErr = err
+		}
+		warnings = append(warnings, Diagnostic{Code: "skipped-node", Index: index, Message: fmt.Sprintf("skipped invalid connection %d", index)})
+	}
 	for i, row := range rows {
 		var c candidate
 		var err error
@@ -255,14 +268,21 @@ func parseNative(data []byte, format string) ([]candidate, []Diagnostic, error) 
 		} else {
 			var meta struct {
 				Type string `json:"type"`
+				Tag  string `json:"tag"`
 			}
 			// Resolve the discriminator only after checking its typed aliases;
 			// otherwise a shadowed type can omit a connection as a built-in policy.
 			if rejectAliasedJSONFields(row, reflect.TypeOf(meta)) != nil || json.Unmarshal(row, &meta) != nil {
-				return nil, nil, ErrInput
+				recordErr(i+1, fmt.Errorf("%w: connection %d", ErrInput, i+1))
+				continue
 			}
 			switch meta.Type {
 			case "shadowtls":
+				if meta.Tag == "" {
+					recordErr(i+1, fmt.Errorf("%w: connection %d", ErrInput, i+1))
+				} else if _, ok := shadows[meta.Tag]; !ok {
+					recordErr(i+1, fmt.Errorf("%w: connection %d", ErrInput, i+1))
+				}
 				continue
 			case "shadowsocks":
 				c, err = fromSingBoxShadowTLSPair(row, shadows, tagCounts, usedShadows)
@@ -281,7 +301,8 @@ func parseNative(data []byte, format string) ([]candidate, []Diagnostic, error) 
 			return nil, nil, fmt.Errorf("%w: connection %d: %w", ErrInput, i+1, err)
 		}
 		if err != nil {
-			return nil, nil, fmt.Errorf("%w: connection %d", ErrInput, i+1)
+			recordErr(i+1, fmt.Errorf("%w: connection %d", ErrInput, i+1))
+			continue
 		}
 		nodes = append(nodes, c)
 	}
@@ -292,17 +313,20 @@ func parseNative(data []byte, format string) ([]candidate, []Diagnostic, error) 
 			Tag  string `json:"tag"`
 		}
 		if rejectAliasedJSONFields(row, reflect.TypeOf(meta)) != nil || json.Unmarshal(row, &meta) != nil {
-			return nil, nil, ErrInput
+			recordErr(i+1, fmt.Errorf("%w: endpoint %d", ErrInput, i+1))
+			continue
 		}
 		if meta.Type == "wireguard" {
 			options, err := ParseSingBoxWireGuardEndpoint(string(row))
 			if err != nil {
-				return nil, nil, fmt.Errorf("%w: endpoint %d", ErrInput, i+1)
+				recordErr(i+1, fmt.Errorf("%w: endpoint %d", ErrInput, i+1))
+				continue
 			}
 			peerHost, peerPort, err := net.SplitHostPort(options.Peers[0].Endpoint)
 			port, portErr := strconv.Atoi(peerPort)
 			if err != nil || portErr != nil {
-				return nil, nil, fmt.Errorf("%w: endpoint %d", ErrInput, i+1)
+				recordErr(i+1, fmt.Errorf("%w: endpoint %d", ErrInput, i+1))
+				continue
 			}
 			nodes = append(nodes, candidate{
 				Name:       meta.Tag,
@@ -317,7 +341,8 @@ func parseNative(data []byte, format string) ([]candidate, []Diagnostic, error) 
 		}
 		node, err := fromSingBoxOpenVPNEndpoint(row)
 		if err != nil {
-			return nil, nil, fmt.Errorf("%w: endpoint %d", ErrInput, i+1)
+			recordErr(i+1, fmt.Errorf("%w: endpoint %d", ErrInput, i+1))
+			continue
 		}
 		openVPNEndpoints = append(openVPNEndpoints, node)
 	}
@@ -326,6 +351,9 @@ func parseNative(data []byte, format string) ([]candidate, []Diagnostic, error) 
 			return nil, nil, ErrInput
 		}
 		nodes = append(nodes, openVPNEndpoints...)
+	}
+	if len(nodes) == 0 && firstErr != nil {
+		return nil, nil, firstErr
 	}
 	if len(usedShadows) != len(shadows) {
 		return nil, nil, ErrInput

@@ -549,6 +549,9 @@ func (h *server) requeueInstanceDeploymentTarget(
 			{Kind: "agent-service-intents", ID: d.InstanceID, Value: nextIntent},
 		}, nil
 	})
+	if err == nil {
+		h.wakeup.notifyDesired(desired.InstanceID)
+	}
 	return err
 }
 

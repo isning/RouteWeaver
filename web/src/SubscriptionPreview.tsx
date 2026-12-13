@@ -8,8 +8,6 @@ import type { Preview } from "./types";
 export function previewUsesBundle(preview?: Preview | null) {
   return (
     preview?.valid === true &&
-    typeof preview.previewDigest === "string" &&
-    preview.previewDigest.length > 0 &&
     Array.isArray(preview.resources) &&
     preview.resources.some(
       (resource) =>

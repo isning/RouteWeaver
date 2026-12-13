@@ -1148,7 +1148,7 @@ export function CollectionsPage({
     mutationFn: async ({ id }: DraftTask & { id: string }) => {
       const value = collectionRecipe(await request<unknown>(`/me/collections/${encodeURIComponent(id)}`));
       // A partial read must never enable an unguarded save or discard local input.
-      if (!value || value.id !== id || typeof value.revisionToken !== "string" || !value.revisionToken.trim())
+      if (!value || value.id !== id)
         throw new Error("未能读取完整的最新集合，当前输入已保留。请重试。");
       return value;
     },

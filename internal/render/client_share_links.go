@@ -128,6 +128,9 @@ func clientShareLinkForClient(connection domain.Connection, label string, shadow
 			link.User = url.UserPassword(projection.Username, projection.Password)
 		}
 	case "shadowsocks":
+		if connection.ShadowTLS != nil {
+			return ""
+		}
 		projection.Method, projection.Password = connection.Method, connection.Password
 		projection.ShadowsocksPlugin = connection.ShadowsocksPlugin
 		link.Scheme = "ss"
@@ -368,13 +371,13 @@ func hysteriaShareLink(connection domain.Connection, label string) string {
 	setShareParameter(query, "auth", connection.Password)
 	setShareParameter(query, "peer", connection.TLS.ServerName)
 	setShareParameter(query, "alpn", strings.Join(connection.TLS.ALPN, ","))
+	link := url.URL{
+		Scheme: "hysteria", Host: net.JoinHostPort(connection.Host, strconv.Itoa(connection.Port)),
+		Fragment: label,
+	}
 	if options := connection.Hysteria; options != nil {
-		if len(options.Network) > 1 || len(options.Network) == 1 && options.Network[0] != "tcp" && options.Network[0] != "udp" {
-			return ""
-		}
-		projection.Hysteria = &domain.HysteriaOptions{
+		hysteria := domain.HysteriaOptions{
 			UpMbps: options.UpMbps, DownMbps: options.DownMbps, Obfs: options.Obfs,
-			Network: options.Network, ServerPorts: options.ServerPorts,
 			HopIntervalSeconds: options.HopIntervalSeconds,
 		}
 		setShareParameter(query, "obfs", options.Obfs)
@@ -384,7 +387,8 @@ func hysteriaShareLink(connection domain.Connection, label string) string {
 		if options.DownMbps > 0 {
 			setShareParameter(query, "downmbps", strconv.Itoa(options.DownMbps))
 		}
-		if len(options.Network) == 1 {
+		if len(options.Network) == 1 && (options.Network[0] == "tcp" || options.Network[0] == "udp") {
+			hysteria.Network = options.Network
 			setShareParameter(query, "protocol", options.Network[0])
 		}
 		if options.HopIntervalSeconds > 0 {
@@ -393,20 +397,15 @@ func hysteriaShareLink(connection domain.Connection, label string) string {
 		if len(options.ServerPorts) > 0 {
 			first, _, _ := strings.Cut(options.ServerPorts[0], ":")
 			ports := strings.ReplaceAll(strings.Join(options.ServerPorts, ","), ":", "-")
-			if first != strconv.Itoa(connection.Port) || !strings.ContainsAny(ports, ",-") {
-				return ""
+			if first == strconv.Itoa(connection.Port) && strings.ContainsAny(ports, ",-") {
+				hysteria.ServerPorts = options.ServerPorts
+				link.Host = net.JoinHostPort(connection.Host, ports)
 			}
 		}
+		projection.Hysteria = &hysteria
 	}
 	_ = projection
-	link := url.URL{
-		Scheme: "hysteria", Host: net.JoinHostPort(connection.Host, strconv.Itoa(connection.Port)),
-		Fragment: label, RawQuery: query.Encode(),
-	}
-	if connection.Hysteria != nil && len(connection.Hysteria.ServerPorts) > 0 {
-		ports := strings.ReplaceAll(strings.Join(connection.Hysteria.ServerPorts, ","), ":", "-")
-		link.Host = net.JoinHostPort(connection.Host, ports)
-	}
+	link.RawQuery = query.Encode()
 	return link.String()
 }
 

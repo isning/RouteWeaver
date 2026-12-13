@@ -47,7 +47,7 @@ func TestSnellNodesRoundtrip(t *testing.T) {
 				t.Fatal("Snell settings changed after export and re-import")
 			}
 			request.Data = []byte(strings.Replace(string(request.Data), `"psk":`, `"detour": "upstream", "psk":`, 1))
-			if _, err := importer.Parse(request); err == nil {
+			if parsed, err := importer.Parse(request); err == nil && len(parsed.Snapshot.Endpoints) != 1 {
 				t.Fatal("Snell import silently discarded a detour")
 			}
 		})

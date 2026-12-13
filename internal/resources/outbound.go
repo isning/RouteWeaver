@@ -38,11 +38,7 @@ func OutboundClient(timeout time.Duration) *http.Client {
 		timeout = 15 * time.Second
 	}
 	f := New(Options{Timeout: timeout})
-	return &http.Client{Timeout: timeout, Transport: &outboundTransport{transport: &http.Transport{
-		Proxy: http.ProxyFromEnvironment, DialContext: f.safeDial, TLSHandshakeTimeout: 10 * time.Second,
-		ResponseHeaderTimeout: 10 * time.Second, MaxResponseHeaderBytes: 32 << 10,
-		DisableKeepAlives: true,
-	}}, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("redirects are not allowed") }}
+	return &http.Client{Timeout: timeout, Transport: &outboundTransport{transport: f.newTransport(32 << 10)}, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("redirects are not allowed") }}
 }
 
 // PublicHostname validates the authority without resolving it. Dial-time checks
@@ -61,7 +57,7 @@ func PublicHostname(host string) error {
 	return ValidateHTTPSURL(u.String())
 }
 
-type outboundTransport struct{ transport *http.Transport }
+type outboundTransport struct{ transport http.RoundTripper }
 
 func (t *outboundTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	if err := ValidateHTTPSURL(r.URL.String()); err != nil {

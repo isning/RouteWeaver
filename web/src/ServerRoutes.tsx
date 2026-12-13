@@ -575,13 +575,13 @@ export function ServerRoutesPage({
                             </ActionButton>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end">
-                            <DropdownMenuItem disabled={!d.revisionToken || d.ir.programs.some(program => program.principals?.length)}
+                            <DropdownMenuItem disabled={d.ir.programs.some(program => program.principals?.length)}
                               onSelect={() => copyDraft(d)}>
                               {d.ir.programs.some(program => program.principals?.length)
                                 ? "含用户凭据，仅可复制到新核心"
                                 : "复制为草稿"}
                             </DropdownMenuItem>
-                            <DropdownMenuItem disabled={!d.revisionToken || !d.ir.programs.length || !inventory.hosts.length ||
+                            <DropdownMenuItem disabled={!d.ir.programs.length || !inventory.hosts.length ||
                               d.ir.programs.some(program => program.instance.id !== d.ir.programs[0].instance.id ||
                                 program.listener.authentication !== "principals")}
                               onSelect={() => setCopyTarget(d)}>

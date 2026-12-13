@@ -75,6 +75,19 @@ func (s *Store) checkServicePolicyFenceTx(tx *sql.Tx, fence ServicePolicyFence) 
 	return nil
 }
 
+func checkServicePolicyFenceDeadlines(fence ServicePolicyFence) error {
+	now := time.Now().UTC()
+	if fence.ValidUntil.IsZero() || !now.Before(fence.ValidUntil) {
+		return ErrConflict
+	}
+	for _, check := range fence.Checks {
+		if expiry := check.Policy.Entitlement.ExpiresAt; expiry != nil && !now.Before(*expiry) {
+			return ErrConflict
+		}
+	}
+	return nil
+}
+
 // Shared with admissionEligibility: do not invent a second quota/cycle/hold
 // evaluator for service renewal. currentUsageTx uses the canonical ledger and
 // its verified projection under the same reserved writer transaction.

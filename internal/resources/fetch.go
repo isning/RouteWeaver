@@ -44,6 +44,7 @@ type Fetcher struct {
 	options Options
 	lookup  lookupFunc
 	dial    dialFunc
+	proxy   func(*http.Request) (*url.URL, error)
 }
 
 func New(opts Options) *Fetcher {
@@ -53,7 +54,7 @@ func New(opts Options) *Fetcher {
 	if opts.Timeout <= 0 || opts.Timeout > 2*time.Minute {
 		opts.Timeout = 30 * time.Second
 	}
-	return &Fetcher{options: opts, lookup: net.DefaultResolver.LookupNetIP, dial: (&net.Dialer{Timeout: 10 * time.Second}).DialContext}
+	return &Fetcher{options: opts, lookup: net.DefaultResolver.LookupNetIP, dial: (&net.Dialer{Timeout: 10 * time.Second}).DialContext, proxy: http.ProxyFromEnvironment}
 }
 
 // Fetch never returns transport errors containing the source URL: subscription
@@ -83,7 +84,7 @@ func (f *Fetcher) FetchWithUserAgent(ctx context.Context, rawURL, userAgent stri
 	}
 	ctx, cancel := context.WithTimeout(ctx, f.options.Timeout)
 	defer cancel()
-	transport := &http.Transport{Proxy: http.ProxyFromEnvironment, DialContext: f.safeDial, TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 10 * time.Second, MaxResponseHeaderBytes: 64 << 10, DisableKeepAlives: true, ForceAttemptHTTP2: false}
+	transport := f.newTransport(64 << 10)
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 5 {
@@ -166,6 +167,56 @@ func (f *Fetcher) parseURL(raw string) (*url.URL, error) {
 		return nil, ErrAddress
 	}
 	return u, nil
+}
+
+type safeTransport struct {
+	proxy   func(*http.Request) (*url.URL, error)
+	direct  *http.Transport
+	proxied *http.Transport
+}
+
+func (f *Fetcher) newTransport(maxResponseHeaderBytes int64) *safeTransport {
+	proxyFn := f.proxy
+	if proxyFn == nil {
+		proxyFn = http.ProxyFromEnvironment
+	}
+	return &safeTransport{
+		proxy: proxyFn,
+		direct: &http.Transport{
+			Proxy:                  nil,
+			DialContext:            f.safeDial,
+			TLSHandshakeTimeout:    10 * time.Second,
+			ResponseHeaderTimeout:  10 * time.Second,
+			MaxResponseHeaderBytes: maxResponseHeaderBytes,
+			DisableKeepAlives:      true,
+			ForceAttemptHTTP2:      false,
+		},
+		proxied: &http.Transport{
+			Proxy:                  proxyFn,
+			DialContext:            f.dial,
+			TLSHandshakeTimeout:    10 * time.Second,
+			ResponseHeaderTimeout:  10 * time.Second,
+			MaxResponseHeaderBytes: maxResponseHeaderBytes,
+			DisableKeepAlives:      true,
+			ForceAttemptHTTP2:      false,
+		},
+	}
+}
+
+func (t *safeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	proxyURL, err := t.proxy(req)
+	if err != nil {
+		return nil, err
+	}
+	if proxyURL != nil {
+		return t.proxied.RoundTrip(req)
+	}
+	return t.direct.RoundTrip(req)
+}
+
+func (t *safeTransport) CloseIdleConnections() {
+	t.direct.CloseIdleConnections()
+	t.proxied.CloseIdleConnections()
 }
 
 // DNS resolution and dialing share the checked literal IP. The transport never

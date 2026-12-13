@@ -187,11 +187,7 @@ func RunHostDriver(parent context.Context, tr HostControlPlaneTransport, o HostD
 					if o.FailOpenOnLeaseExpiry {
 						timer.Reset(o.PollInterval)
 					} else {
-						if o.FailOpenOnLeaseExpiry {
-				timer.Reset(o.PollInterval)
-			} else {
-				timer.Reset(hostPollDelay(o.PollInterval, expires))
-			}
+						timer.Reset(hostPollDelay(o.PollInterval, expires))
 					}
 					continue
 				}
@@ -277,7 +273,11 @@ func RunHostDriver(parent context.Context, tr HostControlPlaneTransport, o HostD
 					start(a, 0)
 				}
 			}
-			timer.Reset(hostPollDelay(o.PollInterval, expires))
+			if o.FailOpenOnLeaseExpiry {
+				timer.Reset(o.PollInterval)
+			} else {
+				timer.Reset(hostPollDelay(o.PollInterval, expires))
+			}
 		}
 	}
 }

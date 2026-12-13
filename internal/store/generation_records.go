@@ -110,7 +110,7 @@ func (s *Store) compareSetsAndGenerateRecordsPrepared(kind string, ids []string,
 		}
 	}
 	if fence != nil {
-		if e = s.checkServicePolicyFenceTx(tx, *fence); e != nil {
+		if e = checkServicePolicyFenceDeadlines(*fence); e != nil {
 			return nil, e
 		}
 	}

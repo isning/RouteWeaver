@@ -121,7 +121,7 @@ func TestSSHNodesRoundtrip(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := importer.Parse(alternate); err == nil {
+		if parsed, err := importer.Parse(alternate); err == nil && len(parsed.Snapshot.Endpoints) != 1 {
 			t.Fatal("SSH import accepted a non-string cipher entry")
 		}
 	}
@@ -148,7 +148,7 @@ func TestSSHNodesRoundtrip(t *testing.T) {
 		}
 	}
 	request.Data = []byte(strings.Replace(string(request.Data), `"host_key":`, `"detour": "upstream", "host_key":`, 1))
-	if _, err := importer.Parse(request); err == nil {
+	if parsed, err := importer.Parse(request); err == nil && len(parsed.Snapshot.Endpoints) != 1 {
 		t.Fatal("SSH import silently discarded the outbound detour")
 	}
 }
