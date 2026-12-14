@@ -593,7 +593,7 @@ export function FleetPlanForm({
             title="此转发路径有提交结果待处理"
             action={
               <ActionButton variant="outline" asChild>
-                <a href="#published-routes">
+                <a href="#routes">
                   确认该次提交结果
                 </a>
               </ActionButton>
@@ -1571,7 +1571,7 @@ export function FleetBatchDetail({
             </Section>
             <p className="muted text-sm text-muted-foreground">
               等待确认或结果不明的实例不会自动重试。请先查看对应实例的实际运行状态。
-              <a href="#published-routes">
+              <a href="#routes">
                 查看路径与实例状态
               </a>
             </p>

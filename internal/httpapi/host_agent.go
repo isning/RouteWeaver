@@ -135,7 +135,7 @@ func (h *server) replaceHostEnrollment(node string, expires time.Time, revoke bo
 		}
 		count++
 		if count > controlprotocol.MaxHostInstances {
-			return next, "", errors.New("host core limit exceeded")
+			return next, "", fmt.Errorf("host core limit exceeded: %w", store.ErrConflict)
 		}
 		if !revoke {
 			child, e := newHostChild(next, instance)
@@ -402,12 +402,15 @@ func (h *server) saveHostCore(instance domain.CoreInstance, auditCompare store.R
 				return nil
 			}
 			if err := validateProtocolEndpointTarget(endpoint, instance); err != nil {
-				return err
+				return badRequestError(err)
 			}
 			if err := render.ValidateListenerNetworkOptions(endpoint, instance); err != nil {
-				return err
+				return badRequestError(err)
 			}
-			return render.ValidateEndpointReality(endpoint, instance)
+			if err := render.ValidateEndpointReality(endpoint, instance); err != nil {
+				return badRequestError(err)
+			}
+			return nil
 		}); err != nil {
 			return err
 		}
@@ -444,7 +447,7 @@ func (h *server) saveHostCore(instance domain.CoreInstance, auditCompare store.R
 			}
 		}
 		if count > controlprotocol.MaxHostInstances {
-			return fmt.Errorf("host core limit exceeded")
+			return fmt.Errorf("host core limit exceeded: %w", store.ErrConflict)
 		}
 		next, err := newHostChild(parent, instance)
 		if err != nil {

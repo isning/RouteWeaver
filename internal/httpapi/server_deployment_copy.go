@@ -130,9 +130,10 @@ func (h *server) copyServerDeployment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	audit := store.AuditEvent{ID: auditID, ActorID: current(r).Account.ID, Action: "server-deployment.copied", TargetID: draft.ID, At: draft.UpdatedAt}
-	_ = sets
-	if err := h.s.CompareAndPutRecords(
-		compares[:1],
+	compares = append(compares, store.RecordCompare{Kind: "audit", ID: auditID})
+	if err := h.s.CompareSetsAndPutRecords(
+		compares,
+		sets,
 		append(writes, store.RecordWrite{Kind: kind, ID: draft.ID, Value: draft}, store.RecordWrite{Kind: "audit", ID: auditID, Value: audit}),
 	); err != nil {
 		storeError(w, err)

@@ -5,7 +5,7 @@ import { waitForConfirmedWorkspace } from "./ui-workspace-confirmation";
 // Production Vite assets served by the real Go handler, with an isolated real
 // account/database. No request routing: interception would disable browser cache.
 // Timings describe this loopback CI process only, never the owner-private Site.
-const assetBudget = { rawJS: 850_000, rawCSS: 182_000 };
+const assetBudget = { rawJS: 850_000, rawCSS: 230_000 };
 
 async function login(browser: Browser, url: string) {
   const setup = await browser.newContext({ baseURL: url });

@@ -310,11 +310,14 @@ export function QuickSubscriptionDialog({
         return { kind: "published", output: created };
       } catch (err) {
         if (createdFreshProfile) {
-          orphanProfileIdRef.current = null;
-          setSavedProfile(null);
           await request(`/me/profiles/${encodeURIComponent(persisted.id)}`, {
             method: "DELETE",
-          }).catch(() => undefined);
+          })
+            .then(() => {
+              orphanProfileIdRef.current = null;
+              setSavedProfile(null);
+            })
+            .catch(() => undefined);
         }
         throw err;
       }

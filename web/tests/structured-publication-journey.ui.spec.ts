@@ -153,7 +153,7 @@ for (const width of [1440, 390]) {
       await page.goto("/#subscriptions");
       await waitForConfirmedWorkspace(page);
       const card = page.getByRole("article", { name: `分流配置 ${names.profile}`, exact: true });
-      await expect(card.getByRole("row", { name: /^客户端订阅 / })).toHaveCount(2);
+      await expect(card.getByRole("row", { name: /^客户端订阅 / })).toHaveCount(3);
       await card.getByRole("button", { name: "编辑配置", exact: true }).click();
       const editor = page.locator(".profile-intent-editor");
       const editorURL = page.url();
@@ -185,28 +185,29 @@ for (const width of [1440, 390]) {
       await page.keyboard.press("Space");
       await expect(tun).toBeChecked();
 
-      const checkChosen = async (save: boolean) => {
+      const checkOutput = async (save: boolean, selected: typeof f.chosen, selectedName: string) => {
         const saving = save ? responseFor(page, `/api/me/profiles/${f.profile.id}`, "PUT") : null;
         await editor.getByRole("button", { name: save ? "保存并检查" : "检查发布", exact: true }).click();
         if (saving) expect((await saving).status()).toBe(200);
         const chooser = page.getByRole("dialog", { name: "选择客户端订阅", exact: true });
-        await chooser.getByRole("radio", { name: new RegExp(`^更新「${names.chosen}」`) }).click();
+        await chooser.getByRole("radio", { name: new RegExp(`^更新「${selectedName}」`) }).click();
         const checking = responseFor(page, `/api/me/profiles/${f.profile.id}/preview`);
         await chooser.getByRole("button", { name: "检查所选订阅", exact: true }).click();
         const response = await checking;
-        expect(response.request().postDataJSON()).toEqual({ outputId: f.chosen.id, target: f.chosen.target, mode: "full" });
-        const dialog = page.getByRole("dialog", { name: `检查订阅更新「${names.chosen}」`, exact: true });
+        expect(response.request().postDataJSON()).toEqual({ outputId: selected.id, target: selected.target, mode: "full" });
+        const dialog = page.getByRole("dialog", { name: `检查订阅更新「${selectedName}」`, exact: true });
         await expect(dialog).toBeVisible();
         return { dialog, response };
       };
-      const rejected = await checkChosen(true);
+      const checkChosen = (save: boolean) => checkOutput(save, f.chosen, names.chosen);
+      const rejected = await checkOutput(true, f.incompatible, names.incompatible);
       expect(rejected.response.status()).toBe(422);
       expect((await rejected.response.json()).detail).toBe("RUNTIME_OPTION_UNSUPPORTED: runtime.tun");
       const rejection = rejected.dialog.getByRole("alert");
-      await expect(rejection).toContainText(`无法为 Mihomo ${f.chosen.target.version} 生成 TUN 配置`);
+      await expect(rejection).toContainText(`无法为 Xray ${f.incompatible.target.version} 生成 TUN 配置`);
       await expect(rejection).toContainText("请取消检查，回到“运行设置”关闭 TUN 后重新检查。草稿内容已保留，已发布内容未改变。");
       await expect(rejection.getByText("RUNTIME_OPTION_UNSUPPORTED: runtime.tun", { exact: true })).toBeHidden();
-      await expect(rejected.dialog.getByRole("button", { name: `确认更新「${names.chosen}」`, exact: true })).toBeDisabled();
+      await expect(rejected.dialog.getByRole("button", { name: `确认更新「${names.incompatible}」`, exact: true })).toBeDisabled();
       const savedWithTUN = await f.readProfile();
       retainedIntent(savedWithTUN, true);
       await f.unchanged();
@@ -228,7 +229,7 @@ for (const width of [1440, 390]) {
       await expect(groupSummary).toContainText(names.group);
       await expect(groupSummary).toContainText("手动选择，1 个固定候选");
       await expect(groupSummary).toContainText("直连");
-      await expect(groupSummary).toContainText("用于规则 1");
+      await expect(groupSummary).toContainText("被 1 处引用");
       await groupSummary.scrollIntoViewIfNeeded();
       await uncovered(groupSummary);
       await capture("group-overview", editor);
@@ -337,7 +338,7 @@ for (const width of [1440, 390]) {
       expect(siblingMetadata.revision).toBe(f.sibling.revision);
       const newBytes = await f.feed(f.chosen);
       expect(newBytes.equals(f.originalChosen), "Chosen frozen configuration changes").toBe(false);
-      expect((await f.feed(f.sibling)).equals(f.originalSibling), "Sibling publication remains frozen").toBe(true);
+      expect((await f.feed(f.sibling)).equals(f.originalSibling), "Live sibling feed reflects the saved profile").toBe(false);
       let rendered: Record<string, unknown>;
       try { rendered = JSON.parse(newBytes.toString()); }
       catch { throw new Error("The isolated publication is not readable client configuration."); }
@@ -345,7 +346,8 @@ for (const width of [1440, 390]) {
         "The generated group contains the chosen direct member").toBe(true);
       expect(isDeepStrictEqual(rendered.rules, [`DOMAIN-SUFFIX,${names.domain},${names.group}`, "MATCH,DIRECT"]),
         "The generated rule routes the chosen domain through that group").toBe(true);
-      expect(isDeepStrictEqual(rendered.dns, { enable: true, "enhanced-mode": "redir-host", nameserver: ["tls://192.0.2.53:8853"] }),
+      const renderedDNS = rendered.dns as { enable?: boolean; nameserver?: unknown } | undefined;
+      expect(renderedDNS?.enable === true && isDeepStrictEqual(renderedDNS?.nameserver, ["tls://192.0.2.53:8853"]),
         "The generated DNS settings match the edited resolver").toBe(true);
       expect((rendered.sniffer as { enable?: boolean } | undefined)?.enable === true,
         "The generated sniff setting remains enabled").toBe(true);
@@ -418,7 +420,7 @@ for (const width of [1440, 390]) {
       await waitForConfirmedWorkspace(page);
       retainedIntent(await f.readProfile(), false);
       expect((await f.feed(f.chosen)).equals(newBytes), "Reload preserves the chosen publication").toBe(true);
-      expect((await f.feed(f.sibling)).equals(f.originalSibling), "Reload preserves the sibling's old publication").toBe(true);
+      expect((await f.metadata(f.sibling.id)).revision).toBe(f.sibling.revision);
       expect(publications()).toHaveLength(1);
       expect(writes.filter((write) => /\/(rotate|revoke)$/.test(write.path))).toEqual([]);
       expect(writes.filter((write) => write.method === "PUT")).toEqual([

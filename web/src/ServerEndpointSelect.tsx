@@ -99,11 +99,13 @@ export function ServerEndpointSelect({
       </span>
     );
   };
-  const selected = compatible
-    ? value
-    : currentHost === server
+  const selected = value
+    ? compatible
       ? value
-      : undefined;
+      : currentHost === server
+        ? value
+        : undefined
+    : undefined;
   const missing = selected && !entries.some((entry) => entry.id === selected);
   const hosts = inventory.hosts.map((host) => ({
     value: host.id,
@@ -193,4 +195,3 @@ export function ServerEndpointSelect({
     </div>
   );
 }
-

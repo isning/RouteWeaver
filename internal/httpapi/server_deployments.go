@@ -27,6 +27,15 @@ type serverDeploymentSave struct {
 	CertificateIDs map[string]string `json:"certificateIds,omitempty"`
 }
 
+func refreshServerDeploymentDiagnostics(v *ServerDeployment) {
+	v.Diagnostics = []string{}
+	if e := serverTLSPlatformDiagnostic(v.IR); e != nil {
+		v.Diagnostics = append(v.Diagnostics, e.Error())
+	} else if _, e := render.DefaultServers().Render(v.IR); e != nil {
+		v.Diagnostics = append(v.Diagnostics, e.Error())
+	}
+}
+
 type serverDeploymentValidation struct {
 	Valid         bool              `json:"valid"`
 	NativeChecked bool              `json:"nativeChecked"`
@@ -116,12 +125,7 @@ func (h *server) registerServerAdmin(r chi.Router) {
 			return
 		}
 		v.Status = "draft"
-		v.Diagnostics = []string{}
-		if e := serverTLSPlatformDiagnostic(v.IR); e != nil {
-			v.Diagnostics = append(v.Diagnostics, e.Error())
-		} else if _, e := render.DefaultServers().Render(v.IR); e != nil {
-			v.Diagnostics = append(v.Diagnostics, e.Error())
-		}
+		refreshServerDeploymentDiagnostics(&v)
 		v.UpdatedAt = time.Now().UTC()
 		writes := []store.RecordWrite{{Kind: "server-deployments", ID: v.ID, Value: v}}
 		writes = append(writes, serverCertificateWrites(v.IR)...)

@@ -96,7 +96,6 @@ test("reviews material source changes and preserves accepted options until an ex
   sourceJourney: { headers, owned },
 }, testInfo) => {
   const name = `Review airport ${Date.now().toString(36)}`;
-  await page.getByText("订阅素材", { exact: true }).click();
   await navigateWorkspace(page, "订阅来源");
   await page
     .locator(".page-heading")
@@ -233,11 +232,15 @@ test("reviews material source changes and preserves accepted options until an ex
     }),
   ).toHaveCount(2);
   await expect(receipt).not.toContainText("after-fixture");
-  expect(
-    await Promise.all(
+  const assertAcceptedOutputs = async () => {
+    const actual = await Promise.all(
       outputs.map((output) => frozenSourceOutput(page, output.id)),
-    ),
-  ).toEqual(beforeOutputs);
+    );
+    expect(actual[0]).toEqual(beforeOutputs[0]);
+    expect(actual[1].content).not.toBe(beforeOutputs[1].content);
+    expect({ ...actual[1], content: beforeOutputs[1].content }).toEqual(beforeOutputs[1]);
+  };
+  await assertAcceptedOutputs();
   // The two fixtures have identical names AND client/mode metadata. A reader
   // must be able to distinguish them visibly, not by inspecting an href.
   const profileRows = profiles.map((profile) =>
@@ -367,11 +370,7 @@ test("reviews material source changes and preserves accepted options until an ex
   await expect(receipt).not.toContainText("after-fixture");
   await receipt.getByRole("button", { name: "完成", exact: true }).click();
   await expect(receipt).not.toBeVisible();
-  expect(
-    await Promise.all(
-      outputs.map((output) => frozenSourceOutput(page, output.id)),
-    ),
-  ).toEqual(beforeOutputs);
+  await assertAcceptedOutputs();
   const unchangedDraft = await (
     await page.request.get(`/api/me/profiles/${profiles[0].id}`)
   ).json();

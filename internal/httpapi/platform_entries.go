@@ -163,38 +163,15 @@ func (h *server) registerEntryAdmin(r chi.Router) {
 				return
 			}
 		}
-		if grant.StaticPrincipal || hasForwardingPath {
-			if _, err := h.revokeEntries([]entryRevocation{{kind: kind, raw: raw, grant: grant}}, current(r).Account.ID, nil); err != nil {
-				storeError(w, err)
-				return
-			}
-			writeJSON(w, 200, entryRevocationResponse{OK: true, Status: "revoked", DeploymentRequired: true})
+		if _, err := h.revokeEntries([]entryRevocation{{kind: kind, raw: raw, grant: grant}}, current(r).Account.ID, nil); err != nil {
+			storeError(w, err)
 			return
 		}
-		e := h.s.UpdateRecords(store.TenantKind(user, "platform-entries"), id, func(raw json.RawMessage) ([]store.RecordWrite, error) {
-			if len(raw) == 0 {
-				return nil, store.ErrNotFound
-			}
-			var v PublicEntryGrant
-			if e := json.Unmarshal(raw, &v); e != nil {
-				return nil, e
-			}
-			if v.StaticPrincipal {
-				return nil, store.ErrConflict
-			}
-			v.Revoked = true
-			auditID, err := auth.Token()
-			if err != nil {
-				return nil, err
-			}
-			audit := store.AuditEvent{ID: auditID, ActorID: current(r).Account.ID, Action: "entry.revoked", TargetID: user + ":" + id, At: time.Now().UTC()}
-			return []store.RecordWrite{{Kind: store.TenantKind(user, "platform-entries"), ID: id, Value: v}, {Kind: "audit", ID: audit.ID, Value: audit}}, nil
+		writeJSON(w, 200, entryRevocationResponse{
+			OK:                 true,
+			Status:             "revoked",
+			DeploymentRequired: grant.StaticPrincipal || hasForwardingPath,
 		})
-		if e != nil {
-			storeError(w, e)
-			return
-		}
-		writeJSON(w, 200, entryRevocationResponse{OK: true, Status: "revoked"})
 	})
 	r.Post("/users/{id}/entries", func(w http.ResponseWriter, r *http.Request) {
 		var v PublicEntryGrant
@@ -587,7 +564,7 @@ func (h *server) revokeEntries(targets []entryRevocation, actor string, compares
 				}
 			}
 		}
-		if grant.StaticPrincipal {
+		if grant.StaticPrincipal && grant.DeploymentID != "" && !strings.HasPrefix(grant.DeploymentID, "path_") {
 			update := deployments[grant.DeploymentID]
 			if update == nil {
 				update = &deploymentUpdate{}
@@ -601,6 +578,24 @@ func (h *server) revokeEntries(targets []entryRevocation, actor string, compares
 				deploymentIDs = append(deploymentIDs, grant.DeploymentID)
 			}
 			if !grant.Revoked {
+				for i := range update.IR.Programs {
+					program := &update.IR.Programs[i]
+					kept := make([]domain.ServerPrincipal, 0, len(program.Principals))
+					for _, principal := range program.Principals {
+						if principal.SubjectID == grant.SubjectID &&
+							principal.AccountID == grant.UserID &&
+							principal.RouteID == grant.RouteID &&
+							principal.CredentialVersion == grant.CredentialVersion {
+							continue
+						}
+						kept = append(kept, principal)
+					}
+					if len(kept) == 0 {
+						kept = nil
+					}
+					program.Principals = kept
+				}
+				removeTransitBindings(&update.IR, grant.SubjectID, grant.TransitCredentials)
 				update.changed = true
 				update.Status, update.UpdatedAt = "draft", now
 			}
@@ -620,6 +615,7 @@ func (h *server) revokeEntries(targets []entryRevocation, actor string, compares
 		update := deployments[id]
 		compares = append(compares, store.RecordCompare{Kind: "server-deployments", ID: id, Expected: update.previous})
 		if update.changed {
+			refreshServerDeploymentDiagnostics(&update.ServerDeployment)
 			writes = append(writes, store.RecordWrite{Kind: "server-deployments", ID: id, Value: update.ServerDeployment})
 		}
 	}

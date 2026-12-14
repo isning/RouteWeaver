@@ -140,8 +140,7 @@ test("administrator edits an ordered route without dragging", async ({
 }) => {
   await openWorkspace(page);
   await navigateWorkspace(page, "我的订阅");
-  await page.getByText("网络资源", { exact: true }).click();
-  await navigateWorkspace(page, "转发路径");
+  await page.goto("/#routes");
   await expect(
     page.getByRole("heading", { name: "转发路径", exact: true }),
   ).toBeVisible();

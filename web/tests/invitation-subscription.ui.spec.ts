@@ -353,6 +353,7 @@ for (const width of [1440, 390]) {
       // The only post-grant fixture boundary: explicit legacy entry, no UI exists.
       await source.assignLegacyEntryAfterGrant(identity.id);
       await recipient.goto("/#subscriptions");
+      await recipient.reload();
       await expect(
         recipient.getByRole("heading", {
           name: invitationRouteName,
@@ -394,7 +395,6 @@ for (const width of [1440, 390]) {
       await recipient.getByRole("button", { name: "添加代理", exact: true }).click();
       const ownSummary = recipient.getByText("自有连接：1 个", { exact: true });
       const entrySummary = recipient.getByText("平台入口：1 个", { exact: true });
-      const credentialTiming = recipient.getByText("平台入口凭据在发布时解析。", { exact: true });
       await expect(ownSummary).toBeVisible();
       await expect(entrySummary).toBeVisible();
       await expect(recipient.getByText("0 个有效连接", { exact: true })).toHaveCount(0);
@@ -402,10 +402,9 @@ for (const width of [1440, 390]) {
         await entrySummary.evaluate((element) => getComputedStyle(element).fontWeight),
       );
       await capture(recipient, info, `first-profile-${width}`);
-      await credentialTiming.scrollIntoViewIfNeeded();
+      await ownSummary.scrollIntoViewIfNeeded();
       await expect(ownSummary).toBeInViewport({ ratio: 1 });
       await expect(entrySummary).toBeInViewport({ ratio: 1 });
-      await expect(credentialTiming).toBeInViewport({ ratio: 1 });
       await capture(recipient, info, `first-profile-input-summary-${width}`);
       await recipient.getByRole("button", { name: "检查配置", exact: true }).click();
       await recipient

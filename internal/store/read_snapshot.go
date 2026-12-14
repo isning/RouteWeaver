@@ -15,7 +15,7 @@ func (s *Store) readSnapshot(ctx context.Context, consume func(*sql.Tx) error) e
 	// connection: admission lease renewal and normal writes remain available.
 	// The existing connection is borrowed only to resolve its SQLite filename.
 	var path string
-	if err := s.db.QueryRowContext(ctx, `SELECT file FROM pragma_database_list WHERE name='main'`).Scan(&path); err != nil {
+	if err := s.readDB().QueryRowContext(ctx, `SELECT file FROM pragma_database_list WHERE name='main'`).Scan(&path); err != nil {
 		return err
 	}
 	if path == "" {

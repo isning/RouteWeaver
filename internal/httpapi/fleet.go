@@ -68,7 +68,8 @@ func (h *server) registerFleetAdmin(r chi.Router) {
 			writeJSON(w, 422, map[string]any{"detail": "one or more targets cannot perform this action", "plan": p.Plan})
 			return
 		}
-		if id == "" {
+		explicitID := id != ""
+		if !explicitID {
 			token, err := auth.Token()
 			if err != nil {
 				storeError(w, err)
@@ -81,7 +82,14 @@ func (h *server) registerFleetAdmin(r chi.Router) {
 			identity := d.Identity()
 			record.Baselines[id] = &identity
 		}
-		if e = h.s.Put("fleet-batches", record.Batch.ID, record); e != nil {
+		e = h.s.CompareAndPutRecords(
+			[]store.RecordCompare{{Kind: "fleet-batches", ID: record.Batch.ID}},
+			[]store.RecordWrite{{Kind: "fleet-batches", ID: record.Batch.ID, Value: record}},
+		)
+		if e != nil {
+			if errors.Is(e, store.ErrConflict) && explicitID {
+				e = errFleetCreationConflict
+			}
 			fleetCreationError(w, e)
 			return
 		}

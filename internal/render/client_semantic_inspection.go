@@ -50,7 +50,7 @@ func InspectFullConfigSecrets(target Target, artifacts []domain.Artifact, alloca
 		return fail()
 	}
 	if target.AdapterID == "mihomo" {
-		if !keysOnly(root, "mixed-port", "bind-address", "allow-lan", "mode", "log-level", "tcp-concurrent", "unified-delay", "proxies", "proxy-groups", "rules", "rule-providers", "dns", "sniffer", "hosts") {
+		if !keysOnly(root, "mixed-port", "bind-address", "allow-lan", "mode", "log-level", "ipv6", "tcp-concurrent", "unified-delay", "global-client-fingerprint", "find-process-mode", "profile", "tun", "proxies", "proxy-groups", "rules", "rule-providers", "dns", "sniffer", "hosts") {
 			return fail()
 		}
 		if _, ok := root["rules"].([]any); !ok {
@@ -65,13 +65,17 @@ func InspectFullConfigSecrets(target Target, artifacts []domain.Artifact, alloca
 		}
 	}
 	nodes, ok := root[nodesKey].([]any)
-	if !ok || len(nodes) > MaxInspectedNodes+1 {
+	maxNodes := MaxInspectedNodes + 1
+	if target.AdapterID == "sing-box" {
+		maxNodes = 2*MaxInspectedNodes + 1
+	}
+	if !ok || len(nodes) > maxNodes {
 		return fail()
 	}
 	var endpointItems []any
 	if target.AdapterID == "sing-box" && present(root, "endpoints") {
 		endpointItems, ok = root["endpoints"].([]any)
-		if !ok || len(endpointItems) > MaxInspectedNodes || len(nodes)+len(endpointItems) > MaxInspectedNodes+1 {
+		if !ok || len(endpointItems) > MaxInspectedNodes || len(nodes)+len(endpointItems) > maxNodes {
 			return fail()
 		}
 	}
@@ -80,6 +84,26 @@ func InspectFullConfigSecrets(target Target, artifacts []domain.Artifact, alloca
 		groups, ok = root[groupsKey].([]any)
 		if !ok || len(groups) > MaxInspectedNodes {
 			return fail()
+		}
+	}
+	shadowHelpers := map[string]map[string]any{}
+	usedHelpers := map[string]bool{}
+	if target.AdapterID == "sing-box" {
+		for _, rawNode := range nodes {
+			obj, ok := rawNode.(map[string]any)
+			if !ok {
+				return fail()
+			}
+			name, ok := obj[nameKey].(string)
+			if !ok || !inspectionName(name) {
+				return fail()
+			}
+			if obj["type"] == "shadowtls" && names[name] == "" {
+				if shadowHelpers[name] != nil || !validShadowTLSInspection(obj) {
+					return fail()
+				}
+				shadowHelpers[name] = obj
+			}
 		}
 	}
 	secrets := []string{}
@@ -105,11 +129,33 @@ func InspectFullConfigSecrets(target Target, artifacts []domain.Artifact, alloca
 			seenDirect = true
 			return true
 		}
+		if !endpoint && !group && target.AdapterID == "sing-box" && kind == "shadowtls" && shadowHelpers[name] != nil {
+			return true
+		}
 		if names[name] == "" || seen[name] {
 			return false
 		}
 		if !endpoint && target.AdapterID == "sing-box" {
 			group = kind == "selector" || kind == "urltest"
+		}
+		var outer map[string]any
+		if !endpoint && !group && target.AdapterID == "sing-box" && present(obj, "detour") {
+			tag, valid := obj["detour"].(string)
+			outer = shadowHelpers[tag]
+			if kind != "shadowsocks" || !valid || outer == nil || usedHelpers[tag] || outer["server"] != obj["server"] || outer["server_port"] != obj["server_port"] {
+				return false
+			}
+			if netVal, hasNet := obj["network"]; hasNet && (netVal != "tcp" || present(obj, "udp_over_tcp")) {
+				return false
+			}
+			cloned := make(map[string]any, len(obj))
+			for k, v := range obj {
+				if k != "detour" && k != "network" {
+					cloned[k] = v
+				}
+			}
+			obj = cloned
+			usedHelpers[tag] = true
 		}
 		var protected []string
 		if endpoint {
@@ -122,6 +168,11 @@ func InspectFullConfigSecrets(target Target, artifacts []domain.Artifact, alloca
 		if !ok {
 			return false
 		}
+		if outer != nil {
+			if pw, _ := outer["password"].(string); pw != "" {
+				protected = append(protected, pw)
+			}
+		}
 		secrets = append(secrets, protected...)
 		seen[name] = true
 		return true
@@ -130,6 +181,9 @@ func InspectFullConfigSecrets(target Target, artifacts []domain.Artifact, alloca
 		if !inspect(node, false, false) {
 			return fail()
 		}
+	}
+	if len(usedHelpers) != len(shadowHelpers) {
+		return fail()
 	}
 	for _, ep := range endpointItems {
 		if !inspect(ep, false, true) {

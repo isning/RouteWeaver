@@ -297,6 +297,18 @@ export async function sourcePublicationFixture(
       await Promise.all(outputs.map((output) => outputState(output.id))),
     ).toEqual(before);
   }
+  async function checkpointsPending() {
+    const states = await Promise.all(outputs.map((output) => outputState(output.id)));
+    for (const [index, state] of states.entries()) {
+      expect(state.credential).toEqual({ before: false, after: true });
+      expect(state.contentDigest).not.toBe(before[index].contentDigest);
+      expect({
+        ...state,
+        credential: before[index].credential,
+        contentDigest: before[index].contentDigest,
+      }).toEqual(before[index]);
+    }
+  }
   return {
     id,
     lateId,
@@ -307,5 +319,6 @@ export async function sourcePublicationFixture(
     advanceDependencies,
     recipesUnchanged,
     publicationsUnchanged,
+    checkpointsPending,
   };
 }

@@ -19,7 +19,7 @@ import { request, list } from "./api";
 import { policyStatus, policyStatusLabel } from "./access-policy-model";
 import { quotaForecastText } from "./quota-forecast";
 import type { Overview, Output } from "./types";
-import { bytesLabel, dateLabel } from "./model";
+import { bitrateLabel, bytesLabel, dateLabel } from "./model";
 import { InlineEmpty, PageHeader, QueryState } from "./components";
 import { WorkspaceHistoryContext } from "./SubscriptionContext";
 import {
@@ -387,7 +387,7 @@ export function OverviewPage() {
             </CardTitle>
             <CardDescription>
               按在线 IP 计
-              {online && <>，截至 <time dateTime={detail!.admission.asOf} title={`${dateLabel(detail!.admission.asOf)} UTC+8`}>{relativeTime(detail!.admission.asOf)}</time></>}
+              {online && (() => { const tz = detail!.timezone || "UTC+8"; return <>，截至 <time dateTime={detail!.admission.asOf} title={`${dateLabel(detail!.admission.asOf, tz)} ${tz}`}>{relativeTime(detail!.admission.asOf)}</time></>; })()}
             </CardDescription>
             <CardAction className="self-center">
               <ActionButton
@@ -464,16 +464,20 @@ export function OverviewPage() {
                                 </span>
                                 <span className="shrink-0 tabular-nums">{row.activeStreams} 个连接</span>
                                 </div>
-                                {row.lastConfirmedAt && (
-                                  <time
-                                    dateTime={row.lastConfirmedAt}
-                                    title={`最近确认：${dateLabel(row.lastConfirmedAt)} UTC+8`}
-                                    aria-label={`最近确认：${dateLabel(row.lastConfirmedAt)} UTC+8`}
-                                    className="text-right whitespace-nowrap tabular-nums"
-                                  >
-                                    {connectionTime(row.lastConfirmedAt)}
-                                  </time>
-                                )}
+                                {row.lastConfirmedAt && (() => {
+                                  const tz = detail.timezone || "UTC+8";
+                                  const formatted = `最近确认：${dateLabel(row.lastConfirmedAt, tz)} ${tz}`;
+                                  return (
+                                    <time
+                                      dateTime={row.lastConfirmedAt}
+                                      title={formatted}
+                                      aria-label={formatted}
+                                      className="text-right whitespace-nowrap tabular-nums"
+                                    >
+                                      {connectionTime(row.lastConfirmedAt)}
+                                    </time>
+                                  );
+                                })()}
                               </div>
                             ))}
                             {!connections.length && detail.ipMetadata?.available === true && metadata?.status !== "non-public" && (
@@ -500,7 +504,7 @@ export function OverviewPage() {
                       <dt className="text-xs text-muted-foreground">速率上限</dt>
                       <dd className="mt-1 text-lg font-semibold tracking-tight tabular-nums">
                         {detail.limits.entryRateBps
-                          ? `${(detail.limits.entryRateBps / 1_000_000).toLocaleString()} Mbps`
+                          ? bitrateLabel(detail.limits.entryRateBps)
                           : "不限"}
                       </dd>
                     </div>

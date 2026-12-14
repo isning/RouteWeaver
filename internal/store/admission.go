@@ -362,7 +362,26 @@ func (s *Store) AcquireAdmission(scope AdmissionScope, in AdmissionRequest, now 
 		}
 		return decision, ErrAdmissionEvidence
 	} else if in.Final {
-		budget = admissionBudget{OutputID: binding.OutputID, OutputRevision: binding.OutputRevision, LeaseID: leaseID, AccountID: binding.UserID, RouteID: binding.RouteID, Closed: true, IssuedAt: now, ExpiresAt: now, LastSettlement: now, DirectionsKnown: in.DirectionsKnown}
+		nowCopy := now
+		budget = admissionBudget{
+			OutputID:        binding.OutputID,
+			OutputRevision:  binding.OutputRevision,
+			LeaseID:         leaseID,
+			AccountID:       binding.UserID,
+			RouteID:         binding.RouteID,
+			Closed:          true,
+			IssuedAt:        now,
+			ExpiresAt:       now,
+			LastSettlement:  now,
+			DirectionsKnown: in.DirectionsKnown,
+			Coverage: &admissionCoverage{
+				Version:         1,
+				StartedAt:       now,
+				LastReceiptAt:   &nowCopy,
+				FinalReceivedAt: &nowCopy,
+				FinalSource:     "agent",
+			},
+		}
 		if e = s.putTx(tx, "admission-budgets", leaseID, budget); e != nil {
 			return decision, e
 		}
@@ -464,9 +483,11 @@ func (s *Store) ReleaseAdmission(scope AdmissionScope, leaseID string, now time.
 	if lease.Scope != scope {
 		return ErrConflict
 	}
-	lease.ExpiresAt = now
-	if e = s.putTx(tx, "entry-admission-leases", leaseID, lease); e != nil {
-		return e
+	if lease.ExpiresAt.After(now) {
+		lease.ExpiresAt = now
+		if e = s.putTx(tx, "entry-admission-leases", leaseID, lease); e != nil {
+			return e
+		}
 	}
 	return tx.Commit()
 }

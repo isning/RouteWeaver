@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { inflateRawSync } from "node:zlib";
 import { expect, type APIRequestContext } from "@playwright/test";
 import { emptyProfile } from "../src/model";
-import { ruleResourceReference } from "../src/rule-file-model";
+import { primaryRuleFormat, ruleResourceReference } from "../src/rule-file-model";
 import type { Output, Profile, RuleResource } from "../src/types";
 import { inviteSyntheticAccount } from "./account-security-backend";
 
@@ -116,8 +116,10 @@ export function ruleResourceFixture(owner: APIRequestContext, headers: Record<st
     expect(downloaded.status()).toBe(200);
     expect(downloaded.headers()["content-type"]).toBe("application/zip");
     const body = await downloaded.body();
+    const primary = primaryRuleFormat(resource)!;
+    expect(!!primary, "Resource includes a primary format").toBe(true);
     const files = bundleFiles(body);
-    const rule = files.get(resource.path!);
+    const rule = files.get(primary.path!);
     expect(!!rule, "Bundle includes the requested accepted file").toBe(true);
     let config: {
       "rule-providers"?: Record<string, { path?: string; type?: string }>;
@@ -126,7 +128,7 @@ export function ruleResourceFixture(owner: APIRequestContext, headers: Record<st
     try { config = JSON.parse(files.get("mihomo.json")!.toString()); }
     catch { throw new Error("The isolated bundle lacks a readable client configuration."); }
     const provider = config["rule-providers"]?.[resource.id];
-    expect(provider?.type === "file" && provider.path === resource.path,
+    expect(provider?.type === "file" && provider.path === primary.path,
       "Compiled configuration uses the accepted bundled file").toBe(true);
     expect(Array.isArray(config.rules) && config.rules.length === 2 &&
       config.rules[0] === `RULE-SET,${resource.id},REJECT` && config.rules[1] === "MATCH,DIRECT",
@@ -136,11 +138,11 @@ export function ruleResourceFixture(owner: APIRequestContext, headers: Record<st
       files: Array<{ path: string; resourceId?: string; acceptedVersion?: string }>;
     };
     const entry = manifest.files.find((item) => item.resourceId === resource.id);
-    expect(entry?.acceptedVersion).toBe(resource.acceptedVersion);
-    expect(entry?.path).toBe(resource.path);
+    expect(entry?.acceptedVersion).toBe(primary.acceptedVersion);
+    expect(entry?.path).toBe(primary.path);
     expect(files.size, "One configuration, one rule file and one manifest").toBe(3);
     // Compare exact bytes by digest so a failure never dumps rule contents.
-    expect(digest(rule!), "Accepted rule-file bytes match their digest").toBe(resource.digest.slice(7));
+    expect(digest(rule!), "Accepted rule-file bytes match their digest").toBe(primary.digest!.slice(7));
     return {
       bundleDigest: digest(body),
       ruleDigest: digest(rule!),

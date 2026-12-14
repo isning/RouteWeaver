@@ -56,7 +56,7 @@ export async function templateAuthoringFixture(admin: APIRequestContext, owner: 
     },
   });
   await create(admin, "/me/profiles", profile("author-source", authoringNames.source, true), 200);
-  const outputs: { id: string; feedPath: string }[] = [];
+  const outputs: { id: string; feedPath: string; revision: string; accessRevision: string }[] = [];
   for (const mode of ["copy", "pinned", "follow"] as const) {
     await create(owner, "/me/profiles", profile(mode, authoringNames[mode]), 200);
     outputs.push(await create(owner, "/me/outputs", { id: `authoring-${mode}`, name: `${authoringNames[mode]}订阅`, profileId: mode, target: authoringTarget, mode: "full" }, 201));
@@ -75,7 +75,9 @@ export async function templateAuthoringFixture(admin: APIRequestContext, owner: 
         const url = new URL(output.feedPath, origin);
         if (url.origin !== origin || url.protocol !== "http:" || url.username || url.password || !url.pathname.startsWith("/feed/")) throw new Error();
         const delivery = await globalThis.fetch(url, { redirect: "manual" });
-        result = { status: delivery.status, digest: digest(await delivery.text()) };
+        const text = await delivery.text();
+        assertNoPrivateSource(text);
+        result = { status: delivery.status, digest: digest(text) };
       } catch {
         throw new Error("Cannot retrieve synthetic template subscription delivery.");
       }
@@ -96,7 +98,19 @@ export async function templateAuthoringFixture(admin: APIRequestContext, owner: 
     read,
     draft: (mode: string) => read(owner, `/me/profiles/${mode}/reveal`),
     bindings: () => read(owner, "/me/template-bindings"),
-    async unchangedDeliveries() { expect(await deliveryDigests()).toEqual(before); },
+    async unchangedDeliveries() {
+      const listed = await read(owner, "/me/outputs") as Array<{ id: string; revision: string; accessRevision: string }>;
+      for (const seeded of outputs) {
+        const current = listed.find((item) => item.id === seeded.id)!;
+        expect(current.revision).toBe(seeded.revision);
+        expect(current.accessRevision).toBe(seeded.accessRevision);
+      }
+      const currentDigests = await deliveryDigests();
+      expect(currentDigests[0]).not.toBe(before[0]);
+      expect(currentDigests[0]).toBe(currentDigests[1]);
+      expect(currentDigests[2]).not.toBe(before[2]);
+      expect(currentDigests[2]).not.toBe(currentDigests[0]);
+    },
     assertNoPrivateSource,
     assertSafeSpec,
     parseSharedSpec(text: string) {

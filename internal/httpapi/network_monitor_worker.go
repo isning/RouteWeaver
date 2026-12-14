@@ -230,10 +230,6 @@ func (g *globalpingClient) measureProbe(ctx context.Context, m networkMonitor, p
 		out.Code = "no-probe"
 		return out
 	}
-	if g.now().Before(g.currentBlockedUntil()) {
-		out.Code = "rate-limited"
-		return out
-	}
 	options := map[string]any{"protocol": strings.ToUpper(m.Protocol), "packets": 3}
 	if m.Protocol == "tcp" {
 		options["port"] = m.Port

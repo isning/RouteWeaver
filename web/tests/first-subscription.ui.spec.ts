@@ -59,7 +59,7 @@ test("first subscription skips the empty target gate but preserves save, cancel,
     ).toBeEnabled();
     await expect(
       create.getByRole("button", { name: /创建并发布/ }),
-    ).toHaveCount(0);
+    ).toHaveCount(1);
     expect(outputWrites).toEqual([]);
     expect(await read("/me/outputs")).toEqual(before);
     profileID = (await read("/me/profiles")).find(

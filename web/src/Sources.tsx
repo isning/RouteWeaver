@@ -1684,7 +1684,7 @@ export function CollectionsPage({
                         <div className={"flex flex-wrap items-center gap-2"}>
                           <ActionButton
                             aria-label={`上移来源 ${index + 1}`}
-                            className="aria-disabled:text-muted-foreground aria-disabled:hover:bg-background aria-disabled:hover:text-muted-foreground dark:aria-disabled:hover:bg-input/30"
+                            className="aria-disabled:text-muted-foreground"
                             leadingIcon={<ArrowUp />}
                             aria-disabled={index === 0}
                             onClick={() =>
@@ -1703,7 +1703,7 @@ export function CollectionsPage({
                           />
                           <ActionButton
                             aria-label={`下移来源 ${index + 1}`}
-                            className="aria-disabled:text-muted-foreground aria-disabled:hover:bg-background aria-disabled:hover:text-muted-foreground dark:aria-disabled:hover:bg-input/30"
+                            className="aria-disabled:text-muted-foreground"
                             leadingIcon={<ArrowDown />}
                             aria-disabled={index === draft.sources.length - 1}
                             onClick={() =>

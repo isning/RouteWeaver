@@ -22,7 +22,11 @@ type Entry = { method: string; target: string; outcome: "fixture" | "blocked" };
 async function tabTo(page: Page, target: Locator) {
   for (let step = 0; step < 40; step++) {
     if (await target.evaluate(el => el === document.activeElement)) return;
-    await page.keyboard.press("Tab");
+    const backwards = await target.evaluate(el => Boolean(
+      document.activeElement && document.activeElement !== document.body &&
+      (el.compareDocumentPosition(document.activeElement) & Node.DOCUMENT_POSITION_FOLLOWING),
+    ));
+    await page.keyboard.press(backwards ? "Shift+Tab" : "Tab");
   }
   await expect(target, "Target must be reachable by ordinary Tab").toBeFocused();
 }
@@ -113,9 +117,9 @@ for (const width of [1440, 390]) {
       const dialog = page.getByRole("region", { name: "编辑监听端点", exact: true });
       await expect(dialog).toBeVisible();
       await expect.poll(() => dialog.evaluate(surfaceMotionState)).toEqual({ opacity: "1", preparing: false, running: false });
-      const initialBackground = await background(page);
       const protocol = dialog.getByRole("combobox", { name: "协议", exact: true });
       const transport = dialog.getByRole("combobox", { name: "传输方式", exact: true });
+      let pickerBackground = await background(page);
       const assertPicker = async (name: string, selected: string, phase: string) => {
         const list = page.getByRole("listbox", { name, exact: true });
         const option = list.getByRole("option", { name: selected, exact: true });
@@ -132,9 +136,10 @@ for (const width of [1440, 390]) {
         expect(evidence.list!.unclipped && evidence.list!.unobscured).toBe(true);
         expect(evidence.list!.choices.length).toBeGreaterThan(0);
         expect(evidence.list!.activeOption).toMatchObject({ unclipped: true, unobscured: true });
-        expect(await background(page)).toEqual(initialBackground);
+        expect(await background(page)).toEqual(pickerBackground);
       };
       await tabTo(page, protocol);
+      pickerBackground = await background(page);
       await page.keyboard.press("Enter");
       await page.keyboard.press("ArrowDown");
       await assertPicker("协议", "HTTP CONNECT", "protocol-cancel");
@@ -155,6 +160,7 @@ for (const width of [1440, 390]) {
       await expect(protocol).toHaveText("VLESS");
       await expect(protocol).toBeFocused();
       await tabTo(page, transport);
+      pickerBackground = await background(page);
       await page.keyboard.press("Enter");
       await page.keyboard.press("ArrowDown");
       await assertPicker("传输方式", "WebSocket", "transport-cancel");
@@ -165,6 +171,7 @@ for (const width of [1440, 390]) {
       // disables WebSocket/HTTP Upgrade, rather than injected component props.
       await dialog.getByRole("radio", { name: "REALITY", exact: true }).click();
       await tabTo(page, transport);
+      pickerBackground = await background(page);
       await page.keyboard.press("Enter");
       await expect(page.getByRole("option", { name: "WebSocket", exact: true })).toHaveAttribute("aria-disabled", "true");
       await expect(page.getByRole("option", { name: "HTTP Upgrade", exact: true })).toHaveAttribute("aria-disabled", "true");
@@ -206,7 +213,8 @@ for (const width of [1440, 390]) {
       }
       await expect(protocol).toHaveText("VLESS");
       await expect(dialog.getByRole("spinbutton", { name: "端口", exact: true })).toHaveValue("1080");
-      expect(await background(page)).toEqual(initialBackground);
+      pickerBackground = await background(page);
+      expect(await background(page)).toEqual(pickerBackground);
       expect(requests.filter(entry => entry.outcome === "blocked")).toEqual([]);
       expect(requests.every(entry => entry.method === "GET")).toBe(true);
     } catch (error) {

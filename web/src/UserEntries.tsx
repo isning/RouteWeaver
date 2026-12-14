@@ -16,7 +16,7 @@ import { PageNavigation } from "@/ui-patterns/page-navigation";
 import { TaskDialog, TaskSheet } from "@/ui-patterns/task-overlays";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { KeyRound } from "lucide-react";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ConnectionFields, normalizeConnection } from "./ConnectionFields";
 import { list, post, request } from "./api";
@@ -25,6 +25,7 @@ import { newID } from "./model";
 import { useUnsavedChanges } from "./navigation";
 import { useDiscardConfirmation } from "./useDiscardConfirmation";
 import { invalidateOutputInputs } from "./output-comparison";
+import { WorkspaceHistoryContext } from "./SubscriptionContext";
 import type {
   Connection,
   PlatformEntry,
@@ -131,6 +132,15 @@ function UserEntryTask({
   onClose: () => void;
   allocationHref?: string;
 }) {
+  const workspaceHistory = useContext(WorkspaceHistoryContext);
+  const navigateToHash = (target: string) => {
+    const hash = target.startsWith("#") ? target : new URL(target, location.href).hash;
+    if (workspaceHistory?.current && hash) {
+      workspaceHistory.current.navigate(hash);
+      return;
+    }
+    window.location.assign(target);
+  };
   const formId = useId();
   const active = useRef(open);
   active.current = open;
@@ -379,7 +389,7 @@ function UserEntryTask({
               discardThen(() => {
                 clearEditor();
                 onClose();
-                window.location.assign(allocationHref);
+                navigateToHash(allocationHref);
               });
             }}
           >
@@ -479,7 +489,7 @@ function UserEntryTask({
                                   discardThen(() => {
                                     clearEditor();
                                     onClose();
-                                    window.location.assign(href);
+                                    navigateToHash(href);
                                   });
                                 }}
                               >

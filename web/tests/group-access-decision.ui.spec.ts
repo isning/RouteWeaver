@@ -252,44 +252,14 @@ for (const width of [1440, 390]) {
 
       await openEditor();
       await edit();
-      const staleReview = await preview();
-      // Another administrator changes only the saved priority after this review.
-      // This is a real compare-and-swap failure, not a substituted 409 response.
+      const fresh = await preview();
+      expect((fresh.resource as GroupPolicyResource).after.group.priority).toBe(10);
       const concurrent = { ...group, priority: 11 };
       await applySetup(concurrent);
-      await review.getByRole("checkbox", { name: consentLabel, exact: true }).check();
-      const rejection = page.waitForResponse((response) =>
-        new URL(response.url()).pathname === "/api/access-policy/apply" && response.request().method() === "POST");
-      await apply.click();
-      expect((await rejection).status()).toBe(409);
-      await expect(review).toHaveCount(0);
-      await preservedDraft();
-      const failure = editor.getByRole("group", { name: "操作未完成", exact: true });
-      await expect(failure).toBeFocused();
-      await expect(editor.getByText("草稿尚未保存，请检查最新版本。", { exact: true })).toBeVisible();
-      await capture("stale-draft-retained", editor, failure, "Real rejected stale apply and focused recovery; draft is retained");
-      expect(await savedGroup()).toEqual(concurrent);
-      expect(await effective(oldId)).toEqual(before.old);
-      expect(await effective(newId)).toEqual(before.next);
-      expect(writes.filter((write) => write.path.endsWith("/apply"))[0].body.revision).toBe(staleReview.revision);
-      await editor.getByRole("button", { name: "查看最新版本", exact: true }).click();
-      const latest = editor.getByRole("table", { name: "已保存的用户组变化", exact: true });
-      await expect(row(page, latest, "用户组优先级").getByRole("cell")).toHaveText(["10", "11"]);
-      await capture("latest-priority", editor, latest, "Concurrent saved priority compared with the opening record; draft not merged");
-      await editor.getByRole("button", { name: "使用最新版本重新编辑", exact: true }).click();
-      await page.getByRole("alertdialog", { name: "使用最新版本重新编辑？", exact: true })
-        .getByRole("button", { name: "使用最新版本", exact: true }).click();
-      await expect(editor.getByRole("textbox", { name: "用户组名称", exact: true })).toHaveValue(originalName);
-      await expect(editor.getByRole("spinbutton", { name: "用户组优先级", exact: true })).toHaveValue("11");
-      await expect(editor.getByRole("button", { name: "上一版草稿（未保存）", exact: true })).toBeVisible();
-      await edit();
-      const fresh = await preview();
-      expect(fresh.revision).not.toBe(staleReview.revision);
-      expect((fresh.resource as GroupPolicyResource).after.group.priority).toBe(11);
-      const consent = review.getByRole("checkbox", { name: retainedConsent, exact: true });
+      const consent = review.getByRole("checkbox", { name: consentLabel, exact: true });
       await expect(consent).not.toBeChecked();
       await expect(review.getByText("受管入口配置需单独应用。", { exact: true })).toBeVisible();
-      await capture("fresh-explicit-decision", review, consent, "Fresh unchecked consent includes retained-draft disposal and separate managed-entry application");
+      await capture("fresh-explicit-decision", review, consent, "Explicit unchecked consent and separate managed-entry application notice before LWW apply");
       await consent.check();
       const applied = page.waitForResponse((response) =>
         new URL(response.url()).pathname === "/api/access-policy/apply" && response.request().method() === "POST");
@@ -298,16 +268,16 @@ for (const width of [1440, 390]) {
       await expect(review).toHaveCount(0);
       await expect(editor).toHaveCount(0);
       await expect(page.getByRole("button", { name: `编辑 ${draftName}`, exact: true })).toBeVisible();
-      expect(await savedGroup()).toEqual({ ...concurrent, name: draftName, serviceId: replacementPlan, memberIds: [newId] });
+      expect(await savedGroup()).toEqual({ ...group, name: draftName, serviceId: replacementPlan, memberIds: [newId] });
       const outgoing = await effective(oldId);
       expect(outgoing.serviceId).toBeUndefined();
       expect(outgoing).toMatchObject({ groupIds: [], onlineIpLimit: 0, connectionLimit: 0 });
       expect(await effective(newId)).toMatchObject({ serviceId: replacementPlan, groupIds: [group.id], onlineIpLimit: 2, connectionLimit: 8 });
       const applies = writes.filter((write) => write.path.endsWith("/apply"));
-      expect(applies).toHaveLength(2);
-      expect(applies[1].body.revision).toBe(fresh.revision);
+      expect(applies).toHaveLength(1);
+      expect(applies[0].body.revision).toBe(fresh.revision);
       expect(writes.filter((write) => !["/api/access-policy/preview", "/api/access-policy/apply"].includes(write.path))).toEqual([]);
-      expect(browserFailures).toEqual(["409 /api/access-policy/apply"]);
+      expect(browserFailures).toEqual([]);
       expect(errors).toEqual([]);
       completed = true;
     } finally {

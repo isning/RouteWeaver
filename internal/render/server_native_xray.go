@@ -273,6 +273,21 @@ func walkXrayServerSafetyTree(value any, path string, inOutboundSettings bool) e
 	case nil:
 		return serverNativeError("DELETE_CONFLICT", path, "null deletion is not supported; omit the field instead")
 	case map[string]any:
+		if strings.EqualFold(path, "/log") {
+			for _, logField := range []string{"access", "error"} {
+				if rawLogVal, exists := lookupFieldCI(v, logField); exists {
+					s, ok := rawLogVal.(string)
+					if !ok {
+						return serverNativeError("SYNTAX", path+"/"+logField, "log."+logField+" must be a string")
+					}
+					switch strings.ToLower(strings.TrimSpace(s)) {
+					case "", "none", "stdout", "stderr":
+					default:
+						return serverNativeError("PROTECTED_FIELD", path+"/"+logField, "node-local log file paths are unsupported in server native overrides")
+					}
+				}
+			}
+		}
 		if path == "/dns" {
 			if tag, ok := lookupFieldCI(v, "tag"); ok && tag != nil {
 				return serverNativeError("PROTECTED_FIELD", path+"/tag", "dns.tag is reserved for RouteWeaver DNS routing")
@@ -351,6 +366,10 @@ func validateXrayNativeSockopt(raw any, path string) error {
 	if err := rejectXrayDuplicateKeysCI(obj, path); err != nil {
 		return err
 	}
+	if len(obj) == 0 {
+		return serverNativeError("SCHEMA", path, "sockopt cannot be an empty object; omit sockopt instead")
+	}
+	inDownloadSettings := strings.Contains(strings.ToLower(path), "/downloadsettings/")
 	for key, val := range obj {
 		next := path + "/" + safeField(key)
 		if err := rejectXrayNilValues(val, next); err != nil {
@@ -361,6 +380,9 @@ func validateXrayNativeSockopt(raw any, path string) error {
 			return serverNativeError("PROTECTED_FIELD", next, "unsupported managed Xray sockopt option")
 		}
 		if lower == "dialerproxy" {
+			if inDownloadSettings {
+				return serverNativeError("PROTECTED_FIELD", path+"/dialerProxy", "downloadSettings sockopt.dialerProxy is unsupported on managed Xray")
+			}
 			tag, ok := val.(string)
 			if !ok || strings.TrimSpace(tag) == "" {
 				return serverNativeError("REFERENCE", path+"/dialerProxy", "dialerProxy must name a valid outbound tag")

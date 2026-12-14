@@ -203,12 +203,31 @@ func validateSingBoxServerPatchScope(patch map[string]any, hasBalancers bool) er
 			}
 		}
 	}
+	_ = hasBalancers
 	if experimental, ok := patch["experimental"].(map[string]any); ok {
 		if experimental["v2ray_api"] != nil {
 			return serverNativeError("PROTECTED_FIELD", "/experimental/v2ray_api", "v2ray_api is reserved for RouteWeaver runtime enforcement and user statistics")
 		}
-		if hasBalancers && experimental["clash_api"] != nil {
+		if experimental["clash_api"] != nil {
 			return serverNativeError("PROTECTED_FIELD", "/experimental/clash_api", "clash_api is reserved for RouteWeaver core statistics and health groups")
+		}
+	}
+	if rawOutbounds, ok := patch["outbounds"].([]any); ok {
+		for i, item := range rawOutbounds {
+			obj, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			if typ, _ := obj["type"].(string); typ == "direct" {
+				if addr, ok := obj["override_address"].(string); ok && addr != "" {
+					return serverNativeError("PROTECTED_FIELD", fmt.Sprintf("/outbounds/%d/override_address", i), "managed sing-box disallows direct outbound override_address")
+				}
+				if port, exists := obj["override_port"]; exists {
+					if n, ok := jsonNumberInt(port); !ok || n != 0 {
+						return serverNativeError("PROTECTED_FIELD", fmt.Sprintf("/outbounds/%d/override_port", i), "managed sing-box disallows direct outbound override_port")
+					}
+				}
+			}
 		}
 	}
 	if err := walkSingBoxSafetyTree(patch, "", true, true, serverNativeError); err != nil {
@@ -286,11 +305,19 @@ func validateManagedSingBoxRuleSafety(rule any, path string) error {
 	if !ok {
 		return nil
 	}
+	if action, _ := obj["action"].(string); action == "resolve" {
+		return serverNativeError("PROTECTED_FIELD", path+"/action", "managed sing-box disallows post-admission resolve rules")
+	}
 	if override, _ := obj["override_destination"].(bool); override {
 		return serverNativeError("PROTECTED_FIELD", path+"/override_destination", "managed sing-box cannot override pinned destination addresses during sniffing")
 	}
 	if addr, ok := obj["override_address"].(string); ok && addr != "" {
 		return serverNativeError("PROTECTED_FIELD", path+"/override_address", "managed sing-box disallows post-admission override_address rules")
+	}
+	if port, exists := obj["override_port"]; exists {
+		if n, ok := jsonNumberInt(port); !ok || n != 0 {
+			return serverNativeError("PROTECTED_FIELD", path+"/override_port", "managed sing-box disallows post-admission override_port rules")
+		}
 	}
 	if nested, ok := obj["rules"].([]any); ok {
 		for i, child := range nested {

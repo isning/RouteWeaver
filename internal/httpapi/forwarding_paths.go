@@ -961,18 +961,39 @@ func (h *server) saveForwardingPath(w http.ResponseWriter, r *http.Request) {
 				updatedGrant.RouteAction = pr.Action
 				updatedGrant.TransitCredentials = bindings
 				transitRefreshWrites = append(transitRefreshWrites, store.RecordWrite{Kind: ag.kind, ID: updatedGrant.ID, Value: updatedGrant})
+				transitSeen := map[string]string{}
 				for _, rec := range issued {
 					transitProto := endpoints[rec.EndpointID].Connection.Protocol
-					transitKey := principalCredentialIdentityKey(transitProto, rec.Credential)
-					if transitKey == "" {
-						transitKey = strings.ToLower(rec.Credential.UUID)
-						if transitKey == "" {
-							transitKey = "password:" + rec.Credential.Password
-						}
+					keys := []string{issuedPrincipalCredentialIdentityKey(transitProto, rec.Credential)}
+					if domain.PrincipalUsesUsername(transitProto) && rec.Credential.Password != "" {
+						keys = append(keys, "password:"+rec.Credential.Password)
 					}
-					transitID := rec.InstanceID + ":" + auth.Digest(transitKey)
-					proof.Compares = append(proof.Compares, store.RecordCompare{Kind: "issued-principal-credentials", ID: transitID, Expected: nil})
-					transitRefreshWrites = append(transitRefreshWrites, store.RecordWrite{Kind: "issued-principal-credentials", ID: transitID, Value: pr.SubjectID})
+					for _, k := range keys {
+						transitID := rec.InstanceID + ":" + auth.Digest(k)
+						if prevOwner := transitSeen[transitID]; prevOwner != "" {
+							if prevOwner != pr.SubjectID {
+								fail(w, 409, "中转监听端点上生成的用户凭据发生冲突，请重试")
+								return
+							}
+							continue
+						}
+						var priorIssuedRaw json.RawMessage
+						var expectedIssued any
+						if err := h.s.Get("issued-principal-credentials", transitID, &priorIssuedRaw); err == nil {
+							var priorSubject string
+							if json.Unmarshal(priorIssuedRaw, &priorSubject) != nil || priorSubject != pr.SubjectID {
+								fail(w, 409, "generated transit credential was already used; retry path save")
+								return
+							}
+							expectedIssued = priorIssuedRaw
+						} else if !errors.Is(err, store.ErrNotFound) {
+							storeError(w, err)
+							return
+						}
+						transitSeen[transitID] = pr.SubjectID
+						proof.Compares = append(proof.Compares, store.RecordCompare{Kind: "issued-principal-credentials", ID: transitID, Expected: expectedIssued})
+						transitRefreshWrites = append(transitRefreshWrites, store.RecordWrite{Kind: "issued-principal-credentials", ID: transitID, Value: pr.SubjectID})
+					}
 					if rec.Managed {
 						tb := store.EntryAdmissionBinding{
 							ID:                pr.SubjectID,
@@ -987,14 +1008,32 @@ func (h *server) saveForwardingPath(w http.ResponseWriter, r *http.Request) {
 							OutputRevision:    updatedGrant.OutputRevision,
 							TransitRelay:      true,
 						}
-						if tbRec, tbErr := store.EntryAdmissionBindingRecord(tb); tbErr == nil {
-							var priorBinding json.RawMessage
-							var expectedBinding any
-							if err := h.s.Get(tbRec.Kind, tbRec.ID, &priorBinding); err == nil {
-								expectedBinding = priorBinding
+						tbRec, tbErr := store.EntryAdmissionBindingRecord(tb)
+						if tbErr != nil {
+							storeError(w, tbErr)
+							return
+						}
+						var priorBinding json.RawMessage
+						var expectedBinding any
+						if err := h.s.Get(tbRec.Kind, tbRec.ID, &priorBinding); err == nil {
+							expectedBinding = priorBinding
+						} else if !errors.Is(err, store.ErrNotFound) {
+							storeError(w, err)
+							return
+						}
+						proof.Compares = append(proof.Compares, store.RecordCompare{Kind: tbRec.Kind, ID: tbRec.ID, Expected: expectedBinding})
+						transitRefreshWrites = append(transitRefreshWrites, tbRec)
+						if tb.OutputID != "" || tb.OutputRevision != "" {
+							var priorClaim json.RawMessage
+							var expectedClaim any
+							if err := h.s.Get("output-attribution-claims", tbRec.ID, &priorClaim); err == nil {
+								expectedClaim = priorClaim
+							} else if !errors.Is(err, store.ErrNotFound) {
+								storeError(w, err)
+								return
 							}
-							proof.Compares = append(proof.Compares, store.RecordCompare{Kind: tbRec.Kind, ID: tbRec.ID, Expected: expectedBinding})
-							transitRefreshWrites = append(transitRefreshWrites, tbRec)
+							proof.Compares = append(proof.Compares, store.RecordCompare{Kind: "output-attribution-claims", ID: tbRec.ID, Expected: expectedClaim})
+							transitRefreshWrites = append(transitRefreshWrites, store.RecordWrite{Kind: "output-attribution-claims", ID: tbRec.ID, Value: store.OutputAttributionClaim{Binding: tb}})
 						}
 					}
 				}
@@ -1333,7 +1372,7 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 	results := make([]publishedPrincipalResult, 0, len(inputs)*len(pathIDs))
 	policyChecks := map[string]*store.ServicePolicyCheck{}
 	policyCheckOrder := make([]string, 0, len(inputs))
-	issuedCredSeen := map[string]bool{}
+	issuedCredSeen := map[string]string{}
 	now := time.Now().UTC()
 
 	for _, pathID := range pathIDs {
@@ -1551,16 +1590,9 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 			if domain.PrincipalUsesUsername(proto) && cred.Username == "" {
 				cred.Username = subjectID
 			}
-			credentialKey := principalCredentialIdentityKey(proto, cred)
-			if credentialKey == "" {
-				credentialKey = strings.ToLower(cred.UUID)
-				if credentialKey == "" {
-					credentialKey = "password:" + cred.Password
-				}
-			}
-			issuedCredentialID := entryInst.ID + ":" + auth.Digest(credentialKey)
+			issuedCredentialID := entryInst.ID + ":" + auth.Digest(issuedPrincipalCredentialIdentityKey(proto, cred))
 			var issuedSubject string
-			if issuedCredSeen[issuedCredentialID] {
+			if issuedCredSeen[issuedCredentialID] != "" {
 				fail(w, 409, "此监听端点上已存在相同的用户凭据，请更换凭据或留空由系统自动生成")
 				return
 			}
@@ -1579,7 +1611,7 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 				}
 				recordCredOwner(entryEP.ID, entryCredKey, selfOwnerKey)
 			}
-			issuedCredSeen[issuedCredentialID] = true
+			issuedCredSeen[issuedCredentialID] = subjectID
 			cycleID := "cycle_" + auth.Digest(overview.Cycle.Start.UTC().Format(time.RFC3339Nano))[:32]
 			policyRev := "pathpol_" + auth.Digest(fp.ID + "\x00" + in.CredentialVersion)[:24]
 			principal := domain.ServerPrincipal{
@@ -1751,29 +1783,31 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 				if tEP, ok := endpoints[rec.EndpointID]; ok {
 					transitProto = tEP.Connection.Protocol
 				}
-				transitKey := principalCredentialIdentityKey(transitProto, rec.Credential)
-				if transitKey == "" {
-					transitKey = strings.ToLower(rec.Credential.UUID)
-					if transitKey == "" {
-						transitKey = "password:" + rec.Credential.Password
+				keys := []string{issuedPrincipalCredentialIdentityKey(transitProto, rec.Credential)}
+				if domain.PrincipalUsesUsername(transitProto) && rec.Credential.Password != "" {
+					keys = append(keys, "password:"+rec.Credential.Password)
+				}
+				for _, k := range keys {
+					transitID := rec.InstanceID + ":" + auth.Digest(k)
+					if seenSub := issuedCredSeen[transitID]; seenSub != "" {
+						if seenSub != principal.SubjectID {
+							fail(w, 409, "中转监听端点上生成的用户凭据发生冲突，请重试")
+							return
+						}
+						continue
 					}
+					var previousTransitSubject string
+					if err := h.s.Get("issued-principal-credentials", transitID, &previousTransitSubject); err == nil {
+						fail(w, 409, "generated transit credential was already used; issue a new route credential")
+						return
+					} else if !errors.Is(err, store.ErrNotFound) {
+						storeError(w, err)
+						return
+					}
+					issuedCredSeen[transitID] = principal.SubjectID
+					compares = append(compares, store.RecordCompare{Kind: "issued-principal-credentials", ID: transitID, Expected: nil})
+					writes = append(writes, store.RecordWrite{Kind: "issued-principal-credentials", ID: transitID, Value: principal.SubjectID})
 				}
-				transitID := rec.InstanceID + ":" + auth.Digest(transitKey)
-				var previousTransitSubject string
-				if issuedCredSeen[transitID] {
-					fail(w, 409, "中转监听端点上生成的用户凭据发生冲突，请重试")
-					return
-				}
-				if err := h.s.Get("issued-principal-credentials", transitID, &previousTransitSubject); err == nil {
-					fail(w, 409, "generated transit credential was already used; issue a new route credential")
-					return
-				} else if !errors.Is(err, store.ErrNotFound) {
-					storeError(w, err)
-					return
-				}
-				issuedCredSeen[transitID] = true
-				compares = append(compares, store.RecordCompare{Kind: "issued-principal-credentials", ID: transitID, Expected: nil})
-				writes = append(writes, store.RecordWrite{Kind: "issued-principal-credentials", ID: transitID, Value: principal.SubjectID})
 				if !rec.Managed {
 					continue
 				}

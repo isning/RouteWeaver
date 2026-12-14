@@ -14,7 +14,7 @@ for (const width of [1440, 390, 320]) {
       { id: "entry-core", hostId: host.id, name: "Public entry", adapterId: "routeweaver/managed-xray", version: "26.10.31-rw1" },
       { id: "relay-core", hostId: host.id, name: "Regional relay", adapterId: "routeweaver/managed-sing-box", version: "1.14.4-rw1" },
     ];
-    const endpoint = { id: "entry", instanceId: cores[0].id, name: "TLS entry", connection: { protocol: "vless", host: "0.0.0.0", port: 443 } };
+    const endpoint = { id: "entry", instanceId: cores[0].id, name: "TLS entry", connection: { protocol: "vless", host: "0.0.0.0", port: 443 }, boundRoutes: [{ id: "route", name: "Tokyo egress", hopCount: 1 }] };
     const inventory: Record<string, unknown> = {
       "/api/hosts": [host], "/api/core-instances": cores,
       "/api/managed-endpoints": [endpoint], "/api/links": [],

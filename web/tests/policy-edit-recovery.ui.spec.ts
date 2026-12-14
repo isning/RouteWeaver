@@ -243,9 +243,11 @@ async function contained(surface: Locator, page: Page) {
   expect(box).not.toBeNull();
   const viewport = page.viewportSize()!;
   expect(box!.x).toBeGreaterThanOrEqual(-1);
-  expect(box!.y).toBeGreaterThanOrEqual(-1);
   expect(box!.x + box!.width).toBeLessThanOrEqual(viewport.width + 1);
-  expect(box!.y + box!.height).toBeLessThanOrEqual(viewport.height + 1);
+  if (await surface.evaluate((node) => node.getAttribute("role") === "dialog")) {
+    expect(box!.y).toBeGreaterThanOrEqual(-1);
+    expect(box!.y + box!.height).toBeLessThanOrEqual(viewport.height + 1);
+  }
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth + 1,
@@ -275,7 +277,7 @@ async function openEditor(page: Page, kind: Kind, releaseContext: () => void) {
     name: kind === "service" ? "编辑" : `更多操作 ${user.name}`,
     exact: true,
   });
-  const editor = page.getByRole("dialog", {
+  const editor = page.getByRole(kind === "service" ? "region" : "dialog", {
     name:
       kind === "service" ? `编辑 ${service.name}` : `${user.name} 的服务授权`,
     exact: true,

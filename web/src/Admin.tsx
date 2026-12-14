@@ -3347,8 +3347,15 @@ function Settings({
   const restoreNameFocus = useRef(false);
   useLayoutEffect(() => {
     if (editingName) {
-      if(editingField === "name") nameInput.current?.focus();
-      else nameEditor.current?.querySelector<HTMLElement>('[role="combobox"],button')?.focus();
+      if (editingField === "name") nameInput.current?.focus();
+      else
+        Array.from(
+          nameEditor.current?.querySelectorAll<HTMLElement>(
+            '[role="combobox"],button:not([disabled])',
+          ) ?? [],
+        )
+          .find((el) => !el.closest("[hidden], [inert]"))
+          ?.focus();
     }
     else if (restoreNameFocus.current) {
       restoreNameFocus.current = false;

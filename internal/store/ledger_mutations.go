@@ -161,6 +161,14 @@ func (s *Store) deleteTx(tx *sql.Tx, kind, id string) (int64, error) {
 		if err = s.deleteUsageRebuildTx(tx, id); err != nil {
 			return 0, err
 		}
+		if token, tokErr := s.usageAccountToken(id); tokErr == nil {
+			if _, err = tx.Exec(`DELETE FROM usage_windows WHERE account=?`, token); err != nil {
+				return 0, err
+			}
+		}
+		if _, err = s.deleteTx(tx, quotaCoverageKind, id); err != nil {
+			return 0, err
+		}
 	}
 	if kind == "ledger" && count > 0 && clean {
 		if err = s.updateUsageHistoryTx(tx, generation, id, old, nil); err != nil {

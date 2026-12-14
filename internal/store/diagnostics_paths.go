@@ -85,9 +85,6 @@ func diagnosticConnector(m domain.PublishedManifest, route domain.PublishedRoute
 		return "", diagnostics.ErrScope
 	}
 	if len(transitActions) > 0 {
-		if len(route.EndpointIDs) != 2 {
-			return "", diagnostics.ErrScope
-		}
 		seen := map[string]bool{}
 		for _, candidate := range transitActions {
 			if candidate.Kind != "forward" || !strings.HasPrefix(candidate.Ref, "transit_") {
@@ -159,7 +156,7 @@ func (s *Store) diagnosticPathsTx(tx *sql.Tx, now time.Time) ([]diagnostics.Avai
 			valid := true
 			for _, endpoint := range route.EndpointIDs {
 				hop, ok := manifests[endpoint]
-				if !ok || ambiguous[endpoint] || hop.DeploymentID != m.DeploymentID || hop.Fingerprint != m.Fingerprint {
+				if !ok || ambiguous[endpoint] || !manifestsMatchRouteRelease(hop, m, route.ID) {
 					valid = false
 					break
 				}

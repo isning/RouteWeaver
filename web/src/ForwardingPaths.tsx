@@ -74,6 +74,10 @@ import {
   sanitizeEndpointIngresses,
 } from "./endpoint-ingresses";
 import { dateLabel, newID } from "./model";
+import { useUnsavedChanges } from "./navigation";
+import { operationalInteger } from "./OperationalIntegerInput";
+import { useDiscardConfirmation } from "./useDiscardConfirmation";
+import { useWorkspaceViewEntry } from "./useWorkspaceViewEntry";
 import { WORKSPACE_NAVIGATION_EVENT } from "./workspace-history";
 import type {
   CoreInstance,
@@ -103,6 +107,13 @@ interface DraftExitRule {
   actionValue: string; // "direct" | "reject" | "forward:<outboundId>"
 }
 
+interface PreservedExitRule {
+  afterSimpleCount: number;
+  rule: Rule;
+}
+
+const PRESERVED_ACTION_VALUE = "__preserved__";
+
 interface PathDraft {
   id: string;
   revisionToken?: string;
@@ -111,9 +122,22 @@ interface PathDraft {
   enabled: boolean;
   exposure: "public" | "internal";
   hops: DraftHop[];
-  exitActionValue: string; // "direct" | "reject" | "forward:<outboundId>"
+  exitActionValue: string; // "direct" | "reject" | "forward:<outboundId>" | "__preserved__"
+  preservedDefaultAction?: Rule["action"];
   exitRules: DraftExitRule[];
+  preservedExitRules: PreservedExitRule[];
   source?: ForwardingPathRecord;
+}
+
+function draftComparableSnapshot(d: PathDraft): string {
+  return JSON.stringify({
+    name: d.name,
+    enabled: d.enabled,
+    exposure: d.exposure,
+    hops: d.hops,
+    exitActionValue: d.exitActionValue,
+    exitRules: d.exitRules,
+  });
 }
 
 function emptyPathDraft(): PathDraft {
@@ -126,17 +150,43 @@ function emptyPathDraft(): PathDraft {
     hops: [{ kind: "managed", endpointId: "", ingressId: "" }],
     exitActionValue: "direct",
     exitRules: [],
+    preservedExitRules: [],
   };
+}
+
+function isSimpleDraftAction(action?: Rule["action"]): boolean {
+  if (!action?.kind || action.kind === "direct" || action.kind === "reject") {
+    return true;
+  }
+  return action.kind === "forward" && Boolean(action.ref);
+}
+
+function isSimpleDraftRule(r: Rule): boolean {
+  return Boolean(
+    r.match &&
+      ["domain-suffix", "domain", "ip-cidr", "geosite", "geoip"].includes(
+        r.match.op,
+      ) &&
+      typeof r.match.value === "string" &&
+      (!r.match.children || r.match.children.length === 0) &&
+      isSimpleDraftAction(r.action),
+  );
 }
 
 function actionToValue(action?: { kind?: string; ref?: string }): string {
   if (!action?.kind || action.kind === "direct") return "direct";
   if (action.kind === "reject") return "reject";
   if (action.kind === "forward" && action.ref) return `forward:${action.ref}`;
-  return "direct";
+  return PRESERVED_ACTION_VALUE;
 }
 
-function valueToAction(value: string): { kind: "direct" | "reject" | "forward"; ref?: string } {
+function valueToAction(
+  value: string,
+  preserved?: Rule["action"],
+): Rule["action"] {
+  if (value === PRESERVED_ACTION_VALUE && preserved) {
+    return preserved;
+  }
   if (value === "reject") return { kind: "reject" };
   if (value.startsWith("forward:")) {
     const ref = value.slice("forward:".length);
@@ -147,19 +197,26 @@ function valueToAction(value: string): { kind: "direct" | "reject" | "forward"; 
 
 function draftFromRecord(record: ForwardingPathRecord): PathDraft {
   const lastHop = record.hops[record.hops.length - 1];
-  const exitRules: DraftExitRule[] = (lastHop?.rules || [])
-    .filter(
-      (r) =>
-        r.match &&
-        ["domain-suffix", "domain", "ip-cidr", "geosite", "geoip"].includes(r.match.op) &&
-        typeof r.match.value === "string",
-    )
-    .map((r) => ({
-      id: r.id || newID("rule"),
-      op: r.match.op as DraftExitRule["op"],
-      value: r.match.value || "",
-      actionValue: actionToValue(r.action),
-    }));
+  const exitRules: DraftExitRule[] = [];
+  const preservedExitRules: PreservedExitRule[] = [];
+  for (const r of lastHop?.rules || []) {
+    if (isSimpleDraftRule(r)) {
+      exitRules.push({
+        id: r.id || newID("rule"),
+        op: r.match.op as DraftExitRule["op"],
+        value: r.match.value || "",
+        actionValue: actionToValue(r.action),
+      });
+    } else {
+      preservedExitRules.push({
+        afterSimpleCount: exitRules.length,
+        rule: structuredClone(r),
+      });
+    }
+  }
+  const hasPreservedDefault = Boolean(
+    lastHop?.defaultAction && !isSimpleDraftAction(lastHop.defaultAction),
+  );
   return {
     id: record.id,
     revisionToken: record.revisionToken,
@@ -173,8 +230,14 @@ function draftFromRecord(record: ForwardingPathRecord): PathDraft {
       ingressId: h.ingressId,
       connectorId: h.connectorId,
     })),
-    exitActionValue: actionToValue(lastHop?.defaultAction),
+    exitActionValue: hasPreservedDefault
+      ? PRESERVED_ACTION_VALUE
+      : actionToValue(lastHop?.defaultAction),
+    preservedDefaultAction: hasPreservedDefault
+      ? structuredClone(lastHop?.defaultAction)
+      : undefined,
     exitRules,
+    preservedExitRules,
     source: record,
   };
 }
@@ -219,6 +282,10 @@ function HopChainSummary({
   } else if (exitHop.defaultAction?.kind === "forward" && exitHop.defaultAction.ref) {
     const found = nodes.find((n) => n.id === exitHop.defaultAction?.ref);
     exitLabel = found?.name || exitHop.defaultAction.ref;
+  } else if (exitHop.defaultAction?.kind && exitHop.defaultAction.kind !== "direct") {
+    exitLabel = exitHop.defaultAction.ref
+      ? `${exitHop.defaultAction.kind}: ${exitHop.defaultAction.ref}`
+      : exitHop.defaultAction.kind;
   }
   return (
     <div className="flex flex-wrap items-center gap-1.5 text-sm">
@@ -294,6 +361,7 @@ function EndpointQuickAdjustDialog({
   const [ingresses, setIngresses] = useState<EndpointIngress[]>(
     endpoint?.ingresses ? structuredClone(endpoint.ingresses) : [],
   );
+  const [ingressPortInputs, setIngressPortInputs] = useState<Record<string, string>>({});
   const [disableDefaultIngress, setDisableDefaultIngress] = useState(
     Boolean(endpoint?.disableDefaultIngress),
   );
@@ -310,6 +378,14 @@ function EndpointQuickAdjustDialog({
     setPort(String(endpoint.connection.port));
     setSni(endpoint.connection.tls?.serverName || "");
     setIngresses(endpoint.ingresses ? structuredClone(endpoint.ingresses) : []);
+    setIngressPortInputs(
+      Object.fromEntries(
+        (endpoint.ingresses || []).map((item) => [
+          item.id,
+          item.port ? String(item.port) : "",
+        ]),
+      ),
+    );
     setDisableDefaultIngress(Boolean(endpoint.disableDefaultIngress));
     setError(null);
     void request<ManagedEndpoint>(
@@ -322,6 +398,14 @@ function EndpointQuickAdjustDialog({
         setPort(String(full.connection.port));
         setSni(full.connection.tls?.serverName || "");
         setIngresses(full.ingresses ? structuredClone(full.ingresses) : []);
+        setIngressPortInputs(
+          Object.fromEntries(
+            (full.ingresses || []).map((item) => [
+              item.id,
+              item.port ? String(item.port) : "",
+            ]),
+          ),
+        );
         setDisableDefaultIngress(Boolean(full.disableDefaultIngress));
         setRevealState("ready");
       })
@@ -345,7 +429,7 @@ function EndpointQuickAdjustDialog({
     base?.connection.transport?.type,
     base?.connection.transport?.tcpHttpHeader,
   );
-  const parsedPortNum = Number.parseInt(port.trim(), 10);
+  const parsedPortNum = operationalInteger(port.trim(), 1, 65535);
   const defaultDialHost = defaultEndpointDialHost(
     base?.connection.host,
     host?.address,
@@ -356,7 +440,7 @@ function EndpointQuickAdjustDialog({
           disableDefaultIngress,
           connection: {
             ...base.connection,
-            port: Number.isInteger(parsedPortNum) ? parsedPortNum : base.connection.port,
+            port: parsedPortNum ?? base.connection.port,
           },
         },
         host?.address,
@@ -370,12 +454,31 @@ function EndpointQuickAdjustDialog({
       setError(new Error("请输入端点名称。"));
       return;
     }
-    if (!Number.isInteger(parsedPortNum) || parsedPortNum < 1 || parsedPortNum > 65535) {
+    if (parsedPortNum === undefined) {
       setError(new Error("端口必须在 1 到 65535 之间。"));
       return;
     }
+    const validatedIngresses: EndpointIngress[] = [];
+    for (let i = 0; i < ingresses.length; i++) {
+      const item = ingresses[i];
+      const rawPort = (
+        ingressPortInputs[item.id] ?? (item.port ? String(item.port) : "")
+      ).trim();
+      if (!rawPort) {
+        validatedIngresses.push({ ...item, port: undefined });
+        continue;
+      }
+      const parsedIngressPort = operationalInteger(rawPort, 1, 65535);
+      if (parsedIngressPort === undefined) {
+        setError(
+          new Error(`自定义入口 #${i + 1} 的连接端口必须是 1 到 65535 的整数。`),
+        );
+        return;
+      }
+      validatedIngresses.push({ ...item, port: parsedIngressPort });
+    }
     const cleanedIngresses = sanitizeEndpointIngresses(
-      ingresses,
+      validatedIngresses,
       allowEdge,
       allowHostHeader,
     );
@@ -502,7 +605,7 @@ function EndpointQuickAdjustDialog({
               <p className="text-sm font-medium">接入入口（Ingress）</p>
               <p className="text-xs text-muted-foreground">
                 {hasBuiltinDefault
-                  ? `默认直连入口：${defaultDialHost || "跟随服务器地址"}:${Number.isInteger(parsedPortNum) ? parsedPortNum : base?.connection.port || ""}`
+                  ? `默认直连入口：${defaultDialHost || "跟随服务器地址"}:${parsedPortNum ?? (base?.connection.port || "")}`
                   : disableDefaultIngress
                     ? "已禁用默认直连入口，仅允许通过自定义入口接入"
                     : "回环监听已自动隐藏公网直连入口，请添加自定义接入入口"}
@@ -582,13 +685,18 @@ function EndpointQuickAdjustDialog({
                     <Input
                       aria-label={`自定义入口 ${idx + 1} 连接端口`}
                       inputMode="numeric"
-                      value={ing.port ? String(ing.port) : ""}
+                      value={ingressPortInputs[ing.id] ?? (ing.port ? String(ing.port) : "")}
                       onChange={(e) => {
-                        const v = Number.parseInt(e.target.value.trim(), 10);
+                        const raw = e.target.value;
+                        setIngressPortInputs((prev) => ({
+                          ...prev,
+                          [ing.id]: raw,
+                        }));
+                        const parsed = operationalInteger(raw.trim(), 1, 65535);
                         setIngresses((prev) =>
                           prev.map((item, i) =>
                             i === idx
-                              ? { ...item, port: Number.isInteger(v) && v > 0 ? v : undefined }
+                              ? { ...item, port: parsed }
                               : item,
                           ),
                         );
@@ -705,7 +813,10 @@ function PathPrincipalsDialog({
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    if (open && initialAccountId) setAccountId(initialAccountId);
+    setError(null);
+    if (open) {
+      setAccountId(initialAccountId || "");
+    }
   }, [open, initialAccountId]);
 
   const stateQuery = useQuery({
@@ -747,20 +858,23 @@ function PathPrincipalsDialog({
   return (
     <TaskDialog
       open={open && !!pathRecord}
+      pending={busy}
       onOpenChange={(next) => {
-        if (!next) onClose();
+        if (!next && !busy) onClose();
       }}
       title={pathRecord ? `用户入口：${pathRecord.name}` : "配置用户入口"}
       description="为已授权使用此线路的账号签发独立凭证与多跳中转凭据；签发后确认应用即可下发生效。"
       footer={
         <>
-          <ActionButton variant="outline" onClick={onClose}>
+          <ActionButton variant="outline" onClick={onClose} disabled={busy}>
             关闭
           </ActionButton>
           {pathRecord && pathRecord.instanceIds.length > 0 && (
             <ActionButton
+              disabled={busy}
               leadingIcon={<Rocket className="size-4" aria-hidden="true" />}
               onClick={() => {
+                if (busy) return;
                 const ids = pathRecord.instanceIds;
                 onClose();
                 onApplyNow(ids);
@@ -776,9 +890,13 @@ function PathPrincipalsDialog({
         <ErrorNotice error={error} />
         <div className="flex flex-wrap items-end gap-2">
           <div className="min-w-48 flex-1 space-y-1.5">
-            <label className="text-sm font-medium">选择用户账号</label>
+            <label className="text-sm font-medium" htmlFor="path-principal-account">
+              选择用户账号
+            </label>
             <ChoiceSelect
+              id="path-principal-account"
               aria-label="选择用户账号"
+              disabled={busy}
               value={accountId}
               onValueChange={(v) => setAccountId(v || "")}
               options={userChoices}
@@ -787,6 +905,7 @@ function PathPrincipalsDialog({
           </div>
           <ActionButton
             pending={busy}
+            disabled={busy}
             onClick={() => void provision()}
             leadingIcon={<Plus className="size-4" aria-hidden="true" />}
           >
@@ -804,13 +923,19 @@ function PathPrincipalsDialog({
             </p>
           ) : (
             <ul className="divide-y rounded-md border">
-              {entryPrincipals.map((pr) => (
+              {entryPrincipals.map((pr) => {
+                const matchedUser = users.find((u) => u.id === pr.accountId);
+                return (
                 <li
                   key={`${pr.subjectId}-${pr.credentialVersion}`}
                   className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm"
                 >
                   <div className="min-w-0">
-                    <span className="font-medium">{pr.accountId}</span>
+                    <span className="font-medium">
+                      {matchedUser?.name
+                        ? `${matchedUser.name} (${pr.accountId})`
+                        : pr.accountId}
+                    </span>
                     <span className="ml-2 text-xs text-muted-foreground">
                       版本 {pr.credentialVersion}
                     </span>
@@ -819,7 +944,8 @@ function PathPrincipalsDialog({
                     {pr.subjectId.slice(0, 14)}
                   </Badge>
                 </li>
-              ))}
+                );
+              })}
             </ul>
           )}
         </div>
@@ -834,18 +960,43 @@ export function ForwardingPathsPage() {
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<"all" | "public" | "internal" | "pending">("all");
   const [draft, setDraft] = useState<PathDraft | null>(null);
+  const [draftBaseline, setDraftBaseline] = useState("");
   const [saveError, setSaveError] = useState<Error | null>(null);
   const [adjustEndpoint, setAdjustEndpoint] = useState<ManagedEndpoint | null>(null);
   const [principalsTargetId, setPrincipalsTargetId] = useState<string | null>(null);
   const [principalsInitialAccountId, setPrincipalsInitialAccountId] = useState("");
   const [navHash, setNavHash] = useState(() => location.hash);
+  const replaceView = useWorkspaceViewEntry(setNavHash);
   const [applyInstanceIds, setApplyInstanceIds] = useState<string[] | null>(null);
   const [inlineOutboundDialog, setInlineOutboundDialog] = useState<{
     program: ServerProgram;
     connectorId: string;
   } | null>(null);
+  const editorOpenerRef = useRef<HTMLElement | null>(null);
   const consumedEntryParam = useRef<string | null>(null);
   const consumedLineParam = useRef<string | null>(null);
+  const openDraftEditor = (next: PathDraft, opener?: HTMLElement | null) => {
+    editorOpenerRef.current = opener ?? null;
+    setSaveError(null);
+    setDraftBaseline(draftComparableSnapshot(next));
+    setDraft(next);
+  };
+  const closeDraftEditorAndRestoreFocus = () => {
+    const opener = editorOpenerRef.current;
+    editorOpenerRef.current = null;
+    setDraft(null);
+    setDraftBaseline("");
+    setSaveError(null);
+    requestAnimationFrame(() => {
+      if (opener?.isConnected && !opener.closest("[hidden], [inert]")) {
+        opener.focus({ preventScroll: true });
+      }
+    });
+  };
+  const discardConfirmation = useDiscardConfirmation(draft?.id || "closed");
+  const isDraftDirty = Boolean(
+    draft && draftComparableSnapshot(draft) !== draftBaseline,
+  );
   const pathsQuery = useQuery({
     queryKey: ["forwarding-paths"],
     queryFn: () => list<ForwardingPathRecord>("/forwarding-paths"),
@@ -860,7 +1011,7 @@ export function ForwardingPathsPage() {
   });
   const nodesQuery = useQuery({
     queryKey: ["nodes"],
-    queryFn: () => list<NodeRecord>("/nodes").catch(() => []),
+    queryFn: () => list<NodeRecord>("/nodes"),
   });
 
   const paths = pathsQuery.data || [];
@@ -913,8 +1064,9 @@ export function ForwardingPathsPage() {
     const defaultIngressId = resolveDefaultIngressIdForSelection(
       listEffectiveEndpointIngresses(ep, host?.address),
     );
-    setSaveError(null);
-    setDraft({
+    params.delete("entryEndpoint");
+    const nextHash = `#published-routes${params.size ? `?${params}` : ""}`;
+    openDraftEditor({
       id: newID("path"),
       isNew: true,
       name: ep.name,
@@ -923,8 +1075,12 @@ export function ForwardingPathsPage() {
       hops: [{ kind: "managed", endpointId: ep.id, ingressId: defaultIngressId }],
       exitActionValue: "direct",
       exitRules: [],
+      preservedExitRules: [],
     });
-  }, [navHash, inventory.endpoints, inventory.instances, inventory.hosts]);
+    if (replaceView(nextHash)) {
+      setNavHash(nextHash);
+    }
+  }, [navHash, inventory.endpoints, inventory.instances, inventory.hosts, replaceView]);
 
   // Support deep link from UserEntries / PolicyUserEntryTask: #published-routes?line=<pathId>&user=<accountId>
   useEffect(() => {
@@ -946,9 +1102,15 @@ export function ForwardingPathsPage() {
     const target = paths.find((p) => p.id === line);
     if (!target) return;
     consumedLineParam.current = key;
+    params.delete("line");
+    params.delete("user");
+    const nextHash = `#published-routes${params.size ? `?${params}` : ""}`;
     setPrincipalsInitialAccountId(user);
     setPrincipalsTargetId(target.id);
-  }, [navHash, paths]);
+    if (replaceView(nextHash)) {
+      setNavHash(nextHash);
+    }
+  }, [navHash, paths, replaceView]);
 
   const pendingInstances = useMemo(
     () => instanceDeployments.filter((d) => d.status === "pending" || d.status === "error"),
@@ -1013,15 +1175,32 @@ export function ForwardingPathsPage() {
       current: PathDraft;
       applyAfter: boolean;
     }) => {
-      const cleanedHops = current.hops.filter(
-        (h) => (h.kind === "managed" && h.endpointId) || (h.kind === "connector" && h.connectorId),
-      );
       if (!current.name.trim()) {
         throw new Error("请输入线路名称。");
       }
-      if (cleanedHops.length === 0) {
+      if (current.hops.length === 0) {
         throw new Error("请至少选择一个入口监听端点。");
       }
+      const hasIncompleteHop = current.hops.some(
+        (h) =>
+          (h.kind === "managed" && !h.endpointId) ||
+          (h.kind === "connector" && !h.connectorId),
+      );
+      if (hasIncompleteHop) {
+        throw new Error(
+          current.hops.length === 1
+            ? "请至少选择一个入口监听端点。"
+            : "请为每一跳选择监听端点，或移除空白跳。",
+        );
+      }
+      if (current.exitRules.some((r) => !r.value.trim())) {
+        throw new Error("请填写所有分流规则的匹配值，或删除空白规则。");
+      }
+      const cleanedHops = current.hops;
+      const resolvedExitAction = valueToAction(
+        current.exitActionValue,
+        current.preservedDefaultAction,
+      );
       const resolvedHops = cleanedHops.map((h, idx) => {
         const isExit = idx === cleanedHops.length - 1;
         if (h.kind === "managed") {
@@ -1041,22 +1220,34 @@ export function ForwardingPathsPage() {
             kind: h.kind,
             endpointId: h.endpointId,
             ingressId: resolvedIngressId || undefined,
-            defaultAction: isExit ? valueToAction(current.exitActionValue) : undefined,
+            defaultAction: isExit ? resolvedExitAction : undefined,
           };
         }
         return {
           kind: h.kind,
           connectorId: h.connectorId,
-          defaultAction: isExit ? valueToAction(current.exitActionValue) : undefined,
+          defaultAction: isExit ? resolvedExitAction : undefined,
         };
       });
-      const exitRulesPayload: Rule[] = current.exitRules
-        .filter((r) => r.value.trim() !== "")
-        .map((r) => ({
-          id: r.id,
-          match: { op: r.op, value: r.value.trim() },
-          action: valueToAction(r.actionValue),
-        }));
+      const simpleExitRules: Rule[] = current.exitRules.map((r) => ({
+        id: r.id,
+        match: { op: r.op, value: r.value.trim() },
+        action: valueToAction(r.actionValue),
+      }));
+      const exitRulesPayload: Rule[] = [];
+      let preservedCursor = 0;
+      for (let i = 0; i <= simpleExitRules.length; i++) {
+        while (
+          preservedCursor < current.preservedExitRules.length &&
+          current.preservedExitRules[preservedCursor].afterSimpleCount <= i
+        ) {
+          exitRulesPayload.push(current.preservedExitRules[preservedCursor].rule);
+          preservedCursor++;
+        }
+        if (i < simpleExitRules.length) {
+          exitRulesPayload.push(simpleExitRules[i]);
+        }
+      }
       const payload = {
         id: current.id,
         name: current.name.trim(),
@@ -1078,14 +1269,29 @@ export function ForwardingPathsPage() {
         method: current.isNew ? "POST" : "PUT",
         body: JSON.stringify(payload),
       });
-      return { saved, applyAfter };
+      return { saved, applyAfter, previousInstanceIds: current.source?.instanceIds || [] };
     },
-    onSuccess: ({ saved, applyAfter }) => {
-      setSaveError(null);
-      setDraft(null);
+    onSuccess: ({ saved, applyAfter, previousInstanceIds }) => {
+      discardConfirmation.close();
+      closeDraftEditorAndRestoreFocus();
       invalidateAll();
-      if (applyAfter && saved.instanceIds.length > 0) {
-        setApplyInstanceIds(saved.instanceIds);
+      const targetInstanceIds =
+        saved.instanceIds.length > 0
+          ? saved.instanceIds
+          : Array.from(
+              new Set([
+                ...previousInstanceIds,
+                ...pendingInstances.map((i) => i.instanceId),
+              ]),
+            );
+      if (applyAfter && targetInstanceIds.length > 0) {
+        setApplyInstanceIds(targetInstanceIds);
+      } else if (applyAfter) {
+        toast.success(
+          saved.enabled
+            ? "线路已保存，当前尚无需要下发的核心实例。"
+            : "线路已停用并保存；当前没有仍在承载启用监听的核心实例需要重新下发。",
+        );
       } else {
         toast.success("线路已保存，点击「应用配置」即可编译并下发至受影响核心。");
       }
@@ -1094,6 +1300,33 @@ export function ForwardingPathsPage() {
       setSaveError(err as Error);
     },
   });
+
+  useUnsavedChanges(
+    Boolean(draft) && (isDraftDirty || saveMutation.isPending),
+    saveMutation.isPending
+      ? "线路正在保存，离开不会取消已发送的请求。请返回后检查保存结果。"
+      : undefined,
+    () => discardConfirmation.close(),
+  );
+
+  const requestCloseDraftEditor = () => {
+    if (saveMutation.isPending) return;
+    if (!isDraftDirty) {
+      closeDraftEditorAndRestoreFocus();
+      return;
+    }
+    discardConfirmation.confirm(
+      {
+        title: "放弃未保存的线路修改？",
+        description: "当前线路编辑尚未保存。你可以继续编辑，或放弃这次修改。",
+        confirmLabel: "放弃修改",
+        cancelLabel: "继续编辑",
+      },
+      () => {
+        closeDraftEditorAndRestoreFocus();
+      },
+    );
+  };
 
   const deleteMutation = useMutation({
     mutationFn: (record: ForwardingPathRecord) =>
@@ -1149,7 +1382,7 @@ export function ForwardingPathsPage() {
     });
   };
 
-  if (draft) {
+  const draftEditorView = draft ? (() => {
     const selectedEndpointIds = new Set(
       draft.hops.map((h) => h.endpointId).filter(Boolean) as string[],
     );
@@ -1211,12 +1444,12 @@ export function ForwardingPathsPage() {
     return (
       <TaskPage
         open
+        pending={saveMutation.isPending}
         title={draft.isNew ? "新建线路" : `编辑线路：${draft.name}`}
         description="选择服务器上的端点组合为单跳或中转线路。多条线路自动共享同一核心实例进程，确认应用时自动编译下发。"
         onOpenChange={(next) => {
           if (!next) {
-            setDraft(null);
-            setSaveError(null);
+            requestCloseDraftEditor();
           }
         }}
         footer={
@@ -1224,13 +1457,21 @@ export function ForwardingPathsPage() {
             <ActionButton
               variant="outline"
               disabled={saveMutation.isPending}
+              pending={
+                saveMutation.isPending &&
+                saveMutation.variables?.applyAfter === false
+              }
               leadingIcon={<Save className="size-4" aria-hidden="true" />}
               onClick={() => saveMutation.mutate({ current: draft, applyAfter: false })}
             >
               仅保存
             </ActionButton>
             <ActionButton
-              pending={saveMutation.isPending}
+              disabled={saveMutation.isPending}
+              pending={
+                saveMutation.isPending &&
+                saveMutation.variables?.applyAfter === true
+              }
               leadingIcon={<Rocket className="size-4" aria-hidden="true" />}
               onClick={() => saveMutation.mutate({ current: draft, applyAfter: true })}
             >
@@ -1239,7 +1480,7 @@ export function ForwardingPathsPage() {
           </>
         }
       >
-        <div className="space-y-6">
+        <div className="space-y-6" inert={saveMutation.isPending}>
           <ErrorNotice error={saveError} />
 
           <Section title="基本信息">
@@ -1250,15 +1491,20 @@ export function ForwardingPathsPage() {
                 </label>
                 <Input
                   id="fp-name"
+                  disabled={saveMutation.isPending}
                   value={draft.name}
                   onChange={(e) => setDraft({ ...draft, name: e.target.value })}
                   placeholder="例如 DE→US 1 VLESS Reality"
                 />
               </div>
               <div className="space-y-1.5">
-                <label className="text-sm font-medium">开放范围</label>
+                <label className="text-sm font-medium" htmlFor="fp-exposure">
+                  开放范围
+                </label>
                 <ChoiceSelect
+                  id="fp-exposure"
                   aria-label="开放范围"
+                  disabled={saveMutation.isPending}
                   value={draft.exposure}
                   onValueChange={(v) =>
                     setDraft({ ...draft, exposure: (v || "public") as "public" | "internal" })
@@ -1292,6 +1538,7 @@ export function ForwardingPathsPage() {
               <ActionButton
                 variant="outline"
                 size="sm"
+                disabled={saveMutation.isPending}
                 leadingIcon={<Plus className="size-4" aria-hidden="true" />}
                 onClick={() =>
                   setDraft({
@@ -1343,7 +1590,7 @@ export function ForwardingPathsPage() {
                           variant="ghost"
                           size="icon-sm"
                           aria-label={`上移第 ${idx + 1} 跳`}
-                          disabled={idx === 0}
+                          disabled={idx === 0 || saveMutation.isPending}
                           onClick={() => moveHop(idx, -1)}
                         >
                           <ArrowUp className="size-4" aria-hidden="true" />
@@ -1352,7 +1599,7 @@ export function ForwardingPathsPage() {
                           variant="ghost"
                           size="icon-sm"
                           aria-label={`下移第 ${idx + 1} 跳`}
-                          disabled={idx === draft.hops.length - 1}
+                          disabled={idx === draft.hops.length - 1 || saveMutation.isPending}
                           onClick={() => moveHop(idx, 1)}
                         >
                           <ArrowDown className="size-4" aria-hidden="true" />
@@ -1361,6 +1608,7 @@ export function ForwardingPathsPage() {
                           <ActionButton
                             variant="ghost"
                             size="icon-sm"
+                            disabled={saveMutation.isPending}
                             aria-label={`移除第 ${idx + 1} 跳`}
                             onClick={() =>
                               setDraft({
@@ -1450,6 +1698,14 @@ export function ForwardingPathsPage() {
               ? inventory.hosts.find((h) => h.id === exitCore.hostId)
               : undefined;
             const exitActionOptions = [
+              ...(draft.preservedDefaultAction
+                ? [
+                    {
+                      value: PRESERVED_ACTION_VALUE,
+                      label: `保留现有高级出站动作（${draft.preservedDefaultAction.kind}${draft.preservedDefaultAction.ref ? `: ${draft.preservedDefaultAction.ref}` : ""}）`,
+                    },
+                  ]
+                : []),
               { value: "direct", label: "直连出站（默认）" },
               ...nodes.map((n) => ({
                 value: `forward:${n.id}`,
@@ -1457,6 +1713,9 @@ export function ForwardingPathsPage() {
               })),
               { value: "reject", label: "拒绝其余流量（仅允许下方分流规则匹配）" },
             ];
+            const ruleActionOptions = exitActionOptions.filter(
+              (opt) => opt.value !== PRESERVED_ACTION_VALUE,
+            );
             const openInlineAddNode = (
               kind: "proxy" | "wireguard" | "openvpn" | "openconnect" | "tailscale",
             ) => {
@@ -1507,10 +1766,17 @@ export function ForwardingPathsPage() {
                 }
               >
                 <div className="space-y-4">
+                  {nodesQuery.isError && (
+                    <ErrorNotice error={nodesQuery.error as Error} />
+                  )}
                   <div className="space-y-1.5">
-                    <label className="text-sm font-medium">默认出站方式</label>
+                    <label className="text-sm font-medium" htmlFor="fp-default-exit">
+                      默认出站方式
+                    </label>
                     <ChoiceSelect
+                      id="fp-default-exit"
                       aria-label="默认出站方式"
+                      disabled={saveMutation.isPending}
                       value={draft.exitActionValue}
                       onValueChange={(v) =>
                         setDraft({ ...draft, exitActionValue: v || "direct" })
@@ -1526,12 +1792,17 @@ export function ForwardingPathsPage() {
                   <Accordion type="single" collapsible className="rounded-md border px-3">
                     <AccordionItem value="exit-rules" className="border-b-0">
                       <AccordionTrigger className="py-2.5 text-xs font-medium">
-                        分流规则（可选{draft.exitRules.length > 0 ? `，共 ${draft.exitRules.length} 条` : ""}）
+                        分流规则（可选{draft.exitRules.length + draft.preservedExitRules.length > 0 ? `，共 ${draft.exitRules.length + draft.preservedExitRules.length} 条` : ""}）
                       </AccordionTrigger>
                       <AccordionContent className="space-y-3 pt-1">
                         <p className="text-xs text-muted-foreground">
                           按顺序匹配目标域名或网段；未命中的流量将按上方「默认出站方式」转发。
                         </p>
+                        {draft.preservedExitRules.length > 0 && (
+                          <p className="text-xs text-muted-foreground">
+                            当前线路包含 {draft.preservedExitRules.length} 条高级组合规则，保存时将按原有顺序完整保留。
+                          </p>
+                        )}
                         {draft.exitRules.map((rule, rIdx) => (
                           <div
                             key={rule.id}
@@ -1573,6 +1844,7 @@ export function ForwardingPathsPage() {
                             />
                             <ChoiceSelect
                               aria-label={`规则 ${rIdx + 1} 去向`}
+                              disabled={saveMutation.isPending}
                               value={rule.actionValue}
                               onValueChange={(v) =>
                                 setDraft({
@@ -1582,11 +1854,12 @@ export function ForwardingPathsPage() {
                                   ),
                                 })
                               }
-                              options={exitActionOptions}
+                              options={ruleActionOptions}
                             />
                             <ActionButton
                               variant="ghost"
                               size="icon-sm"
+                              disabled={saveMutation.isPending}
                               aria-label={`删除规则 ${rIdx + 1}`}
                               onClick={() =>
                                 setDraft({
@@ -1602,6 +1875,7 @@ export function ForwardingPathsPage() {
                         <ActionButton
                           size="sm"
                           variant="outline"
+                          disabled={saveMutation.isPending}
                           leadingIcon={<Plus className="size-3.5" aria-hidden="true" />}
                           onClick={() =>
                             setDraft({
@@ -1710,10 +1984,16 @@ export function ForwardingPathsPage() {
         )}
       </TaskPage>
     );
-  }
+  })() : null;
 
   return (
-    <div className="space-y-6">
+    <>
+      {draftEditorView}
+      <div
+        hidden={Boolean(draft)}
+        aria-hidden={Boolean(draft) || undefined}
+        className="space-y-6"
+      >
       <PageHeader
         title="线路"
         description="面向终端用户消费的独立线路。在服务器添加端点后在此组合为直连或中转链路；多条线路共享同一核心实例，确认应用后自动编译下发。"
@@ -1740,9 +2020,8 @@ export function ForwardingPathsPage() {
             ) : null}
             <ActionButton
               leadingIcon={<Plus className="size-4" aria-hidden="true" />}
-              onClick={() => {
-                setSaveError(null);
-                setDraft(emptyPathDraft());
+              onClick={(event) => {
+                openDraftEditor(emptyPathDraft(), event.currentTarget);
               }}
             >
               新建线路
@@ -1929,14 +2208,13 @@ export function ForwardingPathsPage() {
                 title: "操作",
                 align: "right",
                 render: (_, r) => (
-                  <TableRowActions name={`操作 ${r.name}`}>
+                  <TableRowActions name={r.name}>
                     <ActionButton
                       variant="ghost"
                       size="sm"
                       leadingIcon={<Pencil className="size-3.5" aria-hidden="true" />}
-                      onClick={() => {
-                        setSaveError(null);
-                        setDraft(draftFromRecord(r));
+                      onClick={(event) => {
+                        openDraftEditor(draftFromRecord(r), event.currentTarget);
                       }}
                     >
                       编辑
@@ -1976,6 +2254,7 @@ export function ForwardingPathsPage() {
         onClose={() => setApplyInstanceIds(null)}
         onApplied={invalidateAll}
       />
-    </div>
+      </div>
+    </>
   );
 }

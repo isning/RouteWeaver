@@ -98,7 +98,6 @@ async function fixture(page: Page, repeated = false) {
     );
   }
   await page.reload();
-  await page.getByText("订阅素材", { exact: true }).click();
   await navigateWorkspace(page, "订阅来源");
   // Other journeys may leave synthetic sources on a different table page.
   // Locate this exact named fixture through the same visible search as a user.
@@ -459,7 +458,7 @@ test("new client repair retains name target and output content without creating 
     name: "创建并发布「" + name + "」",
     exact: true,
   });
-  await expect(create).toHaveCount(0);
+  await expect(create).toBeEnabled();
   const check = dialog.getByRole("button", {
     name: "检查发布内容",
     exact: true,

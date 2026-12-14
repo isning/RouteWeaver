@@ -114,14 +114,18 @@ for (const width of [1440, 390]) {
               {
                 id: "rules-file",
                 name: "保留的域名资源",
-                revision: "r1",
-                digest: `sha256:${"a".repeat(64)}`,
-                format: "sing-box-source",
-                formatVersion: 3,
-                location: "remote",
-                url: "https://rules.example.invalid/list.json",
                 updatePolicy: "follow",
                 intervalSeconds: 3600,
+                formats: [
+                  {
+                    format: "sing-box-source",
+                    formatVersion: 3,
+                    location: "remote",
+                    url: "https://rules.example.invalid/list.json",
+                    revision: "r1",
+                    digest: `sha256:${"a".repeat(64)}`,
+                  },
+                ],
               },
             ],
             connectors: [

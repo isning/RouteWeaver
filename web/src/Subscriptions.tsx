@@ -2275,6 +2275,7 @@ export function PublishOutput({
   const [settledPresentation, setSettledPresentation] =
     useState<PublicationFocusTicket | null>(null);
   const mode = useWatch("mode", form);
+  const watchedName = useWatch("name", form);
   const writeReady =
     !!profile && !suspended && (!profileRead || profileRead.state === "ready");
   // Preserve only this task's display identity/read state during its inert exit.
@@ -2716,14 +2717,14 @@ export function PublishOutput({
                     if (event.detail <= 1) form.submit();
                   }}
                   className="h-auto min-h-11 sm:min-h-9 max-w-full whitespace-normal wrap-anywhere"
-                  aria-label={`创建并发布「${reviewedCreation?.name || form.getFieldValue("name") || "新订阅"}」`}
+                  aria-label={`创建并发布「${reviewedCreation?.name || watchedName || form.getFieldValue("name") || "新订阅"}」`}
                   aria-busy={mutation.isPending}
                   disabled={busy || inspect.isError || !presentation.writeReady}
                   variant="default"
                   pending={!!mutation.isPending}
                 >
                   创建并发布「
-                  {reviewedCreation?.name || form.getFieldValue("name") || "新订阅"}」
+                  {reviewedCreation?.name || watchedName || form.getFieldValue("name") || "新订阅"}」
                 </ActionButton>
               )}
             </div>
@@ -2768,6 +2769,7 @@ export function PublishOutput({
           onValuesChange={() => {
             revision.current++;
             setPreview(null);
+            setReviewedCreation(null);
           }}
           onFinish={() =>
             mutation.mutate({

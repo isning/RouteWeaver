@@ -72,7 +72,7 @@ for (const width of [1440, 390]) {
     await expect(hostWizard.getByRole("heading", { name: "部署主机 Agent", exact: true })).toBeVisible();
     await hostWizard.getByRole("button", { name: "稍后接入，进入服务器", exact: true }).click();
     const host = page.getByRole("region", { name: "Setup server", exact: true });
-    await expect(host.getByText("服务器信息已保存", { exact: true })).toBeVisible();
+    await expect(page.getByText("服务器「Setup server」已保存", { exact: true })).toBeVisible();
     await expect(host.getByRole("heading", { level: 1, name: "Setup server", exact: true })).toBeVisible();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     const registeredHosts = await read(page.request, "/hosts");
@@ -101,9 +101,9 @@ for (const width of [1440, 390]) {
     const coreURL = `#servers?host=${registeredHosts[0].id}&instance=${registeredCores[0].id}`;
     expect(new URL(page.url()).hash).toBe(coreURL);
     await core.getByRole("button", { name: "Setup server", exact: true }).click();
-    await host.getByRole("tab", { name: "配置记录", exact: true }).click();
-    await expect(host.getByText("暂无关联的转发配置", { exact: true })).toBeVisible();
-    await expect(host.getByRole("tab", { name: "配置记录", exact: true })).toBeFocused();
+    await host.getByRole("tab", { name: "关联线路", exact: true }).click();
+    await expect(host.getByText("暂无关联线路", { exact: true })).toBeVisible();
+    await expect(host.getByRole("tab", { name: "关联线路", exact: true })).toBeFocused();
     await capture(page, info, `server-workspace-records-${width}`, host);
     await page.goBack();
     await page.goBack();
@@ -111,7 +111,7 @@ for (const width of [1440, 390]) {
     expect(new URL(page.url()).hash).toBe(coreURL);
     await page.goForward();
     await page.goForward();
-    await expect(host.getByRole("tab", { name: "配置记录", exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect(host.getByRole("tab", { name: "关联线路", exact: true })).toHaveAttribute("aria-selected", "true");
     await host.getByRole("tab", { name: "核心与监听", exact: true }).click();
     await coreOpener.click();
     await expect(core.getByText("尚未下发任务", { exact: true })).toBeVisible();
@@ -163,7 +163,7 @@ for (const width of [1440, 390]) {
     await expect(listener).not.toBeVisible();
     await settledTask(host);
     await expect(host.getByRole("heading", { name: "Setup server", level: 1, exact: true })).toBeFocused();
-    await expect(setup.getByRole("link", { name: "创建转发路径", exact: true })).toBeVisible();
+    await expect(setup.getByRole("link", { name: "创建线路", exact: true })).toBeVisible();
     await coreOpener.click();
     await expect(core.getByText("Setup listener", { exact: true })).toBeVisible();
     const listenerRecords = await read(page.request, "/managed-endpoints");
@@ -171,9 +171,9 @@ for (const width of [1440, 390]) {
     expect(listenerRecords).toHaveLength(1);
     expect(listenerRecords[0]).toMatchObject({ instanceId: cores[0].id, name: "Setup listener", connection: { protocol: "socks", host: "0.0.0.0", port: 1080 } });
     await expect(core.getByText("尚未下发任务", { exact: true })).toBeVisible();
-    const paths = core.getByRole("link", { name: "用 Setup listener 创建转发路径", exact: true });
+    const paths = core.getByRole("link", { name: "用 Setup listener 创建线路", exact: true });
     await paths.scrollIntoViewIfNeeded();
-    await expect(core.getByText("保存监听端点不会修改节点。转发路径需另行检查并确认应用。", { exact: true })).toBeVisible();
+    await expect(core.getByText("保存端点不会立即重启节点；在「线路」中确认应用后自动编译下发。", { exact: true })).toBeVisible();
     await capture(page, info, `listener-path-continuation-${width}`, core);
     await core.getByRole("button", { name: "返回 Setup server", exact: true }).click();
     await settledTask(host);
@@ -181,66 +181,38 @@ for (const width of [1440, 390]) {
     await coreOpener.click();
     await expect(core.getByText("尚未下发任务", { exact: true })).toBeVisible();
     await core.getByRole("button", { name: "返回 Setup server", exact: true }).click();
-    const createPath = setup.getByRole("link", { name: "创建转发路径", exact: true });
-    await expect(createPath).toHaveAttribute("href", `#routes?entryEndpoint=${listenerRecords[0].id}&returnHost=${cores[0].hostId}&returnInstance=${cores[0].id}`);
-    // Keep the next action in the reading area rather than flush against the
-    // mobile viewport edge, where a legitimate save notification may remain.
+    const createPath = setup.getByRole("link", { name: "创建线路", exact: true });
+    await expect(createPath).toHaveAttribute("href", `#published-routes?entryEndpoint=${listenerRecords[0].id}`);
     await createPath.evaluate((element) => element.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" }));
     await capture(page, info, `server-actionable-setup-${width}`, setup, [createPath]);
     await createPath.click();
-    const pathEditor = page.getByRole("region", { name: "新建转发路径", exact: true });
+    const pathEditor = page.getByRole("region", { name: "新建线路", exact: true });
     await expect(pathEditor).toBeVisible();
-    const configureEntry = pathEditor.getByRole("button", { name: "配置第 1 跳 Setup listener", exact: true });
-    await expect(configureEntry).toHaveAttribute("aria-expanded", "false");
-    await configureEntry.click();
-    await expect(pathEditor.getByRole("combobox", { name: "第 1 跳服务器", exact: true })).toHaveText("Setup server");
-    await expect(pathEditor.getByRole("combobox", { name: "第 1 跳端点", exact: true })).toContainText("Setup listener");
-    await expect(pathEditor.getByRole("region", { name: "路径摘要" })).toContainText("客户端 → Setup listener → 目标");
-    await expect(pathEditor.getByRole("combobox", { name: "第 2 跳服务器", exact: true })).toHaveCount(0);
-    await pathEditor.getByLabel("转发路径名称", { exact: true }).fill("Unsaved contextual path");
+    await expect(pathEditor.getByLabel("线路名称", { exact: true })).toHaveValue("Setup listener");
+    await expect(pathEditor.getByRole("combobox", { name: "入口端点服务器", exact: true })).toHaveText("Setup server");
+    await expect(pathEditor.getByRole("combobox", { name: "入口端点端点", exact: true })).toContainText("Setup listener");
+    await pathEditor.getByLabel("线路名称", { exact: true }).fill("Unsaved contextual path");
     await capture(page, info, `listener-prefilled-path-${width}`, pathEditor);
-    const appendHop = pathEditor.getByRole("button", { name: "添加下一跳", exact: true });
+    const appendHop = pathEditor.getByRole("button", { name: "添加中转跳", exact: true });
     await appendHop.click();
-    const nextServer = pathEditor.getByRole("combobox", { name: "第 2 跳服务器", exact: true });
-    const nextEndpoint = pathEditor.getByRole("combobox", { name: "第 2 跳端点", exact: true });
-    // The next hop is added only by an explicit choice. No
-    // endpoint is selected and the contextual draft remains unsaved.
+    const nextServer = pathEditor.getByRole("combobox", { name: "出口端点（第 2 跳）服务器", exact: true });
+    const nextEndpoint = pathEditor.getByRole("combobox", { name: "出口端点（第 2 跳）端点", exact: true });
     await nextEndpoint.scrollIntoViewIfNeeded();
     await expect(nextServer).toHaveText("选择服务器");
     await expect(nextEndpoint).toHaveText("先选择服务器");
     await expect(nextEndpoint).toBeDisabled();
-    await expect(pathEditor.getByRole("region", { name: "路径摘要" })).toContainText("第 2 跳（待选择）");
-    await expect(pathEditor.getByRole("button", { name: "保存草稿", exact: true })).toBeDisabled();
     await capture(page, info, `listener-prefilled-next-hop-${width}`, pathEditor, [nextServer, nextEndpoint]);
-    expect(await read(page.request, "/server-deployments")).toEqual([]);
-    const backToServer = pathEditor.getByRole("link", { name: "返回原服务器", exact: true });
-    await backToServer.click();
-    let discardPath = page.getByRole("alertdialog", { name: "放弃未保存的修改？", exact: true });
+    expect(await read(page.request, "/forwarding-paths")).toEqual([]);
+    await pathEditor.getByRole("button", { name: "返回", exact: true }).click();
+    let discardPath = page.getByRole("alertdialog", { name: "放弃未保存的线路修改？", exact: true });
     await discardPath.getByRole("button", { name: "继续编辑", exact: true }).click();
-    await expect(pathEditor.getByLabel("转发路径名称", { exact: true })).toHaveValue("Unsaved contextual path");
-    await backToServer.click();
-    discardPath = page.getByRole("alertdialog", { name: "放弃未保存的修改？", exact: true });
-    await discardPath.getByRole("button", { name: "放弃修改并离开", exact: true }).click();
-    await expect(core).toBeVisible();
-    await expect(core.getByText("Setup listener", { exact: true })).toBeVisible();
-    await capture(page, info, `contextual-server-return-${width}`, core);
-    await expect(page.getByRole("dialog")).toHaveCount(0);
-    await expect(page).toHaveURL(new RegExp(`#servers\\?host=${cores[0].hostId}&instance=${cores[0].id}$`));
-    // Back reopens a new unsaved draft from the same explicit endpoint identity,
-    // not a previously saved/applied route or a replayed write.
-    await page.goBack();
-    await expect(pathEditor).toBeVisible();
-    await expect(configureEntry).toHaveAttribute("aria-expanded", "false");
-    await configureEntry.click();
-    await expect(pathEditor.getByRole("combobox", { name: "第 1 跳端点", exact: true })).toContainText("Setup listener");
-    await page.goForward();
-    discardPath = page.getByRole("alertdialog", { name: "放弃未保存的修改？", exact: true });
-    await discardPath.getByRole("button", { name: "放弃修改并离开", exact: true }).click();
-    await expect(core).toBeVisible();
+    await expect(pathEditor.getByLabel("线路名称", { exact: true })).toHaveValue("Unsaved contextual path");
+    await pathEditor.getByRole("button", { name: "返回", exact: true }).click();
+    discardPath = page.getByRole("alertdialog", { name: "放弃未保存的线路修改？", exact: true });
+    await discardPath.getByRole("button", { name: "放弃修改", exact: true }).click();
+    await expect(pathEditor).toBeHidden();
+    await expect(page.getByRole("heading", { name: "线路", level: 1, exact: true })).toBeVisible();
     expect(mutations).toEqual(["POST /api/hosts", "POST /api/core-instances", "POST /api/managed-endpoints"]);
-    expect(await read(page.request, "/server-deployments")).toEqual([]);
+    expect(await read(page.request, "/forwarding-paths")).toEqual([]);
   });
 }
-
-
-

@@ -508,6 +508,16 @@ func principalCredentialIdentityKey(protocol string, cred domain.PrincipalCreden
 	return ""
 }
 
+func issuedPrincipalCredentialIdentityKey(protocol string, cred domain.PrincipalCredential) string {
+	if key := principalCredentialIdentityKey(protocol, cred); key != "" {
+		return key
+	}
+	if cred.UUID != "" {
+		return strings.ToLower(cred.UUID)
+	}
+	return "password:" + cred.Password
+}
+
 func scopedSharedRuleID(pathID, ruleID string, used map[string]bool) string {
 	if ruleID != "" && domain.ValidID(ruleID) && !used[ruleID] {
 		used[ruleID] = true

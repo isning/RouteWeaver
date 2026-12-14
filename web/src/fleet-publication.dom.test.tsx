@@ -233,7 +233,7 @@ it("threads the pending target into the standalone Fleet planner rather than all
   ).toBe(true);
   expect(
     screen.getByRole("link", { name: "确认该次提交结果" }).getAttribute("href"),
-  ).toBe("#published-routes");
+  ).toBe("#routes");
   expect(calls.filter((c) => c.url.endsWith("/preview"))).toHaveLength(0);
 });
 it("keeps Stop available but disables switching its reviewed plan to Configure for the unresolved target", async () => {

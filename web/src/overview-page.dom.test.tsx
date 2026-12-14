@@ -149,7 +149,7 @@ function mount(fail = false, shell = false, namesFail = false, connections?: unk
               limits: {
                 onlineIpLimit: 4,
                 connectionLimit: 10,
-                entryRateBps: 100000000,
+                entryRateBps: 12500000,
               },
             });
       return json([]);

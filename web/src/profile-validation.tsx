@@ -121,12 +121,17 @@ export function ProfileValidationNotice({ error, ir, onRepair, publicationTarget
     // This exact renderer rejection belongs to the selected existing output,
     // not the profile's preview preference. Unknown errors retain their normal
     // presentation; no capability, option or target is changed here.
-    if (publicationTarget?.adapterId === "mihomo" && publicationTarget.version &&
+    const tunUnsupportedLabel = publicationTarget?.adapterId === "xray"
+        ? "Xray"
+        : publicationTarget?.adapterId === "mihomo"
+            ? "Mihomo"
+            : null;
+    if (tunUnsupportedLabel && publicationTarget?.version &&
         error instanceof APIError && error.status === 422 && record(error.details) &&
         error.details.detail === "RUNTIME_OPTION_UNSUPPORTED: runtime.tun" &&
         error.message === error.details.detail) {
         return <ErrorNotice error={error} presentation={{
-            title: `无法为 Mihomo ${publicationTarget.version} 生成 TUN 配置`,
+            title: `无法为 ${tunUnsupportedLabel} ${publicationTarget.version} 生成 TUN 配置`,
             recovery: ir
                 ? "请取消检查，回到“运行设置”关闭 TUN 后重新检查。草稿内容已保留，已发布内容未改变。"
                 : "此订阅暂不支持发布 TUN 配置。已发布内容未改变。请取消检查，确认关联配置的 TUN 设置，或另选支持生成 TUN 配置的客户端订阅。",

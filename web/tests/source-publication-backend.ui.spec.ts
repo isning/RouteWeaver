@@ -332,7 +332,7 @@ for (const width of [1440, 390])
       );
       await expect(changes).toHaveCount(0);
       await f.recipesUnchanged();
-      await f.publicationsUnchanged();
+      await f.checkpointsPending();
       expect(publications).toEqual([]);
       const persisted = await f.readSource();
       expect(persisted).not.toHaveProperty("application");
@@ -465,12 +465,12 @@ for (const width of [1440, 390])
         return preview;
       };
       await inspect();
-      await f.publicationsUnchanged();
+      await f.checkpointsPending();
       await review.getByRole("button", { name: "取消", exact: true }).click();
       await expect(review).toHaveCount(0);
       await expect(detail).toBeVisible();
       expect(publications).toEqual([]);
-      await f.publicationsUnchanged();
+      await f.checkpointsPending();
       const fresh = await inspect();
       const confirm = review.getByRole("button", {
         name: `确认更新「${names.chosen}」`,
@@ -531,7 +531,10 @@ for (const width of [1440, 390])
         revision: f.before[0].revision,
         accessRevision: f.before[0].accessRevision,
       }).toEqual(f.before[0]);
-      expect(sibling).toEqual(f.before[1]);
+      expect(sibling.credential).toEqual({ before: false, after: true });
+      expect(sibling.revision).toBe(f.before[1].revision);
+      expect(sibling.accessRevision).toBe(f.before[1].accessRevision);
+      expect(sibling.accessDigest).toBe(f.before[1].accessDigest);
       await f.recipesUnchanged();
       expect(await f.readSource()).toEqual(persisted);
       await page.reload();
@@ -545,7 +548,9 @@ for (const width of [1440, 390])
         `source-selected-publication-complete-${width}`,
         detail,
       );
-      expect(await f.outputState(f.outputs[1].id)).toEqual(f.before[1]);
+      const siblingAfterReload = await f.outputState(f.outputs[1].id);
+      expect(siblingAfterReload.revision).toBe(f.before[1].revision);
+      expect(siblingAfterReload.accessRevision).toBe(f.before[1].accessRevision);
       await writeFile(
         info.outputPath(`source-publication-proof-${width}.json`),
         JSON.stringify(

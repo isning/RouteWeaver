@@ -58,7 +58,6 @@ type Descriptor struct {
 
 type Staged struct {
 	nativeReceipt *nativeValidationReceipt
-	previousOwner *ProcessSupervisor
 	Desired       Desired
 	Directory     string
 	Root          string

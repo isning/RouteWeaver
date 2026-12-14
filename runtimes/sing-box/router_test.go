@@ -416,3 +416,72 @@ func TestOpenFlowDiscardsGrantOnInvalidLease(t *testing.T) {
 		t.Fatalf("expected lease release for lease-bad-route, got %v", gotReleased)
 	}
 }
+
+type gatedWriteConn struct {
+	net.Conn
+	delivered chan struct{}
+	release   chan struct{}
+}
+
+func (g *gatedWriteConn) Write(p []byte) (int, error) {
+	close(g.delivered)
+	<-g.release
+	return len(p), nil
+}
+
+func TestMeteredWriteCommitsBeforePeerReceivesPayload(t *testing.T) {
+	rctx, rcancel := context.WithCancel(context.Background())
+	defer rcancel()
+	binding := entrypolicy.Binding{
+		EntryID:    "entry-1",
+		AccountID:  "acct-1",
+		RouteID:    "route-1",
+		SubjectID:  "subj-1",
+		InboundTag: "in-1",
+	}
+	rt := &Runtime{
+		ctx:       rctx,
+		cancel:    rcancel,
+		admission: &stubAdmission{},
+		revoked:   make(map[string]bool),
+		flows:     make(map[*flow]struct{}),
+		buckets:   make(map[string]*rateBucket),
+		counters: map[string]*counter{
+			"in-1\x00subj-1": {epoch: "ep-1", binding: binding},
+		},
+	}
+	f := &flow{
+		ctx:           rctx,
+		cancel:        rcancel,
+		runtime:       rt,
+		binding:       binding,
+		bucket:        newRateBucket(0),
+		budgetChanged: make(chan struct{}),
+		renewNow:      make(chan struct{}, 1),
+	}
+	c1, c2 := net.Pipe()
+	defer c1.Close()
+	defer c2.Close()
+
+	gated := &gatedWriteConn{
+		Conn:      c1,
+		delivered: make(chan struct{}),
+		release:   make(chan struct{}),
+	}
+	mc := &meteredConn{raw: gated, flow: f}
+	done := make(chan error, 1)
+	go func() {
+		_, err := mc.Write([]byte("pipe-ipc-ok"))
+		done <- err
+	}()
+
+	<-gated.delivered
+	snap := rt.Snapshot()
+	close(gated.release)
+	if err := <-done; err != nil {
+		t.Fatalf("meteredConn.Write failed: %v", err)
+	}
+	if len(snap.Counters) != 1 || snap.Counters[0].DownloadBytes != 11 {
+		t.Fatalf("expected Snapshot DownloadBytes=11 before raw.Write returns, got %#v", snap.Counters)
+	}
+}

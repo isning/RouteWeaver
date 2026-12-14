@@ -39,11 +39,14 @@ async function setup(page: Page, refreshJourney = false) {
       createdAt: "2026-11-04T10:00:00Z",
     }],
     "/api/me/resources": [{
-      id: "retained-rules", name: "已接纳的规则文件", revision: "1",
-      format: "mihomo-yaml", behavior: "domain", location: "inline",
-      updatePolicy: "pinned", acceptedVersion: "accepted-1",
+      id: "retained-rules", name: "已接纳的规则文件",
+      formats: [{
+        format: "mihomo-yaml", behavior: "domain", location: "local",
+        revision: "1", acceptedVersion: "accepted-1", sizeBytes: 2450,
+      }],
+      updatePolicy: "pinned",
       revisionToken: "rw1_retained_initial",
-      sizeBytes: 2450, canRefresh: true, refreshStatus: refreshJourney ? "accepted" : "failed",
+      canRefresh: true, refreshStatus: refreshJourney ? "accepted" : "failed",
       visibility: "private",
     }],
   };
@@ -206,7 +209,7 @@ for (const width of [1440, 390]) {
     await hasErrorTone(fullReason);
     await expect(page.getByText("随配置打包", { exact: true })).toBeVisible();
     const row = page.getByRole("row").filter({ has: page.getByText("已接纳的规则文件", { exact: true }) });
-    await startsNearRowTop(row);
+    await startsNearRowTop(row, 5);
     await expect(page.getByRole("columnheader", { name: "操作", exact: true })).toBeVisible();
     const trigger = row.getByRole("button", { name: "更多操作 已接纳的规则文件", exact: true });
     const refresh = page.getByRole("menuitem", { name: "刷新文件", exact: true });

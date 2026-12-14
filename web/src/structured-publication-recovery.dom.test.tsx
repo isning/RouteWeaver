@@ -67,6 +67,13 @@ function mount(options: {
   return { requests, profile, output };
 }
 
+it("explains the checked Xray TUN rejection with the target version", async () => {
+  mount({ editable: true, adapterId: "xray" });
+  const dialog = await screen.findByRole("dialog", { name: "检查订阅更新「工作电脑」" });
+  await within(dialog).findByText("无法为 Xray 1.19.32 生成 TUN 配置");
+  expect(within(dialog).getByRole("button", { name: "确认更新「工作电脑」" })).toHaveProperty("disabled", true);
+});
+
 it.each([true, false])("explains the checked Mihomo TUN rejection without changing intent or publishing (editable=%s)", async (editable) => {
   const { requests, profile, output } = mount({ editable });
   const dialog = await screen.findByRole("dialog", { name: "检查订阅更新「工作电脑」" });

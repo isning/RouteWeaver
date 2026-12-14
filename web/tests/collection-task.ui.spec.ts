@@ -863,7 +863,7 @@ for (const abnormal of ["candidate", "failed"] as const) {
     if (abnormal === "candidate") {
       await expect(review.getByLabel("来源检查摘要")).toBeFocused();
       await expect(review).toContainText(sourceName);
-      await expect(review).toContainText("应用后将移除这个来源的全部选项");
+      await expect(review).toContainText("确认后将清空此来源下的全部节点");
       await expect(
         review.getByRole("button", { name: "应用更新", exact: true }),
       ).toBeEnabled();

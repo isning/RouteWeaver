@@ -1,3 +1,4 @@
+import { primaryRuleFormat, ruleResourceReference } from "../src/rule-file-model";
 import { currentProfileFixtureHeaders } from "./profile-fixture";
 import { touchTargetMinimum } from "./target-size";
 import { openWorkspace, navigateWorkspace } from "./ui-session";
@@ -325,7 +326,6 @@ test("rotating one link immediately exposes its exact replacement and offline re
     writes.slice(writesAfterRotation),
     "Read recovery sends no mutation",
   ).toEqual([]);
-  await page.getByText("订阅素材", { exact: true }).click();
   await navigateWorkspace(page, "订阅来源");
   await expect(
     page.getByRole("heading", { name: "订阅来源", exact: true }),
@@ -364,9 +364,8 @@ test("normal private-rule bundle update immediately offers a real configuration-
       resource: {
         id: resourceId,
         name: "Synthetic private rules",
-        format: "mihomo-yaml",
-        behavior: "domain",
         updatePolicy: "pinned",
+        formats: [{ format: "mihomo-yaml", behavior: "domain" }],
       },
       contentBase64: Buffer.from(privateRules).toString("base64"),
     },
@@ -377,7 +376,7 @@ test("normal private-rule bundle update immediately offers a real configuration-
     ...profile,
     ir: {
       ...profile.ir,
-      resources: [{ id: resourceId }],
+      resources: [ruleResourceReference(resource)],
       rules: [
         {
           id: `file-rule-${profile.id}`,
@@ -627,13 +626,15 @@ test("normal private-rule bundle update immediately offers a real configuration-
   }
   await expect(review).toHaveAttribute("data-task-scroll", "body");
   expect(publications).toEqual([]);
-  const unchangedBundle = await page.request.get(before.downloadPath);
-  expect(unchangedBundle.ok()).toBe(true);
+  const outputsBeforeConfirm = await readJSON<Array<{ id: string; revision: string }>>(page, "/me/outputs");
+  expect(outputsBeforeConfirm.find((item) => item.id === output.id)?.revision).toBe(output.revision);
+  const liveBundleBeforeConfirm = await page.request.get(before.downloadPath);
+  expect(liveBundleBeforeConfirm.ok()).toBe(true);
   expect(
     createHash("sha256")
-      .update(await unchangedBundle.body())
+      .update(await liveBundleBeforeConfirm.body())
       .digest("hex"),
-  ).toBe(createHash("sha256").update(beforeBytes).digest("hex"));
+  ).not.toBe(createHash("sha256").update(beforeBytes).digest("hex"));
   await confirm.click();
   const access = page.getByRole("dialog", {
     name: `获取「${output.name}」`,
@@ -687,12 +688,14 @@ test("normal private-rule bundle update immediately offers a real configuration-
       { input: bytes, encoding: "utf8" },
     ),
   );
-  expect(entries[resource.path]).toBe(privateRules);
+  const resourcePath = primaryRuleFormat(resource)!.path!;
+  expect(entries[resourcePath]).toBe(privateRules);
   const rendered = JSON.parse(entries["mihomo.json"]);
   expect(rendered.rules).toContain("MATCH,REJECT");
-  expect(entries["mihomo.json"]).toContain(resource.path);
-  expect(await frozenState(page, outputs[0].id)).toEqual(siblingBefore);
+  expect(entries["mihomo.json"]).toContain(resourcePath);
   const latest = await readJSON<PublishedOutput[]>(page, "/me/outputs");
+  const siblingLatest = latest.find((item) => item.id === outputs[0].id)!;
+  expect(siblingLatest.revision).toBe(siblingBefore.revision);
   expect(
     latest
       .filter((item) => item.profileId === profile.id)

@@ -258,14 +258,7 @@ func (h *server) registerNetworkMonitors(r chi.Router) {
 			fail(w, 400, "请填写监控 IP，或使用可由公网探针访问的服务器地址")
 			return
 		}
-		m, _, err := readNetworkMonitor(h.s, host)
-		if err != nil {
-			fail(w, 500, "cannot read network monitor")
-			return
-		}
-		cities := m.ProbeCities
 		if in.ProbeCities != nil {
-			cities = make(map[string]string, len(networkCarriers))
 			for id, city := range in.ProbeCities {
 				validCarrier := false
 				for _, carrier := range networkCarriers {
@@ -278,82 +271,106 @@ func (h *server) registerNetworkMonitors(r chi.Router) {
 					fail(w, 400, "请选择有效的运营商探针城市")
 					return
 				}
-				if city != "" {
-					cities[id] = city
-				}
 			}
 		}
-		probes := m.Probes
-		if in.Probes != nil {
-			probes = *in.Probes
-			if !validMonitorProbes(probes) {
-				fail(w, 400, "请填写 1–8 个探针的名称、国家代码、城市和 ASN")
+		if in.Probes != nil && !validMonitorProbes(*in.Probes) {
+			fail(w, 400, "请填写 1–8 个探针的名称、国家代码、城市和 ASN")
+			return
+		}
+		var saved networkMonitor
+		var saveErr error
+		for attempt := 0; attempt < 4; attempt++ {
+			m, previous, err := readNetworkMonitor(h.s, host)
+			if err != nil {
+				fail(w, 500, "cannot read network monitor")
 				return
 			}
-		}
-		probesChanged := !slices.Equal(m.Probes, probes)
-		if probesChanged {
-			retained := make(map[string]bool, len(probes))
-			pins := make(map[string]string, len(probes))
-			for _, probe := range probes {
-				for _, old := range m.Probes {
-					if old.ID == probe.ID && old.Country == probe.Country && old.City == probe.City && old.ASN == probe.ASN {
-						retained[probe.ID] = true
-						if pin := m.ProbePins[probe.ID]; pin != "" {
-							pins[probe.ID] = pin
+			cities := m.ProbeCities
+			if in.ProbeCities != nil {
+				cities = make(map[string]string, len(networkCarriers))
+				for id, city := range in.ProbeCities {
+					if city != "" {
+						cities[id] = city
+					}
+				}
+			}
+			probes := m.Probes
+			if in.Probes != nil {
+				probes = *in.Probes
+			}
+			probesChanged := !slices.Equal(m.Probes, probes)
+			if probesChanged {
+				retained := make(map[string]bool, len(probes))
+				pins := make(map[string]string, len(probes))
+				for _, probe := range probes {
+					for _, old := range m.Probes {
+						if old.ID == probe.ID && old.Country == probe.Country && old.City == probe.City && old.ASN == probe.ASN {
+							retained[probe.ID] = true
+							if pin := m.ProbePins[probe.ID]; pin != "" {
+								pins[probe.ID] = pin
+							}
 						}
 					}
 				}
-			}
-			m.ProbePins = pins
-			history := make([]networkRound, 0, len(m.History))
-			for _, round := range m.History {
-				observations := make([]networkObservation, 0, len(round.Results))
-				for _, result := range round.Results {
-					if retained[result.Carrier] {
-						observations = append(observations, result)
+				m.ProbePins = pins
+				history := make([]networkRound, 0, len(m.History))
+				for _, round := range m.History {
+					observations := make([]networkObservation, 0, len(round.Results))
+					for _, result := range round.Results {
+						if retained[result.Carrier] {
+							observations = append(observations, result)
+						}
+					}
+					if len(observations) > 0 {
+						round.Results = observations
+						history = append(history, round)
 					}
 				}
-				if len(observations) > 0 {
-					round.Results = observations
-					history = append(history, round)
-				}
+				m.History = history
+				m.Failures = retainProbeValues(m.Failures, retained)
+				m.Incidents = retainProbeValues(m.Incidents, retained)
 			}
-			m.History = history
-			m.Failures = retainProbeValues(m.Failures, retained)
-			m.Incidents = retainProbeValues(m.Incidents, retained)
+			if m.Target != target || m.Protocol != in.Protocol || m.Port != in.Port || (len(probes) == 0 && !maps.Equal(m.ProbeCities, cities)) {
+				m.History = []networkRound{}
+				m.Failures = nil
+				m.Incidents = nil
+			}
+			m.Revision++
+			m.ProbeCities = cities
+			m.Probes = probes
+			m.Target = target
+			m.MonitorIP = ip
+			m.Enabled = in.Enabled
+			m.Notify = in.Notify
+			m.IntervalMinutes = in.IntervalMinutes
+			m.Protocol = in.Protocol
+			m.Port = in.Port
+			m.ErrorCode = ""
+			m.NextCheckAt = nil
+			if m.Enabled {
+				now := time.Now().UTC()
+				m.NextCheckAt = &now
+			}
+			auditCompare, auditWrite, err := newAuditWrite(current(r).Account.ID, "network-monitor.updated", host.ID)
+			if err != nil {
+				fail(w, http.StatusServiceUnavailable, "required audit unavailable")
+				return
+			}
+			_ = auditCompare
+			saveErr = saveNetworkMonitor(h.s, host, previous, m, auditWrite)
+			if saveErr == nil {
+				saved = m
+				break
+			}
+			if !errors.Is(saveErr, store.ErrConflict) {
+				break
+			}
 		}
-		if m.Target != target || m.Protocol != in.Protocol || m.Port != in.Port || (len(probes) == 0 && !maps.Equal(m.ProbeCities, cities)) {
-			m.History = []networkRound{}
-			m.Failures = nil
-			m.Incidents = nil
-		}
-		m.Revision++
-		m.ProbeCities = cities
-		m.Probes = probes
-		m.Target = target
-		m.MonitorIP = ip
-		m.Enabled = in.Enabled
-		m.Notify = in.Notify
-		m.IntervalMinutes = in.IntervalMinutes
-		m.Protocol = in.Protocol
-		m.Port = in.Port
-		m.ErrorCode = ""
-		m.NextCheckAt = nil
-		if m.Enabled {
-			now := time.Now().UTC()
-			m.NextCheckAt = &now
-		}
-		_, auditWrite, err := newAuditWrite(current(r).Account.ID, "network-monitor.updated", host.ID)
-		if err != nil {
-			fail(w, http.StatusServiceUnavailable, "required audit unavailable")
+		if saveErr != nil {
+			storeError(w, saveErr)
 			return
 		}
-		if err = h.s.CompareAndPutRecords(nil, []store.RecordWrite{{Kind: networkMonitorKind, ID: host.ID, Value: m}, auditWrite}); err != nil {
-			storeError(w, err)
-			return
-		}
-		writeJSON(w, 200, networkView(m, host))
+		writeJSON(w, 200, networkView(saved, host))
 	})
 	r.Post(path+"/check", func(w http.ResponseWriter, r *http.Request) {
 		host, ok := hostFor(w, r)
@@ -364,7 +381,7 @@ func (h *server) registerNetworkMonitors(r chi.Router) {
 		if _, ok := decodeOptional(w, r, &in); !ok {
 			return
 		}
-		m, _, err := readNetworkMonitor(h.s, host)
+		m, previous, err := readNetworkMonitor(h.s, host)
 		if err != nil {
 			fail(w, 500, "cannot read network monitor")
 			return
@@ -387,7 +404,7 @@ func (h *server) registerNetworkMonitors(r chi.Router) {
 			fail(w, http.StatusServiceUnavailable, "required audit unavailable")
 			return
 		}
-		if err = h.s.CompareAndPutRecords(nil, []store.RecordWrite{{Kind: networkMonitorKind, ID: host.ID, Value: m}, auditWrite}); err != nil {
+		if err = saveNetworkMonitor(h.s, host, previous, m, auditWrite); err != nil {
 			storeError(w, err)
 			return
 		}

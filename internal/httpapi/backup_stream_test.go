@@ -33,7 +33,7 @@ func TestBackupMultipartLargeArchiveAndEndpointDeadlines(t *testing.T) {
 	}
 	token := "012345678901234567890123456789012345"
 	restoreDir := t.TempDir()
-	srv := httptest.NewUnstartedServer(httpapi.NewWithOptions(s, render.Default(), httpapi.Options{AdminToken: token, BackupRestoreDir: restoreDir, BackupRestoreKey: bytes.Repeat([]byte{72}, 32), BackupLimits: backup.Limits{Duration: 30 * time.Second}}))
+	srv := httptest.NewUnstartedServer(httpapi.NewWithOptions(s, render.Default(), httpapi.Options{AdminToken: token, BackupRestoreDir: restoreDir, BackupRestoreKey: bytes.Repeat([]byte{72}, 32), BackupLimits: backup.Limits{Duration: 90 * time.Second}}))
 	srv.Config.ReadTimeout = 50 * time.Millisecond
 	srv.Config.WriteTimeout = 50 * time.Millisecond
 	srv.Start()

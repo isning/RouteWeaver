@@ -74,10 +74,6 @@ import {
 import { useUnsavedChanges } from "./navigation";
 import { useWorkspaceViewEntry } from "./useWorkspaceViewEntry";
 import {
-  ProfileDraftConflict,
-  profileDraftChanged,
-} from "./ProfileDraftConflict";
-import {
   useId,
   useLayoutEffect,
   useEffect,
@@ -181,7 +177,6 @@ export function ProfileEditor({
   } | null>(null);
   const [persisted, setPersisted] = useState(!isNew);
   const [saved, setSaved] = useState(false);
-  const [draftConflict, setDraftConflict] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
   // A suspended review owns its last ready payload and target selection.
   // Incomplete editor intent must never unmount that session or resume it.
@@ -616,11 +611,14 @@ export function ProfileEditor({
     review?.close();
   };
   useLayoutEffect(() => () => closeLocalDiscardReview(), []);
+  const editorBusy = save.isPending || quickPublishing;
   useUnsavedChanges(
-    changed || codeDirty || !!groupTask || save.isPending,
-    save.isPending
-      ? "草稿正在保存，离开不会取消已发送的请求。请返回后检查保存结果。"
-      : undefined,
+    changed || codeDirty || !!groupTask || editorBusy,
+    quickPublishing
+      ? "正在保存并发布订阅，离开不会取消已发送的请求。请返回后检查发布结果。"
+      : save.isPending
+        ? "草稿正在保存，离开不会取消已发送的请求。请返回后检查保存结果。"
+        : undefined,
     closeLocalDiscardReview,
   );
   const inspect = useMutation({
@@ -690,7 +688,7 @@ export function ProfileEditor({
     localDiscardReview.current = handle;
   };
   const close = () => {
-    if (submitting.current || save.isPending) return;
+    if (submitting.current || editorBusy) return;
     if (sourceOwner.current) {
       message.info("请先完成或关闭来源编辑，当前输入会保留。");
       return;
@@ -2001,7 +1999,7 @@ export function ProfileEditor({
                   className="size-3.5 shrink-0 transition-transform group-open:rotate-180"
                 />
               </summary>
-              <div className="absolute left-0 z-20 mt-2 w-72 rounded-lg border bg-popover p-3 text-popover-foreground shadow-md sm:left-auto sm:right-0">
+              <div className="absolute right-0 z-20 mt-2 hidden w-[min(18rem,calc(100vw-2rem))] rounded-lg border bg-popover p-3 text-popover-foreground shadow-md group-open:block">
                 {!outputs.isPending &&
                   !outputs.isError &&
                   (linkedOutputs.length ? (
@@ -2051,22 +2049,24 @@ export function ProfileEditor({
             <span
               aria-hidden="true"
               className={`size-1.5 rounded-full ${
-                save.isPending
+                editorBusy
                   ? "bg-warning animate-pulse"
                   : !persisted || changed || codeDirty
                     ? "bg-warning"
                     : "bg-success"
               }`}
             />
-            {save.isPending
-              ? "正在保存草稿，请等待结果。"
-              : saved && !codeDirty
-              ? "草稿已保存"
-              : codeDirty
-                ? "JSON 修改尚未应用"
-                : !persisted || changed
-                  ? "草稿尚未保存"
-                  : "已保存草稿"}
+            {quickPublishing
+              ? "正在保存并发布订阅，请等待结果。"
+              : save.isPending
+                ? "正在保存草稿，请等待结果。"
+                : saved && !codeDirty
+                  ? "草稿已保存"
+                  : codeDirty
+                    ? "JSON 修改尚未应用"
+                    : !persisted || changed
+                      ? "草稿尚未保存"
+                      : "已保存草稿"}
           </span>
           {/* Keep commands in their own node: a live status sibling must not
               make modal isolation hide each command individually. */}
@@ -2075,9 +2075,9 @@ export function ProfileEditor({
             className="whitespace-nowrap"
             leadingIcon={<SaveOutlined aria-hidden="true" />}
             aria-label="保存草稿"
-            aria-busy={save.isPending}
+            aria-busy={save.isPending && !quickPublishing}
             onClick={async () => {
-              if (submitting.current || sourceOwner.current || draftConflict)
+              if (submitting.current || sourceOwner.current || editorBusy)
                 return;
               setError(null);
               if (!checkDestinations()) return;
@@ -2093,20 +2093,19 @@ export function ProfileEditor({
             disabled={
               !draft.name.trim() ||
               codeDirty ||
-              save.isPending ||
-              draftConflict ||
+              editorBusy ||
               !!sourceTask ||
               unavailableSources.length > 0
             }
             variant="outline"
-            pending={!!save.isPending}
+            pending={!!save.isPending && !quickPublishing}
           >
             保存草稿
           </ActionButton>
           {isNew && setupStep < 3 && (
             <ActionButton
               className="whitespace-nowrap"
-              disabled={save.isPending || !!sourceTask}
+              disabled={editorBusy || !!sourceTask}
               onClick={() => {
                 setSetupStep(setupStep + 1);
                 setTab(setupStep === 1 ? "rules" : "inspection");
@@ -2119,17 +2118,16 @@ export function ProfileEditor({
             className="whitespace-nowrap"
             hidden={isNew && setupStep < 3}
             aria-label={!persisted || changed ? "保存并检查" : "检查发布"}
-            aria-busy={save.isPending}
+            aria-busy={save.isPending && !quickPublishing}
             disabled={
               !draft.name.trim() ||
               codeDirty ||
-              save.isPending ||
-              draftConflict ||
+              editorBusy ||
               !!sourceTask ||
               unavailableSources.length > 0
             }
             onClick={async () => {
-              if (submitting.current || sourceOwner.current || draftConflict)
+              if (submitting.current || sourceOwner.current || editorBusy)
                 return;
               setError(null);
               if (!checkDestinations()) return;
@@ -2164,32 +2162,35 @@ export function ProfileEditor({
               disabled={
                 !draft.name.trim() ||
                 codeDirty ||
-                save.isPending ||
-                quickPublishing ||
-                draftConflict ||
+                editorBusy ||
                 !!sourceTask ||
                 unavailableSources.length > 0
               }
               onClick={async () => {
-                if (submitting.current || sourceOwner.current || draftConflict)
+                if (submitting.current || sourceOwner.current || editorBusy)
                   return;
                 setError(null);
                 if (!checkDestinations()) return;
                 submitting.current = true;
                 setQuickPublishing(true);
+                let publishedAny = false;
                 try {
                   if (!persisted || changed) await save.mutateAsync();
                   for (const output of publishedOutputs) {
                     await post<Output>(`/me/outputs/${output.id}/publish`, {});
+                    publishedAny = true;
                     invalidateOutputPublication(client, output.id);
                   }
-                  client.invalidateQueries({ queryKey: ["outputs"] });
                   message.success(
                     `已保存并立即发布 ${publishedOutputs.length} 份订阅`,
                   );
                 } catch (err) {
                   setError(err instanceof Error ? err : new Error(String(err)));
+                  setErrorRevision(revision.current);
                 } finally {
+                  if (publishedAny) {
+                    void client.invalidateQueries({ queryKey: ["outputs"] });
+                  }
                   setQuickPublishing(false);
                   submitting.current = false;
                 }
@@ -2215,11 +2216,8 @@ export function ProfileEditor({
           </div>;
         })}
       </nav>}
-      {draftConflict && (
-        <ProfileDraftConflict profileID={draft.id} onClose={onClose} />
-      )}
       <ProfileValidationNotice
-        error={profileDraftChanged(error) ? null : error}
+        error={error}
         ir={draft.ir}
         onRepair={errorRevision === revision.current ? repairAction : undefined}
       />
@@ -2231,7 +2229,7 @@ export function ProfileEditor({
           </ActionButton>
         </div>
       )}
-      <div className="profile-editor-layout space-y-6" inert={save.isPending}>
+      <div className="profile-editor-layout space-y-6" inert={editorBusy}>
         <div className="profile-editor space-y-6">
           <section
             hidden={isNew && setupStep === 3}

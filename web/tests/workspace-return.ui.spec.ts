@@ -148,7 +148,7 @@ test("actual subscription search page and scroll survive materials detour withou
   );
   const before = await scrollY(page);
   await privacy(page, f.prefix);
-  await nav(page, "订阅素材", "订阅来源");
+  await nav(page, "订阅与分流", "订阅来源");
   await nav(page, "订阅与分流", "我的订阅");
   await expect(search(page)).toHaveValue(f.prefix);
   await expect(
@@ -240,7 +240,7 @@ test("Output owned Back Forward restores exact trigger and position; direct link
     origin + "/#subscriptions?profile=" + encodeURIComponent(f.profile.id),
   );
   await search(page).fill("no-match-in-memory");
-  await nav(page, "订阅素材", "订阅来源");
+  await nav(page, "订阅与分流", "订阅来源");
   // A same-document deep link re-enters the SAME remembered profile scope.
 
   await page.goto(
@@ -342,7 +342,7 @@ test("dirty native Back cancel preserves entry; paused routine auth defers confi
 }, info) => {
   await login(page);
   const initial = await proof(page);
-  await nav(page, "订阅素材", "订阅来源");
+  await nav(page, "订阅与分流", "订阅来源");
   await page
     .locator(".page-heading")
     .getByRole("button", { name: "添加来源", exact: true })

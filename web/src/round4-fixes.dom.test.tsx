@@ -182,34 +182,32 @@ describe("Round-4 frontend fixes", () => {
     expect(payload.target.upstreams["lis-1"].defaultFallback).toBeUndefined();
   });
 
-  it("SubscriptionPageLoader recovers on Retry after a transient chunk load failure", async () => {
+  it("SubscriptionPageLoader surfaces PageLoadError resource recovery and invokes workspace reload", async () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    const reload = vi.fn();
     let attempt = 0;
     vi.doMock("./Subscriptions", () => {
       attempt += 1;
-      if (attempt === 1) {
-        return Promise.reject(new Error("transient chunk failure"));
-      }
-      return {
-        SubscriptionsPage: () => <div data-testid="subs-loaded">Subscriptions Ready</div>,
-      };
+      return Promise.reject(new Error("transient chunk failure"));
     });
 
+    const { UIProviders } = await import("@/ui-patterns/providers");
+    const { PageBoundary } = await import("./PageBoundary");
     const { SubscriptionPageLoader } = await import("./SubscriptionPageLoader");
 
     render(
       <UIProviders>
-        <PageBoundary>
+        <PageBoundary reload={reload}>
           <SubscriptionPageLoader />
         </PageBoundary>
       </UIProviders>,
     );
 
-    const retryBtn = await screen.findByRole("button", { name: /重试|重新打开/ });
-    await userEvent.click(retryBtn);
-
-    expect(await screen.findByTestId("subs-loaded")).toBeTruthy();
-    expect(attempt).toBe(2);
+    expect(await screen.findByText("页面资源未能加载")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "重新打开页面" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "刷新工作空间" }));
+    expect(reload).toHaveBeenCalledOnce();
+    expect(attempt).toBe(1);
     consoleError.mockRestore();
   });
 

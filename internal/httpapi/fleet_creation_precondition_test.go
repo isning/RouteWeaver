@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"reflect"
 	"testing"
 
 	"routeweaver/internal/fleet"
@@ -146,5 +147,25 @@ func TestFleetGuardedCreationDoesNotBypassRequestSecurity(t *testing.T) {
 	}
 	if code, _, raw := req(t, operatorClient(), "GET", f.srv.URL+"/api/admin/fleet-batches/batch_secure", "", nil); code != 404 {
 		t.Fatalf("rejected request created a batch: %d %s", code, raw)
+	}
+}
+
+func TestFleetCreationNeverOverwritesOccupiedBatchLedger(t *testing.T) {
+	f := newFleetFixture(t)
+	input := reviewedFleetCreation(t, f, "batch_immutable_ledger")
+	if code, _, raw := createFleetWithCondition(t, f, input, "*"); code != 201 {
+		t.Fatalf("initial create: %d %s", code, raw)
+	}
+	before := requireOnlyPlannedFleetBatch(t, f.srv.URL, "batch_immutable_ledger")
+
+	mutated := reviewedFleetCreation(t, f, "batch_immutable_ledger")
+	mutated["leaseSeconds"] = 900
+	code, rejected, raw := createFleetWithCondition(t, f, mutated, "*")
+	if code != 412 || rejected["code"] != "FLEET_CREATION_CONFLICT" {
+		t.Fatalf("expected occupied batch ID conflict 412, got %d %s", code, raw)
+	}
+	after := requireOnlyPlannedFleetBatch(t, f.srv.URL, "batch_immutable_ledger")
+	if !reflect.DeepEqual(before, after) {
+		t.Fatalf("occupied ID retry mutated persisted fleet batch: before=%+v after=%+v", before, after)
 	}
 }

@@ -83,7 +83,7 @@ func (s *Store) HistoryCapacityInventory(ctx context.Context, limits BackupLimit
 		return HistoryCapacity{}, err
 	}
 	var path string
-	if e := s.db.QueryRowContext(ctx, `SELECT file FROM pragma_database_list WHERE name='main'`).Scan(&path); e != nil {
+	if e := s.readDB().QueryRowContext(ctx, `SELECT file FROM pragma_database_list WHERE name='main'`).Scan(&path); e != nil {
 		return HistoryCapacity{}, e
 	}
 	var allocated int64

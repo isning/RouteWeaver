@@ -87,6 +87,7 @@ async function fixture(
       if (
         request.method() === "GET" &&
         (url.pathname === "/" ||
+          ["/favicon.ico", "/theme-init.js", "/icons/app-192.png"].includes(url.pathname) ||
           /^\/assets\/[^/]+\.(?:js|css|woff2)$/.test(url.pathname))
       )
         return route.continue();
@@ -350,7 +351,7 @@ for (const width of [390, 1440]) {
           exact: true,
         });
         const materials = navigation.getByRole("button", {
-          name: "订阅素材",
+          name: "订阅与分流",
           exact: true,
         });
         if ((await materials.getAttribute("aria-expanded")) !== "true")

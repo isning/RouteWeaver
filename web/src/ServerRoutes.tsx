@@ -2043,19 +2043,25 @@ export function ServerRouteEditor({
     </>
   );
 }
-const managedPrincipalsRequired =
-  "MANAGED_PRINCIPALS_REQUIRED: authenticated VLESS or Trojan TCP/TLS principals required";
+const managedPrincipalsRequiredDiagnostics = new Set([
+  "MANAGED_PRINCIPALS_REQUIRED: authenticated managed principals required",
+  "MANAGED_PRINCIPALS_REQUIRED: authenticated Xray principals required",
+  "MANAGED_PRINCIPALS_REQUIRED: authenticated sing-box principals required",
+  "MANAGED_PRINCIPALS_REQUIRED: authenticated VLESS or Trojan TCP/TLS principals required",
+]);
+const isManagedPrincipalsRequired = (diagnostic: string) =>
+  managedPrincipalsRequiredDiagnostics.has(diagnostic);
 
 function hasManagedEntrySetupGap(
   diagnostics: string[],
   programs: ServerProgram[],
 ) {
-  // This exact diagnostic can also mean an unsupported listener. Limit recovery to
+  // This diagnostic can also mean an unsupported listener. Limit recovery to
   // the verified first-use shape; it says nothing about existing account grants
   // or whether this saved snapshot is still current.
   const program = Array.isArray(programs) && programs.length === 1 ? programs[0] : undefined;
   return (
-    diagnostics.includes(managedPrincipalsRequired) &&
+    diagnostics.some(isManagedPrincipalsRequired) &&
     program?.listener.authentication === "principals" &&
     !program.principals?.length &&
     ((program.instance.adapterId === "routeweaver/managed-xray" &&
@@ -2084,7 +2090,7 @@ function ServerRouteDiagnostics({
 }) {
   const onlyEntrySetup =
     !!managedEntry &&
-    diagnostics.every((item) => item === managedPrincipalsRequired);
+    diagnostics.every(isManagedPrincipalsRequired);
   return (
     <Notice
       tone={type}
@@ -2100,7 +2106,7 @@ function ServerRouteDiagnostics({
           {!onlyEntrySetup && (
             <ul>
               {diagnostics.map((diagnostic, index) => {
-                if (managedEntry && diagnostic === managedPrincipalsRequired)
+                if (managedEntry && isManagedPrincipalsRequired(diagnostic))
                   return <li key={index}>草稿缺少可用用户入口。</li>;
                 // Other diagnostics retain their existing field-path handling;
                 // never infer a cause from similar English text or a code prefix.
@@ -2368,7 +2374,7 @@ function PublicationNotice({
         )}
         {!onReload && (
           <ActionButton className="min-h-11 sm:min-h-9" variant="outline" asChild>
-            <a href="#published-routes">
+            <a href="#routes">
               继续处理该转发路径
             </a>
           </ActionButton>
@@ -2502,7 +2508,7 @@ function ServerRouteDetail({
     : undefined;
   const onlyEntrySetup =
     !!managedEntry &&
-    diagnostics.every((item) => item === managedPrincipalsRequired);
+    diagnostics.every(isManagedPrincipalsRequired);
   const client = useQueryClient();
   const reload = useMutation({
     mutationFn: async () => {
@@ -2756,7 +2762,7 @@ function ServerRouteDetail({
                       href={coreWorkspaceHash(
                         p.instance.hostId,
                         p.instance.id,
-                        "#published-routes",
+                        "#routes",
                       )}
                       className="text-primary underline-offset-4 hover:underline"
                     >

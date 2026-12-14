@@ -438,12 +438,32 @@ func (s *Store) PurgeLegacyAttributionState() (int, error) {
 	}
 	peRows.Close()
 
+	loadedPaths := map[string]*domain.ForwardingPath{}
 	dirtyPaths := map[string]*domain.ForwardingPath{}
 	type rawDeploymentDoc struct {
 		doc map[string]any
 		ir  domain.ServerDeploymentIR
 	}
+	loadedDeployments := map[string]*rawDeploymentDoc{}
 	dirtyDeployments := map[string]*rawDeploymentDoc{}
+	claimRows, err := tx.Query(`SELECT id, data FROM records WHERE kind = 'output-attribution-claims'`)
+	if err != nil {
+		return 0, err
+	}
+	var rawClaims []rawRow
+	for claimRows.Next() {
+		var cr rawRow
+		if err = claimRows.Scan(&cr.id, &cr.data); err != nil {
+			claimRows.Close()
+			return 0, err
+		}
+		rawClaims = append(rawClaims, cr)
+	}
+	if err = claimRows.Err(); err != nil {
+		claimRows.Close()
+		return 0, err
+	}
+	claimRows.Close()
 	now := time.Now().UTC()
 	for _, r := range entryRows {
 		owner, tail, ok := strings.Cut(strings.TrimPrefix(r.kind, "tenant/"), "/")
@@ -484,6 +504,18 @@ func (s *Store) PurgeLegacyAttributionState() (int, error) {
 		}
 		cleaned++
 
+		for _, cr := range rawClaims {
+			var claim OutputAttributionClaim
+			if s.open("output-attribution-claims", cr.id, cr.data, &claim) != nil {
+				continue
+			}
+			if claim.Binding.UserID == owner && claim.Binding.GrantID == r.id {
+				if _, err = s.deleteTx(tx, "output-attribution-claims", cr.id); err != nil {
+					return 0, err
+				}
+			}
+		}
+
 		pubRouteID, _ := gMap["publishedRouteId"].(string)
 		deploymentID, _ := gMap["deploymentId"].(string)
 		subjectID, _ := gMap["subjectId"].(string)
@@ -492,12 +524,12 @@ func (s *Store) PurgeLegacyAttributionState() (int, error) {
 			continue
 		}
 		if pubRouteID != "" {
-			fp := dirtyPaths[pubRouteID]
+			fp := loadedPaths[pubRouteID]
 			if fp == nil {
 				var loaded domain.ForwardingPath
 				if s.getTx(tx, "forwarding-paths", pubRouteID, &loaded) == nil {
 					fp = &loaded
-					dirtyPaths[pubRouteID] = fp
+					loadedPaths[pubRouteID] = fp
 				}
 			}
 			if fp != nil {
@@ -537,11 +569,12 @@ func (s *Store) PurgeLegacyAttributionState() (int, error) {
 				}
 				if changed {
 					fp.UpdatedAt = now
+					dirtyPaths[pubRouteID] = fp
 				}
 			}
 		}
 		if deploymentID != "" && !strings.HasPrefix(deploymentID, "path_") {
-			dep := dirtyDeployments[deploymentID]
+			dep := loadedDeployments[deploymentID]
 			if dep == nil {
 				var doc map[string]any
 				if s.getTx(tx, "server-deployments", deploymentID, &doc) == nil {
@@ -549,7 +582,7 @@ func (s *Store) PurgeLegacyAttributionState() (int, error) {
 						var ir domain.ServerDeploymentIR
 						if json.Unmarshal(irRaw, &ir) == nil {
 							dep = &rawDeploymentDoc{doc: doc, ir: ir}
-							dirtyDeployments[deploymentID] = dep
+							loadedDeployments[deploymentID] = dep
 						}
 					}
 				}
@@ -585,6 +618,7 @@ func (s *Store) PurgeLegacyAttributionState() (int, error) {
 				if changed {
 					dep.doc["ir"] = dep.ir
 					dep.doc["updatedAt"] = now
+					dirtyDeployments[deploymentID] = dep
 				}
 			}
 		}

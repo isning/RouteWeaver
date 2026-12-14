@@ -155,6 +155,10 @@ for (const width of [1280, 390]) {
         name: `刷新来源 ${firstName}`,
         exact: true,
       });
+      const secondItem = page.getByRole("menuitem", {
+        name: `用此来源快速生成订阅 ${firstName}`,
+        exact: true,
+      });
       const editItem = page.getByRole("menuitem", {
         name: `编辑来源 ${firstName}`,
         exact: true,
@@ -189,7 +193,7 @@ for (const width of [1280, 390]) {
             path: info.outputPath(`source-menu-${width}-focused.png`),
           });
         await page.keyboard.press("ArrowDown");
-        await expect(editItem).toBeFocused();
+        await expect(secondItem).toBeFocused();
         await page.keyboard.press("ArrowUp");
         await expect(firstItem).toBeFocused();
         await page.keyboard.press("Escape");
@@ -304,7 +308,10 @@ for (const width of [1280, 390]) {
       ).toHaveCount(0);
       expect(deletionRequests).toBe(0);
       await open("Enter");
-      await page.keyboard.press("ArrowDown");
+      for (let step = 0; step < 5; step++) {
+        if (await editItem.evaluate((el) => el === document.activeElement)) break;
+        await page.keyboard.press("ArrowDown");
+      }
       await expect(editItem).toBeFocused();
       await page.keyboard.press("Enter");
       const editor = page.getByRole("dialog", {

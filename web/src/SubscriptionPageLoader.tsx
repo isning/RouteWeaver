@@ -14,15 +14,11 @@ type ModuleState =
 let moduleState: ModuleState = { status: "pending" };
 let loading: Promise<void> | undefined;
 function loadSubscriptions() {
-  if (moduleState.status === "failed") {
-    moduleState = { status: "pending" };
-  }
   loading ??= loadPageModule(() => import("./Subscriptions")).then(
     ({ SubscriptionsPage }) => {
       moduleState = { status: "ready", Page: SubscriptionsPage };
     },
     (error: unknown) => {
-      loading = undefined;
       moduleState = { status: "failed", error };
     },
   );
@@ -43,7 +39,6 @@ export function SubscriptionPageLoader(props: Props) {
     };
   }, [state.status]);
   if (state.status === "failed") {
-    moduleState = { status: "pending" };
     throw state.error;
   }
   if (state.status === "ready") {

@@ -4,8 +4,6 @@ package agent
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"golang.org/x/sys/unix"
@@ -185,11 +183,6 @@ func (s *ProcessSupervisor) Observe(ctx context.Context, root string) (Observati
 		return Observation{Known: true, Quiescent: true, Evidence: "owned_process_liveness", ObservedAt: time.Now().UTC()}, nil
 	}
 	return Observation{Identity: p.Identity, Known: true, Quiescent: true, Evidence: "owned_process_liveness", ObservedAt: time.Now().UTC()}, nil
-}
-
-func (process processRecord) epoch() string {
-	sum := sha256.Sum256(fmt.Appendf(nil, "%s:%d:%s", process.BootID, process.PID, process.StartTicks))
-	return hex.EncodeToString(sum[:])
 }
 
 // Stop checks boot ID, /proc start ticks, resolved executable and group leader
@@ -488,12 +481,8 @@ func (s *ProcessSupervisor) Activate(ctx context.Context, st Staged) error {
 	if cacheKey != "" {
 		_ = readJSON(processFile(st.Root), &previous)
 	}
-	owner := s
-	if st.previousOwner != nil {
-		owner = st.previousOwner
-	}
-	if err := owner.Stop(ctx, st.Root); err != nil {
-		if cleanErr := owner.CleanupStale(ctx, st.Root); cleanErr != nil {
+	if err := s.Stop(ctx, st.Root); err != nil {
+		if cleanErr := s.CleanupStale(ctx, st.Root); cleanErr != nil {
 			return err
 		}
 	}

@@ -276,6 +276,7 @@ func (s *Store) CompareMixedRetargetAndPutRecords(ctx context.Context, f *MixedR
 			(w.Kind == "server-deployments" && w.ID == f.deploymentID) ||
 			w.Kind == "links" || w.Kind == "route-exit-receipts" ||
 			w.Kind == "entry-admission-bindings" ||
+			w.Kind == "output-attribution-claims" ||
 			(strings.HasPrefix(w.Kind, "tenant/") && strings.HasSuffix(w.Kind, "/platform-entries")) ||
 			w.Kind == "issued-principal-credentials" ||
 			w.Kind == "audit"

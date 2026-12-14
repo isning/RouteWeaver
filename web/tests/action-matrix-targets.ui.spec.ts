@@ -7,10 +7,10 @@ import type {
   CoreInstance,
   ManagedEndpoint,
   ServerDeployment,
+  ForwardingPathRecord,
   Service,
 } from "../src/types";
 import type { UserGroup } from "../src/access-policy-model";
-import type { PublishedRoute } from "../src/PublishedRoutes";
 // Existing typed fixture contracts: registered inventory and draft configuration,
 // never live health, validation, application or production-persistence evidence.
 const nodes: NodeRecord[] = [
@@ -110,7 +110,20 @@ const deployments: ServerDeployment[] = instances.map((instance, i) => ({
     ],
   },
 }));
-const published: PublishedRoute[] = deployments.map((deployment, i) => ({
+const forwardingPaths: ForwardingPathRecord[] = deployments.map((_deployment, i) => ({
+  id: `line-${i}`,
+  name: i ? "欧洲与亚太长期协作备用线路" : "日常办公线路",
+  enabled: true,
+  exposure: "public",
+  hops: [{ kind: "managed", endpointId: endpoints[i].id }],
+  instanceIds: [instances[i].id],
+  principalCount: 0,
+  publicHost: `route-${i}.example.test`,
+  publicPort: 443,
+  status: "draft",
+  diagnostics: [],
+}));
+const published = deployments.map((deployment, i) => ({
   id: `line-${i}`,
   name: i ? "欧洲与亚太长期协作备用线路" : "日常办公线路",
   deploymentId: deployment.id,
@@ -147,6 +160,9 @@ const fixtures: Record<string, unknown> = {
   "/server-deployments": deployments,
   "/services": services,
   "/published-routes": published,
+  "/forwarding-paths": forwardingPaths,
+  "/instance-deployments": [],
+  "/nodes": nodes,
   "/settings": {},
   "/rates": [],
   "/user-groups": groups,

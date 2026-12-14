@@ -38,6 +38,7 @@ func OutboundClient(timeout time.Duration) *http.Client {
 		timeout = 15 * time.Second
 	}
 	f := New(Options{Timeout: timeout})
+	f.proxy = func(*http.Request) (*url.URL, error) { return nil, nil }
 	return &http.Client{Timeout: timeout, Transport: &outboundTransport{transport: f.newTransport(32 << 10)}, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("redirects are not allowed") }}
 }
 

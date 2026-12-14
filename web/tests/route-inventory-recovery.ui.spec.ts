@@ -1,5 +1,4 @@
 import { test, expect } from "@playwright/test";
-import { settledTask } from "./ui-settled-task";
 
 // Actual App; all API reads are loopback-only synthetic fixtures. No mutations,
 // live route operations, credentials, databases, automatic traces or video.
@@ -9,16 +8,31 @@ for (const width of [390, 1440]) {
     if (!baseURL || !["localhost", "127.0.0.1", "[::1]"].includes(new URL(baseURL).hostname))
       throw new Error("Route inventory recovery requires loopback");
     const origin = new URL(baseURL).origin;
-    const route = { id: "review-line", name: "协作测试线路", deploymentId: "review-path", endpointIds: [],
-      publicHost: "entry.invalid", publicPort: 443, status: "draft", diagnostics: [], pendingChanges: true,
-      savedPath: { hops: [] } };
+    const pathRecord = {
+      id: "review-line",
+      name: "协作测试线路",
+      enabled: true,
+      exposure: "public",
+      hops: [],
+      instanceIds: [],
+      principalCount: 0,
+      publicHost: "entry.invalid",
+      publicPort: 443,
+      status: "draft",
+      diagnostics: [],
+      pendingChanges: true,
+    };
     const fixtures: Record<string, unknown> = {
       "/api/branding": { name: "RouteWeaver", timezone: "UTC+8", registration: "invite" },
       "/api/auth/me": { user: { id: "reviewer", name: "审查管理员", role: "admin" }, csrfToken: "synthetic-only" },
-      "/api/published-routes": [route], "/api/published-routes/review-line/resolve": route,
-      "/api/hosts": [], "/api/core-instances": [], "/api/managed-endpoints": [], "/api/links": [],
+      "/api/forwarding-paths": [pathRecord],
+      "/api/instance-deployments": [],
+      "/api/nodes": [],
+      "/api/hosts": [],
+      "/api/core-instances": [],
+      "/api/managed-endpoints": [],
+      "/api/links": [],
       "/api/server-deployments": [{ id: "review-path", name: "协作转发路径", status: "draft", ir: { id: "review-path", programs: [] } }],
-      "/api/state": { users: [], routes: [], services: [], publishedRoutes: [route] },
     };
     let inventoryUnavailable = true;
     const blocked: string[] = [];
@@ -42,21 +56,16 @@ for (const width of [390, 1440]) {
     try {
       await page.setViewportSize({ width, height: 844 });
       await page.goto("/#published-routes");
-      await expect(page.getByRole("button", { name: "重试读取转发路径", exact: true })).toBeVisible();
-      await expect(page.getByRole("button", { name: route.name, exact: true })).toBeVisible();
-      await expect(page.getByRole("button", { name: "配置公开线路", exact: true })).toBeDisabled();
+      const retryButton = page.getByRole("button", { name: "重试", exact: true });
+      await expect(retryButton).toBeVisible();
+      await expect(page.getByText("服务器清单暂时不可用", { exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: "新建线路", exact: true })).toBeVisible();
       await capture("list-unavailable");
-      await page.getByRole("button", { name: route.name, exact: true }).click();
-      const detail = page.getByRole("dialog", { name: route.name, exact: true });
-      await settledTask(detail);
-      await expect(detail.getByRole("button", { name: "编辑线路", exact: true })).toBeDisabled();
-      await expect(detail.getByRole("button", { name: "更换出口", exact: true })).toBeDisabled();
-      await capture("detail-unavailable");
       inventoryUnavailable = false;
-      await detail.getByRole("button", { name: "重试读取转发路径", exact: true }).click();
-      await expect(detail.getByRole("button", { name: "编辑线路", exact: true })).toBeEnabled();
-      await expect(detail.getByRole("button", { name: "更换出口", exact: true })).toBeEnabled();
-      await expect(detail.getByText("协作转发路径", { exact: true })).toBeVisible();
+      await retryButton.click();
+      const rowActions = page.getByRole("group", { name: `${pathRecord.name} 的操作`, exact: true });
+      await expect(page.getByRole("row").filter({ has: rowActions }).getByText(pathRecord.name, { exact: true }).first()).toBeVisible();
+      await expect(rowActions.getByRole("button", { name: "编辑", exact: true })).toBeEnabled();
       await capture("detail-recovered");
       expect(blocked).toEqual([]);
     } finally {

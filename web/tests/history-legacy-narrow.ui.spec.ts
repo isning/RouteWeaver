@@ -1,5 +1,5 @@
 import { settledTask } from "./ui-settled-task";
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 
 // Synthetic HTTP / actual App geometry and keyboard checks, not backend proof.
 test.use({ trace: "off", screenshot: "off", video: "off" });
@@ -22,11 +22,11 @@ async function setup(page: Page) {
   });
   return unexpected;
 }
-async function fits(page: Page) {
-  await settledTask(page.getByRole("dialog"));
+async function fits(page: Page, surface?: Locator) {
+  const target = surface ?? page.getByRole("dialog");
+  await settledTask(target);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
-  const dialog = page.getByRole("dialog");
-  const box = await dialog.boundingBox();
+  const box = await target.boundingBox();
   expect(box).not.toBeNull();
   expect(box!.x).toBeGreaterThanOrEqual(-1);
   expect(box!.x + box!.width).toBeLessThanOrEqual(page.viewportSize()!.width + 1);
@@ -58,7 +58,7 @@ for (const width of [320, 390, 640]) {
     const editor = page.getByRole("region", { name: `编辑链路配置 ${name}` });
     const field = editor.getByRole("textbox", { name: "链路配置名称" });
     await field.fill("保留的跨区域链路草稿");
-    const close = editor.getByRole("button", { name: "关闭", exact: true });
+    const close = editor.getByRole("button", { name: "返回", exact: true });
     for (let attempt = 0; attempt < 2; attempt++) {
       await close.click();
       const review = page.getByRole("alertdialog", { name: "放弃未保存的链路配置修改？" });
@@ -67,7 +67,7 @@ for (const width of [320, 390, 640]) {
       await expect(review).not.toBeVisible();
       await expect(close).toBeFocused();
       await expect(field).toHaveValue("保留的跨区域链路草稿");
-      await fits(page);
+      await fits(page, editor);
     }
     await field.scrollIntoViewIfNeeded();
     await expect(field).toBeInViewport();

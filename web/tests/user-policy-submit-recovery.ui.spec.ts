@@ -107,7 +107,7 @@ async function installFixture(page: Page, baseURL: string | undefined) {
       reads.push(url.pathname);
       return route.fulfill({ json: fixtures[url.pathname] });
     }
-    if (url.pathname === "/" || url.pathname.startsWith("/assets/"))
+    if (url.pathname === "/" || url.pathname.startsWith("/assets/") || ["/favicon.ico", "/theme-init.js", "/icons/app-192.png"].includes(url.pathname))
       return route.continue();
     return refuse();
   });

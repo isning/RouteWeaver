@@ -615,11 +615,6 @@ func (r *Reconciler) effectivePolicy() Desired {
 
 var preparationCancelGrace = 2 * time.Second
 
-func (r *Reconciler) awaitPreparationLocked(ctx context.Context, work func(context.Context) error) error {
-	err, _ := r.awaitPreparationStatusLocked(ctx, work)
-	return err
-}
-
 func (r *Reconciler) awaitPreparationStatusLocked(ctx context.Context, work func(context.Context) error) (error, bool) {
 	workCtx, cancel := context.WithCancel(ctx)
 	defer cancel()

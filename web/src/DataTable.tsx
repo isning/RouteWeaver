@@ -81,7 +81,7 @@ export function TableRowActions({
       // name cannot widen the table and keep overflow stuck after a resize.
       // Its block size remains natural, so the full name can wrap without clipping.
       className={cn(
-        "table-row-actions ml-auto flex w-max scroll-m-1 min-w-[min(10rem,calc(var(--table-viewport-width,100vw)-2rem))] max-w-[calc(var(--table-viewport-width,100vw)-2rem)] flex-col items-end gap-1.5",
+        "table-row-actions ml-auto flex w-max scroll-m-1 [&_[data-slot=button]]:scroll-m-1 min-w-[min(10rem,calc(var(--table-viewport-width,100vw)-2rem))] max-w-[calc(var(--table-viewport-width,100vw)-2rem)] flex-col items-end gap-1.5",
         className,
       )}
       role="group"

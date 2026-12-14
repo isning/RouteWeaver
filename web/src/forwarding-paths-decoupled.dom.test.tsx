@@ -291,8 +291,15 @@ it("renders shared-core routes, hides debug details by default, and confirms app
   const user = userEvent.setup();
   renderWithProviders(<ForwardingPathsPage />);
 
-  expect(await screen.findByText("US 1 VLESS Reality")).toBeTruthy();
-  expect(screen.getByText("DE→US 1 Hysteria2")).toBeTruthy();
+  expect(
+    await screen.findByText("US 1 VLESS Reality", { selector: ".font-medium" }),
+  ).toBeTruthy();
+  expect(
+    screen.getByText("DE→US 1 Hysteria2", { selector: ".font-medium" }),
+  ).toBeTruthy();
+  expect(
+    screen.getByRole("group", { name: "US 1 VLESS Reality 的操作" }),
+  ).toBeTruthy();
   expect(screen.getByText("US Residential SOCKS5")).toBeTruthy();
   expect(screen.getByText("1 个核心实例有待应用的线路变更")).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "立即确认应用" }));
@@ -739,4 +746,128 @@ it("renders multiple materialized bindings sharing the same listener without key
   expect(screen.getByText("来源线路：DE→US Transit")).toBeTruthy();
   expect(screen.getByText("4 用户")).toBeTruthy();
   expect(screen.getByText("2 用户")).toBeTruthy();
+});
+
+it("preserves complex exit rules and non-standard defaultAction across edits while rejecting incomplete hops", async () => {
+  const savedPayloads: Record<string, unknown>[] = [];
+  const usHost = { id: "host-us", name: "US 1", address: "198.51.100.10" };
+  const usCore = {
+    id: "core-us",
+    name: "US Shared Core",
+    hostId: "host-us",
+    adapterId: "routeweaver/managed-sing-box",
+    version: "1.13.8-rw1",
+  };
+  const complexPath: ForwardingPathRecord = {
+    id: "path-complex",
+    name: "Complex Exit Route",
+    enabled: true,
+    exposure: "public",
+    hops: [
+      {
+        kind: "managed",
+        endpointId: "ep-us-vless",
+        endpointName: "US 1 Reality",
+        serverName: "US 1",
+        protocol: "vless",
+        defaultAction: { kind: "balancer", ref: "bal-streaming" },
+        connectorCount: 2,
+        principalCount: 0,
+        ruleCount: 2,
+        rules: [
+          {
+            id: "r-nested",
+            match: {
+              op: "and",
+              children: [
+                { op: "domain-suffix", value: "netflix.com" },
+                { op: "network", value: "tcp" },
+              ],
+            },
+            action: { kind: "forward", ref: "node-us-res" },
+          },
+          {
+            id: "r-simple",
+            match: { op: "domain-suffix", value: "openai.com" },
+            action: { kind: "direct" },
+          },
+        ],
+      },
+    ],
+    instanceIds: ["core-us"],
+    status: "effective",
+    pendingChanges: false,
+    principalCount: 1,
+    diagnostics: [],
+  };
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/forwarding-paths") && (!init?.method || init.method === "GET")) {
+        return jsonResponse([complexPath]);
+      }
+      if (url.endsWith("/api/forwarding-paths/path-complex") && init?.method === "PUT") {
+        const body = JSON.parse(String(init.body));
+        savedPayloads.push(body);
+        return jsonResponse({ ...complexPath, name: body.name });
+      }
+      if (url.endsWith("/api/hosts")) return jsonResponse([usHost]);
+      if (url.endsWith("/api/core-instances")) return jsonResponse([usCore]);
+      if (url.endsWith("/api/managed-endpoints"))
+        return jsonResponse([
+          {
+            id: "ep-us-vless",
+            name: "US 1 Reality",
+            instanceId: "core-us",
+            authentication: "principals",
+            connection: { protocol: "vless", host: "0.0.0.0", port: 443 },
+          },
+        ]);
+      if (url.endsWith("/api/instance-deployments")) return jsonResponse([]);
+      if (url.endsWith("/api/nodes")) return jsonResponse([]);
+      return jsonResponse([]);
+    }),
+  );
+
+  const user = userEvent.setup();
+  renderWithProviders(<ForwardingPathsPage />);
+  await screen.findByText("Complex Exit Route", { selector: ".font-medium" });
+  await user.click(screen.getByRole("button", { name: "编辑" }));
+  expect(await screen.findByText("编辑线路：Complex Exit Route")).toBeTruthy();
+
+  // Adding a blank transit hop must reject rather than silently dropping the hop.
+  await user.click(screen.getByRole("button", { name: "添加中转跳" }));
+  await user.click(screen.getByRole("button", { name: "仅保存" }));
+  expect(
+    await screen.findByText("请为每一跳选择监听端点，或移除空白跳。"),
+  ).toBeTruthy();
+  expect(savedPayloads).toHaveLength(0);
+
+  // Remove the blank hop, rename, and save: preserved balancer defaultAction and nested rule remain intact in order.
+  await user.click(screen.getByRole("button", { name: "移除第 2 跳" }));
+  const nameInput = screen.getByLabelText("线路名称");
+  await user.clear(nameInput);
+  await user.type(nameInput, "Complex Exit Route v2");
+  await user.click(screen.getByRole("button", { name: "仅保存" }));
+
+  await waitFor(() => expect(savedPayloads).toHaveLength(1));
+  const savedHops = savedPayloads[0].hops as Array<{
+    defaultAction?: unknown;
+    rules?: unknown[];
+  }>;
+  expect(savedHops).toHaveLength(1);
+  expect(savedHops[0].defaultAction).toEqual({
+    kind: "balancer",
+    ref: "bal-streaming",
+  });
+  expect(savedHops[0].rules).toEqual([
+    complexPath.hops[0].rules![0],
+    {
+      id: "r-simple",
+      match: { op: "domain-suffix", value: "openai.com" },
+      action: { kind: "direct" },
+    },
+  ]);
 });

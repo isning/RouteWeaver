@@ -60,14 +60,21 @@ func TestNativeOwnedRuleFileBundles(t *testing.T) {
 			}
 			s, srv := makeServer(t)
 			u := inviteClient(t, s, srv, "native-rule-file")
-			resource := map[string]any{"id": "native-file", "format": format, "updatePolicy": "pinned"}
+			formatEntry := map[string]any{"format": format}
 			if target.AdapterID == "mihomo" {
-				resource["behavior"] = "domain"
+				formatEntry["behavior"] = "domain"
+			}
+			resource := map[string]any{
+				"id":           "native-file",
+				"name":         "Native file",
+				"updatePolicy": "pinned",
+				"formats":      []any{formatEntry},
 			}
 			code, accepted, raw := req(t, u.c, "POST", srv.URL+"/api/me/resources/import", u.csrf, map[string]any{"resource": resource, "contentBase64": base64.StdEncoding.EncodeToString(body)})
 			if code != 201 {
 				t.Fatalf("upload native file: %d %s", code, raw)
 			}
+			acceptedPath := primaryRuleFormat(accepted)["path"].(string)
 			p := nativeProfile(target, `{}`)
 			p.IR.Resources = []domain.RuleResource{{ID: "native-file"}}
 			p.IR.Rules = []domain.PolicyRule{{ID: "file", Match: domain.MatchExpression{Op: "resource", Value: "native-file"}, Action: domain.ActionRef{Kind: "reject"}}}
@@ -80,7 +87,7 @@ func TestNativeOwnedRuleFileBundles(t *testing.T) {
 				t.Fatal(raw)
 			}
 			files := downloadBundle(t, u.c, srv.URL+out["downloadPath"].(string))
-			if string(files[accepted["path"].(string)]) != string(body) {
+			if string(files[acceptedPath]) != string(body) {
 				t.Fatal("native file bytes changed")
 			}
 			dir := t.TempDir()
@@ -112,7 +119,7 @@ func TestNativeOwnedRuleFileBundles(t *testing.T) {
 			}
 			t.Logf("%s %s accepted generated configuration referencing bundled %s", target.AdapterID, target.Version, format)
 			if target.AdapterID == "mihomo" {
-				rulePath := filepath.Join(dir, accepted["path"].(string))
+				rulePath := filepath.Join(dir, acceptedPath)
 				binaryRules := rulePath
 				if format == "mihomo-yaml" {
 					binaryRules = filepath.Join(dir, "native-validated.mrs")
@@ -134,7 +141,7 @@ func TestNativeOwnedRuleFileBundles(t *testing.T) {
 			}
 			// Sensitivity determines whether this core's check command actually
 			// consumes provider payloads, rather than just config references.
-			if err = os.WriteFile(filepath.Join(dir, accepted["path"].(string)), []byte("invalid-rule-file-payload"), 0600); err != nil {
+			if err = os.WriteFile(filepath.Join(dir, acceptedPath), []byte("invalid-rule-file-payload"), 0600); err != nil {
 				t.Fatal(err)
 			}
 			corrupt := exec.Command(binary, args...)
@@ -153,7 +160,7 @@ func TestNativeOwnedRuleFileBundles(t *testing.T) {
 				if format == "mrs" {
 					inputFormat = "mrs"
 				}
-				_, fileErr := exec.Command(binary, "convert-ruleset", "domain", inputFormat, filepath.Join(dir, accepted["path"].(string)), filepath.Join(dir, "must-not-validate")).CombinedOutput()
+				_, fileErr := exec.Command(binary, "convert-ruleset", "domain", inputFormat, filepath.Join(dir, acceptedPath), filepath.Join(dir, "must-not-validate")).CombinedOutput()
 				if fileErr == nil {
 					t.Fatalf("Mihomo file parser did not reject malformed %s payload", format)
 				}

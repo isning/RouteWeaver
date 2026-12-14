@@ -14,26 +14,34 @@ test("rule editor keeps aligned columns, responsive controls and actual rule ord
       const rules = page.locator(".rule-card");
       await expect(rules).toHaveCount(2);
       await rules.first().scrollIntoViewIfNeeded();
-      await page.getByText("共 2 条规则", { exact: true }).click();
-      const layout = await rules.first().evaluate(row => {
+      const summaryRow = rules.first().locator(":scope > div").first();
+      const layout = await summaryRow.evaluate(row => {
+        const container = row.closest(".\\@container\\/rules") as HTMLElement;
         const boxes = [...row.children].map(child => {
-          const { x, y, width } = child.getBoundingClientRect(); return { x, y, width };
+          const { x, y, width, height } = child.getBoundingClientRect();
+          return { x, y, width, height };
         });
-        return { columns: getComputedStyle(row).gridTemplateColumns.split(" ").length, boxes };
+        return {
+          containerWidth: container.clientWidth,
+          columns: getComputedStyle(row).gridTemplateColumns.split(" ").length,
+          boxes,
+        };
       });
-      expect(layout.columns).toBe(width >= 860 ? 4 : 1);
-      if (width >= 860) {
-        expect(Math.abs(layout.boxes[2].y - layout.boxes[3].y)).toBeLessThan(1);
+      const wide = layout.containerWidth >= 860;
+      expect(layout.columns).toBe(wide ? 5 : 1);
+      if (wide) {
+        expect(Math.abs(layout.boxes[3].y - layout.boxes[4].y)).toBeLessThan(2);
         const header = await rules.first().locator("..").locator(":scope > div").first().evaluate(el =>
           [...el.children].map(child => child.getBoundingClientRect().x));
+        for (let col = 0; col < 5; col++) {
+          expect(layout.boxes[col].x).toBeCloseTo(header[col], 0);
+        }
+      }
+      if (layout.containerWidth >= 800) {
         const matchControls = await rules.first().locator(".match-scalar-line").evaluate(line =>
           [...line.children].map(child => ({ y: child.getBoundingClientRect().y, height: child.getBoundingClientRect().height })));
-        expect(new Set(matchControls.map(box => box.y)).size).toBe(1);
-        expect(matchControls.every(box => box.height === 36)).toBe(true);
-        expect(layout.boxes[0].x).toBeCloseTo(header[0], 0);
-        expect(layout.boxes[2].x).toBeCloseTo(header[1], 0);
-        expect(layout.boxes[3].x).toBeCloseTo(header[2], 0);
-        expect(layout.boxes[1].x).toBeCloseTo(header[3], 0);
+        expect(new Set(matchControls.map(box => Math.round(box.y))).size).toBe(1);
+        expect(matchControls.every(box => Math.round(box.height) === 36)).toBe(true);
       }
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
       await page.screenshot({ path: info.outputPath(`rules-${theme}-${width}.png`), fullPage: true });

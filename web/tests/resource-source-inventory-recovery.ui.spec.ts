@@ -27,9 +27,13 @@ const changedSource: Source = {
     connection: { protocol: "socks", host: "synthetic.invalid", port: 1080 } }] },
 };
 const resource: RuleResource = {
-  id: "synthetic-resource", name: resourceName, format: "mihomo-yaml", behavior: "domain",
-  location: "remote", visibility: "private", updatePolicy: "pinned", revision: "1", digest: "a".repeat(64),
-  acceptedVersion: "synthetic-accepted-one", revisionToken: "synthetic-resource-one", canRefresh: true,
+  id: "synthetic-resource", name: resourceName,
+  formats: [{
+    format: "mihomo-yaml", behavior: "domain", location: "local",
+    revision: "1", digest: "a".repeat(64), acceptedVersion: "synthetic-accepted-one",
+  }],
+  visibility: "private", updatePolicy: "pinned",
+  revisionToken: "synthetic-resource-one", canRefresh: true,
 };
 
 function validRefresh(request: Request) {

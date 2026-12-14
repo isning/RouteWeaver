@@ -145,8 +145,16 @@ export function updateServerConnector(
 /** Invalid typed hosts remain in the parent's draft so navigation/save guards see them. */
 export function connectorInputError(program: ServerProgram, schemaVersion: string) {
   for (const connector of program.connectors || []) {
-    if (connector.connection?.protocol === "tailscale") continue;
-    if (!connectorEditReason(program, schemaVersion, connector.id) && !validHost(connector.connection.host))
+    if (
+      connector.wireGuard ||
+      connector.tailscale ||
+      connector.connection?.protocol === "tailscale"
+    )
+      continue;
+    if (
+      !connectorEditReason(program, schemaVersion, connector.id) &&
+      !validHost(connector.connection?.host ?? "")
+    )
       return "连接器地址必须是主机名或 IP 地址，不含网址、空格或端口。";
   }
   return undefined;

@@ -38,7 +38,7 @@ it.each(["configuration", "collection"] as const)(
     document.head.append(style);
     try {
       expect(getComputedStyle(rail).minHeight).toBe("min-content");
-      expect(style.textContent).toMatch(/min-height:\s*1lh/);
+      expect(style.textContent).toMatch(/min-height:\s*1\.1lh/);
       for (const tab of tabs) {
         expect(getComputedStyle(tab).height).toBe(getComputedStyle(primitiveTab).height);
         // Check both normal and doubled specified font/line heights. The

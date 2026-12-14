@@ -168,7 +168,7 @@ func (r *ClientRegistry) render(p domain.ClientProfileIR, target Target, mode Ou
 				g.Members = []domain.ActionRef{{Kind: "direct"}}
 				resolved = g.Members
 			}
-			if c.AdapterID == "xray" && (g.Kind == "url-test" || g.Kind == "load-balance") && len(resolved) < 2 {
+			if c.AdapterID == "xray" && (g.Kind == "url-test" || g.Kind == "load-balance") && len(resolved) == 1 {
 				g.Kind = "manual"
 				g.Dynamic = nil
 				g.Members = []domain.ActionRef{resolved[0]}

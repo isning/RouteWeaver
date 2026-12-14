@@ -18,8 +18,6 @@ import (
 const ManagedXrayID = "routeweaver/managed-xray"
 const ManagedXrayVersion = "26.10.31-rw1"
 
-func ManagedAdmissionSocket(root string) string  { return filepath.Join(root, "admission.sock") }
-func ManagedControlSocket(root string) string    { return filepath.Join(root, "managed.sock") }
 func ManagedJournalDirectory(root string) string { return filepath.Join(root, "managed-counters") }
 func init() {
 	nativeRegistrations[ManagedXrayID+"@"+ManagedXrayVersion] = nativeRegistration{source: "https://github.com/XTLS/Xray-core/tree/v26.10.31", commands: NativeCommandSpec{

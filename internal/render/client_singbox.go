@@ -152,6 +152,7 @@ func (SingBoxClient) renderClient(p domain.ClientProfileIR, target Target, mode 
 				field = "domain_keyword"
 			case "domain-regex":
 				field = "domain_regex"
+				value = dnsRule.Domain
 			}
 			rules = append(rules, map[string]any{field: []string{value}, "action": "resolve"})
 		}

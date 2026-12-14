@@ -156,9 +156,18 @@ test("source replacement recovery preserves selected Output and sibling publicat
           outputs.map((output) => publication(page, output.id)),
         ),
       ).toEqual(before);
+    const checkpointsPending = async () => {
+      const current = await Promise.all(
+        outputs.map((output) => publication(page, output.id)),
+      );
+      for (const [index, item] of current.entries()) {
+        expect(item.feedHash).not.toBe(before[index].feedHash);
+        expect(item.accessHash).toBe(before[index].accessHash);
+        expect(item.metadata).toEqual(before[index].metadata);
+      }
+    };
     page.on("request", watchWrites);
     await page.reload();
-    await page.getByText("订阅素材", { exact: true }).click();
     await navigateWorkspace(page, "订阅来源");
     await (await sourceRowAction(page, "编辑", sourceName)).click();
     await page
@@ -269,7 +278,7 @@ test("source replacement recovery preserves selected Output and sibling publicat
         .getByRole("group", { name: "保存与检查配置", exact: true })
         .getByRole("status"),
     ).toHaveText("草稿已保存");
-    await unchanged();
+    await checkpointsPending();
     expect(outputWrites).toEqual([]);
     await page.getByRole("button", { name: "检查发布", exact: true }).click();
     const chooser = page.getByRole("dialog", {
@@ -301,14 +310,16 @@ test("source replacement recovery preserves selected Output and sibling publicat
       exact: true,
     });
     await expect(confirm).toBeEnabled();
-    await unchanged();
+    await checkpointsPending();
     expect(outputWrites).toEqual([]);
     await confirm.click();
     await expect(update).not.toBeVisible();
     const after = await Promise.all(
       outputs.map((output) => publication(page, output.id)),
     );
-    expect(after[1]).toEqual(before[1]);
+    expect(after[1].metadata).toEqual(before[1].metadata);
+    expect(after[1].accessHash).toBe(before[1].accessHash);
+    expect(after[1].feedHash).not.toBe(before[1].feedHash);
     expect(after[0].metadata.id).toBe(selected.id);
     expect(after[0].metadata.profileId).toBe(profileID);
     expect(after[0].metadata.target).toEqual(before[0].metadata.target);

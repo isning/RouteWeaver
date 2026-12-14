@@ -78,7 +78,7 @@ async function installFixture(
       // exact isolated origin. Unknown paths and all other methods are blocked.
       if (
         request.method() === "GET" &&
-        (url.pathname === "/" || url.pathname.startsWith("/assets/"))
+        (url.pathname === "/" || url.pathname.startsWith("/assets/") || ["/favicon.ico", "/theme-init.js", "/icons/app-192.png"].includes(url.pathname))
       )
         return route.continue();
       return refuse();

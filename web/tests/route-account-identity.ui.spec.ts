@@ -15,23 +15,32 @@ for (const width of [390, 1440]) {
     ].map(user => ({ ...user, enabled: true, quotaBytes: 0, usedBytes: 0 }));
     const instance = { id: "core", hostId: "host", name: "协作核心", adapterId: "routeweaver/managed-xray", version: "26.10.31-rw1" };
     const listener = { id: "entry", name: "协作监听", instanceId: "core", connection: { protocol: "vless", host: "0.0.0.0", port: 443 } };
-    const line = { id: "line", name: "账号核对线路", deploymentId: "path", endpointIds: ["entry"], publicHost: "entry.invalid", publicPort: 443, status: "draft", diagnostics: [] };
+    const line = {
+      id: "line",
+      name: "账号核对线路",
+      enabled: true,
+      exposure: "public",
+      hops: [{ kind: "managed", endpointId: "entry", principals: [] }],
+      instanceIds: ["core"],
+      principalCount: 0,
+      publicHost: "entry.invalid",
+      publicPort: 443,
+      status: "draft",
+      diagnostics: [],
+    };
     const fixtures: Record<string, unknown> = {
       "/api/branding": { name: "RouteWeaver", timezone: "UTC+8", registration: "invite" },
       "/api/auth/me": { user: { id: "reviewer", name: "审查管理员", role: "admin" }, csrfToken: "synthetic-only" },
-      "/api/published-routes": [line], "/api/published-routes/line/resolve": line,
-      "/api/hosts": [{ id: "host", name: "协作主机", address: "host.invalid" }], "/api/core-instances": [instance],
-      "/api/managed-endpoints": [listener], "/api/links": [], "/api/services": [],
-      "/api/server-deployments": [{ id: "path", name: "协作路径", status: "draft", diagnostics: [],
-        ir: { schemaVersion: "1.0", id: "path", topologyRevision: "fixture", programs: [{ instance, listener, rules: [], resources: [], egress: [] }] } }],
-      "/api/state": { users, routes: [], publishedRoutes: [line], nodes: [], revisions: [], capabilities: [] },
+      "/api/forwarding-paths": [line],
+      "/api/instance-deployments": [],
+      "/api/nodes": [],
+      "/api/hosts": [{ id: "host", name: "协作主机", address: "host.invalid" }],
+      "/api/core-instances": [instance],
+      "/api/managed-endpoints": [listener],
+      "/api/links": [],
+      "/api/server-deployments": [],
+      "/api/state": { users, routes: [], nodes: [], revisions: [], capabilities: [] },
     };
-    for (const user of users) {
-      fixtures[`/api/users/${user.id}/entries`] = [];
-      fixtures[`/api/users/${user.id}/effective-policy`] = { userId: user.id, status: "active", routeIds: [line.id], groupIds: [],
-        quotaBytes: 0, onlineIpLimit: 0, connectionLimit: 0, entryRateBps: 0, provenance: { routes: "direct" },
-        entitlement: { userId: user.id, startsAt: "2026-10-01T00:00:00Z", paused: false, cycle: { mode: "none" }, routeIdsOverride: null } };
-    }
     const reads: string[] = [], blocked: string[] = [];
     await page.route("**/*", async route => {
       const request = route.request(), url = new URL(request.url());
@@ -52,31 +61,25 @@ for (const width of [390, 1440]) {
     try {
       await page.setViewportSize({ width, height: 844 });
       await page.goto("/#published-routes");
-      await page.getByRole("button", { name: line.name, exact: true }).click();
-      const detail = page.getByRole("dialog", { name: line.name, exact: true });
-      await settledTask(detail);
-      const choice = detail.getByRole("combobox", { name: "线路使用用户", exact: true });
+      await page.getByRole("button", { name: "0 个账号", exact: true }).click();
+      const dialog = page.getByRole("dialog", { name: `用户入口：${line.name}`, exact: true });
+      await settledTask(dialog);
+      const choice = dialog.getByRole("combobox", { name: "选择用户账号", exact: true });
       await choice.click();
-      await expect(page.getByRole("option", { name: "同名用户，账号标识：bob", exact: true })).toHaveCount(1);
-      await expect(page.getByRole("option", { name: "独立用户", exact: true })).toBeVisible();
-      const literalChoice = page.getByRole("option", { name: "同名用户，账号标识：bob，账号标识：caption-user", exact: true });
+      await expect(page.getByRole("option", { name: "同名用户 (alice)", exact: true })).toBeVisible();
+      await expect(page.getByRole("option", { name: "同名用户 (bob)", exact: true })).toBeVisible();
+      await expect(page.getByRole("option", { name: "独立用户 (carol)", exact: true })).toBeVisible();
+      const literalChoice = page.getByRole("option", { name: "同名用户，账号标识：bob (caption-user)", exact: true });
       await expect(literalChoice).toBeVisible();
       await capture("distinct-accounts");
       await page.getByRole("combobox", { name: "搜索选项", exact: true }).fill("caption-user");
       await literalChoice.click();
-      await expect(page).toHaveURL(/user=caption-user/);
       await expect(choice).toContainText("caption-user");
-      await expect.poll(() => reads.includes("/api/users/caption-user/effective-policy")).toBe(true);
-      await detail.getByRole("button", { name: "准备独立入口", exact: true }).click();
-      const principal = page.getByRole("dialog", { name: `配置「${line.name}」的用户入口`, exact: true });
-      await settledTask(principal);
-      const locked = principal.getByRole("combobox", { name: "用户", exact: true });
-      await expect(locked).toBeDisabled();
-      await expect(locked).toContainText("caption-user");
-      await capture("locked-account");
+      await capture("selected-account");
+      expect(reads.includes("/api/state")).toBe(true);
       expect(blocked).toEqual([]);
     } finally {
-      await info.attach("route-account-ledger", { body: JSON.stringify({ width, selectedAccountRead: reads.includes("/api/users/caption-user/effective-policy"), blocked,
+      await info.attach("route-account-ledger", { body: JSON.stringify({ width, selectedAccountRead: reads.includes("/api/state"), blocked,
         scope: "Synthetic read-only identity review; no principal creation, credential delivery or runtime acceptance" }), contentType: "application/json" });
     }
   });

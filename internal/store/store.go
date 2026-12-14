@@ -563,6 +563,23 @@ func (s *Store) guardUserDeleteTx(tx *sql.Tx, id string) error {
 			return fmt.Errorf("user has dependent admission binding: %w", ErrConflict)
 		}
 	}
+	for _, depKind := range []string{"meter-bindings", "accounting-holds", "resets", "ledger"} {
+		raws, err := s.listTx(tx, depKind)
+		if err != nil {
+			return err
+		}
+		for _, raw := range raws {
+			var ref struct {
+				UserID string `json:"userId"`
+			}
+			if err := json.Unmarshal(raw, &ref); err != nil {
+				return err
+			}
+			if ref.UserID == id {
+				return fmt.Errorf("user has dependent %s record: %w", depKind, ErrConflict)
+			}
+		}
+	}
 	return nil
 }
 

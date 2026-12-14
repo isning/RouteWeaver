@@ -4,12 +4,12 @@ import { surfaceMotionState } from "./ui-surface-stability";
 
 // Public HTTP-shaped synthetic fixtures. No request escapes to a backend,
 // no native apply runs, and no actual account or credential is modified.
-for (const { width, origin } of [
-  { width: 1280, origin: "users" },
-  { width: 390, origin: "users" },
-  { width: 390, origin: "line detail" },
+for (const { width, legacyCollision } of [
+  { width: 1280, legacyCollision: false },
+  { width: 390, legacyCollision: false },
+  { width: 390, legacyCollision: true },
 ]) {
-  test(`rotated managed entry retains its named path continuation from ${origin} at ${width}px`, async ({
+  test(`rotated managed entry retains its named path continuation (${legacyCollision ? "with legacy ID collision" : "standard"}) at ${width}px`, async ({
     page,
   }, info) => {
     await page.setViewportSize({ width, height: 844 });
@@ -25,6 +25,19 @@ for (const { width, origin } of [
       name: "伦敦线路",
       deploymentId: "managed-path",
       endpointIds: ["entry"],
+      publicHost: "public.example.invalid",
+      publicPort: 443,
+      status: "effective",
+      diagnostics: [],
+    };
+    const pathRecord = {
+      id: "managed-line",
+      name: "伦敦线路",
+      enabled: true,
+      exposure: "public",
+      hops: [{ kind: "managed", endpointId: "entry", principals: [] }],
+      instanceIds: ["core"],
+      principalCount: 1,
       publicHost: "public.example.invalid",
       publicPort: 443,
       status: "effective",
@@ -90,30 +103,28 @@ for (const { width, origin } of [
             csrfToken: "synthetic-csrf",
           },
           "/api/state": {
-            nodes:
-              origin === "line detail"
-                ? [
-                    {
-                      id: "legacy-node",
-                      name: "旧连接",
-                      protocol: "socks",
-                      host: "127.0.0.1",
-                      port: 1080,
-                    },
-                  ]
-                : [],
-            routes:
-              origin === "line detail"
-                ? [
-                    {
-                      id: line.id,
-                      name: "同 ID 的旧线路",
-                      engine: "xray",
-                      hops: ["legacy-node"],
-                      userIds: [member.id],
-                    },
-                  ]
-                : [],
+            nodes: legacyCollision
+              ? [
+                  {
+                    id: "legacy-node",
+                    name: "旧连接",
+                    protocol: "socks",
+                    host: "127.0.0.1",
+                    port: 1080,
+                  },
+                ]
+              : [],
+            routes: legacyCollision
+              ? [
+                  {
+                    id: line.id,
+                    name: "同 ID 的旧线路",
+                    engine: "xray",
+                    hops: ["legacy-node"],
+                    userIds: [member.id],
+                  },
+                ]
+              : [],
             users: [member],
             revisions: [],
             capabilities: [],
@@ -122,6 +133,9 @@ for (const { width, origin } of [
           },
           "/api/published-routes": [line],
           "/api/published-routes/managed-line/resolve": line,
+          "/api/forwarding-paths": [pathRecord],
+          "/api/instance-deployments": [],
+          "/api/nodes": [],
           "/api/settings": {},
           "/api/services": [],
           "/api/user-groups": [],
@@ -175,25 +189,25 @@ for (const { width, origin } of [
       });
     });
     try {
-      if (origin === "users") {
-        await page.goto("/#users");
-        await expect(
-          page.getByRole("heading", { name: "用户", exact: true, level: 1 }),
-        ).toBeVisible();
-        const user = page.getByRole("row", { name: /小林/ });
-        await expect(user).toBeVisible();
-        const trigger = user.getByRole("button", {
-          name: "平台入口",
-          exact: true,
-        });
-        await trigger.click();
-        let surface = page.getByRole("dialog", {
-          name: "小林 的平台入口",
-          exact: true,
-        });
-        await expect
-          .poll(() => surface.evaluate(surfaceMotionState))
-          .toMatchObject({ preparing: false, running: false, opacity: "1" });
+      await page.goto("/#users");
+      await expect(
+        page.getByRole("heading", { name: "用户", exact: true, level: 1 }),
+      ).toBeVisible();
+      const user = page.getByRole("row", { name: /小林/ });
+      await expect(user).toBeVisible();
+      const trigger = user.getByRole("button", {
+        name: "平台入口",
+        exact: true,
+      });
+      await trigger.click();
+      const surface = page.getByRole("dialog", {
+        name: "小林 的平台入口",
+        exact: true,
+      });
+      await expect
+        .poll(() => surface.evaluate(surfaceMotionState))
+        .toMatchObject({ preparing: false, running: false, opacity: "1" });
+      if (!legacyCollision) {
         await surface
           .getByRole("button", { name: "关闭", exact: true })
           .click();
@@ -205,18 +219,6 @@ for (const { width, origin } of [
         await page.keyboard.press("Escape");
         await expect(trigger).toBeFocused();
         await trigger.click();
-      } else {
-        await page.goto(
-          "/#published-routes?line=managed-line&user=rotation-owner",
-        );
-        const detail = page.getByRole("dialog", {
-          name: "伦敦线路",
-          exact: true,
-        });
-        await expect(detail).toBeVisible();
-        await detail
-          .getByRole("button", { name: "管理此用户入口", exact: true })
-          .click();
       }
       phase = "open named entry";
       const drawer = page.getByRole("dialog", {
@@ -240,7 +242,7 @@ for (const { width, origin } of [
       await page
         .getByRole("button", { name: "准备新凭据", exact: true })
         .click();
-      await expect(row).toContainText("尚未确认生效");
+      await expect(row).toContainText("同步中");
       expect(writes).toHaveLength(1);
       expect(writes[0]).toMatchObject({
         path: "/api/published-routes/managed-line/principals",
@@ -263,7 +265,7 @@ for (const { width, origin } of [
       await expect(row.getByText("伦敦线路", { exact: true })).toBeVisible();
       await expect(next).toHaveAttribute(
         "href",
-        `#routes?deployment=managed-path&line=managed-line&user=${member.id}`,
+        `#published-routes?line=managed-line&user=${member.id}`,
       );
       for (const target of [
         row.getByRole("heading"),
@@ -284,7 +286,7 @@ for (const { width, origin } of [
       ).toBe(true);
       await next.click();
       await expect(
-        page.getByRole("dialog", { name: "伦敦转发", exact: true }),
+        page.getByRole("dialog", { name: "用户入口：伦敦线路", exact: true }),
       ).toBeVisible();
       expect(writes).toHaveLength(1);
       expect(unexpected).toEqual([]);

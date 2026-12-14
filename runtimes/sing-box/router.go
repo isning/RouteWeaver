@@ -450,6 +450,14 @@ func (c *meteredConn) Write(p []byte) (int, error) {
 		if err != nil {
 			return total, net.ErrClosed
 		}
+		if waitErr := c.flow.waitRate(reserved); waitErr != nil {
+			c.flow.reconcileTransfer(reserved, 0, false)
+			go c.flow.close()
+			return total, waitErr
+		}
+		// Measurement is payload admitted to the managed entry link; commit before
+		// raw.Write so any peer woken by delivered bytes observes causal counters.
+		c.flow.commitActual(reserved, false)
 		n, writeErr := c.raw.Write(p[total : total+reserved])
 		if n < 0 {
 			n = 0
@@ -457,14 +465,7 @@ func (c *meteredConn) Write(p []byte) (int, error) {
 		if n > reserved {
 			n = reserved
 		}
-		c.flow.reconcileTransfer(reserved, n, false)
 		total += n
-		if n > 0 {
-			if waitErr := c.flow.waitRate(n); waitErr != nil {
-				go c.flow.close()
-				return total, waitErr
-			}
-		}
 		if writeErr != nil {
 			return total, writeErr
 		}
@@ -554,18 +555,9 @@ func (c *meteredPacketConn) WritePacket(buffer *buf.Buffer, destination M.Socksa
 			buffer.Release()
 			return waitErr
 		}
-	}
-	err := c.raw.WritePacket(buffer, destination)
-	if err != nil {
-		if n > 0 {
-			c.flow.reconcileTransfer(n, 0, false)
-		}
-		return err
-	}
-	if n > 0 {
 		c.flow.commitActual(n, false)
 	}
-	return nil
+	return c.raw.WritePacket(buffer, destination)
 }
 
 func (c *meteredPacketConn) Close() error {

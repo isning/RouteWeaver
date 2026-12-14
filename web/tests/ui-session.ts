@@ -1,4 +1,4 @@
-import { test, type BrowserContext, type Page } from "@playwright/test";
+import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { waitForConfirmedWorkspace } from "./ui-workspace-confirmation";
 import {
   observeSetupAuth,
@@ -87,8 +87,9 @@ export async function openWorkspace(page: Page) {
 /** Navigate through the visible sidebar, expanding its official Collapsible group. */
 export async function navigateWorkspace(page: Page, name: string) {
   const nav = page.getByRole("navigation", { name: "工作空间导航", exact: true });
-  if (!(await nav.isVisible()))
-    await page.getByRole("button", { name: "打开导航", exact: true }).click();
+  const openButton = page.getByRole("button", { name: "打开导航", exact: true });
+  await expect(nav.or(openButton)).toBeVisible();
+  if (!(await nav.isVisible())) await openButton.click();
   const groups: Record<string, string> = {
     概览: "订阅与分流",
     我的订阅: "订阅与分流",

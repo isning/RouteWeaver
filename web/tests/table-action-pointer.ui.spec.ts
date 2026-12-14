@@ -54,13 +54,15 @@ const fixtures: Record<string, unknown> = {
   "/me/resources": [...names, undefined].map((name, i) => ({
     id: name ? `r${i}` : "unnamed-rule-resource",
     name,
-    revision: "1",
-    format: "mihomo-yaml",
-    behavior: "domain",
-    location: "inline",
+    formats: [{
+      format: "mihomo-yaml",
+      behavior: "domain",
+      location: "local",
+      revision: "1",
+      acceptedVersion: "accepted-1",
+      sizeBytes: 2450,
+    }],
     updatePolicy: "pinned",
-    acceptedVersion: "accepted-1",
-    sizeBytes: 2450,
     canRefresh: i === 1,
   })),
   "/templates": [

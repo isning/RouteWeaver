@@ -17,6 +17,7 @@ import { toast } from "sonner";
 import { APIError, post, request } from "./api";
 import { CodePreview, ErrorNotice, QueryState, StatusBadge } from "./components";
 import { newID } from "./model";
+import { operationalInteger } from "./OperationalIntegerInput";
 import type {
   CompiledPathChange,
   InstanceDeploymentPreview,
@@ -108,8 +109,8 @@ export function RouteApplyDialog({
     .map((p) => `${p.instanceId}:${p.fingerprint || ""}`)
     .sort()
     .join("|");
-  const parsedLease = Number.parseInt(leaseSeconds.trim(), 10);
-  const operationKey = `${fingerprintKey}|${Number.isInteger(parsedLease) ? parsedLease : leaseSeconds.trim()}`;
+  const parsedLease = operationalInteger(leaseSeconds.trim(), 30, 3600);
+  const operationKey = `${fingerprintKey}|${parsedLease ?? leaseSeconds.trim()}`;
   const operationIdRef = useRef<{ key: string; id: string } | null>(null);
 
   useEffect(() => {
@@ -128,8 +129,8 @@ export function RouteApplyDialog({
 
   const deployMutation = useMutation({
     mutationFn: async () => {
-      const lease = Number.parseInt(leaseSeconds.trim(), 10);
-      if (!Number.isInteger(lease) || lease < 30 || lease > 3600) {
+      const lease = operationalInteger(leaseSeconds.trim(), 30, 3600);
+      if (lease === undefined) {
         throw new Error("策略租约时长需在 30 到 3600 秒之间。");
       }
       const expectedFingerprints: Record<string, string> = {};
@@ -255,7 +256,7 @@ export function RouteApplyDialog({
       }
     >
       <div className="space-y-5">
-        <ErrorNotice error={deployError || (previewsQuery.error as Error | null)} />
+        <ErrorNotice error={deployError} />
 
         {acceptedDeployResult && (
           <Notice
@@ -304,7 +305,14 @@ export function RouteApplyDialog({
           </Notice>
         )}
 
-        <QueryState loading={previewsQuery.isLoading} error={null}>
+        <QueryState
+          loading={previewsQuery.isLoading}
+          paused={previewsQuery.isPaused}
+          error={previewsQuery.error as Error | null}
+          retry={() => {
+            void previewsQuery.refetch();
+          }}
+        >
           <div className="space-y-4">
             {previews.map((p) => (
               <div key={p.instanceId} className="space-y-3 rounded-lg border p-4">

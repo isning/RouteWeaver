@@ -964,7 +964,7 @@ export function GroupEditor({
           <div className="flex flex-wrap items-center gap-1.5">
             {onRemove && (
               <ActionButton
-                className="remove-inline h-8 min-h-8 whitespace-nowrap text-destructive hover:bg-destructive/10 hover:text-destructive"
+                className="remove-inline min-h-8 whitespace-nowrap text-destructive hover:bg-destructive/10 hover:text-destructive"
                 onClick={onRemove}
                 leadingIcon={<Trash2 aria-hidden="true" className="size-3.5" />}
                 variant="ghost"
@@ -1000,7 +1000,7 @@ export function GroupEditor({
           </div>
           {onCollapse && (
             <ActionButton
-              className="h-8 min-h-8 whitespace-nowrap"
+              className="min-h-8 whitespace-nowrap"
               leadingIcon={<ChevronUp aria-hidden="true" className="size-3.5" />}
               variant="outline"
               size="sm"

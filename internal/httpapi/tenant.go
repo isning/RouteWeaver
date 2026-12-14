@@ -395,28 +395,28 @@ func (h *server) materializeProfileWithReader(owner string, p *Profile, reader t
 	var acceptedFileBytes int64
 	for i := range p.IR.Resources {
 		if e := sameOwner(&p.IR.Resources[i].OwnerID, owner); e != nil {
-			return e
+			return badRequestError(e)
 		}
 		resource, err := h.resolveOwnedResource(owner, p.IR.Resources[i], reader)
 		if err != nil {
-			return err
+			return badRequestError(err)
 		}
 		for _, rf := range resource.Formats {
 			acceptedFileBytes += rf.SizeBytes
 		}
 		if acceptedFileBytes > resources.MaxBundleFileBytes {
-			return fmt.Errorf("rule file resources exceed accepted size limit")
+			return badRequestError(fmt.Errorf("rule file resources exceed accepted size limit"))
 		}
 		p.IR.Resources[i] = resource
 	}
 	if p.CollectionID != "" {
 		var c domain.Collection
 		if e := reader.TenantGet(owner, "collections", p.CollectionID, &c); e != nil {
-			return fmt.Errorf("collection missing or not owned")
+			return badRequestError(fmt.Errorf("collection missing or not owned"))
 		}
 		v, e := h.resolveCollectionWithReader(owner, c, reader)
 		if e != nil {
-			return e
+			return badRequestError(e)
 		}
 		p.IR.Endpoints = v.Endpoints
 	} else if len(p.SourceIDs) > 0 {
@@ -426,14 +426,14 @@ func (h *server) materializeProfileWithReader(owner string, p *Profile, reader t
 		}
 		v, e := h.resolveCollectionWithReader(owner, c, reader)
 		if e != nil {
-			return e
+			return badRequestError(e)
 		}
 		p.IR.Endpoints = v.Endpoints
 	}
 	for _, id := range p.PlatformEntryIDs {
 		entry, e := h.resolveEntryWithReader(owner, id, reader)
 		if e != nil {
-			return e
+			return badRequestError(e)
 		}
 		p.IR.Endpoints = append(p.IR.Endpoints, entry)
 	}

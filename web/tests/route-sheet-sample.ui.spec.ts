@@ -36,12 +36,12 @@ for (const theme of ["light", "dark"] as const) for (const width of [1440, 390, 
     });
     await page.goto(`${origin}/tests/route-sheet-sample/index.html`);
     await expect(page.locator("html")).toHaveClass(new RegExp(`(^| )${theme}( |$)`));
-    const sheet = page.getByRole("dialog", {
+    const sheet = page.getByRole("region", {
       name: "编辑 香港 → 东京 → 洛杉矶",
       exact: true,
     });
     await settledTask(sheet);
-    await expect(sheet).toHaveAttribute("data-task-scroll", "body");
+    await expect(sheet).toHaveAttribute("data-task-overlay", "page");
     const workspace = sheet.getByRole("region", {
       name: "路径编排",
       exact: true,
@@ -97,26 +97,29 @@ for (const theme of ["light", "dark"] as const) for (const width of [1440, 390, 
     ).toHaveValue("待保存路径");
     if (width === 320) {
       // Keep the original normal-height review above, then exercise the same
-      // route editor with one reachable scroller in a short viewport.
+      // inline TaskPage route editor with document scrolling in a short viewport.
       await page.setViewportSize({ width, height: 320 });
-      await expect(sheet).toHaveAttribute("data-task-scroll", "task");
+      await expect(sheet).toHaveAttribute("data-task-overlay", "page");
       const body = sheet.locator("[data-task-overlay-body]");
       expect(await body.evaluate((node) => getComputedStyle(node).overflowY)).toBe("visible");
       expect((await body.boundingBox())!.height).toBeGreaterThan(200);
       const save = sheet.getByRole("button", { name: "保存草稿", exact: true });
+      await save.scrollIntoViewIfNeeded();
       await save.focus();
       await expect(save).toBeFocused();
       await expect(save).toBeInViewport({ ratio: 1 });
       const name = sheet.getByRole("textbox", { name: "转发路径名称" });
+      await name.scrollIntoViewIfNeeded();
       await name.focus();
       await expect(name).toBeFocused();
       await expect(name).toBeInViewport({ ratio: 1 });
+      await save.scrollIntoViewIfNeeded();
       await sheet.getByRole("button", { name: "取消", exact: true }).click();
       await page.getByRole("alertdialog")
         .getByRole("button", { name: "继续编辑", exact: true }).click();
       await expect(name).toHaveValue("待保存路径");
       await page.setViewportSize({ width, height: 900 });
-      await expect(sheet).toHaveAttribute("data-task-scroll", "body");
+      await expect(sheet).toHaveAttribute("data-task-overlay", "page");
     }
     expect(requests).toEqual([]);
   });

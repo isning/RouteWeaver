@@ -314,7 +314,7 @@ func (h *server) planOutputAttribution(owner string, candidate Output, existing 
 		if err != nil {
 			return nil, err
 		}
-		issuedCredSeen := map[string]bool{}
+		issuedCredSeen := map[string]string{}
 		cycleID := "cycle_" + auth.Digest(overview.Cycle.Start.UTC().Format(time.RFC3339Nano))[:32]
 
 		for _, target := range eligible {
@@ -340,15 +340,8 @@ func (h *server) planOutputAttribution(owner string, candidate Output, existing 
 			if domain.PrincipalUsesUsername(target.entryEP.Connection.Protocol) && cred.Username == "" {
 				cred.Username = subjectID
 			}
-			credKey := principalCredentialIdentityKey(target.entryEP.Connection.Protocol, cred)
-			if credKey == "" {
-				credKey = strings.ToLower(cred.UUID)
-				if credKey == "" {
-					credKey = "password:" + cred.Password
-				}
-			}
-			issuedID := target.entryInst.ID + ":" + auth.Digest(credKey)
-			if issuedCredSeen[issuedID] {
+			issuedID := target.entryInst.ID + ":" + auth.Digest(issuedPrincipalCredentialIdentityKey(target.entryEP.Connection.Protocol, cred))
+			if issuedCredSeen[issuedID] != "" {
 				return nil, fmt.Errorf("duplicate generated principal credential")
 			}
 			var prevIssued string
@@ -357,7 +350,7 @@ func (h *server) planOutputAttribution(owner string, candidate Output, existing 
 			} else if !errors.Is(err, store.ErrNotFound) {
 				return nil, err
 			}
-			issuedCredSeen[issuedID] = true
+			issuedCredSeen[issuedID] = subjectID
 
 			st, err := loadPath(target.pathID)
 			if err != nil {
@@ -567,26 +560,28 @@ func (h *server) planOutputAttribution(owner string, candidate Output, existing 
 				if tEP, ok := endpoints[rec.EndpointID]; ok {
 					transitProto = tEP.Connection.Protocol
 				}
-				transitKey := principalCredentialIdentityKey(transitProto, rec.Credential)
-				if transitKey == "" {
-					transitKey = strings.ToLower(rec.Credential.UUID)
-					if transitKey == "" {
-						transitKey = "password:" + rec.Credential.Password
+				keys := []string{issuedPrincipalCredentialIdentityKey(transitProto, rec.Credential)}
+				if domain.PrincipalUsesUsername(transitProto) && rec.Credential.Password != "" {
+					keys = append(keys, "password:"+rec.Credential.Password)
+				}
+				for _, k := range keys {
+					transitID := rec.InstanceID + ":" + auth.Digest(k)
+					if seenSub := issuedCredSeen[transitID]; seenSub != "" {
+						if seenSub != subjectID {
+							return nil, fmt.Errorf("duplicate generated transit credential")
+						}
+						continue
 					}
+					var prevTransit string
+					if err := h.s.Get("issued-principal-credentials", transitID, &prevTransit); err == nil {
+						return nil, fmt.Errorf("generated transit credential collided with prior credential")
+					} else if !errors.Is(err, store.ErrNotFound) {
+						return nil, err
+					}
+					issuedCredSeen[transitID] = subjectID
+					addCompare(store.RecordCompare{Kind: "issued-principal-credentials", ID: transitID, Expected: nil})
+					plan.ExtraWrites = append(plan.ExtraWrites, store.RecordWrite{Kind: "issued-principal-credentials", ID: transitID, Value: subjectID})
 				}
-				transitID := rec.InstanceID + ":" + auth.Digest(transitKey)
-				if issuedCredSeen[transitID] {
-					return nil, fmt.Errorf("duplicate generated transit credential")
-				}
-				var prevTransit string
-				if err := h.s.Get("issued-principal-credentials", transitID, &prevTransit); err == nil {
-					return nil, fmt.Errorf("generated transit credential collided with prior credential")
-				} else if !errors.Is(err, store.ErrNotFound) {
-					return nil, err
-				}
-				issuedCredSeen[transitID] = true
-				addCompare(store.RecordCompare{Kind: "issued-principal-credentials", ID: transitID, Expected: nil})
-				plan.ExtraWrites = append(plan.ExtraWrites, store.RecordWrite{Kind: "issued-principal-credentials", ID: transitID, Value: subjectID})
 				if rec.Managed {
 					plan.NewBindings = append(plan.NewBindings, store.EntryAdmissionBinding{
 						ID:                subjectID,

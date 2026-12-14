@@ -458,16 +458,16 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 					staticHosts[strings.ToLower(strings.TrimSuffix(rule.Domain, "."))] = rule.Addresses
 					continue
 				}
+				resolver, exists := resolvers[rule.Server]
+				if !exists {
+					return ClientResult{}, fmt.Errorf("MIHOMO_DNS_UNSUPPORTED: DNS rule resolver %q is missing", rule.Server)
+				}
 				if rule.Match == "domain-regex" || rule.Match == "domain-keyword" {
 					continue
 				}
 				key := strings.ToLower(strings.TrimSuffix(rule.Domain, "."))
 				if rule.Match == "domain-suffix" {
 					key = "+." + key
-				}
-				resolver, exists := resolvers[rule.Server]
-				if !exists {
-					continue
 				}
 				policy[key] = resolver
 			}
@@ -500,6 +500,22 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 	}
 	if t := p.Runtime.TUN; t != nil && t.Enabled {
 		tunCfg := map[string]any{"enable": true, "auto-route": t.AutoRoute}
+		if len(t.Addresses) > 0 {
+			var v4, v6 []string
+			for _, addr := range t.Addresses {
+				if strings.Contains(addr, ":") {
+					v6 = append(v6, addr)
+				} else {
+					v4 = append(v4, addr)
+				}
+			}
+			if len(v4) > 0 {
+				tunCfg["inet4-address"] = v4
+			}
+			if len(v6) > 0 {
+				tunCfg["inet6-address"] = v6
+			}
+		}
 		if t.Stack != "" {
 			tunCfg["stack"] = t.Stack
 		}

@@ -220,9 +220,13 @@ func (h *server) registerRouteRetarget(r chi.Router) {
 				fail(w, http.StatusServiceUnavailable, "required audit unavailable")
 				return
 			}
-			_ = auditCompare
+			prepared.proof.Compares = append(prepared.proof.Compares, auditCompare)
 			writes = append(writes, auditWrite)
-			e = h.s.CompareAndPutRecords(nil, writes)
+			if prepared.mixedFence != nil {
+				e = h.s.CompareMixedRetargetAndPutRecords(r.Context(), prepared.mixedFence, prepared.proof.Compares, prepared.proof.Sets, writes)
+			} else {
+				e = h.s.CompareSetsAndPutRecords(prepared.proof.Compares, prepared.proof.Sets, writes)
+			}
 			if e != nil {
 				// Concurrent exact retries may race to the same transaction. Resolve only an
 				// exact committed receipt; never turn another actor/request into a success.
@@ -664,19 +668,26 @@ func (h *server) prepareExitTransitBindings(out *preparedExitChange, changed *do
 				return exitBlocked("EXIT_TRANSIT_BINDING_INVALID", "无法更新线路用户的出口绑定，原设置保持不变。")
 			}
 			record.grant.TransitCredentials = []TransitCredentialBinding{*binding}
-			transitKey := strings.ToLower(issued.Credential.UUID)
-			if transitKey == "" {
-				transitKey = "password:" + issued.Credential.Password
+			keys := []string{issuedPrincipalCredentialIdentityKey(target.Connection.Protocol, issued.Credential)}
+			if domain.PrincipalUsesUsername(target.Connection.Protocol) && issued.Credential.Password != "" {
+				keys = append(keys, "password:"+issued.Credential.Password)
 			}
-			issuedID := issued.InstanceID + ":" + auth.Digest(transitKey)
-			var previous string
-			if err := h.s.Get("issued-principal-credentials", issuedID, &previous); err == nil {
-				return exitBlocked("EXIT_TRANSIT_CREDENTIAL_REUSED", "新出口凭据已被使用，请重新检查后重试。")
-			} else if err != store.ErrNotFound {
-				return err
+			for _, k := range keys {
+				issuedID := issued.InstanceID + ":" + auth.Digest(k)
+				var priorRaw json.RawMessage
+				var expectedIssued any
+				if err := h.s.Get("issued-principal-credentials", issuedID, &priorRaw); err == nil {
+					var previous string
+					if json.Unmarshal(priorRaw, &previous) != nil || previous != principal.SubjectID {
+						return exitBlocked("EXIT_TRANSIT_CREDENTIAL_REUSED", "新出口凭据已被使用，请重新检查后重试。")
+					}
+					expectedIssued = priorRaw
+				} else if err != store.ErrNotFound {
+					return err
+				}
+				proof.Compares = append(proof.Compares, store.RecordCompare{Kind: "issued-principal-credentials", ID: issuedID, Expected: expectedIssued})
+				out.credentialWrites = append(out.credentialWrites, store.RecordWrite{Kind: "issued-principal-credentials", ID: issuedID, Value: principal.SubjectID})
 			}
-			proof.Compares = append(proof.Compares, store.RecordCompare{Kind: "issued-principal-credentials", ID: issuedID})
-			out.credentialWrites = append(out.credentialWrites, store.RecordWrite{Kind: "issued-principal-credentials", ID: issuedID, Value: principal.SubjectID})
 			if issued.Managed {
 				transitBinding := store.EntryAdmissionBinding{
 					ID:                principal.SubjectID,
@@ -704,6 +715,17 @@ func (h *server) prepareExitTransitBindings(out *preparedExitChange, changed *do
 				}
 				proof.Compares = append(proof.Compares, store.RecordCompare{Kind: transitBindingRecord.Kind, ID: transitBindingRecord.ID, Expected: expectedBinding})
 				out.credentialWrites = append(out.credentialWrites, transitBindingRecord)
+				if transitBinding.OutputID != "" || transitBinding.OutputRevision != "" {
+					var existingClaim json.RawMessage
+					var expectedClaim any
+					if err := h.s.Get("output-attribution-claims", transitBindingRecord.ID, &existingClaim); err == nil {
+						expectedClaim = existingClaim
+					} else if !errors.Is(err, store.ErrNotFound) {
+						return err
+					}
+					proof.Compares = append(proof.Compares, store.RecordCompare{Kind: "output-attribution-claims", ID: transitBindingRecord.ID, Expected: expectedClaim})
+					out.credentialWrites = append(out.credentialWrites, store.RecordWrite{Kind: "output-attribution-claims", ID: transitBindingRecord.ID, Value: store.OutputAttributionClaim{Binding: transitBinding}})
+				}
 			}
 		} else {
 			record.grant.TransitCredentials = nil

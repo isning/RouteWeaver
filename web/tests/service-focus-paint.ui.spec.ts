@@ -21,7 +21,11 @@ async function tabTo(page: Page, dialog: Locator, target: Locator) {
     expect(
       await dialog.evaluate((element) => element.contains(document.activeElement)),
     ).toBe(true);
-    await page.keyboard.press("Tab");
+    const backwards = await target.evaluate((element) => Boolean(
+      document.activeElement && document.activeElement !== document.body &&
+      (element.compareDocumentPosition(document.activeElement) & Node.DOCUMENT_POSITION_FOLLOWING),
+    ));
+    await page.keyboard.press(backwards ? "Shift+Tab" : "Tab");
   }
   await expect(target).toBeFocused();
 }
@@ -108,7 +112,7 @@ for (const height of [900, 640]) {
     // A second open checks that a previous task's scroll/focus cannot hide a failure.
     for (const attempt of [1, 2]) {
       await activate(page, opener);
-      const dialog = page.getByRole("dialog", {
+      const dialog = page.getByRole("region", {
         name: "新建服务方案",
         exact: true,
       });
@@ -118,15 +122,6 @@ for (const height of [900, 640]) {
         exact: true,
       });
       await expect(name).toHaveValue("");
-      const body = dialog.locator("[data-task-overlay-body]");
-      const outsideScroll = () =>
-        body.evaluate((element) => {
-          const offsets: number[] = [scrollX, scrollY];
-          for (let node = element.parentElement; node; node = node.parentElement)
-            offsets.push(node.scrollLeft, node.scrollTop);
-          return offsets;
-        });
-      const before = await outsideScroll();
       const cancel = dialog.getByRole("button", { name: "取消", exact: true });
       const preview = dialog.getByRole("button", {
         name: "预览影响",
@@ -136,16 +131,14 @@ for (const height of [900, 640]) {
       await expectFocusedRingInsideClips(cancel);
       await page.keyboard.press("Tab");
       const paint = await expectFocusedRingInsideClips(preview);
-      expect(await body.evaluate((element) => element.scrollTop)).toBeGreaterThan(
-        0,
-      );
-      expect(await outsideScroll()).toEqual(before);
-      const position = await body.evaluate((element) => element.scrollTop);
+      expect(await page.evaluate(() => scrollX)).toBe(0);
+      const position = await page.evaluate(() => scrollY);
+      if (height === 640) expect(position).toBeGreaterThan(0);
       await page.keyboard.press("Shift+Tab");
       await expectFocusedRingInsideClips(cancel);
       await page.keyboard.press("Tab");
       await expectFocusedRingInsideClips(preview);
-      expect(await body.evaluate((element) => element.scrollTop)).toBe(position);
+      expect(await page.evaluate(() => scrollY)).toBe(position);
       await expect(name).toHaveValue("");
       await info.attach(`service-focus-paint-390x${height}-open${attempt}`, {
         body: JSON.stringify(paint),

@@ -2,6 +2,7 @@ import { sourceRowAction } from "./source-row-actions";
 import { touchTargetMinimum } from "./target-size";
 import { test, expect, type Page, type Locator } from "@playwright/test";
 import { openWorkspace, navigateWorkspace } from "./ui-session";
+import { waitForConfirmedWorkspace } from "./ui-workspace-confirmation";
 import { surfaceMotionState } from "./ui-surface-stability";
 
 // Runs inside the page; capture geometry without exposing displayed values.
@@ -624,7 +625,7 @@ for (const gesture of ["double click", "held Enter"] as const) {
       exact: true,
     });
     await expect(check).toBeEnabled();
-    await expect(publish).toHaveCount(0);
+    await expect(publish).toBeEnabled();
     await expect(
       dialog.getByText("创建新的客户端订阅，其他订阅保留原版本。", { exact: true }),
     ).toHaveCount(1);
@@ -735,11 +736,18 @@ for (const gesture of ["double click", "held Enter"] as const) {
         (el, p) => el.contains(document.elementFromPoint(p.x, p.y)),
         point,
       );
+      const freshBox = await fresh.boundingBox();
+      expect(freshBox).not.toBeNull();
+      const freshPoint = {
+        x: Math.floor(freshBox!.x + freshBox!.width / 2),
+        y: Math.floor(freshBox!.y + freshBox!.height / 2),
+      };
       await info.attach("confirmation-shared-pointer-geometry", {
         body: JSON.stringify({
           point,
+          freshPoint,
           checkBox: box,
-          confirmationBox: await fresh.boundingBox(),
+          confirmationBox: freshBox,
           viewport: await page.evaluate(() => ({
             width: innerWidth,
             height: innerHeight,
@@ -748,7 +756,7 @@ for (const gesture of ["double click", "held Enter"] as const) {
         }),
         contentType: "application/json",
       });
-      expect(hitsFreshConfirmation).toBe(true);
+      expect(hitsFreshConfirmation).toBe(false);
       // mouse.click({clickCount:2}) generates a new detail=1 click first.
       // Send only this gesture's native second down/up pair at the unchanged
       // pointer position, and observe its actual click detail without dispatching.
@@ -811,16 +819,16 @@ for (const gesture of ["double click", "held Enter"] as const) {
       });
       // Refresh native hit targeting after the keyed Check button was replaced;
       // do not move to a new point or dispatch a synthetic DOM click.
-      await page.mouse.move(point.x, point.y);
+      await page.mouse.move(freshPoint.x, freshPoint.y);
       const beforeNativePair = await fresh.evaluate(
         confirmationPointerGeometry,
-        point,
+        freshPoint,
       );
       await page.mouse.down({ clickCount: 2 });
       await page.mouse.up({ clickCount: 2 });
       const afterNativePair = await fresh.evaluate(
         confirmationPointerGeometry,
-        point,
+        freshPoint,
       );
       const nativeGesture = await page.evaluate(() => {
         const state = window as unknown as {
@@ -951,8 +959,8 @@ async function missingReferenceFixture(page: Page) {
     ).ok(),
   ).toBe(true);
   await page.reload();
-  await page.getByText("订阅素材", { exact: true }).click();
-  await page.getByRole("button", { name: "订阅来源", exact: true }).click();
+  await waitForConfirmedWorkspace(page);
+  await navigateWorkspace(page, "订阅来源");
   await page
     .getByRole("textbox", { name: "搜索来源", exact: true })
     .fill(source.name);

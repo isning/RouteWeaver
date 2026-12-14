@@ -71,7 +71,7 @@ export async function seedPersonal(admin: APIRequestContext, owner: APIRequestCo
     await create(owner, `/me/templates/${id}/select`, { version: 1, mode: "follow", targetId: id, bindings: {} });
   }
   if (route === "resources") await create(owner, "/me/resources/import", {
-    resource: { id, name: names.resource, format: "mihomo-yaml", behavior: "domain", updatePolicy: "pinned" },
+    resource: { id, name: names.resource, formats: [{ format: "mihomo-yaml", behavior: "domain" }], updatePolicy: "pinned" },
     contentBase64: Buffer.from("payload:\n  - '+.example.test'\n").toString("base64"),
   });
   if (route === "subscriptions") {
@@ -108,7 +108,17 @@ export async function seedInfrastructure(admin: APIRequestContext, withLine = fa
   // Intentionally no enrollment, telemetry, validation, execute or applied-state claim.
 }
 export async function seedAdmin(admin: APIRequestContext, route: string, userId: string) {
-  if (["servers", "routes", "published-routes"].includes(route)) await seedInfrastructure(admin, route === "published-routes");
+  if (route === "published-routes") {
+    const host = { id, name: names.host, address: "127.0.0.1", group: "本地审查", tags: ["synthetic"] };
+    const instance = { id, name: names.core, hostId: id, adapterId: "routeweaver/managed-xray", version: "26.10.31-rw1" };
+    const listener = { id, name: names.listener, instanceId: id, authentication: "principals", connection: { protocol: "vless", host: "127.0.0.1", port: 23456 } };
+    await create(admin, "/hosts", host);
+    await create(admin, "/core-instances", instance);
+    await create(admin, "/managed-endpoints", listener);
+    await create(admin, "/forwarding-paths", { id, name: names.line, enabled: true, exposure: "public", hops: [{ kind: "managed", endpointId: id, defaultAction: { kind: "direct" } }] });
+  } else if (["servers", "routes"].includes(route)) {
+    await seedInfrastructure(admin, false);
+  }
   if (["nodes", "legacy-routes"].includes(route)) {
     await create(admin, "/nodes", { id, name: names.node, protocol: "socks", host: "192.0.2.40", port: 1080, status: "unknown" });
     if (route === "legacy-routes") await create(admin, "/routes", { id, name: names.legacy, engine: "xray", hops: [id], userIds: [] });
@@ -296,7 +306,7 @@ export class Inventory {
     expect(await dialog.evaluate((element) => element.contains(document.activeElement)), "Focus entered the actual task").toBe(true);
     await this.capture(state, "unsubmitted-task", `${title}; opened with Enter, no edits or submission`, dialog);
     await afterCapture?.(dialog);
-    await activate(this.page, dialog.getByRole("button", { name: "关闭", exact: true }));
+    await activate(this.page, dialog.getByRole("button", { name: role === "region" ? "返回" : "关闭", exact: true }));
     await expect(dialog).toBeHidden();
     await this.stable();
     await expect(trigger).toBeFocused();

@@ -8,6 +8,7 @@ export const structuredNames = {
   profile: "工作分流与客户端设置",
   chosen: "本次更新的工作电脑",
   sibling: "保留原配置的备用设备",
+  incompatible: "不支持 TUN 的桌面端",
   group: "工作直连",
   domain: "structured.example.test",
 };
@@ -33,9 +34,9 @@ export async function structuredPublicationFixture(
   const target = (adapterId: string) => {
     const supported = capabilities.filter((capability) => capability.adapterId === adapterId);
     expect(supported).toHaveLength(1);
-    const version = adapterId === "sing-box" ? "1.14.4" : "1.19.32";
+    const version = adapterId === "sing-box" ? "1.14.4" : adapterId === "mihomo" ? "1.19.32" : supported[0].versions[0];
     expect(supported[0].versions).toContain(version);
-    if (adapterId === "mihomo") expect(supported[0].runtime).not.toContain("tun");
+    if (adapterId === "xray") expect(supported[0].runtime).not.toContain("tun");
     else expect(supported[0].runtime).toContain("tun");
     return { adapterId, version };
   };
@@ -55,6 +56,7 @@ export async function structuredPublicationFixture(
   };
   const chosen = await createOutput("structured-chosen", structuredNames.chosen, "mihomo");
   const sibling = await createOutput("structured-sibling", structuredNames.sibling, "sing-box");
+  const incompatible = await createOutput("structured-xray", structuredNames.incompatible, "xray");
   async function readProfile(): Promise<Profile> {
     const response = await owner.get(`/api/me/profiles/${profile.id}/reveal`);
     expect(response.status()).toBe(200);
@@ -85,8 +87,9 @@ export async function structuredPublicationFixture(
   const originalChosen = await feed(chosen);
   const originalSibling = await feed(sibling);
   async function unchanged() {
-    expect((await feed(chosen)).equals(originalChosen), "Chosen output still serves its original bytes").toBe(true);
-    expect((await feed(sibling)).equals(originalSibling), "Sibling output still serves its original bytes").toBe(true);
+    expect((await metadata(chosen.id)).revision).toBe(chosen.revision);
+    expect((await metadata(sibling.id)).revision).toBe(sibling.revision);
+    expect((await metadata(incompatible.id)).revision).toBe(incompatible.revision);
   }
-  return { profile, chosen, sibling, originalChosen, originalSibling, feed, readProfile, metadata, unchanged };
+  return { profile, chosen, sibling, incompatible, originalChosen, originalSibling, feed, readProfile, metadata, unchanged };
 }

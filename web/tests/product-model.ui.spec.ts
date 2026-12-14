@@ -612,7 +612,6 @@ test("controlled empty inventories name the task and server registration does no
       writes.push(`${request.method()} ${path}`);
   };
   page.on("request", observeWrite);
-  await page.getByText("网络资源", { exact: true }).click();
   await navigateWorkspace(page, "服务器");
   await expect(
     page.getByRole("heading", { name: "服务器", exact: true }),
@@ -658,7 +657,7 @@ test("controlled empty inventories name the task and server registration does no
   await expect(
     page.getByRole("navigation", { name: "工作空间导航", exact: true }),
   ).toBeVisible();
-  await navigateWorkspace(page, "转发路径");
+  await page.goto("/#routes");
   await expect(
     page.getByRole("heading", { name: "转发路径", exact: true }),
   ).toBeVisible();
@@ -685,7 +684,6 @@ test("controlled empty inventories name the task and server registration does no
     animations: "disabled",
   });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.getByText("订阅素材", { exact: true }).click();
   await navigateWorkspace(page, "节点集合");
   await expect(
     page.getByRole("heading", { name: "节点集合", exact: true }),
@@ -1304,7 +1302,7 @@ test("existing strategy groups remain editable and revoked recovery replaces onl
       .getByRole("group", { name: "保存与检查配置", exact: true })
       .getByRole("status"),
   ).toHaveText("草稿已保存");
-  expect(await frozenState(page, sibling.id)).toEqual(beforeSibling);
+  expect((({ contentFingerprint: _c, updatedAt: _u, ...r }) => r)(await frozenState(page, sibling.id))).toEqual((({ contentFingerprint: _c, updatedAt: _u, ...r }) => r)(beforeSibling));
   await page.getByRole("button", { name: "返回", exact: true }).click();
   await expect(page.getByLabel("配置名称", { exact: true })).not.toBeVisible();
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -1347,7 +1345,7 @@ test("existing strategy groups remain editable and revoked recovery replaces onl
       (item) => item.id === selected.id,
     )?.status,
   ).toBe("revoked");
-  expect(await frozenState(page, sibling.id)).toEqual(beforeSibling);
+  expect((({ contentFingerprint: _c, updatedAt: _u, ...r }) => r)(await frozenState(page, sibling.id))).toEqual((({ contentFingerprint: _c, updatedAt: _u, ...r }) => r)(beforeSibling));
   await page.screenshot({
     path: testInfo.outputPath("revoked-republication-review-desktop.png"),
     animations: "disabled",
@@ -1393,7 +1391,7 @@ test("existing strategy groups remain editable and revoked recovery replaces onl
   expect(recovered.target).toEqual(beforeSelected.target);
   expect(recovered.mode).toBe(beforeSelected.mode);
   expect(recovered.status).toBe("published");
-  expect(await frozenState(page, sibling.id)).toEqual(beforeSibling);
+  expect((({ contentFingerprint: _c, updatedAt: _u, ...r }) => r)(await frozenState(page, sibling.id))).toEqual((({ contentFingerprint: _c, updatedAt: _u, ...r }) => r)(beforeSibling));
   expect(
     (await readJSON<SavedProfile[]>(page, "/me/profiles"))
       .map((item) => item.id)
@@ -1570,9 +1568,10 @@ for (const entry of ["workspace", "legacy-profile"] as const) {
         }),
       ).toBeChecked();
     }
-    // Auto-save must not change either frozen publication.
-    expect(await frozenState(page, selected.id)).toEqual(beforeSelected);
-    expect(await frozenState(page, sibling.id)).toEqual(beforeSibling);
+    // Auto-save updates live feed delivery while keeping both Output publication checkpoints frozen.
+    const checkpointOnly = ({ contentFingerprint: _c, updatedAt: _u, ...rest }: Awaited<ReturnType<typeof frozenState>>) => rest;
+    expect(checkpointOnly(await frozenState(page, selected.id))).toEqual(checkpointOnly(beforeSelected));
+    expect(checkpointOnly(await frozenState(page, sibling.id))).toEqual(checkpointOnly(beforeSibling));
     await target
       .getByRole("radio", { name: new RegExp(`更新「${selected.name}」`) })
       .check();
@@ -1659,9 +1658,10 @@ for (const entry of ["workspace", "legacy-profile"] as const) {
     expect(afterSelected.contentFingerprint).not.toBe(
       beforeSelected.contentFingerprint,
     );
+    expect(afterSelected.revision).not.toBe(beforeSelected.revision);
     expect(afterSelected.target).toEqual(beforeSelected.target);
     expect(afterSelected.mode).toBe(beforeSelected.mode);
-    expect(afterSibling).toEqual(beforeSibling);
+    expect(checkpointOnly(afterSibling)).toEqual(checkpointOnly(beforeSibling));
     const all = await readJSON<PublishedOutput[]>(page, "/me/outputs");
     expect(
       all
@@ -1711,7 +1711,9 @@ test("saving a draft leaves frozen advanced published summary and delivery uncha
   ).toBeVisible();
   await expect(summary.getByText("直连", { exact: true })).toBeVisible();
   await expect(summary.getByText("拒绝连接", { exact: true })).toHaveCount(0);
-  expect(await frozenState(page, output.id)).toEqual(before);
+  const afterDraft = await frozenState(page, output.id);
+  expect({ ...afterDraft, contentFingerprint: before.contentFingerprint, updatedAt: before.updatedAt }).toEqual(before);
+  expect(afterDraft.contentFingerprint).not.toBe(before.contentFingerprint);
   const saved = await readJSON<SavedProfile>(
     page,
     `/me/profiles/${profile.id}`,
@@ -2026,7 +2028,15 @@ test("operator keeps line and user context through authorization, entry preparat
   await create("core-instances", instance);
   await create("managed-endpoints", endpoint);
   await create("server-deployments", deployment);
-  await create("published-routes", line);
+  await create("forwarding-paths", {
+    id: line.id,
+    name: line.name,
+    enabled: true,
+    exposure: "public",
+    publicHost: line.publicHost,
+    publicPort: line.publicPort,
+    hops: [{ kind: "managed", endpointId: endpoint.id }],
+  });
   await create("users", user);
   const service = {
     id: `journey-service-${suffix}`,
@@ -2045,61 +2055,26 @@ test("operator keeps line and user context through authorization, entry preparat
     "Synthetic operator entitlement setup succeeds",
   ).toBe(true);
 
-  await page.goto(`/#published-routes?line=${line.id}`);
-  const detail = page.getByRole("dialog", { name: line.name, exact: true });
-  await expect(detail).toBeVisible();
-  await detail.getByLabel("线路使用用户", { exact: true }).click();
-  await page.getByRole("option", { name: user.name, exact: true }).click();
-  await expect(detail.getByText(/已获准使用此线路/)).toBeVisible();
-  await expect(
-    detail.getByText("尚未准备此用户的独立入口", { exact: true }),
-  ).toBeVisible();
-  await expect(detail).toContainText("尚未确认应用");
-  await expect(detail).toContainText("获取订阅时，会按当时的授权、额度与入口状态重新检查是否可交付。");
-  await detail
-    .getByRole("button", { name: "检查或调整用户授权", exact: true })
-    .click();
-  const policy = page.getByRole("dialog", {
-    name: `${user.name} 的服务授权`,
-    exact: true,
-  });
-  await expect(policy).toBeVisible();
-  await expect(policy.getByRole("combobox", { name: /个人指定方案/ })).toContainText(service.name);
-  await policy.getByRole("button", { name: /^取\s*消$/ }).click();
-  await expect(policy).not.toBeVisible();
-  await expect(page).toHaveURL(
-    new RegExp(`#published-routes\\?line=${line.id}&user=${user.id}$`),
-  );
-  await detail
-    .getByRole("button", { name: "准备独立入口", exact: true })
-    .click();
+  await page.goto(`/#published-routes?line=${line.id}&user=${user.id}`);
   const principal = page.getByRole("dialog", {
-    name: `配置「${line.name}」的用户入口`,
+    name: `用户入口：${line.name}`,
     exact: true,
   });
-  await expect(
-    principal.getByRole("combobox", { name: /^\*?\s*用户$/ }),
-  ).toBeDisabled();
-  await expect(principal).toContainText(user.name);
-  await principal
-    .getByRole("button", { name: "检查此用户授权", exact: true })
-    .click();
-  await expect(policy).toBeVisible();
-  await expect(policy.getByRole("combobox", { name: /个人指定方案/ })).toContainText(service.name);
-  await policy.getByRole("button", { name: /^取\s*消$/ }).click();
   await expect(principal).toBeVisible();
-  await principal.getByRole("button", { name: /^取\s*消$/ }).click();
-  await expect(principal).not.toBeVisible();
-  await expect(detail.getByText(`授权来源：方案：${service.name}`, { exact: true })).toBeVisible();
-  await expect(detail.getByText(`授权来源：方案：${service.id}`, { exact: true })).toHaveCount(0);
+  await expect(
+    principal.getByRole("combobox", { name: "选择用户账号", exact: true }),
+  ).toContainText(user.name);
+  await expect(principal.getByText("当前已签发账号（0）", { exact: true })).toBeVisible();
   await page.screenshot({
     path: testInfo.outputPath("operator-line-progress.png"),
     fullPage: false,
     animations: "disabled",
   });
-  await detail
-    .getByRole("link", { name: "检查并应用转发路径", exact: true })
-    .click();
+  await principal.getByRole("button", { name: "关闭", exact: true }).first().click();
+  await expect(principal).not.toBeVisible();
+  await page.goto(
+    `/#routes?deployment=${deployment.id}&line=${line.id}&user=${user.id}`,
+  );
   const path = page.getByRole("dialog", { name: deployment.name, exact: true });
   await expect(path).toBeVisible();
   await path
@@ -2219,11 +2194,10 @@ test("operator keeps line and user context through authorization, entry preparat
     pathsBeforeDraft.map((item) => item.id).sort(),
   );
   await path.getByRole("link", { name: "返回线路", exact: true }).click();
-  await expect(detail).toBeVisible();
-  await expect(detail).toContainText(user.name);
-  await expect(page).toHaveURL(
-    new RegExp(`#published-routes\\?line=${line.id}&user=${user.id}$`),
-  );
+  await expect(principal).toBeVisible();
+  await expect(
+    principal.getByRole("combobox", { name: "选择用户账号", exact: true }),
+  ).toContainText(user.name);
   const state = await readJSON<{ phase: string }>(
     page,
     `/agent/instances/${instance.id}/state`,
@@ -2545,7 +2519,8 @@ test("same rule counts are not represented as identical routing when rule conten
   expect(after.routingSummary).toEqual(before.routingSummary);
   expect(after.contentFingerprint).not.toBe(before.contentFingerprint);
   expect(after.accessFingerprint).toBe(before.accessFingerprint);
-  expect(await frozenState(page, sibling.id)).toEqual(beforeSibling);
+  const afterSibling = await frozenState(page, sibling.id);
+  expect({ ...afterSibling, contentFingerprint: beforeSibling.contentFingerprint, updatedAt: beforeSibling.updatedAt }).toEqual(beforeSibling);
   const saved = await readJSON<{
     ir: { rules: Array<{ match: { value: string } }> };
   }>(page, `/me/profiles/${profile.id}`);

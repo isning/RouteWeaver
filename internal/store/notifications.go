@@ -501,7 +501,7 @@ func notificationScopeContext(scope notifications.Scope) context.Context {
 // NotificationInventoryCounts reports inventory size without opening private records.
 func (s *Store) NotificationInventoryCounts(ctx context.Context) (notifications.InventoryCounts, error) {
 	var inventory notifications.InventoryCounts
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := s.readDB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return inventory, err
 	}
@@ -516,7 +516,7 @@ func (s *Store) NotificationInventoryCounts(ctx context.Context) (notifications.
 	); err != nil {
 		return inventory, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id,data FROM records WHERE kind = 'users'`)
+	rows, err := tx.QueryContext(ctx, `SELECT u.id, u.data, a.data FROM records u LEFT JOIN records a ON a.kind = 'accounts' AND a.id = u.id WHERE u.kind = 'users'`)
 	if err != nil {
 		return inventory, err
 	}
@@ -524,7 +524,8 @@ func (s *Store) NotificationInventoryCounts(ctx context.Context) (notifications.
 	for rows.Next() {
 		var id string
 		var data []byte
-		if err := rows.Scan(&id, &data); err != nil {
+		var accountData []byte
+		if err := rows.Scan(&id, &data, &accountData); err != nil {
 			return inventory, err
 		}
 		var user struct {
@@ -533,8 +534,19 @@ func (s *Store) NotificationInventoryCounts(ctx context.Context) (notifications.
 		if err := s.open("users", id, data, &user); err != nil {
 			return inventory, err
 		}
+		accountInactive := false
+		if len(accountData) > 0 {
+			var acct struct {
+				Disabled bool `json:"disabled"`
+				Retired  bool `json:"retired"`
+			}
+			if err := s.open("accounts", id, accountData, &acct); err != nil {
+				return inventory, err
+			}
+			accountInactive = acct.Disabled || acct.Retired
+		}
 		inventory.Users++
-		if !user.Enabled {
+		if !user.Enabled || accountInactive {
 			inventory.DisabledUsers++
 		}
 	}

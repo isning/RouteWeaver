@@ -21,7 +21,8 @@ export function auditTextGeometry(root: Element) {
       !box.width ||
       !box.height ||
       css.visibility === "hidden" ||
-      element.closest('[aria-hidden="true"]')
+      element.closest('[aria-hidden="true"]') ||
+      element.closest(".sr-only")
     )
       continue;
     const control =
@@ -33,7 +34,7 @@ export function auditTextGeometry(root: Element) {
     while ((node = walker.nextNode())) {
       if (!node.textContent?.trim()) continue;
       const parent = node.parentElement;
-      if (!parent || parent.closest('[aria-hidden="true"]')) continue;
+      if (!parent || parent.closest('[aria-hidden="true"]') || parent.closest(".sr-only")) continue;
       // Closed disclosures can report layout boxes for text the browser does not paint.
       let collapsed = false;
       for (let details = parent.closest("details:not([open])"); details; details = details.parentElement?.closest("details:not([open])") ?? null) {

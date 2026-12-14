@@ -53,7 +53,7 @@ test("existing proxy task imports a source and explicitly publishes a named clie
   await expect(importer).toHaveCount(0);
   const accepted = page.getByRole("region", { name: "继续设置订阅", exact: true });
   await expect(accepted).toContainText("已导入「我的伦敦代理」");
-  await expect(accepted).toContainText("1 个连接");
+  await expect(accepted).toContainText("1 个节点连接");
   expect(publicationWrites).toEqual([]);
   await accepted.getByRole("button", { name: "继续设置订阅", exact: true }).click();
   await expect(page.getByRole("heading", { name: "新建分流配置", level: 1 })).toBeVisible();

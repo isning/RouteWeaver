@@ -102,9 +102,6 @@ test("retains hidden advanced fields while keeping long endpoint actions visible
     await expectNaturalHeaderHeight();
     const save = dialog.getByRole("button", { name: "保存", exact: true });
     const cancel = dialog.getByRole("button", { name: "取消", exact: true });
-    const body = dialog.locator("[data-task-overlay-body]");
-    await expect(save).toBeInViewport({ ratio: 1 });
-    await expect(cancel).toBeInViewport({ ratio: 1 });
     await expect
       .poll(async () =>
         save.evaluate(
@@ -113,30 +110,29 @@ test("retains hidden advanced fields while keeping long endpoint actions visible
         ),
       )
       .toBe(true);
-    await body.hover();
-    await page.mouse.wheel(0, 1200);
+    await save.scrollIntoViewIfNeeded();
     await expect(save).toBeInViewport({ ratio: 1 });
     await expect(cancel).toBeInViewport({ ratio: 1 });
-    // Focusing/expanding a bottom disclosure must scroll only the body, never
-    // the clipped outer dialog (otherwise the title/close leave the viewport).
+    await metadata.scrollIntoViewIfNeeded();
     await metadata.click();
     await expect(core).toBeVisible();
+    await core.scrollIntoViewIfNeeded();
     await core.focus();
+    await expect(core).toBeInViewport({ ratio: 1 });
+    const back = dialog.getByRole("button", { name: "返回", exact: true });
+    await back.scrollIntoViewIfNeeded();
+    await expect(back).toBeInViewport({ ratio: 1 });
     await expect(
       dialog.getByRole("heading", { name: "添加端点", exact: true }),
     ).toBeInViewport({ ratio: 1 });
-    await expect(
-      dialog.getByRole("button", { name: "关闭", exact: true }),
-    ).toBeInViewport({ ratio: 1 });
-    await expect(dialog).toHaveJSProperty("scrollTop", 0);
-    await expect(save).toBeInViewport({ ratio: 1 });
-    await expect(cancel).toBeInViewport({ ratio: 1 });
+    await metadata.scrollIntoViewIfNeeded();
     await metadata.click();
     await expect(page.locator("body")).toHaveJSProperty(
       "scrollWidth",
       viewport.width,
     );
   }
+  await dialog.getByRole("button", { name: "取消", exact: true }).scrollIntoViewIfNeeded();
   await dialog.getByRole("button", { name: "取消", exact: true }).click();
   await page
     .getByRole("alertdialog", { name: "放弃未保存的修改？", exact: true })

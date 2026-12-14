@@ -33,7 +33,7 @@ const fixtures: Record<string, unknown> = {
   "/admin/fleet-batches": [],
 };
 
-async function setup(page: Page, inventory: "empty" | "route" | "fleet" = "empty") {
+async function setup(page: Page, inventory: "empty" | "route" | "fleet" | "users" = "empty") {
   const baseURL = test.info().project.use.baseURL;
   if (!baseURL || !["127.0.0.1", "localhost", "[::1]"].includes(new URL(baseURL).hostname))
     throw new Error("Toolbar layout QA requires loopback");
@@ -55,6 +55,7 @@ async function setup(page: Page, inventory: "empty" | "route" | "fleet" = "empty
       }],
     } : {}),
     ...(inventory === "fleet" ? { "/core-instances": [instance] } : {}),
+    ...(inventory === "users" ? { "/state": { ...(fixtures["/state"] as Record<string, unknown>), users: [{ id: "toolbar-user", name: "远程协作用户", enabled: true, quotaBytes: 0, usedBytes: 0 }] } } : {}),
   };
   const unexpected: string[] = [];
   await page.route("**/*", (route) => {
@@ -151,7 +152,7 @@ for (const width of [320, 390, 900, 1440]) {
     test(`${pageName} keeps list search compact and usable at ${width}px`, async ({ page }, info) => {
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ reducedMotion: "reduce" });
-      const unexpected = await setup(page, pageName === "routes" ? "route" : "empty");
+      const unexpected = await setup(page, pageName === "routes" ? "route" : "users");
       await page.goto(`/#${pageName}`);
       const toolbar = page.getByRole("search", {
         name: pageName === "users" ? "查找用户" : "查找转发路径",

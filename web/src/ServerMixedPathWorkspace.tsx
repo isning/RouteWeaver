@@ -229,7 +229,7 @@ export function ServerMixedPathWorkspace({
                       <span className="min-w-0 break-words">{name(hop)}</span>
                     </span>
                     <span id={`${id}-identity-${index}`} className="col-span-2 row-start-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground sm:col-span-1">
-                      {isPending ? <span>待选择监听端点</span> : program ? <><span>{host?.name || "原服务器"}</span><span>{program.listener.connection.protocol.toUpperCase()}</span><span>端口 {program.listener.connection.port}</span></> : <><span>外部代理{connector ? ` ${connector.connection.protocol.toUpperCase()}` : ""}</span>{connectorHost && <span>由 {connectorHost.name} 连接</span>}</>}
+                      {isPending ? <span>待选择监听端点</span> : program ? <><span>{host?.name || "原服务器"}</span><span>{program.listener.connection.protocol.toUpperCase()}</span><span>端口 {program.listener.connection.port}</span></> : <><span>外部代理{connector ? ` ${connector.wireGuard ? "WIREGUARD" : connector.openVpn ? "OPENVPN" : connector.openConnect ? "OPENCONNECT" : connector.tailscale ? "TAILSCALE" : connector.connection.protocol.toUpperCase()}` : ""}</span>{connectorHost && <span>由 {connectorHost.name} 连接</span>}</>}
                     </span>
                   </span>
                   <ChevronDown className={cn("col-start-2 row-start-1 mr-14 size-4 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none sm:mr-0", isExpanded && "rotate-180")} aria-hidden="true" />

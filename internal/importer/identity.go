@@ -26,9 +26,15 @@ func locationKey(source string, c domain.Connection) string {
 	sum := sha256.Sum256(b)
 	return "ep_" + hex.EncodeToString(sum[:16])
 }
-func sameConnection(a, b domain.Connection) bool {
-	left, _ := json.Marshal(a)
-	right, _ := json.Marshal(b)
+func sameCandidateSettings(a candidate, b domain.ClientEndpoint) bool {
+	type endpointIdentitySettings struct {
+		Connection domain.Connection
+		WireGuard  *domain.WireGuardOptions
+		OpenVPN    *domain.OpenVPNClientOptions
+		OpenVPNDNS *domain.OpenVPNDNSOptions
+	}
+	left, _ := json.Marshal(endpointIdentitySettings{a.Connection, a.WireGuard, a.OpenVPN, a.OpenVPNDNS})
+	right, _ := json.Marshal(endpointIdentitySettings{b.Connection, b.WireGuard, b.OpenVPN, b.OpenVPNDNS})
 	return string(left) == string(right)
 }
 
@@ -67,7 +73,7 @@ func assignIdentities(req Request, nodes []candidate) ([]string, []IdentityConfl
 			// connection values, then preserve identity under a display rename.
 			choice := -1
 			for j, e := range prior {
-				if !matched[j] && sameConnection(nodes[i].Connection, e.Connection) {
+				if !matched[j] && sameCandidateSettings(nodes[i], e) {
 					if choice < 0 {
 						choice = j
 					}

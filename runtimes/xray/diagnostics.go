@@ -64,6 +64,18 @@ func diagnosticRouteMap(native []byte, d entrypolicy.Descriptor) map[string]diag
 		if json.Unmarshal(rule, &fields) != nil {
 			break
 		}
+		if len(fields) == 3 && fields["type"] != nil && fields["inboundTag"] != nil && fields["outboundTag"] != nil {
+			var sys struct {
+				Type     string   `json:"type"`
+				Inbounds []string `json:"inboundTag"`
+				Outbound string   `json:"outboundTag"`
+			}
+			if json.Unmarshal(rule, &sys) == nil && sys.Type == "field" && len(sys.Inbounds) == 1 &&
+				((sys.Inbounds[0] == "rw:dns-upstream" && sys.Outbound == "rw:dns-upstream") ||
+					(sys.Inbounds[0] == "rw:dns-routes" && sys.Outbound == "rw-dns-routes-out")) {
+				continue
+			}
+		}
 		if len(fields) != 4 || fields["type"] == nil || fields["inboundTag"] == nil || fields["user"] == nil || fields["outboundTag"] == nil {
 			break
 		}

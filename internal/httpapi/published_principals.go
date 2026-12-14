@@ -16,7 +16,6 @@ import (
 	"routeweaver/internal/service"
 	"routeweaver/internal/store"
 	"slices"
-	"strings"
 	"time"
 )
 
@@ -327,11 +326,15 @@ func (h *server) provisionPublishedPrincipals(w http.ResponseWriter, r *http.Req
 					return
 				}
 			}
-			credentialKey := strings.ToLower(in.Credential.UUID)
-			if credentialKey == "" {
-				credentialKey = "password:" + in.Credential.Password
+			token, e := auth.Token()
+			if e != nil {
+				storeError(w, e)
+				return
 			}
-			issuedCredentialID := program.Instance.ID + ":" + auth.Digest(credentialKey)
+			if domain.PrincipalUsesUsername(program.Listener.Connection.Protocol) && in.Credential.Username == "" {
+				in.Credential.Username = "sub_" + token
+			}
+			issuedCredentialID := program.Instance.ID + ":" + auth.Digest(issuedPrincipalCredentialIdentityKey(program.Listener.Connection.Protocol, in.Credential))
 			var issuedSubject string
 			if err := h.s.Get("issued-principal-credentials", issuedCredentialID, &issuedSubject); err == nil {
 				fail(w, 409, "credential has already been used; generate a fresh credential instead of reviving it")
@@ -339,14 +342,6 @@ func (h *server) provisionPublishedPrincipals(w http.ResponseWriter, r *http.Req
 			} else if err != store.ErrNotFound {
 				storeError(w, err)
 				return
-			}
-			token, e := auth.Token()
-			if e != nil {
-				storeError(w, e)
-				return
-			}
-			if domain.PrincipalUsesUsername(program.Listener.Connection.Protocol) {
-				in.Credential.Username = "sub_" + token
 			}
 			principal := domain.ServerPrincipal{SubjectID: "sub_" + token, AccountID: in.AccountID, RouteID: route.ID, CredentialVersion: in.CredentialVersion, Credential: in.Credential, Action: action, PolicyRevision: deployment.IR.TopologyRevision, CycleID: "cycle_" + auth.Digest(overview.Cycle.Start.UTC().Format(time.RFC3339Nano))[:32]}
 			// Replacement removes only this previously bound principal, not another
@@ -411,22 +406,40 @@ func (h *server) provisionPublishedPrincipals(w http.ResponseWriter, r *http.Req
 			writes = append(writes, bindingRecord, meterRecord)
 			compares = append(compares, store.RecordCompare{Kind: "issued-principal-credentials", ID: issuedCredentialID, Expected: nil})
 			writes = append(writes, store.RecordWrite{Kind: "issued-principal-credentials", ID: issuedCredentialID, Value: principal.SubjectID})
+			transitSeen := map[string]string{issuedCredentialID: principal.SubjectID}
 			for _, transitCredentialRecord := range transitCredentialRecords {
-				transitKey := strings.ToLower(transitCredentialRecord.Credential.UUID)
-				if transitKey == "" {
-					transitKey = "password:" + transitCredentialRecord.Credential.Password
+				transitProto := ""
+				for _, ep := range endpoints {
+					if ep.ID == transitCredentialRecord.EndpointID {
+						transitProto = ep.Connection.Protocol
+						break
+					}
 				}
-				transitID := transitCredentialRecord.InstanceID + ":" + auth.Digest(transitKey)
-				var previousSubject string
-				if err := h.s.Get("issued-principal-credentials", transitID, &previousSubject); err == nil {
-					fail(w, 409, "generated transit credential was already used; issue a new route credential")
-					return
-				} else if err != store.ErrNotFound {
-					storeError(w, err)
-					return
+				keys := []string{issuedPrincipalCredentialIdentityKey(transitProto, transitCredentialRecord.Credential)}
+				if domain.PrincipalUsesUsername(transitProto) && transitCredentialRecord.Credential.Password != "" {
+					keys = append(keys, "password:"+transitCredentialRecord.Credential.Password)
 				}
-				compares = append(compares, store.RecordCompare{Kind: "issued-principal-credentials", ID: transitID, Expected: nil})
-				writes = append(writes, store.RecordWrite{Kind: "issued-principal-credentials", ID: transitID, Value: principal.SubjectID})
+				for _, k := range keys {
+					transitID := transitCredentialRecord.InstanceID + ":" + auth.Digest(k)
+					if seenSub := transitSeen[transitID]; seenSub != "" {
+						if seenSub != principal.SubjectID {
+							fail(w, 409, "generated transit credential was already used; issue a new route credential")
+							return
+						}
+						continue
+					}
+					var previousSubject string
+					if err := h.s.Get("issued-principal-credentials", transitID, &previousSubject); err == nil {
+						fail(w, 409, "generated transit credential was already used; issue a new route credential")
+						return
+					} else if err != store.ErrNotFound {
+						storeError(w, err)
+						return
+					}
+					transitSeen[transitID] = principal.SubjectID
+					compares = append(compares, store.RecordCompare{Kind: "issued-principal-credentials", ID: transitID, Expected: nil})
+					writes = append(writes, store.RecordWrite{Kind: "issued-principal-credentials", ID: transitID, Value: principal.SubjectID})
+				}
 				if transitCredentialRecord.Managed {
 					transitBinding := store.EntryAdmissionBinding{
 						ID:                principal.SubjectID,
@@ -457,6 +470,7 @@ func (h *server) provisionPublishedPrincipals(w http.ResponseWriter, r *http.Req
 		return
 	}
 	deployment.Status = "draft"
+	refreshServerDeploymentDiagnostics(&deployment)
 	deployment.UpdatedAt = time.Now().UTC()
 	writes = append(writes, store.RecordWrite{Kind: "server-deployments", ID: deployment.ID, Value: deployment})
 	actor := current(r).Account.ID

@@ -27,6 +27,7 @@ for (const width of [1440, 390])
       ).replaceAll("rw-publication", suffix),
     );
     for (const record of fixture) {
+      if (record.path === "server-deployments") continue;
       const response = await page.request.post(`/api/${record.path}`, {
         headers,
         data: record.body,
@@ -36,6 +37,119 @@ for (const width of [1440, 390])
     const draft = fixture.find(
       (record: { path: string }) => record.path === "server-deployments",
     ).body;
+    const accountId = `${suffix}-account`;
+    const routeIds = draft.ir.programs.map(
+      (_: unknown, idx: number) => `${suffix}-route-${idx + 1}`,
+    );
+    expect(
+      (
+        await page.request.post("/api/users", {
+          headers,
+          data: {
+            id: accountId,
+            name: `${suffix} 用户`,
+            enabled: true,
+            quotaBytes: 0,
+            usedBytes: 0,
+          },
+        })
+      ).status(),
+    ).toBe(200);
+    const serviceId = `${suffix}-service`;
+    const cycle = { mode: "none", timezone: "UTC+8", anchor: "2026-01-01T00:00:00Z" };
+    expect(
+      (
+        await page.request.post("/api/services", {
+          headers,
+          data: {
+            id: serviceId,
+            name: `${suffix} 方案`,
+            routeIds: [],
+            quotaBytes: 0,
+            cycle,
+          },
+        })
+      ).status(),
+    ).toBe(200);
+    expect(
+      (
+        await page.request.put(`/api/users/${accountId}/entitlement`, {
+          headers,
+          data: { serviceId, cycle },
+        })
+      ).status(),
+    ).toBe(200);
+    for (let idx = 0; idx < draft.ir.programs.length; idx++) {
+      const program = draft.ir.programs[idx];
+      let currentPrograms = [program];
+      if (idx > 0) {
+        const latest = await (
+          await page.request.get(`/api/server-deployments/${draft.id}/reveal`)
+        ).json();
+        currentPrograms = [...latest.ir.programs, program];
+      }
+      const saveResp =
+        idx === 0
+          ? await page.request.post("/api/server-deployments", {
+              headers,
+              data: {
+                ...draft,
+                ir: { ...draft.ir, programs: currentPrograms },
+              },
+            })
+          : await page.request.put(`/api/server-deployments/${draft.id}`, {
+              headers,
+              data: {
+                ...draft,
+                ir: { ...draft.ir, programs: currentPrograms },
+              },
+            });
+      expect(saveResp.status(), `save deployment stage ${idx}`).toBe(200);
+      expect(
+        (
+          await page.request.post("/api/published-routes", {
+            headers,
+            data: {
+              id: routeIds[idx],
+              name: `${suffix} 公开线路 ${idx + 1}`,
+              deploymentId: draft.id,
+              endpointIds: [program.listener.id],
+              publicHost: "127.0.0.1",
+              publicPort: program.listener.connection.port,
+            },
+          })
+        ).status(),
+      ).toBe(200);
+      expect(
+        (
+          await page.request.put(`/api/services/${serviceId}`, {
+            headers,
+            data: {
+              id: serviceId,
+              name: `${suffix} 方案`,
+              routeIds: routeIds.slice(0, idx + 1),
+              quotaBytes: 0,
+              cycle,
+            },
+          })
+        ).status(),
+      ).toBe(200);
+      expect(
+        (
+          await page.request.post(
+            `/api/published-routes/${routeIds[idx]}/principals`,
+            {
+              headers,
+              data: {
+                accountId,
+                entryId: `${suffix}-entry-${idx + 1}`,
+                credentialVersion: "v1",
+              },
+            },
+          )
+        ).status(),
+      ).toBe(201);
+    }
     for (const program of draft.ir.programs) {
       const enrolled = await page.request.post("/api/agent/enrollments", {
         headers,

@@ -238,7 +238,7 @@ func (r *ServerRegistry) renderDeployment(ir domain.ServerDeploymentIR, includeC
 			}
 			addXrayDNSUpstream(xrayConfig, p.Instance.DNSUpstream, p.Instance.DNSClientSubnet, p.Instance.DNSCacheDisabled, p.Instance.DNSCacheRefresh)
 		}
-		if len(p.Instance.DNSRoutes) > 0 {
+		if len(p.Instance.DNSRoutes) > 0 && (includeCoreDNS || !IsXrayServerAdapter(p.Instance.AdapterID)) {
 			configMap, ok := config.(map[string]any)
 			if !ok {
 				return nil, fmt.Errorf("invalid core configuration for DNS rules")
@@ -252,11 +252,13 @@ func (r *ServerRegistry) renderDeployment(ir domain.ServerDeploymentIR, includeC
 		if len(p.Instance.DNSHosts) > 0 {
 			switch p.Instance.AdapterID {
 			case ServerAdapterManagedXray:
-				configMap, ok := config.(map[string]any)
-				if !ok {
-					return nil, fmt.Errorf("invalid Xray configuration for DNS host mappings")
+				if includeCoreDNS {
+					configMap, ok := config.(map[string]any)
+					if !ok {
+						return nil, fmt.Errorf("invalid Xray configuration for DNS host mappings")
+					}
+					addXrayDNSHostMappings(configMap, p.Instance.DNSHosts)
 				}
-				addXrayDNSHostMappings(configMap, p.Instance.DNSHosts)
 			case ServerAdapterManagedSingBox:
 				configMap, ok := config.(map[string]any)
 				if !ok {

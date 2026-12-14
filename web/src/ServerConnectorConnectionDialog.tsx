@@ -442,7 +442,8 @@ export function ServerConnectorConnectionDialog({ program, schemaVersion, connec
           </AppField>
           <AppField name="tlsMaxVersion" label="最高 TLS 版本" trigger="onValueChange" dependencies={["tlsMinVersion"]}
             rules={[{ validator: async (_, value) => {
-              if (tlsMin && value && tlsMin > value) throw new Error("最高 TLS 版本须大于或等于最低版本");
+              const minVer = form.getFieldValue("tlsMinVersion");
+              if (minVer && value && minVer > value) throw new Error("最高 TLS 版本须大于或等于最低版本");
             } }]}>
             <ChoiceSelect clearable placeholder="核心默认" options={connectorTLSVersions} />
           </AppField>

@@ -95,6 +95,8 @@ async function expectDeliveryBytes(
   // only. Browser PNG decoding is not a replacement QR renderer/decoder.
   const qr = access.locator(".qr-container");
   await expect(qr).toBeVisible();
+  await expect(qr.locator("svg")).toBeVisible();
+  await qr.evaluate((element) => element.scrollIntoView({ block: "center" }));
   const png = await qr.screenshot();
   const pixels = await page.evaluate(async (base64) => {
     const image = new Image();

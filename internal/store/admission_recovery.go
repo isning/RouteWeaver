@@ -109,9 +109,11 @@ func (s *Store) ResolveAdmissionBudget(instance string, in AdmissionBudgetResolu
 	if e = s.settleAdmissionBudgetWithSource(tx, &b, AdmissionRequest{AdmittedBytes: in.AdmittedBytes, Final: true}, now, "reviewed"); e != nil {
 		return e
 	}
-	lease.ExpiresAt = now
-	if e = s.putTx(tx, "entry-admission-leases", lease.ID, lease); e != nil {
-		return e
+	if lease.ExpiresAt.After(now) {
+		lease.ExpiresAt = now
+		if e = s.putTx(tx, "entry-admission-leases", lease.ID, lease); e != nil {
+			return e
+		}
 	}
 	in.At = now
 	if e = s.putTx(tx, "admission-budget-resolutions", lease.ID, in); e != nil {

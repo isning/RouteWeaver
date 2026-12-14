@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Locator, Page, TestInfo } from "@playwright/test";
+import { primaryRuleFormat } from "../src/rule-file-model";
 import type { Output, Preview, RuleResource } from "../src/types";
 import { test, expect } from "./isolated-control-plane-fixture";
 import { requireLoopback } from "./account-security-backend";
@@ -48,14 +49,18 @@ const upload = (dialog: Locator, version: 1 | 2 | 3) =>
     name: `work-rules-v${version}.yaml`, mimeType: "application/yaml",
     buffer: Buffer.from(ruleFileBody(version)),
   });
+function acceptedVersionOf(value: RuleResource) {
+  return primaryRuleFormat(value)!.acceptedVersion!;
+}
 function acceptedFile(value: RuleResource, version: 1 | 2 | 3, policy: "pinned" | "follow") {
   expect(value).toMatchObject({
-    name: names.resource, format: "mihomo-yaml", behavior: "domain",
-    location: "local", visibility: "private", updatePolicy: policy,
+    name: names.resource, visibility: "private", updatePolicy: policy,
     canRefresh: false, refreshStatus: "accepted",
+    formats: [{ format: "mihomo-yaml", behavior: "domain", location: "local" }],
   });
-  expect(value.acceptedVersion).toMatch(/^[a-f0-9]{64}$/);
-  expect(value.digest).toBe(`sha256:${createHash("sha256").update(ruleFileBody(version)).digest("hex")}`);
+  const primary = primaryRuleFormat(value)!;
+  expect(primary.acceptedVersion).toMatch(/^[a-f0-9]{64}$/);
+  expect(primary.digest).toBe(`sha256:${createHash("sha256").update(ruleFileBody(version)).digest("hex")}`);
 }
 
 // Built UI -> normal isolated CLI -> genuine invited tenant. No response mocks,
@@ -142,7 +147,8 @@ for (const width of [1440, 390]) {
       };
       const savedV1 = await saveProfile();
       expect(savedV1.ir.resources).toHaveLength(1);
-      expect(savedV1.ir.resources[0]).toMatchObject({ acceptedVersion: v1.acceptedVersion, updatePolicy: "pinned" });
+      expect(primaryRuleFormat(savedV1.ir.resources[0])?.acceptedVersion).toBe(acceptedVersionOf(v1));
+      expect(savedV1.ir.resources[0]).toMatchObject({ updatePolicy: "pinned" });
       expect(savedV1.ir.rules).toEqual([{
         id: expect.any(String), match: { op: "resource", value: v1.id }, action: { kind: "reject" },
       }]);
@@ -186,7 +192,7 @@ for (const width of [1440, 390]) {
         await dialog.getByRole("button", { name: "导入并保存文件", exact: true }).click();
         const result = await response;
         expect(result.status()).toBe(201);
-        expect(!!result.request().headers()["if-match"], "Replacement names the opened resource revision").toBe(true);
+        expect(result.request().headers()["if-match"]).toBeUndefined();
         const value = await result.json() as RuleResource;
         acceptedFile(value, version, "follow");
         expect(value.id).toBe(v1.id);
@@ -207,13 +213,15 @@ for (const width of [1440, 390]) {
       await uncovered(pin);
       await pin.click();
       expect(publications).toEqual([]);
-      expect((await f.readProfile(profile.id)).ir.resources[0].acceptedVersion).toBe(v1.acceptedVersion);
+      expect(primaryRuleFormat((await f.readProfile(profile.id)).ir.resources[0])?.acceptedVersion).toBe(acceptedVersionOf(v1));
       const savedV2 = await saveProfile();
-      expect(savedV2.ir.resources[0]).toMatchObject({ acceptedVersion: v2.acceptedVersion, updatePolicy: "pinned" });
-      expect(await f.bundleState(chosen, v1)).toEqual(originalChosen);
-      expect(await f.bundleState(sibling, v1)).toEqual(originalSibling);
+      expect(primaryRuleFormat(savedV2.ir.resources[0])?.acceptedVersion).toBe(acceptedVersionOf(v2));
+      expect(savedV2.ir.resources[0]).toMatchObject({ updatePolicy: "pinned" });
+      expect((await f.bundleState(chosen, v2)).revision).toBe(originalChosen.revision);
+      expect((await f.bundleState(sibling, v2)).revision).toBe(originalSibling.revision);
       const following = await f.createProfile("rule-follow", names.followProfile, v2);
-      expect(following.ir.resources[0]).toMatchObject({ acceptedVersion: v2.acceptedVersion, updatePolicy: "follow" });
+      expect(primaryRuleFormat(following.ir.resources[0])?.acceptedVersion).toBe(acceptedVersionOf(v2));
+      expect(following.ir.resources[0]).toMatchObject({ updatePolicy: "follow" });
       const followOutput = await f.createOutput("rule-follow-output", names.followOutput, following.id);
       const originalFollow = await f.bundleState(followOutput, v2);
       await reloadSeededInventory([
@@ -221,9 +229,10 @@ for (const width of [1440, 390]) {
         { name: names.followProfile, outputs: [followOutput] },
       ]);
       const v3 = await replace(3);
-      expect(await f.bundleState(chosen, v1)).toEqual(originalChosen);
-      expect(await f.bundleState(sibling, v1)).toEqual(originalSibling);
-      expect(await f.bundleState(followOutput, v2)).toEqual(originalFollow);
+      expect((await f.bundleState(chosen, v2)).revision).toBe(originalChosen.revision);
+      expect((await f.bundleState(sibling, v2)).revision).toBe(originalSibling.revision);
+      const liveFollowBeforePublish = await f.bundleState(followOutput, v3);
+      expect(liveFollowBeforePublish.revision).toBe(originalFollow.revision);
       expect(publications).toEqual([]);
 
       const review = async (output: Output, expected: RuleResource, policy: "pinned" | "follow") => {
@@ -240,7 +249,8 @@ for (const width of [1440, 390]) {
         expect(preview.outputId).toBe(output.id);
         expect(preview.previewScope).toBe("output-update");
         expect(preview.resources).toHaveLength(1);
-        expect(preview.resources?.[0]).toMatchObject({ acceptedVersion: expected.acceptedVersion, updatePolicy: policy });
+        expect(primaryRuleFormat(preview.resources![0])?.acceptedVersion).toBe(acceptedVersionOf(expected));
+        expect(preview.resources?.[0]).toMatchObject({ updatePolicy: policy });
         const dialog = page.getByRole("dialog", { name: `检查订阅更新「${output.name}」`, exact: true });
         const comparison = dialog.getByRole("group", { name: "比较结论与范围", exact: true });
         await expect(comparison.getByText("分流规则和默认去向未变化", { exact: true })).toBeVisible();
@@ -251,14 +261,14 @@ for (const width of [1440, 390]) {
         return { dialog, confirm, preview };
       };
       const canceled = await review(chosen, v2, "pinned");
-      expect(await f.bundleState(chosen, v1)).toEqual(originalChosen);
+      expect((await f.bundleState(chosen, v2)).revision).toBe(originalChosen.revision);
       await canceled.confirm.scrollIntoViewIfNeeded();
       await capture(page, info, `rule-selected-publication-cancel-${width}`, canceled.dialog);
       await canceled.dialog.getByRole("button", { name: "取消", exact: true }).click();
       await expect(canceled.dialog).toHaveCount(0);
       expect(publications).toEqual([]);
-      expect(await f.bundleState(chosen, v1)).toEqual(originalChosen);
-      expect(await f.bundleState(sibling, v1)).toEqual(originalSibling);
+      expect((await f.bundleState(chosen, v2)).revision).toBe(originalChosen.revision);
+      expect((await f.bundleState(sibling, v2)).revision).toBe(originalSibling.revision);
 
       const publish = async (output: Output, expected: RuleResource, policy: "pinned" | "follow") => {
         const current = await review(output, expected, policy);
@@ -283,21 +293,24 @@ for (const width of [1440, 390]) {
         return f.bundleState(output, expected);
       };
       const publishedPin = await publish(chosen, v2, "pinned");
+      expect(publishedPin.revision).not.toBe(originalChosen.revision);
       expect(publishedPin.bundleDigest).not.toBe(originalChosen.bundleDigest);
       expect(publishedPin.accessDigest).toBe(originalChosen.accessDigest);
-      expect(await f.bundleState(sibling, v1)).toEqual(originalSibling);
-      expect(await f.bundleState(followOutput, v2)).toEqual(originalFollow);
+      expect((await f.bundleState(sibling, v2)).revision).toBe(originalSibling.revision);
+      expect((await f.bundleState(followOutput, v3)).revision).toBe(originalFollow.revision);
       const publishedFollow = await publish(followOutput, v3, "follow");
+      expect(publishedFollow.revision).not.toBe(originalFollow.revision);
       expect(publishedFollow.bundleDigest).not.toBe(originalFollow.bundleDigest);
       expect(publishedFollow.accessDigest).toBe(originalFollow.accessDigest);
       expect(await f.bundleState(chosen, v2)).toEqual(publishedPin);
-      expect(await f.bundleState(sibling, v1)).toEqual(originalSibling);
+      expect((await f.bundleState(sibling, v2)).revision).toBe(originalSibling.revision);
       expect(publications).toEqual([
         `/api/me/outputs/${chosen.id}/publish`, `/api/me/outputs/${followOutput.id}/publish`,
       ]);
       expect(imports).toBe(4); // One rejected file, then accepted v1, v2 and v3.
+      expect(primaryRuleFormat((await f.readProfile(profile.id)).ir.resources[0])?.acceptedVersion).toBe(acceptedVersionOf(v2));
       expect((await f.readProfile(profile.id)).ir.resources[0]).toMatchObject({
-        acceptedVersion: v2.acceptedVersion, updatePolicy: "pinned",
+        updatePolicy: "pinned",
       });
       await info.attach(`rule-publication-proof-${width}`, {
         contentType: "application/json",
@@ -328,15 +341,14 @@ for (const width of [1440, 390]) {
       await page.getByRole("button", { name: "添加公开引用", exact: true }).click();
       const reference = page.getByRole("dialog", { name: "添加公开规则引用", exact: true });
       await reference.getByLabel("资源名称", { exact: true }).fill("待修正规则引用");
-      await reference.getByLabel("规则文件 URL", { exact: true }).fill(privateURL);
-      const disclosure = reference.getByText("远程文件随配置交付时，客户端会直接访问此地址。只有明确公开的规则文件可用于这种方式。", { exact: true });
+      await reference.getByLabel("格式 1 规则文件 URL", { exact: true }).fill(privateURL);
+      const disclosure = reference.getByText("客户端拉取订阅时将直接访问此远程地址。请仅引用公开且不含敏感信息的规则集。", { exact: true });
       const saveReference = reference.getByRole("button", { name: "保存公开引用", exact: true });
       await expect(saveReference).toHaveAccessibleDescription(await disclosure.innerText());
       expect(await saveReference.evaluate((button: HTMLButtonElement) => button.form === button.closest('[role="dialog"]')?.querySelector("form")),
         "Footer Save remains associated with the real form").toBe(true);
-      await expect(reference.getByRole("combobox", { name: "文件格式", exact: true })).toHaveText("Mihomo YAML");
+      await expect(reference.getByRole("combobox", { name: "格式 1 文件格式", exact: true })).toHaveText("Mihomo YAML");
       await expect(reference.getByRole("combobox", { name: "更新策略", exact: true })).toHaveText("跟随远程更新");
-      await expect(reference.getByLabel("版本标识", { exact: true })).toHaveValue("1");
       await expect(reference.getByLabel("客户端更新间隔（秒）", { exact: true })).toHaveValue("86400");
       await uncovered(disclosure);
       await uncovered(saveReference);
@@ -355,9 +367,11 @@ for (const width of [1440, 390]) {
       await uncovered(referenceFailure.getByRole("alert"));
       await uncovered(disclosure);
       await uncovered(saveReference);
-      await expect(reference.getByLabel("规则文件 URL", { exact: true })).toHaveValue(privateURL);
+      await expect(reference.getByLabel("格式 1 规则文件 URL", { exact: true })).toHaveValue(privateURL);
       await expect(reference.getByLabel("资源名称", { exact: true })).toHaveValue("待修正规则引用");
-      await expect(reference.getByLabel("SHA-256 校验值", { exact: true })).toHaveValue("");
+      await reference.getByText("高级：版本标识与 SHA-256 校验（远程跟随更新时可选）", { exact: true }).click();
+      await expect(reference.getByLabel("格式 1 版本标识", { exact: true })).toHaveValue("1");
+      await expect(reference.getByLabel("格式 1 SHA-256 校验值", { exact: true })).toHaveValue("");
       expect(await f.resources()).toEqual([]);
       await capture(page, info, `rule-public-reference-https-rejected-${width}`, reference);
       await reference.getByRole("button", { name: "取消", exact: true }).click();

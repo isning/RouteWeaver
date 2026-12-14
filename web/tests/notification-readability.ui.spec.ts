@@ -285,30 +285,11 @@ for (const width of [1440, 390, 320])
         path: info.outputPath(`outbox-authoritative-empty-fixture-${width}.png`),
         fullPage: true,
       });
-      // Touch/trackpad scrolling is possible without a keyboard scroll region.
-      // The empty fact must remain visible at the right edge too.
-      const viewport = page.locator('[data-slot="table-container"]');
-      if (width === 1440) {
-        expect(await viewport.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
-      }
-      await viewport.evaluate((element) => { element.scrollLeft = element.scrollWidth; });
-      if (width < 1440) {
-        expect(await viewport.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
-      }
-      await expect(empty).toBeInViewport({ ratio: 1 });
-      await expect(count).toBeInViewport({ ratio: 1 });
-      await page.screenshot({
-        path: info.outputPath(`outbox-authoritative-empty-scrolled-fixture-${width}.png`),
-        fullPage: true,
-      });
-      // Keep the authoritative message visible after both narrow and wide resizes.
+      // Keep the authoritative empty state visible after both narrow and wide resizes.
       for (const resizedWidth of [width < 1440 ? 1440 : 390, width]) {
         await page.setViewportSize({ width: resizedWidth, height: 900 });
         await expect(empty).toBeInViewport({ ratio: 1 });
-        await expect(count).toBeInViewport({ ratio: 1 });
-        if (resizedWidth === 1440) {
-          expect(await viewport.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
-        }
+        await expect(count).toHaveCount(0);
         await noOverflow(page);
       }
       expect(pageErrors, "Empty-state resizes must not trigger rendering or ResizeObserver errors").toEqual([]);

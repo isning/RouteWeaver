@@ -453,13 +453,14 @@ func TestAwaitPreparationLockedCancelsAndWaitsForWork(t *testing.T) {
 	go func() {
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		errCh <- r.awaitPreparationLocked(ctx, func(workCtx context.Context) error {
+		err, _ := r.awaitPreparationStatusLocked(ctx, func(workCtx context.Context) error {
 			close(started)
 			<-workCtx.Done()
 			time.Sleep(20 * time.Millisecond)
 			close(exited)
 			return workCtx.Err()
 		})
+		errCh <- err
 	}()
 
 	<-started

@@ -365,7 +365,7 @@ func validateFallbackListenerReferences(proof *endpointImpactProof, s *store.Sto
 		var target domain.ManagedEndpoint
 		if err := proof.read(s, "managed-endpoints", id, &target); err != nil {
 			if errors.Is(err, store.ErrNotFound) {
-				return badRequestError(fmt.Errorf("回落目标监听 %q 不存在: %w", id, err))
+				return badRequestError(fmt.Errorf("回落目标监听 %q 不存在", id))
 			}
 			return err
 		}

@@ -17,7 +17,8 @@ async function create(client: APIRequestContext, path: string, data: unknown) {
 }
 async function capture(page: Page, info: TestInfo, dialog: Locator, name: string) {
   await settledTask(dialog);
-  expect(await page.getByRole("dialog").count()).toBe(1);
+  const expectedDialogs = await dialog.evaluate(el => el.getAttribute("role") === "dialog" ? 1 : 0);
+  expect(await page.getByRole("dialog").count()).toBe(expectedDialogs);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
   expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
   const path = info.outputPath(`${name}-${page.viewportSize()!.width}.png`);
@@ -162,12 +163,14 @@ for (const width of [1440, 390]) {
     await settledTask(editor);
     await expect(fencedSave).toBeDisabled();
     for (const control of [recoveryWarning, recoveryAction, fencedSave]) {
+      await control.scrollIntoViewIfNeeded();
       await expect(control).toBeVisible();
       expect(await control.evaluate(element => {
         const r = element.getBoundingClientRect();
         return r.width > 0 && r.height > 0 && r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;
       }), "Recovery warning, action and disabled save fit the actual viewport").toBe(true);
     }
+    await recoveryAction.scrollIntoViewIfNeeded();
     // Test the actionable CTA at its center and inset corners, not just its
     // bounding box. The disabled save is checked geometrically above because
     // disabled controls may intentionally have pointer-events:none.
