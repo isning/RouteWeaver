@@ -120,7 +120,7 @@ it("does not substitute current candidate details for the frozen published summa
 
 it.each([
   ["native-override", "使用原生配置覆盖，无法提供可靠的分流摘要。"],
-  ["nodes-only", "纯节点订阅，仅交付连接。"],
+  ["nodes-only", "纯节点订阅，仅导出节点。"],
 ] as const)(
   "keeps %s routing opaque even when extraneous advanced details exist",
   (kind, text) => {

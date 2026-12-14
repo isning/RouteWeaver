@@ -55,7 +55,7 @@ func TestActionsUseCurrentOwnerComparisonWithoutPublishing(t *testing.T) {
 	if code != 200 {
 		t.Fatal(raw)
 	}
-	read(owner.c, "output-changed", false)
+	read(owner.c, "", false)
 	read(other.c, "", false)
 	// Persist an invalid draft to exercise the same typed failure as selected review.
 	p.IR.DefaultAction = domain.ActionRef{Kind: "endpoint", Ref: "removed"}

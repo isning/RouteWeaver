@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"routeweaver/internal/domain"
 	"routeweaver/internal/httpapi"
 	"routeweaver/internal/render"
 )
@@ -31,7 +32,7 @@ func TestActionsReserveBoundedChecksForEligibleDrafts(t *testing.T) {
 				if code != 201 {
 					t.Fatal(raw)
 				}
-				p.IR.Endpoints[0].Connection.Password = "changed-password"
+				p.IR.DefaultAction = domain.ActionRef{Kind: "endpoint", Ref: "missing-endpoint"}
 				if mode == "read-budget" {
 					p.Name = strings.Repeat("x", 300<<10)
 				}
@@ -62,7 +63,7 @@ func TestActionsReserveBoundedChecksForEligibleDrafts(t *testing.T) {
 			unchecked := v["uncheckedOutputs"].([]any)
 			switch mode {
 			case "unsupported":
-				if len(items) != 1 || items[0].(map[string]any)["id"] != "output:output-08" || items[0].(map[string]any)["kind"] != "output-changed" || len(unchecked) != 8 {
+				if len(items) != 1 || items[0].(map[string]any)["id"] != "output:output-08" || items[0].(map[string]any)["kind"] != "output-reference-missing" || len(unchecked) != 8 {
 					t.Fatal(raw)
 				}
 			case "scan-limit":

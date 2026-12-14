@@ -72,11 +72,12 @@ func TestEntryAdministrationDoesNotReviveRetiredFeedCredentials(t *testing.T) {
 		t.Fatalf("revoked version reactivated %d %s", code, raw)
 	}
 	grant.CredentialVersion = "v2"
+	grant.Connection.Password = "synthetic-entry-secret-v2"
 	if code, _, raw = req(t, admin, "POST", path, "", grant); code != 201 {
 		t.Fatalf("new credential %d %s", code, raw)
 	}
-	if code, _, raw = req(t, http.DefaultClient, "GET", feed, "", nil); code == 200 {
-		t.Fatalf("old frozen feed became valid %s", raw)
+	if code, _, raw = req(t, http.DefaultClient, "GET", feed, "", nil); code != 200 || !strings.Contains(raw, "synthetic-entry-secret-v2") || strings.Contains(raw, `"synthetic-entry-secret"`) {
+		t.Fatalf("live feed did not adopt v2 or revived retired v1 secret: %d %s", code, raw)
 	}
 	grant.CredentialVersion = "v1"
 	if code, _, raw = req(t, admin, "POST", path, "", grant); code != 409 {

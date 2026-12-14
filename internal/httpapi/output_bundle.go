@@ -13,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"routeweaver/internal/auth"
 	"routeweaver/internal/domain"
+	"routeweaver/internal/render"
 	"routeweaver/internal/resources"
 )
 
@@ -50,6 +51,17 @@ func (h *server) deliverOutputBundle(w http.ResponseWriter, r *http.Request, own
 		fail(w, 404, "subscription unavailable")
 		return
 	}
+	for _, file := range storedOutput.ResourceFiles {
+		if file.Resource.OwnerID != owner {
+			fail(w, 422, "bundle resource owner mismatch")
+			return
+		}
+		if err := resources.VerifyRuleFile(file); err != nil {
+			fail(w, 422, err.Error())
+			return
+		}
+	}
+	_ = h.reconcileOutputAttributionIfNeeded(owner, &storedOutput)
 	head := r.Method == http.MethodHead
 	rendered := storedOutput
 	renderRep := feedConfiguration
@@ -57,11 +69,28 @@ func (h *server) deliverOutputBundle(w http.ResponseWriter, r *http.Request, own
 		renderRep = feedMetadata
 	}
 	if liveOut, liveErr := h.renderFeedLive(owner, storedOutput, renderRep); liveErr == nil && len(liveOut.Artifacts) == 1 {
+		if len(liveOut.PlatformDependencies) == 0 && len(storedOutput.PlatformDependencies) > 0 {
+			liveOut.PlatformDependencies = storedOutput.PlatformDependencies
+		}
 		rendered = liveOut
-	}
-	if _, err := h.authorizeOutputDelivery(owner, rendered); err != nil {
+	} else if err := h.canFallbackToStoredOutput(owner, storedOutput); err != nil {
 		fail(w, 403, err.Error())
 		return
+	}
+	if _, err := h.authorizeOutputDelivery(owner, rendered); err != nil {
+		if h.reconcileForwardingPathOutputIfEligible(owner, &storedOutput) {
+			rendered = storedOutput
+			if liveOut, liveErr := h.renderFeedLive(owner, storedOutput, renderRep); liveErr == nil && len(liveOut.Artifacts) == 1 {
+				if len(liveOut.PlatformDependencies) == 0 && len(storedOutput.PlatformDependencies) > 0 {
+					liveOut.PlatformDependencies = storedOutput.PlatformDependencies
+				}
+				rendered = liveOut
+			}
+		}
+		if _, err := h.authorizeOutputDelivery(owner, rendered); err != nil {
+			fail(w, 403, err.Error())
+			return
+		}
 	}
 	for _, file := range rendered.ResourceFiles {
 		if file.Resource.OwnerID != owner {
@@ -168,17 +197,37 @@ func buildOutputBundle(output Output, validateOnly bool) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-func freezeOutputRuleFiles(owner string, refs []domain.RuleResource, reader tenantRecordReader) ([]resources.RuleFile, error) {
+func targetAcceptedFormats(target render.Target) []string {
+	switch target.AdapterID {
+	case "mihomo":
+		return []string{"mihomo-yaml", "mihomo-text", "mihomo-mrs"}
+	case "sing-box":
+		return []string{"sing-box-source", "sing-box-srs"}
+	case "xray":
+		return []string{"mihomo-yaml", "mihomo-text", "sing-box-source"}
+	default:
+		return nil
+	}
+}
+
+func freezeOutputRuleFilesForTarget(owner string, refs []domain.RuleResource, target render.Target, reader tenantRecordReader) ([]resources.RuleFile, error) {
 	if len(refs) > resources.MaxBundleFiles {
 		return nil, fmt.Errorf("too many rule files; maximum %d", resources.MaxBundleFiles)
 	}
+	accepted := targetAcceptedFormats(target)
 	files := []resources.RuleFile{}
 	size := 0
 	for _, ref := range refs {
-		if ref.PrimaryFormat().Location != "local" {
+		single := ref
+		if len(accepted) > 0 {
+			if resolved, ok := ref.ResolveForFormats(accepted); ok {
+				single = resolved
+			}
+		}
+		if single.PrimaryFormat().Location != "local" {
 			continue
 		}
-		file, err := resolveAcceptedRuleFile(owner, ref, reader)
+		file, err := resolveAcceptedRuleFile(owner, single, reader)
 		if err != nil {
 			return nil, err
 		}
@@ -189,4 +238,8 @@ func freezeOutputRuleFiles(owner string, refs []domain.RuleResource, reader tena
 		files = append(files, file)
 	}
 	return files, nil
+}
+
+func freezeOutputRuleFiles(owner string, refs []domain.RuleResource, reader tenantRecordReader) ([]resources.RuleFile, error) {
+	return freezeOutputRuleFilesForTarget(owner, refs, render.Target{}, reader)
 }

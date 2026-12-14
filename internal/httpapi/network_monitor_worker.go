@@ -356,34 +356,43 @@ func reserveNetworkBudget(s *store.Store, now time.Time, counts ...int) (time.Ti
 	if len(counts) != 0 {
 		count = counts[0]
 	}
-	var b networkBudget
-	var previous any
-	err := s.Get("network-monitor-budget", "globalping", &b)
-	if err == nil {
-		previous = b
-	} else if !errors.Is(err, store.ErrNotFound) {
-		return time.Time{}, err
-	}
-	if now.Before(b.BlockedUntil) {
-		return b.BlockedUntil, nil
-	}
-	active := []time.Time{}
-	cutoff := now.Add(-time.Hour)
-	for _, t := range b.ProbeReservations {
-		if t.After(cutoff) {
-			active = append(active, t)
+	for attempt := 0; attempt < 8; attempt++ {
+		var b networkBudget
+		var raw json.RawMessage
+		var previous any
+		err := s.Get("network-monitor-budget", "globalping", &raw)
+		if err == nil {
+			if err = json.Unmarshal(raw, &b); err != nil {
+				return time.Time{}, err
+			}
+			previous = raw
+		} else if !errors.Is(err, store.ErrNotFound) {
+			return time.Time{}, err
+		}
+		if now.Before(b.BlockedUntil) {
+			return b.BlockedUntil, nil
+		}
+		active := []time.Time{}
+		cutoff := now.Add(-time.Hour)
+		for _, t := range b.ProbeReservations {
+			if t.After(cutoff) {
+				active = append(active, t)
+			}
+		}
+		sort.Slice(active, func(i, j int) bool { return active[i].Before(active[j]) })
+		if excess := len(active) + count - 240; excess > 0 {
+			return active[excess-1].Add(time.Hour), nil
+		}
+		for i := 0; i < count; i++ {
+			active = append(active, now)
+		}
+		b.ProbeReservations = active
+		err = s.CompareAndPutRecords([]store.RecordCompare{{Kind: "network-monitor-budget", ID: "globalping", Expected: previous}}, []store.RecordWrite{{Kind: "network-monitor-budget", ID: "globalping", Value: b}})
+		if err == nil || !errors.Is(err, store.ErrConflict) {
+			return time.Time{}, err
 		}
 	}
-	sort.Slice(active, func(i, j int) bool { return active[i].Before(active[j]) })
-	if excess := len(active) + count - 240; excess > 0 {
-		return active[excess-1].Add(time.Hour), nil
-	}
-	for i := 0; i < count; i++ {
-		active = append(active, now)
-	}
-	b.ProbeReservations = active
-	err = s.CompareAndPutRecords([]store.RecordCompare{{Kind: "network-monitor-budget", ID: "globalping", Expected: previous}}, []store.RecordWrite{{Kind: "network-monitor-budget", ID: "globalping", Value: b}})
-	return time.Time{}, err
+	return time.Time{}, store.ErrConflict
 }
 func blockNetworkBudget(s *store.Store, until time.Time) error {
 	for attempt := 0; attempt < 3; attempt++ {

@@ -553,7 +553,7 @@ func TestSourceCandidateRevealStaleEditDeletionAndInvalidPartial(t *testing.T) {
 	}
 	candidate := pending["candidate"].(map[string]any)
 	decision := map[string]any{"candidateId": candidate["id"], "sourceRevision": pending["revision"]}
-	source["content"] = "socks5://good.example:1080#Good\nunsupported://partial-secret@bad.example:443"
+	source["content"] = "unsupported://partial-secret@bad.example:443"
 	source["revision"] = pending["revision"]
 	status, failed, raw := req(t, a.c, "PUT", srv.URL+"/api/me/sources/secure", a.csrf, source)
 	if status != 422 || sourceSnapshotID(t, failed["source"].(map[string]any)) != first {
@@ -682,10 +682,15 @@ func TestSourceFailureCodeIsServerOwnedAndRetainsPrivateInput(t *testing.T) {
 	if status != 422 || failed["source"].(map[string]any)["lastErrorCode"] != "source_parse_failed" {
 		t.Fatalf("parse failure code: %d %s", status, raw)
 	}
-	source["content"] = "socks5://synthetic.example:1080#Kept\nunsupported://partial-secret@synthetic.example:443"
+	source["content"] = "unsupported://partial-secret@synthetic.example:443"
 	status, failed, raw = req(t, owner.c, "PUT", srv.URL+"/api/me/sources/typed-failure", owner.csrf, source)
 	if status != 422 || failed["source"].(map[string]any)["lastErrorCode"] != "source_parse_failed" || strings.Contains(raw, "partial-secret") {
-		t.Fatalf("invalid partial parse failure code: %d %s", status, raw)
+		t.Fatalf("invalid parse failure code: %d %s", status, raw)
+	}
+	source["content"] = "socks5://synthetic.example:1080#Kept\nunsupported://partial-secret@synthetic.example:443"
+	status, partialOK, raw := req(t, owner.c, "PUT", srv.URL+"/api/me/sources/typed-failure", owner.csrf, source)
+	if status != 200 || partialOK["refreshStatus"] == "failed" || strings.Contains(raw, "partial-secret") {
+		t.Fatalf("tolerant partial import leaked secret or failed: %d %s", status, raw)
 	}
 }
 

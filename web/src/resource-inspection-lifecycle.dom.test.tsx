@@ -74,7 +74,7 @@ async function open() {
 }
 function changeURL(dialog: HTMLElement, value: string) {
   fireEvent.change(
-    within(dialog).getByRole("textbox", { name: "规则文件 URL" }),
+    within(dialog).getByRole("textbox", { name: "格式 1 规则文件 URL" }),
     { target: { value } },
   );
 }
@@ -103,7 +103,7 @@ it("does not attribute a late inspection failure to a different current URL", as
   expect(
     (
       within(dialog).getByRole("textbox", {
-        name: "规则文件 URL",
+        name: "格式 1 规则文件 URL",
       }) as HTMLInputElement
     ).value,
   ).toBe("https://new.example.test/rules.yaml");
@@ -151,9 +151,7 @@ it("keeps a new URL empty when the previous URL inspection succeeds late", async
   await waitFor(() => expect(button.hasAttribute("disabled")).toBe(false));
   expect(
     (
-      within(dialog).getByRole("textbox", {
-        name: "SHA-256 校验值",
-      }) as HTMLInputElement
+      within(dialog).getByLabelText("格式 1 SHA-256 校验值") as HTMLInputElement
     ).value,
   ).toBe("");
   expect(within(dialog).queryByText(/已读取/)).toBeNull();
@@ -176,9 +174,7 @@ it.each(["success", "error"] as const)(
     );
     expect(
       (
-        within(second).getByRole("textbox", {
-          name: "SHA-256 校验值",
-        }) as HTMLInputElement
+        within(second).getByLabelText("格式 1 SHA-256 校验值") as HTMLInputElement
       ).value,
     ).toBe("");
     expect(within(second).queryByText(/已读取/)).toBeNull();
@@ -206,7 +202,7 @@ it("does not attribute a late inspection error to a different current format", a
   changeURL(dialog, "https://same.example.test/rules");
   const button = await inspect(dialog, requests);
   await userEvent.click(
-    within(dialog).getByRole("combobox", { name: "文件格式" }),
+    within(dialog).getByRole("combobox", { name: "格式 1 文件格式" }),
   );
   await userEvent.click(
     await screen.findByRole("option", { name: "sing-box JSON" }),
@@ -217,7 +213,7 @@ it("does not attribute a late inspection error to a different current format", a
   );
   await waitFor(() => expect(button.hasAttribute("disabled")).toBe(false));
   expect(
-    within(dialog).getByRole("combobox", { name: "文件格式" }).textContent,
+    within(dialog).getByRole("combobox", { name: "格式 1 文件格式" }).textContent,
   ).toBe("sing-box JSON");
   expect(within(dialog).queryByText("Old format inspection failed")).toBeNull();
 });
@@ -237,9 +233,7 @@ it("shows a current inspection failure and allows successful retry with the same
   await within(dialog).findByText(/已读取 3 条记录，共 27 B/);
   expect(
     (
-      within(dialog).getByRole("textbox", {
-        name: "SHA-256 校验值",
-      }) as HTMLInputElement
+      within(dialog).getByLabelText("格式 1 SHA-256 校验值") as HTMLInputElement
     ).value,
   ).toBe("a".repeat(64));
   expect(
@@ -275,9 +269,7 @@ it.each(["success", "error"] as const)(
     );
     expect(
       (
-        within(dialog).getByRole("textbox", {
-          name: "SHA-256 校验值",
-        }) as HTMLInputElement
+        within(dialog).getByLabelText("格式 1 SHA-256 校验值") as HTMLInputElement
       ).value,
     ).toBe("b".repeat(64));
     expect(within(dialog).getByText(/已读取 7 条记录，共 27 B/)).toBeTruthy();

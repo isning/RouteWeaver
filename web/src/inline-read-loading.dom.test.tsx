@@ -69,20 +69,20 @@ it("does not call paused linked-output reads empty and preserves the editable pr
       </UIProviders>
     </QueryClientProvider>,
   );
-  expect(screen.getByText("等待核对关联订阅…")).toBeTruthy();
+  expect(screen.getByText("等待确认关联订阅…")).toBeTruthy();
   expect(screen.queryByText("关联订阅（0）")).toBeNull();
   expect(screen.queryByText("暂无关联订阅")).toBeNull();
   const name = screen.getByRole("textbox", { name: "配置名称" });
   await user.clear(name);
   await user.type(name, "Unsent local draft");
   await act(async () => onlineManager.setOnline(true));
-  await screen.findByText("正在核对此配置的订阅…");
+  await screen.findByText("正在刷新此配置的订阅…");
   expect(screen.queryByText("暂无关联订阅")).toBeNull();
   await act(async () => release(json({ message: "关联读取失败" }, 503)));
   await screen.findByText("关联读取失败");
   expect((name as HTMLInputElement).value).toBe("Unsent local draft");
-  await user.click(screen.getByRole("button", { name: "重新核对订阅" }));
-  await screen.findByText("正在核对此配置的订阅…");
+  await user.click(screen.getByRole("button", { name: "重新刷新订阅" }));
+  await screen.findByText("正在刷新此配置的订阅…");
   await act(async () => release(json([])));
   await screen.findByText("关联订阅（0）");
   expect(screen.getByText("暂无关联订阅")).toBeTruthy();

@@ -2,7 +2,7 @@ import { test, expect } from "./isolated-control-plane-fixture";
 import { requireLoopback } from "./account-security-backend";
 import { processingPublicationFixture } from "./processing-publication-backend";
 
-test("isolated processing recipe preserves stages, source and sibling feed through exact publication", async ({
+test("isolated processing recipe preserves stages, source, live feed rendering and selective output checkpointing", async ({
   request,
   playwright,
   baseURL,
@@ -65,7 +65,10 @@ test("isolated processing recipe preserves stages, source and sibling feed throu
         })
       ).status(),
     ).toBe(200);
-    await f.unchanged();
+    await f.checkpointsPending();
+    expect(JSON.parse(await f.feed(0)).proxies).toEqual([
+      expect.objectContaining({ server: "proxy.example.test", port: 3080 }),
+    ]);
     const invalid = {
       ...recipe,
       steps: [
@@ -89,7 +92,7 @@ test("isolated processing recipe preserves stages, source and sibling feed throu
       await request.get(`/api/me/collections/${f.id}`)
     ).json();
     expect(stored.steps).toMatchObject(recipe.steps);
-    await f.unchanged();
+    await f.checkpointsPending();
     const reviewed = await request.post(`/api/me/profiles/${f.id}/preview`, {
       headers: f.headers,
       data: { outputId: f.outputs[0].id },
@@ -104,7 +107,12 @@ test("isolated processing recipe preserves stages, source and sibling feed throu
     expect(JSON.parse(await f.feed(0)).proxies).toEqual([
       expect.objectContaining({ server: "proxy.example.test", port: 3080 }),
     ]);
-    expect(await f.feed(1)).toBe(f.before[1]);
+    const afterSelected = await f.comparison(0);
+    const afterSibling = await f.comparison(1);
+    expect(afterSelected.revision).not.toBe(f.outputs[0].revision);
+    expect(afterSelected.draftComparison.state).toBe("unchanged");
+    expect(afterSibling.revision).toBe(f.outputs[1].revision);
+    expect(afterSibling.draftComparison.state).toBe("changed");
     expect(await f.readSource()).toEqual(f.sourceBefore);
   } finally {
     await admin.dispose();

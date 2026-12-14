@@ -281,15 +281,28 @@ func testOutputShareLinkDelivery(t *testing.T, original domain.Connection) {
 			t.Fatalf("Xray node did not round-trip: %v", err)
 		}
 	}
-	profile.IR.Endpoints[0].Connection.Host = "192.0.2.18"
+	nextHost := "edited.proxy.example"
+	if original.Protocol == "socks4" {
+		nextHost = "192.0.2.18"
+	}
+	profile.IR.Endpoints[0].Connection.Host = nextHost
+	if original.Protocol == "naive" && profile.IR.Endpoints[0].Connection.TLS != nil {
+		tlsCopy := *profile.IR.Endpoints[0].Connection.TLS
+		tlsCopy.ServerName = nextHost
+		profile.IR.Endpoints[0].Connection.TLS = &tlsCopy
+	}
 	if code, _, _ := putCurrentProfileDraft(t, user, base+"/profiles/"+profile.ID, profile); code != 200 {
 		t.Fatalf("save revised profile: %d", code)
 	}
-	if code, _, unchanged := req(t, http.DefaultClient, "GET", download, "", nil); code != 200 || unchanged != raw {
-		t.Fatal("draft edit changed already published share links")
+	code, _, liveLinks := req(t, http.DefaultClient, "GET", download, "", nil)
+	if code != 200 || liveLinks == raw {
+		t.Fatalf("live share links did not reflect saved profile edit: %d %s", code, liveLinks)
 	}
-	if body, _ := fetchShareAgent(t, srv.URL, feedPath, "PlainNodeClient/1"); body != raw {
-		t.Fatal("draft edit changed negotiated plain-text share links")
+	if parsedLive, err := importer.Parse(importer.Request{Data: []byte(liveLinks), Format: "auto", OwnerID: "reader", SourceID: "source", SnapshotID: "snapshot"}); err != nil || len(parsedLive.Snapshot.Endpoints) != 1 || parsedLive.Snapshot.Endpoints[0].Connection.Host != nextHost {
+		t.Fatalf("re-parsed live share links lost updated host %s: err=%v", nextHost, err)
+	}
+	if body, _ := fetchShareAgent(t, srv.URL, feedPath, "PlainNodeClient/1"); body == raw {
+		t.Fatalf("negotiated plain-text share links did not reflect saved profile edit: %s", body)
 	}
 	if code, _, _ := req(t, user.c, "POST", base+"/outputs/share-output/rotate", user.csrf, map[string]any{}); code != 200 {
 		t.Fatalf("rotate token: %d", code)
@@ -451,8 +464,8 @@ func TestOutputXrayFullConfigKeepsPublishedPolicy(t *testing.T) {
 	if code, _, _ := putCurrentProfileDraft(t, user, base+"/profiles/"+profile.ID, profile); code != 200 {
 		t.Fatalf("save revised profile: %d", code)
 	}
-	if code, _, updated := req(t, http.DefaultClient, "GET", link, "", nil); code != 200 || updated != config {
-		t.Fatal("editing draft changed published Xray configuration")
+	if code, _, updated := req(t, http.DefaultClient, "GET", link, "", nil); code != 200 || !strings.Contains(updated, "changed.example") {
+		t.Fatalf("live Xray configuration did not reflect saved draft edit: %d %s", code, updated)
 	}
 }
 
@@ -630,8 +643,8 @@ func TestOutputXrayCIDRRulesAreFrozenAtPublication(t *testing.T) {
 	if code, _, _ := putCurrentProfileDraft(t, user, base+"/profiles/"+profile.ID, profile); code != http.StatusOK {
 		t.Fatalf("edit CIDR draft: %d", code)
 	}
-	if code, _, updated := req(t, http.DefaultClient, "GET", link, "", nil); code != http.StatusOK || updated != body {
-		t.Fatal("draft edit changed the published CIDR rules")
+	if code, _, updated := req(t, http.DefaultClient, "GET", link, "", nil); code != http.StatusOK || !strings.Contains(updated, "198.51.100.99/32") {
+		t.Fatalf("live CIDR rules did not reflect saved draft edit: %d %s", code, updated)
 	}
 }
 

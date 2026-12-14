@@ -187,6 +187,7 @@ func (h *server) refreshRuleResource(w http.ResponseWriter, r *http.Request) {
 	}
 	file, err := resources.New(resources.Options{MaxBytes: resources.MaxRuleFileBytes, Timeout: 15 * time.Second}).FetchRuleFile(r.Context(), record.SourceURL, candidate)
 	if err != nil {
+		record.RefreshStatus = "failed"
 		record.LastRefreshError = err.Error()
 		if saveErr := h.s.TenantPut(owner, "resources", record.ID, record); saveErr != nil {
 			storeError(w, saveErr)
@@ -231,6 +232,9 @@ func (h *server) resolveOwnedResource(owner string, ref domain.RuleResource, rea
 	if current.OwnerID != owner {
 		return ref, fmt.Errorf("rule resource owner mismatch")
 	}
+	if current.RefreshStatus == "failed" {
+		return ref, fmt.Errorf("rule resource refresh failed; refresh or replace it before publishing")
+	}
 	// A profile's explicitly pinned accepted version is independent of a later
 	// replacement of the resource head. Follow selects the current accepted head.
 	refVer := ref.PrimaryFormat().AcceptedVersion
@@ -254,8 +258,15 @@ func (h *server) resolveOwnedResource(owner string, ref domain.RuleResource, rea
 	resolved.DownloadVia = ref.DownloadVia
 	resolved.DownloadHTTP = ref.DownloadHTTP
 	if resolved.HasAcceptedVersion() {
-		if _, err := resolveAcceptedRuleFile(owner, resolved, reader); err != nil {
-			return ref, err
+		for _, f := range resolved.Formats {
+			if f.AcceptedVersion == "" && f.Location != "local" {
+				continue
+			}
+			single := resolved
+			single.Formats = []domain.RuleResourceFormat{f}
+			if _, err := resolveAcceptedRuleFile(owner, single, reader); err != nil {
+				return ref, err
+			}
 		}
 	} else if resolved.HasLocation("local") || resolved.Visibility != "public" || resolved.UpdatePolicy == "pinned" {
 		return ref, fmt.Errorf("private and local rule files must be imported before use")
@@ -275,12 +286,16 @@ func inlineXrayRuleFiles(owner string, ir domain.ClientProfileIR, reader tenantR
 	matches := make(map[string]domain.MatchExpression, len(ir.Resources))
 	size := int64(0)
 	for _, ref := range ir.Resources {
-		refFmt := ref.PrimaryFormat()
+		selected := ref
+		if candidate, ok := ref.ResolveForFormats([]string{"mihomo-yaml", "mihomo-text", "sing-box-source"}); ok {
+			selected = candidate
+		}
+		refFmt := selected.PrimaryFormat()
 		size += refFmt.SizeBytes
 		if size > resources.MaxBundleFileBytes {
 			return ir, fmt.Errorf("rule files exceed accepted size limit")
 		}
-		file, err := resolveAcceptedRuleFile(owner, ref, reader)
+		file, err := resolveAcceptedRuleFile(owner, selected, reader)
 		if err != nil {
 			return ir, fmt.Errorf("XRAY_RULE_FILE_UNSUPPORTED: %s: %w", ref.ID, err)
 		}

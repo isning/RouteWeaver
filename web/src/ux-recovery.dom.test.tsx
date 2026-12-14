@@ -275,8 +275,8 @@ it("does not classify profiles as unpublished while outputs are loading or faile
   ).toBeTruthy();
   finishOutputs!(json({ message: "订阅读取失败" }, 503));
   await screen.findByText("暂时无法加载客户端订阅");
-  expect(screen.getByText(/关联订阅待核对/)).toBeTruthy();
-  expect(screen.getByRole("button", { name: "重新核对订阅" })).toBeTruthy();
+  expect(screen.getByText(/关联订阅待检查/)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "重新刷新订阅" })).toBeTruthy();
   expect(
     screen.getByRole("region", { name: "分流配置与客户端订阅" }),
   ).toBeTruthy();

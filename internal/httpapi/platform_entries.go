@@ -94,6 +94,9 @@ func (h *server) registerEntryAdmin(r chi.Router) {
 				storeError(w, e)
 				return
 			}
+			if v.OutputID != "" || v.ParentGrantID != "" {
+				continue
+			}
 			summary := entrySummary(v)
 			if v.PublishedRouteID != "" && !v.Revoked {
 				if _, err := h.effectivePublishedGrant(v); err == nil {
@@ -108,6 +111,10 @@ func (h *server) registerEntryAdmin(r chi.Router) {
 		var v PublicEntryGrant
 		if e := h.s.TenantGet(chi.URLParam(r, "id"), "platform-entries", chi.URLParam(r, "entryId"), &v); e != nil {
 			storeError(w, e)
+			return
+		}
+		if v.OutputID != "" || v.ParentGrantID != "" {
+			fail(w, 409, "independently metered credentials must be managed through their output lifecycle")
 			return
 		}
 		if v.Revoked {
@@ -140,6 +147,10 @@ func (h *server) registerEntryAdmin(r chi.Router) {
 		var grant PublicEntryGrant
 		if err := json.Unmarshal(raw, &grant); err != nil {
 			storeError(w, err)
+			return
+		}
+		if grant.OutputID != "" || grant.ParentGrantID != "" {
+			fail(w, 409, "independently metered credentials must be managed through their output lifecycle")
 			return
 		}
 		hasForwardingPath := false
@@ -215,6 +226,14 @@ func (h *server) registerEntryAdmin(r chi.Router) {
 			storeError(w, e)
 			return
 		}
+		var fpProbe domain.ForwardingPath
+		if e := h.s.Get("forwarding-paths", v.RouteID, &fpProbe); e == nil {
+			fail(w, 409, "forwarding paths require their managed principal provisioning workflow")
+			return
+		} else if e != store.ErrNotFound {
+			storeError(w, e)
+			return
+		}
 		o, e := h.overview(v.UserID, time.Now())
 		if e != nil {
 			storeError(w, e)
@@ -243,7 +262,7 @@ func (h *server) registerEntryAdmin(r chi.Router) {
 				storeError(w, e)
 				return
 			}
-			if previous.PublishedRouteID != "" {
+			if previous.PublishedRouteID != "" || previous.StaticPrincipal || previous.OutputID != "" || previous.ParentGrantID != "" {
 				fail(w, 409, "managed entry must be changed through its published route")
 				return
 			}
@@ -562,31 +581,8 @@ func (h *server) revokeEntries(targets []entryRevocation, actor string, compares
 				}
 			}
 			if pu != nil && grant.SubjectID != "" {
-				for i := range pu.Hops {
-					hop := &pu.Hops[i]
-					filteredPrincipals := hop.Principals[:0]
-					for _, pr := range hop.Principals {
-						if pr.SubjectID == grant.SubjectID && pr.RouteID == grant.RouteID {
-							pu.changed = true
-							continue
-						}
-						filteredPrincipals = append(filteredPrincipals, pr)
-					}
-					hop.Principals = filteredPrincipals
-					if len(hop.Connectors) > 0 {
-						filteredConns := hop.Connectors[:0]
-						for _, c := range hop.Connectors {
-							if i+1 < len(pu.Hops) && pu.Hops[i+1].Kind == domain.PublishedHopManaged &&
-								c.ID == transitConnectorID(grant.SubjectID, pu.Hops[i+1].EndpointID) {
-								pu.changed = true
-								continue
-							}
-							filteredConns = append(filteredConns, c)
-						}
-						hop.Connectors = filteredConns
-					}
-				}
-				if pu.changed {
+				if stripPrincipalFromForwardingPath(&pu.ForwardingPath, grant.SubjectID, grant.RouteID, grant.TransitCredentials) {
+					pu.changed = true
 					pu.UpdatedAt = now
 				}
 			}
@@ -636,6 +632,15 @@ func (h *server) revokeEntries(targets []entryRevocation, actor string, compares
 		compares = append(compares, store.RecordCompare{Kind: "forwarding-paths", ID: id, Expected: pu.previous})
 		if pu.changed {
 			writes = append(writes, store.RecordWrite{Kind: "forwarding-paths", ID: id, Value: pu.ForwardingPath})
+			if pu.Enabled && (pu.Exposure == "" || pu.Exposure == domain.ForwardingPathExposurePublic) {
+				var existingRouteRaw json.RawMessage
+				if err := h.s.Get("published-routes", id, &existingRouteRaw); err == nil {
+					compares = append(compares, store.RecordCompare{Kind: "published-routes", ID: id, Expected: existingRouteRaw})
+					writes = append(writes, store.RecordWrite{Kind: "published-routes", ID: id, Value: pu.ForwardingPath.ToPublishedRoute()})
+				} else if !errors.Is(err, store.ErrNotFound) {
+					return nil, err
+				}
+			}
 			for _, hop := range pu.Hops {
 				if hop.Kind != domain.PublishedHopManaged || hop.EndpointID == "" {
 					continue

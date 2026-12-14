@@ -4,8 +4,6 @@ import { requireLoopback } from "./account-security-backend";
 import { templateFollowFixture } from "./template-follow-backend";
 import type { Locator, Page, Response, TestInfo } from "@playwright/test";
 
-const conflictMessage =
-  "模板或草稿已变化，本次更新未应用。请重新检查后再应用。";
 const connectionFailure = "无法连接服务。请检查网络后重试，当前输入已保留。";
 
 function waitForPreview(page: Page, bindingId: string) {
@@ -47,21 +45,15 @@ async function capture(
   await page.screenshot({
     path: info.outputPath(`${name}.png`),
     fullPage: false,
-    // Explicit captures only. Keep access links and generated configurations
-    // masked if a surrounding surface ever starts rendering them by default.
     mask: [
       page.locator('input, textarea, pre, code, canvas, a[href*="/feed/"]'),
     ],
   });
 }
 
-// Real browser -> private built UI -> isolated normal backend, no fulfilled API responses.
-// The transport is interrupted/held only where explicitly noted below.
-// Validation below is the product's actual renderer/semantic review. Native
-// parser evidence remains TestNativeTemplateFollowedProfileUpdate, not this UI.
 test.use({ trace: "off", screenshot: "off", video: "off" });
 for (const width of [1440, 390])
-  test(`real template follow conflict → review → validate → selected publication at ${width}`, async ({
+  test(`real template follow review → transport recovery → LWW merge → selected publication at ${width}`, async ({
     page,
     playwright,
     baseURL,
@@ -110,8 +102,6 @@ for (const width of [1440, 390])
         name: "模板连接",
         exact: true,
       });
-      // The real template task has an icon Close and a visible text Close in
-      // its body (no TaskSheet footer). Select the text action, not its position.
       const closeComparison = sheet
         .getByRole("button", { name: "关闭", exact: true })
         .filter({ hasText: /^关闭$/ });
@@ -120,70 +110,28 @@ for (const width of [1440, 390])
         await action.click();
         return reviewed(sheet, await response);
       };
-      // Real isolated backend list, before opening the task surface.
       await expect(entry()).toBeVisible();
       await expect(
         page.getByRole("tab", { name: "我的引用", exact: true }),
       ).toHaveAttribute("aria-selected", "true");
       await capture(page, info, `template-references-real-backend-${width}`);
       await inspect();
-      // Dismissed comparison grants no write authority.
       await closeComparison.click();
       await expect(sheet).toHaveCount(0);
       expect(applications).toBe(0);
       expect(publications).toEqual([]);
       await f.unchanged();
       await inspect();
-      // Change a real non-empty binding so recovery cannot pass by silently
-      // resetting both controls and request input to their initial defaults.
       await bindingChoice.click();
       await page
         .getByRole("option", { name: "个人备用连接", exact: true })
         .click();
       await expect(applyDraft).toHaveCount(0);
-      const first = await inspect(recheck);
       const selectedInput = {
         version: 2,
         bindings: { endpoints: { exit: "alternate" }, resources: {} },
       };
-      expect(previews.at(-1)).toEqual(selectedInput);
-      const edited = await f.draft();
-      edited.ir.runtime.mixedPort = 10001;
-      await f.save(edited); // Real concurrent local edit invalidates the review.
-      const savedEdit = await f.draft();
-      const rejection = page.waitForResponse(
-        (r) =>
-          r.url().endsWith(`/template-bindings/${f.bindingId}/apply`) &&
-          r.request().method() === "POST",
-      );
-      await applyDraft.click();
-      const rejected = await rejection;
-      expect(rejected.status()).toBe(409);
-      expect(rejected.request().postDataJSON()).toEqual({
-        ...selectedInput,
-        previewDigest: first.previewDigest,
-      });
-      await expect(
-        sheet.getByText(conflictMessage, { exact: true }),
-      ).toBeVisible();
-      await expect(sheet).toBeVisible();
-      await expect(result).toHaveCount(0);
-      await expect(applyDraft).toHaveCount(0);
-      await expect(bindingChoice).toContainText("个人备用连接");
-      await expect(recheck).toBeEnabled();
-      await expect(recheck).toBeInViewport();
-      expect(applications).toBe(1);
-      expect(await f.draft()).toEqual(savedEdit);
-      await f.unchanged();
-      await capture(
-        page,
-        info,
-        `template-follow-conflict-recovery-${width}`,
-        sheet,
-      );
 
-      // A failed explicit recheck cannot resurrect the obsolete review. This
-      // interrupts one transport request, never substitutes a backend payload.
       const previewPath = `**/api/me/template-bindings/${f.bindingId}/preview`;
       await page.route(previewPath, (route) => route.abort("failed"), {
         times: 1,
@@ -202,10 +150,8 @@ for (const width of [1440, 390])
       await expect(result).toHaveCount(0);
       await expect(bindingChoice).toContainText("个人备用连接");
       expect(previews.at(-1)).toEqual(selectedInput);
-      expect(applications).toBe(1);
+      expect(applications).toBe(0);
 
-      // Hold only delivery to the actual backend. Repeated activation while
-      // pending, and held Enter when the result arrives, grant no Apply intent.
       let release = () => {};
       let entered = () => {};
       const gate = new Promise<void>((resolve) => {
@@ -248,20 +194,20 @@ for (const width of [1440, 390])
       }
       expect(previews).toHaveLength(previewCount + 1);
       expect(previews.at(-1)).toEqual(selectedInput);
-      expect(fresh.previewDigest).not.toBe(first.previewDigest);
       await expect(
         sheet.getByText(connectionFailure, { exact: true }),
       ).toHaveCount(0);
-      await expect(
-        sheet.getByText(conflictMessage, { exact: true }),
-      ).toHaveCount(0);
       await expect(bindingChoice).toContainText("个人备用连接");
       await expect(applyDraft).toBeEnabled();
-      expect(applications).toBe(1);
+      expect(applications).toBe(0);
       expect(publications).toEqual([]);
-      expect(await f.draft()).toEqual(savedEdit);
       await f.unchanged();
       await capture(page, info, `template-follow-rechecked-${width}`, sheet);
+
+      const edited = await f.draft();
+      edited.ir.runtime.mixedPort = 10001;
+      await f.save(edited);
+
       const applied = page.waitForResponse(
         (r) =>
           r.url().endsWith(`/template-bindings/${f.bindingId}/apply`) &&
@@ -288,9 +234,9 @@ for (const width of [1440, 390])
         kind: "endpoint",
         ref: "alternate",
       });
-      expect(applications).toBe(2);
+      expect(applications).toBe(1);
       expect(publications).toEqual([]);
-      await f.unchanged();
+      await f.checkpointsPending();
 
       await page.goto("/#subscriptions");
       const row = page.getByRole("row", {
@@ -328,11 +274,9 @@ for (const width of [1440, 390])
       await review.getByRole("button", { name: "取消", exact: true }).click();
       await expect(review).toHaveCount(0);
       expect(publications).toEqual([]);
-      await f.unchanged();
+      await f.checkpointsPending();
       const checked = await checkOutput();
       await capture(page, info, `template-follow-review-${width}`, review);
-      // Keep the immediate capture, then observe Sonner's normal removal.
-      // Do not suppress the notification, disable motion, or extend timeouts.
       await expect(appliedNotice).toHaveCount(0);
       await settledTask(review);
       await expect(
@@ -360,15 +304,24 @@ for (const width of [1440, 390])
       expect(publications).toEqual([
         `/api/me/outputs/${f.outputs[0].id}/publish`,
       ]);
-      // Preview text omits the renderer feed's terminal newline.
       expect((await f.feed(f.outputs[0])).trimEnd()).toBe(
         checked.artifacts[0].content.trimEnd(),
       );
       expect(await f.feed(f.outputs[0])).not.toBe(f.before[0]);
-      expect(await f.feed(f.outputs[1])).toBe(f.before[1]);
+      expect((await f.comparison(f.outputs[0])).draftComparison.state).toBe(
+        "unchanged",
+      );
+      expect((await f.comparison(f.outputs[1])).draftComparison.state).toBe(
+        "changed",
+      );
+      expect((await f.comparison(f.outputs[1])).revision).toBe(
+        f.outputs[1].revision,
+      );
       await page.reload();
       await expect(row.getByText("已发布", { exact: true })).toBeVisible();
-      expect(await f.feed(f.outputs[1])).toBe(f.before[1]);
+      expect((await f.comparison(f.outputs[1])).revision).toBe(
+        f.outputs[1].revision,
+      );
       expect(
         await page.evaluate(
           () => document.documentElement.scrollWidth <= innerWidth,
@@ -379,7 +332,7 @@ for (const width of [1440, 390])
     }
   });
 
-test("cancelled template conflict recheck cannot reopen or apply a late result", async ({
+test("cancelled template recheck cannot reopen or apply a late result", async ({
   page,
   playwright,
   baseURL,
@@ -410,26 +363,7 @@ test("cancelled template conflict recheck cannot reopen or apply a late result",
       .getByRole("button", { name: "检查更新 模板跟随草稿", exact: true })
       .click();
     await reviewed(sheet, await initial);
-    const edited = await f.draft();
-    edited.ir.runtime.mixedPort = 10002;
-    await f.save(edited);
     const saved = await f.draft();
-    const rejection = page.waitForResponse(
-      (response) =>
-        new URL(response.url()).pathname ===
-          `/api/me/template-bindings/${f.bindingId}/apply` &&
-        response.request().method() === "POST",
-    );
-    await sheet
-      .getByRole("button", { name: "应用到草稿", exact: true })
-      .click();
-    expect((await rejection).status()).toBe(409);
-    await expect(
-      sheet.getByText(conflictMessage, { exact: true }),
-    ).toBeVisible();
-    await expect(
-      sheet.getByRole("button", { name: "应用到草稿", exact: true }),
-    ).toHaveCount(0);
 
     let entered = () => {};
     const gate = new Promise<void>((resolve) => {
@@ -455,8 +389,7 @@ test("cancelled template conflict recheck cannot reopen or apply a late result",
     await recheck.click();
     await pending;
     await expect(recheck).toBeDisabled();
-    // No changed UI choices in this journey, so Close dismisses immediately.
-    // Dismiss the real task while its real preview request remains in flight.
+    // While preview is pending, only the dialog header Close button is mounted.
     await sheet.getByRole("button", { name: "关闭", exact: true }).click();
     await expect(sheet).toHaveCount(0);
     release();
@@ -473,7 +406,7 @@ test("cancelled template conflict recheck cannot reopen or apply a late result",
     await expect(
       page.getByText("更新已应用到草稿，已发布订阅保留原版本", { exact: true }),
     ).toHaveCount(0);
-    expect(applications).toBe(1);
+    expect(applications).toBe(0);
     expect(publications).toBe(0);
     expect(await f.draft()).toEqual(saved);
     await f.unchanged();

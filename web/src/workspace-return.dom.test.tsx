@@ -140,7 +140,6 @@ it("returns from sources to the remembered subscription search and page without 
   expect(
     screen.getByRole("article", { name: "分流配置 Travel 10" }),
   ).toBeTruthy();
-  await userEvent.click(screen.getByRole("button", { name: "订阅素材" }));
   await userEvent.click(screen.getByRole("button", { name: "订阅来源" }));
   await screen.findByRole("heading", { name: "订阅来源", level: 1 });
   // The primary subscription destination stays discoverable across sections.
@@ -210,7 +209,6 @@ it("restores the last in-list focus and scroll after a materials detour", async 
   await userEvent.click(search);
   Object.defineProperty(window, "scrollY", { configurable: true, value: 730 });
   fireEvent.scroll(window);
-  await userEvent.click(screen.getByRole("button", { name: "订阅素材" }));
   await userEvent.click(screen.getByRole("button", { name: "订阅来源" }));
   await screen.findByRole("heading", { name: "订阅来源", level: 1 });
   Object.defineProperty(window, "scrollY", { configurable: true, value: 0 });
@@ -234,7 +232,6 @@ it("keeps an explicit Profile visible even when its remembered link filter has n
     await screen.findByRole("textbox", { name: "搜索配置或客户端订阅" }),
     "no-match-private-input",
   );
-  await userEvent.click(screen.getByRole("button", { name: "订阅素材" }));
   await userEvent.click(screen.getByRole("button", { name: "订阅来源" }));
   await screen.findByRole("heading", { name: "订阅来源", level: 1 });
   await act(async () => {
@@ -259,7 +256,6 @@ it("restores remembered search and its explicit Profile after closing a same-doc
     await screen.findByRole("textbox", { name: "搜索配置或客户端订阅" }),
     "no-match-private-input",
   );
-  await userEvent.click(screen.getByRole("button", { name: "订阅素材" }));
   await userEvent.click(screen.getByRole("button", { name: "订阅来源" }));
   await screen.findByRole("heading", { name: "订阅来源", level: 1 });
   await act(async () => {
@@ -447,7 +443,6 @@ it("keeps a dirty source on Back cancel and discards only once before later Back
   mount();
   await screen.findByRole("heading", { name: "我的订阅", level: 1 });
   owner.assertActive();
-  await userEvent.click(screen.getByRole("button", { name: "订阅素材" }));
   owner.assertActive();
   await userEvent.click(screen.getByRole("button", { name: "订阅来源" }));
   owner.assertActive();
@@ -572,7 +567,6 @@ it("defers native Back while the same account is checked, then asks before aband
   );
   mount();
   await screen.findByRole("heading", { name: "我的订阅", level: 1 });
-  await userEvent.click(screen.getByRole("button", { name: "订阅素材" }));
   await userEvent.click(screen.getByRole("button", { name: "订阅来源" }));
   await screen.findByRole("heading", { name: "订阅来源", level: 1 });
   await userEvent.click(screen.getAllByRole("button", { name: "添加来源" })[0]);
@@ -735,7 +729,6 @@ it("keeps the client-link page through detail Back and a materials detour", asyn
   expect(
     screen.queryByRole("button", { name: "查看订阅 Client 0" }),
   ).toBeNull();
-  await userEvent.click(screen.getByRole("button", { name: "订阅素材" }));
   await userEvent.click(screen.getByRole("button", { name: "订阅来源" }));
   await screen.findByRole("heading", { name: "订阅来源", level: 1 });
   // The primary subscription destination stays discoverable across sections.
@@ -1047,7 +1040,6 @@ it("retains only nonprivate history proof through logout and B login, not A's li
     "A private search",
   );
   const initialProof = { ...history.state };
-  await userEvent.click(screen.getByRole("button", { name: "订阅素材" }));
   await userEvent.click(screen.getByRole("button", { name: "订阅来源" }));
   await screen.findByRole("heading", { name: "订阅来源", level: 1 });
   const sourceProof = { ...history.state };

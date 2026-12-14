@@ -147,7 +147,7 @@ it("shows an offline catalog as unknown and recovers the selected-user task on r
   onlineManager.setOnline(false);
   const state = mount(async () => json({ users: [{ id: "user-a", name: "接收者" }] }));
   const dialog = await create(); await audience(dialog, "指定用户");
-  expect(within(dialog).getByText("等待网络连接，暂时无法核对公告接收用户。")).toBeTruthy();
+  expect(within(dialog).getByText("等待网络连接，暂时无法加载公告接收用户。")).toBeTruthy();
   submit(dialog); await within(dialog).findByText("请等用户列表读取成功后再保存。"); expect(state.writes).toHaveLength(0);
   act(() => onlineManager.setOnline(true));
   await within(dialog).findByText("按姓名或用户标识选择接收公告的用户。");

@@ -14,6 +14,15 @@ import (
 	"time"
 )
 
+var notificationWorkerWakeup = make(chan struct{}, 1)
+
+func signalNotificationWorker() {
+	select {
+	case notificationWorkerWakeup <- struct{}{}:
+	default:
+	}
+}
+
 func (h *server) notificationService() *notifications.Service { return notifications.New(h.s, nil) }
 func notificationRecipient(r *http.Request) notifications.Recipient {
 	p := current(r)
@@ -143,6 +152,7 @@ func (h *server) registerNotificationAdmin(r chi.Router) {
 			notificationError(w, e)
 			return
 		}
+		signalNotificationWorker()
 		if e := h.s.Audit(current(r).Account.ID, "announcement.saved", in.ID); e != nil {
 			fail(w, 500, "announcement saved, but audit could not be recorded")
 			return
@@ -422,6 +432,14 @@ func RunNotificationsWithBudget(ctx context.Context, s *store.Store, interval ti
 		select {
 		case <-ctx.Done():
 			return
+		case <-notificationWorkerWakeup:
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			timer.Reset(run())
 		case <-timer.C:
 			timer.Reset(run())
 		}

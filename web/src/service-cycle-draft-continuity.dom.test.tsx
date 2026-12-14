@@ -129,34 +129,6 @@ it.each(incompleteCases)("protects ordinary incomplete $mode input $incomplete o
   expect(control.value).toBe(incomplete);
 });
 
-it.each(incompleteCases)("retains ordinary incomplete $mode input $incomplete after explicit latest adoption", async ({ mode, label, incomplete }) => {
-  const { previews, setLatest } = mount(mode, true);
-  const control = await screen.findByLabelText(label) as HTMLInputElement;
-  await owner.click(preview);
-  await screen.findByText("服务方案已更新。当前草稿尚未保存，请查看最新版本。");
-  owner.assertActive();
-  expect(previews).toHaveLength(1);
-  owner.change(() => control, { target: { value: incomplete } });
-  expect(control.checkValidity()).toBe(false);
-  setLatest();
-  await owner.click(() => screen.getByRole("button", { name: "查看最新版本" }));
-  await owner.click(() => screen.findByRole("button", { name: "使用最新版本重新编辑" }));
-  await owner.click(() => screen.findByRole("button", { name: "使用最新版本" }));
-  await screen.findByDisplayValue("Latest cycle plan");
-  owner.assertActive();
-  expect((screen.getByLabelText(label) as HTMLInputElement).value).toBe(mode === "monthly" ? "16" : "28");
-  await owner.click(() => screen.getByRole("button", { name: "上一版草稿（未保存）" }));
-  const retained = await screen.findByRole("table", { name: "保留的草稿" });
-  owner.assertActive();
-  const row = within(retained).getByRole("rowheader", { name: mode === "monthly" ? "每月重置日" : "周期天数" }).closest("tr")!;
-  expect(within(row).getAllByRole("cell").at(-1)?.textContent).toContain(incomplete);
-  expect(previews).toHaveLength(1);
-  await owner.click(preview);
-  await screen.findByRole("dialog", { name: "确认授权变更" });
-  expect(previews).toHaveLength(2);
-  expect(previews[1].change.service.cycle).toMatchObject({ mode, day: 16, days: 28 });
-  expect(previews[1].precondition).toEqual({ exists: true, revision: "cycle-latest" });
-});
 
 
 async function chooseRule(label: string) {
@@ -257,19 +229,6 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-it.each(cases)("invalidates a held latest read after a raw-only $mode edit", async ({ mode, label }) => {
-  const { fixture, saved } = mount(mode, true);
-  const control = await screen.findByLabelText(label) as HTMLInputElement;
-  await owner.click(preview);
-  await screen.findByText("服务方案已更新。当前草稿尚未保存，请查看最新版本。");
-  const held = deferred<Response>();
-  fixture.nextRead = held.promise;
-  await owner.click(() => screen.getByRole("button", { name: "查看最新版本" }));
-  owner.change(() => control, { target: { value: "-" } });
-  await act(async () => { held.resolve(json({ target: { kind: "service", id: saved.id }, record: { service: { ...saved, name: "Late cycle plan" } }, precondition: { exists: true, revision: "late-cycle" } })); });
-  expect(screen.queryByRole("button", { name: "使用最新版本重新编辑" })).toBeNull();
-  expect(control.value).toBe("-");
-});
 
 it.each(cases)("invalidates a held preview after a raw-only $mode edit", async ({ mode, label }) => {
   const { previews, fixture, saved } = mount(mode);
@@ -285,87 +244,5 @@ it.each(cases)("invalidates a held preview after a raw-only $mode edit", async (
   expect(control.value).toBe("1e");
 });
 
-it.each(cases)("keeps active $mode raw text and dirty ownership through a corrected collision restart", async ({ mode, key, label }) => {
-  const { previews, fixture, close, saved } = mount(mode, true, { create: true });
-  await screen.findByLabelText("服务方案名称");
-  owner.change(() => screen.getByLabelText("服务方案名称"), { target: { value: "New cycle plan" } });
-  if (mode === "fixed-days") await chooseRule("固定天数周期");
-  const raw = mode === "monthly" ? "+0002.000" : "2.4e1";
-  owner.change(() => screen.getByLabelText(label), { target: { value: raw } });
-  await owner.click(preview);
-  await screen.findByText("服务方案已更新。当前草稿尚未保存，请查看最新版本。");
-  const collided = previews[0].change.service;
-  owner.change(() => screen.getByLabelText(label), { target: { value: "-" } });
-  fixture.record = { ...saved, id: collided.id };
-  fixture.revision = "collision";
-  await owner.click(() => screen.getByRole("button", { name: "查看最新版本" }));
-  const blockedRestart = await screen.findByRole("button", { name: "使用新标识另建方案" }) as HTMLButtonElement;
-  expect(blockedRestart.disabled).toBe(true);
-  owner.change(() => screen.getByLabelText(label), { target: { value: raw } });
-  await owner.click(() => screen.getByRole("button", { name: "查看最新版本" }));
-  const restart = await screen.findByRole("button", { name: "使用新标识另建方案" });
-  fixture.record = null;
-  fixture.revision = "absent-restart";
-  await owner.click(() => restart);
-  await screen.findByDisplayValue("New cycle plan");
-  owner.assertActive();
-  expect((screen.getByLabelText(label) as HTMLInputElement).value).toBe(raw);
-  await owner.click(() => screen.getByRole("button", { name: "上一版草稿（未保存）" }));
-  const copy = screen.getByRole("table", { name: "保留的草稿" });
-  expect(within(copy).getByRole("cell", { name: `${raw} ${mode === "monthly" ? "日" : "天"}` })).toBeTruthy();
-  await owner.click(() => screen.getByRole("button", { name: "丢弃此草稿副本" }));
-  await owner.click(() => screen.getByRole("button", { name: "取消" }));
-  const decision = await screen.findByRole("alertdialog", { name: "放弃尚未保存的授权修改？" });
-  expect(close).not.toHaveBeenCalled();
-  await owner.click(() => within(decision).getByRole("button", { name: "继续编辑" }));
-  fixture.conflict = false;
-  await owner.click(preview);
-  await screen.findByRole("dialog", { name: "确认授权变更" });
-  expect(previews).toHaveLength(2);
-  expect(previews[1].change.service.id).not.toBe(collided.id);
-  expect(previews[1].change.service.cycle[key]).toBe(mode === "monthly" ? 2 : 24);
-  expect(previews[1].precondition).toEqual({ exists: false, revision: "absent-restart" });
-});
 
 
-it.each(cases)("retains an inactive unfinished $mode draft through a new-ID restart without blocking the chosen mode", async ({ mode, label, key, correction, corrected }) => {
-  const { previews, fixture, saved } = mount(mode, true, { create: true });
-  await screen.findByLabelText("服务方案名称");
-  owner.change(() => screen.getByLabelText("服务方案名称"), { target: { value: "Inactive cycle draft" } });
-  if (mode === "fixed-days") {
-    await chooseRule("固定天数周期");
-    owner.change(() => screen.getByLabelText(label), { target: { value: "23" } });
-  }
-  owner.change(() => screen.getByLabelText(label), { target: { value: "1e" } });
-  await chooseRule("不自动重置");
-  await owner.click(preview);
-  await screen.findByText("服务方案已更新。当前草稿尚未保存，请查看最新版本。");
-  const collided = previews[0].change.service;
-  expect(collided.cycle).toMatchObject({ mode: "none", [key]: mode === "monthly" ? 1 : 23 });
-  fixture.record = { ...saved, id: collided.id };
-  fixture.revision = "collision";
-  await owner.click(() => screen.getByRole("button", { name: "查看最新版本" }));
-  const restart = await screen.findByRole("button", { name: "使用新标识另建方案" }) as HTMLButtonElement;
-  expect(restart.disabled).toBe(false);
-  fixture.record = null;
-  fixture.revision = "absent-restart";
-  await owner.click(() => restart);
-  await screen.findByDisplayValue("Inactive cycle draft");
-  owner.assertActive();
-  expect(screen.queryByLabelText(label)).toBeNull();
-  await owner.click(() => screen.getByRole("button", { name: "上一版草稿（未保存）" }));
-  const copy = screen.getByRole("table", { name: "保留的草稿" });
-  expect(within(copy).getByRole("cell", { name: `未启用（草稿输入：1e ${mode === "monthly" ? "日" : "天"}（待修正））` })).toBeTruthy();
-  await chooseRule(mode === "monthly" ? "每月固定日" : "固定天数周期");
-  const control = screen.getByLabelText(label) as HTMLInputElement;
-  expect(control.value).toBe("1e");
-  await act(async () => { fireEvent.submit(control.closest("form")!); });
-  expect(previews).toHaveLength(1);
-  owner.change(() => control, { target: { value: correction } });
-  fixture.conflict = false;
-  await owner.click(preview);
-  await screen.findByRole("dialog", { name: "确认授权变更" });
-  expect(previews).toHaveLength(2);
-  expect(previews[1].change.service.cycle).toMatchObject({ mode, [key]: corrected });
-  expect(previews[1].precondition).toEqual({ exists: false, revision: "absent-restart" });
-});

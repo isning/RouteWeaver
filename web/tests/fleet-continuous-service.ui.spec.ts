@@ -163,7 +163,7 @@ for (const width of [320, 390, 1440]) {
       path: info.outputPath(`continuous-service-consequence-${width}.png`),
     });
     const reviewed = dialog.getByRole("checkbox", {
-      name: "我已核对实例、阶段与影响范围",
+      name: "我已确认实例、阶段与影响范围",
       exact: true,
     });
     await reviewed.check();

@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"fmt"
+	"routeweaver/internal/domain"
 )
 
 type outputAttribution struct {
@@ -11,13 +12,15 @@ type outputAttribution struct {
 }
 
 type attributedOutputReader struct {
-	reader              tenantRecordReader
-	inputs              *templateInputs
-	owner               string
-	outputID            string
-	attribution         *outputAttribution
-	overlay             map[string]PublicEntryGrant
-	bestEffortUnapplied bool
+	server                     *server
+	reader                     tenantRecordReader
+	inputs                     *templateInputs
+	owner                      string
+	outputID                   string
+	attribution                *outputAttribution
+	overlay                    map[string]PublicEntryGrant
+	bestEffortUnapplied        bool
+	allowParentRotationPreview bool
 }
 
 type liveFeedReader struct {
@@ -34,6 +37,42 @@ func allowsUnappliedGrantFallback(reader tenantRecordReader) bool {
 	return false
 }
 
+func (h *server) isDynamicForwardingPathBaseGrant(baseGrant PublicEntryGrant) bool {
+	if h == nil || h.s == nil {
+		return false
+	}
+	if baseGrant.Revoked || baseGrant.OutputID != "" || baseGrant.ParentGrantID != "" || baseGrant.StaticPrincipal || baseGrant.PublishedRouteID == "" {
+		return false
+	}
+	var fp domain.ForwardingPath
+	if err := h.s.Get("forwarding-paths", baseGrant.PublishedRouteID, &fp); err != nil {
+		return false
+	}
+	if fp.Exposure != "" && fp.Exposure != domain.ForwardingPathExposurePublic {
+		return false
+	}
+	route := fp.ToPublishedRoute()
+	if len(route.EndpointIDs) == 0 {
+		return false
+	}
+	for i, eid := range route.EndpointIDs {
+		var ep domain.ManagedEndpoint
+		if err := h.s.Get("managed-endpoints", eid, &ep); err != nil {
+			return false
+		}
+		if i == 0 {
+			var inst domain.CoreInstance
+			if err := h.s.Get("core-instances", ep.InstanceID, &inst); err != nil {
+				return false
+			}
+			if !supportsManagedMultiPrincipal(inst, ep) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func (r attributedOutputReader) TenantGet(owner, kind, id string, out any) error {
 	if owner != r.owner {
 		return fmt.Errorf("output owner mismatch")
@@ -47,7 +86,18 @@ func (r attributedOutputReader) TenantGet(owner, kind, id string, out any) error
 	}
 	grantID, ok := r.attribution.Grants[id]
 	if !ok {
-		return src.TenantGet(owner, kind, id, out)
+		var baseGrant PublicEntryGrant
+		if err := src.TenantGet(owner, kind, id, &baseGrant); err != nil {
+			return err
+		}
+		if !r.allowParentRotationPreview && r.server != nil && r.server.isDynamicForwardingPathBaseGrant(baseGrant) {
+			return fmt.Errorf("forwarding-path entry %s requires per-output attribution reconciliation", id)
+		}
+		raw, err := json.Marshal(baseGrant)
+		if err != nil {
+			return err
+		}
+		return json.Unmarshal(raw, out)
 	}
 	var grant PublicEntryGrant
 	if r.overlay != nil {
@@ -60,7 +110,31 @@ func (r attributedOutputReader) TenantGet(owner, kind, id string, out any) error
 			return err
 		}
 	}
-	if grant.Revoked || grant.ID != grantID || grant.UserID != owner || grant.OutputID != r.outputID || grant.OutputRevision != r.attribution.Revision || grant.PublishedRouteID == "" || (grant.ParentGrantID != "" && grant.ParentGrantID != id) {
+	validBinding := grant.ID == grantID &&
+		grant.UserID == owner &&
+		grant.OutputID == r.outputID &&
+		grant.OutputRevision == r.attribution.Revision &&
+		grant.PublishedRouteID != "" &&
+		(grant.ParentGrantID == "" || grant.ParentGrantID == id)
+	if !validBinding {
+		return fmt.Errorf("isolated credential does not belong to this output")
+	}
+	if grant.Revoked {
+		if r.allowParentRotationPreview {
+			var parent PublicEntryGrant
+			if err := src.TenantGet(owner, kind, id, &parent); err == nil &&
+				!parent.Revoked &&
+				parent.ID == id &&
+				parent.UserID == owner &&
+				parent.OutputID == "" &&
+				parent.RouteID == grant.RouteID {
+				raw, err := json.Marshal(parent)
+				if err != nil {
+					return err
+				}
+				return json.Unmarshal(raw, out)
+			}
+		}
 		return fmt.Errorf("isolated credential does not belong to this output")
 	}
 	// Profile references remain stable; access dependencies below retain the real

@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -72,18 +73,18 @@ func TestCachedAdmissionSkipsUpstreamAndHandlesSyntheticLifecycle(t *testing.T) 
 		t.Fatalf("expected 1 upstream acquire, got %d", upstream.acquireHits.Load())
 	}
 
-	// Second connection from same credential + client IP must hit local cache.
+	// Second connection from same credential + client IP must hit local cache without inheriting probe ByteBudget.
 	req2 := req1
 	req2.PresenceID = "p2"
 	l2, err := cache.Acquire(context.Background(), req2)
-	if err != nil || !l2.Allowed || l2.LeaseID != "cached-p2" {
+	if err != nil || !l2.Allowed || l2.LeaseID != "cached-p2" || l2.ByteBudget != nil {
 		t.Fatalf("cached acquire mismatch: lease=%+v err=%v", l2, err)
 	}
 	if upstream.acquireHits.Load() != 1 {
 		t.Fatalf("expected cached acquire to skip upstream, hits=%d", upstream.acquireHits.Load())
 	}
 
-	// Final report and release for synthetic lease must stay local.
+	// Zero-byte Final report and release for synthetic lease must stay local.
 	req2Final := req2
 	req2Final.Final = true
 	if _, err := cache.Acquire(context.Background(), req2Final); err != nil {
@@ -426,5 +427,170 @@ func TestCachedAdmissionBindingDenialDoesNotRevokeOtherAccountEntries(t *testing
 	cache.SyncBindings(bindings)
 	if l, err := cache.Acquire(context.Background(), hy2Req); err != nil || !l.Allowed {
 		t.Fatalf("expected SyncBindings to clear binding denial, got %+v %v", l, err)
+	}
+}
+
+type chunkedQuotaAuthority struct {
+	mu          sync.Mutex
+	chunk       uint64
+	quota       uint64
+	consumed    uint64
+	anomalies   int
+	grantedByID map[string]uint64
+	settledByID map[string]uint64
+	closedByID  map[string]bool
+	settledUp   map[string]uint64
+	settledDown map[string]uint64
+}
+
+func (a *chunkedQuotaAuthority) Acquire(_ context.Context, req entrypolicy.AdmissionRequest) (entrypolicy.Lease, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.grantedByID == nil {
+		a.grantedByID = make(map[string]uint64)
+		a.settledByID = make(map[string]uint64)
+		a.closedByID = make(map[string]bool)
+		a.settledUp = make(map[string]uint64)
+		a.settledDown = make(map[string]uint64)
+	}
+	granted, exists := a.grantedByID[req.PresenceID]
+	settled := a.settledByID[req.PresenceID]
+	if !exists && req.AdmittedBytes > 0 {
+		a.anomalies++
+		return entrypolicy.Lease{}, fmt.Errorf("admitted bytes without prior upstream budget")
+	}
+	if exists && req.AdmittedBytes > granted {
+		a.anomalies++
+		return entrypolicy.Lease{}, fmt.Errorf("admitted bytes %d exceeded granted %d", req.AdmittedBytes, granted)
+	}
+	if req.AdmittedBytes < settled {
+		a.anomalies++
+		return entrypolicy.Lease{}, fmt.Errorf("regressing admitted bytes")
+	}
+	if req.DirectionsKnown && req.UploadBytes+req.DownloadBytes != req.AdmittedBytes {
+		a.anomalies++
+		return entrypolicy.Lease{}, fmt.Errorf("directional mismatch")
+	}
+	delta := req.AdmittedBytes - settled
+	a.consumed += delta
+	settled = req.AdmittedBytes
+	a.settledByID[req.PresenceID] = settled
+	if req.DirectionsKnown {
+		a.settledUp[req.PresenceID] = req.UploadBytes
+		a.settledDown[req.PresenceID] = req.DownloadBytes
+	}
+	if req.Final {
+		a.closedByID[req.PresenceID] = true
+		return entrypolicy.Lease{Allowed: false, Reason: "presence-closed", LeaseID: "real-" + req.PresenceID, AccountID: "acct-finite", RouteID: "route-finite"}, nil
+	}
+	outstanding := uint64(0)
+	for id, g := range a.grantedByID {
+		if !a.closedByID[id] && g > a.settledByID[id] {
+			outstanding += g - a.settledByID[id]
+		}
+	}
+	available := uint64(0)
+	if a.quota > a.consumed+outstanding {
+		available = a.quota - a.consumed - outstanding
+	}
+	rem := uint64(0)
+	if granted > settled {
+		rem = granted - settled
+	}
+	add := uint64(0)
+	if rem < a.chunk {
+		add = min(a.chunk-rem, available)
+	}
+	granted += add
+	a.grantedByID[req.PresenceID] = granted
+	if granted == settled {
+		return entrypolicy.Lease{Allowed: false, Reason: "exhausted", LeaseID: "real-" + req.PresenceID, AccountID: "acct-finite", RouteID: "route-finite"}, nil
+	}
+	budget := granted
+	return entrypolicy.Lease{
+		Allowed:    true,
+		LeaseID:    "real-" + req.PresenceID,
+		AccountID:  "acct-finite",
+		RouteID:    "route-finite",
+		ExpiresAt:  time.Now().Add(entrypolicy.MaxLease),
+		ByteBudget: &budget,
+	}, nil
+}
+
+func (a *chunkedQuotaAuthority) Release(_ context.Context, _ string) error { return nil }
+
+func TestCachedAdmissionSettlesMultiChunkFiniteQuotaAndNeverCapsAtOneMiB(t *testing.T) {
+	const oneMiB = uint64(1 << 20)
+	authority := &chunkedQuotaAuthority{chunk: oneMiB, quota: 4 * oneMiB}
+	cache := NewCachedAdmission(authority, 10*time.Minute)
+	baseNow := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	var nowMu sync.Mutex
+	cache.now = func() time.Time {
+		nowMu.Lock()
+		defer nowMu.Unlock()
+		return baseNow
+	}
+
+	cache.SyncBindings([]entrypolicy.Binding{{
+		EntryID: "entry-1", SubjectID: "sub-1", AccountID: "acct-finite", RouteID: "route-finite", CredentialVersion: "v1",
+	}})
+
+	req := entrypolicy.AdmissionRequest{
+		EntryID: "entry-1", SubjectID: "sub-1", CredentialVersion: "v1", ClientIP: "203.0.113.7", PresenceID: "flow-long",
+		DirectionsKnown: true,
+	}
+	// Initial 0-RTT acquire must NOT carry a 1 MiB ByteBudget cap, even after refreshAsync populates cache.entries.
+	l0, err := cache.Acquire(context.Background(), req)
+	if err != nil || !l0.Allowed || l0.ByteBudget != nil {
+		t.Fatalf("expected uncapped local lease, got %+v err=%v", l0, err)
+	}
+	time.Sleep(30 * time.Millisecond)
+
+	// Simulate long-lived (>15m) connection renewing with 2.5 MiB and closing at 3.5 MiB (> 1 MiB chunk).
+	nowMu.Lock()
+	baseNow = baseNow.Add(15 * time.Minute)
+	nowMu.Unlock()
+
+	renew := req
+	renew.AdmittedBytes = 2*oneMiB + oneMiB/2
+	renew.UploadBytes = oneMiB / 2
+	renew.DownloadBytes = 2 * oneMiB
+	l1, err := cache.Acquire(context.Background(), renew)
+	if err != nil || !l1.Allowed || l1.ByteBudget != nil {
+		t.Fatalf("renewal >1MiB must stay allowed without 1MiB cap: %+v err=%v", l1, err)
+	}
+
+	finalReq := req
+	finalReq.AdmittedBytes = 3*oneMiB + oneMiB/2
+	finalReq.UploadBytes = oneMiB
+	finalReq.DownloadBytes = 2*oneMiB + oneMiB/2
+	finalReq.Final = true
+	if _, err := cache.Acquire(context.Background(), finalReq); err != nil {
+		t.Fatalf("final settlement acquire failed: %v", err)
+	}
+
+	// Close drains in-flight settlements deterministically.
+	if err := cache.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	authority.mu.Lock()
+	defer authority.mu.Unlock()
+	if authority.anomalies != 0 {
+		t.Fatalf("expected 0 upstream budget anomalies, got %d", authority.anomalies)
+	}
+	for id := range authority.grantedByID {
+		if strings.HasPrefix(id, "cache-refresh-") && !authority.closedByID[id] {
+			t.Fatalf("refresh probe %s left unclosed", id)
+		}
+	}
+	if got := authority.settledByID["flow-long"]; got != finalReq.AdmittedBytes {
+		t.Fatalf("settled bytes = %d, want %d", got, finalReq.AdmittedBytes)
+	}
+	if !authority.closedByID["flow-long"] {
+		t.Fatalf("expected flow-long upstream budget to be closed on Final")
+	}
+	if authority.settledUp["flow-long"] != finalReq.UploadBytes || authority.settledDown["flow-long"] != finalReq.DownloadBytes {
+		t.Fatalf("directional settlement mismatch: up=%d down=%d", authority.settledUp["flow-long"], authority.settledDown["flow-long"])
 	}
 }

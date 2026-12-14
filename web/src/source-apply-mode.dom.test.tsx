@@ -219,7 +219,7 @@ it("retains pending application and read-only recovery after its row is filtered
   expect(
     recovery.getByRole("button", { name: "应用更新" }).hasAttribute("disabled"),
   ).toBe(true);
-  await userEvent.click(recovery.getByRole("button", { name: "核对当前状态" }));
+  await userEvent.click(recovery.getByRole("button", { name: "查看当前状态" }));
   await recovery.findByText("当前没有待检查内容");
   expect(writes).toEqual(["/api/me/sources/airport/apply"]);
   expect(screen.queryByRole("dialog", { name: "上次应用详情" })).toBeNull();

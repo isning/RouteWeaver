@@ -127,14 +127,16 @@ func composeNativePolicy(p domain.ClientProfileIR, target Target, base, patch ma
 		generated, _ := ruleBase["rules"].([]any)
 		var before, after []any
 		if target.AdapterID == "mihomo" {
-			after = generated[len(generated)-1:]
-			generated = generated[:len(generated)-1]
+			if len(generated) > 0 {
+				after = generated[len(generated)-1:]
+				generated = generated[:len(generated)-1]
+			}
 		} else {
-			if p.Runtime.Sniff {
+			if p.Runtime.Sniff && len(generated) > 0 {
 				before = generated[:1]
 				generated = generated[1:]
 			}
-			if p.DefaultAction.Kind == "reject" {
+			if p.DefaultAction.Kind == "reject" && len(generated) > 0 {
 				after = generated[len(generated)-1:]
 				generated = generated[:len(generated)-1]
 			}

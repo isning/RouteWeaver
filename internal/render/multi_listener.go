@@ -171,7 +171,10 @@ func (r *ServerRegistry) renderInstanceListeners(ir domain.ServerDeploymentIR) (
 		prefix := ScopedOutboundTag(len(listeners)-1, "")
 		sharedTags := map[string]string{}
 		addWireGuard := func(tunnel map[string]any, destination *[]any) error {
-			tag := tunnel["tag"].(string)
+			tag, ok := tunnel["tag"].(string)
+			if !ok || tag == "" {
+				return fmt.Errorf("multi-listener WireGuard endpoint is missing its tag")
+			}
 			nativeTag := "rw-wireguard-" + tag
 			sharedTags[tag] = nativeTag
 			tunnel["tag"] = nativeTag
@@ -265,7 +268,10 @@ func (r *ServerRegistry) renderInstanceListeners(ir domain.ServerDeploymentIR) (
 			}
 			scopedRuleSets := make(map[string]bool, len(config.Route.RuleSets))
 			for _, set := range config.Route.RuleSets {
-				origTag := set["tag"].(string)
+				origTag, ok := set["tag"].(string)
+				if !ok || origTag == "" {
+					return nil, fmt.Errorf("multi-listener rule_set is missing its tag")
+				}
 				scopedRuleSets[origTag] = true
 				set["tag"] = prefix + origTag
 				if client, ok := set["http_client"].(map[string]any); ok {

@@ -86,26 +86,26 @@ export async function openWorkspace(page: Page) {
 
 /** Navigate through the visible sidebar, expanding its official Collapsible group. */
 export async function navigateWorkspace(page: Page, name: string) {
-  let nav = page.getByRole("navigation", { name: "工作空间导航", exact: true });
+  const nav = page.getByRole("navigation", { name: "工作空间导航", exact: true });
   if (!(await nav.isVisible()))
     await page.getByRole("button", { name: "打开导航", exact: true }).click();
   const groups: Record<string, string> = {
+    概览: "订阅与分流",
     我的订阅: "订阅与分流",
-    订阅来源: "订阅素材",
-    节点集合: "订阅素材",
-    规则资源: "订阅素材",
-    模板与预设: "订阅素材",
-    服务器: "网络资源",
-    连接端点: "网络资源",
-    线路: "网络资源",
-    转发路径: "网络资源",
-    用户: "用户与权限",
-    服务方案: "用户与权限",
-    执行任务: "运维与设置",
-    变更记录: "运维与设置",
-    公告与通知: "运维与设置",
-    平台设置: "运维与设置",
-    链路配置: "连接诊断",
+    规则资源: "订阅与分流",
+    订阅来源: "订阅与分流",
+    节点集合: "订阅与分流",
+    模板与预设: "订阅与分流",
+    服务器: "节点与线路",
+    线路: "节点与线路",
+    执行任务: "节点与线路",
+    连接端点: "节点与线路",
+    用户: "系统管理",
+    服务方案: "系统管理",
+    平台设置: "系统管理",
+    公告与通知: "系统管理",
+    变更记录: "系统管理",
+    链路配置: "系统管理",
   };
   const group = groups[name];
   if (group) {

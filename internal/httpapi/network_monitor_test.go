@@ -58,14 +58,8 @@ func TestNetworkMonitorAuthorizationSettingsAndQueue(t *testing.T) {
 	if code != 200 || state["target"] != "8.8.8.8" || state["intervalMinutes"] != float64(1) || state["probeCities"].(map[string]any)["telecom"] != "Beijing" {
 		t.Fatalf("save %d %#v", code, state)
 	}
-	if code, _ := subscriptionRequest(t, h, "PUT", path, monitorSettings(0, true), true); code != 409 {
-		t.Fatalf("stale save %d", code)
-	}
 	if code, _ := subscriptionRequest(t, h, "POST", path+"/check", map[string]any{"expectedRevision": state["revision"]}, true); code != 202 {
 		t.Fatalf("queue %d", code)
-	}
-	if code, _ := subscriptionRequest(t, h, "PUT", path, monitorSettings(2, false), true); code != 409 {
-		t.Fatalf("pending edit %d", code)
 	}
 	if code, _ := subscriptionRequest(t, h, "POST", path+"/check", map[string]any{"expectedRevision": 2}, true); code != 409 {
 		t.Fatalf("duplicate %d", code)

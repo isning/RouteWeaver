@@ -269,7 +269,6 @@ it("protects unsaved profile changes when navigating by keyboard", async () => {
   await user.click(await screen.findByRole("button", { name: "新建分流配置" }));
   await user.click(within(screen.getByRole("navigation", { name: "创建订阅步骤" })).getByRole("button", { name: "检查配置" }));
   await user.type(await screen.findByLabelText("配置名称"), "Keep this draft");
-  await user.click(screen.getByText("订阅素材"));
   const target = screen.getByRole("button", { name: "订阅来源" });
   for (let attempt = 0; attempt < 2; attempt++) {
     target.focus();
@@ -383,7 +382,7 @@ it("keeps the existing reset anchor and hidden service limits when saving ordina
   await user.click(await screen.findByRole("button", { name: /编\s*辑/ }));
   await user.click(await screen.findByRole("button", { name: "预览影响" }));
   await screen.findByText("确认授权变更");
-  await user.click(screen.getByRole("checkbox", { name: /我已核对/ }));
+  await user.click(screen.getByRole("checkbox", { name: /我已确认/ }));
   await user.click(screen.getByRole("button", { name: "更新授权" }));
   await waitFor(() => expect(saved?.cycle.anchor).toBe(service.cycle.anchor));
   expect(saved.onlineIpLimit).toBe(3);
@@ -499,7 +498,7 @@ it("rotates a managed entry through its public route without opening the legacy 
     />,
   );
   const user = userEvent.setup();
-  expect(await screen.findByText("尚未确认生效")).toBeTruthy();
+  expect(await screen.findByText("同步中")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /^编\s*辑$/ })).toBeNull();
   await user.click(screen.getByRole("button", { name: "轮换凭据" }));
   const confirmation = await screen.findByRole("alertdialog", { name: "轮换「Private entry」的入口凭据？" });
@@ -855,11 +854,11 @@ it("keeps a rejected provider reconciliation input and requires an explicit fres
   ).toBe("");
   await user.type(screen.getByLabelText("本周期实际已用"), "5");
   await user.type(
-    screen.getByLabelText("核对依据与说明"),
+    screen.getByLabelText("检查依据与说明"),
     "Checked the provider console at the sampled time",
   );
   await user.click(screen.getByRole("checkbox"));
-  await user.click(screen.getByRole("button", { name: "保存核对结果" }));
+  await user.click(screen.getByRole("button", { name: "保存检查结果" }));
   expect(
     await screen.findByText("Latest report changed; review again"),
   ).toBeTruthy();
@@ -879,11 +878,11 @@ it("keeps a rejected provider reconciliation input and requires an explicit fres
     ),
   );
   expect(
-    (screen.getByRole("button", { name: "保存核对结果" }) as HTMLButtonElement)
+    (screen.getByRole("button", { name: "保存检查结果" }) as HTMLButtonElement)
       .disabled,
   ).toBe(true);
   await user.click(screen.getByRole("checkbox"));
-  await user.click(screen.getByRole("button", { name: "保存核对结果" }));
+  await user.click(screen.getByRole("button", { name: "保存检查结果" }));
   await waitFor(() => expect(closed).toHaveBeenCalledOnce());
   expect(bodies[1]).toMatchObject({
     reportDigest: "sample-two",
@@ -1236,7 +1235,7 @@ it("requires explicit diagnostic confirmation and keeps a rejected submission un
     screen.getByLabelText("我确认目标与测试上限，提交后由节点执行"),
   );
   await user.click(screen.getByRole("button", { name: "提交测试" }));
-  await user.click(await screen.findByRole("button", { name: "核对上次测试提交" }));
+  await user.click(await screen.findByRole("button", { name: "查看上次测试提交" }));
   await screen.findByText("尚未查到该次测试，提交结果仍未确认。");
   expect(screen.queryByRole("button", { name: "提交测试" })).toBeNull();
   expect(bodies).toHaveLength(1);

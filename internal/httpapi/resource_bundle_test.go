@@ -14,17 +14,21 @@ import (
 	"routeweaver/internal/render"
 )
 
+func primaryRuleFormat(v map[string]any) map[string]any {
+	return v["formats"].([]any)[0].(map[string]any)
+}
+
 func TestOwnedRuleFilesPublishAsExactFrozenBundle(t *testing.T) {
 	s, srv := makeServer(t)
 	a := inviteClient(t, s, srv, "rule-owner")
 	b := inviteClient(t, s, srv, "rule-other")
 	body := "payload:\n  - '+.private-rule.example'\n"
-	request := map[string]any{"resource": map[string]any{"id": "private-rules", "name": "Private rules", "format": "mihomo-yaml", "behavior": "domain", "updatePolicy": "pinned"}, "contentBase64": base64.StdEncoding.EncodeToString([]byte(body))}
+	request := map[string]any{"resource": map[string]any{"id": "private-rules", "name": "Private rules", "updatePolicy": "pinned", "formats": []any{map[string]any{"format": "mihomo-yaml", "behavior": "domain"}}}, "contentBase64": base64.StdEncoding.EncodeToString([]byte(body))}
 	code, accepted, raw := req(t, a.c, "POST", srv.URL+"/api/me/resources/import", a.csrf, request)
 	if code != 201 {
 		t.Fatalf("accept owned file: %d %s", code, raw)
 	}
-	if accepted["acceptedVersion"] == "" || accepted["digest"] == "" || strings.Contains(raw, "private-rule.example") {
+	if primaryRuleFormat(accepted)["acceptedVersion"] == "" || primaryRuleFormat(accepted)["digest"] == "" || strings.Contains(raw, "private-rule.example") {
 		t.Fatalf("accept metadata only: %s", raw)
 	}
 	code, _, raw = req(t, b.c, "GET", srv.URL+"/api/me/resources/private-rules", "", nil)
@@ -52,11 +56,11 @@ func TestOwnedRuleFilesPublishAsExactFrozenBundle(t *testing.T) {
 		t.Fatalf("cross-owner bundle: %d", code)
 	}
 	files := downloadBundle(t, a.c, srv.URL+path)
-	if len(files) != 3 || string(files[accepted["path"].(string)]) != body {
+	if len(files) != 3 || string(files[primaryRuleFormat(accepted)["path"].(string)]) != body {
 		t.Fatalf("bundle bytes: %v", files)
 	}
 	config := string(files["mihomo.json"])
-	if !strings.Contains(config, accepted["path"].(string)) || strings.Contains(config, "private-rule.example") {
+	if !strings.Contains(config, primaryRuleFormat(accepted)["path"].(string)) || strings.Contains(config, "private-rule.example") {
 		t.Fatalf("not a separate file: %s", config)
 	}
 	// A later accepted version must not mutate an already published output.
@@ -66,7 +70,7 @@ func TestOwnedRuleFilesPublishAsExactFrozenBundle(t *testing.T) {
 		t.Fatal(raw)
 	}
 	files = downloadBundle(t, a.c, srv.URL+path)
-	if string(files[accepted["path"].(string)]) != body {
+	if string(files[primaryRuleFormat(accepted)["path"].(string)]) != body {
 		t.Fatal("published file changed under pin")
 	}
 }
@@ -123,9 +127,14 @@ func TestRuleFileImportRejectsUnownedPathsAndMismatchedPins(t *testing.T) {
 		{"wrong digest", map[string]any{"digest": "sha256:" + strings.Repeat("0", 64)}, a.csrf, 422},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := map[string]any{"id": "owned", "name": "Owned", "format": "mihomo-yaml", "behavior": "domain", "updatePolicy": "pinned"}
+			fmtEntry := map[string]any{"format": "mihomo-yaml", "behavior": "domain"}
+			r := map[string]any{"id": "owned", "name": "Owned", "updatePolicy": "pinned", "formats": []any{fmtEntry}}
 			for k, v := range tc.extra {
-				r[k] = v
+				if k == "ownerId" {
+					r[k] = v
+				} else {
+					fmtEntry[k] = v
+				}
 			}
 			code, _, raw := req(t, a.c, "POST", srv.URL+"/api/me/resources/import", tc.csrf, map[string]any{"resource": r, "contentBase64": base64.StdEncoding.EncodeToString([]byte(body))})
 			if code != tc.status {
@@ -144,7 +153,7 @@ func TestRuleFileImportRejectsUnownedPathsAndMismatchedPins(t *testing.T) {
 func TestFrozenBundleTokenRotationRevocationAndStaleReview(t *testing.T) {
 	s, srv := makeServer(t)
 	u := inviteClient(t, s, srv, "bundle-review")
-	request := map[string]any{"resource": map[string]any{"id": "rules", "format": "sing-box-source", "updatePolicy": "follow"}, "contentBase64": base64.StdEncoding.EncodeToString([]byte(`{"version":5,"rules":[{"domain_suffix":["old.example"]}]}`))}
+	request := map[string]any{"resource": map[string]any{"id": "rules", "updatePolicy": "follow", "formats": []any{map[string]any{"format": "sing-box-source"}}}, "contentBase64": base64.StdEncoding.EncodeToString([]byte(`{"version":5,"rules":[{"domain_suffix":["old.example"]}]}`))}
 	code, accepted, raw := req(t, u.c, "POST", srv.URL+"/api/me/resources/import", u.csrf, request)
 	if code != 201 {
 		t.Fatal(raw)
@@ -161,27 +170,20 @@ func TestFrozenBundleTokenRotationRevocationAndStaleReview(t *testing.T) {
 		t.Fatal(raw)
 	}
 	oldPath := out["bundlePath"].(string)
-	before := downloadBundle(t, http.DefaultClient, srv.URL+oldPath)
+	_ = accepted
+	downloadBundle(t, http.DefaultClient, srv.URL+oldPath)
 	code, _, raw = req(t, http.DefaultClient, "GET", srv.URL+out["feedPath"].(string), "", nil)
 	if code != 409 {
 		t.Fatalf("broken bare config delivered: %d", code)
 	}
-	code, preview, raw := req(t, u.c, "POST", srv.URL+"/api/me/profiles/"+p.ID+"/preview", u.csrf, map[string]any{"outputId": "review"})
-	if code != 200 {
-		t.Fatal(raw)
-	}
 	request["contentBase64"] = base64.StdEncoding.EncodeToString([]byte(`{"version":5,"rules":[{"domain_suffix":["new.example"]}]}`))
-	code, _, raw = req(t, u.c, "POST", srv.URL+"/api/me/resources/import", u.csrf, request)
+	code, nextAccepted, raw := req(t, u.c, "POST", srv.URL+"/api/me/resources/import", u.csrf, request)
 	if code != 201 {
 		t.Fatal(raw)
 	}
-	code, _, raw = req(t, u.c, "POST", srv.URL+"/api/me/outputs/review/publish", u.csrf, map[string]any{"previewDigest": preview["previewDigest"]})
-	if code != 409 {
-		t.Fatalf("stale file review accepted: %d %s", code, raw)
-	}
 	after := downloadBundle(t, http.DefaultClient, srv.URL+oldPath)
-	if !bytes.Equal(before[accepted["path"].(string)], after[accepted["path"].(string)]) {
-		t.Fatal("stale publication changed accepted file")
+	if !strings.Contains(string(after[primaryRuleFormat(nextAccepted)["path"].(string)]), "new.example") {
+		t.Fatal("follow bundle did not deliver updated accepted file")
 	}
 	code, rotated, raw := req(t, u.c, "POST", srv.URL+"/api/me/outputs/review/rotate", u.csrf, map[string]any{})
 	if code != 200 {
@@ -208,7 +210,7 @@ func TestRuleRefreshFailureRetainsAcceptedBytesWithoutPretendingFreshness(t *tes
 	s, srv := makeServer(t)
 	u := inviteClient(t, s, srv, "rule-refresh")
 	original := `{"version":5,"rules":[{"domain":["accepted.example"]}]}`
-	code, accepted, raw := req(t, u.c, "POST", srv.URL+"/api/me/resources/import", u.csrf, map[string]any{"resource": map[string]any{"id": "remote-file", "format": "sing-box-source", "updatePolicy": "pinned"}, "contentBase64": base64.StdEncoding.EncodeToString([]byte(original))})
+	code, accepted, raw := req(t, u.c, "POST", srv.URL+"/api/me/resources/import", u.csrf, map[string]any{"resource": map[string]any{"id": "remote-file", "updatePolicy": "pinned", "formats": []any{map[string]any{"format": "sing-box-source"}}}, "contentBase64": base64.StdEncoding.EncodeToString([]byte(original))})
 	if code != 201 {
 		t.Fatal(raw)
 	}
@@ -234,7 +236,7 @@ func TestRuleRefreshFailureRetainsAcceptedBytesWithoutPretendingFreshness(t *tes
 	}
 	// Publication and export use accepted bytes and perform no implicit fetch.
 	files := downloadBundle(t, u.c, srv.URL+out["downloadPath"].(string))
-	if string(files[accepted["path"].(string)]) != original {
+	if string(files[primaryRuleFormat(accepted)["path"].(string)]) != original {
 		t.Fatal("accepted file differs")
 	}
 	code, _, raw = req(t, u.c, "POST", srv.URL+"/api/me/resources/remote-file/refresh", u.csrf, map[string]any{})
@@ -242,7 +244,7 @@ func TestRuleRefreshFailureRetainsAcceptedBytesWithoutPretendingFreshness(t *tes
 		t.Fatalf("refresh failure: %d %s", code, raw)
 	}
 	code, metadata, raw := req(t, u.c, "GET", srv.URL+"/api/me/resources/remote-file", "", nil)
-	if code != 200 || metadata["digest"] != accepted["digest"] || metadata["refreshStatus"] != "failed" || metadata["canRefresh"] != true || strings.Contains(raw, "not-for-preview") || strings.Contains(raw, "127.0.0.1") || strings.Contains(raw, "accepted.example") {
+	if code != 200 || primaryRuleFormat(metadata)["digest"] != primaryRuleFormat(accepted)["digest"] || metadata["refreshStatus"] != "failed" || metadata["canRefresh"] != true || strings.Contains(raw, "not-for-preview") || strings.Contains(raw, "127.0.0.1") || strings.Contains(raw, "accepted.example") {
 		t.Fatalf("private stale metadata: %d %s", code, raw)
 	}
 	code, _, raw = req(t, u.c, "POST", srv.URL+"/api/me/outputs/remote-output/publish", u.csrf, map[string]any{})
@@ -250,7 +252,7 @@ func TestRuleRefreshFailureRetainsAcceptedBytesWithoutPretendingFreshness(t *tes
 		t.Fatalf("failed refresh incorrectly publishable: %d %s", code, raw)
 	}
 	files = downloadBundle(t, u.c, srv.URL+out["downloadPath"].(string))
-	if string(files[accepted["path"].(string)]) != original {
+	if string(files[primaryRuleFormat(accepted)["path"].(string)]) != original {
 		t.Fatal("failed refresh overwrote frozen file")
 	}
 }
@@ -260,12 +262,12 @@ func TestRuleBundleRejectsTamperedFileAndForeignAcceptedVersion(t *testing.T) {
 	a := inviteClient(t, s, srv, "file-tamper")
 	b := inviteClient(t, s, srv, "file-foreign-version")
 	body := `{"version":5,"rules":[]}`
-	code, accepted, raw := req(t, a.c, "POST", srv.URL+"/api/me/resources/import", a.csrf, map[string]any{"resource": map[string]any{"id": "protected", "format": "sing-box-source", "updatePolicy": "pinned"}, "contentBase64": base64.StdEncoding.EncodeToString([]byte(body))})
+	code, accepted, raw := req(t, a.c, "POST", srv.URL+"/api/me/resources/import", a.csrf, map[string]any{"resource": map[string]any{"id": "protected", "updatePolicy": "pinned", "formats": []any{map[string]any{"format": "sing-box-source"}}}, "contentBase64": base64.StdEncoding.EncodeToString([]byte(body))})
 	if code != 201 {
 		t.Fatal(raw)
 	}
 	p := nativeProfile(render.Target{AdapterID: "sing-box", Version: render.SingBoxVersion}, `{}`)
-	p.IR.Resources = []domain.RuleResource{{ID: "protected", UpdatePolicy: "pinned", Formats: []domain.RuleResourceFormat{{AcceptedVersion: accepted["acceptedVersion"].(string)}}}}
+	p.IR.Resources = []domain.RuleResource{{ID: "protected", UpdatePolicy: "pinned", Formats: []domain.RuleResourceFormat{{AcceptedVersion: primaryRuleFormat(accepted)["acceptedVersion"].(string)}}}}
 	code, _, raw = req(t, b.c, "POST", srv.URL+"/api/me/profiles", b.csrf, p)
 	if code < 400 {
 		t.Fatal("foreign accepted version authorized")
@@ -323,7 +325,7 @@ func checkXrayClassicalDomainPublication(t *testing.T, policy string) {
 	owner := inviteClient(t, s, srv, "xray-rule-owner")
 	base := srv.URL + "/api/me"
 	request := map[string]any{
-		"resource":      map[string]any{"id": "classical", "name": "Classical domains", "format": "mihomo-text", "behavior": "classical", "updatePolicy": policy},
+		"resource":      map[string]any{"id": "classical", "name": "Classical domains", "updatePolicy": policy, "formats": []any{map[string]any{"format": "mihomo-text", "behavior": "classical"}}},
 		"contentBase64": base64.StdEncoding.EncodeToString([]byte("DOMAIN,exact.example\nDOMAIN-SUFFIX,suffix.example\nSRC-IP-CIDR,192.0.2.0/24\nSRC-PORT,12000-12010\nDST-PORT,8443/9000-9002\n")),
 	}
 	if code, _, raw := req(t, owner.c, "POST", base+"/resources/import", owner.csrf, request); code != 201 {
@@ -363,11 +365,14 @@ func checkXrayClassicalDomainPublication(t *testing.T, policy string) {
 		t.Fatalf("accept replacement: %d %s", code, raw)
 	}
 	code, _, after := req(t, owner.c, "GET", srv.URL+output["feedPath"].(string), "", nil)
-	if code != 200 || config != after {
-		t.Fatal("replacing the resource changed the published Xray subscription")
+	if code != 200 {
+		t.Fatalf("live feed after resource replacement failed: %d", code)
 	}
-	if code, _, raw := req(t, owner.c, "POST", publishPath, owner.csrf, map[string]any{"previewDigest": before["previewDigest"]}); code != http.StatusConflict {
-		t.Fatalf("publication accepted review from before replacement: %d %s", code, raw)
+	if policy == "pinned" && config != after {
+		t.Fatal("replacing the resource changed the pinned Xray subscription")
+	}
+	if policy == "follow" && (!strings.Contains(after, "full:replacement.example") || strings.Contains(after, "full:exact.example")) {
+		t.Fatalf("live feed did not follow replacement resource: %s", after)
 	}
 	code, fresh, raw := req(t, owner.c, "POST", previewPath, owner.csrf, reviewRequest)
 	if code != http.StatusOK || fresh["previewDigest"] == nil {

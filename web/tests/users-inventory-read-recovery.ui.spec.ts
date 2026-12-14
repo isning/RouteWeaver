@@ -147,7 +147,7 @@ for (const width of [390, 1440]) {
       const edit = page.getByRole("menuitem", { name: "编辑用户", exact: true });
       await expect(edit).toBeVisible();
       await http.failOnReconnect();
-      await expect(page.getByText("暂时无法核对用户", { exact: true })).toBeVisible();
+      await expect(page.getByText("暂时无法加载用户", { exact: true })).toBeVisible();
       await expect(edit).toBeDisabled();
       await page.keyboard.press("ArrowDown"); await page.keyboard.press("Enter");
       await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -166,7 +166,7 @@ for (const width of [390, 1440]) {
       const geometry = await capture(page, info, "retry-keyboard", page.locator("body"), [{ label: "retry", locator: retry }]);
       expect(geometry[0].bounds).toMatchObject({ focused: true, focusVisible: true, inViewport: true, hit: true });
       http.armRetry(); await page.keyboard.press("Enter");
-      await expect(page.getByText("正在核对用户…", { exact: true })).toBeVisible();
+      await expect(page.getByText("正在刷新用户…", { exact: true })).toBeVisible();
       await expect(row).toBeDisabled(); await expect(entry).toBeDisabled();
       // This deliberately held read owns a visible infinite spinner: capture
       // the pending phase as-is, not as a settled task. Recovery stays strict.

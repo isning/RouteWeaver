@@ -147,7 +147,7 @@ for (const width of [390, 1440]) for (const resolution of ["matching", "differen
         await end.click();
         const decision = page.getByRole("alertdialog", { name: `结束「${name}」的保存核对？`, exact: true });
         await expect(decision.getByText("这只会放弃本页保留的提交内容，不会撤销已经提交或保存的线路。再次创建前请先核对线路列表。", { exact: true })).toBeVisible();
-        const cancel = decision.getByRole("button", { name: "继续核对", exact: true });
+        const cancel = decision.getByRole("button", { name: "继续检查", exact: true });
         await expect(cancel).toBeFocused();
         await capture(page, decision, info, `route-create-end-decision-${width}`);
         await cancel.click();

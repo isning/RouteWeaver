@@ -526,7 +526,7 @@ it("keeps file validation subordinate to an unknown restore and preserves the cr
   expect(screen.getByRole("status").textContent).toBe("文件校验通过");
   expect(
     screen.getByText(
-      "备份包含当时的账号、二次验证、会话与订阅凭据。启用前，请复核备份后撤销过的权限和凭据。",
+      "备份包含当时的账号、二次验证、会话与订阅凭据。启用前，请检查备份后撤销过的权限和凭据。",
     ),
   ).toBeTruthy();
   const summary = screen.getByText("备份详情");

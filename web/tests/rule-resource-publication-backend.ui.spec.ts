@@ -98,7 +98,7 @@ for (const width of [1440, 390]) {
       const recovery = importing.getByRole("group", { name: "规则文件未通过格式检查", exact: true });
       await settledTask(importing);
       await expect(recovery).toBeFocused();
-      await expect(recovery).toContainText("已保留所选文件和填写内容。请核对文件格式，或修正文件后重新选择，再导入。");
+      await expect(recovery).toContainText("已保留所选文件和填写内容。请检查文件格式，或修正文件后重新选择，再导入。");
       await expect(recovery.getByText("invalid or excessive mihomo-yaml rule file envelope", { exact: true })).toBeHidden();
       await expect(recovery.getByText("查看检查详情", { exact: true })).toBeVisible();
       // Assert the product's native failure handoff, never scroll a broken error
@@ -113,7 +113,7 @@ for (const width of [1440, 390]) {
       await expect(importing.getByLabel("选择规则文件", { exact: true })).toBeHidden();
       await expect(importing.getByRole("status")).toContainText("work-rules-v1.yaml");
       await uncovered(importing.getByRole("status"));
-      await expect(importing.getByRole("combobox", { name: "配置引用策略", exact: true })).toHaveText("固定这次接纳的版本");
+      await expect(importing.getByRole("combobox", { name: "配置引用策略", exact: true })).toHaveText("固定当前保存的版本");
       expect(imports).toBe(1);
       await uncovered(importing.getByRole("combobox", { name: "配置引用策略", exact: true }));
       await capture(page, info, `rule-file-corrected-pin-choice-${width}`, importing);
@@ -178,9 +178,9 @@ for (const width of [1440, 390]) {
         await page.goto("/#resources");
         await page.getByRole("button", { name: "替换文件", exact: true }).click();
         const dialog = page.getByRole("dialog", { name: `替换 ${names.resource}`, exact: true });
-        await expect(dialog).toContainText("导入失败时保留已接纳文件，已发布订阅继续使用原文件版本。");
+        await expect(dialog).toContainText("导入失败时保留旧版文件，已发布订阅继续使用原文件版本。");
         await upload(dialog, version);
-        await choose(page, dialog.getByRole("combobox", { name: "配置引用策略", exact: true }), "跟随以后明确接纳的版本");
+        await choose(page, dialog.getByRole("combobox", { name: "配置引用策略", exact: true }), "跟随后续手动更新的版本");
         if (version === 2) await capture(page, info, `rule-replacement-follow-choice-${width}`, dialog);
         const response = responseFor(page, "/api/me/resources/import");
         await dialog.getByRole("button", { name: "导入并保存文件", exact: true }).click();
@@ -200,7 +200,7 @@ for (const width of [1440, 390]) {
       const pinnedCard = page.getByRole("article", { name: `分流配置 ${names.profile}`, exact: true });
       await expect(pinnedCard.getByRole("row", { name: /^客户端订阅 / })).toHaveCount(2);
       await pinnedCard.getByRole("button", { name: "编辑配置", exact: true }).click();
-      const pin = editor.getByRole("button", { name: "固定到最新接纳版本", exact: true });
+      const pin = editor.getByRole("button", { name: "固定到最新版本", exact: true });
       await expect(editor.getByText(`${names.resource}：当前配置固定较早的文件版本。`, { exact: false })).toBeVisible();
       await pin.scrollIntoViewIfNeeded();
       await capture(page, info, `rule-explicit-pin-advance-${width}`, editor);
@@ -368,11 +368,11 @@ for (const width of [1440, 390]) {
       await page.getByRole("button", { name: "导入规则文件", exact: true }).click();
       const imported = page.getByRole("dialog", { name: "导入规则文件", exact: true });
       await imported.getByLabel("导入资源名称", { exact: true }).fill(names.resource);
-      await choose(page, imported.getByRole("combobox", { name: "规则文件导入方式", exact: true }), "读取 HTTPS 文件并接纳");
+      await choose(page, imported.getByRole("combobox", { name: "规则文件导入方式", exact: true }), "从 HTTPS 拉取并保存");
       await imported.getByLabel("导入文件 HTTPS 地址", { exact: true }).fill(privateURL);
       await expect(imported).toContainText("保存时由平台读取一次文件并保存私有副本。");
       const rejected = responseFor(page, "/api/me/resources/import");
-      await imported.getByRole("button", { name: "读取并接纳文件", exact: true }).click();
+      await imported.getByRole("button", { name: "拉取并保存文件", exact: true }).click();
       expect((await rejected).status()).toBe(422);
       const importFailure = imported.getByRole("group", { name: "无法读取此规则文件地址", exact: true });
       await settledTask(imported);

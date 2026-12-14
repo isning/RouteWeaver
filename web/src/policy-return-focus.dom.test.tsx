@@ -98,7 +98,7 @@ afterEach(() => {
 });
 
 for (const kind of ["service", "user", "group"] as const) {
-  it.each(["clean", "discard", "rebase", "apply"] as const)(
+  it.each(["clean", "discard", "apply"] as const)(
     `returns the ${kind} loading-to-editor task to its original opener (%s)`,
     async (mode) => {
       const discard = mode !== "clean";
@@ -162,15 +162,6 @@ for (const kind of ["service", "user", "group"] as const) {
             url === "/api/access-policy/apply"
           )
             return json({});
-          if (
-            mode === "rebase" &&
-            method === "POST" &&
-            url === "/api/access-policy/preview"
-          )
-            return new Response(
-              JSON.stringify({ error: "保存版本已变化，请核对最新版本。" }),
-              { status: 409, headers: { "Content-Type": "application/json" } },
-            );
           if (
             method === "GET" &&
             url === `/api/users/${user.id}/admission-status`
@@ -261,34 +252,6 @@ for (const kind of ["service", "user", "group"] as const) {
               "修改",
             );
         }
-        if (mode === "rebase") {
-          await actor.click(
-            within(editor).getByRole("button", { name: "预览影响" }),
-          );
-          await actor.click(
-            await screen.findByRole("button", { name: "查看最新版本" }),
-          );
-          await actor.click(
-            await screen.findByRole("button", { name: "使用最新版本重新编辑" }),
-          );
-          const decision = await screen.findByRole("alertdialog");
-          await actor.click(
-            within(decision).getByRole("button", { name: "使用最新版本" }),
-          );
-          await waitFor(() =>
-            expect(screen.queryByRole("alertdialog")).toBeNull(),
-          );
-          editor =
-            kind === "service"
-              ? screen.getByRole("region", { name: `编辑 ${plan.name}` })
-              : screen.getByRole("dialog");
-          await within(editor).findByRole("button", {
-            name:
-              kind === "user"
-                ? "保留的草稿 1（未保存）"
-                : "上一版草稿（未保存）",
-          });
-        }
         if (mode === "apply") {
           await actor.click(
             within(editor).getByRole("button", { name: "预览影响" }),
@@ -298,7 +261,7 @@ for (const kind of ["service", "user", "group"] as const) {
           });
           await actor.click(
             within(review).getByRole("checkbox", {
-              name: "我已核对本次授权变更",
+              name: "我已确认本次授权变更",
             }),
           );
           await actor.click(
@@ -341,9 +304,7 @@ for (const kind of ["service", "user", "group"] as const) {
                 "POST /api/access-policy/preview",
                 "POST /api/access-policy/apply",
               ]
-            : mode === "rebase"
-              ? ["POST /api/access-policy/preview"]
-              : [],
+            : [],
         );
       } finally {
         await act(async () => {

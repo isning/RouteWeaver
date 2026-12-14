@@ -332,14 +332,14 @@ it("keeps a source-add session owned by the expanded editor and returns to its v
 it("shows a failed initial collection catalog without claiming an active check or losing selection", async () => {
   const profile = { ...fixture(), collectionId: "retained-collection" };
   const { editor, writes } = mount(profile, { collectionFailure: true });
-  await editor.findByText("暂无法核对所选集合，原选择已保留");
+  await editor.findByText("暂无法检查所选集合，原选择已保留");
   expect(editor.getByRole("button", { name: "重新加载集合" })).toBeTruthy();
   expect(
     editor
       .getByRole("button", { name: "编辑来源" })
       .getAttribute("aria-expanded"),
   ).toBe("false");
-  expect(editor.queryByText("正在核对所选集合…")).toBeNull();
+  expect(editor.queryByText("正在刷新所选集合…")).toBeNull();
   expect(editor.queryByText("2 个有效连接")).toBeNull();
   expect(editor.getByRole("combobox", { name: "默认流量行为" })).toBeTruthy();
   await userEvent.click(editor.getByRole("button", { name: "编辑来源" }));
@@ -354,9 +354,9 @@ it("describes an offline collection check as waiting, not actively checking or s
   onlineManager.setOnline(false);
   const profile = { ...fixture(), collectionId: "retained-collection" };
   const { editor, writes } = mount(profile);
-  await editor.findByText("等待核对所选集合，原选择已保留");
-  expect(editor.getByText("等待核对有效连接…")).toBeTruthy();
-  expect(editor.queryByText("正在核对所选集合…")).toBeNull();
+  await editor.findByText("等待确认所选集合，原选择已保留");
+  expect(editor.getByText("等待确认有效连接…")).toBeTruthy();
+  expect(editor.queryByText("正在刷新所选集合…")).toBeNull();
   expect(editor.queryByText("正在计算有效连接…")).toBeNull();
   expect(editor.queryByText("2 个有效连接")).toBeNull();
   expect(

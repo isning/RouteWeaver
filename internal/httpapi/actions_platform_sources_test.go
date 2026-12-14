@@ -78,7 +78,7 @@ func TestActionsPlatformSavedSourcesAndCollection(t *testing.T) {
 				check(false, false)
 				source.Snapshot.Endpoints[0].Connection.Port = 1081
 				put("sources", "source", source)
-				check(true, false)
+				check(false, false)
 				for _, mode := range []string{"source-id", "owner", "snapshot-id", "snapshot-owner", "disabled", "missing-snapshot", "large-name", "too-many-endpoints"} {
 					bad := source
 					snap := *source.Snapshot
@@ -109,7 +109,7 @@ func TestActionsPlatformSavedSourcesAndCollection(t *testing.T) {
 					put("sources", "source", bad)
 					check(false, true)
 					put("sources", "source", source)
-					check(true, false)
+					check(false, false)
 				}
 				if collection {
 					for _, mode := range []string{"id", "owner", "steps", "template", "sources"} {
@@ -129,7 +129,7 @@ func TestActionsPlatformSavedSourcesAndCollection(t *testing.T) {
 						put("collections", "collection", bad)
 						check(false, true)
 						put("collections", "collection", c)
-						check(true, false)
+						check(false, false)
 					}
 				}
 			})

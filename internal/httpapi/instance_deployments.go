@@ -460,6 +460,9 @@ func (h *server) deployInstanceDeployments(w http.ResponseWriter, r *http.Reques
 
 	compiledByID := map[string]*compiledInstanceResult{}
 	allCompares := []store.RecordCompare{{Kind: "publication-receipts", ID: receiptID}}
+	seenCompareKeys := map[string]int{"publication-receipts\x00" + receiptID: 0}
+	var allSets []store.RecordSetCompare
+	seenSetKinds := map[string]bool{}
 	desireds := map[string]controlprotocol.Desired{}
 	manifests := map[string]domain.PublishedManifest{}
 	serviceIntents := map[string]serviceIntent{}
@@ -532,6 +535,24 @@ func (h *server) deployInstanceDeployments(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		ownerships[id] = ownership
+		mergedCompares, mergedSets := mergeCompiledAndOwnerFences(compiled, ownerProof)
+		for _, c := range mergedCompares {
+			k := c.Kind + "\x00" + c.ID
+			if idx, exists := seenCompareKeys[k]; exists {
+				if c.AllowObservationHeartbeatAdvance {
+					allCompares[idx].AllowObservationHeartbeatAdvance = true
+				}
+			} else {
+				seenCompareKeys[k] = len(allCompares)
+				allCompares = append(allCompares, c)
+			}
+		}
+		for _, s := range mergedSets {
+			if !seenSetKinds[s.Kind] {
+				seenSetKinds[s.Kind] = true
+				allSets = append(allSets, s)
+			}
+		}
 
 		var prevService serviceIntent
 		if err := h.s.Get("agent-service-intents", id, &prevService); err != nil && !errors.Is(err, store.ErrNotFound) {
@@ -579,6 +600,9 @@ func (h *server) deployInstanceDeployments(w http.ResponseWriter, r *http.Reques
 		leaseExpires := now.Add(time.Duration(in.LeaseSeconds) * time.Second)
 		if compiled.Enrollment.ExpiresAt.Before(leaseExpires) {
 			leaseExpires = compiled.Enrollment.ExpiresAt
+		}
+		if action != "stop" {
+			leaseExpires = clampLeaseToPolicies(leaseExpires, compiled.Policies)
 		}
 		leaseRevision := compiled.IR.TopologyRevision
 		if leaseRevision == "" && action == "stop" && compiled.Desired != nil {
@@ -695,7 +719,7 @@ func (h *server) deployInstanceDeployments(w http.ResponseWriter, r *http.Reques
 		Status:      "publication-accepted",
 		Instances:   make([]publicationInstance, 0, len(instanceIDs)),
 	}
-	_, err = h.s.CompareSetsAndGenerateRecords("agent-desired", instanceIDs, allCompares, nil, func(generations map[string]uint64) ([]store.RecordWrite, error) {
+	_, err = h.s.CompareSetsAndGenerateRecords("agent-desired", instanceIDs, allCompares, allSets, func(generations map[string]uint64) ([]store.RecordWrite, error) {
 		result.Instances = result.Instances[:0]
 		writes := []store.RecordWrite{}
 		for _, id := range instanceIDs {

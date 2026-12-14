@@ -454,7 +454,6 @@ describe("infrastructure creation user tasks", () => {
     );
     expect(editEditor.queryByLabelText("用户名")).toBeNull();
     await user.click(editEditor.getByRole("button", { name: /保\s*存/ }));
-    await user.click(await screen.findByRole("button", { name: "确认保存端点" }));
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0].value).toMatchObject({
       instanceId: core.id,
@@ -507,9 +506,6 @@ describe("infrastructure creation user tasks", () => {
     owner.assertActive();
     await user.click(editor.getByRole("button", { name: /保\s*存/ }));
     owner.assertActive();
-    await user.click(
-      await screen.findByRole("button", { name: "确认保存端点" }),
-    );
     await waitFor(() => expect(writes).toHaveLength(1));
     owner.assertActive();
     expect(writes[0].value.connection).toEqual(endpoint.connection);
@@ -866,9 +862,6 @@ describe("infrastructure creation user tasks", () => {
     await user.clear(screen.getByLabelText("端点名称"));
     await user.type(screen.getByLabelText("端点名称"), "Renamed endpoint");
     await user.click(within(dialog).getByRole("button", { name: /保\s*存/ }));
-    await user.click(
-      await screen.findByRole("button", { name: "确认保存端点" }),
-    );
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0]).toEqual({
       path: "/api/managed-endpoints/endpoint-legacy",
@@ -902,9 +895,6 @@ describe("infrastructure creation user tasks", () => {
       "Renamed public listener",
     );
     await user.click(within(dialog).getByRole("button", { name: /保\s*存/ }));
-    await user.click(
-      await screen.findByRole("button", { name: "确认保存端点" }),
-    );
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0]).toEqual({
       path: "/api/managed-endpoints/endpoint-principals",
@@ -936,9 +926,6 @@ describe("infrastructure creation user tasks", () => {
     await user.clear(within(dialog).getByLabelText("监听 IP"));
     await user.type(within(dialog).getByLabelText("监听 IP"), "127.0.0.1");
     await user.click(within(dialog).getByRole("button", { name: /保\s*存/ }));
-    await user.click(
-      await screen.findByRole("button", { name: "确认保存端点" }),
-    );
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0]).toEqual({
       path: "/api/managed-endpoints/endpoint-vless",
@@ -1474,7 +1461,6 @@ it("loads and saves TUIC listener options through the endpoint editor", async ()
   await user.type(editor.getByRole("textbox", { name: "QUIC 初始包长（字节）" }), "1250");
   await user.click(editor.getByRole("switch", { name: "关闭 QUIC 路径 MTU 探测" }));
   await user.click(editor.getByRole("button", { name: /保\s*存/ }));
-  await user.click(await screen.findByRole("button", { name: "确认保存端点" }));
   await waitFor(() => expect(writes).toHaveLength(1));
   expect(writes[0]).toMatchObject({
     path: "/api/managed-endpoints/tuic-entry",
@@ -1513,7 +1499,6 @@ it.each([
   await user.clear(padding);
   if (input) await user.type(padding, input);
   await user.click(editor.getByRole("button", { name: /保\s*存/ }));
-  await user.click(await screen.findByRole("button", { name: "确认保存端点" }));
   await waitFor(() => expect(writes).toHaveLength(1));
   expect(writes[0].path).toBe("/api/managed-endpoints/anytls-entry");
   expect(writes[0].value.anytlsPaddingScheme).toEqual(saved);
@@ -1636,7 +1621,6 @@ it("saves Hysteria2 listener congestion settings independently of connection opt
   await user.click(editor.getByRole("combobox", { name: "BBR 配置" }));
   await user.click(await screen.findByRole("option", { name: "保守" }));
   await user.click(editor.getByRole("button", { name: /保\s*存/ }));
-  await user.click(await screen.findByRole("button", { name: "确认保存端点" }));
   await waitFor(() => expect(writes).toHaveLength(1));
   expect(writes[0]).toMatchObject({
     path: "/api/managed-endpoints/hy2-entry",

@@ -144,7 +144,7 @@ it.each(["post-success", "post-failure", "post-conflict", "receipt"] as const)(
     await waitFor(() => expect(creates).toHaveLength(1));
     if (outcome === "receipt") {
       const recover = await screen.findByRole("button", {
-        name: "核对上次发布结果",
+        name: "查看上次发布结果",
       });
       await waitFor(() => expect(recover).toHaveProperty("disabled", false));
       holdReceipt = true;

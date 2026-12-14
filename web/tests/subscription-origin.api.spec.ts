@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-test("subscription origin saves only a draft, rejects invalid and stale writes, and explicitly restores the default without a network probe", async ({
+test("subscription origin activates public origins immediately, rejects invalid or non-public SSRF addresses, and restores the default without a network probe", async ({
   request,
 }) => {
   const login = await request.post("/api/auth/login", {
@@ -17,52 +17,46 @@ test("subscription origin saves only a draft, rejects invalid and stale writes, 
     },
   });
   expect(stage.ok(), await stage.text()).toBeTruthy();
-  const draft = await stage.json();
-  expect(draft.effectiveOrigin).toBe(initial.effectiveOrigin);
-  expect(draft.verificationStatus).toBe("unverified");
-  expect(draft.tokensUnchanged).toBe(true);
-  const unverified = await request.post(`${base}/activate`, {
+  const activeCustom = await stage.json();
+  expect(activeCustom.draftOrigin).toBe("https://subscription.example.com");
+  expect(activeCustom.effectiveOrigin).toBe("https://subscription.example.com");
+  expect(activeCustom.effectiveRevision).toBe(activeCustom.configuredRevision);
+  expect(activeCustom.verificationStatus).toBe("unverified");
+  expect(activeCustom.tokensUnchanged).toBe(true);
+  const invalidScheme = await request.put(base, {
     headers,
-    data: { expectedRevision: draft.revision },
+    data: { origin: "ftp://subscription.example.com", expectedRevision: activeCustom.revision },
   });
-  expect(unverified.status()).toBe(409);
-  const invalid = await request.put(base, {
-    headers,
-    data: { origin: "ftp://127.0.0.1", expectedRevision: draft.revision },
-  });
-  expect(invalid.status()).toBe(400);
-  expect((await (await request.get(base)).json()).draftOrigin).toBe(
-    draft.draftOrigin,
-  );
-  const localHTTP = await request.put(base, {
+  expect(invalidScheme.status()).toBe(400);
+  const loopbackSSRF = await request.put(base, {
     headers,
     data: {
       origin: "http://127.0.0.1:8080",
-      expectedRevision: draft.revision,
+      expectedRevision: activeCustom.revision,
     },
   });
-  expect(localHTTP.ok(), await localHTTP.text()).toBeTruthy();
-  const httpDraft = await localHTTP.json();
-  expect(httpDraft.draftOrigin).toBe("http://127.0.0.1:8080");
-  const stale = await request.put(base, {
+  expect(loopbackSSRF.status()).toBe(400);
+  expect((await (await request.get(base)).json()).effectiveOrigin).toBe(
+    "https://subscription.example.com",
+  );
+  const publicHTTP = await request.put(base, {
     headers,
-    data: { origin: "", expectedRevision: initial.revision },
+    data: {
+      origin: "http://subscription.example.com:8080",
+      expectedRevision: activeCustom.revision,
+    },
   });
-  expect(stale.status()).toBe(409);
+  expect(publicHTTP.ok(), await publicHTTP.text()).toBeTruthy();
+  const httpActive = await publicHTTP.json();
+  expect(httpActive.effectiveOrigin).toBe("http://subscription.example.com:8080");
   const restore = await request.put(base, {
     headers,
-    data: { origin: "", expectedRevision: httpDraft.revision },
+    data: { origin: "", expectedRevision: httpActive.revision },
   });
-  expect(restore.ok()).toBeTruthy();
+  expect(restore.ok(), await restore.text()).toBeTruthy();
   const reset = await restore.json();
   expect(reset.verificationStatus).toBe("not-required");
-  const activated = await request.post(`${base}/activate`, {
-    headers,
-    data: { expectedRevision: reset.revision },
-  });
-  expect(activated.ok()).toBeTruthy();
-  const active = await activated.json();
-  expect(active.effectiveOrigin).toBe("");
-  expect(active.effectiveRevision).toBe(active.configuredRevision);
-  expect(active.tokensUnchanged).toBe(true);
+  expect(reset.effectiveOrigin).toBe("");
+  expect(reset.effectiveRevision).toBe(reset.configuredRevision);
+  expect(reset.tokensUnchanged).toBe(true);
 });

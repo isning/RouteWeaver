@@ -37,9 +37,9 @@ function mount(kind: "baseline" | "statement" = "baseline") {
 async function acknowledge() {
   const user = userEvent.setup();
   await user.type(screen.getByLabelText("本周期实际已用"), "5");
-  await user.type(screen.getByLabelText("核对依据与说明"), "Checked supplier usage at the displayed sample");
+  await user.type(screen.getByLabelText("检查依据与说明"), "Checked supplier usage at the displayed sample");
   await user.click(screen.getByRole("checkbox"));
-  expect(screen.getByRole("button", { name: "保存核对结果" })).toHaveProperty("disabled", false);
+  expect(screen.getByRole("button", { name: "保存检查结果" })).toHaveProperty("disabled", false);
   return user;
 }
 
@@ -57,7 +57,7 @@ it("retires the acknowledged sample as soon as a re-read starts and keeps it ret
   await waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
   const confirmation = screen.getByRole("checkbox");
   expect(confirmation.getAttribute("aria-checked")).toBe("false");
-  expect(screen.getByText("尚未读取最新的服务器数据。读取成功后，请重新核对输入用量。")).toBeTruthy();
+  expect(screen.getByText("尚未读取最新的服务器数据。读取成功后，请重新检查输入用量。")).toBeTruthy();
   expect(confirmation).toHaveProperty("disabled", true);
   await user.click(confirmation);
   fireEvent.submit(screen.getByLabelText("本周期实际已用").closest("form")!);
@@ -65,9 +65,9 @@ it("retires the acknowledged sample as soon as a re-read starts and keeps it ret
   expect(await screen.findByText("无法读取最新采样")).toBeTruthy();
   expect(confirmation.getAttribute("aria-checked")).toBe("false");
   expect(confirmation).toHaveProperty("disabled", true);
-  expect(screen.getByRole("button", { name: "保存核对结果" })).toHaveProperty("disabled", true);
+  expect(screen.getByRole("button", { name: "保存检查结果" })).toHaveProperty("disabled", true);
   expect(screen.getByLabelText("本周期实际已用")).toHaveProperty("value", "5");
-  expect(screen.getByLabelText("核对依据与说明")).toHaveProperty("value", "Checked supplier usage at the displayed sample");
+  expect(screen.getByLabelText("检查依据与说明")).toHaveProperty("value", "Checked supplier usage at the displayed sample");
   fireEvent.submit(screen.getByLabelText("本周期实际已用").closest("form")!);
   await act(async () => {});
   expect(writes).toEqual([]);
@@ -89,10 +89,10 @@ it.each(["failed read", "changed cycle", "missing sample"])("requires a successf
   const close = mount();
   const user = await acknowledge();
   const refresh = screen.getByRole("button", { name: "读取最新服务器数据" });
-  const save = screen.getByRole("button", { name: "保存核对结果" });
+  const save = screen.getByRole("button", { name: "保存检查结果" });
   await user.click(refresh);
   await waitFor(() => expect(refresh.getAttribute("aria-busy")).not.toBe("true"));
-  if (failure === "changed cycle") expect(await screen.findByText("供应商周期已变更，请关闭窗口，刷新服务器资源后重新核对。")).toBeTruthy();
+  if (failure === "changed cycle") expect(await screen.findByText("供应商周期已变更，请关闭窗口，刷新服务器资源后重新检查。")).toBeTruthy();
   expect(screen.getByRole("checkbox")).toHaveProperty("disabled", true);
   expect(screen.getByRole("checkbox").getAttribute("aria-checked")).toBe("false");
   expect(save).toHaveProperty("disabled", true);
@@ -116,19 +116,19 @@ it.each(["failed read", "changed cycle", "missing sample"])("requires a successf
 it("does not carry an old save error into a different failed sample read", async () => {
   let reads = 0;
   vi.stubGlobal("fetch", vi.fn(async (_url, init) => {
-    if (init?.method === "POST") return json({ error: "采样已变化，请重新核对" }, 409);
+    if (init?.method === "POST") return json({ error: "采样已变化，请重新检查" }, 409);
     reads++;
     return json({ error: "最新采样暂时读取失败" }, 503);
   }));
   mount();
   const user = await acknowledge();
-  await user.click(screen.getByRole("button", { name: "保存核对结果" }));
-  await screen.findByText("采样已变化，请重新核对");
+  await user.click(screen.getByRole("button", { name: "保存检查结果" }));
+  await screen.findByText("采样已变化，请重新检查");
   await user.click(screen.getByRole("button", { name: "读取最新服务器数据" }));
   expect(await screen.findByText("最新采样暂时读取失败")).toBeTruthy();
-  expect(screen.queryByText("采样已变化，请重新核对")).toBeNull();
+  expect(screen.queryByText("采样已变化，请重新检查")).toBeNull();
   expect(reads).toBe(1);
-  expect(screen.getByRole("button", { name: "保存核对结果" })).toHaveProperty("disabled", true);
+  expect(screen.getByRole("button", { name: "保存检查结果" })).toHaveProperty("disabled", true);
 });
 
 it("keeps manual supplier statements independent of sample review", async () => {
@@ -144,7 +144,7 @@ it("keeps manual supplier statements independent of sample review", async () => 
   fireEvent.change(screen.getByLabelText("账单或控制台记录引用"), { target: { value: "supplier receipt" } });
   expect(screen.queryByRole("checkbox")).toBeNull();
   expect(screen.queryByRole("button", { name: "读取最新服务器数据" })).toBeNull();
-  await userEvent.click(screen.getByRole("button", { name: "保存核对结果" }));
+  await userEvent.click(screen.getByRole("button", { name: "保存检查结果" }));
   await waitFor(() => expect(close).toHaveBeenCalledOnce());
   expect(bodies).toEqual([{ cycleId: "cycle", usedBytes: 5000000000, observedAt: new Date("2026-11-10T12:00").toISOString(), reference: "supplier receipt" }]);
 });
@@ -171,12 +171,12 @@ it("does not let a departed read change a reopened baseline decision", async () 
   await user.click(screen.getByRole("button", { name: "重新打开核对" }));
   expect(screen.getByLabelText("本周期实际已用")).toHaveProperty("value", "");
   await user.type(screen.getByLabelText("本周期实际已用"), "9");
-  await user.type(screen.getByLabelText("核对依据与说明"), "New decision");
+  await user.type(screen.getByLabelText("检查依据与说明"), "New decision");
   await user.click(screen.getByRole("checkbox"));
   await act(async () => { finish(json({ ...initial, latest: { ...initial.latest!, digest: "departed-sample" } })); });
   expect(screen.getByRole("checkbox").getAttribute("aria-checked")).toBe("true");
   expect(screen.getByLabelText("本周期实际已用")).toHaveProperty("value", "9");
-  await user.click(screen.getByRole("button", { name: "保存核对结果" }));
+  await user.click(screen.getByRole("button", { name: "保存检查结果" }));
   await waitFor(() => expect(bodies).toHaveLength(1));
   expect(bodies).toEqual([{ cycleId: "cycle", usedBytes: 9000000000, reportDigest: "sample-one", reason: "New decision" }]);
 });

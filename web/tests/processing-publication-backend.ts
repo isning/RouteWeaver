@@ -67,7 +67,12 @@ export async function processingPublicationFixture(
   expect(
     (await owner.post("/api/me/profiles", { headers, data: profile })).status(),
   ).toBe(200);
-  const outputs: { id: string; name: string; feedPath: string }[] = [];
+  const outputs: {
+    id: string;
+    name: string;
+    feedPath: string;
+    revision: string;
+  }[] = [];
   for (const [key, name] of [
     ["selected", "处理待更新订阅"],
     ["sibling", "处理保留订阅"],
@@ -84,6 +89,17 @@ export async function processingPublicationFixture(
     expect(response.status()).toBe(200);
     return response.text();
   };
+  const comparison = async (index: number) => {
+    const response = await owner.get(
+      `/api/me/outputs/${outputs[index].id}/comparison`,
+    );
+    expect(response.status()).toBe(200);
+    return response.json() as Promise<{
+      id: string;
+      revision: string;
+      draftComparison: { state: string; reason?: string };
+    }>;
+  };
   const before = await Promise.all([feed(0), feed(1)]);
   const readSource = async () => {
     const response = await owner.get(`/api/me/sources/${id}/reveal`);
@@ -99,6 +115,14 @@ export async function processingPublicationFixture(
     expect(await Promise.all([feed(0), feed(1)])).toEqual(before);
     expect(await readSource()).toEqual(sourceBefore);
   }
+  async function checkpointsPending() {
+    const states = await Promise.all([comparison(0), comparison(1)]);
+    expect(states[0].revision).toBe(outputs[0].revision);
+    expect(states[1].revision).toBe(outputs[1].revision);
+    expect(states[0].draftComparison.state).toBe("changed");
+    expect(states[1].draftComparison.state).toBe("changed");
+    expect(await readSource()).toEqual(sourceBefore);
+  }
   return {
     id,
     headers,
@@ -106,7 +130,9 @@ export async function processingPublicationFixture(
     outputs,
     before,
     feed,
+    comparison,
     unchanged,
+    checkpointsPending,
     accepted,
     sourceBefore,
     readSource,

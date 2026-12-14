@@ -278,7 +278,7 @@ it("keeps a stale candidate visible and requires read-only verification before a
     ).disabled,
   ).toBe(true);
   expect(
-    within(dialog).getByRole("button", { name: "核对当前状态" }),
+    within(dialog).getByRole("button", { name: "查看当前状态" }),
   ).toBeTruthy();
   expect(
     within(dialog).getByRole("button", { name: "忽略本次更新" }),
@@ -464,8 +464,8 @@ it("verifies a lost acceptance response by reading the source without inventing 
   await userEvent.click(review.getByRole("button", { name: "应用更新" }));
   await review.findByText("尚未确认这次选择的结果");
   expect(review.queryByText(/原有选项仍然保留/)).toBeNull();
-  await userEvent.click(review.getByRole("button", { name: "核对当前状态" }));
-  review = within(await screen.findByRole("dialog", { name: "核对来源状态" }));
+  await userEvent.click(review.getByRole("button", { name: "查看当前状态" }));
+  review = within(await screen.findByRole("dialog", { name: "检查来源状态" }));
   await review.findByText("当前没有待检查内容");
   expect(screen.queryByRole("dialog", { name: "上次应用详情" })).toBeNull();
   expect(

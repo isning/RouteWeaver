@@ -138,13 +138,13 @@ it("keeps reset consequences with the external submit footer and retains native 
   expect(close).not.toHaveBeenCalled();
   await act(async () =>
     resolve(
-      new Response(JSON.stringify({ error: "请重新核对采集配置" }), {
+      new Response(JSON.stringify({ error: "请重新检查采集配置" }), {
         status: 409,
         headers: { "Content-Type": "application/json" },
       }),
     ),
   );
-  expect(await screen.findByText("请重新核对采集配置")).toBeTruthy();
+  expect(await screen.findByText("请重新检查采集配置")).toBeTruthy();
   await waitFor(() => expect(submit.disabled).toBe(false));
   expect((name as HTMLInputElement).value).toBe("Provider edited");
   await user.click(

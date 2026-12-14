@@ -1830,7 +1830,21 @@ func ValidateRuleResource(r RuleResource) error {
 	seenFormats := map[string]bool{}
 	for i, f := range r.Formats {
 		switch f.Format {
-		case "sing-box-source", "srs", "mihomo-yaml", "mihomo-text", "mrs":
+		case "sing-box-source", "srs":
+			if f.FormatVersion < 0 || f.FormatVersion > 5 {
+				return fmt.Errorf("resource formats[%d] has unsupported sing-box formatVersion %d", i, f.FormatVersion)
+			}
+			if f.Behavior != "" && f.Behavior != "domain" && f.Behavior != "ipcidr" && f.Behavior != "classical" {
+				return fmt.Errorf("resource formats[%d] has unsupported behavior %q", i, f.Behavior)
+			}
+		case "mihomo-yaml", "mihomo-text":
+			if f.Behavior != "" && f.Behavior != "domain" && f.Behavior != "ipcidr" && f.Behavior != "classical" {
+				return fmt.Errorf("resource formats[%d] mihomo format has unsupported behavior %q", i, f.Behavior)
+			}
+		case "mrs":
+			if f.Behavior == "classical" || (f.Behavior != "" && f.Behavior != "domain" && f.Behavior != "ipcidr") {
+				return fmt.Errorf("resource formats[%d] mrs behavior must be domain or ipcidr", i)
+			}
 		default:
 			return fmt.Errorf("resource formats[%d] has unsupported format %q", i, f.Format)
 		}
@@ -1838,8 +1852,8 @@ func ValidateRuleResource(r RuleResource) error {
 			return fmt.Errorf("resource formats[%d] duplicates format %q", i, f.Format)
 		}
 		seenFormats[f.Format] = true
-		if f.Format == "mrs" && f.Behavior == "classical" {
-			return fmt.Errorf("resource formats[%d] mrs cannot use classical behavior", i)
+		if strings.ContainsAny(f.Revision, "\r\n\x00") {
+			return fmt.Errorf("resource formats[%d] revision contains invalid characters", i)
 		}
 		if f.Location == "remote" && r.UpdatePolicy == "follow" {
 			if f.Digest != "" && !digestPattern.MatchString(f.Digest) {

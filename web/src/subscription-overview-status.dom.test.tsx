@@ -223,7 +223,7 @@ for (const role of ["user", "admin"]) {
     history.replaceState(null, "", `#${hash}`);
     const endpoint = hash === "outputs" ? "/api/me/outputs" : "/api/me/profiles";
     const failure = hash === "outputs" ? "暂时无法加载客户端订阅" : "暂时无法加载分流配置";
-    const retry = hash === "outputs" ? "重新核对订阅" : "重试配置";
+    const retry = hash === "outputs" ? "重新刷新订阅" : "重试配置";
     let reads = 0;
     let release!: (response: Response) => void;
     vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {

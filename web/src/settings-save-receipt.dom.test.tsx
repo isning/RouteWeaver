@@ -200,7 +200,7 @@ it.each([
         .getByRole("button", { name: "取消名称修改" })
         .hasAttribute("disabled"),
     ).toBe(true);
-    await user.click(form.getByRole("button", { name: "核对当前设置" }));
+    await user.click(form.getByRole("button", { name: "刷新当前设置" }));
     await form.findByRole("status");
     await user.click(form.getByRole("button", { name: "取消名称修改" }));
     expect(form.getByText("RouteWeaver", { exact: true })).toBeTruthy();
@@ -268,9 +268,9 @@ it("reconciles the current server value after response loss without claiming a s
   });
   await user.click(form.getByRole("button", { name: "保存设置" }));
   await form.findByRole("alert");
-  await user.click(form.getByRole("button", { name: "核对当前设置" }));
+  await user.click(form.getByRole("button", { name: "刷新当前设置" }));
   expect((await form.findByRole("status")).textContent).toBe(
-    "已核对当前平台设置",
+    "已刷新当前平台设置",
   );
   expect(form.queryByRole("textbox", { name: "平台名称" })).toBeNull();
   expect(form.getByText("Committed platform", { exact: true })).toBeTruthy();
@@ -312,13 +312,13 @@ it("keeps newer name and independent domain input when reconciliation fails and 
   fireEvent.change(domain, { target: { value: "https://draft.example.test" } });
   await user.click(form.getByRole("button", { name: "保存设置" }));
   await form.findByRole("alert");
-  await user.click(form.getByRole("button", { name: "核对当前设置" }));
-  await form.findByText("无法核对当前平台设置。当前输入已保留，请重试核对。");
+  await user.click(form.getByRole("button", { name: "刷新当前设置" }));
+  await form.findByText("无法获取当前平台设置。当前输入已保留，请重试刷新。");
   expect(form.queryByRole("status")).toBeNull();
   expect(
     form.getByRole("button", { name: "保存设置" }).hasAttribute("disabled"),
   ).toBe(true);
-  await user.click(form.getByRole("button", { name: "核对当前设置" }));
+  await user.click(form.getByRole("button", { name: "刷新当前设置" }));
   await waitFor(() => expect(reads).toBe(3));
   fireEvent.change(name, { target: { value: "Newer platform draft" } });
   await act(async () =>
@@ -331,7 +331,7 @@ it("keeps newer name and independent domain input when reconciliation fails and 
     ),
   );
   expect((await form.findByRole("status")).textContent).toBe(
-    "已核对当前平台设置，当前修改尚未保存",
+    "已刷新当前平台设置，当前修改尚未保存",
   );
   expect((name as HTMLInputElement).value).toBe("Newer platform draft");
   expect((domain as HTMLInputElement).value).toBe("https://draft.example.test");
@@ -358,7 +358,7 @@ it("keeps a known validation refusal editable and retries only on an explicit sa
   expect((await form.findByRole("alert")).textContent).toContain(
     "名称不可用，请修改",
   );
-  expect(form.queryByRole("button", { name: "核对当前设置" })).toBeNull();
+  expect(form.queryByRole("button", { name: "刷新当前设置" })).toBeNull();
   expect(writes).toHaveLength(1);
   fireEvent.change(form.getByRole("textbox", { name: "平台名称" }), {
     target: { value: "Accepted name" },
@@ -399,7 +399,7 @@ it("departed reconciliation cannot replace a newer saved settings receipt", asyn
   });
   await user.click(screen.getByRole("button", { name: "保存设置" }));
   await screen.findByText(/保存结果尚未确认/);
-  await user.click(screen.getByRole("button", { name: "核对当前设置" }));
+  await user.click(screen.getByRole("button", { name: "刷新当前设置" }));
   await waitFor(() => expect(reads).toBe(2));
   await act(async () => {
     location.hash = "#resources";
@@ -467,15 +467,15 @@ it("admits only one reconciliation on a fast double click before a later name sa
   });
   await user.click(screen.getByRole("button", { name: "保存设置" }));
   await screen.findByText(/保存结果尚未确认/);
-  await user.dblClick(screen.getByRole("button", { name: "核对当前设置" }));
+  await user.dblClick(screen.getByRole("button", { name: "刷新当前设置" }));
   await waitFor(() => expect(reads).toBe(2));
-  expect(screen.queryByText("已核对当前平台设置")).toBeNull();
+  expect(screen.queryByText("已刷新当前平台设置")).toBeNull();
   await act(async () =>
     finishOldRead(
       json({ name: "First", timezone: "UTC+8", registration: "invite" }),
     ),
   );
-  await screen.findByText("已核对当前平台设置");
+  await screen.findByText("已刷新当前平台设置");
   await user.click(screen.getByRole("button", { name: "编辑平台名称" }));
   fireEvent.change(screen.getByRole("textbox", { name: "平台名称" }), {
     target: { value: "Second" },

@@ -28,6 +28,17 @@ export function ScrollableTabsList({
           onFocus?.(event);
           if (!event.defaultPrevented && event.target instanceof HTMLElement && event.target.getAttribute("role") === "tab") {
             event.target.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+            const scroller = event.currentTarget.parentElement;
+            if (scroller && scroller.scrollWidth > scroller.clientWidth) {
+              const tabBox = event.target.getBoundingClientRect();
+              const railBox = scroller.getBoundingClientRect();
+              const inset = 4;
+              if (tabBox.left < railBox.left + inset) {
+                scroller.scrollLeft -= Math.ceil(railBox.left + inset - tabBox.left);
+              } else if (tabBox.right > railBox.right - inset) {
+                scroller.scrollLeft += Math.ceil(tabBox.right - (railBox.right - inset));
+              }
+            }
           }
         }}
       />

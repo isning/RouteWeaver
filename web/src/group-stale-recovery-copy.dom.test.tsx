@@ -11,7 +11,7 @@ import { ownedClickScenario } from "./test-support/owned-click-scenario";
 import type { UserGroup } from "./access-policy-model";
 
 const diagnostic = "resource changed; reload and retry";
-const recovery = "草稿尚未保存，请核对最新版本。";
+const recovery = "草稿尚未保存，请检查最新版本。";
 const group: UserGroup = { id: "team", name: "远程协作用户组", serviceId: "plan", priority: 10, memberIds: [] };
 const plan = { id: "plan", name: "协作方案", quotaBytes: 0, routeIds: [], cycle: { mode: "none", timezone: "UTC+8" } };
 const opened = groupEditFixture(group, "opened-team");
@@ -63,7 +63,7 @@ async function rejectedApply(status: number, body: unknown) {
   owner.change(() => name, { target: { value: "保留的用户组草稿" } });
   await owner.click(() => screen.getByRole("button", { name: "预览影响" }));
   const review = within(await screen.findByRole("dialog", { name: "确认授权变更" }));
-  await owner.click(() => review.getByRole("checkbox", { name: "我已核对本次授权变更" }));
+  await owner.click(() => review.getByRole("checkbox", { name: "我已确认本次授权变更" }));
   await owner.click(() => review.getByRole("button", { name: "更新授权" }));
   return { writes, name, closed };
 }
@@ -85,15 +85,10 @@ it("replaces only the known group stale-apply reload advice with one retained-dr
   expect(t.writes[1]).toEqual({ path: "/api/access-policy/apply", body: {
     change: { group: { ...group, name: "保留的用户组草稿" } }, revision: "review-team",
   } });
-  await owner.click(() => screen.getByRole("button", { name: "查看最新版本" }));
-  const comparison = within(await screen.findByRole("table", { name: "已保存的用户组变化" }));
-  expect(comparison.getAllByRole("cell").map((cell) => cell.textContent)).toEqual(["10", "11"]);
-  expect(t.name.value).toBe("保留的用户组草稿");
-  expect(t.writes).toHaveLength(2);
   owner.change(() => t.name, { target: { value: "继续修改草稿" } });
   expect(screen.queryByText("查看技术详情")).toBeNull();
   expect(screen.queryByText(diagnostic)).toBeNull();
-  expect(screen.getAllByText(recovery)).toHaveLength(1);
+  expect(screen.queryByText(recovery)).toBeNull();
   expect(t.writes).toHaveLength(2);
 });
 

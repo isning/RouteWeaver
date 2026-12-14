@@ -213,7 +213,7 @@ it("names legacy grants in saved and paired review without adding them to manage
     "managed-route",
   ]);
   await owner.click(() =>
-    within(review).getByRole("checkbox", { name: "我已核对本次授权变更" }),
+    within(review).getByRole("checkbox", { name: "我已确认本次授权变更" }),
   );
   await owner.click(() =>
     within(review).getByRole("button", { name: "更新授权" }),

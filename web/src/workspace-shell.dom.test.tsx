@@ -81,7 +81,7 @@ it("keeps subscription and network scopes in one navigation without a personal/a
   mount();
   const nav = await screen.findByRole("navigation", { name: "工作空间导航" });
   expect(within(nav).getByText("订阅与分流")).toBeTruthy();
-  expect(within(nav).getByText("网络资源")).toBeTruthy();
+  expect(within(nav).getByText("节点与线路")).toBeTruthy();
   expect(screen.queryByRole("radio", { name: "管理" })).toBeNull();
   // Everyday subscription and network destinations are visible without opening a category.
   expect(within(nav).getByRole("button", { name: "我的订阅" })).toBeTruthy();
@@ -113,8 +113,8 @@ it.each([
   async (route) => {
     mount("user", `#${route}`);
     const nav = await screen.findByRole("navigation", { name: "工作空间导航" });
-    expect(within(nav).queryByText("网络资源")).toBeNull();
-    expect(within(nav).queryByText("用户与权限")).toBeNull();
+    expect(within(nav).queryByText("节点与线路")).toBeNull();
+    expect(within(nav).queryByText("系统管理")).toBeNull();
     expect(await screen.findByText("需要管理员权限")).toBeTruthy();
     expect(vi.mocked(fetch).mock.calls.map(([url]) => String(url))).toEqual([
       "/api/auth/me",
@@ -142,7 +142,7 @@ it("hides each breadcrumb ancestor together with its separator on narrow screens
 it("keeps discovery groups collapsible without hiding the current destination permanently", async () => {
   mount();
   const nav = await screen.findByRole("navigation", { name: "工作空间导航" });
-  const group = within(nav).getByRole("button", { name: "网络资源" });
+  const group = within(nav).getByRole("button", { name: "节点与线路" });
   expect(group.getAttribute("aria-expanded")).toBe("true");
   await userEvent.click(group);
   expect(within(nav).queryByRole("button", { name: "连接端点" })).toBeNull();
@@ -154,7 +154,7 @@ it("keeps category groups compact without reducing their control height", async 
   mount();
   const nav = await screen.findByRole("navigation", { name: "工作空间导航" });
   expect(nav.classList.contains("space-y-0")).toBe(true);
-  const category = within(nav).getByRole("button", { name: "网络资源" });
+  const category = within(nav).getByRole("button", { name: "节点与线路" });
   expect(category.classList.contains("h-8")).toBe(true);
   expect(category.closest('[data-sidebar="group"]')?.classList.contains("py-1")).toBe(true);
 });

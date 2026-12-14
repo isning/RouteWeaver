@@ -25,8 +25,8 @@ const originalPlan = "group-access-plan-original";
 const replacementPlan = "group-access-plan-replacement";
 const oldName = "林晓（转出成员）";
 const newName = "周宁（加入成员）";
-const consentLabel = "我已核对本次授权变更";
-const retainedConsent = "我已核对本次授权变更，并同意更新成功后关闭编辑器、丢弃保留的未保存草稿副本";
+const consentLabel = "我已确认本次授权变更";
+const retainedConsent = "我已确认本次授权变更，并同意更新成功后关闭编辑器、丢弃保留的未保存草稿副本";
 
 async function post(client: APIRequestContext, path: string, data: unknown) {
   const response = await client.post(`/api${path}`, { headers: await headers(client), data });
@@ -176,7 +176,7 @@ for (const width of [1440, 390]) {
         expect(data.affected.find((effect) => effect.userId === newId)?.after).toMatchObject({ serviceId: replacementPlan, onlineIpLimit: 2, connectionLimit: 8 });
         await settledTask(review);
         await expect(apply).toBeDisabled();
-        await expect(review.getByRole("checkbox", { name: /我已核对本次授权变更/ })).not.toBeChecked();
+        await expect(review.getByRole("checkbox", { name: /我已确认本次授权变更/ })).not.toBeChecked();
         return data;
       };
       await openEditor();
@@ -266,7 +266,7 @@ for (const width of [1440, 390]) {
       await preservedDraft();
       const failure = editor.getByRole("group", { name: "操作未完成", exact: true });
       await expect(failure).toBeFocused();
-      await expect(editor.getByText("草稿尚未保存，请核对最新版本。", { exact: true })).toBeVisible();
+      await expect(editor.getByText("草稿尚未保存，请检查最新版本。", { exact: true })).toBeVisible();
       await capture("stale-draft-retained", editor, failure, "Real rejected stale apply and focused recovery; draft is retained");
       expect(await savedGroup()).toEqual(concurrent);
       expect(await effective(oldId)).toEqual(before.old);

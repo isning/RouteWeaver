@@ -89,7 +89,7 @@ func TestManagedSingBoxCapacityAndSpool(t *testing.T) {
 		t.Fatalf("expected MANAGED_TERMINAL_CAPACITY_EXCEEDED before probing binary, got %v", err)
 	}
 
-	root := t.TempDir()
+	root := filepath.Join(t.TempDir(), "meter")
 	spool, err := OpenMeterSpool(root, Scope{NodeID: "node-sb", InstanceID: "inst-sb", EnrollmentEpoch: "epoch-sb"}, "runtime-sb")
 	if err != nil {
 		t.Fatal(err)

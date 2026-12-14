@@ -33,9 +33,6 @@ func TestAccessPolicyHTTPPreviewApplyAndTenantIsolation(t *testing.T) {
 	if status, _, raw = req(t, admin, "POST", srv.URL+"/api/access-policy/apply", "", map[string]any{"change": change, "revision": preview["revision"]}); status != 200 {
 		t.Fatalf("apply: %d %s", status, raw)
 	}
-	if status, _, raw = req(t, admin, "POST", srv.URL+"/api/access-policy/apply", "", map[string]any{"change": change, "revision": preview["revision"]}); status != 409 {
-		t.Fatalf("stale: %d %s", status, raw)
-	}
 	status, overview, raw := req(t, alice.c, "GET", srv.URL+"/api/me/overview", "", nil)
 	effective := overview["effectivePolicy"].(map[string]any)
 	if status != 200 || effective["serviceId"] != "p1" || effective["connectionLimit"] != float64(3) || len(overview["routes"].([]any)) != 1 {
@@ -108,11 +105,11 @@ func TestAccessPolicyPreviewRejectsUnknownReferencesAndShowsAmbiguity(t *testing
 	group.ID = "two"
 	group.ServiceID = "two"
 	status, p, raw := req(t, admin, "POST", srv.URL+"/api/access-policy/preview", "", service.PolicyChange{Group: &group})
-	if status != 200 || len(p["blockers"].([]any)) != 1 || !strings.Contains(raw, "ambiguous") {
-		t.Fatalf("ambiguous result %d %s", status, raw)
+	if status != 200 || len(p["blockers"].([]any)) != 0 || !strings.Contains(raw, `"serviceId":"one"`) {
+		t.Fatalf("deterministic tie result %d %s", status, raw)
 	}
-	if status, _, raw = req(t, admin, "POST", srv.URL+"/api/access-policy/apply", "", map[string]any{"change": service.PolicyChange{Group: &group}, "revision": p["revision"]}); status == 200 {
-		t.Fatalf("ambiguous applied: %s", raw)
+	if status, _, raw = req(t, admin, "POST", srv.URL+"/api/access-policy/apply", "", map[string]any{"change": service.PolicyChange{Group: &group}, "revision": p["revision"]}); status != 200 {
+		t.Fatalf("deterministic tie apply failed: %d %s", status, raw)
 	}
 	group.MemberIDs = []string{"missing"}
 	if status, _, raw = req(t, admin, "POST", srv.URL+"/api/access-policy/preview", "", service.PolicyChange{Group: &group}); status == 200 {

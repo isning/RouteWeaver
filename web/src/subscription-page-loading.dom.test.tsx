@@ -162,8 +162,6 @@ it("a cached public module cannot start business reads while the real session bo
   );
   await screen.findByText("暂无订阅", { exact: true });
   expect(calls.filter((path) => path.startsWith("/api/me/")).sort()).toEqual([
-    "/api/me/openvpn-entries",
-    "/api/me/outputs",
     "/api/me/outputs",
     "/api/me/overview",
     "/api/me/profiles",

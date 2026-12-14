@@ -300,29 +300,6 @@ it.each([200, 400])("ignores a departed reset completion (%s) without clearing, 
   expect(net.writes).toHaveLength(1);
 });
 
-it("preserves the independent reason through policy rebasing", async () => {
-  const net = network();
-  mount();
-  const sheet = await open();
-  edit(sheet, "Keep through latest version");
-  await owner.click(() => within(sheet).getByRole("switch", { name: "暂停平台服务" }));
-  net.newer();
-  await owner.click(() => within(sheet).getByRole("button", { name: "预览影响" }));
-  await screen.findByText("个人授权已更新。当前草稿尚未保存，请查看最新版本。");
-  owner.assertActive();
-  await owner.click(() => within(sheet).getByRole("button", { name: "查看最新版本" }));
-  await screen.findByRole("table", { name: "已保存的个人授权变化" });
-  owner.assertActive();
-  await owner.click(() => within(sheet).getByRole("button", { name: "使用最新版本重新编辑" }));
-  const decision = await screen.findByRole("alertdialog", { name: "使用最新版本重新编辑？" });
-  owner.assertActive();
-  await owner.click(() => within(decision).getByRole("button", { name: "使用最新版本" }));
-  await screen.findByRole("button", { name: "保留的草稿 1（未保存）" });
-  owner.assertActive();
-  const replacement = screen.getByRole("dialog", { name: "Alice 的服务授权" });
-  expect(reason(replacement).value).toBe("Keep through latest version");
-  expect(net.writes.map(write => write.path)).toEqual(["/api/access-policy/preview"]);
-});
 
 it("names reset-reason disposal in policy-apply consent without putting reason in the policy payload", async () => {
   const net = network();
@@ -335,7 +312,7 @@ it("names reset-reason disposal in policy-apply consent without putting reason i
   expect(net.writes).toEqual([{ path: "/api/access-policy/preview", body: {
     change: { entitlement: original }, precondition: { exists: true, revision: "opened-1" },
   } }]);
-  const consentLabel = "我已核对本次授权变更，并同意更新成功后关闭编辑器、丢弃重置原因";
+  const consentLabel = "我已确认本次授权变更，并同意更新成功后关闭编辑器、丢弃重置原因";
   expect(within(review).getByRole("checkbox", { name: consentLabel })).toBeTruthy();
   expect((within(review).getByRole("button", { name: "更新授权" }) as HTMLButtonElement).disabled).toBe(true);
   await owner.click(() => within(review).getByRole("button", { name: "返回编辑" }));
@@ -482,7 +459,7 @@ it("warns that pending reset is not canceled by Back, preserves it on stay, then
   owner.assertActive();
   let leave = await screen.findByRole("alertdialog", { name: "离开当前页面？" });
   owner.assertActive();
-  expect(within(leave).getByText("用量重置正在提交。离开不会取消已提交的重置；请返回后核对结果。")).toBeTruthy();
+  expect(within(leave).getByText("用量重置正在提交。离开不会取消已提交的重置；请返回后检查结果。")).toBeTruthy();
   await owner.click(() => within(leave).getByRole("button", { name: "留在当前页面" }));
   await waitFor(() => expect(screen.queryByRole("alertdialog", { name: "离开当前页面？" })).toBeNull());
   owner.assertActive();
@@ -505,59 +482,11 @@ it("warns that pending reset is not canceled by Back, preserves it on stay, then
   expect(net.writes).toEqual([{ path: "/api/users/u1/reset", body: { reason: "Pending navigation reason" } }]);
 });
 
-it("names retained policy copies and reset text together in apply consent and explicit local discard", async () => {
-  const net = network();
-  mount();
-  let sheet = await open();
-  edit(sheet, "Independent retained reason");
-  await owner.click(() => within(sheet).getByRole("switch", { name: "暂停平台服务" }));
-  net.newer();
-  await owner.click(() => within(sheet).getByRole("button", { name: "预览影响" }));
-  await screen.findByText("个人授权已更新。当前草稿尚未保存，请查看最新版本。");
-  owner.assertActive();
-  await owner.click(() => within(sheet).getByRole("button", { name: "查看最新版本" }));
-  await screen.findByRole("table", { name: "已保存的个人授权变化" });
-  owner.assertActive();
-  await owner.click(() => within(sheet).getByRole("button", { name: "使用最新版本重新编辑" }));
-  const decision = await screen.findByRole("alertdialog", { name: "使用最新版本重新编辑？" });
-  owner.assertActive();
-  await owner.click(() => within(decision).getByRole("button", { name: "使用最新版本" }));
-  await screen.findByRole("button", { name: "保留的草稿 1（未保存）" });
-  owner.assertActive();
-  sheet = screen.getByRole("dialog", { name: "Alice 的服务授权" });
-  net.allowPreview();
-  await owner.click(() => within(sheet).getByRole("button", { name: "预览影响" }));
-  const review = await screen.findByRole("dialog", { name: "确认授权变更" });
-  owner.assertActive();
-  expect(within(review).getByRole("checkbox", {
-    name: "我已核对本次授权变更，并同意更新成功后关闭编辑器、丢弃重置原因与保留的未保存草稿副本",
-  }).getAttribute("aria-checked")).toBe("false");
-  await owner.click(() => within(review).getByRole("button", { name: "返回编辑" }));
-  await waitFor(() => expect(screen.queryByRole("dialog", { name: "确认授权变更" })).toBeNull());
-  owner.assertActive();
-  await owner.click(() => within(sheet).getByRole("button", { name: "取消" }));
-  let discard = await screen.findByRole("alertdialog", { name: "放弃授权修改与重置原因？" });
-  owner.assertActive();
-  expect(discard.textContent).toContain("保留的授权草稿尚未保存。");
-  expect(discard.textContent).toContain("重置原因尚未提交。");
-  await owner.click(() => within(discard).getByRole("button", { name: "继续编辑" }));
-  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-  owner.assertActive();
-  expect(reason(sheet).value).toBe("Independent retained reason");
-  expect(within(sheet).getByRole("button", { name: "保留的草稿 1（未保存）" })).toBeTruthy();
-  await owner.click(() => within(sheet).getByRole("button", { name: "取消" }));
-  discard = await screen.findByRole("alertdialog", { name: "放弃授权修改与重置原因？" });
-  owner.assertActive();
-  await owner.click(() => within(discard).getByRole("button", { name: "放弃修改" }));
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  owner.assertActive();
-  expect(net.writes.map(write => write.path)).toEqual(["/api/access-policy/preview", "/api/access-policy/preview"]);
-});
 
 it.each([
   [503, "Apply rejected", "Apply rejected"],
   [409, "Apply conflict", "Apply conflict"],
-  [500, "policy applied; audit could not be recorded", "平台授权已更新，但审计记录未能保存。请核对最新授权和审计记录，不要重复提交本次变更。当前输入和保留的草稿未清除。"],
+  [500, "policy applied; audit could not be recorded", "平台授权已更新，但审计记录未能保存。请检查最新授权和审计记录，不要重复提交本次变更。当前输入和保留的草稿未清除。"],
 ] as const)("retains the independent reason when policy apply returns %s: %s", async (status, detail, visible) => {
   const net = network();
   net.failApply(status, detail);
@@ -568,7 +497,7 @@ it.each([
   await owner.click(() => within(sheet).getByRole("button", { name: "预览影响" }));
   const review = await screen.findByRole("dialog", { name: "确认授权变更" });
   owner.assertActive();
-  await owner.click(() => within(review).getByRole("checkbox", { name: "我已核对本次授权变更，并同意更新成功后关闭编辑器、丢弃重置原因" }));
+  await owner.click(() => within(review).getByRole("checkbox", { name: "我已确认本次授权变更，并同意更新成功后关闭编辑器、丢弃重置原因" }));
   await owner.click(() => within(review).getByRole("button", { name: "更新授权" }));
   await screen.findByText(visible);
   owner.assertActive();
@@ -592,7 +521,7 @@ it("revokes policy-apply disposal consent when the public caller supplies a newe
   await owner.click(() => screen.getByRole("button", { name: "Preview caller" }));
   const review = await screen.findByRole("dialog", { name: "确认授权变更" });
   owner.assertActive();
-  const label = "我已核对本次授权变更，并同意更新成功后关闭编辑器、丢弃重置原因";
+  const label = "我已确认本次授权变更，并同意更新成功后关闭编辑器、丢弃重置原因";
   await owner.click(() => within(review).getByRole("checkbox", { name: label }));
   expect(within(review).getByRole("checkbox", { name: label }).getAttribute("aria-checked")).toBe("true");
   view.rerender(<CompanionCaller revision={2} />);

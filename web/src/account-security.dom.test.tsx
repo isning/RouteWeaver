@@ -207,7 +207,7 @@ it("shows the exact target and consequence before an administrator disables an a
   fireEvent.click(await screen.findByRole("button", { name: "管理 Target · Personal" }));
   const dialog = screen.getByRole("dialog", { name: "管理 Target · Personal 的账号" });
   expect(within(dialog).getByText("登录名：target")).toBeTruthy();
-  const warning = within(dialog).getByText(/立即阻止登录和订阅链接交付/).parentElement!;
+  const warning = within(dialog).getByText(/立即阻止登录和订阅分发/).parentElement!;
   expect(warning.textContent).toContain("托管入口将拒绝新连接与续期");
   expect(warning.textContent).toContain("已有连接可能在续期被拒绝或租约到期时结束");
   expect(warning.textContent).toContain("非托管节点");
@@ -281,7 +281,7 @@ it("keeps the password draft after failed reauthentication, then sends the enrol
   fill("确认新密码", "new-password-example");
   fill("验证器验证码", "123456");
   fireEvent.click(screen.getByRole("button", { name: "修改密码" }));
-  await screen.findByText("当前密码或验证码不正确，请核对后重试。");
+  await screen.findByText("当前密码或验证码不正确，请检查后重试。");
   expect((screen.getByLabelText("新密码") as HTMLInputElement).value).toBe(
     "new-password-example",
   );
@@ -458,7 +458,7 @@ it.each(["reset-password", "reset-mfa", "retire", "enable"] as const)(
       fill("临时密码", "temporary-password-example");
     if (action === "retire") {
       const warning = within(screen.getByRole("dialog")).getByText(
-        /永久阻止登录和订阅链接交付/,
+        /永久阻止登录和订阅分发/,
       ).parentElement!;
       expect(warning.textContent).toContain("账号不能重新启用");
       expect(warning.textContent).toContain("托管入口将拒绝新连接与续期");

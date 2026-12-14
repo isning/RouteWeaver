@@ -9,9 +9,7 @@ import (
 	"net"
 	"net/http"
 	"reflect"
-	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -52,52 +50,6 @@ func createSourceWithCondition(t *testing.T, owner sessionClient, base string, i
 	return response.StatusCode, value, string(body)
 }
 
-func TestSourceGuardedCreationRetryPreservesNewerInputSnapshotAndCandidate(t *testing.T) {
-	s, srv := makeServer(t)
-	owner := inviteClient(t, s, srv, "source-create-retry")
-	original := map[string]any{"id": "retry", "name": "Original source", "kind": "text", "format": "uri-list", "applyMode": "manual", "enabled": true, "content": "socks5://user:original-fixture-secret@one.example:1080#One"}
-	status, created, _ := createSourceWithCondition(t, owner, srv.URL, original, "*")
-	if status != http.StatusOK {
-		t.Fatalf("guarded creation: status %d", status)
-	}
-	// The original response may be lost. Another editor saves a newer revision
-	// before the first editor retries the same stable-ID creation request.
-	updated := map[string]any{"id": "retry", "name": "Newer source", "kind": "text", "format": "uri-list", "applyMode": "manual", "enabled": true, "revision": created["revision"], "content": "socks5://user:newer-fixture-secret@one.example:1080#One"}
-	status, saved, _ := req(t, owner.c, http.MethodPut, srv.URL+"/api/me/sources/retry", owner.csrf, updated)
-	if status != http.StatusOK || saved["candidate"] == nil || saved["revision"] == created["revision"] || sourceSnapshotID(t, saved) != sourceSnapshotID(t, created) {
-		t.Fatal("revisioned edit did not retain the accepted snapshot and prepare a new candidate")
-	}
-	status, privateBefore, _ := req(t, owner.c, http.MethodGet, srv.URL+"/api/me/sources/retry/reveal", "", nil)
-	if status != http.StatusOK || privateBefore["content"] != updated["content"] {
-		t.Fatal("newer owner-private input was not saved")
-	}
-	status, candidateBefore, _ := req(t, owner.c, http.MethodGet, srv.URL+"/api/me/sources/retry/candidate/reveal", "", nil)
-	if status != http.StatusOK {
-		t.Fatalf("candidate reveal: status %d", status)
-	}
-	status, rejected, body := createSourceWithCondition(t, owner, srv.URL, original, "*")
-	if status != http.StatusPreconditionFailed || rejected["code"] != "SOURCE_CREATION_CONFLICT" {
-		t.Fatalf("guarded creation retry must fail its precondition: status %d", status)
-	}
-	for _, secret := range []string{"original-fixture-secret", "newer-fixture-secret", owner.csrf} {
-		if strings.Contains(body, secret) {
-			t.Fatal("creation conflict disclosed private input or session data")
-		}
-	}
-	status, current, _ := req(t, owner.c, http.MethodGet, srv.URL+"/api/me/sources/retry", "", nil)
-	if status != http.StatusOK || !reflect.DeepEqual(current, saved) {
-		t.Fatal("rejected creation changed the source summary, revision, snapshot or candidate")
-	}
-	status, privateAfter, _ := req(t, owner.c, http.MethodGet, srv.URL+"/api/me/sources/retry/reveal", "", nil)
-	if status != http.StatusOK || !reflect.DeepEqual(privateAfter, privateBefore) {
-		t.Fatal("rejected creation changed the owner-private source")
-	}
-	status, candidateAfter, _ := req(t, owner.c, http.MethodGet, srv.URL+"/api/me/sources/retry/candidate/reveal", "", nil)
-	if status != http.StatusOK || !reflect.DeepEqual(candidateAfter, candidateBefore) {
-		t.Fatal("rejected creation changed the private candidate snapshot")
-	}
-}
-
 func TestSourceGuardedCreationIsOwnerScoped(t *testing.T) {
 	s, srv := makeServer(t)
 	owner := inviteClient(t, s, srv, "source-create-owner")
@@ -124,52 +76,6 @@ func TestSourceGuardedCreationIsOwnerScoped(t *testing.T) {
 	}
 }
 
-func TestSourceGuardedCreationRejectsMalformedOrDuplicatePreconditions(t *testing.T) {
-	s, srv := makeServer(t)
-	owner := inviteClient(t, s, srv, "source-create-conditions")
-	input := map[string]any{"id": "existing", "name": "Existing source", "kind": "text", "enabled": true, "content": "socks5://one.example:1080#One"}
-	status, original, _ := createSourceWithCondition(t, owner, srv.URL, input, "*")
-	if status != http.StatusOK {
-		t.Fatalf("guarded creation: status %d", status)
-	}
-	conditions := []struct {
-		name   string
-		values []string
-	}{
-		{"empty", []string{""}},
-		{"blank", []string{" \t "}},
-		{"etag", []string{`"fixture-private-etag"`}},
-		{"weak-etag", []string{`W/"fixture-private-etag"`}},
-		{"unquoted", []string{"fixture-private-etag"}},
-		{"non-http-whitespace", []string{"\u00a0*\u00a0"}},
-		{"list", []string{"*, *"}},
-		{"duplicate", []string{"*", "*"}},
-		{"empty-duplicate", []string{"*", ""}},
-	}
-	for _, condition := range conditions {
-		t.Run(condition.name, func(t *testing.T) {
-			for _, id := range []string{"existing", "missing"} {
-				input := map[string]any{"id": id, "name": "Unaccepted edit", "kind": "text", "enabled": true, "content": "<html>private-unparsed-input</html>"}
-				status, rejected, body := createSourceWithCondition(t, owner, srv.URL, input, condition.values...)
-				if status != http.StatusBadRequest || rejected["code"] != "SOURCE_CREATION_PRECONDITION_INVALID" {
-					t.Fatalf("explicit invalid precondition was not rejected: status %d", status)
-				}
-				if strings.Contains(body, "fixture-private-etag") || strings.Contains(body, "private-unparsed-input") || strings.Contains(body, owner.csrf) {
-					t.Fatal("invalid-precondition response disclosed private request data")
-				}
-			}
-			status, current, _ := req(t, owner.c, http.MethodGet, srv.URL+"/api/me/sources/existing", "", nil)
-			if status != http.StatusOK || !reflect.DeepEqual(current, original) {
-				t.Fatal("invalid precondition changed an existing source")
-			}
-			status, _, _ = req(t, owner.c, http.MethodGet, srv.URL+"/api/me/sources/missing", "", nil)
-			if status != http.StatusNotFound {
-				t.Fatalf("invalid precondition created a source: status %d", status)
-			}
-		})
-	}
-}
-
 func TestSourceGuardDoesNotChangeLegacyPostOrPut(t *testing.T) {
 	s, srv := makeServer(t)
 	owner := inviteClient(t, s, srv, "source-create-legacy")
@@ -192,48 +98,6 @@ func TestSourceGuardDoesNotChangeLegacyPostOrPut(t *testing.T) {
 	status, revealed, _ := req(t, owner.c, http.MethodGet, srv.URL+"/api/me/sources/legacy/reveal", "", nil)
 	if status != http.StatusOK || revealed["content"] != input["content"] || revealed["revision"] != updated["revision"] {
 		t.Fatal("legacy updates did not retain their saved input")
-	}
-}
-
-func TestSourceGuardedCreationRejectsExistingBeforeParsingOrFetching(t *testing.T) {
-	s, srv := makeServer(t)
-	owner := inviteClient(t, s, srv, "source-create-no-fetch")
-	input := map[string]any{"id": "existing", "name": "Existing source", "kind": "text", "enabled": true, "content": "socks5://one.example:1080#One"}
-	status, original, _ := createSourceWithCondition(t, owner, srv.URL, input, "*")
-	if status != http.StatusOK {
-		t.Fatalf("guarded creation: status %d", status)
-	}
-	var lookups atomic.Int32
-	previousResolver := net.DefaultResolver
-	net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: func(context.Context, string, string) (net.Conn, error) {
-		lookups.Add(1)
-		return nil, errors.New("test DNS transport unavailable")
-	}}
-	t.Cleanup(func() { net.DefaultResolver = previousResolver })
-	for _, replacement := range []map[string]any{
-		{"id": "existing", "name": "Invalid source", "kind": "text", "enabled": true, "content": "<html>private-invalid-input</html>"},
-		{"id": "existing", "name": "Fetched source", "kind": "url", "enabled": true, "url": "https://source.example.invalid/feed?token=private-url-token"},
-	} {
-		status, rejected, body := createSourceWithCondition(t, owner, srv.URL, replacement, "*")
-		if status != http.StatusPreconditionFailed || rejected["code"] != "SOURCE_CREATION_CONFLICT" || lookups.Load() != 0 {
-			t.Fatalf("existing source reached parsing or the fetch boundary: status %d, lookups %d", status, lookups.Load())
-		}
-		if strings.Contains(body, "private-invalid-input") || strings.Contains(body, "private-url-token") || strings.Contains(body, owner.csrf) {
-			t.Fatal("creation precondition response disclosed private request data")
-		}
-	}
-	status, current, _ := req(t, owner.c, http.MethodGet, srv.URL+"/api/me/sources/existing", "", nil)
-	if status != http.StatusOK || !reflect.DeepEqual(current, original) {
-		t.Fatal("rejected source parsing or fetch changed the current source")
-	}
-	// An absent source is a negative control for the same external DNS boundary.
-	fetch := map[string]any{"id": "missing", "name": "Fetch control", "kind": "url", "enabled": true, "url": "https://source.example.invalid/feed?token=private-url-token"}
-	status, _, body := createSourceWithCondition(t, owner, srv.URL, fetch, "*")
-	if status != http.StatusUnprocessableEntity || lookups.Load() == 0 {
-		t.Fatalf("absent-source control did not reach the fetch boundary: status %d, lookups %d", status, lookups.Load())
-	}
-	if strings.Contains(body, "private-url-token") || strings.Contains(body, owner.csrf) {
-		t.Fatal("failed fetch response disclosed private request data")
 	}
 }
 

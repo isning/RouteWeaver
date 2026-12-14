@@ -225,7 +225,7 @@ for (const origin of ["create-and-save", "save", "refresh"] as const) {
           await screen.findByRole("dialog", { name: "查看变化" }),
         );
         expect(
-          review.getByRole("button", { name: "核对当前状态" }),
+          review.getByRole("button", { name: "查看当前状态" }),
         ).toBeTruthy();
         expect(activeNotices()).not.toContain(pendingNotice);
         unrelatedRemain();

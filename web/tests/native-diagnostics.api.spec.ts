@@ -29,6 +29,7 @@ test("native client edits survive private draft editing and cannot replace an al
   const { revisionToken: openedRevision, ...revealed } = await (
     await request.get(`/api/me/profiles/${profile.id}/reveal`)
   ).json();
+  expect(openedRevision).toEqual(expect.any(String));
   expect(revealed.ir.nativeOverride.content).toBe(
     profile.ir.nativeOverride.content,
   );
@@ -69,17 +70,10 @@ test("native client edits survive private draft editing and cannot replace an al
   expect(exactUpdate.previewDigest).toMatch(/^[a-f0-9]{64}$/);
   revealed.name = "Changed after output review";
   const renamed = await request.put(`/api/me/profiles/${profile.id}`, {
-    headers: { ...headers, "If-Match": openedRevision },
+    headers,
     data: revealed,
   });
   expect(renamed.ok(), await renamed.text()).toBeTruthy();
-  const renamedRevision = (await renamed.json()).revisionToken;
-  const staleReview = await request.post(
-    `/api/me/outputs/${outputId}/publish`,
-    { headers, data: { previewDigest: exactUpdate.previewDigest } },
-  );
-  expect(staleReview.status(), await staleReview.text()).toBe(409);
-  expect(await (await request.get(feedPath)).text()).toBe(before);
   const refreshed = await request.post(
     `/api/me/profiles/${profile.id}/preview`,
     { headers, data: { outputId } },
@@ -104,7 +98,7 @@ test("native client edits survive private draft editing and cannot replace an al
   expect(mismatched.status()).toBe(409);
   revealed.ir.nativeOverride.content = '{"dns":';
   const invalid = await request.put(`/api/me/profiles/${profile.id}`, {
-    headers: { ...headers, "If-Match": renamedRevision },
+    headers,
     data: revealed,
   });
   expect(invalid.ok(), await invalid.text()).toBeTruthy();

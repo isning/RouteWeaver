@@ -42,7 +42,8 @@ it("refreshes online snapshots while mounted and warns when a refresh fails", as
     }
     return original(...args);
   });
-  await act(async () => { await vi.advanceTimersByTimeAsync(31_000); });
+  fireEvent.click(screen.getByRole("button", { name: "刷新在线情况" }));
+  await act(async () => { await vi.advanceTimersByTimeAsync(100); });
   expect(failed).toBe(true);
   expect(screen.queryByText(/再有 3 个新 IP/)).toBeNull();
   expect(screen.getByText("刷新失败，以下为上次读取的在线情况。")).toBeTruthy();
@@ -602,7 +603,8 @@ it("dismisses the daily readout when polling replaces its selected date", async 
     const data = await response.json();
     return json({ ...data, daily: [{ date: "2026-11-15", rawBytes: 700, weightedBytes: 900 }, { date: "2026-11-13", rawBytes: 1, weightedBytes: 1 }, { date: "2026-11-12", rawBytes: 1, weightedBytes: 1 }] });
   });
-  await act(async () => { await vi.advanceTimersByTimeAsync(31_000); });
+  fireEvent.click(screen.getByRole("button", { name: "刷新在线情况" }));
+  await act(async () => { await vi.advanceTimersByTimeAsync(100); });
   expect(screen.getByRole("button", { name: "2026-11-15用量" })).toBeTruthy();
   expect(screen.queryByRole("tooltip")).toBeNull();
 });

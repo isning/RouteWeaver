@@ -207,7 +207,7 @@ it("rejects a changed review without replacing draft or saving", async () => {
     within(modal()).getByRole("button", { name: "替换当前修改" }),
   );
   await within(modal()).findByText(
-    "最新设置已再次变化或尚未核对完成。请继续编辑，再重新载入最新设置。",
+    "最新设置已再次变化或尚未检查完成。请继续编辑，再重新载入最新设置。",
   );
   expect(state.writes).toHaveLength(1);
   await userEvent.click(
@@ -286,7 +286,7 @@ it("requires the same authoritative query identity, not just a matching revision
     within(modal()).getByRole("button", { name: "替换当前修改" }),
   );
   await within(modal()).findByText(
-    "最新设置已再次变化或尚未核对完成。请继续编辑，再重新载入最新设置。",
+    "最新设置已再次变化或尚未检查完成。请继续编辑，再重新载入最新设置。",
   );
   await userEvent.click(
     within(modal()).getByRole("button", { name: "继续编辑" }),

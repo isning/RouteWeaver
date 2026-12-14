@@ -269,7 +269,6 @@ it("protects a seeded draft through Close and Back, and never resurrects it afte
   await act(async () => history.forward());
   await screen.findByRole("heading", { name: "我的订阅", level: 1 });
   expect(screen.queryByRole("textbox", { name: "配置名称" })).toBeNull();
-  await userEvent.click(screen.getByRole("button", { name: "订阅素材" }));
   await userEvent.click(screen.getByRole("button", { name: "订阅来源" }));
   await screen.findByRole("heading", { name: "订阅来源", level: 1 });
   // The primary subscription destination stays discoverable across sections.
@@ -577,10 +576,10 @@ it.each(["delayed", "failed"] as const)("retains the confirmed import task throu
   expect(within(task).getByRole("heading").textContent).toContain("Confirmed proxy source");
   const proceed = within(task).getByRole("button", { name: "继续设置订阅" });
   expect((proceed as HTMLButtonElement).disabled).toBe(true);
-  await within(task).findByText(postSaveInventory === "delayed" ? "正在核对已导入的来源…" : "暂时无法核对来源，导入结果已保留。请重试。");
-  expect(within(task).queryByText("当前来源列表中找不到此来源，请重新核对。")).toBeNull();
+  await within(task).findByText(postSaveInventory === "delayed" ? "正在刷新已导入的来源…" : "暂时无法加载来源，导入结果已保留。请重试。");
+  expect(within(task).queryByText("当前来源列表中找不到此来源，请重新检查。")).toBeNull();
   if (postSaveInventory === "delayed") {
-    const retry = within(task).getByRole("button", { name: "重新核对来源" });
+    const retry = within(task).getByRole("button", { name: "重新检查来源" });
     expect(retry).toHaveProperty("disabled", false);
     expect(retry.getAttribute("aria-busy")).toBe("true");
   }
@@ -588,7 +587,7 @@ it.each(["delayed", "failed"] as const)("retains the confirmed import task throu
   expect(onCreateProfile).not.toHaveBeenCalled();
   expect(writes).toEqual(["/me/sources"]);
   await act(async () => recoverInventory());
-  if (postSaveInventory === "failed") await userEvent.click(within(task).getByRole("button", { name: "重新核对来源" }));
+  if (postSaveInventory === "failed") await userEvent.click(within(task).getByRole("button", { name: "重新检查来源" }));
   await waitFor(() => expect((proceed as HTMLButtonElement).disabled).toBe(false));
   expect(onCreateProfile).not.toHaveBeenCalled();
   await userEvent.click(proceed);

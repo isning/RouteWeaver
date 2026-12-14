@@ -12,6 +12,34 @@ import { ownedClickScenario } from "./test-support/owned-click-scenario";
 type Owner = ReturnType<typeof ownedClickScenario>;
 let currentOwner: Owner;
 const clients: QueryClient[] = [];
+
+function withGuardedPreview(rawBody: unknown, result: Record<string, unknown>) {
+  if ("guard" in result || "resource" in result) return result;
+  const body = typeof rawBody === "string" ? JSON.parse(rawBody) : (rawBody as { change?: Record<string, any> } | undefined);
+  const ch = body?.change ?? (body as Record<string, any> | undefined);
+  if (ch?.service) {
+    const svc = {
+      onlineIpLimit: 0, connectionLimit: 0, entryRateBps: 0, routeIds: [],
+      ...ch.service,
+      cycle: { anchor: "2026-01-01T00:00:00Z", timezone: "UTC+8", ...ch.service.cycle },
+    };
+    return { ...result, guard: "opened-record", resource: { target: { kind: "service", id: svc.id }, before: { service: svc }, after: { service: svc } } };
+  }
+  if (ch?.group) {
+    const grp = { ...ch.group, memberIds: [...new Set(ch.group.memberIds ?? [])].sort() };
+    return { ...result, guard: "opened-record", resource: { target: { kind: "group", id: grp.id }, before: { group: grp }, after: { group: grp } } };
+  }
+  if (ch?.entitlement) {
+    const ent = {
+      paused: false,
+      ...ch.entitlement,
+      cycle: { anchor: "2026-01-01T00:00:00Z", timezone: "UTC+8", ...ch.entitlement.cycle },
+    };
+    return { ...result, guard: "opened-record", resource: { target: { kind: "entitlement", id: ent.userId }, before: { entitlement: ent }, after: { entitlement: ent } } };
+  }
+  return result;
+}
+
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), {
   status, headers: { "Content-Type": "application/json" },
 });
@@ -44,7 +72,7 @@ const after: EffectivePolicy = {
   entitlement: { userId: "u1", serviceId: plan.id, startsAt: before.entitlement.startsAt, cycle: plan.cycle },
 };
 const effect = { userId: "u1", before, after };
-const consent = "我已核对本次授权变更";
+const consent = "我已确认本次授权变更";
 const boundary = "受管入口配置需单独应用。";
 
 beforeEach((context) => {
@@ -87,7 +115,7 @@ async function review(owner: Owner) {
   return within(dialog);
 }
 function preview(previous = before, next = after) {
-  vi.stubGlobal("fetch", vi.fn(async () => json({ revision: "source-review", affected: [{ userId: "u1", before: previous, after: next }], blockers: [] })));
+  vi.stubGlobal("fetch", vi.fn(async (_url, init) => json(withGuardedPreview(init?.body, { revision: "source-review", affected: [{ userId: "u1", before: previous, after: next }], blockers: [] }))));
 }
 function row(table: HTMLElement, label: string) {
   return within(within(table).getByRole("rowheader", { name: label }).closest("tr")!);
@@ -304,8 +332,9 @@ it.each(["service", "group", "entitlement"] as const)("keeps explicit neutral co
   const change = changes[kind];
   const writes: { url: string; body: unknown }[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url, init) => {
-    writes.push({ url: String(url), body: JSON.parse(init.body) });
-    return json({ revision: "zero-review", affected: [], blockers: [] });
+    const parsed = JSON.parse(init.body);
+    writes.push({ url: String(url), body: parsed });
+    return json(String(url).endsWith("/preview") ? withGuardedPreview(parsed, { revision: "zero-review", affected: [], blockers: [] }) : {});
   }));
   const onApplied = vi.fn();
   mount(owner, <Caller change={change} onApplied={onApplied} />);
@@ -318,13 +347,13 @@ it.each(["service", "group", "entitlement"] as const)("keeps explicit neutral co
   expect(update.disabled).toBe(true);
   expect(update.getAttribute("aria-label")).toBe("更新授权");
   expect(update.getAttribute("aria-busy")).not.toBe("true");
-  expect(writes).toEqual([{ url: "/api/access-policy/preview", body: change }]);
+  expect(writes).toEqual([{ url: "/api/access-policy/preview", body: { change, precondition: { exists: true, revision: "opened-test" } } }]);
   await owner.click(() => dialog.getByRole("checkbox", { name: consent }));
   await owner.click(() => update);
   await screen.findAllByText("平台授权已更新");
   owner.assertActive();
   expect(writes).toEqual([
-    { url: "/api/access-policy/preview", body: change },
+    { url: "/api/access-policy/preview", body: { change, precondition: { exists: true, revision: "opened-test" } } },
     { url: "/api/access-policy/apply", body: { change, revision: "zero-review" } },
   ]);
   expect(onApplied).toHaveBeenCalledOnce();
@@ -334,9 +363,9 @@ it.each(["service", "group", "entitlement"] as const)("keeps explicit neutral co
 it("keeps shared-source comparisons and every blocker without permitting a blocked update", async () => {
   const owner = currentOwner;
   const writes: string[] = [];
-  vi.stubGlobal("fetch", vi.fn(async (url) => {
+  vi.stubGlobal("fetch", vi.fn(async (url, init) => {
     writes.push(String(url));
-    return json({ revision: "blocked-source", affected: [effect], blockers: ["Stop active presences", "Retain independent blocker"] });
+    return json(withGuardedPreview(init?.body, { revision: "blocked-source", affected: [effect], blockers: ["Stop active presences", "Retain independent blocker"] }));
   }));
   mount(owner, <Caller />);
   const dialog = await review(owner);

@@ -446,7 +446,7 @@ it("offers explicit mark-read after opening an unread message during a backgroun
   expect((await screen.findByText("正在刷新消息，列表仍为上次读取结果。")).closest('[role="status"]')).toBeTruthy();
   await userEvent.click(opener);
   const dialog = await screen.findByRole("dialog", { name: "等待更新的消息" });
-  expect(within(dialog).getByText("正在核对消息，当前显示上次读取内容。").closest('[role="status"]')).toBeTruthy();
+  expect(within(dialog).getByText("正在刷新消息，当前显示上次读取内容。").closest('[role="status"]')).toBeTruthy();
   const mark = within(dialog).getByRole("button", { name: "标记已读" });
   expect((mark as HTMLButtonElement).disabled).toBe(true);
   await userEvent.click(mark);

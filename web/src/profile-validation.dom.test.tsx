@@ -425,7 +425,7 @@ it("does not conclude a source reference is missing during loading or failed inv
   expect(
     within(
       screen.getByRole("combobox", { name: "默认流量行为" }).closest("label")!,
-    ).getByText("连接暂无法核对"),
+    ).getByText("连接暂无法检查"),
   ).toBeTruthy();
   first = false;
   await userEvent
@@ -463,7 +463,7 @@ it("withdraws a missing conclusion while a platform inventory refresh is pending
   expect(
     within(
       screen.getByRole("combobox", { name: "默认流量行为" }).closest("label")!,
-    ).getByText("连接暂无法核对"),
+    ).getByText("连接暂无法检查"),
   ).toBeTruthy();
 });
 
@@ -679,10 +679,10 @@ it("preserves new-subscription choices across repair and requires a fresh check 
     ).disabled,
   ).toBe(false);
   expect(
-    within(dialog).queryByRole("button", {
+    within(dialog).getByRole("button", {
       name: "创建并发布「Custom laptop」",
     }),
-  ).toBeNull();
+  ).toBeTruthy();
   expect(writes.map((write) => write.path)).toEqual([
     "/api/me/outputs/preview",
     "/api/me/profiles/repair-profile",
@@ -906,7 +906,7 @@ it("does not call an offline cached inventory a fresh missing-reference check", 
   expect(
     within(
       screen.getByRole("combobox", { name: "默认流量行为" }).closest("label")!,
-    ).getByText("连接等待核对"),
+    ).getByText("连接等待确认"),
   ).toBeTruthy();
   onlineManager.setOnline(true);
   expect(
@@ -1143,9 +1143,9 @@ it("keeps a reliable retained connection name after the unavailable status witho
 });
 
 it.each([
-  ["loading", "连接正在核对"],
-  ["offline", "连接等待核对"],
-  ["failed", "连接暂无法核对"],
+  ["loading", "连接正在刷新"],
+  ["offline", "连接等待确认"],
+  ["failed", "连接暂无法检查"],
 ] as const)(
   "keeps %s inventory distinct from missing in every affected control",
   async (state, label) => {
@@ -1242,7 +1242,7 @@ it("waits instead of using a cached source inventory when an offline user resele
   const control = screen.getByRole("combobox", { name: "默认流量行为" });
   await waitFor(() =>
     expect(
-      within(control.closest("label")!).getAllByText("连接等待核对").length,
+      within(control.closest("label")!).getAllByText("连接等待确认").length,
     ).toBeGreaterThan(0),
   );
   expect(

@@ -128,7 +128,7 @@ async function publish(ui: ReturnType<typeof within>) {
 async function settledPending(ui: ReturnType<typeof within>) {
   await ui.findByRole("status", { name: "上次发布待确认" });
   await waitFor(() =>
-    expect(ui.getByRole("button", { name: "核对上次发布结果" })).toHaveProperty(
+    expect(ui.getByRole("button", { name: "查看上次发布结果" })).toHaveProperty(
       "disabled",
       false,
     ),
@@ -150,7 +150,7 @@ it.each([500, 599])(
     ).toHaveLength(1);
     expect(f.ui.queryByRole("alert")).toBeNull();
     expect(f.ui.queryByText("Raw transport failure")).toBeNull();
-    expect(f.ui.getByText("核对或重试均沿用上次发布请求。")).toBeTruthy();
+    expect(f.ui.getByText("检查或重试均沿用上次发布请求。")).toBeTruthy();
     expect(f.creates).toEqual([{ ...f.previews[0], previewDigest: "review" }]);
     expect(f.close).not.toHaveBeenCalled();
     // The single footer retry stays a same-attempt write, never a fresh review.
@@ -174,7 +174,7 @@ it("retains status0 connectivity and actual offline before-send explanations whi
     "无法连接服务。请检查网络后重试，当前输入已保留。",
   );
   expect(f.ui.getByRole("status", { name: "上次发布待确认" })).toBeTruthy();
-  expect(f.ui.getByText("核对或重试均沿用上次发布请求。")).toBeTruthy();
+  expect(f.ui.getByText("检查或重试均沿用上次发布请求。")).toBeTruthy();
 
   // Actual public SessionLifecycle transport, not a fabricated Error or private state setter.
   const lifecycle = new SessionLifecycle();
@@ -182,7 +182,7 @@ it("retains status0 connectivity and actual offline before-send explanations whi
   const remove = installSessionTransport(lifecycle);
   try {
     await userEvent.click(
-      f.ui.getByRole("button", { name: "核对上次发布结果" }),
+      f.ui.getByRole("button", { name: "查看上次发布结果" }),
     );
     await f.ui.findByText(
       "暂时无法确认登录状态，本次操作未发送。恢复连接后请重试。",
@@ -196,7 +196,7 @@ it("retains status0 connectivity and actual offline before-send explanations whi
     // Existing publication catch replaces the failed automatic lookup with its own0.
     // Preserve that existing explanation too; do not claim original pre-send text survives every catch.
     await f.ui.findByText(
-      "无法确认订阅是否已发布。请重试以核对同一份订阅，当前选择已保留。",
+      "无法确认订阅是否已发布。请重试以检查同一份订阅，当前选择已保留。",
     );
     await settledPending(f.ui);
     expect(f.creates).toHaveLength(1);
@@ -226,7 +226,7 @@ it("keeps the pending announcement distinct from an automatic lookup still in pr
   await publish(f.ui);
   await f.ui.findByRole("status", { name: "正在处理本次发布" });
   expect(f.ui.queryByRole("status", { name: "上次发布待确认" })).toBeNull();
-  expect(f.ui.getByRole("button", { name: "核对上次发布结果" })).toHaveProperty(
+  expect(f.ui.getByRole("button", { name: "查看上次发布结果" })).toHaveProperty(
     "disabled",
     true,
   );
@@ -276,7 +276,7 @@ it("keeps a rejected replay and failed manual receipt lookup visible beside the 
     false,
   );
   expect(f.creates[1]).toEqual(f.creates[0]);
-  await userEvent.click(f.ui.getByRole("button", { name: "核对上次发布结果" }));
+  await userEvent.click(f.ui.getByRole("button", { name: "查看上次发布结果" }));
   await f.ui.findByText("Receipt lookup unavailable");
   await settledPending(f.ui);
   expect(f.ui.getAllByRole("alert")).toHaveLength(2);

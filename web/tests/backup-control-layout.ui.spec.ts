@@ -4,7 +4,7 @@ import { openWorkspace } from "./ui-session";
 
 // Layout/interaction regression only. Controlled HTTP preview/result fixtures do
 // not establish encryption, backend restore correctness, or live-store isolation.
-const warning = "备份包含当时的账号、二次验证、会话与订阅凭据。启用前，请复核备份后撤销过的权限和凭据。";
+const warning = "备份包含当时的账号、二次验证、会话与订阅凭据。启用前，请检查备份后撤销过的权限和凭据。";
 const target = `restore_${"a".repeat(43)}.db`;
 const filename = `backup-${"longname".repeat(24)}.age`;
 async function box(locator: Locator) {

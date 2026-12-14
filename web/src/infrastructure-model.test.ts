@@ -93,7 +93,7 @@ describe("administrator server path intent", () => {
   });
   it("does not call queued configuration applied", () => {
     expect(phaseLabel("queued")).toBe("等待实例接收");
-    expect(phaseLabel("observed_conformant")).toBe("已确认生效");
+    expect(phaseLabel("observed_conformant")).toBe("运行中");
   });
 });
 it("refuses ordered rewriting of per-user principals without restoring or changing any credential", () => {

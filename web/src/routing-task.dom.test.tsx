@@ -368,9 +368,12 @@ it("advances an accepted file pin without adopting the resource library's follow
   const profile = fixture();
   const previous = {
     ...acceptedResource,
-    revision: "v1",
-    acceptedVersion: "accepted-v1",
-    digest: `sha256:${"b".repeat(64)}`,
+    formats: [{
+      ...acceptedResource.formats[0],
+      revision: "v1",
+      acceptedVersion: "accepted-v1",
+      digest: `sha256:${"b".repeat(64)}`,
+    }],
   };
   const latest = { ...acceptedResource, updatePolicy: "follow" as const };
   profile.ir.resources = [previous];
@@ -382,7 +385,7 @@ it("advances an accepted file pin without adopting the resource library's follow
   const { writes, editor } = mount(profile, { resources: [latest] });
   const user = userEvent.setup();
   await user.click(await editor.findByRole("button", {
-    name: "固定到最新接纳版本",
+    name: "固定到最新版本",
   }));
   // Advancing the chosen immutable version edits only the draft. It neither
   // publishes nor grants permission to follow future resource replacements.
@@ -400,17 +403,23 @@ it("lets a routing profile follow the latest accepted rule file version", async 
   const profile = fixture();
   const previous = {
     ...acceptedResource,
-    revision: "v1",
-    acceptedVersion: "accepted-v1",
-    digest: `sha256:${"b".repeat(64)}`,
     updatePolicy: "pinned" as const,
+    formats: [{
+      ...acceptedResource.formats[0],
+      revision: "v1",
+      acceptedVersion: "accepted-v1",
+      digest: `sha256:${"b".repeat(64)}`,
+    }],
   };
   const latest = {
     ...acceptedResource,
-    revision: "v2",
-    acceptedVersion: "accepted-v2",
-    digest: `sha256:${"c".repeat(64)}`,
     updatePolicy: "follow" as const,
+    formats: [{
+      ...acceptedResource.formats[0],
+      revision: "v2",
+      acceptedVersion: "accepted-v2",
+      digest: `sha256:${"c".repeat(64)}`,
+    }],
   };
   profile.ir.resources = [previous];
   profile.ir.rules = [{
@@ -423,7 +432,7 @@ it("lets a routing profile follow the latest accepted rule file version", async 
   await choose(
     user,
     await editor.findByRole("combobox", { name: "Work rules 版本策略" }),
-    "跟随最新已接纳版本",
+    "跟随最新版本",
   );
   expect(writes).toEqual([]);
   await user.click(editor.getByRole("button", { name: "保存草稿" }));

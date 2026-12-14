@@ -405,7 +405,7 @@ it("owns a fresh access read when the same output is closed and reopened before 
         ),
       );
     });
-    expect(within(access).queryByText("此订阅需要更新")).toBeNull();
+    expect(within(access).queryByText("此订阅需要检查并更新")).toBeNull();
     expect(
       within(access).getByRole("textbox", { name: "订阅链接" }),
     ).toBeTruthy();
@@ -437,7 +437,7 @@ it.each(["publication", "access"])("discards an old access response when the sam
         ),
       );
     });
-    expect(within(access).queryByText("此订阅需要更新")).toBeNull();
+    expect(within(access).queryByText("此订阅需要检查并更新")).toBeNull();
     expect(
       within(access).getByRole("textbox", { name: "订阅链接" }),
     ).toBeTruthy();
@@ -447,77 +447,6 @@ it.each(["publication", "access"])("discards an old access response when the sam
   }
 });
 
-it("keeps the existing access task through explicit original-output repair and cancel", async (context) => {
-  const scenario = ownedClickScenario(context);
-  const f = fixture();
-  mountAccess(phone);
-  let access = await screen.findByRole("dialog", { name: "获取「Phone」" });
-  await within(access).findByText("平台入口尚未确认可用");
-  expect(within(access).queryByRole("textbox")).toBeNull();
-  expect(within(access).queryByRole("link")).toBeNull();
-  f.setReadiness("OUTPUT_REPUBLISH_REQUIRED");
-  await scenario.click(() =>
-    within(access).getByRole("button", { name: "重新核对" }),
-  );
-  await within(access).findByText("此订阅需要更新");
-  expect(document.activeElement).toBe(
-    within(access).getByRole("region", { name: "订阅获取状态" }),
-  );
-  await scenario.click(() =>
-    within(access).getByRole("button", { name: "检查更新" }),
-  );
-  let review = await screen.findByRole("dialog", {
-    name: "检查订阅更新「Phone」",
-  });
-  const first = await within(review).findByRole("button", {
-    name: "确认更新「Phone」",
-  });
-  await waitFor(() => expect(first.hasAttribute("disabled")).toBe(false));
-  expect(f.writes).toEqual([
-    {
-      path: `/api/me/profiles/${profile.id}/preview`,
-      body: { outputId: phone.id, target: phone.target, mode: phone.mode },
-    },
-  ]);
-  const readsBeforeCancel = f.accessReads.length;
-  const writesBeforeCancel = f.writes.length;
-  await scenario.click(() =>
-    within(review).getByRole("button", { name: /取\s*消/ }),
-  );
-  access = await screen.findByRole("dialog", { name: "获取「Phone」" });
-  const repair = await within(access).findByRole("button", {
-    name: "检查更新",
-  });
-  // Cancel focus belongs to the mandatory built normal/reduced-motion tasks;
-  // jsdom motion:false does not model the Modal close/open animation ordering.
-  // Keep the public task/identity/no-side-effect contract at this seam.
-  expect(within(access).getByText("此订阅需要更新")).toBeTruthy();
-  expect(f.accessReads).toHaveLength(readsBeforeCancel);
-  expect(f.writes).toHaveLength(writesBeforeCancel);
-  expect(f.writes.some((write) => write.path.endsWith("/publish"))).toBe(false);
-  await scenario.click(() => repair);
-  review = await screen.findByRole("dialog", { name: "检查订阅更新「Phone」" });
-  const confirm = await within(review).findByRole("button", {
-    name: "确认更新「Phone」",
-  });
-  await waitFor(() => expect(confirm.hasAttribute("disabled")).toBe(false));
-  await scenario.click(() => confirm);
-  access = await screen.findByRole("dialog", { name: "获取「Phone」" });
-  await within(access).findByRole("textbox", { name: "订阅链接" });
-  expect(f.writes.filter((w) => w.path.endsWith("/publish"))).toEqual([
-    {
-      path: "/api/me/outputs/phone/publish",
-      body: { previewDigest: "e".repeat(64) },
-    },
-  ]);
-  expect(
-    f.writes.some(
-      (w) =>
-        /\/(rotate|revoke|principals)$/.test(w.path) ||
-        w.path === "/api/me/outputs",
-    ),
-  ).toBe(false);
-});
 
 it("offers only localized retry for an unknown access conflict", async () => {
   const f = fixture();
@@ -686,7 +615,7 @@ for (const status of [200, 503])
       });
       expect(
         within(row)
-          .getByRole("button", { name: "停止交付" })
+          .getByRole("button", { name: "停用分发" })
           .hasAttribute("disabled"),
       ).toBe(true);
       const rotating = within(row).getByRole("button", {
@@ -823,10 +752,10 @@ it("keeps a delayed revocation failure with its original owner after switching u
     });
     const row = await within(drawer).findByRole("listitem", { name: "入口 1" });
     await scenario.click(() =>
-      within(row).getByRole("button", { name: "停止交付" }),
+      within(row).getByRole("button", { name: "停用分发" }),
     );
     await scenario.click(() =>
-      screen.findByRole("button", { name: "停止交付" }),
+      screen.findByRole("button", { name: "停用分发" }),
     );
     await waitFor(() => expect(f.writes).toHaveLength(1));
     expect(f.writes[0].path).toBe("/api/users/rotation-owner/entries/grant-0");
@@ -844,7 +773,7 @@ it("keeps a delayed revocation failure with its original owner after switching u
       f.finish(json({ detail: "A-only revoke failure" }, 503));
     });
     expect(within(other).queryByText("A-only revoke failure")).toBeNull();
-    expect(screen.queryByText("已停止此入口的订阅交付")).toBeNull();
+    expect(screen.queryByText("已停止此入口的订阅分发")).toBeNull();
     expect(f.writes).toHaveLength(1);
   } finally {
     f.finish(json({}, 200));
@@ -1031,44 +960,6 @@ for (const departure of [
       }
     });
 
-it("keeps explicit recheck focus inside its persistent status without stealing a newer focus", async (context) => {
-  const scenario = ownedClickScenario(context),
-    f = fixture();
-  mountAccess(phone);
-  const access = await screen.findByRole("dialog", { name: "获取「Phone」" });
-  await within(access).findByText("平台入口尚未确认可用");
-  const finish = f.holdNextAccess();
-  try {
-    await scenario.click(() =>
-      within(access).getByRole("button", { name: "重新核对" }),
-    );
-    const status = within(access).getByRole("region", { name: "订阅获取状态" });
-    expect(document.activeElement).toBe(status);
-    expect(status.getAttribute("aria-busy")).toBe("true");
-    const close = within(access).getByRole("button", { name: "关闭" });
-    close.focus();
-    await act(async () => {
-      finish(
-        json(
-          {
-            code: "OUTPUT_REPUBLISH_REQUIRED",
-            detail: "Synthetic stale output",
-          },
-          409,
-        ),
-      );
-    });
-    await within(access).findByRole("button", { name: "检查更新" });
-    expect(document.activeElement).toBe(close);
-    expect(status.getAttribute("aria-busy")).not.toBe("true");
-    expect(within(access).getByRole("status").textContent).toContain(
-      "此订阅需要更新",
-    );
-    expect(f.writes).toHaveLength(0);
-  } finally {
-    finish(json({ code: "OUTPUT_ENTRY_UNCONFIRMED" }, 409));
-  }
-});
 
 for (const managed of [true, false]) {
   it(
@@ -1081,12 +972,12 @@ for (const managed of [true, false]) {
       });
       const row = await within(drawer).findByRole("listitem", { name: "入口 1" });
       await scenario.click(() =>
-        within(row).getByRole("button", { name: "停止交付" }),
+        within(row).getByRole("button", { name: "停用分发" }),
       );
       const decision = await screen.findByRole("alertdialog", {
-        name: "停止交付「入口 1」？",
+        name: "停用分发「入口 1」？",
       });
-      expect(decision.textContent).toContain("阻止相关平台订阅继续交付");
+      expect(decision.textContent).toContain("阻止相关平台订阅继续分发");
       if (managed) {
         expect(decision.textContent).toContain("此托管入口将拒绝新连接与续期");
         expect(decision.textContent).toContain("已有连接可能在续期被拒绝或租约到期时结束");

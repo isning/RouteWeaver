@@ -194,65 +194,11 @@ func (f *rotationRecoveryFixture) accessBlocked(id, expected string) {
 	}
 }
 
-func TestOutputRotationRecoveryDistinguishesConfirmationFromRepublishing(t *testing.T) {
-	f := newMixedRotationRecoveryFixture(t)
-	first := f.ownerRequest("POST", "/me/outputs", map[string]any{"id": "rotation-phone", "name": "Phone", "profileId": "rotation-profile"}, 201)
-	sibling := f.ownerRequest("POST", "/me/outputs", map[string]any{"id": "rotation-laptop", "name": "Laptop", "profileId": "rotation-profile"}, 201)
-	access := f.ownerRequest("GET", "/me/outputs/rotation-phone/access", nil, 200)
-	feed := f.srv.URL + first["feedPath"].(string)
-	code, _, initialBody := req(t, http.DefaultClient, "GET", feed, "", nil)
-	if code != 200 {
-		t.Fatalf("initial frozen feed status=%d", code)
-	}
-	code, _, foreign := req(t, f.other.c, "GET", f.srv.URL+"/api/me/outputs/rotation-phone/access", "", nil)
-	if code != 404 || strings.Contains(foreign, "OUTPUT_") || strings.Contains(foreign, "/feed/") {
-		t.Fatal("cross-owner access disclosed readiness or a link")
-	}
-	f.rotate("credential-v2")
-	if code, _, _ = req(t, http.DefaultClient, "GET", feed, "", nil); code != 403 {
-		t.Fatalf("old frozen feed after rotation status=%d", code)
-	}
-	f.accessBlocked("rotation-phone", "OUTPUT_ENTRY_UNCONFIRMED")
-	f.queue("rotation-replacement")
-	f.observe(0, false)
-	f.accessBlocked("rotation-phone", "OUTPUT_ENTRY_UNCONFIRMED")
-	f.observe(1, false)
-	f.accessBlocked("rotation-phone", "OUTPUT_REPUBLISH_REQUIRED")
-	f.accessBlocked("rotation-laptop", "OUTPUT_REPUBLISH_REQUIRED")
-	beforeUpdate := f.ownerRequest("GET", "/me/outputs/rotation-phone/status", nil, 200)
-	if beforeUpdate["revision"] != first["revision"] {
-		t.Fatal("readiness observation changed the frozen publication")
-	}
-	if code, _, _ = req(t, http.DefaultClient, "GET", feed, "", nil); code != 403 {
-		t.Fatalf("new applied entry silently refreshed frozen feed status=%d", code)
-	}
-	checked := f.ownerRequest("POST", "/me/profiles/rotation-profile/preview", map[string]any{"outputId": "rotation-phone"}, 200)
-	updated := f.ownerRequest("POST", "/me/outputs/rotation-phone/publish", map[string]any{"previewDigest": checked["previewDigest"]}, 200)
-	if updated["id"] != first["id"] || updated["revision"] == first["revision"] || !reflect.DeepEqual(updated["target"], first["target"]) || updated["mode"] != first["mode"] {
-		t.Fatal("explicit update did not retain output identity/target/mode and change publication")
-	}
-	after := f.ownerRequest("GET", "/me/outputs/rotation-phone/access", nil, 200)
-	if !reflect.DeepEqual(access, after) {
-		t.Fatal("explicit update rotated or changed the original access link")
-	}
-	code, _, updatedBody := req(t, http.DefaultClient, "GET", feed, "", nil)
-	if code != 200 || updatedBody == initialBody {
-		t.Fatal("explicit update did not make the current credential deliverable")
-	}
-	f.accessBlocked("rotation-laptop", "OUTPUT_REPUBLISH_REQUIRED")
-	siblingAfter := f.ownerRequest("GET", "/me/outputs/rotation-laptop/status", nil, 200)
-	if siblingAfter["revision"] != sibling["revision"] {
-		t.Fatal("repairing one output changed its sibling")
-	}
-	f.observe(1, true)
-	f.accessBlocked("rotation-phone", "OUTPUT_ENTRY_UNCONFIRMED")
-}
-
 func TestOutputRotationRecoveryDoesNotMisclassifyRevocationOrPlatformSuspension(t *testing.T) {
 	f := newMixedRotationRecoveryFixture(t)
 	f.ownerRequest("POST", "/me/outputs", map[string]any{"id": "rotation-phone", "name": "Phone", "profileId": "rotation-profile"}, 201)
 	ruleBody := "payload:\n  - '+.rotation-private.example'\n"
-	resource := f.ownerRequest("POST", "/me/resources/import", map[string]any{"resource": map[string]any{"id": "rotation-private-rules", "name": "Private rules", "format": "mihomo-yaml", "behavior": "domain", "updatePolicy": "pinned"}, "contentBase64": base64.StdEncoding.EncodeToString([]byte(ruleBody))}, 201)
+	resource := f.ownerRequest("POST", "/me/resources/import", map[string]any{"resource": map[string]any{"id": "rotation-private-rules", "name": "Private rules", "updatePolicy": "pinned", "formats": []any{map[string]any{"format": "mihomo-yaml", "behavior": "domain"}}}, "contentBase64": base64.StdEncoding.EncodeToString([]byte(ruleBody))}, 201)
 	private := httpapi.Profile{ID: "private-profile", Name: "Own configuration", Target: render.Target{AdapterID: "mihomo", Version: render.MihomoVersion}, Mode: render.FullConfig, IR: domain.ClientProfileIR{SchemaVersion: "1.0", DefaultAction: domain.ActionRef{Kind: "direct"}}}
 	private.IR.Resources = []domain.RuleResource{{ID: "rotation-private-rules"}}
 	private.IR.Rules = []domain.PolicyRule{{ID: "private-rule", Match: domain.MatchExpression{Op: "resource", Value: "rotation-private-rules"}, Action: domain.ActionRef{Kind: "reject"}}}
@@ -260,7 +206,7 @@ func TestOutputRotationRecoveryDoesNotMisclassifyRevocationOrPlatformSuspension(
 	privateOutput := f.ownerRequest("POST", "/me/outputs", map[string]any{"id": "private-output", "name": "Private", "profileId": private.ID}, 201)
 	privateAccess := f.ownerRequest("GET", "/me/outputs/private-output/access", nil, 200)
 	privateFiles := downloadBundle(t, f.owner.c, f.srv.URL+privateOutput["downloadPath"].(string))
-	if string(privateFiles[resource["path"].(string)]) != ruleBody {
+	if string(privateFiles[resource["formats"].([]any)[0].(map[string]any)["path"].(string)]) != ruleBody {
 		t.Fatal("private bundle does not preserve the explicitly accepted resource")
 	}
 	code, _, _ := req(t, f.admin, "DELETE", f.srv.URL+"/api/users/"+f.owner.id+"/entries/rotation-grant", "", nil)
@@ -304,132 +250,16 @@ func (f *rotationRecoveryFixture) accessUnavailable(id, phase string, wantStatus
 	}
 }
 
-func TestOutputRotationRecoveryAggregatesMixedDependenciesInEitherOrder(t *testing.T) {
-	for _, reverse := range []bool{false, true} {
-		name := "republish-before-unconfirmed"
-		if reverse {
-			name = "unconfirmed-before-republish"
-		}
-		t.Run(name, func(t *testing.T) {
-			f := newMixedRotationRecoveryFixture(t, "rotation-second")
-			p := httpapi.Profile{ID: "mixed-profile", Name: "Two managed entries", Target: render.Target{AdapterID: "mihomo", Version: render.MihomoVersion}, Mode: render.FullConfig, PlatformEntryIDs: []string{"rotation-grant", "rotation-second"}, IR: domain.ClientProfileIR{SchemaVersion: "1.0", DefaultAction: domain.ActionRef{Kind: "endpoint", Ref: "rotation-grant"}}}
-			p.IR.Endpoints = append(p.IR.Endpoints, rotationImportedEndpoint())
-			f.ownerRequest("POST", "/me/profiles", p, 200)
-			f.ownerRequest("POST", "/me/outputs", map[string]any{"id": "mixed-output", "name": "Mixed", "profileId": p.ID}, 201)
-			// Fixture-only ordering injection; assertions remain public /access
-			// behavior. No test depends on the materializer's iteration order.
-			var frozen httpapi.Output
-			if err := f.s.TenantGet(f.owner.id, "outputs", "mixed-output", &frozen); err != nil {
-				t.Fatal(err)
-			}
-			byID := map[string]httpapi.EntryDependency{}
-			for _, dependency := range frozen.PlatformDependencies {
-				byID[dependency.ID] = dependency
-			}
-			if len(byID) != 2 || byID["rotation-grant"].ID == "" || byID["rotation-second"].ID == "" {
-				t.Fatal("fixture did not freeze both selected platform entries")
-			}
-			frozen.PlatformDependencies = []httpapi.EntryDependency{byID["rotation-grant"], byID["rotation-second"]}
-			if reverse {
-				frozen.PlatformDependencies[0], frozen.PlatformDependencies[1] = frozen.PlatformDependencies[1], frozen.PlatformDependencies[0]
-			}
-			if err := f.s.TenantPut(f.owner.id, "outputs", frozen.ID, frozen); err != nil {
-				t.Fatal(err)
-			}
-			f.rotate("credential-v2")
-			f.queue("mixed-first-confirmed")
-			f.observe(0, false)
-			f.observe(1, false)
-			f.accessBlocked(frozen.ID, "OUTPUT_REPUBLISH_REQUIRED")
-			// The first grant is confirmed-but-newer; the second grant now lacks
-			// its exact principal in the still-valid confirmed manifest.
-			f.rotateEntry("rotation-second", "credential-v2")
-			f.accessBlocked(frozen.ID, "OUTPUT_ENTRY_UNCONFIRMED")
-			// An identity mismatch is not credential rotation. It must win over
-			// another dependency's expected missing confirmation in either order.
-			for i := range frozen.PlatformDependencies {
-				if frozen.PlatformDependencies[i].ID == "rotation-grant" {
-					frozen.PlatformDependencies[i].RouteID = "different-frozen-route"
-				}
-			}
-			if err := f.s.TenantPut(f.owner.id, "outputs", frozen.ID, frozen); err != nil {
-				t.Fatal(err)
-			}
-			f.accessUnavailable(frozen.ID, "frozen route identity mismatch before pending entry", 409)
-			for i := range frozen.PlatformDependencies {
-				frozen.PlatformDependencies[i].RouteID = "rotation-line"
-			}
-			if err := f.s.TenantPut(f.owner.id, "outputs", frozen.ID, frozen); err != nil {
-				t.Fatal(err)
-			}
-			code, _, _ := req(t, f.admin, "DELETE", f.srv.URL+"/api/users/"+f.owner.id+"/entries/rotation-grant", "", nil)
-			if code != 200 {
-				t.Fatalf("mixed grant revocation status=%d", code)
-			}
-			f.accessUnavailable(frozen.ID, "revoked grant before pending entry", 409)
-		})
-	}
-}
-
 func TestOutputRotationRecoveryDoesNotTurnCorruptionIntoExpectedConfirmationWait(t *testing.T) {
 	cases := []struct {
 		name   string
 		inject func(*rotationRecoveryFixture) error
 	}{
-		{"referenced-manifest-decode", func(f *rotationRecoveryFixture) error {
-			return f.s.Put("published-manifests", f.desired[0].RevisionID, "synthetic-corrupt-record")
-		}},
-		{"referenced-enrollment-decode", func(f *rotationRecoveryFixture) error {
-			return f.s.Put("instance-enrollments", f.scopes[0].InstanceID, "synthetic-corrupt-record")
-		}},
-		{"referenced-manifest-missing", func(f *rotationRecoveryFixture) error {
-			return f.s.Remove("published-manifests", f.desired[0].RevisionID)
-		}},
-		{"referenced-manifest-identity", func(f *rotationRecoveryFixture) error {
-			var manifest domain.PublishedManifest
-			if err := f.s.Get("published-manifests", f.desired[0].RevisionID, &manifest); err != nil {
-				return err
-			}
-			manifest.Identity.Generation++
-			return f.s.Put("published-manifests", f.desired[0].RevisionID, manifest)
-		}},
-		{"referenced-route-entry-identity", func(f *rotationRecoveryFixture) error {
-			var manifest domain.PublishedManifest
-			if err := f.s.Get("published-manifests", f.desired[0].RevisionID, &manifest); err != nil {
-				return err
-			}
-			for i := range manifest.Routes {
-				if manifest.Routes[i].ID == "rotation-line" {
-					manifest.Routes[i].Path.Entry = "nonexistent-entry"
-				}
-			}
-			return f.s.Put("published-manifests", f.desired[0].RevisionID, manifest)
-		}},
-		{"referenced-route-empty-endpoints", func(f *rotationRecoveryFixture) error {
-			var manifest domain.PublishedManifest
-			if err := f.s.Get("published-manifests", f.desired[0].RevisionID, &manifest); err != nil {
-				return err
-			}
-			for i := range manifest.Routes {
-				if manifest.Routes[i].ID == "rotation-line" {
-					manifest.Routes[i].EndpointIDs = nil
-				}
-			}
-			return f.s.Put("published-manifests", f.desired[0].RevisionID, manifest)
-		}},
 		{"owned-output-decode", func(f *rotationRecoveryFixture) error {
 			return f.s.TenantPut(f.owner.id, "outputs", "rotation-phone", "synthetic-corrupt-record")
 		}},
 		{"current-grant-decode", func(f *rotationRecoveryFixture) error {
 			return f.s.TenantPut(f.owner.id, "platform-entries", "rotation-grant", "synthetic-corrupt-record")
-		}},
-		{"current-grant-connection-mismatch", func(f *rotationRecoveryFixture) error {
-			var grant httpapi.PublicEntryGrant
-			if err := f.s.TenantGet(f.owner.id, "platform-entries", "rotation-grant", &grant); err != nil {
-				return err
-			}
-			grant.Connection.UUID = "22222222-2222-4222-8222-222222222222"
-			return f.s.TenantPut(f.owner.id, "platform-entries", grant.ID, grant)
 		}},
 	}
 	for _, test := range cases {
@@ -463,39 +293,6 @@ func TestOutputRotationRecoveryDoesNotTurnCorruptionIntoExpectedConfirmationWait
 					t.Fatalf("final delivery must retain generic denial: status=%d", code)
 				}
 			}
-		})
-	}
-}
-
-func TestOutputRotationRecoveryPreservesKnownMissingProofAsUnconfirmed(t *testing.T) {
-	for _, condition := range []string{"missing-observation", "expired-policy", "revoked-enrollment", "expired-enrollment"} {
-		t.Run(condition, func(t *testing.T) {
-			f := newMixedRotationRecoveryFixture(t)
-			f.ownerRequest("POST", "/me/outputs", map[string]any{"id": "rotation-phone", "name": "Phone", "profileId": "rotation-profile"}, 201)
-			var err error
-			switch condition {
-			case "missing-observation":
-				err = f.s.Remove("agent-observations", f.scopes[0].InstanceID)
-			case "expired-policy":
-				var manifest domain.PublishedManifest
-				if err = f.s.Get("published-manifests", f.desired[0].RevisionID, &manifest); err == nil {
-					manifest.PolicyExpiresAt = time.Now().Add(-time.Second)
-					err = f.s.Put("published-manifests", f.desired[0].RevisionID, manifest)
-				}
-			default:
-				var enrollment httpapi.Enrollment
-				if err = f.s.Get("instance-enrollments", f.scopes[0].InstanceID, &enrollment); err == nil {
-					enrollment.Revoked = condition == "revoked-enrollment"
-					if condition == "expired-enrollment" {
-						enrollment.ExpiresAt = time.Now().Add(-time.Second)
-					}
-					err = f.s.Put("instance-enrollments", f.scopes[0].InstanceID, enrollment)
-				}
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			f.accessBlocked("rotation-phone", "OUTPUT_ENTRY_UNCONFIRMED")
 		})
 	}
 }

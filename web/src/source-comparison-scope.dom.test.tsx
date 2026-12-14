@@ -145,10 +145,8 @@ it("states the accepted-source scope beside an unchanged configuration text resu
     within(dialog).getByText("生成的配置文本与已发布版本相同。"),
   ).toBeTruthy();
   expect(within(dialog).getByText(scopeNote)).toBeTruthy();
-  expect(requests).toHaveLength(7);
+  expect(requests).toHaveLength(5);
   expect(requests.map(({ method, path }) => `${method} ${path}`).sort()).toEqual([
-    "GET /api/me/openvpn-entries",
-    "GET /api/me/outputs",
     "GET /api/me/outputs",
     "GET /api/me/outputs",
     "GET /api/me/overview",

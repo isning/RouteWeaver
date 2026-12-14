@@ -1,11 +1,13 @@
 package httpapi
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -38,12 +40,7 @@ func (h *server) registerFleetAdmin(r chi.Router) {
 		}
 		p, e := h.prepareFleet(in)
 		if e != nil {
-			var ownership *ownershipConflict
-			if errors.As(e, &ownership) {
-				fail(w, 409, e.Error())
-			} else {
-				fail(w, 422, e.Error())
-			}
+			writeFleetPrepareError(w, e)
 			return
 		}
 		writeJSON(w, 200, p.Plan)
@@ -64,12 +61,7 @@ func (h *server) registerFleetAdmin(r chi.Router) {
 		}
 		p, e := h.prepareFleet(in.Input)
 		if e != nil {
-			var ownership *ownershipConflict
-			if errors.As(e, &ownership) {
-				fail(w, 409, e.Error())
-			} else {
-				fail(w, 422, e.Error())
-			}
+			writeFleetPrepareError(w, e)
 			return
 		}
 		if !p.Plan.Supported {
@@ -184,4 +176,17 @@ func fleetTarget(record *fleetRecord, id string) (*fleet.Target, error) {
 		}
 	}
 	return nil, fmt.Errorf("target is not part of this batch")
+}
+
+func writeFleetPrepareError(w http.ResponseWriter, e error) {
+	var ownership *ownershipConflict
+	if errors.As(e, &ownership) {
+		fail(w, 409, e.Error())
+		return
+	}
+	if errors.Is(e, sql.ErrConnDone) || strings.Contains(e.Error(), "sql:") {
+		storeError(w, e)
+		return
+	}
+	fail(w, 422, e.Error())
 }

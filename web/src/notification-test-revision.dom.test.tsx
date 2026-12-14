@@ -275,7 +275,7 @@ it("blocks an open confirmation during a failed refresh without submitting", asy
     within(modal()).getByRole("button", { name: "发送测试" }),
   );
   await within(modal()).findByText(
-    "暂时无法核对已保存的发送目标。请取消，等待设置读取成功后重试。",
+    "暂时无法加载已保存的发送目标。请取消，等待设置读取成功后重试。",
   );
   expect(state.writes).toEqual([]);
   await userEvent.click(within(modal()).getByRole("button", { name: "取消" }));
@@ -312,7 +312,7 @@ it("does not report a departed test outcome in a replacement settings task", asy
 it.each([
   [
     "cancelled",
-    "测试通知已取消。请在发送记录核对原因，检查渠道设置后重新确认测试。",
+    "测试通知已取消。请在发送记录检查原因，检查渠道设置后重新确认测试。",
   ],
   ["queued", "测试通知已进入发送队列"],
   ["available", "测试通知已出现在站内消息"],

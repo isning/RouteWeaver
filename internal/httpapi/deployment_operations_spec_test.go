@@ -354,11 +354,10 @@ func TestAdminOperationsOpenAPI(t *testing.T) {
 		reveal == nil || !strings.Contains(string(reveal.Responses["200"]), "no-store") {
 		t.Fatal("incomplete listener inventory operations")
 	}
-	if len(listener.Put.Parameters) != 3 ||
-		!strings.Contains(string(listener.Put.Parameters[1]), `"name":"If-Match"`) ||
-		!strings.Contains(string(listener.Put.Parameters[2]), `"name":"X-Endpoint-Impact"`) ||
-		len(impact.Parameters) != 2 || !strings.Contains(string(impact.Parameters[1]), `"name":"If-Match"`) {
-		t.Fatal("listener updates and impact reviews must describe the revision and review headers")
+	if len(listener.Put.Parameters) != 1 ||
+		!strings.Contains(string(listener.Put.Parameters[0]), `"name":"id"`) ||
+		len(impact.Parameters) != 1 || !strings.Contains(string(impact.Parameters[0]), `"name":"id"`) {
+		t.Fatal("listener updates and impact reviews must take only the path id parameter")
 	}
 	if !strings.Contains(string(listener.Get.Responses["200"]), "ListenerSummary") ||
 		!strings.Contains(string(reveal.Responses["200"]), "ListenerReveal") {

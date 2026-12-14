@@ -3,7 +3,7 @@ import { postArchive } from "./api";
 
 const previewPath = "/admin/backups/preview";
 const reason = "backup_archive_unverified";
-const recovery = "备份无法验证。请核对密码，并确认文件完整后重试。";
+const recovery = "备份无法验证。请检查密码，并确认文件完整后重试。";
 const archive = () => new File(["synthetic encrypted fixture"], "backup.age");
 const json = (body: unknown, status: number) =>
   new Response(JSON.stringify(body), {

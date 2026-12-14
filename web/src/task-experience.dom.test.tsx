@@ -141,9 +141,8 @@ it("groups subscription materials in one navigation and opens the current destin
     screen.getByRole("region", { name: "分流配置与客户端订阅" }),
   ).toBeTruthy();
   expect(screen.queryByRole("tablist")).toBeNull();
-  const materials = screen.getByRole("button", { name: "订阅素材" });
-  expect(materials.getAttribute("aria-expanded")).toBe("false");
-  await user.click(screen.getByText("订阅素材", { exact: true }));
+  const materials = screen.getByRole("button", { name: "订阅与分流" });
+  expect(materials.getAttribute("aria-expanded")).toBe("true");
   await user.click(screen.getByRole("button", { name: "规则资源" }));
   await screen.findByRole("heading", { name: "规则资源" });
   expect(location.hash).toBe("#resources");

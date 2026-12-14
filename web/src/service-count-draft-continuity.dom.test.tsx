@@ -240,49 +240,7 @@ it("starts a reopened editor from saved counts after explicitly discarding the r
   expect(next.previews[0].change.service).toMatchObject({ onlineIpLimit: 2, connectionLimit: 10 });
 });
 
-it.each(counts)("retains incomplete $field in the comparison while latest adoption owns the active count", async ({ field, label, raw }) => {
-  const { previews, fixture } = mount();
-  await screen.findByLabelText("服务方案名称");
-  fixture.conflict = true;
-  await owner.click(preview);
-  await screen.findByText("方案已改变");
-  await owner.click(limits);
-  owner.change(() => screen.getByLabelText(label), { target: { value: raw } });
-  fixture.current = { ...saved, name: "Latest saved plan", onlineIpLimit: 5, connectionLimit: 20 };
-  fixture.revision = "latest-counts";
-  await owner.click(() => screen.getByRole("button", { name: "查看最新版本" }));
-  await owner.click(() => screen.findByRole("button", { name: "使用最新版本重新编辑" }));
-  await owner.click(() => screen.getByRole("button", { name: "使用最新版本" }));
-  await waitFor(() => expect((screen.getByLabelText("服务方案名称") as HTMLInputElement).value).toBe("Latest saved plan"));
-  await owner.click(() => screen.getByRole("button", { name: "上一版草稿（未保存）" }));
-  const copy = screen.getByRole("table", { name: "保留的草稿" });
-  const row = within(copy).getByRole("row", { name: field === "onlineIpLimit" ? /在线 IP 上限/ : /并发逻辑流上限/ });
-  expect(within(row).getAllByRole("cell")[1].textContent).toBe(field === "onlineIpLimit" ? "- 个（待修正）" : "1e 条（待修正）");
-  await owner.click(limits);
-  expect((screen.getByLabelText(label) as HTMLInputElement).value).toBe(String(fixture.current[field]));
-  fixture.conflict = false;
-  await owner.click(preview);
-  await screen.findByRole("dialog", { name: "确认授权变更" });
-  expect(previews).toHaveLength(2);
-  expect(previews[1].change.service).toMatchObject({ onlineIpLimit: 5, connectionLimit: 20 });
-  expect(previews[1].precondition).toEqual({ exists: true, revision: "latest-counts" });
-});
 
-it.each(counts)("invalidates a held latest read after a raw-only $field edit", async ({ label, raw }) => {
-  const { fixture } = mount();
-  await screen.findByLabelText("服务方案名称");
-  fixture.conflict = true;
-  await owner.click(preview);
-  await screen.findByText("方案已改变");
-  await owner.click(limits);
-  const held = deferred<Response>();
-  fixture.nextRead = held.promise;
-  await owner.click(() => screen.getByRole("button", { name: "查看最新版本" }));
-  owner.change(() => screen.getByLabelText(label), { target: { value: raw } });
-  await act(async () => { held.resolve(json(editContext(saved.id, { ...saved, onlineIpLimit: 5, connectionLimit: 20 }, "late-counts"))); });
-  expect(screen.queryByRole("button", { name: "使用最新版本重新编辑" })).toBeNull();
-  expect((screen.getByLabelText(label) as HTMLInputElement).value).toBe(raw);
-});
 
 it.each(counts)("rejects a held preview after a raw-only $field edit", async ({ label, raw }) => {
   const { previews, fixture } = mount();
@@ -299,43 +257,3 @@ it.each(counts)("rejects a held preview after a raw-only $field edit", async ({ 
   expect((screen.getByLabelText(label) as HTMLInputElement).value).toBe(raw);
 });
 
-it("retains valid exact count spelling through a collision restart and separate copy discard", async () => {
-  const { previews, fixture, onClose } = mount(null);
-  await screen.findByLabelText("服务方案名称");
-  owner.change(() => screen.getByLabelText("服务方案名称"), { target: { value: "New count plan" } });
-  await owner.click(limits);
-  owner.change(() => screen.getByLabelText(counts[0].label), { target: { value: "+003.000" } });
-  owner.change(() => screen.getByLabelText(counts[1].label), { target: { value: "1.2e1" } });
-  fixture.conflict = true;
-  await owner.click(preview);
-  await screen.findByText("方案已改变");
-  const collided = previews[0].change.service;
-  fixture.current = { ...saved, id: collided.id };
-  fixture.revision = "collision";
-  await owner.click(() => screen.getByRole("button", { name: "查看最新版本" }));
-  const restart = await screen.findByRole("button", { name: "使用新标识另建方案" });
-  fixture.current = null;
-  fixture.revision = "absent-restart";
-  await owner.click(() => restart);
-  await waitFor(() => expect((screen.getByLabelText("服务方案名称") as HTMLInputElement).value).toBe("New count plan"));
-  await owner.click(limits);
-  expect((screen.getByLabelText(counts[0].label) as HTMLInputElement).value).toBe("+003.000");
-  expect((screen.getByLabelText(counts[1].label) as HTMLInputElement).value).toBe("1.2e1");
-  await owner.click(() => screen.getByRole("button", { name: "上一版草稿（未保存）" }));
-  const copy = screen.getByRole("table", { name: "保留的草稿" });
-  expect(within(copy).getByRole("cell", { name: "+003.000 个" })).toBeTruthy();
-  expect(within(copy).getByRole("cell", { name: "1.2e1 条" })).toBeTruthy();
-  await owner.click(() => screen.getByRole("button", { name: "丢弃此草稿副本" }));
-  await owner.click(() => screen.getByRole("button", { name: "取消" }));
-  const decision = await screen.findByRole("alertdialog", { name: "放弃尚未保存的授权修改？" });
-  expect(onClose).not.toHaveBeenCalled();
-  await owner.click(() => within(decision).getByRole("button", { name: "继续编辑" }));
-  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-  fixture.conflict = false;
-  await owner.click(preview);
-  await screen.findByRole("dialog", { name: "确认授权变更" });
-  expect(previews).toHaveLength(2);
-  expect(previews[1].change.service.id).not.toBe(collided.id);
-  expect(previews[1].change.service).toMatchObject({ onlineIpLimit: 3, connectionLimit: 12 });
-  expect(previews[1].precondition).toEqual({ exists: false, revision: "absent-restart" });
-});

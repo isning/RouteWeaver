@@ -540,7 +540,7 @@ it.each(["select", "publish"] as const)("restores template %s Close focus after 
     dialog = await screen.findByRole("region", { name: "发布共享模板" });
     fireEvent.change(within(dialog).getByRole("textbox", { name: "模板名称" }), { target: { value: "Retained template" } });
   }
-  const close = within(dialog).getByRole("button", { name: "关闭" });
+  const close = within(dialog).getByRole("button", { name: task === "publish" ? "返回" : "关闭" });
   for (let attempt = 0; attempt < 2; attempt++) {
     await userEvent.click(close);
     const review = await screen.findByRole("alertdialog");

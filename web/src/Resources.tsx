@@ -323,9 +323,14 @@ export function ResourcesPage() {
   const formats: FormatDraft[] =
     (useWatch("formats", { form, preserve: true }) as FormatDraft[] | undefined) ?? [];
 
-  const updateFormats = (next: FormatDraft[]) => {
+  const updateFormats = (
+    next: FormatDraft[] | ((current: FormatDraft[]) => FormatDraft[]),
+  ) => {
     setFormatValidationError(null);
-    form.setFieldsValue({ formats: next });
+    const live =
+      (form.getFieldValue("formats") as FormatDraft[] | undefined) ?? formats;
+    const resolved = typeof next === "function" ? next(live) : next;
+    form.setFieldsValue({ formats: resolved });
   };
 
   const mutation = useMutation({
@@ -852,6 +857,11 @@ export function ResourcesPage() {
               setFormatValidationError("请至少保留一种规则格式");
               return;
             }
+            const updatePolicy =
+              v.updatePolicy ||
+              form.getFieldValue("updatePolicy") ||
+              current?.updatePolicy ||
+              "follow";
             const seen = new Set<string>();
             const normalizedFormats: RuleResourceFormat[] = [];
             for (let i = 0; i < rawFormats.length; i++) {
@@ -870,18 +880,25 @@ export function ResourcesPage() {
                 setFormatValidationError(`第 ${i + 1} 项（${item.format}）需要填写不含凭据的 HTTPS 地址`);
                 return;
               }
-              const revision = (item.revision || "").trim();
+              const rawRevision = (item.revision || "").trim();
+              const revision =
+                rawRevision || (updatePolicy === "follow" ? "follow" : "");
               if (!revision) {
                 setFormatValidationError(`第 ${i + 1} 项（${item.format}）需要填写版本标识`);
                 return;
               }
-              const digest = (item.digest || "").trim();
-              if (!DIGEST_PATTERN.test(digest)) {
+              const rawDigest = (item.digest || "").trim();
+              if ((updatePolicy !== "follow" || rawDigest !== "") && !DIGEST_PATTERN.test(rawDigest)) {
                 setFormatValidationError(
                   `第 ${i + 1} 项（${item.format}）需要 64 位十六进制 SHA-256 校验值`,
                 );
                 return;
               }
+              const digest = rawDigest
+                ? rawDigest.toLowerCase().startsWith("sha256:")
+                  ? rawDigest.toLowerCase()
+                  : `sha256:${rawDigest.toLowerCase()}`
+                : "";
               let formatVersion: number | undefined;
               if (isSingBoxFormat(item.format)) {
                 formatVersion = resourceInteger(item.formatVersion, 1, 5);
@@ -1018,8 +1035,10 @@ export function ResourcesPage() {
                 disabled={formats.length >= FORMAT_OPTIONS.length || mutation.isPending}
                 leadingIcon={<Plus aria-hidden="true" className="size-3.5" />}
                 onClick={() => {
-                  const nextFmt = nextUnusedFormat(formats);
-                  updateFormats([...formats, defaultFormatEntry(nextFmt)]);
+                  updateFormats((prev) => [
+                    ...prev,
+                    defaultFormatEntry(nextUnusedFormat(prev)),
+                  ]);
                 }}
               >
                 添加格式
@@ -1050,7 +1069,7 @@ export function ResourcesPage() {
                           onClick={() => {
                             cancelInspection();
                             setInspections({});
-                            updateFormats(formats.filter((_, i) => i !== idx));
+                            updateFormats((prev) => prev.filter((_, i) => i !== idx));
                           }}
                         >
                           移除
@@ -1076,8 +1095,8 @@ export function ResourcesPage() {
                               delete copy[idx];
                               return copy;
                             });
-                            updateFormats(
-                              formats.map((item, i) =>
+                            updateFormats((prev) =>
+                              prev.map((item, i) =>
                                 i === idx
                                   ? {
                                       ...item,
@@ -1120,8 +1139,8 @@ export function ResourcesPage() {
                             }
                             onValueChange={(behavior) => {
                               if (!behavior) return;
-                              updateFormats(
-                                formats.map((item, i) =>
+                              updateFormats((prev) =>
+                                prev.map((item, i) =>
                                   i === idx ? { ...item, behavior } : item,
                                 ),
                               );
@@ -1138,8 +1157,8 @@ export function ResourcesPage() {
                             value={entry.formatVersion ?? 3}
                             onValueChange={(raw) => {
                               cancelInspection();
-                              updateFormats(
-                                formats.map((item, i) =>
+                              updateFormats((prev) =>
+                                prev.map((item, i) =>
                                   i === idx ? { ...item, formatVersion: raw } : item,
                                 ),
                               );
@@ -1164,8 +1183,8 @@ export function ResourcesPage() {
                             delete copy[idx];
                             return copy;
                           });
-                          updateFormats(
-                            formats.map((item, i) =>
+                          updateFormats((prev) =>
+                            prev.map((item, i) =>
                               i === idx
                                 ? { ...item, url: e.target.value, digest: "" }
                                 : item,
@@ -1209,8 +1228,8 @@ export function ResourcesPage() {
                             placeholder="默认 follow"
                             value={entry.revision ?? ""}
                             onChange={(e) => {
-                              updateFormats(
-                                formats.map((item, i) =>
+                              updateFormats((prev) =>
+                                prev.map((item, i) =>
                                   i === idx ? { ...item, revision: e.target.value } : item,
                                 ),
                               );
@@ -1226,8 +1245,8 @@ export function ResourcesPage() {
                             value={entry.digest ?? ""}
                             onChange={(e) => {
                               cancelInspection();
-                              updateFormats(
-                                formats.map((item, i) =>
+                              updateFormats((prev) =>
+                                prev.map((item, i) =>
                                   i === idx ? { ...item, digest: e.target.value } : item,
                                 ),
                               );

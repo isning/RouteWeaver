@@ -57,7 +57,7 @@ it("requires a successful refresh after an uncertain save instead of repeating t
   fireEvent.click(await screen.findByRole("button", {name:"管理新 IP 提醒"}));
   fireEvent.click(await screen.findByRole("button",{name:"关闭并清除地址"}));
   fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button",{name:"关闭并清除"}));
-  await screen.findByText("保存结果未确认，请刷新核对。");
+  await screen.findByText("保存结果未确认，请刷新检查。");
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   expect((screen.getByRole("button",{name:"关闭并清除地址"}) as HTMLButtonElement).disabled).toBe(true);
   fireEvent.click(screen.getByRole("button",{name:"刷新设置"}));

@@ -159,10 +159,10 @@ it("keeps one focused creation button across pending, error, empty and nonempty 
   };
   stable();
   expect(screen.queryByText("暂无订阅")).toBeNull();
-  expect(screen.getByRole("button", { name: "重新核对订阅" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "重新刷新订阅" })).toBeTruthy();
   state = "empty";
   fireEvent.click(screen.getByRole("button", { name: "重试配置" }));
-  fireEvent.click(screen.getByRole("button", { name: "重新核对订阅" }));
+  fireEvent.click(screen.getByRole("button", { name: "重新刷新订阅" }));
   await screen.findByText("暂无订阅");
   stable();
   expect(screen.queryByText("暂时无法加载分流配置")).toBeNull();

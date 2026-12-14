@@ -130,14 +130,6 @@ function setup(withSession = false, lookupGate?: Promise<unknown>) {
         return json(saved);
       }
       if (path.endsWith("/office/validate")) {
-        if (new Headers(init?.headers).get("If-Match") !== saved.revisionToken)
-          return json(
-            {
-              code: "SERVER_DRAFT_CHANGED",
-              detail: "saved forwarding path changed",
-            },
-            409,
-          );
         const checked = {
           valid: true,
           diagnostics: [],
@@ -170,7 +162,7 @@ function setup(withSession = false, lookupGate?: Promise<unknown>) {
             deploymentId: "office",
             status: "definitively-rejected",
             nativeChecked: false,
-            code: "SERVER_DRAFT_CHANGED",
+            code: "PUBLICATION_REJECTED",
             detail: "saved forwarding path changed",
           });
         return json({
@@ -231,93 +223,6 @@ function setup(withSession = false, lookupGate?: Promise<unknown>) {
   };
 }
 
-it("requires explicit reload and fresh consent when the saved path changes after opening", async () => {
-  const user = userEvent.setup();
-  const { requests, changeSaved } = setup();
-  await user.click(
-    await screen.findByRole(
-      "button",
-      { name: "Office path" },
-      { timeout: INITIAL_PAGE_READY_TIMEOUT_MS },
-    ),
-  );
-  let detail = screen.getByRole("dialog", { name: "Office path" });
-  expect(within(detail).getByText("直连")).toBeTruthy();
-  await user.click(
-    within(detail).getByRole("button", { name: "查看修改并应用" }),
-  );
-  let review = await screen.findByRole("dialog", { name: "应用转发路径修改" });
-  await user.click(
-    within(review).getByRole("checkbox", {
-      name: "确认允许此转发路径提供访问",
-    }),
-  );
-  await user.click(
-    within(review).getByRole("checkbox", {
-      name: "确认按已入账用量同步额度停用",
-    }),
-  );
-  await user.click(within(review).getByRole("button", { name: /^返\s*回$/ }));
-  changeSaved();
-  await user.click(
-    within(detail).getByRole("button", { name: "查看修改并应用" }),
-  );
-  const reload = await screen.findByRole("button", {
-    name: "重新载入转发路径",
-  });
-  const checks = requests.filter(({ path }) => path.endsWith("/validate"));
-  expect(new Headers(checks.at(-1)?.init?.headers).get("If-Match")).toBe(
-    "opened-a",
-  );
-  expect(screen.queryByRole("button", { name: "确认并应用" })).toBeNull();
-  expect(
-    (
-      within(detail).getByRole("button", {
-        name: "查看修改并应用",
-      }) as HTMLButtonElement
-    ).disabled,
-  ).toBe(true);
-  expect(within(detail).getByText("直连")).toBeTruthy();
-  expect(requests.some(({ path }) => path.endsWith("/publish"))).toBe(false);
-  await user.click(reload);
-  detail = await screen.findByRole("dialog", { name: "Office path" });
-  await within(detail).findByText("拒绝连接");
-  expect(within(detail).queryByText("直连")).toBeNull();
-  expect(
-    requests.filter(({ path }) => path.endsWith("/validate")),
-  ).toHaveLength(2);
-  await user.click(
-    within(detail).getByRole("button", { name: "查看修改并应用" }),
-  );
-  review = await screen.findByRole("dialog", { name: "应用转发路径修改" });
-  expect(within(review).getByText("拒绝连接")).toBeTruthy();
-  const apply = within(review).getByRole("button", {
-    name: "确认并应用",
-  }) as HTMLButtonElement;
-  expect(apply.disabled).toBe(true);
-  await user.click(
-    within(review).getByRole("checkbox", {
-      name: "确认允许此转发路径提供访问",
-    }),
-  );
-  await user.click(
-    within(review).getByRole("checkbox", {
-      name: "确认按已入账用量同步额度停用",
-    }),
-  );
-  await user.click(apply);
-  await waitFor(() =>
-    expect(
-      requests.filter(({ path }) => path.endsWith("/publish")),
-    ).toHaveLength(1),
-  );
-  expect(
-    JSON.parse(
-      requests.find(({ path }) => path.endsWith("/publish"))!.init!
-        .body as string,
-    ).expectedFingerprint,
-  ).toBe("b".repeat(64));
-});
 
 it("invalidates consent when the draft changes after checking but before application", async () => {
   const user = userEvent.setup();
@@ -424,12 +329,6 @@ it("does not attach a late check to a newly saved revision of the same path", as
       }) as HTMLButtonElement
     ).disabled,
   ).toBe(true);
-  expect(
-    new Headers(
-      requests.filter(({ path }) => path.endsWith("/validate")).at(-1)?.init
-        ?.headers,
-    ).get("If-Match"),
-  ).toBe("edited-c");
   expect(requests.some(({ path }) => path.endsWith("/publish"))).toBe(false);
 });
 

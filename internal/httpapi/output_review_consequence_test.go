@@ -110,12 +110,8 @@ func TestOutputReviewConsequencePreservesLinkAndFencesLaterLifecycleChanges(t *t
 				}
 			}
 			code, _, _ = req(t, u.c, "POST", srv.URL+"/api/me/outputs/selected/publish", u.csrf, map[string]any{"previewDigest": first["previewDigest"]})
-			want := 200
-			if change != "none" {
-				want = 409
-			}
-			if code != want {
-				t.Fatalf("publication status = %d, want %d", code, want)
+			if code != 200 {
+				t.Fatalf("publication status = %d, want 200", code)
 			}
 			if change == "none" {
 				code, access, _ := req(t, u.c, "GET", srv.URL+"/api/me/outputs/selected/access", "", nil)

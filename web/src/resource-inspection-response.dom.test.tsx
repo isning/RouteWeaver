@@ -63,10 +63,10 @@ async function open() {
   await userEvent.click(screen.getByRole("button", { name: "添加公开引用" }));
   const dialog = await screen.findByRole("dialog", { name: "添加公开规则引用" });
   fireEvent.change(within(dialog).getByRole("textbox", { name: "资源名称" }), { target: { value: "Public rules" } });
-  fireEvent.change(within(dialog).getByRole("textbox", { name: "规则文件 URL" }), { target: { value: "https://example.test/rules" } });
+  fireEvent.change(within(dialog).getByRole("textbox", { name: "格式 1 规则文件 URL" }), { target: { value: "https://example.test/rules" } });
   return dialog;
 }
-const digestInput = (dialog: HTMLElement) => within(dialog).getByRole("textbox", { name: "SHA-256 校验值" }) as HTMLInputElement;
+const digestInput = (dialog: HTMLElement) => within(dialog).getByLabelText("格式 1 SHA-256 校验值") as HTMLInputElement;
 const inspectButton = (dialog: HTMLElement) => within(dialog).getByRole("button", { name: "读取文件并计算校验值" });
 async function inspect(dialog: HTMLElement, requests: ReturnType<typeof mount>["requests"]) {
   const previous = requests.length;
@@ -102,8 +102,8 @@ it("rejects an inspection for another format without changing trusted input and 
   expect(writes).toEqual([]);
   await userEvent.click(within(dialog).getByRole("button", { name: "保存公开引用" }));
   await waitFor(() => expect(writes).toHaveLength(1));
-  expect(writes[0]).toMatchObject({ format: "mihomo-yaml", digest: inspected.digest, url: first.url });
-  expect(writes[0]).not.toHaveProperty("formatVersion");
+  expect(writes[0]).toMatchObject({ formats: [expect.objectContaining({ format: "mihomo-yaml", digest: inspected.digest, url: first.url })] });
+  expect((writes[0] as { formats: Record<string, unknown>[] }).formats[0]).not.toHaveProperty("formatVersion");
 });
 
 it.each([
@@ -134,16 +134,17 @@ it.each([
   expect(within(dialog).queryByText(/已读取/)).toBeNull();
   expect(inspectButton(dialog).hasAttribute("disabled")).toBe(false);
   expect((within(dialog).getByRole("textbox", { name: "资源名称" }) as HTMLInputElement).value).toBe("Public rules");
-  expect((within(dialog).getByRole("textbox", { name: "规则文件 URL" }) as HTMLInputElement).value).toBe("https://example.test/rules");
+  expect((within(dialog).getByRole("textbox", { name: "格式 1 规则文件 URL" }) as HTMLInputElement).value).toBe("https://example.test/rules");
+  fireEvent.change(digestInput(dialog), { target: { value: "not-a-checksum" } });
   await userEvent.click(within(dialog).getByRole("button", { name: "保存公开引用" }));
-  await within(dialog).findByText("请先读取文件或填写可信文件的 SHA-256 校验值");
+  await within(dialog).findByText(/需要 64 位十六进制 SHA-256 校验值/);
   expect(writes).toEqual([]);
 });
 
 async function selectSingBox(dialog: HTMLElement) {
-  await userEvent.click(within(dialog).getByRole("combobox", { name: "文件格式" }));
+  await userEvent.click(within(dialog).getByRole("combobox", { name: "格式 1 文件格式" }));
   await userEvent.click(await screen.findByRole("option", { name: "sing-box JSON" }));
-  return within(dialog).getByRole("spinbutton", { name: "sing-box 规则格式版本" }) as HTMLInputElement;
+  return within(dialog).getByRole("spinbutton", { name: "格式 1 sing-box 规则格式版本" }) as HTMLInputElement;
 }
 it.each([undefined, null, "3", 0, 6, 2.5])("keeps trusted digest and version when sing-box inspection has invalid version %s", async (formatVersion) => {
   const { requests, writes } = mount();
@@ -162,7 +163,7 @@ it.each([undefined, null, "3", 0, 6, 2.5])("keeps trusted digest and version whe
   // Inspection remains optional for a user-supplied trusted checksum/version.
   await userEvent.click(within(dialog).getByRole("button", { name: "保存公开引用" }));
   await waitFor(() => expect(writes).toHaveLength(1));
-  expect(writes[0]).toMatchObject({ digest: "b".repeat(64), formatVersion: 2, format: "sing-box-source" });
+  expect(writes[0]).toMatchObject({ formats: [expect.objectContaining({ digest: `sha256:${"b".repeat(64)}`, formatVersion: 2, format: "sing-box-source" })] });
 });
 
 it.each([1, 5])("accepts sing-box version %s with zero rules and only saves after an explicit action", async (formatVersion) => {
@@ -180,14 +181,14 @@ it.each([1, 5])("accepts sing-box version %s with zero rules and only saves afte
   expect(writes).toEqual([]);
   await userEvent.click(within(dialog).getByRole("button", { name: "保存公开引用" }));
   await waitFor(() => expect(writes).toHaveLength(1));
-  expect(writes[0]).toMatchObject({ digest: inspected.digest, formatVersion, format: "sing-box-source", url: pending.url });
+  expect(writes[0]).toMatchObject({ formats: [expect.objectContaining({ digest: inspected.digest, formatVersion, format: "sing-box-source", url: pending.url })] });
 });
 
 it("does not attribute a stale malformed response to a newer pending source inspection", async () => {
   const { requests, writes } = mount();
   const dialog = await open();
   const old = await inspect(dialog, requests);
-  fireEvent.change(within(dialog).getByRole("textbox", { name: "规则文件 URL" }), { target: { value: "https://new.example.test/rules" } });
+  fireEvent.change(within(dialog).getByRole("textbox", { name: "格式 1 规则文件 URL" }), { target: { value: "https://new.example.test/rules" } });
   const current = await inspect(dialog, requests);
   await settle(old, { ...inspected, entries: { count: 3 } });
   expect(within(dialog).queryByText(invalidInspection)).toBeNull();

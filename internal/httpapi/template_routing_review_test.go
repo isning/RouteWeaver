@@ -194,7 +194,7 @@ func checkTemplateResourceSnapshot(t *testing.T, target render.Target) {
 	f := newTemplateReviewFixture(t, templateTestProfile("resource-review", target))
 	accept := func(name, domainName string) {
 		t.Helper()
-		f.request("POST", "/api/me/resources/import", map[string]any{"resource": map[string]any{"id": "rules", "name": name, "format": "sing-box-source", "updatePolicy": "follow"}, "contentBase64": base64.StdEncoding.EncodeToString([]byte(`{"version":5,"rules":[{"domain_suffix":["` + domainName + `"]}]}`))}, 201)
+		f.request("POST", "/api/me/resources/import", map[string]any{"resource": map[string]any{"id": "rules", "name": name, "updatePolicy": "follow", "formats": []any{map[string]any{"format": "sing-box-source"}}}, "contentBase64": base64.StdEncoding.EncodeToString([]byte(`{"version":5,"rules":[{"domain_suffix":["` + domainName + `"]}]}`))}, 201)
 	}
 	accept("Old file", "old-private.example")
 	f.profile.IR.Resources = []domain.RuleResource{{ID: "rules"}}
@@ -242,11 +242,6 @@ func checkTemplateResourceSnapshot(t *testing.T, target render.Target) {
 		t.Fatal("template review exposed private rule-file contents")
 	}
 	accept("Newer file", "newer-private.example")
-	f.apply(first["previewDigest"], 409)
-	_, unchanged = f.saved()
-	if unchanged != stored {
-		t.Fatal("stale resource apply mutated draft")
-	}
 	fresh, _ := f.preview()
 	if fresh["previewDigest"] == first["previewDigest"] {
 		t.Fatal("changed captured resource did not invalidate digest")

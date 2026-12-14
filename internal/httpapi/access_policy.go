@@ -60,11 +60,18 @@ func (h *server) registerAccessPolicyAdmin(r chi.Router) {
 		writeJSON(w, 200, policy)
 	})
 	r.Post("/access-policy/preview", func(w http.ResponseWriter, r *http.Request) {
-		change, ok := decodePolicyPreviewRequest(w, r)
+		change, editEnvelope, ok := decodePolicyPreviewRequest(w, r)
 		if !ok {
 			return
 		}
-		result, e := h.s.PreviewPolicyChange(change, time.Now().UTC())
+		now := time.Now().UTC()
+		var result service.PolicyPreview
+		var e error
+		if editEnvelope {
+			result, e = h.previewPolicyEditLWW(change, now)
+		} else {
+			result, e = h.s.PreviewPolicyChange(change, now)
+		}
 		if e != nil {
 			writePolicyEditError(w, e, policyEditErrorKind(change))
 			return
@@ -112,6 +119,36 @@ func policyEditErrorKind(change service.PolicyChange) string {
 	return "service"
 }
 
+func (h *server) previewPolicyEditLWW(change service.PolicyChange, now time.Time) (service.PolicyPreview, error) {
+	var lastErr error
+	for range 3 {
+		var ctx service.PolicyEditContext
+		var err error
+		switch {
+		case change.Service != nil:
+			ctx, err = h.s.ServicePolicyEditContext(change.Service.ID)
+		case change.Group != nil:
+			ctx, err = h.s.GroupPolicyEditContext(change.Group.ID)
+		case change.Entitlement != nil:
+			ctx, err = h.s.EntitlementPolicyEditContext(change.Entitlement.UserID, now)
+		default:
+			return h.s.PreviewPolicyChange(change, now)
+		}
+		if err != nil {
+			return service.PolicyPreview{}, err
+		}
+		preview, err := h.s.PreviewPolicyEdit(change, ctx.Precondition, now)
+		if err == nil {
+			return preview, nil
+		}
+		if !errors.Is(err, store.ErrConflict) {
+			return service.PolicyPreview{}, err
+		}
+		lastErr = err
+	}
+	return service.PolicyPreview{}, lastErr
+}
+
 func (h *server) applyPolicyChangeLWW(change service.PolicyChange, now time.Time) (service.PolicyPreview, error) {
 	var lastErr error
 	for range 3 {
@@ -156,16 +193,16 @@ func decodePolicyValue(raw json.RawMessage, value any) bool {
 	return decoder.Decode(&extra) == io.EOF
 }
 
-func decodePolicyPreviewRequest(w http.ResponseWriter, r *http.Request) (service.PolicyChange, bool) {
+func decodePolicyPreviewRequest(w http.ResponseWriter, r *http.Request) (service.PolicyChange, bool, bool) {
 	var change service.PolicyChange
 	var raw json.RawMessage
 	if !decode(w, r, &raw) {
-		return change, false
+		return change, false, false
 	}
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(raw, &fields) != nil || fields == nil {
 		fail(w, 400, "invalid policy preview request")
-		return change, false
+		return change, false, false
 	}
 	_, hasChange := fields["change"]
 	_, hasPrecondition := fields["precondition"]
@@ -173,18 +210,18 @@ func decodePolicyPreviewRequest(w http.ResponseWriter, r *http.Request) (service
 		for key := range fields {
 			if key != "change" && key != "precondition" {
 				fail(w, 400, "guarded and replacement policy shapes cannot be mixed")
-				return change, false
+				return change, true, false
 			}
 		}
 		if !hasChange || bytes.Equal(bytes.TrimSpace(fields["change"]), []byte("null")) || !decodePolicyValue(fields["change"], &change) {
 			fail(w, 400, "invalid guarded policy change")
-			return change, false
+			return change, true, false
 		}
-		return change, true
+		return change, true, true
 	}
 	if !decodePolicyValue(raw, &change) {
 		fail(w, 400, "invalid policy replacement")
-		return change, false
+		return change, false, false
 	}
-	return change, true
+	return change, false, true
 }

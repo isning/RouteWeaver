@@ -145,7 +145,7 @@ func TestDeleteDependencyCreateProfileRacePreservesReferences(t *testing.T) {
 				}
 				body = p
 			} else if relation == "resource" {
-				setup("resources/import", map[string]any{"resource": map[string]any{"id": "rules", "name": "Rules", "format": "mihomo-yaml", "behavior": "domain", "updatePolicy": "pinned"}, "contentBase64": base64.StdEncoding.EncodeToString([]byte("payload:\n  - '+.example.test'\n"))}, 201)
+				setup("resources/import", map[string]any{"resource": map[string]any{"id": "rules", "name": "Rules", "updatePolicy": "pinned", "formats": []any{map[string]any{"format": "mihomo-yaml", "behavior": "domain"}}}, "contentBase64": base64.StdEncoding.EncodeToString([]byte("payload:\n  - '+.example.test'\n"))}, 201)
 				p.IR.Resources = []domain.RuleResource{{ID: "rules"}}
 				body = p
 				target = "resources/rules"

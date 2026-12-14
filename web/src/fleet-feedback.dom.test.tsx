@@ -60,7 +60,7 @@ const plan = {
     },
   ],
 };
-const changed = "计划需要重新核对，尚未创建批次。请重新预览后再创建。";
+const changed = "计划需要重新检查，尚未创建批次。请重新预览后再创建。";
 const uncertain = "创建结果尚未确认，批次可能已创建。请先查询该次结果。";
 const legacy = "plan inputs changed; preview again before creating the batch";
 async function mount(ui: React.ReactElement) {
@@ -235,7 +235,7 @@ it("confirms path replacement and keeps targets, stages and service choice when 
     });
     expect(
       within(decision).getByText(
-        "更换后将重新选择实例与执行阶段，并重新核对持续运行设置。",
+        "更换后将重新选择实例与执行阶段，并重新检查持续运行设置。",
         { exact: true },
       ),
     ).toBeTruthy();
@@ -291,7 +291,7 @@ it.for([
     name: "missing selected path",
     deployments: [],
     initialDeploymentId: "missing",
-    message: "所选转发路径已不在当前列表中，请重新核对路径。",
+    message: "所选转发路径已不在当前列表中，请重新检查路径。",
   },
   {
     name: "saved path without instances",
@@ -302,7 +302,7 @@ it.for([
       },
     ],
     initialDeploymentId: "path",
-    message: "此转发路径暂无可选实例。核对路径中的实例配置后，可在此安排变更。",
+    message: "此转发路径暂无可选实例。检查路径中的实例配置后，可在此安排变更。",
   },
 ])(
   "distinguishes $name from a filter miss",
@@ -392,7 +392,7 @@ it.for(["success", "failure"])(
     );
     expect(screen.queryByText("Obsolete path A preview failed")).toBeNull();
     expect(
-      screen.queryByRole("checkbox", { name: "我已核对实例、阶段与影响范围" }),
+      screen.queryByRole("checkbox", { name: "我已确认实例、阶段与影响范围" }),
     ).toBeNull();
     expect(screen.queryByRole("button", { name: "创建待执行批次" })).toBeNull();
     await userEvent.click(
@@ -495,7 +495,7 @@ it.for([
     expect(preview).toHaveProperty("disabled", false);
     expect(screen.queryByText("Obsolete path A preview failed")).toBeNull();
     expect(
-      screen.queryByRole("checkbox", { name: "我已核对实例、阶段与影响范围" }),
+      screen.queryByRole("checkbox", { name: "我已确认实例、阶段与影响范围" }),
     ).toBeNull();
     expect(screen.queryByRole("button", { name: "创建待执行批次" })).toBeNull();
     expect(path.textContent).toBe("Other path");
@@ -541,7 +541,7 @@ it("keeps an uncertain create frozen until abandonment before creating for anoth
   for (const name of ["Office path", "Other path"]) {
     if (name === "Other path") {
       await userEvent.click(screen.getByRole("button", { name: "放弃本页恢复记录" }));
-      const decision = await screen.findByRole("alertdialog", { name: "放弃核对这次创建？" });
+      const decision = await screen.findByRole("alertdialog", { name: "放弃检查这次创建？" });
       await userEvent.click(within(decision).getByRole("button", { name: "放弃恢复记录" }));
       await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
       expect(sessionStorage.length).toBe(0);
@@ -565,7 +565,7 @@ it("keeps an uncertain create frozen until abandonment before creating for anoth
     );
     await userEvent.click(
       await screen.findByRole("checkbox", {
-        name: "我已核对实例、阶段与影响范围",
+        name: "我已确认实例、阶段与影响范围",
       }),
     );
     await userEvent.click(
@@ -657,8 +657,9 @@ it("labels and aligns populated filters while retaining selected targets and key
 });
 it.for([
   { status: 409, code: "FLEET_REVIEW_CHANGED", expected: changed },
-  { status: 409, code: "UNKNOWN_FUTURE_CONFLICT", expected: uncertain },
-  { status: 422, code: "FLEET_REVIEW_CHANGED", expected: uncertain },
+  { status: 409, code: "UNKNOWN_FUTURE_CONFLICT", expected: legacy },
+  { status: 422, code: "FLEET_REVIEW_CHANGED", expected: legacy },
+  { status: 503, code: "FLEET_REVIEW_CHANGED", expected: uncertain },
 ])(
   "keeps exact typed feedback and recovery for $status / $code",
   async ({ status, code, expected }, context) => {
@@ -690,7 +691,7 @@ it.for([
       dialog.getByRole("button", { name: "预览影响与差异" }),
     );
     await scenario.click(() =>
-      dialog.findByRole("checkbox", { name: "我已核对实例、阶段与影响范围" }),
+      dialog.findByRole("checkbox", { name: "我已确认实例、阶段与影响范围" }),
     );
     await scenario.click(() =>
       dialog.getByRole("button", { name: "创建待执行批次" }),
@@ -700,14 +701,18 @@ it.for([
     expect(
       dialog.queryByText(expected === changed ? legacy : changed),
     ).toBeNull();
-    expect(dialog.queryByRole("button", { name: "创建待执行批次" })).toBeNull();
-    if (expected === changed) {
+    if (expected === legacy) {
+      expect(dialog.getByRole("button", { name: "创建待执行批次" })).toBeTruthy();
+      expect(sessionStorage.length).toBe(0);
+    } else if (expected === changed) {
+      expect(dialog.queryByRole("button", { name: "创建待执行批次" })).toBeNull();
       expect(dialog.getByRole("checkbox", { name: "选择实例 Office core" }).getAttribute("aria-checked")).toBe("true");
       const preview = dialog.getByRole("button", { name: "预览影响与差异", description: new RegExp(changed) });
       await waitFor(() => expect(document.activeElement).toBe(preview));
       expect(sessionStorage.length).toBe(0);
-      expect(dialog.queryByRole("checkbox", { name: "我已核对实例、阶段与影响范围" })).toBeNull();
+      expect(dialog.queryByRole("checkbox", { name: "我已确认实例、阶段与影响范围" })).toBeNull();
     } else {
+      expect(dialog.queryByRole("button", { name: "创建待执行批次" })).toBeNull();
       expect(dialog.queryByRole("checkbox", { name: "选择实例 Office core" })).toBeNull();
       expect(dialog.queryByRole("button", { name: "预览影响与差异" })).toBeNull();
       const lookup = dialog.getByRole("button", { name: "查询该次结果" });
@@ -738,19 +743,19 @@ it("explains known attempt codes before raw detail without implying superseded w
     ],
     [
       "enrollment_changed",
-      "该实例的节点授权已变化、过期或撤销。请核对授权后重新计划。",
+      "该实例的节点授权已变化、过期或撤销。请检查授权后重新计划。",
     ],
     [
       "desired_superseded_review_required",
-      "此实例已有后续变更。请核对当前实例和批次状态。",
+      "此实例已有后续变更。请检查当前实例和批次状态。",
     ],
     [
       "previous_stage_no_longer_current",
-      "前一阶段的当前状态需要重新核对。请确认后再继续。",
+      "前一阶段的当前状态需要重新检查。请确认后再继续。",
     ],
     [
       "target_unsupported",
-      "此实例无法安全执行已核对的操作。请核对支持的能力和当前版本。",
+      "此实例无法安全执行已检查的操作。请检查支持的能力和当前版本。",
     ],
   ];
   const batch = {
@@ -838,9 +843,9 @@ it("explains known attempt codes before raw detail without implying superseded w
 
 it.each([
   ["unknown", true, "有实例结果未确认，请先查看实际运行状态。"],
-  ["superseded", true, "有实例已被后续变更替代，请核对当前配置。"],
+  ["superseded", true, "有实例已被后续变更替代，请检查当前配置。"],
   ["unsupported", false, "有实例不支持此操作，请查看目标详情。"],
-  ["future-status", true, "有实例状态无法识别，请刷新进度并核对实际运行状态。"],
+  ["future-status", true, "有实例状态无法识别，请刷新进度并检查实际运行状态。"],
   ["queued", true, "有实例已提交，等待节点确认。"],
   ["pending", true, "有实例已提交，等待节点确认。"],
 ] as const)(
@@ -941,7 +946,7 @@ it("opens a verified created batch only after an explicit progress action", asyn
   await mount(<FleetPlanForm inventory={inventory} history={[]} initialDeploymentId="path"
     initialTargetIds={["core"]} onClose={() => {}} onCreated={created} />);
   await userEvent.click(screen.getByRole("button", { name: "预览影响与差异" }));
-  await userEvent.click(await screen.findByRole("checkbox", { name: "我已核对实例、阶段与影响范围" }));
+  await userEvent.click(await screen.findByRole("checkbox", { name: "我已确认实例、阶段与影响范围" }));
   await userEvent.click(screen.getByRole("button", { name: "创建待执行批次" }));
   await screen.findByText("批次已创建", { exact: true });
   expect(created).not.toHaveBeenCalled();
@@ -1072,7 +1077,7 @@ for (const refreshState of ["pending", "failed", "changed"] as const) {
     if (refreshState === "changed")
       await act(async () => finishRefresh(json({ ...batch, targets: [{ ...batch.targets[0], status: "failed" }] })));
     await scenario.click(() => screen.getByRole("button", { name: "确认执行" }));
-    await screen.findByText("批次进度尚未核对。请取消，刷新进度后重新确认。");
+    await screen.findByText("批次进度尚未检查。请取消，刷新进度后重新确认。");
     expect(writes).toBe(0);
     await scenario.click(() => within(screen.getByRole("alertdialog")).getByRole("button", { name: "取消" }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());

@@ -281,7 +281,7 @@ for (const width of [390, 1440]) {
         exact: true,
       });
       const check = form.getByRole("button", {
-        name: "核对当前设置",
+        name: "刷新当前设置",
         exact: true,
       });
       const focusSamples: unknown[] = [];
@@ -419,7 +419,7 @@ for (const width of [390, 1440]) {
           name,
         ]);
         await expect(form).toContainText(
-          "无法核对当前平台设置。当前输入已保留，请重试核对。",
+          "无法获取当前平台设置。当前输入已保留，请重试刷新。",
         );
         await expect(name).toHaveValue(submitted);
         await expect(domain).toHaveValue(domainDraft);
@@ -453,8 +453,8 @@ for (const width of [390, 1440]) {
         ]);
         await expect(form.getByRole("status")).toHaveText(
           outcome === "malformed"
-            ? "已核对当前平台设置，当前修改尚未保存"
-            : "已核对当前平台设置",
+            ? "已刷新当前平台设置，当前修改尚未保存"
+            : "已刷新当前平台设置",
         );
         await expect(
           page.getByText("平台设置已保存", { exact: true }),

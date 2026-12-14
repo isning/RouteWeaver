@@ -83,7 +83,7 @@ describe.each([false, true])(
       );
       expect(
         screen.getByText(
-          "纯节点订阅仅交付连接；本摘要未比较节点及连接设置。",
+          "纯节点订阅仅导出节点；本摘要未比较节点及连接设置。",
         ),
       ).toBeTruthy();
       expect(screen.queryByText("直连")).toBeNull();

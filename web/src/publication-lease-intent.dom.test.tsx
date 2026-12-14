@@ -128,14 +128,6 @@ function setup(withSession = false, lookupGate?: Promise<unknown>) {
         return json(saved);
       }
       if (path.endsWith("/office/validate")) {
-        if (new Headers(init?.headers).get("If-Match") !== saved.revisionToken)
-          return json(
-            {
-              code: "SERVER_DRAFT_CHANGED",
-              detail: "saved forwarding path changed",
-            },
-            409,
-          );
         const checked = {
           valid: true,
           diagnostics: [],

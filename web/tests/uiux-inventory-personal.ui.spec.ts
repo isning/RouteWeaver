@@ -100,7 +100,7 @@ for (const width of [1440, 390]) for (const [route, title] of routes) {
             const viewport = content.getByRole("region", { name: "表格滚动区域", exact: true });
             const delivery = resourceRow.getByRole("cell").filter({ has: page.getByText("随配置打包", { exact: true }) });
             const visibility = resourceRow.getByRole("cell", { name: "私有", exact: true });
-            await inventory.wheelColumns(viewport, [viewport.getByRole("columnheader", { name: "文件交付", exact: true }), delivery, visibility]);
+            await inventory.wheelColumns(viewport, [viewport.getByRole("columnheader", { name: "加载方式", exact: true }), delivery, visibility]);
             await inventory.capture("list-delivery", "populated", "Real horizontal wheel reveals the complete accepted-file delivery/size and private visibility cells; no file bytes or download URL exposed");
             const actions = resourceRow.getByRole("group", { name: `${names.resource} 的操作`, exact: true });
             await inventory.wheelColumns(viewport, [actions]);

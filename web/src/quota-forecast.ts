@@ -20,8 +20,8 @@ export function quotaForecastText(
     overview.accountingPending ||
     !Number.isSafeInteger(overview.quotaBytes) ||
     overview.quotaBytes <= 0 ||
-    !Number.isSafeInteger(overview.usage.weightedBytes) ||
-    overview.usage.weightedBytes < 0
+    !Number.isSafeInteger(overview.usage?.weightedBytes) ||
+    overview.usage!.weightedBytes < 0
   )
     return null;
   const remaining = bytes(forecast.remainingBytes);

@@ -484,7 +484,7 @@ for (const width of [1440, 390]) {
       await page.keyboard.press("Enter");
       const dialog = page.getByRole("dialog", { name: title });
       await expect(dialog.getByText(cachedBody, { exact: true })).toBeVisible();
-      await expect(dialog.getByText("正在核对消息，当前显示上次读取内容。", { exact: true })).toBeVisible();
+      await expect(dialog.getByText("正在刷新消息，当前显示上次读取内容。", { exact: true })).toBeVisible();
       releaseFailure();
       const failure = dialog.getByText("消息刷新失败，当前显示上次读取内容。", { exact: true });
       await expect(failure).toBeInViewport({ ratio: 1 });
@@ -503,7 +503,7 @@ for (const width of [1440, 390]) {
       await page.screenshot({ path: info.outputPath(`inbox-list-refresh-failed-controlled-${width}.png`), animations: "disabled" });
       await page.keyboard.press("Enter");
       await expect.poll(() => reads).toBe(4);
-      await expect(dialog.getByText("正在核对消息，当前显示上次读取内容。", { exact: true })).toBeVisible();
+      await expect(dialog.getByText("正在刷新消息，当前显示上次读取内容。", { exact: true })).toBeVisible();
       await expect(dialog.getByText(cachedBody, { exact: true })).toBeVisible();
       releaseRecovery();
       await expect(dialog.getByText(recoveredBody, { exact: true })).toBeInViewport({ ratio: 1 });

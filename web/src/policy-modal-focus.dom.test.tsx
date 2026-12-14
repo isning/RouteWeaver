@@ -792,7 +792,7 @@ const saved: Service = {
   },
 };
 const proposed: Service = { ...saved, quotaBytes: 100 * 1024 ** 3 };
-const consent = "我已核对本次授权变更";
+const consent = "我已确认本次授权变更";
 type Variant = "resource" | "affected" | "zero";
 const entitlementChange = {
   entitlement: {
@@ -906,6 +906,34 @@ async function openActual(
     )!,
   };
 }
+
+function withGuardedPreview(rawBody: unknown, result: Record<string, unknown>) {
+  if ("guard" in result || "resource" in result) return result;
+  const body = typeof rawBody === "string" ? JSON.parse(rawBody) : (rawBody as { change?: Record<string, any> } | undefined);
+  const ch = body?.change ?? (body as Record<string, any> | undefined);
+  if (ch?.service) {
+    const svc = {
+      onlineIpLimit: 0, connectionLimit: 0, entryRateBps: 0, routeIds: [],
+      ...ch.service,
+      cycle: { anchor: "2026-01-01T00:00:00Z", timezone: "UTC+8", ...ch.service.cycle },
+    };
+    return { ...result, guard: "opened-record", resource: { target: { kind: "service", id: svc.id }, before: { service: svc }, after: { service: svc } } };
+  }
+  if (ch?.group) {
+    const grp = { ...ch.group, memberIds: [...new Set(ch.group.memberIds ?? [])].sort() };
+    return { ...result, guard: "opened-record", resource: { target: { kind: "group", id: grp.id }, before: { group: grp }, after: { group: grp } } };
+  }
+  if (ch?.entitlement) {
+    const ent = {
+      paused: false,
+      ...ch.entitlement,
+      cycle: { anchor: "2026-01-01T00:00:00Z", timezone: "UTC+8", ...ch.entitlement.cycle },
+    };
+    return { ...result, guard: "opened-record", resource: { target: { kind: "entitlement", id: ent.userId }, before: { entitlement: ent }, after: { entitlement: ent } } };
+  }
+  return result;
+}
+
 function transport(deferApply = false, variant: Variant = "resource") {
   const fixture = serviceEditFixture(saved, "opened-modal");
   let complete: (value: Response) => void = () => {};
@@ -931,11 +959,11 @@ function transport(deferApply = false, variant: Variant = "resource") {
               affected: [],
               blockers: [],
             })
-          : {
+          : withGuardedPreview(body, {
               revision: "modal-reviewed",
               affected: variant === "affected" ? affected : [],
               blockers: [],
-            },
+            }),
       );
     if (path === "/api/access-policy/apply")
       return deferApply ? pending : json({});
@@ -1053,8 +1081,8 @@ it.for(["resource", "affected", "zero"] as const)(
         variant === "resource"
           ? within(dialog).getByText("方案标识", { selector: "summary" })
           : variant === "affected"
-            ? within(dialog).getByRole("checkbox", { name: "显示完整授权" })
-            : within(dialog).getByRole("button", { name: "授权规则" });
+            ? within(dialog).getByText("查看完整成员与标识", { selector: "summary" })
+            : within(dialog).getByRole("button", { name: "查看个人设置变更" });
       const agreement = within(dialog).getByRole("checkbox", { name: consent });
       body.scrollTop = 22;
       focus(first);
@@ -1066,7 +1094,7 @@ it.for(["resource", "affected", "zero"] as const)(
       if (variant === "resource")
         expect(first.parentElement!.hasAttribute("open")).toBe(false);
       if (variant === "affected") {
-        expect(first.getAttribute("aria-checked")).toBe("false");
+        expect(within(dialog).getByRole("checkbox", { name: "显示完整授权" }).getAttribute("aria-checked")).toBe("false");
         expect(
           within(
             within(dialog).getByRole("navigation", { name: "分页" }),
@@ -1074,7 +1102,7 @@ it.for(["resource", "affected", "zero"] as const)(
         ).toBeGreaterThan(0);
       }
       if (variant === "zero")
-        expect(first.getAttribute("aria-expanded")).toBe("true");
+        expect(within(dialog).getByRole("button", { name: "授权规则" }).getAttribute("aria-expanded")).toBe("true");
       await owner.click(() => agreement);
       await waitFor(() => expect(update.matches(":disabled")).toBe(true));
       owner.assertActive();
@@ -1094,13 +1122,10 @@ it.for(["resource", "affected", "zero"] as const)(
       expect(writes).toEqual([
         {
           path: "/api/access-policy/preview",
-          body:
-            variant === "resource"
-              ? {
-                  change,
-                  precondition: { exists: true, revision: "opened-modal" },
-                }
-              : change,
+          body: {
+            change,
+            precondition: { exists: true, revision: "opened-modal" },
+          },
         },
         {
           path: "/api/access-policy/apply",

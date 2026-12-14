@@ -96,9 +96,9 @@ for (const width of [1440, 390]) {
     raw.value.programs[0].futureSourceSetting = { raw: " 007 ", enabled: false };
     await raw.field.fill(JSON.stringify(raw.value, null, 2));
     await finishJSONTask(page, raw.dialog, "应用到草稿");
-    const sourceTrigger = editor.getByRole("button", { name: `核对入口来源 ${names.listener} 用户入口 1`, exact: true });
+    const sourceTrigger = editor.getByRole("button", { name: `检查入口来源 ${names.listener} 用户入口 1`, exact: true });
     await sourceTrigger.click();
-    let source = page.getByRole("dialog", { name: "核对用户入口", exact: true });
+    let source = page.getByRole("dialog", { name: "检查用户入口", exact: true });
     await expect(source.getByRole("button", { name: "管理此账号的入口", exact: true })).toBeEnabled();
     await capture(page, info, source, "verified-principal-source");
     await page.keyboard.press("Escape");
@@ -108,7 +108,7 @@ for (const width of [1440, 390]) {
     expect(mutations).toEqual([]);
 
     await sourceTrigger.click();
-    source = page.getByRole("dialog", { name: "核对用户入口", exact: true });
+    source = page.getByRole("dialog", { name: "检查用户入口", exact: true });
     await source.getByRole("button", { name: "管理此账号的入口", exact: true }).click();
     const entries = page.getByRole("dialog", { name: `${account.name} 的平台入口`, exact: true });
     const row = entries.getByRole("listitem", { name: names.line, exact: true });
@@ -203,12 +203,12 @@ for (const width of [1440, 390]) {
     // Stop-delivery uses the same source workflow but does not rewrite the
     // deployment. It still conservatively fences the captured editor draft.
     await sourceTrigger.click();
-    source = page.getByRole("dialog", { name: "核对用户入口", exact: true });
+    source = page.getByRole("dialog", { name: "检查用户入口", exact: true });
     await source.getByRole("button", { name: "管理此账号的入口", exact: true }).click();
-    await row.getByRole("button", { name: "停止交付", exact: true }).click();
-    const stop = page.getByRole("alertdialog", { name: `停止交付「${names.line}」？`, exact: true });
+    await row.getByRole("button", { name: "停用分发", exact: true }).click();
+    const stop = page.getByRole("alertdialog", { name: `停用分发「${names.line}」？`, exact: true });
     const stopped = page.waitForResponse(response => response.url().endsWith(`/api/users/${accountId}/entries/source-entry`) && response.request().method() === "DELETE");
-    await stop.getByRole("button", { name: "停止交付", exact: true }).click();
+    await stop.getByRole("button", { name: "停用分发", exact: true }).click();
     expect((await stopped).status()).toBe(200);
     await expect(row.getByText("已撤销", { exact: true })).toBeVisible();
     await expect(page.locator('[role="alertdialog"]')).toHaveCount(0);

@@ -115,7 +115,7 @@ it.each(["failed", "mismatched", "foreign", "missing-revision"])(
       if (init?.method) {
         writes.push({ path, method: init.method, value: JSON.parse(String(init.body)), headers: new Headers(init.headers) });
         if (writes.length === 1) throw new TypeError("Synthetic response lost after commit");
-        if (writes.length === 2) return json({ detail: "Source already exists", code: "SOURCE_CREATION_CONFLICT" }, 412);
+        if (writes.length === 2) return json({ detail: "Source already exists" }, 409);
         return json({ ...writes[2].value, revision: "saved-r3" });
       }
       reads.push(path);
@@ -141,7 +141,7 @@ it.each(["failed", "mismatched", "foreign", "missing-revision"])(
     for (const write of writes) {
       expect(write.method).toBe("POST");
       expect(write.path).toBe("/api/me/sources");
-      expect(write.headers.get("If-None-Match")).toBe("*");
+      expect(write.headers.has("If-None-Match")).toBe(false);
       expect(write.value.revision).toBeUndefined();
     }
     expect(writes[0].value.id).toBe(writes[1].value.id);

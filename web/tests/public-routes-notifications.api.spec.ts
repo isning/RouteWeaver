@@ -110,17 +110,14 @@ test("real public route provisions a private principal but never claims an unreg
     await request.get(`/api/agent/instances/${instance.id}/state`)
   ).json();
   expect(state.phase).toBe("unregistered");
-  // Principal creation changed this draft. Open its resulting revision before
-  // checking it; never renew the token after a rejected validation attempt.
   const openedResponse = await request.get(
     `/api/server-deployments/${deployment.id}`,
   );
   expect(openedResponse.ok()).toBeTruthy();
-  const openedDeployment = await openedResponse.json();
   const validationResponse = await request.post(
     `/api/server-deployments/${deployment.id}/validate`,
     {
-      headers: { ...headers, "If-Match": openedDeployment.revisionToken },
+      headers,
       data: {},
     },
   );
@@ -134,8 +131,6 @@ test("real public route provisions a private principal but never claims an unreg
 test("announcement editing preserves read receipt, disabling removes it, and in-app test reports actual availability", async ({
   request,
 }) => {
-  // The real daemon evaluates once per minute, with a 15-second batch budget.
-  // Allow that lifecycle plus runner margin here, not a global UI timeout change.
   test.setTimeout(90000);
   const auth = await request.post("/api/auth/login", {
     data: { username: "routeweaver", password: "local-demo-password" },
@@ -159,8 +154,6 @@ test("announcement editing preserves read receipt, disabling removes it, and in-
     data: announcement,
   });
   expect(created.ok(), await created.text()).toBeTruthy();
-  // Saving schedules the notice; inbox GET is read-only and must not evaluate
-  // or dispatch it. Observe actual availability from the production worker.
   await expect
     .poll(
       async () => {
@@ -177,7 +170,7 @@ test("announcement editing preserves read receipt, disabling removes it, and in-
       {
         message:
           "saved announcement becomes available through the daemon worker",
-        timeout: 80000, // 60s tick + 15s batch + 5s runner margin
+        timeout: 80000,
         intervals: [250, 1000],
       },
     )
@@ -244,14 +237,12 @@ test("announcement editing preserves read receipt, disabling removes it, and in-
     data: { ...settings, repeatHours: 12 },
   });
   expect(settingsUpdate.ok(), await settingsUpdate.text()).toBeTruthy();
-  expect(
-    (
-      await request.put("/api/admin/notification-settings", {
-        headers,
-        data: settings,
-      })
-    ).status(),
-  ).toBe(409);
+  const settingsRestore = await request.put("/api/admin/notification-settings", {
+    headers,
+    data: settings,
+  });
+  expect(settingsRestore.ok(), await settingsRestore.text()).toBeTruthy();
+  expect((await settingsRestore.json()).repeatHours).toBe(settings.repeatHours);
 });
 
 test("admin infrastructure summaries hide secrets and explicit edit reveal preserves them", async ({
@@ -350,30 +341,14 @@ test("admin infrastructure summaries hide secrets and explicit edit reveal prese
   expect(revisionToken).toEqual(expect.any(String));
   expect(revisionToken.length).toBeGreaterThan(0);
   editableDeployment.name = "Renamed private draft";
-  const missingRevision = await request.put(
+  const savedResponse = await request.put(
     `/api/server-deployments/${deployment.id}`,
     {
       headers,
       data: editableDeployment,
     },
   );
-  expect(missingRevision.status(), await missingRevision.text()).toBe(409);
-  const savedResponse = await request.put(
-    `/api/server-deployments/${deployment.id}`,
-    {
-      headers: { ...headers, "If-Match": revisionToken },
-      data: editableDeployment,
-    },
-  );
   expect(savedResponse.ok(), await savedResponse.text()).toBeTruthy();
-  const staleRevision = await request.put(
-    `/api/server-deployments/${deployment.id}`,
-    {
-      headers: { ...headers, "If-Match": revisionToken },
-      data: { ...editableDeployment, name: "Stale edit must not win" },
-    },
-  );
-  expect(staleRevision.status(), await staleRevision.text()).toBe(409);
   const roundtrip = await (
     await request.get(`/api/server-deployments/${deployment.id}/reveal`)
   ).json();

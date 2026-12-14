@@ -22,7 +22,7 @@ it("shows the worker's completed and pending intervals without guessing a runnin
   }));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><BackupScheduleProgress /></QueryClientProvider>);
-  expect(await screen.findByText("待交付周期")).toBeTruthy();
+  expect(await screen.findByText("待发送周期")).toBeTruthy();
   expect(screen.getByText(dateLabel(pending))).toBeTruthy();
   expect(screen.getByText("最近成功的备份周期")).toBeTruthy();
   expect(screen.getByText(dateLabel(complete))).toBeTruthy();
@@ -48,5 +48,5 @@ it("saves a changed interval and pause state without touching the pending backup
   await user.type(screen.getByRole("textbox", { name: "备份周期（分钟）" }), "30");
   await user.click(screen.getByRole("button", { name: "保存备份计划" }));
   await waitFor(() => expect(writes).toEqual([{ paused: true, intervalMinutes: 30 }]));
-  expect(screen.getByText("待交付周期")).toBeTruthy();
+  expect(screen.getByText("待发送周期")).toBeTruthy();
 });

@@ -121,7 +121,7 @@ for (const width of [1440, 390]) {
 
     const failed = context(page, testTitle, "发送失败", "邮件");
     const consequence = failed.getByText("已停止自动重试。接收方是否已接收尚未确认。");
-    const nextStep = failed.getByText("请先核对接收方记录，再决定是否在“提醒与渠道”发送新的测试。");
+    const nextStep = failed.getByText("请先检查接收方记录，再决定是否在“提醒与渠道”发送新的测试。");
     await fitsContext(page, failed, [failed.getByText(testTitle, { exact: true }), failed.getByText("邮件", { exact: true }), failed.getByText("发送失败", { exact: true }), consequence, nextStep]);
     await expect(failed.getByText(/下次尝试/)).toHaveCount(0);
     await expect(failed.getByText(exhausted, { exact: true })).not.toBeVisible();
@@ -137,11 +137,11 @@ for (const width of [1440, 390]) {
     await expect(summary).toBeFocused();
 
     const cancelled = context(page, testTitle, "已取消", "邮件");
-    const cancellation = cancelled.getByText("渠道设置或发送许可已变更。请在“提醒与渠道”核对设置，需要验证时另行发送测试。");
+    const cancellation = cancelled.getByText("渠道设置或发送许可已变更。请在“提醒与渠道”检查设置，需要验证时另行发送测试。");
     await expect(cancellation).toBeVisible();
     await expect(cancelled.getByText(/下次尝试/)).toHaveCount(0);
     const ineligibleNotice = context(page, announcementTitle, "已取消", "站内");
-    const eligibility = ineligibleNotice.getByText("接收对象或有效期已不符合发送条件。请核对通知的接收对象与有效期。");
+    const eligibility = ineligibleNotice.getByText("接收对象或有效期已不符合发送条件。请检查通知的接收对象与有效期。");
     await fitsContext(page, ineligibleNotice, [ineligibleNotice.getByText(announcementTitle, { exact: true }), ineligibleNotice.getByText("站内", { exact: true }), ineligibleNotice.getByText("已取消", { exact: true }), eligibility]);
     await capture(page, info, "cancelled", width, ineligibleNotice);
 

@@ -185,8 +185,8 @@ func TestMihomoProfileImportMapsOwnedRuleProvider(t *testing.T) {
 	user := inviteClient(t, s, srv, "mihomo-profile-import-ruleset")
 	upload := map[string]any{
 		"resource": map[string]any{
-			"id": "accepted-private-rules", "name": "Private rules", "format": "mihomo-text",
-			"behavior": "domain", "updatePolicy": "follow",
+			"id": "accepted-private-rules", "name": "Private rules", "updatePolicy": "follow",
+			"formats": []any{map[string]any{"format": "mihomo-text", "behavior": "domain"}},
 		},
 		"contentBase64": base64.StdEncoding.EncodeToString([]byte("example.org\n")),
 	}
@@ -330,7 +330,7 @@ rules:
 	code, imported, raw = req(t, user.c, "POST", srv.URL+"/api/me/profiles/import/mihomo", user.csrf, map[string]any{
 		"name": "Imported", "content": content, "resources": map[string]string{"private": "remote-manifest"},
 	})
-	if code != http.StatusOK || imported["profile"].(map[string]any)["ir"].(map[string]any)["resources"].([]any)[0].(map[string]any)["location"] != "remote" {
+	if code != http.StatusOK || imported["profile"].(map[string]any)["ir"].(map[string]any)["resources"].([]any)[0].(map[string]any)["formats"].([]any)[0].(map[string]any)["location"] != "remote" {
 		t.Fatalf("remote rule refresh settings were not preserved: %d %s", code, raw)
 	}
 }
@@ -424,7 +424,7 @@ func TestSingBoxProfileImportMapsOwnedRuleSet(t *testing.T) {
 	user := inviteClient(t, s, srv, "singbox-profile-import-ruleset")
 	file := `{"version":3,"rules":[{"domain_suffix":["example.org"]}]}`
 	code, _, raw := req(t, user.c, "POST", srv.URL+"/api/me/resources/import", user.csrf, map[string]any{
-		"resource":      map[string]any{"id": "accepted-singbox-rules", "name": "Example domains", "format": "sing-box-source", "updatePolicy": "pinned"},
+		"resource":      map[string]any{"id": "accepted-singbox-rules", "name": "Example domains", "updatePolicy": "pinned", "formats": []any{map[string]any{"format": "sing-box-source"}}},
 		"contentBase64": base64.StdEncoding.EncodeToString([]byte(file)),
 	})
 	if code != http.StatusCreated {

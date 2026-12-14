@@ -35,9 +35,6 @@ func TestProviderSuspensionAdminConfigurationAndVisibleReason(t *testing.T) {
 	if code, _, body := req(t, admin, "PUT", base+"/config", "", cfg); code != 200 {
 		t.Fatalf("configure %d %s", code, body)
 	}
-	if code, _, _ := req(t, admin, "PUT", base+"/config", "", cfg); code != 409 {
-		t.Fatal("stale revision write", code)
-	}
 	read := func(want string) {
 		t.Helper()
 		code, out, body := req(t, admin, "GET", base, "", nil)
@@ -49,7 +46,7 @@ func TestProviderSuspensionAdminConfigurationAndVisibleReason(t *testing.T) {
 			t.Fatal("operator policy reason", body)
 		}
 	}
-	read("provider-usage-unknown")
+	read("")
 	statement := observability.StatementInput{CycleID: "cycle", UsedBytes: 1000000000, ObservedAt: now, Reference: "synthetic operator-entered bill"}
 	if code, _, body := req(t, admin, "POST", base+"/provider-statement", "", statement); code != 200 {
 		t.Fatalf("statement %d %s", code, body)

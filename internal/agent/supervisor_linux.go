@@ -94,6 +94,36 @@ func processLeaderZombie(pid int) bool {
 	return len(fields) > 0 && (fields[0] == "Z" || fields[0] == "X")
 }
 
+func (s *ProcessSupervisor) waitLeaderGroupAbsent(pid int) (bool, error) {
+	// A zombie leader still makes kill(-pgid, 0) succeed until cmd.Wait
+	// reaps it. Wait only for proven group disappearance, never interpret
+	// an existing group as safe or send a group signal. A real descendant
+	// still blocks after the bounded reaping grace period.
+	zombieDeadline := time.Now().Add(time.Second)
+	postReapDeadline := time.Time{}
+	for {
+		groupErr := syscall.Kill(-pid, 0)
+		if errors.Is(groupErr, syscall.ESRCH) {
+			return false, nil
+		}
+		if groupErr != nil && !errors.Is(groupErr, syscall.EPERM) {
+			return false, groupErr
+		}
+		now := time.Now()
+		if processLeaderZombie(pid) && now.Before(zombieDeadline) {
+			time.Sleep(time.Millisecond)
+			continue
+		}
+		if postReapDeadline.IsZero() {
+			postReapDeadline = now.Add(100 * time.Millisecond)
+		}
+		if !now.Before(postReapDeadline) {
+			return false, errors.New("owned group has unobserved descendants")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
 func (s *ProcessSupervisor) matches(p processRecord) (bool, error) {
 	if p.Pending {
 		return false, ErrUnknownRuntime
@@ -113,33 +143,7 @@ func (s *ProcessSupervisor) matches(p processRecord) (bool, error) {
 		return false, err
 	}
 	if !alive {
-		// A zombie leader still makes kill(-pgid, 0) succeed until cmd.Wait
-		// reaps it. Wait only for proven group disappearance, never interpret
-		// an existing group as safe or send a group signal. A real descendant
-		// still blocks after the bounded reaping grace period.
-		zombieDeadline := time.Now().Add(time.Second)
-		postReapDeadline := time.Time{}
-		for {
-			groupErr := syscall.Kill(-p.PID, 0)
-			if errors.Is(groupErr, syscall.ESRCH) {
-				return false, nil
-			}
-			if groupErr != nil && !errors.Is(groupErr, syscall.EPERM) {
-				return false, groupErr
-			}
-			now := time.Now()
-			if processLeaderZombie(p.PID) && now.Before(zombieDeadline) {
-				time.Sleep(time.Millisecond)
-				continue
-			}
-			if postReapDeadline.IsZero() {
-				postReapDeadline = now.Add(100 * time.Millisecond)
-			}
-			if !now.Before(postReapDeadline) {
-				return false, errors.New("owned group has unobserved descendants")
-			}
-			time.Sleep(time.Millisecond)
-		}
+		return s.waitLeaderGroupAbsent(p.PID)
 	}
 	resolved, err := filepath.EvalSymlinks(s.checker.binary)
 	if err != nil {
@@ -150,6 +154,9 @@ func (s *ProcessSupervisor) matches(p processRecord) (bool, error) {
 		return false, errors.New("owned process identity changed; no signal sent")
 	}
 	group, err := syscall.Getpgid(p.PID)
+	if processLookupAbsent(err) {
+		return s.waitLeaderGroupAbsent(p.PID)
+	}
 	if err != nil {
 		return false, err
 	}
@@ -213,6 +220,19 @@ func (s *ProcessSupervisor) Stop(ctx context.Context, root string) error {
 	// Signals can never retarget a recycled PID or process group.
 	pidfd, err := unix.PidfdOpen(p.PID, 0)
 	if err != nil {
+		if processLookupAbsent(err) {
+			alive, matchErr := s.matches(p)
+			if matchErr != nil {
+				return matchErr
+			}
+			if !alive {
+				if !p.Absent {
+					p.Absent = true
+					return writeJSON(processFile(root), p)
+				}
+				return nil
+			}
+		}
 		return errors.New("stable process handle unavailable; no signal sent")
 	}
 	defer unix.Close(pidfd)
@@ -361,49 +381,22 @@ func (s *ProcessSupervisor) CleanupStale(ctx context.Context, root string) error
 				if (p.StartTicks == "" || p.StartTicks == start) &&
 					(normalizedExe == resolved || (p.Executable != "" && normalizedExe == p.Executable)) {
 					pidfd, fdErr := unix.PidfdOpen(p.PID, 0)
-					if fdErr != nil {
+					if fdErr != nil && !processLookupAbsent(fdErr) {
 						return fdErr
 					}
-					_ = unix.PidfdSendSignal(pidfd, syscall.SIGTERM, nil, 0)
-					stopGrace := s.options.StopTimeout
-					if stopGrace <= 0 || stopGrace > 2*time.Second {
-						stopGrace = 2 * time.Second
-					}
-					deadline := time.Now().Add(stopGrace)
-					for time.Now().Before(deadline) {
-						if err := ctx.Err(); err != nil {
-							unix.Close(pidfd)
-							return err
+					if fdErr == nil {
+						_ = unix.PidfdSendSignal(pidfd, syscall.SIGTERM, nil, 0)
+						stopGrace := s.options.StopTimeout
+						if stopGrace <= 0 || stopGrace > 2*time.Second {
+							stopGrace = 2 * time.Second
 						}
-						_, _, stillAlive, checkErr := processIdentity(p.PID)
-						if checkErr != nil {
-							unix.Close(pidfd)
-							return checkErr
-						}
-						if !stillAlive {
-							break
-						}
-						select {
-						case <-ctx.Done():
-							unix.Close(pidfd)
-							return ctx.Err()
-						case <-time.After(10 * time.Millisecond):
-						}
-					}
-					_, _, stillAlive, checkErr := processIdentity(p.PID)
-					if checkErr != nil {
-						unix.Close(pidfd)
-						return checkErr
-					}
-					if stillAlive {
-						_ = unix.PidfdSendSignal(pidfd, syscall.SIGKILL, nil, 0)
-						killDeadline := time.Now().Add(time.Second)
-						for time.Now().Before(killDeadline) {
+						deadline := time.Now().Add(stopGrace)
+						for time.Now().Before(deadline) {
 							if err := ctx.Err(); err != nil {
 								unix.Close(pidfd)
 								return err
 							}
-							_, _, stillAlive, checkErr = processIdentity(p.PID)
+							_, _, stillAlive, checkErr := processIdentity(p.PID)
 							if checkErr != nil {
 								unix.Close(pidfd)
 								return checkErr
@@ -418,17 +411,46 @@ func (s *ProcessSupervisor) CleanupStale(ctx context.Context, root string) error
 							case <-time.After(10 * time.Millisecond):
 							}
 						}
-					}
-					unix.Close(pidfd)
-					if err := ctx.Err(); err != nil {
-						return err
-					}
-					_, _, stillAlive, checkErr = processIdentity(p.PID)
-					if checkErr != nil {
-						return checkErr
-					}
-					if stillAlive {
-						return ErrUnknownRuntime
+						_, _, stillAlive, checkErr := processIdentity(p.PID)
+						if checkErr != nil {
+							unix.Close(pidfd)
+							return checkErr
+						}
+						if stillAlive {
+							_ = unix.PidfdSendSignal(pidfd, syscall.SIGKILL, nil, 0)
+							killDeadline := time.Now().Add(time.Second)
+							for time.Now().Before(killDeadline) {
+								if err := ctx.Err(); err != nil {
+									unix.Close(pidfd)
+									return err
+								}
+								_, _, stillAlive, checkErr = processIdentity(p.PID)
+								if checkErr != nil {
+									unix.Close(pidfd)
+									return checkErr
+								}
+								if !stillAlive {
+									break
+								}
+								select {
+								case <-ctx.Done():
+									unix.Close(pidfd)
+									return ctx.Err()
+								case <-time.After(10 * time.Millisecond):
+								}
+							}
+						}
+						unix.Close(pidfd)
+						if err := ctx.Err(); err != nil {
+							return err
+						}
+						_, _, stillAlive, checkErr = processIdentity(p.PID)
+						if checkErr != nil {
+							return checkErr
+						}
+						if stillAlive {
+							return ErrUnknownRuntime
+						}
 					}
 				}
 			}

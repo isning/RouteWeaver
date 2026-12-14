@@ -19,53 +19,6 @@ func readEntitlementEditContext(t *testing.T, client *http.Client, base, id stri
 	return context
 }
 
-func TestEntitlementEditHTTPRejectsStaleOpeningAndKeepsLegacyConsumerShape(t *testing.T) {
-	s, srv := makeServer(t)
-	admin := operatorClient()
-	if err := s.PutUser(domain.User{ID: "subject", Name: "Subject", Enabled: true}); err != nil {
-		t.Fatal(err)
-	}
-	ent := service.Entitlement{UserID: "subject", Cycle: service.CyclePolicy{Mode: "monthly", Day: 1, Anchor: time.Date(2026, 1, 1, 0, 0, 0, 123456789, time.UTC), Timezone: "UTC+8"}}
-	if err := putTestEntitlement(s, ent); err != nil {
-		t.Fatal(err)
-	}
-	a, b := readEntitlementEditContext(t, admin, srv.URL, "subject"), readEntitlementEditContext(t, admin, srv.URL, "subject")
-	if a.Effective == nil || a.Effective.UserID != "subject" || a.Record.Entitlement.Cycle.Day != 1 || a.Effective.Entitlement.Cycle.Day != 1 {
-		t.Fatalf("context is not coherent: %+v", a)
-	}
-	b.Record.Entitlement.Cycle.Day = 15
-	code, p, raw := req(t, admin, "POST", srv.URL+"/api/access-policy/preview", "", map[string]any{"change": b.Record, "precondition": b.Precondition})
-	if code != 200 || p["guard"] != "opened-record" || p["resource"] == nil {
-		t.Fatalf("B guarded preview: %d %s", code, raw)
-	}
-	if code, p, raw := req(t, admin, "POST", srv.URL+"/api/access-policy/apply", "", map[string]any{"change": b.Record, "revision": p["revision"]}); code != 200 || p["resource"] != nil || p["guard"] != nil {
-		t.Fatalf("apply contract changed: %d %s", code, raw)
-	}
-	quota := int64(100)
-	a.Record.Entitlement.QuotaOverride = &quota
-	code, p, raw = req(t, admin, "POST", srv.URL+"/api/access-policy/preview", "", map[string]any{"change": a.Record, "precondition": a.Precondition})
-	if code != 409 || p["code"] != "POLICY_EDIT_BASELINE_CHANGED" || p["detail"] != "个人授权已更新。当前草稿尚未保存，请查看最新版本。" || p["revision"] != nil {
-		t.Fatalf("stale full draft not rejected: %d %s", code, raw)
-	}
-	fresh := readEntitlementEditContext(t, admin, srv.URL, "subject")
-	fresh.Record.Entitlement.QuotaOverride = &quota
-	code, _, raw = req(t, admin, "POST", srv.URL+"/api/access-policy/preview", "", map[string]any{"change": fresh.Record, "precondition": fresh.Precondition})
-	var preview service.PolicyPreview
-	if code != 200 || json.Unmarshal([]byte(raw), &preview) != nil || preview.Resource == nil || preview.Resource.Target != (service.PolicyResourceTarget{Kind: "entitlement", ID: "subject"}) || preview.Resource.Before.Entitlement.Cycle.Day != 15 || preview.Resource.After.Entitlement.Cycle.Day != 15 || preview.Resource.After.Entitlement.Cycle.Anchor.Nanosecond() != 123456789 {
-		t.Fatalf("authoritative resource shape: %d %s", code, raw)
-	}
-	if code, p, raw := req(t, admin, "POST", srv.URL+"/api/access-policy/preview", "", fresh.Record); code != 200 || p["resource"] != nil || p["guard"] != nil {
-		t.Fatalf("legacy UI encountered new entitlement resource: %d %s", code, raw)
-	}
-	if code, _, raw := req(t, admin, "POST", srv.URL+"/api/access-policy/apply", "", map[string]any{"change": fresh.Record, "revision": preview.Revision}); code != 200 {
-		t.Fatalf("reconciled apply: %d %s", code, raw)
-	}
-	final := readEntitlementEditContext(t, admin, srv.URL, "subject")
-	if final.Record.Entitlement.Cycle.Day != 15 || *final.Record.Entitlement.QuotaOverride != 100 {
-		t.Fatalf("reconciled save lost current calendar: %+v", final)
-	}
-}
-
 func TestEntitlementCycleEditWithUsageHistoryReturnsReviewBlocker(t *testing.T) {
 	s, srv := makeServer(t)
 	admin := operatorClient()
@@ -92,47 +45,6 @@ func TestEntitlementCycleEditWithUsageHistoryReturnsReviewBlocker(t *testing.T) 
 	current := readEntitlementEditContext(t, admin, srv.URL, "subject")
 	if !current.Record.Entitlement.Cycle.Anchor.Equal(entitlement.Cycle.Anchor) {
 		t.Fatalf("blocked preview changed saved calendar: %+v", current.Record.Entitlement.Cycle)
-	}
-}
-
-func TestEntitlementEditHTTPAbsenceAndEnvelopeCannotDowngrade(t *testing.T) {
-	s, srv := makeServer(t)
-	admin := operatorClient()
-	if err := s.PutUser(domain.User{ID: "subject", Name: "Subject", Enabled: true}); err != nil {
-		t.Fatal(err)
-	}
-	opened := readEntitlementEditContext(t, admin, srv.URL, "subject")
-	if opened.Record != nil || opened.Precondition.Exists || opened.Effective == nil || !opened.Effective.Entitlement.StartsAt.IsZero() || opened.Effective.Entitlement.Cycle.Mode != "none" {
-		t.Fatalf("absence conflated with form seed: %+v", opened)
-	}
-	change := service.PolicyChange{Entitlement: &opened.Effective.Entitlement}
-	for _, test := range []struct {
-		name   string
-		body   any
-		status int
-	}{
-		{"missing precondition", map[string]any{"change": change}, 428},
-		{"null precondition", map[string]any{"change": change, "precondition": nil}, 428},
-		{"missing presence", map[string]any{"change": change, "precondition": map[string]any{"revision": opened.Precondition.Revision}}, 428},
-		{"wrong presence", map[string]any{"change": change, "precondition": service.PolicyEditPrecondition{Exists: true, Revision: opened.Precondition.Revision}}, 409},
-		{"tampered token", map[string]any{"change": change, "precondition": service.PolicyEditPrecondition{Revision: "tampered"}}, 409},
-		{"mixed envelope", map[string]any{"change": change, "precondition": opened.Precondition, "entitlement": change.Entitlement}, 400},
-		{"multiple targets", map[string]any{"change": service.PolicyChange{Entitlement: change.Entitlement, Group: &service.Group{ID: "g"}}, "precondition": opened.Precondition}, 400},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			code, body, raw := req(t, admin, "POST", srv.URL+"/api/access-policy/preview", "", test.body)
-			if code != test.status || body["revision"] != nil {
-				t.Fatalf("guard silently downgraded: %d %s", code, raw)
-			}
-		})
-	}
-	code, body, raw := req(t, admin, "POST", srv.URL+"/api/access-policy/preview", "", map[string]any{"change": change, "precondition": opened.Precondition})
-	if code != 200 || body["guard"] != "opened-record" || body["resource"].(map[string]any)["before"] != nil {
-		t.Fatalf("absent creation review: %d %s", code, raw)
-	}
-	again := readEntitlementEditContext(t, admin, srv.URL, "subject")
-	if again.Record != nil || again.Precondition != opened.Precondition {
-		t.Fatalf("read/preview created entitlement: %+v", again)
 	}
 }
 

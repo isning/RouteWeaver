@@ -263,7 +263,7 @@ func (h *server) planOutputAttribution(owner string, candidate Output, existing 
 			addCompare(store.RecordCompare{Kind: tenantEntryKind, ID: subID, Expected: raw})
 			if oldGrant.PublishedRouteID != "" && !oldGrant.Revoked && oldGrant.SubjectID != "" {
 				if st, err := loadPath(oldGrant.PublishedRouteID); err == nil {
-					if stripPrincipalFromForwardingPath(&st.fp, oldGrant.SubjectID, oldGrant.RouteID) {
+					if stripPrincipalFromForwardingPath(&st.fp, oldGrant.SubjectID, oldGrant.RouteID, oldGrant.TransitCredentials) {
 						st.changed = true
 						st.fp.UpdatedAt = now
 					}
@@ -741,7 +741,7 @@ func (h *server) planOutputAttributionRevocation(owner string, out Output) ([]st
 				}
 			}
 			if st != nil {
-				if stripPrincipalFromForwardingPath(&st.fp, g.SubjectID, g.RouteID) {
+				if stripPrincipalFromForwardingPath(&st.fp, g.SubjectID, g.RouteID, g.TransitCredentials) {
 					st.changed = true
 					st.fp.UpdatedAt = now
 				}
@@ -772,6 +772,15 @@ func (h *server) planOutputAttributionRevocation(owner string, out Output) ([]st
 		compares = append(compares, store.RecordCompare{Kind: "forwarding-paths", ID: pid, Expected: st.raw})
 		if st.changed {
 			writes = append(writes, store.RecordWrite{Kind: "forwarding-paths", ID: pid, Value: st.fp})
+			if st.fp.Enabled && (st.fp.Exposure == "" || st.fp.Exposure == domain.ForwardingPathExposurePublic) {
+				var existingRouteRaw json.RawMessage
+				if err := h.s.Get("published-routes", pid, &existingRouteRaw); err == nil {
+					compares = append(compares, store.RecordCompare{Kind: "published-routes", ID: pid, Expected: existingRouteRaw})
+					writes = append(writes, store.RecordWrite{Kind: "published-routes", ID: pid, Value: st.fp.ToPublishedRoute()})
+				} else if !errors.Is(err, store.ErrNotFound) {
+					return nil, nil, nil, err
+				}
+			}
 			if st.fp.Enabled {
 				for _, hop := range st.fp.Hops {
 					if hop.Kind != domain.PublishedHopManaged || hop.EndpointID == "" {
@@ -798,150 +807,316 @@ func (h *server) planOutputAttributionRevocation(owner string, out Output) ([]st
 // manifests for enrolled CoreInstances affected by a subscription credential
 // addition or revocation, waking connected node agents immediately without
 // failing if an instance is offline or unenrolled.
+func mergeCompiledAndOwnerFences(compiled *compiledInstanceResult, ownerProof *preparedFleet) ([]store.RecordCompare, []store.RecordSetCompare) {
+	seenCompares := map[string]int{}
+	compares := make([]store.RecordCompare, 0, len(ownerProof.Compares)+len(compiled.Compares))
+	addCmp := func(c store.RecordCompare) {
+		if c.Kind == "agent-observations" {
+			c.AllowObservationHeartbeatAdvance = true
+		}
+		k := c.Kind + "\x00" + c.ID
+		if idx, exists := seenCompares[k]; exists {
+			if c.AllowObservationHeartbeatAdvance {
+				compares[idx].AllowObservationHeartbeatAdvance = true
+			}
+			return
+		}
+		seenCompares[k] = len(compares)
+		compares = append(compares, c)
+	}
+	for _, c := range ownerProof.Compares {
+		addCmp(c)
+	}
+	for _, c := range compiled.Compares {
+		addCmp(c)
+	}
+	seenSets := map[string]bool{}
+	sets := make([]store.RecordSetCompare, 0, len(ownerProof.Sets)+len(compiled.Sets))
+	for _, s := range ownerProof.Sets {
+		if !seenSets[s.Kind] {
+			seenSets[s.Kind] = true
+			sets = append(sets, s)
+		}
+	}
+	for _, s := range compiled.Sets {
+		if !seenSets[s.Kind] {
+			seenSets[s.Kind] = true
+			sets = append(sets, s)
+		}
+	}
+	return compares, sets
+}
+
+func clampLeaseToPolicies(leaseExpires time.Time, policies map[string]service.EffectivePolicy) time.Time {
+	for _, pol := range policies {
+		if pol.Entitlement.ExpiresAt != nil && pol.Entitlement.ExpiresAt.Before(leaseExpires) {
+			leaseExpires = *pol.Entitlement.ExpiresAt
+		}
+	}
+	return leaseExpires
+}
+
+// reconcileOutputAttributionIfNeeded transparently re-mints or revokes isolated
+// per-output sub-grants when a ForwardingPath base grant has been rotated or
+// when the profile's ForwardingPath entries were added/removed while the base
+// grants remain active and entitled.
+func (h *server) reconcileOutputAttributionIfNeeded(owner string, out *Output) bool {
+	if out == nil || out.Status != "published" || out.Token == "" {
+		return false
+	}
+	var p Profile
+	if err := h.s.TenantGet(owner, "profiles", out.ProfileID, &p); err != nil {
+		return false
+	}
+	needsReconcile := false
+	eligibleBases := map[string]bool{}
+	seenBase := map[string]bool{}
+	for _, baseID := range p.PlatformEntryIDs {
+		if !domain.ValidID(baseID) || seenBase[baseID] {
+			continue
+		}
+		seenBase[baseID] = true
+		var baseGrant PublicEntryGrant
+		if err := h.s.TenantGet(owner, "platform-entries", baseID, &baseGrant); err != nil || baseGrant.Revoked {
+			return false
+		}
+		if !h.isDynamicForwardingPathBaseGrant(baseGrant) {
+			continue
+		}
+		eligibleBases[baseID] = true
+		if out.Attribution == nil {
+			needsReconcile = true
+			continue
+		}
+		subID, ok := out.Attribution.Grants[baseID]
+		if !ok || !domain.ValidID(subID) {
+			needsReconcile = true
+			continue
+		}
+		var subGrant PublicEntryGrant
+		if err := h.s.TenantGet(owner, "platform-entries", subID, &subGrant); err != nil ||
+			subGrant.Revoked ||
+			subGrant.OutputID != out.ID ||
+			subGrant.OutputRevision != out.Attribution.Revision ||
+			subGrant.RouteID != baseGrant.RouteID ||
+			subGrant.PublishedRouteID != baseGrant.PublishedRouteID {
+			needsReconcile = true
+			continue
+		}
+		var fp domain.ForwardingPath
+		if err := h.s.Get("forwarding-paths", baseGrant.PublishedRouteID, &fp); err != nil || len(fp.Hops) == 0 || !principalExists(fp.Hops[0].Principals, subGrant.SubjectID, subGrant.RouteID) {
+			needsReconcile = true
+		}
+	}
+	if !needsReconcile && out.Attribution != nil {
+		for baseID := range out.Attribution.Grants {
+			if !eligibleBases[baseID] {
+				needsReconcile = true
+				break
+			}
+		}
+	}
+	if !needsReconcile && len(p.PlatformEntryIDs) == 0 && len(out.PlatformDependencies) > 0 && out.PublishedAt != nil && p.UpdatedAt.After(*out.PublishedAt) {
+		needsReconcile = true
+	}
+	if !needsReconcile {
+		return false
+	}
+
+	for attempt := 0; attempt < 3; attempt++ {
+		inputs := newTemplateInputs(h.s)
+		var expected Output
+		if err := inputs.TenantGet(owner, "outputs", out.ID, &expected); err != nil || expected.Status != "published" || expected.Token == "" {
+			return false
+		}
+		attrPlan, err := h.planOutputAttribution(owner, expected, expected.Attribution, inputs)
+		if err != nil {
+			return false
+		}
+		candidate := expected
+		candidate.Attribution = attrPlan.Attribution
+		prepared, err := h.prepareOutputWithAttribution(owner, candidate, inputs, attrPlan.Overlay, attrPlan.BestEffortUnapplied)
+		if err != nil {
+			return false
+		}
+		next := prepared.output
+		next.Token = expected.Token
+		next.TokenDigest = expected.TokenDigest
+		next.DeviceLimit = expected.DeviceLimit
+		next.PublishedAt = expected.PublishedAt
+		next.Revision = expected.Revision
+		next.Status = "published"
+		next.CreationReviewDigest = expected.CreationReviewDigest
+		attrRev := ""
+		if next.Attribution != nil {
+			attrRev = next.Attribution.Revision
+		}
+		allCompares := append(inputs.compares(), attrPlan.ExtraCompares...)
+		err = h.s.CompareOutputWithAttributionAndToken(owner, next.ID, expected, next, "feeds", "", "", owner+"/"+next.ID, attrPlan.ExpectedPolicy, attrRev, attrPlan.NewBindings, allCompares, inputs.sets, attrPlan.ExtraWrites)
+		if err == nil {
+			h.pushForwardingPathInstancesBestEffort(attrPlan.AffectedInstances)
+			*out = next
+			return true
+		}
+		if !errors.Is(err, store.ErrConflict) {
+			return false
+		}
+	}
+	return false
+}
+
 func (h *server) pushForwardingPathInstancesBestEffort(instanceIDs []string) {
 	if len(instanceIDs) == 0 {
 		return
 	}
 	pushed := make([]string, 0, len(instanceIDs))
-	now := time.Now().UTC()
+	seen := map[string]bool{}
 	for _, id := range instanceIDs {
-		if !domain.ValidID(id) {
+		if !domain.ValidID(id) || seen[id] {
 			continue
 		}
-		compiled, err := h.compileInstanceDeployment(id)
-		if err != nil || compiled.Status == "error" || len(compiled.Diagnostics) > 0 || len(compiled.IR.Programs) == 0 || !compiled.Enrolled {
-			continue
-		}
-		ownerProof := &preparedFleet{}
-		ownership, err := h.prepareInstanceOwnership(ownerProof, id, compiled.DeploymentID, "configure")
-		if err != nil {
-			continue
-		}
-		var prevService serviceIntent
-		hasPrevService := false
-		if err := h.s.Get("agent-service-intents", id, &prevService); err == nil && prevService.ID != "" {
-			hasPrevService = true
-		} else if err != nil && !errors.Is(err, store.ErrNotFound) {
-			continue
-		}
-		digest, err := controlprotocol.ArtifactDigest(compiled.Artifacts)
-		if err != nil {
-			continue
-		}
-		revToken, err := auth.Token()
-		if err != nil {
-			continue
-		}
-		opToken, err := auth.Token()
-		if err != nil {
-			continue
-		}
-		leaseSeconds := 3600
-		if hasPrevService && prevService.LeaseSeconds >= 30 && prevService.LeaseSeconds <= 3600 {
-			leaseSeconds = prevService.LeaseSeconds
-		}
-		leaseExpires := now.Add(time.Duration(leaseSeconds) * time.Second)
-		if compiled.Enrollment.ExpiresAt.Before(leaseExpires) {
-			leaseExpires = compiled.Enrollment.ExpiresAt
-		}
-		desired := controlprotocol.Desired{
-			Action:      "configure",
-			Scope:       compiled.Enrollment.Scope,
-			AdapterID:   compiled.Instance.AdapterID,
-			CoreVersion: compiled.Instance.Version,
-			RevisionID:  "rev_" + revToken,
-			OperationID: "op_" + opToken,
-			Digest:      digest,
-			EntryFile:   "config.json",
-			Artifacts:   compiled.Artifacts,
-			Lease: controlprotocol.PolicyLease{
-				Revision:      compiled.IR.TopologyRevision,
-				IssuedAt:      now,
-				ExpiresAt:     leaseExpires,
-				AccessAllowed: true,
-				QuotaCertain:  true,
-			},
-		}
-		identity := domain.DeploymentIdentity{
-			NodeID:          desired.NodeID,
-			InstanceID:      desired.InstanceID,
-			EnrollmentEpoch: desired.EnrollmentEpoch,
-			AdapterID:       desired.AdapterID,
-			CoreVersion:     desired.CoreVersion,
-			RevisionID:      desired.RevisionID,
-			OperationID:     desired.OperationID,
-			Digest:          desired.Digest,
-		}
-		manifest := domain.PublishedManifest{
-			PolicyExpiresAt: desired.Lease.ExpiresAt,
-			DeploymentID:    compiled.DeploymentID,
-			Fingerprint:     serverFingerprint(compiled.IR),
-			PathRevisions:   compiled.PathRevisions,
-			Identity:        identity,
-			Program:         compiled.IR.Programs[0],
-			Routes:          compiled.Routes,
-		}
-		if len(compiled.IR.Programs) > 1 {
-			manifest.Programs = compiled.IR.Programs
-		}
-		instName := compiled.Instance.Name
-		if instName == "" {
-			instName = compiled.Instance.ID
-		}
-		compiledDep := ServerDeployment{
-			ID:          compiled.DeploymentID,
-			Name:        instName + "（实例部署单元）",
-			IR:          compiled.IR,
-			Status:      "compiled",
-			Diagnostics: []string{},
-			UpdatedAt:   now,
-		}
-
-		// Preserve administrative service authority for continuous heartbeats.
-		serviceActor := ""
-		serviceDigest := ""
-		if hasPrevService && prevService.ActorID != "" {
-			serviceActor = prevService.ActorID
-			serviceDigest = prevService.AuthorityDigest
-		} else if len(h.opts.AdminToken) >= 32 {
-			serviceActor = "operator"
-			serviceDigest = auth.Digest(h.opts.AdminToken)
-		}
-
-		compares := append([]store.RecordCompare{}, ownerProof.Compares...)
-		compares = append(compares, store.RecordCompare{Kind: "published-manifests", ID: desired.RevisionID})
-		_, err = h.s.CompareSetsAndGenerateRecords("agent-desired", []string{id}, compares, ownerProof.Sets, func(generations map[string]uint64) ([]store.RecordWrite, error) {
-			gen := generations[id]
-			desiredCopy := desired
-			desiredCopy.Generation = gen
-			manifestCopy := manifest
-			manifestCopy.Identity.Generation = gen
-			writes, qErr := ownership.queueWrites(id, desiredCopy.Action, gen)
-			if qErr != nil {
-				return nil, qErr
+		seen[id] = true
+		for attempt := 0; attempt < 3; attempt++ {
+			now := time.Now().UTC()
+			compiled, err := h.compileInstanceDeployment(id)
+			if err != nil || compiled.Status == "error" || len(compiled.Diagnostics) > 0 || len(compiled.IR.Programs) == 0 || !compiled.Enrolled {
+				break
 			}
-			writes = append(writes,
-				store.RecordWrite{Kind: "agent-desired", ID: id, Value: desiredCopy},
-				store.RecordWrite{Kind: "server-deployments", ID: compiled.DeploymentID, Value: compiledDep},
-				store.RecordWrite{Kind: "published-manifests", ID: desiredCopy.RevisionID, Value: manifestCopy},
-			)
-			if serviceActor != "" {
-				writes = append(writes, store.RecordWrite{Kind: "agent-service-intents", ID: id, Value: serviceIntent{
-					ID:              "service_" + desiredCopy.OperationID,
-					BatchID:         compiled.DeploymentID,
-					ActorID:         serviceActor,
-					AuthorityDigest: serviceDigest,
-					Current:         desiredCopy.Identity(),
-					Running:         true,
-					Status:          "awaiting_observation",
-					LeaseSeconds:    leaseSeconds,
-					Lease:           desiredCopy.Lease,
-				}})
+			ownerProof := &preparedFleet{}
+			ownership, err := h.prepareInstanceOwnership(ownerProof, id, compiled.DeploymentID, "configure")
+			if err != nil {
+				break
 			}
-			return writes, nil
-		})
-		if err == nil {
-			pushed = append(pushed, id)
+			var prevService serviceIntent
+			hasPrevService := false
+			if err := h.s.Get("agent-service-intents", id, &prevService); err == nil && prevService.ID != "" {
+				hasPrevService = true
+			} else if err != nil && !errors.Is(err, store.ErrNotFound) {
+				break
+			}
+			digest, err := controlprotocol.ArtifactDigest(compiled.Artifacts)
+			if err != nil {
+				break
+			}
+			revToken, err := auth.Token()
+			if err != nil {
+				break
+			}
+			opToken, err := auth.Token()
+			if err != nil {
+				break
+			}
+			leaseSeconds := 3600
+			if hasPrevService && prevService.LeaseSeconds >= 30 && prevService.LeaseSeconds <= 3600 {
+				leaseSeconds = prevService.LeaseSeconds
+			}
+			leaseExpires := now.Add(time.Duration(leaseSeconds) * time.Second)
+			if compiled.Enrollment.ExpiresAt.Before(leaseExpires) {
+				leaseExpires = compiled.Enrollment.ExpiresAt
+			}
+			leaseExpires = clampLeaseToPolicies(leaseExpires, compiled.Policies)
+			desired := controlprotocol.Desired{
+				Action:      "configure",
+				Scope:       compiled.Enrollment.Scope,
+				AdapterID:   compiled.Instance.AdapterID,
+				CoreVersion: compiled.Instance.Version,
+				RevisionID:  "rev_" + revToken,
+				OperationID: "op_" + opToken,
+				Digest:      digest,
+				EntryFile:   "config.json",
+				Artifacts:   compiled.Artifacts,
+				Lease: controlprotocol.PolicyLease{
+					Revision:      compiled.IR.TopologyRevision,
+					IssuedAt:      now,
+					ExpiresAt:     leaseExpires,
+					AccessAllowed: true,
+					QuotaCertain:  true,
+				},
+			}
+			identity := domain.DeploymentIdentity{
+				NodeID:          desired.NodeID,
+				InstanceID:      desired.InstanceID,
+				EnrollmentEpoch: desired.EnrollmentEpoch,
+				AdapterID:       desired.AdapterID,
+				CoreVersion:     desired.CoreVersion,
+				RevisionID:      desired.RevisionID,
+				OperationID:     desired.OperationID,
+				Digest:          desired.Digest,
+			}
+			manifest := domain.PublishedManifest{
+				PolicyExpiresAt: desired.Lease.ExpiresAt,
+				DeploymentID:    compiled.DeploymentID,
+				Fingerprint:     serverFingerprint(compiled.IR),
+				PathRevisions:   compiled.PathRevisions,
+				Identity:        identity,
+				Program:         compiled.IR.Programs[0],
+				Routes:          compiled.Routes,
+			}
+			if len(compiled.IR.Programs) > 1 {
+				manifest.Programs = compiled.IR.Programs
+			}
+			instName := compiled.Instance.Name
+			if instName == "" {
+				instName = compiled.Instance.ID
+			}
+			compiledDep := ServerDeployment{
+				ID:          compiled.DeploymentID,
+				Name:        instName + "（实例部署单元）",
+				IR:          compiled.IR,
+				Status:      "compiled",
+				Diagnostics: []string{},
+				UpdatedAt:   now,
+			}
+
+			serviceActor := ""
+			serviceDigest := ""
+			if hasPrevService && prevService.ActorID != "" {
+				serviceActor = prevService.ActorID
+				serviceDigest = prevService.AuthorityDigest
+			} else if len(h.opts.AdminToken) >= 32 {
+				serviceActor = "operator"
+				serviceDigest = auth.Digest(h.opts.AdminToken)
+			}
+
+			compares, sets := mergeCompiledAndOwnerFences(compiled, ownerProof)
+			compares = append(compares, store.RecordCompare{Kind: "published-manifests", ID: desired.RevisionID})
+			_, err = h.s.CompareSetsAndGenerateRecords("agent-desired", []string{id}, compares, sets, func(generations map[string]uint64) ([]store.RecordWrite, error) {
+				gen := generations[id]
+				desiredCopy := desired
+				desiredCopy.Generation = gen
+				manifestCopy := manifest
+				manifestCopy.Identity.Generation = gen
+				writes, qErr := ownership.queueWrites(id, desiredCopy.Action, gen)
+				if qErr != nil {
+					return nil, qErr
+				}
+				writes = append(writes,
+					store.RecordWrite{Kind: "agent-desired", ID: id, Value: desiredCopy},
+					store.RecordWrite{Kind: "server-deployments", ID: compiled.DeploymentID, Value: compiledDep},
+					store.RecordWrite{Kind: "published-manifests", ID: desiredCopy.RevisionID, Value: manifestCopy},
+				)
+				if serviceActor != "" {
+					writes = append(writes, store.RecordWrite{Kind: "agent-service-intents", ID: id, Value: serviceIntent{
+						ID:              "service_" + desiredCopy.OperationID,
+						BatchID:         compiled.DeploymentID,
+						ActorID:         serviceActor,
+						AuthorityDigest: serviceDigest,
+						Current:         desiredCopy.Identity(),
+						Running:         true,
+						Status:          "awaiting_observation",
+						LeaseSeconds:    leaseSeconds,
+						Lease:           desiredCopy.Lease,
+					}})
+				}
+				return writes, nil
+			})
+			if err == nil {
+				pushed = append(pushed, id)
+				break
+			}
+			if !errors.Is(err, store.ErrConflict) {
+				break
+			}
 		}
 	}
 	if len(pushed) > 0 {
@@ -1015,9 +1190,20 @@ func principalExists(principals []domain.ServerPrincipal, subjectID, routeID str
 	return false
 }
 
-func stripPrincipalFromForwardingPath(fp *domain.ForwardingPath, subjectID, routeID string) bool {
+func stripPrincipalFromForwardingPath(fp *domain.ForwardingPath, subjectID, routeID string, transitBindings []TransitCredentialBinding) bool {
 	if fp == nil || subjectID == "" {
 		return false
+	}
+	removedTransitIDs := map[string]bool{}
+	for _, tb := range transitBindings {
+		if tb.EndpointID != "" {
+			removedTransitIDs[transitConnectorID(subjectID, tb.EndpointID)] = true
+		}
+	}
+	for _, hop := range fp.Hops {
+		if hop.Kind == domain.PublishedHopManaged && hop.EndpointID != "" {
+			removedTransitIDs[transitConnectorID(subjectID, hop.EndpointID)] = true
+		}
 	}
 	changed := false
 	for i := range fp.Hops {
@@ -1026,16 +1212,18 @@ func stripPrincipalFromForwardingPath(fp *domain.ForwardingPath, subjectID, rout
 		for _, pr := range hop.Principals {
 			if pr.SubjectID == subjectID && (routeID == "" || pr.RouteID == routeID) {
 				changed = true
+				if pr.Action.Kind == "forward" && transitConnector(pr.Action.Ref) {
+					removedTransitIDs[pr.Action.Ref] = true
+				}
 				continue
 			}
 			filtered = append(filtered, pr)
 		}
 		hop.Principals = filtered
-		if len(hop.Connectors) > 0 && i+1 < len(fp.Hops) && fp.Hops[i+1].Kind == domain.PublishedHopManaged {
-			targetConn := transitConnectorID(subjectID, fp.Hops[i+1].EndpointID)
+		if len(hop.Connectors) > 0 {
 			conns := make([]domain.ServerConnector, 0, len(hop.Connectors))
 			for _, c := range hop.Connectors {
-				if c.ID == targetConn {
+				if removedTransitIDs[c.ID] {
 					changed = true
 					continue
 				}

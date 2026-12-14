@@ -444,7 +444,7 @@ for (const width of [390, 1440]) {
         await page.goBack();
         await expect(leave).toBeVisible();
         ledger.navigationReviews++;
-        await expect(leave.getByText("用量重置正在提交。离开不会取消已提交的重置；请返回后核对结果。", { exact: true })).toBeVisible();
+        await expect(leave.getByText("用量重置正在提交。离开不会取消已提交的重置；请返回后检查结果。", { exact: true })).toBeVisible();
         expect(await capture(page, info, "navigation-review", leave, stay))
           .toMatchObject({ focused: true, focusVisible: true, inViewport: true, hit: true });
         // Observe actual focus events, including a transient focus before route

@@ -149,11 +149,11 @@ async function completeInputs(dialog: HTMLElement, kind: "file" | "reference") {
     );
   } else {
     fireEvent.change(
-      within(dialog).getByRole("textbox", { name: "规则文件 URL" }),
+      within(dialog).getByRole("textbox", { name: "格式 1 规则文件 URL" }),
       { target: { value: "https://example.test/rules.yaml" } },
     );
     fireEvent.change(
-      within(dialog).getByRole("textbox", { name: "SHA-256 校验值" }),
+      within(dialog).getByLabelText("格式 1 SHA-256 校验值"),
       { target: { value: "a".repeat(64) } },
     );
   }
@@ -347,10 +347,11 @@ it.each(["file", "reference"] as const)(
         ? (submitted.values.resource as Record<string, unknown>)
         : submitted.values;
     expect(payload.name).toBe("Unsaved private rules");
-    expect(payload.format).toBe("mihomo-yaml");
+    const formats = payload.formats as Record<string, unknown>[];
+    expect(formats[0].format).toBe("mihomo-yaml");
     if (kind === "reference") {
-      expect(payload.url).toBe("https://example.test/rules.yaml");
-      expect(payload.digest).toBe("a".repeat(64));
+      expect(formats[0].url).toBe("https://example.test/rules.yaml");
+      expect(formats[0].digest).toBe(`sha256:${"a".repeat(64)}`);
     }
     await act(async () => {
       location.hash = "#sources";
@@ -378,7 +379,7 @@ it.each(["file", "reference"] as const)(
     expect(
       screen.queryByText(
         kind === "file"
-          ? "规则文件已接纳，发布配置时会一并打包"
+          ? "规则文件已保存，发布配置时会一并打包"
           : "规则资源已保存",
       ),
     ).toBeNull();
@@ -409,7 +410,7 @@ it("protects an import-mode change but permits returning to the unchanged mode",
     name: "规则文件导入方式",
   });
   await userEvent.click(mode);
-  await userEvent.click(screen.getByText("读取 HTTPS 文件并接纳"));
+  await userEvent.click(screen.getByText("从 HTTPS 拉取并保存"));
   await userEvent.click(
     within(dialog).getByRole("button", { name: /^取\s*消$/ }),
   );
@@ -444,15 +445,13 @@ it("retains a failed public-reference draft and retries its exact submitted valu
   expect(
     (
       within(dialog).getByRole("textbox", {
-        name: "规则文件 URL",
+        name: "格式 1 规则文件 URL",
       }) as HTMLInputElement
     ).value,
   ).toBe("https://example.test/rules.yaml");
   expect(
     (
-      within(dialog).getByRole("textbox", {
-        name: "SHA-256 校验值",
-      }) as HTMLInputElement
+      within(dialog).getByLabelText("格式 1 SHA-256 校验值") as HTMLInputElement
     ).value,
   ).toBe("a".repeat(64));
   await userEvent.click(submit);
@@ -460,10 +459,14 @@ it("retains a failed public-reference draft and retries its exact submitted valu
   expect(state.writes[1]).toEqual(state.writes[0]);
   expect(state.writes[1].values).toMatchObject({
     name: "Unsaved private rules",
-    location: "remote",
     visibility: "public",
-    url: "https://example.test/rules.yaml",
-    digest: "a".repeat(64),
+    formats: [
+      expect.objectContaining({
+        location: "remote",
+        url: "https://example.test/rules.yaml",
+        digest: `sha256:${"a".repeat(64)}`,
+      }),
+    ],
   });
   state.release();
   await waitFor(() =>

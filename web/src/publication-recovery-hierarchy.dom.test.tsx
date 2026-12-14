@@ -216,7 +216,7 @@ function expectRecoveryDescription(
 async function settled(ui: ReturnType<typeof within>) {
   await ui.findByRole("status", { name: "上次发布待确认" });
   await waitFor(() =>
-    expect(ui.getByRole("button", { name: "核对上次发布结果" })).toHaveProperty(
+    expect(ui.getByRole("button", { name: "查看上次发布结果" })).toHaveProperty(
       "disabled",
       false,
     ),
@@ -224,7 +224,7 @@ async function settled(ui: ReturnType<typeof within>) {
   return expectRecoveryDescription(
     ui,
     "上次发布待确认",
-    "尚未确认「Daily」是否已发布。核对或重试只使用上次提交的内容。",
+    "尚未确认「Daily」是否已发布。检查或重试只使用上次提交的内容。",
   );
 }
 
@@ -256,7 +256,7 @@ it("prioritizes recovery and focuses its named summary after a fast unknown resu
   expect(retry[0].closest("[data-slot=dialog-footer]")).not.toBeNull();
   expect(
     within(summary)
-      .getByRole("button", { name: "核对上次发布结果" })
+      .getByRole("button", { name: "查看上次发布结果" })
       .closest("[data-slot=dialog-footer]"),
   ).toBeNull();
   expect(f.creates).toEqual([
@@ -305,7 +305,7 @@ it("keeps first POST fresh and labels the initial automatic check as processing 
         .getByRole("button", { name: "重试上次发布" })
         .getAttribute("aria-busy"),
     ).toBe("true");
-    const check = ui.getByRole("button", { name: "核对上次发布结果" });
+    const check = ui.getByRole("button", { name: "查看上次发布结果" });
     expect(check).toHaveProperty("disabled", true);
     expect(check.getAttribute("aria-busy")).not.toBe("true");
     expect(f.creates).toHaveLength(1);
@@ -335,20 +335,20 @@ it("preserves operator focus and distinct GET and retry feedback after the first
     const { ui } = await publish();
     const summary = await settled(ui);
     await waitFor(() => expect(document.activeElement).toBe(summary));
-    const check = ui.getByRole("button", { name: "核对上次发布结果" });
+    const check = ui.getByRole("button", { name: "查看上次发布结果" });
     await userEvent.click(check);
     const checking = await ui.findByRole("status", {
-      name: "正在核对发布结果",
+      name: "正在刷新发布结果",
     });
     expect(checking.textContent).toBe(
       "正在查询「Daily」上次提交的发布结果。",
     );
     expectRecoveryDescription(
       ui,
-      "正在核对发布结果",
+      "正在刷新发布结果",
       "正在查询「Daily」上次提交的发布结果。",
     );
-    expect(ui.getByRole("button", { name: "核对上次发布结果" })).toBe(check);
+    expect(ui.getByRole("button", { name: "查看上次发布结果" })).toBe(check);
     expect(check.getAttribute("aria-busy")).toBe("true");
     expect(check).toHaveProperty("disabled", true);
     expect(f.creates).toHaveLength(1);
@@ -392,7 +392,7 @@ it("preserves operator focus and distinct GET and retry feedback after the first
     expect(f.previews).toHaveLength(1);
     // Another explicit GET is new feedback, not another autofocus handoff.
     await userEvent.click(check);
-    await ui.findByText("尚未确认上次发布结果，请稍后继续核对。");
+    await ui.findByText("尚未确认上次发布结果，请稍后继续检查。");
     await settled(ui);
     expect(document.activeElement).toBe(check);
     expect(f.creates).toHaveLength(2);
@@ -426,7 +426,7 @@ it("keeps no-preview409 recovery and both real errors without changing frozen re
   );
   expect(ui.queryByRole("button", { name: "检查发布内容" })).toBeNull();
   expect(ui.getAllByRole("button", { name: "重试上次发布" })).toHaveLength(1);
-  await userEvent.click(ui.getByRole("button", { name: "核对上次发布结果" }));
+  await userEvent.click(ui.getByRole("button", { name: "查看上次发布结果" }));
   await ui.findByText("Receipt service unavailable");
   await settled(ui);
   expect(within(summary).getAllByRole("alert")).toHaveLength(2);
@@ -443,8 +443,8 @@ it("keeps no-preview409 recovery and both real errors without changing frozen re
 });
 
 it.each([
-  ["pending", "正在核对分流配置…"],
-  ["paused", "当前离线，恢复网络后继续核对。"],
+  ["pending", "正在刷新分流配置…"],
+  ["paused", "当前离线，恢复网络后继续检查。"],
   ["error", "暂时无法读取分流配置，当前选择已保留。"],
   ["missing", "此分流配置已不在当前可访问范围。"],
 ] as const)(
@@ -460,11 +460,11 @@ it.each([
       true,
     );
     const check = within(summary).getByRole("button", {
-      name: "核对上次发布结果",
+      name: "查看上次发布结果",
     });
     expect(check).toHaveProperty("disabled", false);
     await userEvent.click(check);
-    await ui.findByText("尚未确认上次发布结果，请稍后继续核对。");
+    await ui.findByText("尚未确认上次发布结果，请稍后继续检查。");
     await settled(ui);
     expect(f.creates).toHaveLength(1);
     expect(f.reads()).toBe(2);

@@ -326,7 +326,7 @@ for (const size of [
     });
     const consequence = dialog
       .getByText(
-        "立即阻止登录和订阅链接交付，并退出目标账号的所有登录会话。",
+        "立即阻止登录和订阅分发，并退出目标账号的所有登录会话。",
         { exact: true },
       )
       .locator("..");

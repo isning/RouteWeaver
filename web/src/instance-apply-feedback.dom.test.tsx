@@ -96,7 +96,7 @@ it.each(["recovered_not_applied", "activation_not_applied"])(
     expect(within(notice).getByText("本次配置未应用")).toBeTruthy();
     expect(
       within(notice).getByText(
-        "请返回对应的转发路径，核对配置与节点状态，重新检查并明确确认应用。",
+        "请返回对应的转发路径，检查配置与节点状态，重新检查并明确确认应用。",
       ),
     ).toBeTruthy();
     expect(notice.textContent).not.toMatch(/旧配置.*运行|回滚成功/);
@@ -121,7 +121,7 @@ it("labels an older failure as historical while a newer configuration waits, the
   const notice = await screen.findByLabelText("实例处理建议");
   expect(within(notice).getByText("上次尝试需要处理")).toBeTruthy();
   expect(
-    within(notice).getByText("上次记录：节点核对后确认，上次配置未应用。"),
+    within(notice).getByText("上次记录：节点检查后确认，上次配置未应用。"),
   ).toBeTruthy();
   expect(within(notice).getByText(/不代表这次应用失败/)).toBeTruthy();
   expect(within(notice).queryByText(/重新检查并明确确认应用/)).toBeNull();
@@ -135,14 +135,14 @@ it("labels an older failure as historical while a newer configuration waits, the
   };
   update(fresh);
   fireEvent.click(screen.getByRole("button", { name: "刷新实例状态" }));
-  await screen.findByText("已确认生效");
+  await screen.findByText("运行中");
   expect(screen.queryByLabelText("实例处理建议")).toBeNull();
   expect(requests.every((request) => request.method === "GET")).toBe(true);
 });
 it("keeps unknown errors honest and directs users to details rather than inventing a cause", async () => {
   mount(response("apply_failed", "future_failure_reason"));
   const notice = await screen.findByLabelText("实例处理建议");
-  expect(within(notice).getByText("实例结果需要核对")).toBeTruthy();
+  expect(within(notice).getByText("实例结果需要检查")).toBeTruthy();
   expect(within(notice).getByText(/无法确认本次配置是否应用/)).toBeTruthy();
   expect(within(notice).getByText(/查看实例技术详情/)).toBeTruthy();
   expect(notice.textContent).not.toContain("future_failure_reason");
@@ -168,7 +168,7 @@ it("explains a confirmed access restriction without calling the outcome unknown"
   const notice = await screen.findByLabelText("实例处理建议");
   expect(within(notice).getByText("节点已执行访问限制")).toBeTruthy();
   expect(within(notice).getByText(/已确认该实例停止运行/)).toBeTruthy();
-  expect(within(notice).getByText(/核对访问授权/)).toBeTruthy();
+  expect(within(notice).getByText(/检查访问授权/)).toBeTruthy();
   expect(notice.textContent).not.toMatch(/尚未识别|无法确认本次配置/);
 });
 it("shows unresolved recovery even when no code is available", async () => {

@@ -236,7 +236,7 @@ for (const reducedMotion of ["no-preference", "reduce"] as const)
       const access = await openPhone(page);
       phase = "unconfirmed";
       await expect(
-        access.getByText("平台入口尚未确认可用", { exact: true }),
+        access.getByText("暂时无法获取此订阅，请稍后重试。", { exact: true }),
       ).toBeVisible();
       await expect(access.getByRole("textbox")).toHaveCount(0);
       await expect(access.getByRole("link")).toHaveCount(0);
@@ -249,11 +249,11 @@ for (const reducedMotion of ["no-preference", "reduce"] as const)
       });
       f.ready("OUTPUT_REPUBLISH_REQUIRED");
       await access
-        .getByRole("button", { name: "重新核对", exact: true })
+        .getByRole("button", { name: "重试", exact: true })
         .click();
       phase = "republish required";
       await expect(
-        access.getByText("此订阅需要更新", { exact: true }),
+        access.getByText("此订阅需要检查并更新", { exact: true }),
       ).toBeVisible();
       await page.screenshot({
         path: info.outputPath("republish-required-390.png"),
@@ -406,7 +406,7 @@ test("late blocked access cannot restore the previous account task at 390px", as
     ).toHaveCount(0);
     f.ready("OUTPUT_REPUBLISH_REQUIRED");
     release();
-    await expect(page.getByText("此订阅需要更新", { exact: true })).toHaveCount(
+    await expect(page.getByText("此订阅需要检查并更新", { exact: true })).toHaveCount(
       0,
     );
     await expect(

@@ -125,7 +125,7 @@ for (const width of [1440, 390]) {
       await inspect.click();
       expect((await rejectedEvent).status()).toBe(400);
       await expect(restoreSection.getByRole("alert")).toContainText(
-        "备份无法验证。请核对密码，并确认文件完整后重试。",
+        "备份无法验证。请检查密码，并确认文件完整后重试。",
       );
       await expect(
         page.getByText("文件校验通过", { exact: true }),
@@ -159,7 +159,7 @@ for (const width of [1440, 390]) {
           exact: true,
         }),
       ).toBeVisible();
-      await expect(restoreSection.getByText("备份包含当时的账号、二次验证、会话与订阅凭据。启用前，请复核备份后撤销过的权限和凭据。", { exact: true }))
+      await expect(restoreSection.getByText("备份包含当时的账号、二次验证、会话与订阅凭据。启用前，请检查备份后撤销过的权限和凭据。", { exact: true }))
         .toBeVisible();
       await restoreSection.getByText("备份详情", { exact: true }).click();
       await expect(restoreSection.getByRole("row").filter({ hasText: "来源" })).toContainText("1");

@@ -54,6 +54,10 @@ type desiredDelivery struct {
 	desired Desired
 	done    chan State
 }
+type telemetryTrigger struct {
+	forceObservation bool
+	done             chan struct{}
+}
 
 // RunDriver polls outward, serializes reconciliation, reports facts, and drains
 // the durable meter outbox only after exact receipts. Network I/O has its own
@@ -101,6 +105,7 @@ func RunDriver(parent context.Context, r *Reconciler, tr ControlPlaneTransport, 
 	observationAcks := make(chan observationAck)
 	heartbeatRequests := make(chan chan heartbeatDelivery)
 	policyRefreshes := make(chan policyDelivery)
+	telemetryTriggers := make(chan telemetryTrigger)
 	// Observation shares the mutation lane and never replays a Desired.
 	observe := func() State {
 		observeCtx, stop := context.WithTimeout(ctx, time.Second)
@@ -158,70 +163,60 @@ func RunDriver(parent context.Context, r *Reconciler, tr ControlPlaneTransport, 
 		close(coreDiagnosticDone)
 	}
 	desiredDone := make(chan struct{})
-	firstPollDone := make(chan struct{})
 	go func() {
 		defer close(desiredDone)
-		firstSignaled := false
-		signalFirst := func() {
-			if !firstSignaled {
-				firstSignaled = true
-				close(firstPollDone)
-			}
-		}
-		defer signalFirst()
 		for {
 			started := time.Now()
-			desired, err := tr.ReceiveDesired(ctx, scope, r.State().HighestAccepted)
+			prevHighest := r.State().HighestAccepted
+			desired, err := tr.ReceiveDesired(ctx, scope, prevHighest)
 			reportError(err)
 			if ctx.Err() != nil {
 				return
 			}
+			acceptedNew := false
+			rejectedDesired := false
+			forceObs := false
 			if err == nil && desired != nil {
+				forceObs = true
 				delivery := desiredDelivery{desired: *desired, done: make(chan State, 1)}
 				select {
 				case deliveries <- delivery:
 				case <-ctx.Done():
 					return
 				}
+				var st State
 				select {
-				case <-delivery.done:
+				case st = <-delivery.done:
 				case <-ctx.Done():
 					return
 				}
-				signalFirst()
-				// Immediately report the applied observation back to the control plane
-				// so synchronous apply waits complete without waiting for the telemetry tick.
-				reply := make(chan observationDelivery, 1)
-				select {
-				case observations <- observationRequest{reply: reply, force: true}:
-				case <-ctx.Done():
-					return
+				if st.HighestAccepted >= desired.Generation && desired.Generation > prevHighest {
+					acceptedNew = true
 				}
-				select {
-				case report := <-reply:
-					if report.err != nil {
-						reportError(report.err)
-					} else if report.state.Desired != nil && !report.skipped {
-						obsCtx, obsCancel := context.WithTimeout(ctx, 2*time.Second)
-						obsErr := tr.ReportObservation(obsCtx, scope, report.state)
-						obsCancel()
-						if obsErr == nil {
-							select {
-							case observationAcks <- observationAck{state: report.state, reportedAt: time.Now()}:
-							case <-ctx.Done():
-								return
-							}
-						} else {
-							reportError(obsErr)
-						}
-					}
-				case <-ctx.Done():
-					return
+				if st.HighestAccepted < desired.Generation {
+					rejectedDesired = true
 				}
+			}
+			// Hand off observation reporting, service heartbeat, policy refresh, and
+			// meter batch draining to the single telemetry worker before starting the
+			// next desired poll. This guarantees monotonic observation sequence numbers
+			// without concurrent ReportObservation races while preserving immediate
+			// post-apply reporting.
+			passDone := make(chan struct{})
+			select {
+			case telemetryTriggers <- telemetryTrigger{forceObservation: forceObs, done: passDone}:
+			case <-ctx.Done():
+				return
+			}
+			select {
+			case <-passDone:
+			case <-ctx.Done():
+				return
+			}
+			if acceptedNew {
 				continue
 			}
-			signalFirst()
-			if err != nil || time.Since(started) < 100*time.Millisecond {
+			if err != nil || rejectedDesired || time.Since(started) < 100*time.Millisecond {
 				select {
 				case <-ctx.Done():
 					return
@@ -232,17 +227,30 @@ func RunDriver(parent context.Context, r *Reconciler, tr ControlPlaneTransport, 
 	}()
 	go func() {
 		defer close(workerDone)
-		select {
-		case <-firstPollDone:
-		case <-ctx.Done():
-			return
-		}
 		var nextHeartbeat time.Time
 		var nextLiveCollect time.Time
 		lastObservationFailed := false
-		tick := time.NewTicker(o.PollInterval)
-		defer tick.Stop()
-		for {
+
+		// While ReceiveDesired is blocked inside a server-held HTTP long-poll, run
+		// background telemetry passes on idleInterval so counters, observations,
+		// and 5s service heartbeats never wait on long-poll hold windows.
+		idleInterval := o.PollInterval
+		if idleInterval < 200*time.Millisecond {
+			idleInterval = 200 * time.Millisecond
+		}
+		idleTimer := time.NewTimer(idleInterval)
+		defer idleTimer.Stop()
+		resetIdleTimer := func() {
+			if !idleTimer.Stop() {
+				select {
+				case <-idleTimer.C:
+				default:
+				}
+			}
+			idleTimer.Reset(idleInterval)
+		}
+
+		runTelemetryPass := func(forceObs bool) {
 			if ctx.Err() != nil {
 				return
 			}
@@ -273,7 +281,7 @@ func RunDriver(parent context.Context, r *Reconciler, tr ControlPlaneTransport, 
 			}
 			reply := make(chan observationDelivery, 1)
 			select {
-			case observations <- observationRequest{reply: reply, force: lastObservationFailed}:
+			case observations <- observationRequest{reply: reply, force: forceObs || lastObservationFailed}:
 			case <-ctx.Done():
 				return
 			}
@@ -351,10 +359,19 @@ func RunDriver(parent context.Context, r *Reconciler, tr ControlPlaneTransport, 
 					}
 				}
 			}
+		}
+
+		for {
 			select {
 			case <-ctx.Done():
 				return
-			case <-tick.C:
+			case trig := <-telemetryTriggers:
+				runTelemetryPass(trig.forceObservation)
+				close(trig.done)
+				resetIdleTimer()
+			case <-idleTimer.C:
+				runTelemetryPass(false)
+				idleTimer.Reset(idleInterval)
 			}
 		}
 	}()

@@ -62,9 +62,9 @@ for (const width of [1440, 390]) {
     const dialog = page.getByRole("dialog", { name: "设置流量估算起点", exact: true });
     await settledTask(dialog);
     const amount = dialog.getByLabel("本周期实际已用", { exact: true });
-    const reason = dialog.getByLabel("核对依据与说明", { exact: true });
+    const reason = dialog.getByLabel("检查依据与说明", { exact: true });
     const confirmation = dialog.getByRole("checkbox");
-    const save = dialog.getByRole("button", { name: "保存核对结果", exact: true });
+    const save = dialog.getByRole("button", { name: "保存检查结果", exact: true });
     const refresh = dialog.getByRole("button", { name: "读取最新服务器数据", exact: true });
     await amount.fill("5");
     await reason.fill("已核对显示时点的供应商控制台用量");
@@ -77,7 +77,7 @@ for (const width of [1440, 390]) {
     await expect(confirmation).not.toBeChecked();
     await expect(confirmation).toBeDisabled();
     await expect(save).toBeDisabled();
-    await expect(dialog.getByText("尚未读取最新的服务器数据。读取成功后，请重新核对输入用量。", { exact: true })).toBeVisible();
+    await expect(dialog.getByText("尚未读取最新的服务器数据。读取成功后，请重新检查输入用量。", { exact: true })).toBeVisible();
     await pending[0].fulfill({ status: 503, json: { error: "最新采样暂时读取失败，请重试" } });
     const error = dialog.getByText("最新采样暂时读取失败，请重试", { exact: true });
     await expect(error).toBeVisible();

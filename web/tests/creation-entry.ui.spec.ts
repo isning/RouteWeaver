@@ -117,7 +117,7 @@ for (const width of [1280, 390])
         page.getByRole("button", { name: "重试配置", exact: true }),
       ).toBeVisible();
       await expect(
-        page.getByRole("button", { name: "重新核对订阅", exact: true }),
+        page.getByRole("button", { name: "重新刷新订阅", exact: true }),
       ).toBeVisible();
       await expect(create).toBeInViewport({ ratio: 1 });
       await page.screenshot({ path: info.outputPath(`error-${width}.png`) });
@@ -132,7 +132,7 @@ for (const width of [1280, 390])
       // Output retry succeed before its own visible retry action is tested.
       for (const [path, name] of [
         ["/api/me/profiles", "重试配置"],
-        ["/api/me/outputs", "重新核对订阅"],
+        ["/api/me/outputs", "重新刷新订阅"],
       ]) {
         const retry = page.getByRole("button", { name, exact: true });
         await expect(retry).toBeVisible();

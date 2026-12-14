@@ -35,8 +35,8 @@ it.each(["lost response","invalid JSON","incomplete response","wrong target"])("
  let latest=state(),writes=0;const template="http://new.example/{token}";
  vi.stubGlobal("fetch",vi.fn(async(_url,init)=>{if(!init?.method)return json(latest);writes++;latest=state(template,5);if(failure==="lost response")throw new Error("connection lost");if(failure==="invalid JSON")return new Response("not-json");if(failure==="incomplete response")return json({revision:5});return json(state("https://different.example/{token}",5))}));
  mount();const user=userEvent.setup();const input=await screen.findByRole("textbox",{name:"订阅链接模板"});fireEvent.change(input,{target:{value:template}});await user.click(screen.getByRole("button",{name:"保存模板"}));
- await screen.findByText("保存结果未确认，请重新读取设置后核对");expect(screen.getByRole("button",{name:"保存模板"})).toHaveProperty("disabled",true);
- await user.click(screen.getByRole("button",{name:"重新读取设置"}));await screen.findByText("已读取当前设置，请核对模板");expect(writes).toBe(1);expect(input).toHaveProperty("value",template);
+ await screen.findByText("保存结果未确认，请重新读取设置后检查");expect(screen.getByRole("button",{name:"保存模板"})).toHaveProperty("disabled",true);
+ await user.click(screen.getByRole("button",{name:"重新读取设置"}));await screen.findByText("已读取当前设置，请检查模板");expect(writes).toBe(1);expect(input).toHaveProperty("value",template);
 });
 
 it("distinguishes an outdated backend from an invalid template and preserves input",async()=>{

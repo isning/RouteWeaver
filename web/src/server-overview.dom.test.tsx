@@ -51,7 +51,7 @@ it("keeps a provider admission restriction visible even with a fresh resource sa
   vi.stubGlobal("fetch", vi.fn(async () => respond(data)));
   mount(<ServerResourceOverview host={host} onOpenResources={vi.fn()} />);
   expect(await screen.findByText("供应商额度已耗尽")).toBeTruthy();
-  expect(screen.getByText("托管线路暂停新连接与续期。请核对供应商周期与用量。")).toBeTruthy();
+  expect(screen.getByText("托管线路暂停新连接与续期。请检查供应商周期与用量。")).toBeTruthy();
 });
 it("uses the current pending generation instead of claiming an older failure is current", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => respond({ instanceId: "core-1", phase: "pending-new-generation", state: { phase: "apply_failed", errorDetail: "previous configuration error", recoveryRequired: true, nativeChecked: true }, serviceIntent: { running: true, status: "running", automaticAttempts: 0 } })));

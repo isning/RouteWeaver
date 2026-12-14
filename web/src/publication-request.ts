@@ -210,5 +210,5 @@ export function publicationRejectionMessage(detail: string): string {
     "The target is absent from the deployment; reload and review again.":
       "目标实例已不在此转发路径中，请重新载入并检查。",
   };
-  return messages[detail] || "该次提交被拒绝，请重新载入并检查检查结果。";
+  return messages[detail] || "该次提交被拒绝，请重新载入并查看检查结果。";
 }

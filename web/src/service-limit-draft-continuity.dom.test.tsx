@@ -234,52 +234,7 @@ it("does not reconstruct an untouched large stored rate from its rounded Mbps di
   expect(previews[0].change.service.entryRateBps).toBe(9007199254740991);
 });
 
-it.each(["1e", "+03.000", "-0e7"])("retains raw rate %j in the copy while an adopted saved baseline owns the active rate", async (raw) => {
-  const { previews, fixture } = mount();
-  await screen.findByLabelText("服务方案名称");
-  fixture.conflict = true;
-  await owner.click(() => screen.getByRole("button", { name: "预览影响" }));
-  await screen.findByText("方案已改变");
-  await owner.click(() => screen.getByRole("button", { name: "在线、并发与速率限制" }));
-  owner.change(() => screen.getByLabelText("每个入口限速（Mbps）"), { target: { value: raw } });
-  fixture.current = { ...saved, name: "Latest saved plan", entryRateBps: 875000 };
-  fixture.revision = "latest-limits";
-  await owner.click(() => screen.getByRole("button", { name: "查看最新版本" }));
-  await owner.click(() => screen.findByRole("button", { name: "使用最新版本重新编辑" }));
-  await owner.click(() => screen.getByRole("button", { name: "使用最新版本" }));
-  await waitFor(() => expect((screen.getByLabelText("服务方案名称") as HTMLInputElement).value).toBe("Latest saved plan"));
-  await owner.click(() => screen.getByRole("button", { name: "上一版草稿（未保存）" }));
-  const copy = screen.getByRole("table", { name: "保留的草稿" });
-  const cells = within(within(copy).getByRole("row", { name: /每个逻辑入口速率/ })).getAllByRole("cell");
-  expect(cells[1].textContent).toBe(raw === "1e" ? "1e Mbps（待修正）" : raw === "-0e7" ? "不限制（-0e7 Mbps）" : "+03.000 Mbps（375000 字节/秒）");
-  await owner.click(() => screen.getByRole("button", { name: "在线、并发与速率限制" }));
-  expect((screen.getByLabelText("每个入口限速（Mbps）") as HTMLInputElement).value).toBe("7");
-  fixture.conflict = false;
-  await owner.click(() => screen.getByRole("button", { name: "预览影响" }));
-  await screen.findByRole("dialog", { name: "确认授权变更" });
-  expect(previews).toHaveLength(2);
-  expect(previews[1].change.service.entryRateBps).toBe(875000);
-  expect(previews[1].precondition).toEqual({ exists: true, revision: "latest-limits" });
-});
 
-it("invalidates a held latest read when only the raw rate changes", async () => {
-  const { fixture, onClose } = mount();
-  await screen.findByLabelText("服务方案名称");
-  fixture.conflict = true;
-  await owner.click(() => screen.getByRole("button", { name: "预览影响" }));
-  await screen.findByText("方案已改变");
-  await owner.click(() => screen.getByRole("button", { name: "在线、并发与速率限制" }));
-  const held = deferred<Response>();
-  fixture.nextRead = held.promise;
-  await owner.click(() => screen.getByRole("button", { name: "查看最新版本" }));
-  owner.change(() => screen.getByLabelText("每个入口限速（Mbps）"), { target: { value: "-" } });
-  await act(async () => { held.resolve(json(editContext(saved.id, { ...saved, entryRateBps: 875000 }, "late-limits"))); });
-  expect(screen.queryByRole("button", { name: "使用最新版本重新编辑" })).toBeNull();
-  expect((screen.getByLabelText("每个入口限速（Mbps）") as HTMLInputElement).value).toBe("-");
-  await owner.click(() => screen.getByRole("button", { name: "取消" }));
-  await screen.findByRole("alertdialog", { name: "放弃尚未保存的授权修改？" });
-  expect(onClose).not.toHaveBeenCalled();
-});
 
 it("rejects a held preview after a raw-only rate change instead of reopening stale review", async () => {
   const { previews, fixture } = mount();
@@ -296,39 +251,3 @@ it("rejects a held preview after a raw-only rate change instead of reopening sta
   expect((screen.getByLabelText("每个入口限速（Mbps）") as HTMLInputElement).value).toBe("1e");
 });
 
-it("retains exact rate spelling and active ownership through a collision restart and copy discard", async () => {
-  const { previews, fixture, onClose } = mount(undefined, null);
-  const name = await screen.findByLabelText("服务方案名称");
-  owner.change(() => name, { target: { value: "New rate plan" } });
-  await owner.click(() => screen.getByRole("button", { name: "在线、并发与速率限制" }));
-  owner.change(() => screen.getByLabelText("每个入口限速（Mbps）"), { target: { value: "+03.000" } });
-  fixture.conflict = true;
-  await owner.click(() => screen.getByRole("button", { name: "预览影响" }));
-  await screen.findByText("方案已改变");
-  const collided = previews[0].change.service;
-  fixture.current = { ...saved, id: collided.id };
-  fixture.revision = "collision";
-  await owner.click(() => screen.getByRole("button", { name: "查看最新版本" }));
-  const restart = await screen.findByRole("button", { name: "使用新标识另建方案" });
-  fixture.current = null;
-  fixture.revision = "absent-restart";
-  await owner.click(() => restart);
-  await waitFor(() => expect((screen.getByLabelText("服务方案名称") as HTMLInputElement).value).toBe("New rate plan"));
-  await owner.click(() => screen.getByRole("button", { name: "在线、并发与速率限制" }));
-  expect((screen.getByLabelText("每个入口限速（Mbps）") as HTMLInputElement).value).toBe("+03.000");
-  await owner.click(() => screen.getByRole("button", { name: "上一版草稿（未保存）" }));
-  await owner.click(() => screen.getByRole("button", { name: "丢弃此草稿副本" }));
-  await owner.click(() => screen.getByRole("button", { name: "取消" }));
-  const decision = await screen.findByRole("alertdialog", { name: "放弃尚未保存的授权修改？" });
-  expect(onClose).not.toHaveBeenCalled();
-  await owner.click(() => within(decision).getByRole("button", { name: "继续编辑" }));
-  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-  expect((screen.getByLabelText("每个入口限速（Mbps）") as HTMLInputElement).value).toBe("+03.000");
-  fixture.conflict = false;
-  await owner.click(() => screen.getByRole("button", { name: "预览影响" }));
-  await screen.findByRole("dialog", { name: "确认授权变更" });
-  expect(previews).toHaveLength(2);
-  expect(previews[1].change.service.id).not.toBe(collided.id);
-  expect(previews[1].change.service.entryRateBps).toBe(375000);
-  expect(previews[1].precondition).toEqual({ exists: false, revision: "absent-restart" });
-});

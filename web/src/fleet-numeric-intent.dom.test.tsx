@@ -141,7 +141,7 @@ it.each([["30", 30], ["3600", 3600], ["3e2", 300], ["300.0", 300]])("creates Fle
   fireEvent.change(field, { target: { value: raw } });
   const user = userEvent.setup();
   await user.click(screen.getByRole("button", { name: "预览影响与差异" }));
-  await user.click(await screen.findByRole("checkbox", { name: "我已核对实例、阶段与影响范围" }));
+  await user.click(await screen.findByRole("checkbox", { name: "我已确认实例、阶段与影响范围" }));
   await user.click(screen.getByRole("button", { name: "创建待执行批次" }));
   await waitFor(() => expect(calls.find(c => c.url.endsWith("/fleet-batches"))?.body).toMatchObject({ leaseSeconds: expected, stages: [["core"]] }));
 });
@@ -163,7 +163,7 @@ it("invalidates a reviewed Fleet plan on an incomplete lease edit and requires a
   const field = await leaseField();
   const user = userEvent.setup();
   await user.click(screen.getByRole("button", { name: "预览影响与差异" }));
-  await user.click(await screen.findByRole("checkbox", { name: "我已核对实例、阶段与影响范围" }));
+  await user.click(await screen.findByRole("checkbox", { name: "我已确认实例、阶段与影响范围" }));
   fireEvent.change(field, { target: { value: "3e" } });
   expect(screen.queryByRole("button", { name: "创建待执行批次" })).toBeNull();
   fireEvent.change(field, { target: { value: "300" } });
@@ -178,7 +178,7 @@ it("keeps untouched Fleet defaults at 300 seconds and stage one", async () => {
   await planner();
   const user = userEvent.setup();
   await user.click(screen.getByRole("button", { name: "预览影响与差异" }));
-  await user.click(await screen.findByRole("checkbox", { name: "我已核对实例、阶段与影响范围" }));
+  await user.click(await screen.findByRole("checkbox", { name: "我已确认实例、阶段与影响范围" }));
   await user.click(screen.getByRole("button", { name: "创建待执行批次" }));
   await waitFor(() => expect(calls.find(c => c.url.endsWith("/fleet-batches"))?.body).toMatchObject({ leaseSeconds: 300, stages: [["core"]] }));
 });

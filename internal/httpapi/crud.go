@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"routeweaver/internal/render"
 	"routeweaver/internal/store"
 	"sort"
+	"strings"
 )
 
 type NodeInput struct {
@@ -39,6 +41,24 @@ type RouteUpdate struct {
 }
 type RouteOutput struct{ Body domain.Route }
 
+func isStoreInternalError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, sql.ErrConnDone) || errors.Is(err, sql.ErrTxDone) {
+		return true
+	}
+	var syntaxErr *json.SyntaxError
+	var typeErr *json.UnmarshalTypeError
+	if errors.As(err, &syntaxErr) || errors.As(err, &typeErr) {
+		return true
+	}
+	lower := strings.ToLower(err.Error())
+	return strings.Contains(lower, "sql:") ||
+		strings.Contains(lower, "sqlite") ||
+		strings.Contains(lower, "database ")
+}
+
 func registerCRUD(api huma.API, s *store.Store, registry *render.Registry) {
 	putNode := func(v domain.Node) (*NodeOutput, error) {
 		var existingRaw json.RawMessage
@@ -58,14 +78,17 @@ func registerCRUD(api huma.API, s *store.Store, registry *render.Registry) {
 		}
 		v.Status = "unregistered"
 		if e := s.Put("nodes", v.ID, v); e != nil {
-			return nil, huma.Error500InternalServerError(e.Error())
+			return nil, huma.Error500InternalServerError("cannot save node")
 		}
 		v = redactNodeRecord(v)
 		return &NodeOutput{Body: v}, nil
 	}
 	putUser := func(v domain.User) (*UserOutput, error) {
 		if e := s.PutUser(v); e != nil {
-			return nil, huma.Error400BadRequest(e.Error())
+			if errors.Is(e, store.ErrInvalidUserInput) {
+				return nil, huma.Error400BadRequest(e.Error())
+			}
+			return nil, huma.Error500InternalServerError("cannot save user")
 		}
 		st, err := s.State()
 		if err != nil {
@@ -87,6 +110,9 @@ func registerCRUD(api huma.API, s *store.Store, registry *render.Registry) {
 			return nil, huma.Error400BadRequest("unknown renderer")
 		}
 		if e := s.PutRoute(v); e != nil {
+			if isStoreInternalError(e) {
+				return nil, huma.Error500InternalServerError("cannot save route")
+			}
 			return nil, huma.Error400BadRequest(e.Error())
 		}
 		return &RouteOutput{Body: v}, nil
@@ -238,15 +264,54 @@ func registerCRUD(api huma.API, s *store.Store, registry *render.Registry) {
 					}
 				}
 
+				depRaws, err := s.List("server-deployments")
+				if err != nil {
+					return nil, huma.Error500InternalServerError("cannot check server deployments")
+				}
+				for _, raw := range depRaws {
+					var dep ServerDeployment
+					if err := json.Unmarshal(raw, &dep); err != nil {
+						return nil, huma.Error500InternalServerError("cannot decode server deployment")
+					}
+					for _, prog := range dep.IR.Programs {
+						if prog.DefaultAction.Ref == in.ID {
+							return nil, huma.Error409Conflict(fmt.Sprintf("此连接端点正被部署「%s」使用，请先移除并重新下发后再删除", dep.Name))
+						}
+						for _, rule := range prog.Rules {
+							if rule.Action.Ref == in.ID {
+								return nil, huma.Error409Conflict(fmt.Sprintf("此连接端点正被部署「%s」的分流规则使用，请先移除并重新下发后再删除", dep.Name))
+							}
+						}
+						for _, bal := range prog.Balancers {
+							for _, cid := range bal.ConnectorIDs {
+								if cid == in.ID {
+									return nil, huma.Error409Conflict(fmt.Sprintf("此连接端点正被部署「%s」的负载均衡组使用，请先移除并重新下发后再删除", dep.Name))
+								}
+							}
+							if bal.FallbackID == in.ID {
+								return nil, huma.Error409Conflict(fmt.Sprintf("此连接端点正被部署「%s」的负载均衡回退使用，请先移除并重新下发后再删除", dep.Name))
+							}
+						}
+						for _, conn := range prog.Connectors {
+							if conn.ID == in.ID || conn.Via == in.ID {
+								return nil, huma.Error409Conflict(fmt.Sprintf("此连接端点正被部署「%s」的出站连接器使用，请先移除并重新下发后再删除", dep.Name))
+							}
+						}
+					}
+				}
+
 				if e := s.Remove("nodes", in.ID); e != nil {
 					if errors.Is(e, store.ErrNotFound) {
 						return nil, huma.Error404NotFound("not found")
 					}
-					return nil, huma.Error500InternalServerError(e.Error())
+					return nil, huma.Error500InternalServerError("cannot remove node")
 				}
 			} else if e := s.Delete(kind, in.ID); e != nil {
 				if errors.Is(e, store.ErrNotFound) {
 					return nil, huma.Error404NotFound("not found")
+				}
+				if isStoreInternalError(e) {
+					return nil, huma.Error500InternalServerError("cannot remove resource")
 				}
 				return nil, huma.Error409Conflict(e.Error())
 			}

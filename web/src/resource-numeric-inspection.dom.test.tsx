@@ -89,7 +89,7 @@ async function open() {
 }
 function changeURL(dialog: HTMLElement, value: string) {
   fireEvent.change(
-    within(dialog).getByRole("textbox", { name: "规则文件 URL" }),
+    within(dialog).getByRole("textbox", { name: "格式 1 规则文件 URL" }),
     { target: { value } },
   );
 }
@@ -111,7 +111,7 @@ function fill(dialog: HTMLElement) {
     target: { value: "Public rules" },
   });
   changeURL(dialog, "https://example.test/rules.yaml");
-  fireEvent.change(within(dialog).getByRole("textbox", { name: "SHA-256 校验值" }), {
+  fireEvent.change(within(dialog).getByLabelText("格式 1 SHA-256 校验值"), {
     target: { value: "b".repeat(64) },
   });
 }
@@ -130,7 +130,7 @@ it.each(["", "-", "1e", "59", "2592001", "60.000000000000000001", " 60 ", "6e999
     fireEvent.change(interval, { target: { value: "60" } });
     fireEvent.submit(dialog.querySelector("form")!);
     await waitFor(() => expect(writes).toHaveLength(1));
-    expect(writes[0]).toMatchObject({ intervalSeconds: 60, revision: "1", digest: "b".repeat(64) });
+    expect(writes[0]).toMatchObject({ intervalSeconds: 60, formats: [expect.objectContaining({ revision: "1", digest: `sha256:${"b".repeat(64)}` })] });
   },
 );
 it.each(["86400", "6e1", "60.000", "2592000"])("saves exact integral interval %s as a number", async (raw) => {
@@ -155,17 +155,17 @@ it("blocks explicit and form submission while inspection owns the current draft"
   await within(dialog).findByText(/已读取 3 条记录/);
   fireEvent.submit(dialog.querySelector("form")!);
   await waitFor(() => expect(writes).toHaveLength(1));
-  expect(writes[0]).toMatchObject({ digest: "a".repeat(64), intervalSeconds: 86400 });
+  expect(writes[0]).toMatchObject({ intervalSeconds: 86400, formats: [expect.objectContaining({ digest: `sha256:${"a".repeat(64)}` })] });
 });
 it.each(["success", "error"])("aborts inspection and ignores stale %s after a manual digest edit", async (outcome) => {
   const { requests } = mount();
   const dialog = await open();
   fill(dialog);
   await inspect(dialog, requests);
-  fireEvent.change(within(dialog).getByRole("textbox", { name: "SHA-256 校验值" }), { target: { value: "c".repeat(64) } });
+  fireEvent.change(within(dialog).getByLabelText("格式 1 SHA-256 校验值"), { target: { value: "c".repeat(64) } });
   expect(requests[0].signal?.aborted).toBe(true);
   await act(async () => requests[0].release(outcome === "success" ? json(inspected) : json({ detail: "Stale inspection" }, 422)));
-  expect((within(dialog).getByRole("textbox", { name: "SHA-256 校验值" }) as HTMLInputElement).value).toBe("c".repeat(64));
+  expect((within(dialog).getByLabelText("格式 1 SHA-256 校验值") as HTMLInputElement).value).toBe("c".repeat(64));
   expect(within(dialog).queryByText(/已读取|Stale inspection/)).toBeNull();
 });
 
@@ -173,19 +173,19 @@ it.each(["0", "6", "1.000000000000000001", "1e", ""])("rejects invalid sing-box 
   const { writes } = mount();
   const dialog = await open();
   fill(dialog);
-  await userEvent.click(within(dialog).getByRole("combobox", { name: "文件格式" }));
+  await userEvent.click(within(dialog).getByRole("combobox", { name: "格式 1 文件格式" }));
   await userEvent.click(await screen.findByRole("option", { name: "sing-box JSON" }));
-  fireEvent.change(within(dialog).getByRole("textbox", { name: "SHA-256 校验值" }), { target: { value: "b".repeat(64) } });
-  const version = within(dialog).getByRole("spinbutton", { name: "sing-box 规则格式版本" });
+  fireEvent.change(within(dialog).getByLabelText("格式 1 SHA-256 校验值"), { target: { value: "b".repeat(64) } });
+  const version = within(dialog).getByRole("spinbutton", { name: "格式 1 sing-box 规则格式版本" });
   fireEvent.change(version, { target: { value: raw } });
   fireEvent.submit(dialog.querySelector("form")!);
-  await within(dialog).findByText("请输入 1 到 5 之间的整数");
+  await within(dialog).findByText(/的 sing-box 规则格式版本需为 1 到 5 的整数/);
   expect((version as HTMLInputElement).value).toBe(raw);
   expect(writes).toEqual([]);
   fireEvent.change(version, { target: { value: "5" } });
   fireEvent.submit(dialog.querySelector("form")!);
   await waitFor(() => expect(writes).toHaveLength(1));
-  expect(writes[0]).toMatchObject({ format: "sing-box-source", formatVersion: 5, intervalSeconds: 86400 });
+  expect(writes[0]).toMatchObject({ intervalSeconds: 86400, formats: [expect.objectContaining({ format: "sing-box-source", formatVersion: 5 })] });
 });
 it("accepts a current inspection after unrelated resource name and interval edits", async () => {
   const { requests } = mount();
@@ -243,16 +243,22 @@ it("treats an incomplete numeric edit as unsaved and resets it only after discar
 
 it("preserves existing valid resource numbers and payload identity when saved unchanged", async () => {
   const { writes } = mount([{
-    id: "existing-rules", name: "Existing rules", revision: "custom-version",
-    digest: "d".repeat(64), format: "sing-box-source", formatVersion: 1,
-    behavior: "domain", location: "remote", url: "https://example.test/existing.json",
+    id: "existing-rules", name: "Existing rules",
     visibility: "public", updatePolicy: "follow", intervalSeconds: 2592000,
+    formats: [{
+      revision: "custom-version", digest: "d".repeat(64), format: "sing-box-source", formatVersion: 1,
+      location: "remote", url: "https://example.test/existing.json",
+    }],
   }]);
   await userEvent.click(await screen.findByRole("button", { name: "Existing rules" }));
   const dialog = await screen.findByRole("dialog", { name: "编辑公开规则引用" });
   fireEvent.submit(dialog.querySelector("form")!);
   await waitFor(() => expect(writes).toHaveLength(1));
-  expect(writes[0]).toMatchObject({ id: "existing-rules", revision: "custom-version", digest: "d".repeat(64), formatVersion: 1, intervalSeconds: 2592000 });
+  expect(writes[0]).toMatchObject({
+    id: "existing-rules",
+    intervalSeconds: 2592000,
+    formats: [expect.objectContaining({ revision: "custom-version", digest: `sha256:${"d".repeat(64)}`, formatVersion: 1 })],
+  });
 });
 
 it.each([

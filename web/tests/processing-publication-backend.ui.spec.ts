@@ -48,7 +48,6 @@ test("real processing editor → stage comparison → saved recipe → selected 
       await expect(popup).toHaveAttribute("data-state", "open");
       await popup.getByRole("option", { name, exact: true }).click();
       await expect(trigger).toHaveAttribute("aria-expanded", "false");
-      // A visual exit may remain mounted, but its options are no longer choices.
       await expect(
         popup.getByRole("option", { name, exact: true }),
       ).toHaveCount(0);
@@ -116,7 +115,7 @@ test("real processing editor → stage comparison → saved recipe → selected 
     await sheet.getByRole("button", { name: "保存集合", exact: true }).click();
     expect((await savedResponse).status()).toBe(200);
     await expect(sheet).toHaveCount(0);
-    await f.unchanged();
+    await f.checkpointsPending();
     await page.getByRole("button", { name: /处理旅程集合.*编辑集合/ }).click();
     await sheet
       .getByRole("button", { name: /1\. 处理旅程来源 来源处理/ })
@@ -140,7 +139,7 @@ test("real processing editor → stage comparison → saved recipe → selected 
     await row.getByRole("button", { name: "检查更新", exact: true }).click();
     await expect(review).toBeVisible();
     await review.getByRole("button", { name: "取消", exact: true }).click();
-    await f.unchanged();
+    await f.checkpointsPending();
     await row.getByRole("button", { name: "检查更新", exact: true }).click();
     const published = page.waitForResponse(
       (r) =>
@@ -157,7 +156,9 @@ test("real processing editor → stage comparison → saved recipe → selected 
       server: "proxy.example.test",
       port: 3080,
     });
-    expect(await f.feed(1)).toBe(f.before[1]);
+    expect((await f.comparison(0)).draftComparison.state).toBe("unchanged");
+    expect((await f.comparison(1)).draftComparison.state).toBe("changed");
+    expect((await f.comparison(1)).revision).toBe(f.outputs[1].revision);
     expect(await f.readSource()).toEqual(f.sourceBefore);
   } finally {
     await admin.dispose();

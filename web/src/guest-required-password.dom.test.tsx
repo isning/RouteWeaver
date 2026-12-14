@@ -327,7 +327,7 @@ it("forced-password administrator cannot load admin work or recovery until a suc
   fill("新密码", "synthetic-new-password");
   fill("确认新密码", "synthetic-new-password");
   await userEvent.click(screen.getByRole("button", { name: "修改密码" }));
-  await screen.findByText("当前密码或验证码不正确，请核对后重试。");
+  await screen.findByText("当前密码或验证码不正确，请检查后重试。");
   restricted();
   expect(screen.getByLabelText("新密码", { exact: true })).toHaveProperty(
     "value",

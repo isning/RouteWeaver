@@ -65,11 +65,11 @@ it("retains known rules after a refresh read fails, then reconciles before using
   await screen.findByRole("button", { name: "Known rules" });
   await userEvent.click(actions().getByRole("button", { name: "更多操作 Known rules" }));
   await userEvent.click(screen.getByRole("menuitem", { name: "刷新文件" }));
-  await userEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "读取并接纳" }));
+  await userEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "拉取并保存" }));
   await screen.findByText("Resource list unavailable");
   expect(screen.getByRole("button", { name: "Known rules" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Other rules" })).toBeTruthy();
-  expect(screen.getByText("显示上次读取的规则资源，请重试以核对最新状态。")).toBeTruthy();
+  expect(screen.getByText("显示上次读取的规则资源，请重试以检查最新状态。")).toBeTruthy();
   expect(screen.queryByText("暂无规则资源")).toBeNull();
   expect(actions().getByRole("button", { name: "替换文件" })).toHaveProperty("disabled", true);
   expect(actions().getByRole("button", { name: "更多操作 Known rules" })).toHaveProperty("disabled", true);
@@ -80,10 +80,10 @@ it("retains known rules after a refresh read fails, then reconciles before using
   held = new Promise<Response>((resolve) => { finish = resolve; });
   act(() => onlineManager.setOnline(false));
   await userEvent.click(screen.getByRole("button", { name: "重试规则资源" }));
-  await screen.findByText("等待网络连接后核对规则资源。");
+  await screen.findByText("等待网络连接后刷新规则资源。");
   expect(actions().getByRole("button", { name: "替换文件" })).toHaveProperty("disabled", true);
   act(() => onlineManager.setOnline(true));
-  await screen.findByText("正在核对规则资源…");
+  await screen.findByText("正在刷新规则资源…");
   const retry = screen.getByRole("button", { name: "重试规则资源" });
   expect(retry).toHaveProperty("disabled", false);
   expect(retry.getAttribute("aria-busy")).toBe("true");
@@ -107,7 +107,7 @@ it("retains known rules after a refresh read fails, then reconciles before using
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(screen.getByRole("button", { name: "Known rules" })).toBeTruthy();
   expect(writes).toHaveLength(2);
-  expect(writes[1].headers.get("If-Match")).toBe("revision-2");
+  expect(writes[1].headers.get("If-Match")).toBeNull();
   expect(writes[1].body).toMatchObject({ resource: { id: "retained", name: "Known rules" } });
   rows = []; failed = false;
   await userEvent.click(screen.getByRole("button", { name: "重试规则资源" }));
@@ -127,7 +127,7 @@ it("does not describe an initial failed read as cached inventory or an empty lis
   expect(screen.queryByText("暂无规则资源")).toBeNull();
   await act(async () => finish(json({ error: "Initial resources unavailable" }, 503)));
   await screen.findByText("Initial resources unavailable");
-  expect(screen.queryByText("显示上次读取的规则资源，请重试以核对最新状态。")).toBeNull();
+  expect(screen.queryByText("显示上次读取的规则资源，请重试以检查最新状态。")).toBeNull();
   expect(screen.queryByText("暂无规则资源")).toBeNull();
   initial = false;
   await userEvent.click(screen.getByRole("button", { name: "重试" }));

@@ -65,7 +65,7 @@ func TestActionsCompareSmallNativeJSONWithoutPublishing(t *testing.T) {
 			if err := s.TenantPut(owner.id, "profiles", p.ID, p); err != nil {
 				t.Fatal(err)
 			}
-			read(true, false)
+			read(false, false)
 			// The published target, not a new draft envelope version, is authoritative.
 			p.IR.NativeOverride.Target.Version = "unverified-version"
 			if err := s.TenantPut(owner.id, "profiles", p.ID, p); err != nil {
@@ -120,7 +120,7 @@ func TestActionsCompareSmallNativeJSONWithoutPublishing(t *testing.T) {
 			if err := s.TenantPut(owner.id, "profiles", p.ID, p); err != nil {
 				t.Fatal(err)
 			}
-			read(true, false)
+			read(false, false)
 			p.IR.OwnerID = other.id
 			if err := s.TenantPut(owner.id, "profiles", p.ID, p); err != nil {
 				t.Fatal(err)
@@ -130,7 +130,7 @@ func TestActionsCompareSmallNativeJSONWithoutPublishing(t *testing.T) {
 			if err := s.TenantPut(owner.id, "profiles", p.ID, p); err != nil {
 				t.Fatal(err)
 			}
-			read(true, false)
+			read(false, false)
 			code, v, raw := req(t, other.c, "GET", srv.URL+"/api/me/actions", "", nil)
 			if code != 200 || len(v["items"].([]any)) != 0 || v["partial"] != false {
 				t.Fatal(raw)

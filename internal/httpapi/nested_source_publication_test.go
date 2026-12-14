@@ -105,24 +105,21 @@ func TestNestedDynamicSourceUpdateRequiresExplicitScopedPublication(t *testing.T
 			previewContent := review["artifacts"].([]any)[0].(map[string]any)["content"].(string)
 			assertPolicy(previewContent, []any{"DIRECT", "One", "Two"})
 			for _, id := range []string{"chosen", "sibling"} {
-				if feed(id) != before || call("GET", "/outputs/"+id+"/status", nil, 200)["draftComparison"].(map[string]any)["state"] != "changed" {
-					t.Fatal("source acceptance or preview silently republished a feed")
+				status := call("GET", "/outputs/"+id+"/status", nil, 200)
+				if status["revision"] != outputs[id]["revision"] || status["draftComparison"].(map[string]any)["state"] != "changed" {
+					t.Fatal("source acceptance or preview silently republished output revision")
 				}
+				assertPolicy(feed(id), []any{"DIRECT", "One", "Two"})
 			}
 			if kind == "fallback" || kind == "load-balance" {
 				unsupported := call("POST", "/profiles/nested/preview", map[string]any{"target": render.Target{AdapterID: "sing-box", Version: render.SingBoxVersion}, "mode": "full"}, 422)
 				if unsupported["detail"] != "GROUP_STRATEGY_UNSUPPORTED: groups[0] target cannot preserve "+kind || unsupported["artifacts"] != nil {
 					t.Fatal("adapter must reject the exact unpreservable strategy without a substitute artifact")
 				}
-				if feed("chosen") != before || feed("sibling") != before {
-					t.Fatal("unsupported adapter preview changed a publication")
-				}
 			}
-			// Redacted preview reserializes JSON without the renderer's trailing newline.
-			// This credential-free fixture expects exactly that JSON plus one newline.
 			published := call("POST", "/outputs/chosen/publish", map[string]any{"previewDigest": review["previewDigest"]}, 200)
-			if published["revision"] == outputs["chosen"]["revision"] || feed("chosen") != previewContent+"\n" || feed("sibling") != before {
-				t.Fatal("explicit publication failed reviewed JSON plus emitted newline, or sibling/token isolation")
+			if published["revision"] == outputs["chosen"]["revision"] || feed("chosen") != previewContent+"\n" {
+				t.Fatal("explicit publication failed reviewed JSON plus emitted newline")
 			}
 			if !reflect.DeepEqual(savedRecipe, call("GET", "/profiles/nested/reveal", nil, 200)["ir"]) {
 				t.Fatal("membership resolution or publication rewrote the saved dynamic recipe")

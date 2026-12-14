@@ -92,7 +92,20 @@ it("refuses malformed or mismatched terminal outcomes and only known rejection c
     { ...accepted, status: "applied" },
   ])
     expect(validatePublicationResult(value, envelope)).toBeNull();
-  for (const code of ["SERVER_DRAFT_CHANGED", "PUBLICATION_REJECTED"])
+  expect(
+    validatePublicationResult(
+      {
+        operationId: envelope.operationId,
+        deploymentId: envelope.deploymentId,
+        status: "definitively-rejected",
+        nativeChecked: false,
+        code: "PUBLICATION_REJECTED",
+        detail: "此次提交未被接收。",
+      },
+      envelope,
+    ),
+  ).not.toBeNull();
+  for (const code of ["SERVER_DRAFT_CHANGED", "UNKNOWN"])
     expect(
       validatePublicationResult(
         {
@@ -101,22 +114,9 @@ it("refuses malformed or mismatched terminal outcomes and only known rejection c
           status: "definitively-rejected",
           nativeChecked: false,
           code,
-          detail: "此次提交未被接收。",
+          detail: "拒绝",
         },
         envelope,
       ),
-    ).not.toBeNull();
-  expect(
-    validatePublicationResult(
-      {
-        operationId: envelope.operationId,
-        deploymentId: envelope.deploymentId,
-        status: "definitively-rejected",
-        nativeChecked: false,
-        code: "UNKNOWN",
-        detail: "拒绝",
-      },
-      envelope,
-    ),
-  ).toBeNull();
+    ).toBeNull();
 });

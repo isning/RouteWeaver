@@ -985,7 +985,6 @@ export function CollectionsPage({
   const changed = !!draft && (JSON.stringify(draft) !== baseline || !!invalidPort);
   const [isNew, setIsNew] = useState(false);
   const [error, setError] = useState<Error | null>(null);
-  const [conflicted, setConflicted] = useState(false);
   const [creationUncertain, setCreationUncertain] = useState(false);
   const [preview, setPreview] = useState<Preview | null>(null);
   const collectionSession = useRef(0);
@@ -1159,7 +1158,6 @@ export function CollectionsPage({
       setBaseline(JSON.stringify(value));
       setIsNew(false);
       changeDraft(value);
-      setConflicted(false);
       setCreationUncertain(false);
       setError(null);
       setReloadFocus((version) => version + 1);
@@ -1185,7 +1183,7 @@ export function CollectionsPage({
     collectionName.current?.focus();
   }, [reloadFocus, pending]);
   const reviewReload = () => {
-    if (!draft || !(conflicted || creationUncertain) || sourceOwner.current || busy()) return;
+    if (!draft || !creationUncertain || sourceOwner.current || busy()) return;
     const task = { id: draft.id, owner: collectionSession.current, version: revision.current };
     let confirmed = false;
     const review = confirm({
@@ -1221,7 +1219,6 @@ export function CollectionsPage({
     changeDraft(value);
     setIsNew(!item);
     setError(null);
-    setConflicted(false);
     setCreationUncertain(false);
     setPreview(null);
     setSourceNotice(null);
@@ -1443,7 +1440,7 @@ export function CollectionsPage({
                 if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault();
               }}
               onClick={() => {
-                if (!draft || sourceOwner.current || busy() || (conflicted && !isNew) || !checkPorts()) return;
+                if (!draft || sourceOwner.current || busy() || !checkPorts()) return;
                 setError(null);
                 const owner = collectionSession.current;
                 saving.current = owner;
@@ -1452,7 +1449,6 @@ export function CollectionsPage({
               disabled={
                 !draft?.name.trim() ||
                 !!sourceTask ||
-                (conflicted && !isNew) ||
                 reload.isPending ||
                 unavailableSources.length > 0 ||
                 missingSources.length > 0
@@ -1468,8 +1464,8 @@ export function CollectionsPage({
         {draft && (
           <fieldset className="min-w-0 space-y-6" disabled={pending || !!sourceTask} inert={pending || !!sourceTask}>
             <ErrorNotice error={error} />
-            {(conflicted || creationUncertain) && (
-              <Notice tone="warning" title={creationUncertain ? "集合保存结果尚未确认" : "集合或来源已变化"} action={
+            {creationUncertain && (
+              <Notice tone="warning" title="集合保存结果尚未确认" action={
                 <ActionButton variant="outline" onClick={reviewReload}
                   pending={reload.isPending}
                   onKeyDown={(event) => {
@@ -1478,9 +1474,7 @@ export function CollectionsPage({
                   读取最新集合
                 </ActionButton>
               }>
-                {creationUncertain ? "当前输入已保留。重试不会覆盖已保存的集合。"
-                  : isNew ? "当前输入已保留。可重试创建，或读取已保存的集合。"
-                  : "当前输入已保留，不能覆盖新版本。"}
+                当前输入已保留。重试不会覆盖已保存的集合。
               </Notice>
             )}
             <div className="space-y-2">

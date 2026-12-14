@@ -259,7 +259,7 @@ it("keeps cancellation pending across stale reads and dismissal, then retains a 
   await user.click(detail.getByRole("button", { name: "取消测试" }));
   await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "请求取消" }));
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-  await detail.findByText("最新列表尚未确认该次测试的状态，以下保留上次确认的记录。请刷新结果核对。");
+  await detail.findByText("最新列表尚未确认该次测试的状态，以下保留上次确认的记录。请刷新查看结果。");
   expect(detail.getByText("已请求取消", { exact: true })).toBeTruthy();
   expect(detail.queryByRole("button", { name: "取消测试" })).toBeNull();
   await user.keyboard("{Escape}");
@@ -272,7 +272,7 @@ it("keeps cancellation pending across stale reads and dismissal, then retains a 
   await detail.findByText("测试完成", { exact: true });
   f.recover("running");
   await user.click(detail.getByRole("button", { name: "刷新结果" }));
-  await detail.findByText("最新列表尚未确认该次测试的状态，以下保留上次确认的记录。请刷新结果核对。");
+  await detail.findByText("最新列表尚未确认该次测试的状态，以下保留上次确认的记录。请刷新查看结果。");
   expect(await detail.findByText("测试完成", { exact: true })).toBeTruthy();
   expect(detail.queryByRole("button", { name: "取消测试" })).toBeNull();
   expect(f.writes).toEqual(["POST /api/admin/diagnostic-jobs/job-selected/cancel"]);
@@ -286,7 +286,7 @@ it("does not adopt a cancellation response for a different diagnostic target", a
   await user.click(detail.getByRole("button", { name: "取消测试" }));
   await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "请求取消" }));
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-  await detail.findByText("取消响应与当前测试不匹配。请刷新结果核对。");
+  await detail.findByText("取消响应与当前测试不匹配。请刷新查看结果。");
   expect(detail.getByText("正在测试", { exact: true })).toBeTruthy();
   expect(detail.getByRole("heading", { name: "下载测试 Tokyo owned probe" })).toBeTruthy();
   expect(detail.queryByText("已取消", { exact: true })).toBeNull();

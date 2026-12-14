@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-test("real provider settings and statement preserve unknown host observations and reject stale configuration", async ({
+test("real provider settings and statement preserve unknown host observations and reject unbacked baseline synthesis", async ({
   request,
 }) => {
   const login = await request.post("/api/auth/login", {
@@ -63,9 +63,9 @@ test("real provider settings and statement preserve unknown host observations an
   const saved = await request.put(`${base}/config`, { headers, data: config });
   expect(saved.ok(), await saved.text()).toBeTruthy();
   expect((await saved.json()).config.revision).toBe(config.revision + 1);
-  expect(
-    (await request.put(`${base}/config`, { headers, data: config })).status(),
-  ).toBe(409);
+  const resaved = await request.put(`${base}/config`, { headers, data: config });
+  expect(resaved.ok(), await resaved.text()).toBeTruthy();
+  expect((await resaved.json()).config.revision).toBe(config.revision + 2);
   const statement = await request.post(`${base}/provider-statement`, {
     headers,
     data: {
@@ -118,5 +118,4 @@ test("real provider settings and statement preserve unknown host observations an
   expect(unlimitedView.config.provider.cycleId).toBe("");
   expect(unlimitedView.provider.remainingBytes).toBeNull();
   expect(unlimitedView.provider.totalBytes).toBeNull();
-  expect(unlimitedView.provider.notificationEligible).toBe(false);
 });

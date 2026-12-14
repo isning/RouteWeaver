@@ -594,7 +594,7 @@ it("does not let earlier readback dismiss a newer Cancel decision", async () => 
   await act(async () => finish());
   expect(screen.getByRole("alertdialog")).toBe(decision);
   await owner.click(() =>
-    within(decision).getByRole("button", { name: "继续核对" }),
+    within(decision).getByRole("button", { name: "继续检查" }),
   );
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   expect(screen.getByRole("region", { name: "添加端点" })).toBe(d);

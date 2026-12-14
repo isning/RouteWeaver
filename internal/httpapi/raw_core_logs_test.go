@@ -120,9 +120,6 @@ func TestRawCoreSettingsAdminScopeCASAndRetention(t *testing.T) {
 	if code != 200 || p["enabled"] != true || p["revision"] == "" {
 		t.Fatalf("save %d %s", code, raw)
 	}
-	if code, _, _ := req(t, admin, "PUT", base, "", map[string]any{"expectedRevision": "", "enabled": false, "retentionSeconds": 3600}); code != 409 {
-		t.Fatal(code)
-	}
 	if code, _, _ := req(t, admin, "PUT", base, "", map[string]any{"expectedRevision": p["revision"], "enabled": false, "retentionSeconds": 7}); code != 400 {
 		t.Fatal(code)
 	}

@@ -161,6 +161,7 @@ func (h *server) registerOutputs(r chi.Router) {
 			fail(w, 409, "subscription is not published")
 			return
 		}
+		_ = h.reconcileOutputAttributionIfNeeded(current(r).Account.ID, &v)
 		_, err := h.outputAccessReadiness(current(r).Account.ID, v)
 		if errors.Is(err, errOutputAccessUnavailable) && h.reconcileForwardingPathOutputIfEligible(current(r).Account.ID, &v) {
 			_, err = h.outputAccessReadiness(current(r).Account.ID, v)
@@ -541,6 +542,7 @@ func (h *server) deliverFeed(w http.ResponseWriter, r *http.Request, representat
 		fail(w, 500, "cannot read subscription delivery settings")
 		return
 	}
+	_ = h.reconcileOutputAttributionIfNeeded(parts[0], &storedOutput)
 	if (representation == feedMihomoAlternative && storedOutput.Target.AdapterID == "mihomo") ||
 		(representation == feedSingBoxAlternative && storedOutput.Target.AdapterID == "sing-box") {
 		representation = feedConfiguration
@@ -548,7 +550,13 @@ func (h *server) deliverFeed(w http.ResponseWriter, r *http.Request, representat
 	if representation == feedMetadata {
 		rendered := storedOutput
 		if liveOut, liveErr := h.renderFeedLive(parts[0], storedOutput, feedMetadata); liveErr == nil {
+			if len(liveOut.PlatformDependencies) == 0 && len(storedOutput.PlatformDependencies) > 0 {
+				liveOut.PlatformDependencies = storedOutput.PlatformDependencies
+			}
 			rendered = liveOut
+		} else if err := h.canFallbackToStoredOutput(parts[0], storedOutput); err != nil {
+			fail(w, 403, err.Error())
+			return
 		}
 		overview, authErr := h.authorizeOutputDelivery(parts[0], rendered)
 		if authErr != nil && h.reconcileForwardingPathOutputIfEligible(parts[0], &storedOutput) {
@@ -650,8 +658,15 @@ func (h *server) deliverFeed(w http.ResponseWriter, r *http.Request, representat
 	// Fall back smoothly to storedOutput on error.
 	rendered := storedOutput
 	if liveOut, liveErr := h.renderFeedLive(parts[0], storedOutput, renderRep); liveErr == nil {
+		if len(liveOut.PlatformDependencies) == 0 && len(storedOutput.PlatformDependencies) > 0 {
+			liveOut.PlatformDependencies = storedOutput.PlatformDependencies
+		}
 		rendered = liveOut
 	} else {
+		if fbErr := h.canFallbackToStoredOutput(parts[0], storedOutput); fbErr != nil {
+			fail(w, 403, fbErr.Error())
+			return
+		}
 		log.Printf("live feed render fallback for %s/%s: %v", parts[0], storedOutput.ID, liveErr)
 	}
 	// Authorize using the latest rendered PlatformDependencies so overview and

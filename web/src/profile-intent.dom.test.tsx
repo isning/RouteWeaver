@@ -232,7 +232,7 @@ it("uses the chosen existing subscription client even after changing the new-sub
   };
   const { writes } = mount(profile, { output });
   await screen.findByText("2 个有效连接");
-  expect(screen.getByText(/纯节点订阅仅交付连接/)).toBeTruthy();
+  expect(screen.getByText(/纯节点订阅仅导出节点/)).toBeTruthy();
   const user = userEvent.setup();
   await user.click(screen.getByRole("tab", { name: "检查与预览" }));
   await user.click(
@@ -416,7 +416,7 @@ it("keeps failed effective inputs and invalid routing references visible outside
     within(task)
       .getByRole("combobox", { name: "默认流量行为" })
       .closest('[role="combobox"]')?.textContent,
-  ).toContain("连接暂无法核对");
+  ).toContain("连接暂无法检查");
   const referenceDetails = within(task).getByLabelText("默认去向的引用详情", {
     selector: "details",
   });
@@ -1728,7 +1728,7 @@ it.each(["native", "nodes-only"] as const)(
     const copy =
       kind === "native"
         ? "上方保留结构化默认行为；原生规则或设置可能改变最终行为，请按具体客户端检查。"
-        : "纯节点订阅仅交付连接；上方分流行为保存在共享配置中，供完整配置使用。";
+        : "纯节点订阅仅导出节点；上方分流行为保存在共享配置中，供完整配置使用。";
     const message = await screen.findByText(copy);
     const live = message.parentElement!;
     expect(live.getAttribute("aria-live")).toBe("polite");
@@ -1777,18 +1777,18 @@ it("keeps a confirmed missing platform selection separate from available entry c
 it.each([false, true])("does not count platform entries while loading or after failure and recovers explicitly (cached: %s)", async (cached) => {
   let reply: () => Promise<Response> = () => new Promise(() => {});
   const { client } = mount(entryProfile(), { cachedEntries: cached ? [summaryEntry] : undefined, entryReply: () => reply() });
-  await screen.findByText("正在核对平台入口…");
+  await screen.findByText("正在刷新平台入口…");
   expect(screen.queryByText("平台入口：1 个")).toBeNull();
   expect(screen.queryByText(/个平台入口暂不可用/)).toBeNull();
   reply = async () => json({ detail: "入口清单读取失败" }, 503);
   await act(async () => { await client.cancelQueries({ queryKey: ["platform-entries"] }); await client.invalidateQueries({ queryKey: ["platform-entries"] }); });
-  await screen.findByText("平台入口暂无法核对");
+  await screen.findByText("平台入口暂无法检查");
   expect(screen.queryByText("平台入口：1 个")).toBeNull();
   expect(screen.queryByText(/个平台入口暂不可用/)).toBeNull();
   reply = async () => json([summaryEntry]);
   await userEvent.setup().click(screen.getByRole("button", { name: "重新加载平台入口" }));
   await screen.findByText("平台入口：1 个");
-  expect(screen.queryByText("平台入口暂无法核对")).toBeNull();
+  expect(screen.queryByText("平台入口暂无法检查")).toBeNull();
 });
 
 it("keeps a platform entry count separate from a failed own-connection read", async () => {
@@ -1804,12 +1804,12 @@ it.each(["own", "direct"] as const)("keeps unselected platform catalog failures 
   const { client } = mount(kind === "own" ? fixture() : emptyProfile(), { entryReply: () => reply() });
   const summaryText = kind === "own" ? "2 个有效连接" : "直连与拒绝不需要代理连接";
   await screen.findByText(summaryText);
-  expect(screen.queryByText("正在核对平台入口…")).toBeNull();
+  expect(screen.queryByText("正在刷新平台入口…")).toBeNull();
   reply = async () => json({ detail: "入口清单读取失败" }, 503);
   await act(async () => { await client.cancelQueries({ queryKey: ["platform-entries"] }); await client.invalidateQueries({ queryKey: ["platform-entries"] }); });
   await screen.findByText("入口清单读取失败");
   expect(screen.getByText(summaryText)).toBeTruthy();
-  expect(screen.queryByText("平台入口暂无法核对")).toBeNull();
+  expect(screen.queryByText("平台入口暂无法检查")).toBeNull();
   expect(screen.queryByText(/^平台入口：/)).toBeNull();
   reply = async () => json([summaryEntry]);
   await userEvent.setup().click(screen.getByRole("button", { name: "重新加载平台入口" }));

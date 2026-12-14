@@ -8,8 +8,14 @@ export default defineConfig({
   server: {
     proxy: {
       // Preserve the browser-facing Host so the backend can enforce same-origin mutations.
-      "/api": { target: "http://127.0.0.1:8080", changeOrigin: false },
-      "/feed": { target: "http://127.0.0.1:8080", changeOrigin: false },
+      "/api": {
+        target: process.env.ROUTEWEAVER_TEST_API_ORIGIN || "http://127.0.0.1:8080",
+        changeOrigin: false,
+      },
+      "/feed": {
+        target: process.env.ROUTEWEAVER_TEST_API_ORIGIN || "http://127.0.0.1:8080",
+        changeOrigin: false,
+      },
     },
   },
   build: { sourcemap: false, manifest: true },

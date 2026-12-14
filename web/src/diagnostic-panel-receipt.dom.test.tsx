@@ -61,7 +61,7 @@ it("automatically refreshes an accepted receipt after a failed list refresh with
   const details = await submit();
   expect(await details.findByText("等待节点执行")).toBeTruthy();
   expect(details.getByText("Owned target")).toBeTruthy();
-  expect(details.getByText("正在核对最新测试状态。以下保留上次确认的记录。")).toBeTruthy();
+  expect(details.getByText("正在刷新最新测试状态。以下保留上次确认的记录。")).toBeTruthy();
   vi.useFakeTimers();
   try {
     await act(async () => {
@@ -94,7 +94,7 @@ it.each(["missing", "wrong-host", "wrong-target", "wrong-limits"])("keeps the co
     return json(change === "missing" ? [] : [changed]);
   });
   await userEvent.click(details.getByRole("button", { name: "刷新结果" }));
-  await details.findByText("最新列表尚未确认该次测试的状态，以下保留上次确认的记录。请刷新结果核对。");
+  await details.findByText("最新列表尚未确认该次测试的状态，以下保留上次确认的记录。请刷新查看结果。");
   expect(details.getByText("等待节点执行")).toBeTruthy();
   expect(details.queryByText("测试完成")).toBeNull();
   await userEvent.click(details.getByRole("button", { name: "取消测试" }));
@@ -120,7 +120,7 @@ it("retains the latest confirmed terminal result when a later list omits the job
   await details.findByText("测试完成");
   f.latest(() => json([]));
   await userEvent.click(details.getByRole("button", { name: "刷新结果" }));
-  await details.findByText("最新列表尚未确认该次测试的状态，以下保留上次确认的记录。请刷新结果核对。");
+  await details.findByText("最新列表尚未确认该次测试的状态，以下保留上次确认的记录。请刷新查看结果。");
   expect(details.getByText("测试完成")).toBeTruthy();
   expect(details.queryByRole("button", { name: "取消测试" })).toBeNull();
   expect(f.writes).toEqual(["/api/admin/diagnostic-jobs"]);
@@ -152,7 +152,7 @@ it("does not replace a reconciled terminal receipt with older cached or later ac
   const f = fixture(true);
   await screen.findByText("等待节点执行");
   await userEvent.click(screen.getByRole("button", { name: "新建测试" }));
-  await userEvent.click(await screen.findByRole("button", { name: "核对上次测试提交" }));
+  await userEvent.click(await screen.findByRole("button", { name: "查看上次测试提交" }));
   const details = within(await screen.findByRole("dialog", { name: "测试详情" }));
   expect(await details.findByText("测试完成")).toBeTruthy();
   expect(details.queryByRole("button", { name: "取消测试" })).toBeNull();
@@ -161,7 +161,7 @@ it("does not replace a reconciled terminal receipt with older cached or later ac
   expect(details.getByText("测试完成")).toBeTruthy();
   f.latest(() => json([{ ...f.receipt(), status: "running" }]));
   await userEvent.click(details.getByRole("button", { name: "刷新结果" }));
-  await details.findByText("最新列表尚未确认该次测试的状态，以下保留上次确认的记录。请刷新结果核对。");
+  await details.findByText("最新列表尚未确认该次测试的状态，以下保留上次确认的记录。请刷新查看结果。");
   expect(details.getByText("测试完成")).toBeTruthy();
   expect(details.queryByRole("button", { name: "取消测试" })).toBeNull();
   expect(f.writes).toEqual([]);
@@ -172,7 +172,7 @@ it("keeps a reconciled running receipt newer than the cached queued row while th
   const f = fixture(true, "running");
   await screen.findByText("等待节点执行");
   await userEvent.click(screen.getByRole("button", { name: "新建测试" }));
-  await userEvent.click(await screen.findByRole("button", { name: "核对上次测试提交" }));
+  await userEvent.click(await screen.findByRole("button", { name: "查看上次测试提交" }));
   const details = within(await screen.findByRole("dialog", { name: "测试详情" }));
   expect(await details.findByText("正在测试")).toBeTruthy();
   expect(details.queryByText("等待节点执行")).toBeNull();
@@ -205,7 +205,7 @@ it("keeps a recovery action when an opened historical test disappears from the l
   await details.findByText("等待节点执行");
   await userEvent.click(details.getByRole("button", { name: "刷新结果" }));
   f.settle([]);
-  await details.findByText("当前列表中未找到此测试，不能据此判断测试已结束。请刷新结果核对。");
+  await details.findByText("当前列表中未找到此测试，不能据此判断测试已结束。请刷新查看结果。");
   expect(details.queryByRole("button", { name: "取消测试" })).toBeNull();
   f.latest(() => json({ error: "temporary" }, 503));
   await userEvent.click(details.getByRole("button", { name: "刷新结果" }));

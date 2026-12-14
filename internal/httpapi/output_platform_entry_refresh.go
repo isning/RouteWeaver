@@ -21,11 +21,11 @@ func platformEntryRefresh(outputID, profileID string, published Output, candidat
 	if !knownPortableOutput(published) || !knownPortableOutput(next) {
 		return nil
 	}
-	before, ok := knownEntryDependencies(published.PlatformDependencies)
+	before, ok := knownEntryDependenciesForOutput(published)
 	if !ok {
 		return nil
 	}
-	after, ok := knownEntryDependencies(next.PlatformDependencies)
+	after, ok := knownEntryDependenciesForOutput(next)
 	if !ok {
 		return nil
 	}
@@ -81,7 +81,19 @@ func knownPortableOutput(output Output) bool {
 	return true
 }
 
-func knownEntryDependencies(values []EntryDependency) (map[string]EntryDependency, bool) {
+func stableEntryDependencyKey(output Output, depID string) string {
+	if output.Attribution != nil {
+		for baseID, subID := range output.Attribution.Grants {
+			if subID == depID && domain.ValidID(baseID) {
+				return baseID
+			}
+		}
+	}
+	return depID
+}
+
+func knownEntryDependenciesForOutput(output Output) (map[string]EntryDependency, bool) {
+	values := output.PlatformDependencies
 	result := make(map[string]EntryDependency, len(values))
 	for _, value := range values {
 		if !domain.ValidID(value.ID) || !domain.ValidID(value.RouteID) || !domain.ValidID(value.CredentialVersion) || len(value.ConnectionDigest) != 64 {
@@ -90,10 +102,11 @@ func knownEntryDependencies(values []EntryDependency) (map[string]EntryDependenc
 		if decoded, err := hex.DecodeString(value.ConnectionDigest); err != nil || hex.EncodeToString(decoded) != value.ConnectionDigest {
 			return nil, false
 		}
-		if _, duplicate := result[value.ID]; duplicate {
+		key := stableEntryDependencyKey(output, value.ID)
+		if _, duplicate := result[key]; duplicate {
 			return nil, false
 		}
-		result[value.ID] = value
+		result[key] = value
 	}
 	return result, true
 }

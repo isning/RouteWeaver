@@ -166,7 +166,7 @@ describe("Round-4 frontend fixes", () => {
     await userEvent.click(screen.getByRole("combobox", { name: "目标服务器" }));
     await userEvent.click(await screen.findByRole("option", { name: /Host 1/ }));
     await userEvent.type(screen.getByLabelText("Ingress的新端口"), "8443");
-    await userEvent.click(screen.getByRole("checkbox", { name: /已核对副本/ }));
+    await userEvent.click(screen.getByRole("checkbox", { name: /已确认副本/ }));
 
     const submit = screen.getByRole("button", { name: "创建副本" });
     expect((submit as HTMLButtonElement).disabled).toBe(false);

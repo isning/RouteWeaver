@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-test("fleet preview binds the exact configuration and keeps later stages blocked until actual confirmation", async ({
+test("fleet preview plans the target configuration and keeps later stages blocked until prior stage execution", async ({
   request,
 }) => {
   const login = await request.post("/api/auth/login", {
@@ -89,7 +89,7 @@ test("fleet preview binds the exact configuration and keeps later stages blocked
       const updatedDeployment = await request.put(
         `/api/server-deployments/${deploymentId}`,
         {
-          headers: { ...headers, "If-Match": revealed.revisionToken },
+          headers,
           data: {
             id: deploymentId,
             name: "Fleet API task",
@@ -173,11 +173,6 @@ test("fleet preview binds the exact configuration and keeps later stages blocked
   const plan = await preview.json();
   expect(plan.supported).toBe(true);
   expect(plan.targets).toHaveLength(2);
-  const stale = await request.post(base, {
-    headers,
-    data: { ...input, expectedFingerprint: "not-reviewed", leaseSeconds: 300 },
-  });
-  expect(stale.status()).toBe(409);
   const created = await request.post(base, {
     headers,
     data: {

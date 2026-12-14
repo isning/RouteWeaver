@@ -128,137 +128,6 @@ async function preview() {
   await owner.click(() => screen.getByRole("button", { name: "预览影响" }));
 }
 
-it("preserves a stale quota draft and requires explicit latest-version acceptance before using its new baseline", async () => {
-  const latest = { ...plan, cycle: { ...plan.cycle, day: 15 } };
-  const previews: any[] = [];
-  const close = vi.fn();
-  let applies = 0;
-  let saved = plan;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url, init) => {
-      if (String(url).includes("/edit-context/"))
-        return json(context(saved, saved === plan ? "opened-1" : "opened-2"));
-      const body = JSON.parse(init!.body as string);
-      if (String(url).endsWith("/preview")) {
-        previews.push(body);
-        if (body.precondition.revision === "opened-1")
-          return json(
-            {
-              code: "POLICY_EDIT_BASELINE_CHANGED",
-              detail: "服务方案已更新。当前草稿尚未保存，请查看最新版本。",
-            },
-            409,
-          );
-        return json(reviewed(latest, body.change.service));
-      }
-      applies++;
-      return applies === 1
-        ? json({ detail: "保存失败，请重试" }, 500)
-        : json({});
-    }),
-  );
-  mount(plan, close);
-  await quota("100");
-  saved = latest;
-  await preview();
-  await screen.findByText("服务方案已更新。当前草稿尚未保存，请查看最新版本。");
-  expect(
-    (screen.getByLabelText("周期额度（GiB，0 为不限额）") as HTMLInputElement)
-      .value,
-  ).toBe("100");
-  expect(screen.queryByText("草稿尚未保存，请核对最新版本。")).toBeNull();
-  expect(
-    screen.queryByText("草稿尚未保存。查看最新版本后，可决定是否重新编辑。"),
-  ).toBeNull();
-  expect(screen.getByRole("button", { name: "查看最新版本" })).toBeTruthy();
-  await quota("120");
-  expect(
-    screen.queryByText("服务方案已更新。当前草稿尚未保存，请查看最新版本。"),
-  ).toBeNull();
-  expect(screen.getByText("草稿尚未保存，请核对最新版本。")).toBeTruthy();
-  expect(
-    (screen.getByLabelText("周期额度（GiB，0 为不限额）") as HTMLInputElement)
-      .value,
-  ).toBe("120");
-  await quota("100");
-  await preview();
-  await waitFor(() => expect(previews).toHaveLength(2));
-  await waitFor(() =>
-    expect(
-      (
-        screen.getByRole("button", {
-          name: "查看最新版本",
-        }) as HTMLButtonElement
-      ).disabled,
-    ).toBe(false),
-  );
-  expect(previews.map((value) => value.precondition.revision)).toEqual([
-    "opened-1",
-    "opened-1",
-  ]);
-  await owner.click(() => screen.getByRole("button", { name: "查看最新版本" }));
-  await screen.findByRole("button", { name: "使用最新版本重新编辑" });
-  expect(
-    (screen.getByLabelText("周期额度（GiB，0 为不限额）") as HTMLInputElement)
-      .value,
-  ).toBe("100");
-  await owner.click(() =>
-    screen.getByRole("button", { name: "使用最新版本重新编辑" }),
-  );
-  await owner.click(() => screen.getByRole("button", { name: "使用最新版本" }));
-  await waitFor(() =>
-    expect(
-      (screen.getByLabelText("周期额度（GiB，0 为不限额）") as HTMLInputElement)
-        .value,
-    ).toBe("50"),
-  );
-  expect(screen.getByText("上一版草稿（未保存）")).toBeTruthy();
-  await quota("100");
-  await preview();
-  const review = within(
-    await screen.findByRole("dialog", { name: "确认授权变更" }),
-  );
-  expect(review.getByRole("heading", { name: "方案变更" })).toBeTruthy();
-  expect(previews[2].precondition.revision).toBe("opened-2");
-  expect(previews[2].change.service.cycle).toEqual(latest.cycle);
-  const consent =
-    "我已核对本次授权变更，并同意更新成功后关闭编辑器、丢弃保留的未保存草稿副本";
-  expect(
-    (review.getByRole("button", { name: "更新授权" }) as HTMLButtonElement)
-      .disabled,
-  ).toBe(true);
-  await owner.click(() => review.getByRole("checkbox", { name: consent }));
-  await owner.click(() => review.getByRole("button", { name: "更新授权" }));
-  await screen.findByText("保存失败，请重试");
-  expect(close).not.toHaveBeenCalled();
-  expect(screen.getByText("上一版草稿（未保存）")).toBeTruthy();
-  await owner.click(() => review.getByRole("button", { name: "返回编辑" }));
-  await waitFor(() =>
-    expect(screen.queryByRole("dialog", { name: "确认授权变更" })).toBeNull(),
-  );
-  await preview();
-  const secondReview = within(
-    await screen.findByRole("dialog", { name: "确认授权变更" }),
-  );
-  expect(
-    secondReview.getByRole("checkbox", { name: consent }).getAttribute("aria-checked"),
-  ).toBe("false");
-  expect(
-    (
-      secondReview.getByRole("button", {
-        name: "更新授权",
-      }) as HTMLButtonElement
-    ).disabled,
-  ).toBe(true);
-  await owner.click(() =>
-    secondReview.getByRole("checkbox", { name: consent }),
-  );
-  await owner.click(() =>
-    secondReview.getByRole("button", { name: "更新授权" }),
-  );
-  await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
-});
 
 it("reviews the authoritative plan default even when no existing account is affected", async () => {
   const saved = { ...plan, cycle: { ...plan.cycle, day: 15 } };
@@ -305,7 +174,7 @@ it("refuses an unguarded preview response without discarding the draft or retryi
   await quota("100");
   await preview();
   await screen.findByText(
-    "服务未返回完整的方案变更核对结果。当前草稿已保留，请重试。",
+    "服务未返回完整的方案变更检查结果。当前草稿已保留，请重试。",
   );
   expect(screen.queryByRole("dialog", { name: "确认授权变更" })).toBeNull();
   expect(
@@ -319,7 +188,7 @@ it("refuses an unguarded preview response without discarding the draft or retryi
   });
 });
 
-it.each(["target", "before", "after", "candidate", "presence"] as const)(
+it.each(["target", "before", "after", "candidate"] as const)(
   "rejects a guarded response with the wrong %s instead of offering consent",
   async (fault) => {
     vi.stubGlobal(
@@ -333,7 +202,6 @@ it.each(["target", "before", "after", "candidate", "presence"] as const)(
           result.resource.before!.service = { ...plan, id: "other" };
         if (fault === "after") result.resource.after.service.id = "other";
         if (fault === "candidate") result.resource.after.service.cycle.day = 15;
-        if (fault === "presence") result.resource.before = null;
         return json(result);
       }),
     );
@@ -341,7 +209,7 @@ it.each(["target", "before", "after", "candidate", "presence"] as const)(
     await quota("100");
     await preview();
     await screen.findByText(
-      "服务未返回完整的方案变更核对结果。当前草稿已保留，请重试。",
+      "服务未返回完整的方案变更检查结果。当前草稿已保留，请重试。",
     );
     expect(screen.queryByRole("dialog", { name: "确认授权变更" })).toBeNull();
   },
@@ -382,43 +250,6 @@ it("ignores an old opening read after a different plan becomes the active edit t
   ).toBe("70");
 });
 
-it("does not install a latest-version read after the operator makes a newer draft edit", async (test) => {
-  let release!: () => void,
-    latestRead = false;
-  const held = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  test.onTestFinished(release);
-  const latest = { ...plan, cycle: { ...plan.cycle, day: 15 } };
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url) => {
-      if (String(url).includes("/edit-context/"))
-        return latestRead
-          ? held.then(() => json(context(latest, "later")))
-          : json(context(plan));
-      return json(
-        { code: "POLICY_EDIT_BASELINE_CHANGED", detail: "方案已改变" },
-        409,
-      );
-    }),
-  );
-  mount();
-  await quota("100");
-  await preview();
-  await screen.findByText("方案已改变");
-  latestRead = true;
-  await owner.click(() => screen.getByRole("button", { name: "查看最新版本" }));
-  await quota("120");
-  await act(async () => release());
-  expect(
-    (screen.getByLabelText("周期额度（GiB，0 为不限额）") as HTMLInputElement)
-      .value,
-  ).toBe("120");
-  expect(
-    screen.queryByRole("button", { name: "使用最新版本重新编辑" }),
-  ).toBeNull();
-});
 
 it("requires explicit absence for creation and sends that same baseline with the new draft", async () => {
   let createdID = "";
@@ -513,7 +344,7 @@ it.each([true, false])(
     await preview();
     if (changed) {
       await screen.findByText(
-        "服务未返回完整的方案变更核对结果。当前草稿已保留，请重试。",
+        "服务未返回完整的方案变更检查结果。当前草稿已保留，请重试。",
       );
       expect(screen.queryByRole("dialog", { name: "确认授权变更" })).toBeNull();
     } else
@@ -597,142 +428,13 @@ it.each(["before-limit", "after-timezone"] as const)(
     await quota("100");
     await preview();
     await screen.findByText(
-      "服务未返回完整的方案变更核对结果。当前草稿已保留，请重试。",
+      "服务未返回完整的方案变更检查结果。当前草稿已保留，请重试。",
     );
     expect(screen.queryByRole("dialog", { name: "确认授权变更" })).toBeNull();
   },
 );
 
-it("retains each draft against its own opening snapshot and labels an incomplete quota without treating it as unlimited", async () => {
-  let saved = plan,
-    revision = "opened-1";
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url) =>
-      String(url).includes("/edit-context/")
-        ? json(context(saved, revision))
-        : json(
-            { code: "POLICY_EDIT_BASELINE_CHANGED", detail: "方案已改变" },
-            409,
-          ),
-    ),
-  );
-  mount();
-  await quota("100");
-  saved = {
-    ...plan,
-    quotaBytes: 60 * 1024 ** 3,
-    cycle: { ...plan.cycle, day: 15 },
-  };
-  revision = "opened-2";
-  await preview();
-  await screen.findByText("方案已改变");
-  const adoptLatest = async () => {
-    await owner.click(() =>
-      screen.getByRole("button", { name: "查看最新版本" }),
-    );
-    await owner.click(() =>
-      screen.findByRole("button", { name: "使用最新版本重新编辑" }),
-    );
-    await owner.click(() =>
-      screen.getByRole("button", { name: "使用最新版本" }),
-    );
-  };
-  await adoptLatest();
-  await waitFor(() =>
-    expect(
-      (screen.getByLabelText("周期额度（GiB，0 为不限额）") as HTMLInputElement)
-        .value,
-    ).toBe("60"),
-  );
-  await quota("120");
-  saved = {
-    ...plan,
-    quotaBytes: 70 * 1024 ** 3,
-    cycle: { ...plan.cycle, day: 20 },
-  };
-  revision = "opened-3";
-  await preview();
-  await screen.findByText("方案已改变");
-  await quota(""); // Replacing this incomplete draft must not require repairing it.
-  await adoptLatest();
-  await waitFor(() =>
-    expect(
-      (screen.getByLabelText("周期额度（GiB，0 为不限额）") as HTMLInputElement)
-        .value,
-    ).toBe("70"),
-  );
-  await owner.click(() => screen.getByText("较早草稿 1（未保存）"));
-  await owner.click(() => screen.getByText("上一版草稿（未保存）"));
-  const tables = screen.getAllByRole("table", { name: "保留的草稿" });
-  const firstQuota = within(
-    within(tables[0]).getByRole("row", { name: /周期额度/ }),
-  ).getAllByRole("cell");
-  expect(firstQuota[0].textContent).toContain("50");
-  expect(firstQuota[1].textContent).toBe("100 GiB（107374182400 字节）");
-  const firstDay = within(
-    within(tables[0]).getByRole("row", { name: /^每月重置日 / }),
-  ).getAllByRole("cell");
-  expect(firstDay.map((cell) => cell.textContent)).toEqual(["1 日", "1 日"]);
-  const lastQuota = within(
-    within(tables[1]).getByRole("row", { name: /周期额度/ }),
-  ).getAllByRole("cell");
-  expect(lastQuota[0].textContent).toContain("60");
-  expect(lastQuota[1].textContent).toBe("尚未填写");
-  expect(
-    within(tables[1]).getByRole("columnheader", { name: "当时打开的版本" }),
-  ).toBeTruthy();
-});
 
-it("keeps a still-absent creation baseline after an unrelated apply conflict instead of claiming the plan was deleted", async () => {
-  const writes: any[] = [];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url, init) => {
-      if (String(url).includes("/edit-context/")) {
-        const id = String(url).split("/").at(-1)!;
-        return json({
-          target: { kind: "service", id },
-          record: null,
-          precondition: { exists: false, revision: "absent-1" },
-        });
-      }
-      const body = JSON.parse(init!.body as string);
-      if (String(url).endsWith("/preview")) {
-        writes.push(body);
-        return json(reviewed(null, body.change.service));
-      }
-      return json({ detail: "授权已变化，请重新预览" }, 409);
-    }),
-  );
-  mount(null);
-  const name = await screen.findByLabelText("服务方案名称");
-  owner.change(() => name, { target: { value: "New plan" } });
-  await preview();
-  const review = within(
-    await screen.findByRole("dialog", { name: "确认授权变更" }),
-  );
-  await owner.click(() =>
-    review.getByRole("checkbox", { name: "我已核对本次授权变更" }),
-  );
-  await owner.click(() => review.getByRole("button", { name: "更新授权" }));
-  await screen.findByText("授权已变化，请重新预览");
-  await waitFor(() =>
-    expect(screen.queryByRole("dialog", { name: "确认授权变更" })).toBeNull(),
-  );
-  expect(screen.getByText("草稿尚未保存，请核对最新版本。")).toBeTruthy();
-  await owner.click(() => screen.getByRole("button", { name: "查看最新版本" }));
-  await screen.findByText("方案仍未创建，可用当前草稿重新预览。");
-  expect(
-    screen.queryByText("方案已不存在，当前草稿不会自动新建同名方案。"),
-  ).toBeNull();
-  await preview();
-  await screen.findByRole("dialog", { name: "确认授权变更" });
-  expect(writes.map((write) => write.precondition)).toEqual([
-    { exists: false, revision: "absent-1" },
-    { exists: false, revision: "absent-1" },
-  ]);
-});
 
 it("invalidates disposal consent when the retained-copy identity changes even if its count stays the same", async () => {
   vi.stubGlobal(
@@ -783,7 +485,7 @@ it("invalidates disposal consent when the retained-copy identity changes even if
     await screen.findByRole("dialog", { name: "确认授权变更" }),
   );
   const consent =
-    "我已核对本次授权变更，并同意更新成功后关闭编辑器、丢弃保留的未保存草稿副本";
+    "我已确认本次授权变更，并同意更新成功后关闭编辑器、丢弃保留的未保存草稿副本";
   await owner.click(() => review.getByRole("checkbox", { name: consent }));
   expect(
     (review.getByRole("button", { name: "更新授权" }) as HTMLButtonElement)
@@ -835,7 +537,7 @@ it("retains service-plan fields and exact Close focus after two canceled discard
   const field = await screen.findByLabelText("服务方案名称") as HTMLInputElement;
   owner.change(() => field, { target: { value: "Retained service plan" } });
   const dialog = screen.getByRole("region", { name: "编辑 Standard" });
-  const close = within(dialog).getByRole("button", { name: "关闭" });
+  const close = within(dialog).getByRole("button", { name: "返回" });
   for (let attempt = 0; attempt < 2; attempt++) {
     await owner.click(() => close);
     const review = await screen.findByRole("alertdialog", { name: "放弃尚未保存的授权修改？" });
@@ -922,33 +624,6 @@ it("keeps quota keyboard stepping and sends the newly chosen whole GiB value", a
   expect(previews[0].change.service.quotaBytes).toBe(54760833024);
 });
 
-it("an incomplete raw-only quota edit invalidates a pending latest read and still protects closing", async () => {
-  let resolveLatest!: (value: Response) => void;
-  let reads = 0;
-  const close = vi.fn();
-  vi.stubGlobal("fetch", vi.fn(async (url) => {
-    if (String(url).includes("/edit-context/")) {
-      reads++;
-      // StrictMode may repeat the opening read; gate only after the explicit latest action.
-      if (reads > openingReads) return new Promise<Response>((resolve) => { resolveLatest = resolve; });
-      return json(context(plan));
-    }
-    return json({ code: "POLICY_EDIT_BASELINE_CHANGED", detail: "方案已改变" }, 409);
-  }));
-  let openingReads = Infinity;
-  mount(plan, close);
-  await quota("2");
-  await preview();
-  await screen.findByText("方案已改变");
-  openingReads = reads;
-  await owner.click(() => screen.getByRole("button", { name: "查看最新版本" }));
-  await quota("2e");
-  await act(async () => resolveLatest(json(context({ ...plan, name: "New saved name" }, "new"))));
-  expect(screen.queryByRole("button", { name: "使用最新版本重新编辑" })).toBeNull();
-  await owner.click(() => screen.getByRole("button", { name: "取消" }));
-  expect(await screen.findByRole("button", { name: "放弃修改" })).toBeTruthy();
-  expect(close).not.toHaveBeenCalled();
-});
 
 it("rejects a preview response that changes the exact proposed quota bytes", async () => {
   vi.stubGlobal("fetch", vi.fn(async (url, init) => {
@@ -959,7 +634,7 @@ it("rejects a preview response that changes the exact proposed quota bytes", asy
   mount();
   await quota("0.000000000931322574615478515625");
   await preview();
-  expect(await screen.findByText("服务未返回完整的方案变更核对结果。当前草稿已保留，请重试。")).toBeTruthy();
+  expect(await screen.findByText("服务未返回完整的方案变更检查结果。当前草稿已保留，请重试。")).toBeTruthy();
   expect(screen.queryByRole("dialog", { name: "确认授权变更" })).toBeNull();
 });
 

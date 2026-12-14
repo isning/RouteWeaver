@@ -135,10 +135,10 @@ it("keeps the same uncertain creation and customized choices through a failed pr
   await userEvent.click(
     screen.getByRole("button", { name: "创建并发布「Personal phone」" }),
   );
-  await screen.findByRole("button", { name: "核对上次发布结果" });
+  await screen.findByRole("button", { name: "查看上次发布结果" });
   await waitFor(() =>
     expect(
-      screen.getByRole("button", { name: "核对上次发布结果" }),
+      screen.getByRole("button", { name: "查看上次发布结果" }),
     ).toHaveProperty("disabled", false),
   );
   expect(creates).toHaveLength(1);
@@ -171,7 +171,7 @@ it("keeps the same uncertain creation and customized choices through a failed pr
     within(task).getByRole("button", { name: "重试上次发布" }),
   ).toHaveProperty("disabled", true);
   expect(
-    within(task).getByRole("button", { name: "核对上次发布结果" }),
+    within(task).getByRole("button", { name: "查看上次发布结果" }),
   ).toHaveProperty("disabled", false);
   expect(creates).toHaveLength(1);
 
@@ -200,7 +200,7 @@ it("keeps the same uncertain creation and customized choices through a failed pr
     creationReviewDigest: "phone-review",
   };
   await userEvent.click(
-    within(task).getByRole("button", { name: "核对上次发布结果" }),
+    within(task).getByRole("button", { name: "查看上次发布结果" }),
   );
   await screen.findByRole("dialog", { name: "获取「Personal phone」" });
   await waitFor(() =>

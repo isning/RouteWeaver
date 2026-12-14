@@ -228,7 +228,7 @@ for (const path of ["row", "review"] as const) {
         dialog.getByText("来源已更新，已发布订阅未改变。", { exact: true }),
       ).toBeTruthy();
       expect(
-        dialog.getByText("相关配置暂无法核对", { exact: true }),
+        dialog.getByText("相关配置暂无法检查", { exact: true }),
       ).toBeTruthy();
       expect(
         dialog.getByRole("link", { name: "查看我的订阅" }).getAttribute("href"),
@@ -251,7 +251,7 @@ for (const path of ["row", "review"] as const) {
       affected: [],
     });
     expect(
-      dialog.queryByText("相关配置暂无法核对", { exact: true }),
+      dialog.queryByText("相关配置暂无法检查", { exact: true }),
     ).toBeNull();
     expect(dialog.queryByRole("link")).toBeNull();
   });

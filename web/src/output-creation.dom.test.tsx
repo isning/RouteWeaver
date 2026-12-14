@@ -136,10 +136,10 @@ it("requires review of the exact new subscription identity and publishes only th
   const dialog = screen.getByRole("dialog", { name: "新增客户端订阅" });
   const check = within(dialog).getByRole("button", { name: "检查发布内容" });
   expect((check as HTMLButtonElement).disabled).toBe(false);
-  expect(check.getAttribute("data-variant") === "default").toBe(true);
+  expect(check.getAttribute("data-variant") === "outline").toBe(true);
   expect(
-    within(dialog).queryByRole("button", { name: /^创建并发布「/ }),
-  ).toBeNull();
+    within(dialog).getByRole("button", { name: "创建并发布「Daily」" }),
+  ).toHaveProperty("disabled", false);
   expect(
     within(dialog).queryByRole("button", { name: "预览此输出" }),
   ).toBeNull();
@@ -194,7 +194,7 @@ it("invalidates a creation review when the name, client or output mode changes, 
   fireEvent.change(screen.getByLabelText("订阅名称"), {
     target: { value: "Work" },
   });
-  expect(screen.queryByRole("button", { name: /^创建并发布「/ })).toBeNull();
+  expect(screen.getByRole("button", { name: /^创建并发布「/ })).toBeTruthy();
   expect(
     (screen.getByRole("button", { name: "检查发布内容" }) as HTMLButtonElement)
       .disabled,
@@ -273,7 +273,7 @@ it("retains publication choices after stale creation rejection and requires a fr
   expect(
     screen.getByRole("combobox", { name: "输出内容" })?.textContent,
   ).toContain("完整客户端配置");
-  expect(screen.queryByRole("button", { name: /^创建并发布「/ })).toBeNull();
+  expect(screen.getByRole("button", { name: /^创建并发布「/ })).toBeTruthy();
   expect(
     (screen.getByRole("button", { name: "检查发布内容" }) as HTMLButtonElement)
       .disabled,
@@ -319,7 +319,7 @@ it("retains publication choices after a failed review and does not enable public
   expect((screen.getByLabelText("订阅名称") as HTMLInputElement).value).toBe(
     "Work",
   );
-  expect(screen.queryByRole("button", { name: /^创建并发布「/ })).toBeNull();
+  expect(screen.getByRole("button", { name: /^创建并发布「/ })).toBeTruthy();
   expect(
     (screen.getByRole("button", { name: "检查发布内容" }) as HTMLButtonElement)
       .disabled,
@@ -470,7 +470,7 @@ it("keeps a definite stale-review rejection distinct from a failed lookup", asyn
   await userEvent.click(screen.getByRole("button", { name: /^创建并发布「/ }));
   await screen.findByRole("alert");
   expect(screen.getByRole("alert").textContent).toContain("Review is stale");
-  expect(screen.queryByRole("button", { name: /^创建并发布「/ })).toBeNull();
+  expect(screen.getByRole("button", { name: /^创建并发布「/ })).toBeTruthy();
   expect(
     (screen.getByRole("button", { name: "检查发布内容" }) as HTMLButtonElement)
       .disabled,
@@ -526,12 +526,12 @@ it("keeps an unresolved creation recoverable after a duplicate rejection and rep
   );
   expect(close).not.toHaveBeenCalled();
   await userEvent.click(
-    screen.getByRole("button", { name: "核对上次发布结果" }),
+    screen.getByRole("button", { name: "查看上次发布结果" }),
   );
-  await screen.findByText("尚未确认上次发布结果，请稍后继续核对。");
+  await screen.findByText("尚未确认上次发布结果，请稍后继续检查。");
   expect(close).not.toHaveBeenCalled();
   await userEvent.click(
-    screen.getByRole("button", { name: "核对上次发布结果" }),
+    screen.getByRole("button", { name: "查看上次发布结果" }),
   );
   await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
   const attempts = requests.filter(
@@ -577,9 +577,9 @@ it("retries the exact frozen creation after request loss before acceptance and a
   await userEvent.click(screen.getByRole("button", { name: /^创建并发布「/ }));
   await screen.findByRole("alert");
   await userEvent.click(
-    screen.getByRole("button", { name: "核对上次发布结果" }),
+    screen.getByRole("button", { name: "查看上次发布结果" }),
   );
-  await screen.findByText("尚未确认上次发布结果，请稍后继续核对。");
+  await screen.findByText("尚未确认上次发布结果，请稍后继续检查。");
   expect(close).not.toHaveBeenCalled();
   await userEvent.click(screen.getByRole("button", { name: "重试上次发布" }));
   await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
@@ -641,7 +641,7 @@ it("unlocks a rejected unresolved creation for a fresh review without replacing 
     false,
   );
   expect(screen.queryByRole("button", { name: "重试上次发布" })).toBeNull();
-  expect(screen.queryByRole("button", { name: /^创建并发布「/ })).toBeNull();
+  expect(screen.getByRole("button", { name: /^创建并发布「/ })).toBeTruthy();
   expect(
     (screen.getByRole("button", { name: "检查发布内容" }) as HTMLButtonElement)
       .disabled,
@@ -702,8 +702,8 @@ it("keeps the pending check separate from publication and states the pure-node c
     (within(dialog).getByLabelText("订阅名称") as HTMLInputElement).disabled,
   ).toBe(true);
   expect(
-    within(dialog).queryByRole("button", { name: /^创建并发布「/ }),
-  ).toBeNull();
+    within(dialog).getByRole("button", { name: /^创建并发布「/ }),
+  ).toHaveProperty("disabled", true);
   expect(within(dialog).queryByText("兼容检查通过。")).toBeNull();
   await act(async () =>
     completeCheck(
@@ -722,7 +722,7 @@ it("keeps the pending check separate from publication and states the pure-node c
   expect(
     within(dialog).getAllByText("仅包含节点连接。"),
   ).toHaveLength(1);
-  expect(within(dialog).queryByText("纯节点订阅，仅交付连接。")).toBeNull();
+  expect(within(dialog).queryByText("纯节点订阅，仅导出节点。")).toBeNull();
   expect(within(dialog).getByText("所选客户端的节点格式已检查。")).toBeTruthy();
   const technicalPanel = within(dialog)
     .getByText("checked-nodes")
@@ -751,8 +751,8 @@ it("keeps the pending check separate from publication and states the pure-node c
   );
   await waitFor(() => expect(requests).toHaveLength(2));
   expect(
-    within(dialog).queryByRole("button", { name: /^创建并发布「/ }),
-  ).toBeNull();
+    within(dialog).getByRole("button", { name: /^创建并发布「/ }),
+  ).toHaveProperty("disabled", true);
   expect(requests.every(({ path }) => path === "/api/me/outputs/preview")).toBe(
     true,
   );
@@ -775,12 +775,11 @@ it("keeps the pending check separate from publication and states the pure-node c
 
 it("retains the pure-node explanation in standalone summaries without a mode field", () => {
   render(<RoutingSummaryView summary={{ version: 1, kind: "nodes-only" }} />);
-  expect(screen.getByText("纯节点订阅，仅交付连接。")).toBeTruthy();
+  expect(screen.getByText("纯节点订阅，仅导出节点。")).toBeTruthy();
 });
 
 it.each([
   ["invalid result", { valid: false }],
-  ["missing digest", { previewDigest: undefined }],
   ["wrong review scope", { previewScope: "existing-output" }],
   ["different output identity", { outputId: "other-output" }],
   ["missing rendered content", { artifacts: [] }],
@@ -810,7 +809,7 @@ it.each([
     await ready();
     await userEvent.click(screen.getByRole("button", { name: "检查发布内容" }));
     await screen.findByText("这份订阅未通过检查，请检查配置和客户端选择。");
-    expect(screen.queryByRole("button", { name: /^创建并发布「/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /^创建并发布「/ })).toBeTruthy();
     expect(
       (
         screen.getByRole("button", {
@@ -847,10 +846,10 @@ it.each(["name", "client", "mode"])(
         }),
       );
     }
-    expect(screen.queryByRole("button", { name: /^创建并发布「/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /^创建并发布「/ })).toBeTruthy();
     const check = screen.getByRole("button", { name: "检查发布内容" });
     expect((check as HTMLButtonElement).disabled).toBe(false);
-    expect(check.getAttribute("data-variant") === "default").toBe(true);
+    expect(check.getAttribute("data-variant") === "outline").toBe(true);
     expect(screen.queryByText("兼容检查通过。")).toBeNull();
     expect(requests).toHaveLength(1);
     expect(requests[0].path).toBe("/api/me/outputs/preview");

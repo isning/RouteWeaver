@@ -128,14 +128,14 @@ it("defaults to one-off operation and binds explicit continuous-service authoriz
   });
   expect(optIn.getAttribute("aria-checked")).toBe("false");
   fireEvent.click(screen.getByRole("button", { name: "预览影响与差异" }));
-  await screen.findByRole("checkbox", { name: "我已核对实例、阶段与影响范围" });
+  await screen.findByRole("checkbox", { name: "我已确认实例、阶段与影响范围" });
   expect(writes[0].body.continuousService).toBe(false);
   fireEvent.click(optIn);
   expect(screen.queryByRole("button", { name: "创建待执行批次" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "预览影响与差异" }));
   fireEvent.click(
     await screen.findByRole("checkbox", {
-      name: "我已核对实例、阶段与影响范围",
+      name: "我已确认实例、阶段与影响范围",
     }),
   );
   expect(screen.getByText(/最多自动恢复 3 次/)).toBeTruthy();
@@ -251,7 +251,7 @@ it("drops continuing authorization when changing to stop and does not revive it 
     ).toBeNull(),
   );
   fireEvent.click(screen.getByRole("button", { name: "预览影响与差异" }));
-  await screen.findByRole("checkbox", { name: "我已核对实例、阶段与影响范围" });
+  await screen.findByRole("checkbox", { name: "我已确认实例、阶段与影响范围" });
   expect(bodies[0]).not.toHaveProperty("continuousService");
   expect(screen.getByText(/执行停止时会关闭所选实例的持续授权/)).toBeTruthy();
   fireEvent.click(screen.getByRole("combobox", { name: "批量操作" }));

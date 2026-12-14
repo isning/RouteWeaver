@@ -1,5 +1,4 @@
-import { test as base } from "@playwright/test";
-import { chromium } from "playwright";
+import { chromium, test as base } from "@playwright/test";
 import { spawn } from "node:child_process";
 import { mkdtemp } from "node:fs/promises";
 import { ownNativeBrowserProcess } from "./native-browser-process";

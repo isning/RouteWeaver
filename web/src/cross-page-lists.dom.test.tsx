@@ -70,14 +70,14 @@ it("resources does not resurrect an old page when confirmed records shrink then 
 
 it("resource secondary action stays behind a menu and cancellation does not refresh", async () => {
   const user = userEvent.setup();
-  const fetcher = mount(<ResourcesPage />, {"/me/resources":[{id:"r1",name:"Rules",format:"domain",acceptedVersion:"v1",canRefresh:true}]});
+  const fetcher = mount(<ResourcesPage />, {"/me/resources":[{id:"r1",name:"Rules",formats:[{format:"mihomo-text",behavior:"domain",acceptedVersion:"v1"}],canRefresh:true}]});
   const trigger = await screen.findByRole("button", {name:"更多操作 Rules"});
   expect(screen.queryByRole("button", {name:"刷新文件"})).toBeNull();
   expect(screen.getByRole("button", {name:"替换文件"}).getAttribute("data-variant")).toBe("ghost");
   await user.click(trigger);
   await user.click(screen.getByRole("menuitem", {name:"刷新文件"}));
   const dialog = await screen.findByRole("alertdialog");
-  expect(dialog.textContent).toContain("重新读取并接纳「Rules」");
+  expect(dialog.textContent).toContain("重新拉取并保存「Rules」");
   await user.click(within(dialog).getByRole("button", {name:"取消"}));
   expect(screen.queryByRole("alertdialog")).toBeNull();
   expect(fetcher.mock.calls.every(call => !call[1]?.method || call[1].method === "GET")).toBe(true);

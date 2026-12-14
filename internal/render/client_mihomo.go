@@ -359,6 +359,9 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 		resolvers := map[string]string{}
 		resolverAddr := map[string]string{}
 		for _, s := range p.Runtime.DNS.Servers {
+			if s.ServerName != "" && !strings.EqualFold(s.ServerName, strings.TrimSpace(s.Address)) {
+				return ClientResult{}, fmt.Errorf("MIHOMO_DNS_UNSUPPORTED: custom TLS server names are not supported for Mihomo DNS resolvers")
+			}
 			resolverAddr[s.ID] = s.Address
 			port := s.Port
 			if port == 0 {

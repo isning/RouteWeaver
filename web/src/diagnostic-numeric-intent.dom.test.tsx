@@ -73,7 +73,7 @@ it("requires fresh consent after incomplete numeric edits and repairs exact valu
   fireEvent.change(screen.getByLabelText("最长持续秒数"), { target: { value: "3e1" } });
   fireEvent.change(screen.getByLabelText("最大载荷（KiB）"), { target: { value: "16384.000" } });
   await send();
-  await screen.findByRole("button", { name: "核对上次测试提交" });
+  await screen.findByRole("button", { name: "查看上次测试提交" });
   expect(writes).toHaveLength(1);
   expect(writes[0]).toMatchObject({ timeoutSeconds: 30, maxBytes: 16777216, kind: "download" });
 });
@@ -85,7 +85,7 @@ it("ignores hidden payload for connectivity and restores its raw draft when show
   expect((screen.getByLabelText("最大载荷（KiB）") as HTMLInputElement).value).toBe("1e");
   await choose("测试方式", "连通性");
   await send();
-  await screen.findByRole("button", { name: "核对上次测试提交" });
+  await screen.findByRole("button", { name: "查看上次测试提交" });
   expect(writes).toHaveLength(1);
   expect(writes[0]).toMatchObject({ timeoutSeconds: 10, maxBytes: 0, kind: "connectivity" });
 });
@@ -118,7 +118,7 @@ it.each([
     expect(input.getAttribute("aria-valuenow")).toBe(expected);
   }
   await send();
-  await screen.findByRole("button", { name: "核对上次测试提交" });
+  await screen.findByRole("button", { name: "查看上次测试提交" });
   expect(writes).toHaveLength(1);
   expect(writes[0]).toMatchObject(label === "最长持续秒数"
     ? { timeoutSeconds: 10, maxBytes: 1048576 }

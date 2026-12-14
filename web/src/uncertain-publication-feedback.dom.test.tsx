@@ -115,10 +115,10 @@ it("explains an uncertain subscription publication once and identifies recovery 
   await userEvent.click(
     ui.getByRole("button", { name: "创建并发布「Phone」" }),
   );
-  await ui.findByRole("button", { name: "核对上次发布结果" });
+  await ui.findByRole("button", { name: "查看上次发布结果" });
   // Wait for the completed mutation's public control state, not a request promise.
   await waitFor(() =>
-    expect(ui.getByRole("button", { name: "核对上次发布结果" })).toHaveProperty(
+    expect(ui.getByRole("button", { name: "查看上次发布结果" })).toHaveProperty(
       "disabled",
       false,
     ),
@@ -152,7 +152,7 @@ it("explains an uncertain subscription publication once and identifies recovery 
     rawTransportMessageVisible:
       ui.queryByText("Controlled creation response unavailable") !== null,
     sameSubmissionConsequenceVisible:
-      ui.queryByText("核对或重试均沿用上次发布请求。") !== null,
+      ui.queryByText("检查或重试均沿用上次发布请求。") !== null,
     freshCreationConsequenceVisible:
       ui.queryByText(
         /新建独立链接，其他订阅保留原版本。|创建新的客户端订阅，其他订阅保留原版本。/,

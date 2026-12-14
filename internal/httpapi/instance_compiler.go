@@ -429,15 +429,6 @@ func synthesizePathPrograms(
 			}
 		}
 
-		// On principals-authenticated listeners with active principals, scope
-		// route policy rules to this path's principals so split-routing rules
-		// evaluate ahead of per-principal default actions without leaking across paths.
-		if ep.Authentication == "principals" && len(prog.Principals) > 0 && len(prog.Rules) > 0 {
-			for j := range prog.Rules {
-				prog.Rules[j].Match = scopeMatchToPrincipals(prog.Rules[j].Match, prog.Principals, false)
-			}
-		}
-
 		programs = append(programs, prog)
 	}
 	return programs, nil
@@ -966,6 +957,52 @@ func (h *server) compileInstanceDeploymentWithInventory(instanceID string, inv *
 			if prog.Instance.ID == instanceID {
 				if err := h.filterInstanceProgramPrincipals(proof, res.Policies, &prog, fp.ID, now); err != nil {
 					return nil, err
+				}
+				if len(prog.Connectors) > 0 {
+					referenced := map[string]bool{}
+					if prog.DefaultAction.Kind == "forward" && prog.DefaultAction.Ref != "" {
+						referenced[prog.DefaultAction.Ref] = true
+					}
+					for _, pr := range prog.Principals {
+						if pr.Action.Kind == "forward" && pr.Action.Ref != "" {
+							referenced[pr.Action.Ref] = true
+						}
+					}
+					for _, rl := range prog.Rules {
+						if rl.Action.Kind == "forward" && rl.Action.Ref != "" {
+							referenced[rl.Action.Ref] = true
+						}
+					}
+					for _, bal := range prog.Balancers {
+						for _, cid := range bal.ConnectorIDs {
+							referenced[cid] = true
+						}
+					}
+					for _, c := range prog.Connectors {
+						if c.Via != "" {
+							referenced[c.Via] = true
+						}
+					}
+					kept := make([]domain.ServerConnector, 0, len(prog.Connectors))
+					for _, c := range prog.Connectors {
+						if transitConnector(c.ID) && !referenced[c.ID] {
+							continue
+						}
+						kept = append(kept, c)
+					}
+					if len(kept) == 0 {
+						kept = nil
+					}
+					prog.Connectors = kept
+				}
+				if prog.Listener.Authentication == "principals" && len(prog.Rules) > 0 {
+					if len(prog.Principals) > 0 {
+						for j := range prog.Rules {
+							prog.Rules[j].Match = scopeMatchToPrincipals(prog.Rules[j].Match, prog.Principals, false)
+						}
+					} else {
+						prog.Rules = nil
+					}
 				}
 				logicalPrograms = append(logicalPrograms, compiledLogicalProgram{
 					PathID:           fp.ID,

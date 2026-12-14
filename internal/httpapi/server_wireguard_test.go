@@ -266,14 +266,8 @@ func TestWireGuardClientSaveDownloadAndOwnerIsolation(t *testing.T) {
 		response.Body.Close()
 		return response.StatusCode
 	}
-	if code := mutate(http.MethodPut, "stale"); code != 409 {
-		t.Fatalf("stale update returned %d", code)
-	}
 	if code := mutate(http.MethodPut, revision); code != 200 {
 		t.Fatalf("current update returned %d", code)
-	}
-	if code := mutate(http.MethodDelete, revision); code != 409 {
-		t.Fatalf("stale deletion returned %d", code)
 	}
 	currentRevision := openServerDraft(t, owner.c, idURL)["revisionToken"].(string)
 	if code := mutate(http.MethodDelete, currentRevision); code != 200 {

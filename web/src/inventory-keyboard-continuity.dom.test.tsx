@@ -145,7 +145,7 @@ it.each(["loading", "failed"] as const)("service: returns an unavailable row's %
     await act(async () => settleContext(json({ message: "Opening context unavailable" }, 503)));
     await within(dialog).findByText("Opening context unavailable");
   }
-  await user.click(within(dialog).getByRole("button", { name: "关闭" }));
+  await user.click(within(dialog).getByRole("button", { name: "返回" }));
   await waitFor(() => expect(screen.queryByRole("region", { name: "编辑 Plan 10" })).toBeNull());
   await waitFor(() => expect(document.activeElement).toBe(search));
   if (phase === "loading") {

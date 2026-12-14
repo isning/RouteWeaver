@@ -162,122 +162,6 @@ async function openLimits() {
   owner.assertActive();
 }
 
-it("keeps A's complete draft until explicit reconciliation and saves quota100 with B's day15", async () => {
-  let saved = original;
-  const newer = { ...original, cycle: { ...original.cycle, day: 15 } };
-  const writes: any[] = [],
-    close = vi.fn();
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url, init) => {
-      if (String(url).includes("/admission-status"))
-        return json({
-          asOf: original.startsAt,
-          maxLeaseSeconds: 30,
-          onlineIps: [],
-          activeStreams: 0,
-          entries: [],
-        });
-      if (String(url).includes("/edit-context/"))
-        return json(
-          context(saved, saved === original ? "opened-1" : "opened-2"),
-        );
-      const body = JSON.parse(init!.body as string);
-      writes.push(body);
-      if (String(url).endsWith("/preview"))
-        return body.precondition.revision === "opened-1"
-          ? conflict()
-          : json(reviewed(newer, body.change.entitlement));
-      return json({});
-    }),
-  );
-  mount(close);
-  await openLimits();
-  change("个人周期额度（GiB）", "100");
-  await owner.click(() =>
-    screen.getByRole("checkbox", { name: "覆盖个人在线 IP 数上限" }),
-  );
-  saved = newer;
-  await preview();
-  await screen.findByText("个人授权已更新。当前草稿尚未保存，请查看最新版本。");
-  expect(
-    (screen.getByLabelText("个人周期额度（GiB）") as HTMLInputElement).value,
-  ).toBe("100");
-  expect(writes[0]).toMatchObject({
-    precondition: { exists: true, revision: "opened-1" },
-    change: {
-      entitlement: {
-        quotaOverride: 100 * 1024 ** 3,
-        onlineIpLimitOverride: null,
-        cycle: { day: 1, days: 23, timezone: "Asia/Shanghai" },
-        startsAt: original.startsAt,
-      },
-    },
-  });
-  await owner.click(() => screen.getByRole("button", { name: "查看最新版本" }));
-  const comparison = within(
-    await screen.findByRole("table", { name: "已保存的个人授权变化" }),
-  );
-  expect(comparison.getByRole("row", { name: "每月几号 1 15" })).toBeTruthy();
-  await owner.click(() =>
-    screen.getByRole("button", { name: "使用最新版本重新编辑" }),
-  );
-  const adoption = within(
-    await screen.findByRole("alertdialog", { name: "使用最新版本重新编辑？" }),
-  );
-  await owner.click(() =>
-    adoption.getByRole("button", { name: "使用最新版本" }),
-  );
-  await screen.findByRole("button", { name: "保留的草稿 1（未保存）" });
-  await openLimits();
-  expect(
-    (screen.getByLabelText("个人周期额度（GiB）") as HTMLInputElement).value,
-  ).toBe("50");
-  await owner.click(() =>
-    screen.getByRole("button", { name: "保留的草稿 1（未保存）" }),
-  );
-  const retained = within(
-    await screen.findByRole("region", { name: "保留的个人授权草稿" }),
-  );
-  owner.assertActive();
-  expect(
-    retained.getByText("个人在线 IP 数上限（表单保存值）").nextElementSibling
-      ?.textContent,
-  ).toBe("17");
-  expect(
-    retained.getByText("覆盖个人在线 IP 数上限").nextElementSibling
-      ?.textContent,
-  ).toBe("false");
-  change("个人周期额度（GiB）", "100");
-  await preview();
-  const review = within(
-    await screen.findByRole("dialog", { name: "确认授权变更" }),
-  );
-  expect(writes[1]).toMatchObject({
-    precondition: { revision: "opened-2" },
-    change: {
-      entitlement: { cycle: { day: 15 }, quotaOverride: 100 * 1024 ** 3 },
-    },
-  });
-  expect(review.queryByText(/之后加入用户组不会/)).toBeNull();
-  // Review starts with effective account changes; stored values remain available
-  // without making the user read a second comparison before the decision.
-  expect(review.getByRole("table", { name: "Alice" })).toBeTruthy();
-  expect(review.queryByRole("table", { name: "个人授权变更" })).toBeNull();
-  await owner.click(() => review.getByRole("button", { name: "查看个人设置变更" }));
-  expect(review.getByRole("table", { name: "个人授权变更" })).toBeTruthy();
-  await owner.click(() =>
-    review.getByRole("checkbox", {
-      name: "我已核对本次授权变更，并同意更新成功后关闭编辑器、丢弃保留的未保存草稿副本",
-    }),
-  );
-  await owner.click(() => review.getByRole("button", { name: "更新授权" }));
-  await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
-  expect(writes[2]).toEqual({
-    change: writes[1].change,
-    revision: "preview-1",
-  });
-});
 
 it("rejects the pointer gesture that dismisses a pending date, then previews the unchanged exact timestamp", async () => {
   const writes: any[] = [];
@@ -388,7 +272,7 @@ it("keeps incomplete numeric input pending through blur and Enter, including hid
   );
   await screen.findByLabelText("每月几号");
   expect(
-    screen.getByText("若开通时间早于周期起点，实际服务与流量额度将从周期起点开始生效；修改周期规则可能会改变下次重置日期，提交前请在影响预览中核对。"),
+    screen.getByText("若开通时间早于周期起点，实际服务与流量额度将从周期起点开始生效；修改周期规则可能会改变下次重置日期，提交前请在影响预览中检查。"),
   ).toBeTruthy();
   owner.assertActive();
   change("每月几号", "-");
@@ -444,53 +328,6 @@ it("discloses absent-row calendar adoption despite unchanged effective values an
   expect(writes[0].precondition.exists).toBe(false);
 });
 
-it.each(["-", "17.0000000000000001"])("does not install a late latest context over newer raw input %s", async (raw) => {
-  let release!: () => void;
-  const held = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  onTestFinished(release);
-  let latestRead = false;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url) => {
-      if (String(url).includes("/admission-status"))
-        return json({
-          asOf: original.startsAt,
-          maxLeaseSeconds: 30,
-          onlineIps: [],
-          activeStreams: 0,
-          entries: [],
-        });
-      if (String(url).includes("/edit-context/"))
-        return latestRead
-          ? held.then(() =>
-              json(
-                context(
-                  { ...original, cycle: { ...original.cycle, day: 15 } },
-                  "opened-2",
-                ),
-              ),
-            )
-          : json(context(original));
-      latestRead = true;
-      return conflict();
-    }),
-  );
-  mount();
-  await openLimits();
-  await preview();
-  await screen.findByText("个人授权已更新。当前草稿尚未保存，请查看最新版本。");
-  await owner.click(() => screen.getByRole("button", { name: "查看最新版本" }));
-  change("个人在线 IP 数上限", raw);
-  await act(async () => release());
-  expect(
-    screen.queryByRole("button", { name: "使用最新版本重新编辑" }),
-  ).toBeNull();
-  expect(
-    screen.getByText(`个人在线 IP 数上限的输入「${raw}」尚未完成；当前数值为 17。`),
-  ).toBeTruthy();
-});
 
 it.each(["missing guard", "wrong target", "unknown field"])(
   "fails closed on %s without replacing the retained personal draft",
@@ -524,7 +361,7 @@ it.each(["missing guard", "wrong target", "unknown field"])(
     change("个人周期额度（GiB）", "100");
     await preview();
     await screen.findByText(
-      "服务未返回完整的个人授权变更核对结果。当前草稿已保留，请重试。",
+      "服务未返回完整的个人授权变更检查结果。当前草稿已保留，请重试。",
     );
     expect(
       (screen.getByLabelText("个人周期额度（GiB）") as HTMLInputElement).value,

@@ -140,7 +140,7 @@ it("selects only an observed managed path and queues its route identity without 
     screen.getByLabelText("我确认目标与测试上限，提交后由节点执行"),
   );
   await user.click(screen.getByRole("button", { name: "提交测试" }));
-  await screen.findByRole("button", { name: "核对上次测试提交" });
+  await screen.findByRole("button", { name: "查看上次测试提交" });
   expect(screen.queryByRole("button", { name: "提交测试" })).toBeNull();
   expect(bodies[0]).toMatchObject({
     pathMode: "managed_route",

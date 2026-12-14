@@ -718,8 +718,8 @@ func registerListenerInventorySpecs(spec *huma.OpenAPI, content func(any) map[st
 		{http.MethodGet, "/{id}", "get-listener", "Read a registered listener", "Returns a redacted listener record and its revision.", nil, summary, []int{404}},
 		{http.MethodGet, "/{id}/reveal", "reveal-listener", "Read an editable listener record", "Returns sensitive connection options. This access is audited.", nil, content(listenerReveal{}), []int{404, 503}},
 		{http.MethodPost, "", "create-listener", "Register a listener on a core", "Use a unique listener ID and an existing core instance ID.", domain.ManagedEndpoint{}, summary, []int{409, 422}},
-		{http.MethodPost, "/{id}/impact", "review-listener-update", "Review the impact of a listener change", "Use the current revision and submit the proposed listener record.", domain.ManagedEndpoint{}, content(endpointImpact{}), []int{404, 409}},
-		{http.MethodPut, "/{id}", "update-listener", "Save a reviewed listener change", "Submit the same proposal and review token. Changes to the listener or its dependencies can invalidate the review.", domain.ManagedEndpoint{}, summary, []int{404, 409, 422}},
+		{http.MethodPost, "/{id}/impact", "review-listener-update", "Review the impact of a listener change", "Submit the proposed listener record to inspect dependent deployments, routes, and links.", domain.ManagedEndpoint{}, content(endpointImpact{}), []int{404, 409}},
+		{http.MethodPut, "/{id}", "update-listener", "Update a registered listener", "Validates and saves the updated listener record.", domain.ManagedEndpoint{}, summary, []int{404, 409, 422}},
 	} {
 		response := &huma.Response{Description: "Listener inventory result", Content: item.output}
 		operation := &huma.Operation{
@@ -731,12 +731,6 @@ func registerListenerInventorySpecs(spec *huma.OpenAPI, content func(any) map[st
 		}
 		if item.suffix == "/{id}/reveal" {
 			response.Headers = map[string]*huma.Param{"Cache-Control": {Schema: &huma.Schema{Type: "string", Enum: []any{"no-store"}}}}
-		}
-		if item.method == http.MethodPut || item.suffix == "/{id}/impact" {
-			operation.Parameters = append(operation.Parameters, &huma.Param{Name: "If-Match", In: "header", Required: true, Schema: &huma.Schema{Type: "string"}})
-		}
-		if item.method == http.MethodPut {
-			operation.Parameters = append(operation.Parameters, &huma.Param{Name: "X-Endpoint-Impact", In: "header", Required: true, Schema: &huma.Schema{Type: "string"}})
 		}
 		if item.input != nil {
 			operation.RequestBody = &huma.RequestBody{Required: true, Content: content(item.input)}

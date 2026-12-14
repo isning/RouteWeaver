@@ -208,7 +208,7 @@ func (h *server) executeSourceInput(r *http.Request, raw json.RawMessage, old, v
 		v.CheckedAt = old.CheckedAt
 	}
 	writes := append(deploymentWrites, store.RecordWrite{Kind: store.TenantKind(v.OwnerID, "sources"), ID: v.ID, Value: v})
-	if err := h.s.CompareAndPutRecords(nil, writes); err != nil {
+	if err := h.s.CompareSetsAndPutRecords(inputs.compares(), inputs.sets, writes); err != nil {
 		return v, 0, err
 	}
 	return v, status, nil

@@ -28,6 +28,34 @@ import { groupEditFixture } from "./test-support/group-edit-fixture";
 type Owner = ReturnType<typeof ownedClickScenario>;
 let currentOwner: Owner;
 const clients: QueryClient[] = [];
+
+function withGuardedPreview(rawBody: unknown, result: Record<string, unknown>) {
+  if ("guard" in result || "resource" in result) return result;
+  const body = typeof rawBody === "string" ? JSON.parse(rawBody) : (rawBody as { change?: Record<string, any> } | undefined);
+  const ch = body?.change ?? (body as Record<string, any> | undefined);
+  if (ch?.service) {
+    const svc = {
+      onlineIpLimit: 0, connectionLimit: 0, entryRateBps: 0, routeIds: [],
+      ...ch.service,
+      cycle: { anchor: "2026-01-01T00:00:00Z", timezone: "UTC+8", ...ch.service.cycle },
+    };
+    return { ...result, guard: "opened-record", resource: { target: { kind: "service", id: svc.id }, before: { service: svc }, after: { service: svc } } };
+  }
+  if (ch?.group) {
+    const grp = { ...ch.group, memberIds: [...new Set(ch.group.memberIds ?? [])].sort() };
+    return { ...result, guard: "opened-record", resource: { target: { kind: "group", id: grp.id }, before: { group: grp }, after: { group: grp } } };
+  }
+  if (ch?.entitlement) {
+    const ent = {
+      paused: false,
+      ...ch.entitlement,
+      cycle: { anchor: "2026-01-01T00:00:00Z", timezone: "UTC+8", ...ch.entitlement.cycle },
+    };
+    return { ...result, guard: "opened-record", resource: { target: { kind: "entitlement", id: ent.userId }, before: { entitlement: ent }, after: { entitlement: ent } } };
+  }
+  return result;
+}
+
 const json = (value: unknown, status = 200) =>
   new Response(JSON.stringify(value), {
     status,
@@ -86,7 +114,7 @@ const after: EffectivePolicy = {
 };
 const entitlementFixture = entitlementEditFixture(before);
 const effect = { userId: "u1", before, after };
-const consent = "我已核对本次授权变更";
+const consent = "我已确认本次授权变更";
 const boundary = "受管入口配置需单独应用。";
 const noReset = "切换服务方案或延长有效期不会清零本周期已用流量，已产生的用量会继续计入当前周期额度。";
 
@@ -293,9 +321,7 @@ it("shows the authoritative affected count and preserves exact comparisons, prov
   const owner = ownedClickScenario(context);
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () =>
-      json({ revision: "rows-review", affected: [effect], blockers: [] }),
-    ),
+    vi.fn(async (_u, init) => json(withGuardedPreview(init?.body, { revision: "rows-review", affected: [effect], blockers: [] }))),
   );
   mount(owner, <Caller change={{ service }} />);
   const review = await openReview(owner);
@@ -336,16 +362,16 @@ it.each([false, true])(
     const writes: string[] = [];
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (url) => {
+      vi.fn(async (url, init) => {
         writes.push(String(url));
-        return json({
+        return json(withGuardedPreview(init?.body, {
           revision: "blocked-review",
           affected: hasRows ? [effect] : [],
           blockers: [
             "Stop and settle active presences first",
             "A second independent blocker",
           ],
-        });
+        }));
       }),
     );
     mount(owner, <Caller change={{ service }} />);
@@ -386,8 +412,7 @@ it("keeps a nonempty authoritative review neutral when its projected authorizati
   };
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () =>
-      json({
+    vi.fn(async (_u, init) => json(withGuardedPreview(init?.body, {
         revision: "membership-only",
         affected: [
           {
@@ -397,8 +422,7 @@ it("keeps a nonempty authoritative review neutral when its projected authorizati
           },
         ],
         blockers: [],
-      }),
-    ),
+      }))),
   );
   mount(
     owner,
@@ -468,7 +492,7 @@ it.each(["service", "group", "entitlement"] as const)(
       );
       await act(async () => {
         release(
-          json({ revision: "frozen-review", affected: [], blockers: [] }),
+          json(withGuardedPreview(requests[0].body, { revision: "frozen-review", affected: [], blockers: [] })),
         );
       });
       owner.assertActive();
@@ -500,7 +524,7 @@ it.each(["service", "group", "entitlement"] as const)(
       await review.findByText("Policy was not saved; review is retained.");
       owner.assertActive();
       expect(requests.map((request) => request.body)).toEqual([
-        expected,
+        { change: expected, precondition: { exists: true, revision: "opened-test" } },
         { change: expected, revision: "frozen-review" },
       ]);
       expect(
@@ -515,7 +539,7 @@ it.each(["service", "group", "entitlement"] as const)(
     } finally {
       await act(async () => {
         release(
-          json({ revision: "frozen-review", affected: [], blockers: [] }),
+          json(withGuardedPreview(requests[0].body, { revision: "frozen-review", affected: [], blockers: [] })),
         );
       });
     }
@@ -528,9 +552,7 @@ it.each(["service", "group"] as const)(
     const owner = currentOwner;
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () =>
-        json({ revision: "uncatalogued-review", affected: [], blockers: [] }),
-      ),
+      vi.fn(async (_u, init) => json(withGuardedPreview(init?.body, { revision: "uncatalogued-review", affected: [], blockers: [] }))),
     );
     mount(
       owner,
@@ -555,9 +577,7 @@ it("uses the frozen entitlement ID when no user label is available and never inf
   const owner = ownedClickScenario(context);
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () =>
-      json({ revision: "fallback-review", affected: [], blockers: [] }),
-    ),
+    vi.fn(async (_u, init) => json(withGuardedPreview(init?.body, { revision: "fallback-review", affected: [], blockers: [] }))),
   );
   const mounted = mount(
     owner,

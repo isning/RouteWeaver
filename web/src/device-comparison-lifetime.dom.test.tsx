@@ -53,14 +53,14 @@ it("retains a visible historical receipt without fetching, then collects it afte
     </QueryClientProvider>,
   );
   expect(
-    screen.getByText("上次核对 2026/10/22 09:02：有未发布修改"),
+    screen.getByText("上次校准 2026/10/22 09:02：有未发布修改"),
   ).toBeTruthy();
 
   await act(async () => {
     await vi.advanceTimersByTimeAsync(5 * 60 * 1000 + 1);
   });
   expect(
-    screen.getByText("上次核对 2026/10/22 09:02：有未发布修改"),
+    screen.getByText("上次校准 2026/10/22 09:02：有未发布修改"),
   ).toBeTruthy();
   expect(fetch).not.toHaveBeenCalled();
 

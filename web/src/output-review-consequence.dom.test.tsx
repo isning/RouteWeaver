@@ -587,7 +587,7 @@ it.each([
     await check();
     expect(
       screen.getByText(
-        "纯节点订阅仅交付连接；本摘要未比较节点及连接设置。",
+        "纯节点订阅仅导出节点；本摘要未比较节点及连接设置。",
       ),
     ).toBeTruthy();
     expect(!!screen.queryByText("将采用 2 个平台入口的最新连接信息。")).toBe(
@@ -735,7 +735,7 @@ it("replays the actual captured owner preview without replacing its comparison o
   await screen.findByText("将采用 1 个平台入口的最新连接信息。");
   expect(
     screen.getByText(
-      "纯节点订阅仅交付连接；本摘要未比较节点及连接设置。",
+      "纯节点订阅仅导出节点；本摘要未比较节点及连接设置。",
     ),
   ).toBeTruthy();
   const consequence = screen.getByText("沿用当前链接，其他订阅保留原状。");

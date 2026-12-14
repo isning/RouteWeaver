@@ -204,7 +204,7 @@ for (const journey of [{ scenario: "ownership", width: 390, theme: "light" }, { 
         await capture(page, info, "checking", editor, check, undefined, false);
         await activate(cancel);
         const closeDecision = page.getByRole("alertdialog", { name: "关闭创建窗口？", exact: true });
-        const keepChecking = closeDecision.getByRole("button", { name: "继续核对", exact: true });
+        const keepChecking = closeDecision.getByRole("button", { name: "继续检查", exact: true });
         await expect(closeDecision).toBeVisible(); await tabTo(page, closeDecision, keepChecking);
         await capture(page, info, "close-decision", closeDecision, keepChecking, closeDecision.getByText(closeCopy, { exact: true }));
         await releaseRead(first, closeDecision);

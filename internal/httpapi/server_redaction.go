@@ -51,7 +51,16 @@ func omitServerSecrets(tree any) {
 						delete(wrap, "key")
 					}
 				}
+				hadFields := false
+				if m, ok := child.(map[string]any); ok && len(m) > 0 {
+					hadFields = true
+				}
 				omitServerSecrets(child)
+				if normalized == "tls" && hadFields {
+					if m, ok := child.(map[string]any); ok && len(m) == 0 {
+						delete(value, key)
+					}
+				}
 			}
 		}
 	case []any:

@@ -76,11 +76,11 @@ for (const width of [1440, 390]) {
     await page.getByRole("option", { name: deployment.name, exact: true }).click();
     await sheet.getByRole("checkbox", { name: `选择实例 ${instance.name}`, exact: true }).check();
     await sheet.getByRole("button", { name: "预览影响与差异", exact: true }).click();
-    const acknowledge = sheet.getByRole("checkbox", { name: "我已核对实例、阶段与影响范围", exact: true });
+    const acknowledge = sheet.getByRole("checkbox", { name: "我已确认实例、阶段与影响范围", exact: true });
     await expect(acknowledge).toBeVisible();
     await acknowledge.check();
     await sheet.getByRole("button", { name: "创建待执行批次", exact: true }).click();
-    sheet = page.getByRole("dialog", { name: "核对批次创建结果", exact: true });
+    sheet = page.getByRole("dialog", { name: "检查批次创建结果", exact: true });
     await expect(sheet.getByText("创建结果尚未确认，批次可能已创建。请先查询该次结果。", { exact: true })).toBeVisible();
     await expect(sheet.getByRole("button", { name: "创建待执行批次", exact: true })).toHaveCount(0);
     const original = await saved();
@@ -110,10 +110,10 @@ for (const width of [1440, 390]) {
       if (attempt === 1) await page.setViewportSize({ width, height: 560 });
       const abandon = sheet.getByRole("button", { name: "放弃本页恢复记录", exact: true });
       await abandon.click();
-      const decision = page.getByRole("alertdialog", { name: "放弃核对这次创建？", exact: true });
+      const decision = page.getByRole("alertdialog", { name: "放弃检查这次创建？", exact: true });
       await settledTask(decision);
       await expect(decision.getByText(/不会删除服务器上的批次/)).toBeInViewport({ ratio: 1 });
-      const cancel = decision.getByRole("button", { name: "继续核对", exact: true });
+      const cancel = decision.getByRole("button", { name: "继续检查", exact: true });
       await expect(cancel).toBeInViewport({ ratio: 1 });
       await expect(decision.getByRole("button", { name: "放弃恢复记录", exact: true })).toBeInViewport({ ratio: 1 });
       if (attempt === 1) await capture(page, info, decision, `short-decision-${width}`);
@@ -125,11 +125,11 @@ for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });
     await sheet.getByRole("button", { name: "关闭", exact: true }).click();
     await expect(sheet).toHaveCount(0);
-    await expect(page.getByText("有批次创建结果待核对", { exact: true })).toBeVisible();
+    await expect(page.getByText("有批次创建结果待检查", { exact: true })).toBeVisible();
     await expect(page.getByText("暂无批量变更", { exact: true })).toHaveCount(0);
     await page.reload();
-    await page.getByRole("button", { name: "继续核对创建结果", exact: true }).click();
-    sheet = page.getByRole("dialog", { name: "核对批次创建结果", exact: true });
+    await page.getByRole("button", { name: "继续检查创建结果", exact: true }).click();
+    sheet = page.getByRole("dialog", { name: "检查批次创建结果", exact: true });
     expect(await saved()).toBe(original);
     expect(writes).toHaveLength(1);
 

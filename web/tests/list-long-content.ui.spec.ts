@@ -12,7 +12,7 @@ const deliveryReason =
   "邮件服务器暂时无法连接，请检查渠道配置后重试。" +
   "SyntheticTransportFailureWithoutWordSeparators".repeat(4);
 const resourceFailure =
-  "刷新失败，保留已接纳文件。新发布前请重试或替换。";
+  "刷新失败，已保留旧版文件。新发布前请重试或替换。";
 
 const refreshRequestFailure = "远程文件暂时无法读取，请稍后重试。";
 
@@ -255,7 +255,7 @@ for (const width of [1440, 390]) {
     await refresh.press("Enter");
     const decision = page.getByRole("alertdialog");
     await settledTask(decision);
-    await decision.getByRole("button", { name: "读取并接纳", exact: true }).click();
+    await decision.getByRole("button", { name: "拉取并保存", exact: true }).click();
     await expect(decision.getByRole("alert")).toHaveText(refreshRequestFailure);
     // Includes hidden background DOM: only the current decision owns a live error.
     await expect(page.locator('[role="alert"]')).toHaveCount(1);
@@ -303,7 +303,7 @@ for (const width of [1440, 390]) {
     await refresh.press("Enter");
     await settledTask(decision);
     await expect(page.locator('[role="alert"]')).toHaveCount(0);
-    await decision.getByRole("button", { name: "读取并接纳", exact: true }).click();
+    await decision.getByRole("button", { name: "拉取并保存", exact: true }).click();
     await expect(decision).toHaveCount(0);
     await expect(trigger).toBeFocused();
     await expect(shortStatus).toHaveCount(0);

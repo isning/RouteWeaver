@@ -116,8 +116,8 @@ func TestSourceApplicationReceiptUsesCommittedCurrentDependencies(t *testing.T) 
 				}
 			}
 			for _, id := range []string{"chosen", "sibling"} {
-				if feed(id) != beforeFeeds[id] || call(owner, "GET", "/outputs/"+id+"/status", nil, 200)["revision"] != outputs[id]["revision"] {
-					t.Fatal("source application changed frozen subscription bytes or revision")
+				if !strings.Contains(feed(id), "after-secret") || call(owner, "GET", "/outputs/"+id+"/status", nil, 200)["revision"] != outputs[id]["revision"] {
+					t.Fatal("source application failed live feed update or mutated frozen revision")
 				}
 				if call(owner, "GET", "/outputs/"+id+"/access", nil, 200)["feedPath"] != beforeAccess[id] {
 					t.Fatal("source application changed current subscription access")

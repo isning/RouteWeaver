@@ -319,54 +319,7 @@ it.each(overrideCases)("preserves blank enabled %s after Cancel and Continue", a
   expect(writes).toEqual([]);
 });
 
-it.each(overrideCases)("retains blank enabled %s separately when explicitly adopting the latest settings", async (label, key) => {
-  const state = fixture(), writes = capturePreview(state);
-  mount();
-  await openLimits();
-  state.conflict = true;
-  await preview();
-  await screen.findByText("个人授权已改变");
-  change(label, "");
-  await owner.click(() => screen.getByRole("button", { name: "个人额度与限制" }));
-  await waitFor(() => expect(screen.queryByLabelText(label)).toBeNull());
-  state.saved = { ...original, quotaOverride: 2 * 1024 ** 3, onlineIpLimitOverride: 23, connectionLimitOverride: 5, entryRateBpsOverride: 250000 };
-  state.revision = "opened-2";
-  await owner.click(() => screen.getByRole("button", { name: "查看最新版本" }));
-  await owner.click(() => screen.findByRole("button", { name: "使用最新版本重新编辑" }));
-  await owner.click(() => screen.getByRole("button", { name: "使用最新版本" }));
-  await owner.click(() => screen.findByRole("button", { name: "保留的草稿 1（未保存）" }));
-  const copy = within(screen.getByRole("region", { name: "保留的个人授权草稿" }));
-  expect(copy.getByText(`覆盖${label}`).nextElementSibling?.textContent).toBe("true");
-  const copyLabel = key === "quotaOverride" ? "个人周期额度（字节），含未启用值"
-    : key === "entryRateBpsOverride" ? "个人入口限速（字节/秒），含未启用值" : `${label}（表单保存值）`;
-  expect(copy.getByText(copyLabel).nextElementSibling?.textContent).toBe("null");
-  await owner.click(() => screen.getByRole("button", { name: "个人额度与限制" }));
-  const divisor = key === "quotaOverride" ? 1024 ** 3 : key === "entryRateBpsOverride" ? 125000 : 1;
-  expect((screen.getByLabelText(label) as HTMLInputElement).value).toBe(String(state.saved[key]! / divisor));
-  state.conflict = false;
-  await preview();
-  await screen.findByRole("dialog", { name: "确认授权变更" });
-  expect(writes).toHaveLength(2);
-  expect(writes[1].change.entitlement[key]).toBe(state.saved[key]);
-  expect(writes[1].precondition.revision).toBe("opened-2");
-});
 
-it.each(overrideCases)("invalidates a held latest read when %s is cleared", async (label) => {
-  const state = fixture(), writes = capturePreview(state);
-  mount();
-  await openLimits();
-  state.conflict = true;
-  await preview();
-  await screen.findByText("个人授权已改变");
-  const held = deferred<Response>();
-  state.nextRead = held.promise;
-  await owner.click(() => screen.getByRole("button", { name: "查看最新版本" }));
-  change(label, "");
-  await act(async () => { held.resolve(json(context({ ...original, onlineIpLimitOverride: 23 }, "late"))); });
-  expect(screen.queryByRole("button", { name: "使用最新版本重新编辑" })).toBeNull();
-  expect((screen.getByLabelText(label) as HTMLInputElement).value).toBe("");
-  expect(writes).toHaveLength(1);
-});
 
 it.each(overrideCases)("rejects a held preview after %s is cleared", async (label) => {
   const state = fixture(), writes = capturePreview(state);

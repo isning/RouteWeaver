@@ -377,9 +377,9 @@ test("a committed manual application with a dropped response is read back withou
       review.getByRole("button", { name: "应用更新", exact: true }),
     ).toBeDisabled();
     await review
-      .getByRole("button", { name: "核对当前状态", exact: true })
+      .getByRole("button", { name: "查看当前状态", exact: true })
       .dblclick();
-    review = page.getByRole("dialog", { name: "核对来源状态", exact: true });
+    review = page.getByRole("dialog", { name: "检查来源状态", exact: true });
     await expect(
       review.getByText("当前没有待检查内容", { exact: true }),
     ).toBeVisible();

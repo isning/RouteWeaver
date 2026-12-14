@@ -334,13 +334,12 @@ it("allows the explicit legacy token bootstrap but not a general private read be
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
-      if (url.endsWith("/auth/me")) return json({ error: "not found" }, 404);
-      if (url.endsWith("/state")) {
-        stateReads++;
-        return new Headers(init?.headers).get("Authorization") ===
-          "Bearer synthetic-local-test-token"
-          ? json({ users: [] })
-          : json({ error: "not authorized" }, 401);
+      if (url.endsWith("/auth/me")) {
+        if (new Headers(init?.headers).get("Authorization") === "Bearer synthetic-local-test-token") {
+          stateReads++;
+          return json({ user: { id: "admin", name: "管理员", role: "admin" }, csrfToken: "token-csrf" });
+        }
+        return json({ error: "not authorized" }, 401);
       }
       return json([]);
     }),
@@ -368,7 +367,7 @@ it("allows the explicit legacy token bootstrap but not a general private read be
     target: { value: "synthetic-local-test-token" },
   });
   fireEvent.click(screen.getByRole("button", { name: "进入工作空间" }));
-  await waitFor(() => expect(stateReads).toBe(1));
+  await waitFor(() => expect(stateReads).toBeGreaterThanOrEqual(1));
   await screen.findByRole("button", { name: /管理员/ });
 });
 
@@ -1128,7 +1127,7 @@ it.each(["A", "B"])(
       finishFile();
     });
     if (nextAccount === "A") {
-      await screen.findByText("规则文件已接纳，发布配置时会一并打包");
+      await screen.findByText("规则文件已保存，发布配置时会一并打包");
       expect(abortedReads).toBe(0);
       expect(writes).toEqual([
         expect.objectContaining({
@@ -1642,10 +1641,7 @@ it.each([false, true])(
         fireEvent(window, new Event("online"));
       });
       await screen.findByText("Account A");
-      const sourcesGroup = screen.getByRole("button", { name: "订阅素材" });
-      if (sourcesGroup.getAttribute("aria-expanded") !== "true")
-        await userEvent.click(sourcesGroup);
-      await userEvent.click(await screen.findByRole("button", { name: "订阅来源" }));
+      await userEvent.click((await screen.findAllByRole("button", { name: "订阅来源" }))[0]);
       expect(await screen.findByLabelText("搜索来源")).toHaveProperty(
         "value",
         "private-filter",
@@ -1665,8 +1661,7 @@ it.each([false, true])(
     });
     fireEvent.click(screen.getByRole("button", { name: "进入工作空间" }));
     await screen.findByText("Account A");
-    if (screen.getByRole("button", {name:"订阅素材"}).getAttribute("aria-expanded") !== "true") await userEvent.click(screen.getByRole("button", {name:"订阅素材"}));
-    await userEvent.click(await screen.findByRole("button", { name: "订阅来源" }));
+        await userEvent.click((await screen.findAllByRole("button", { name: "订阅来源" }))[0]);
     expect(await screen.findByLabelText("搜索来源")).toHaveProperty(
       "value",
       "",

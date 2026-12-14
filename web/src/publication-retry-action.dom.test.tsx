@@ -164,7 +164,7 @@ async function publish(name = "Daily") {
 async function settled(ui: ReturnType<typeof within>) {
   await ui.findByRole("status", { name: "上次发布待确认" });
   await waitFor(() =>
-    expect(ui.getByRole("button", { name: "核对上次发布结果" })).toHaveProperty(
+    expect(ui.getByRole("button", { name: "查看上次发布结果" })).toHaveProperty(
       "disabled",
       false,
     ),
@@ -177,7 +177,7 @@ function singleFooterRetry(ui: ReturnType<typeof within>) {
   expect(retry.closest("[data-slot=dialog-footer]")).not.toBeNull();
   expect(
     ui
-      .getByRole("button", { name: "核对上次发布结果" })
+      .getByRole("button", { name: "查看上次发布结果" })
       .closest("[data-slot=dialog-footer]"),
   ).toBeNull();
   return retry;
@@ -265,8 +265,8 @@ it.each(["pending", "paused", "error", "missing"] as const)(
     await userEvent.click(retry);
     expect(f.creates).toHaveLength(1);
     const reads = f.reads();
-    await userEvent.click(ui.getByRole("button", { name: "核对上次发布结果" }));
-    await ui.findByText("尚未确认上次发布结果，请稍后继续核对。");
+    await userEvent.click(ui.getByRole("button", { name: "查看上次发布结果" }));
+    await ui.findByText("尚未确认上次发布结果，请稍后继续检查。");
     await settled(ui);
     expect(f.reads()).toBe(reads + 1);
     expect(f.creates).toHaveLength(1);

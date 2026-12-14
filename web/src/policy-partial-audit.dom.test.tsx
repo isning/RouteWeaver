@@ -17,11 +17,39 @@ import { ownedClickScenario } from "./test-support/owned-click-scenario";
 type Owner = ReturnType<typeof ownedClickScenario>;
 let currentOwner: Owner;
 const clients: QueryClient[] = [];
+
+function withGuardedPreview(rawBody: unknown, result: Record<string, unknown>) {
+  if ("guard" in result || "resource" in result) return result;
+  const body = typeof rawBody === "string" ? JSON.parse(rawBody) : (rawBody as { change?: Record<string, any> } | undefined);
+  const ch = body?.change ?? (body as Record<string, any> | undefined);
+  if (ch?.service) {
+    const svc = {
+      onlineIpLimit: 0, connectionLimit: 0, entryRateBps: 0, routeIds: [],
+      ...ch.service,
+      cycle: { anchor: "2026-01-01T00:00:00Z", timezone: "UTC+8", ...ch.service.cycle },
+    };
+    return { ...result, guard: "opened-record", resource: { target: { kind: "service", id: svc.id }, before: null, after: { service: svc } } };
+  }
+  if (ch?.group) {
+    const grp = { ...ch.group, memberIds: [...new Set(ch.group.memberIds ?? [])].sort() };
+    return { ...result, guard: "opened-record", resource: { target: { kind: "group", id: grp.id }, before: null, after: { group: grp } } };
+  }
+  if (ch?.entitlement) {
+    const ent = {
+      paused: false,
+      ...ch.entitlement,
+      cycle: { anchor: "2026-01-01T00:00:00Z", timezone: "UTC+8", ...ch.entitlement.cycle },
+    };
+    return { ...result, guard: "opened-record", resource: { target: { kind: "entitlement", id: ent.userId }, before: null, after: { entitlement: ent } } };
+  }
+  return result;
+}
+
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), {
   status, headers: { "Content-Type": "application/json" },
 });
 const detail = "policy applied; audit could not be recorded";
-const warning = "平台授权已更新，但审计记录未能保存。请核对最新授权和审计记录，不要重复提交本次变更。当前输入和保留的草稿未清除。";
+const warning = "平台授权已更新，但审计记录未能保存。请检查最新授权和审计记录，不要重复提交本次变更。当前输入和保留的草稿未清除。";
 const retained = [{ name: "Earlier draft" }];
 const policyKeys = ["admin-state", "user-groups", "effective-policy", "entitlement", "overview", "platform-entries"];
 const changes: PolicyChange[] = [
@@ -127,7 +155,7 @@ async function apply(owner: Owner) {
   await owner.click(() => screen.findByRole("button", { name: "预览影响" }));
   const dialog = within(await screen.findByRole("dialog", { name: "确认授权变更" }));
   owner.assertActive();
-  await owner.click(() => dialog.getByRole("checkbox", { name: "我已核对本次授权变更，并同意更新成功后关闭编辑器、丢弃保留的未保存草稿副本" }));
+  await owner.click(() => dialog.getByRole("checkbox", { name: "我已确认本次授权变更，并同意更新成功后关闭编辑器、丢弃保留的未保存草稿副本" }));
   await owner.click(() => dialog.getByRole("button", { name: "更新授权" }));
 }
 function transport(reply: () => Response | Promise<Response>) {
@@ -136,7 +164,7 @@ function transport(reply: () => Response | Promise<Response>) {
   vi.stubGlobal("fetch", vi.fn(async (url, init) => {
     const path = String(url);
     if (path.startsWith("/api/observations/")) return json({ value: saved ? "updated" : "before" });
-    if (path === "/api/access-policy/preview") return json({ revision: "review-v1", affected: [], blockers: [] });
+    if (path === "/api/access-policy/preview") return json(withGuardedPreview(init?.body, { revision: "review-v1", affected: [], blockers: [] }));
     if (path === "/api/access-policy/apply") {
       writes.push(init!.body as string);
       const response = await reply();
@@ -245,7 +273,7 @@ it("returns the guarded service editor to its audit warning without clearing inp
   owner.change(() => screen.getByRole("textbox", { name: "服务方案名称" }), { target: { value: "Preserved service name" } });
   await owner.click(() => screen.getByRole("button", { name: "预览影响" }));
   const review = within(await screen.findByRole("dialog", { name: "确认授权变更" }));
-  await owner.click(() => review.getByRole("checkbox", { name: "我已核对本次授权变更" }));
+  await owner.click(() => review.getByRole("checkbox", { name: "我已确认本次授权变更" }));
   await owner.click(() => review.getByRole("button", { name: "更新授权" }));
   await screen.findByText(warning);
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "确认授权变更" })).toBeNull());

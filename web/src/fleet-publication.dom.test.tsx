@@ -144,7 +144,7 @@ it("removes reviewed configure proof when a direct request becomes pending, reta
   await user.click(screen.getByRole("button", { name: "预览影响与差异" }));
   await user.click(
     await screen.findByRole("checkbox", {
-      name: "我已核对实例、阶段与影响范围",
+      name: "我已确认实例、阶段与影响范围",
     }),
   );
   expect(
@@ -197,7 +197,7 @@ it("allows a deliberate stop preview while the same deployment direct configure 
     />,
   );
   await user.click(screen.getByRole("button", { name: "预览影响与差异" }));
-  await screen.findByRole("checkbox", { name: "我已核对实例、阶段与影响范围" });
+  await screen.findByRole("checkbox", { name: "我已确认实例、阶段与影响范围" });
   expect(calls.find((c) => c.url.endsWith("/preview"))?.body).toMatchObject({
     action: "stop",
     deploymentId: "office",
@@ -233,7 +233,7 @@ it("threads the pending target into the standalone Fleet planner rather than all
   ).toBe(true);
   expect(
     screen.getByRole("link", { name: "确认该次提交结果" }).getAttribute("href"),
-  ).toBe("#routes?deployment=office");
+  ).toBe("#published-routes");
   expect(calls.filter((c) => c.url.endsWith("/preview"))).toHaveLength(0);
 });
 it("keeps Stop available but disables switching its reviewed plan to Configure for the unresolved target", async () => {
@@ -262,7 +262,7 @@ it("keeps Stop available but disables switching its reviewed plan to Configure f
     }),
   );
   await user.click(screen.getByRole("button", { name: "预览影响与差异" }));
-  await screen.findByRole("checkbox", { name: "我已核对实例、阶段与影响范围" });
+  await screen.findByRole("checkbox", { name: "我已确认实例、阶段与影响范围" });
   await user.click(action);
   list = document.getElementById(action.getAttribute("aria-controls") || "");
   popup = list?.closest<HTMLElement>("[data-slot=popover-content]");

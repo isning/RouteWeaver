@@ -56,7 +56,7 @@ it("resolves the published route outside /state and opens source management with
   const { requests, fence } = setup();
   const manage = await screen.findByRole("button", { name: "管理此账号的入口" });
   expect(screen.getByText("Alice source entry")).toBeTruthy();
-  expect(screen.getByText("当前路径草稿会保留；返回后需重新核对路径版本才能保存。")).toBeTruthy();
+  expect(screen.getByText("当前路径草稿会保留。")).toBeTruthy();
   await userEvent.click(manage);
   expect(await screen.findByRole("dialog", { name: "Alice 的平台入口" })).toBeTruthy();
   expect(await screen.findByText("Alice source entry")).toBeTruthy();
@@ -85,7 +85,7 @@ it.each([
 
 it("keeps lookup failure recoverable rather than reporting a missing or empty source", async () => {
   const { fence } = setup({ failEntries: true });
-  expect(await screen.findByRole("button", { name: "重新核对" })).toBeTruthy();
+  expect(await screen.findByRole("button", { name: "重新检查" })).toBeTruthy();
   expect(screen.queryByText(/未匹配到唯一/)).toBeNull();
   expect(fence).not.toHaveBeenCalled();
 });

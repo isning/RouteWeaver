@@ -122,7 +122,7 @@ it("bounds an explicit visible page to five checks with two in flight and never 
   }
   await waitFor(() =>
     expect(
-      within(group).getAllByText(comparisonText(/有未发布修改.*上次核对/)),
+      within(group).getAllByText(comparisonText(/有未发布修改.*上次校准/)),
     ).toHaveLength(5),
   );
   expect(maximum).toBe(2);
@@ -179,17 +179,17 @@ it("keeps known invalid intent, unknown failures and never-checked rows distinct
   await scenario.click(() =>
     screen.findByRole("button", { name: "检查 日常分流 的 3 个订阅更新" }),
   );
-  await screen.findByText(comparisonText(/默认流量需修复.*上次核对/));
+  await screen.findByText(comparisonText(/默认流量需修复.*上次校准/));
   const failed = screen.getByRole("row", { name: "客户端订阅 Android" });
   await within(failed).findByText("暂时无法比较");
-  await screen.findByText(comparisonText(/暂时无法比较.*上次核对/));
+  await screen.findByText(comparisonText(/暂时无法比较.*上次校准/));
   expect(
-    screen.queryByText(comparisonText(/与保存草稿一致.*上次核对/)),
+    screen.queryByText(comparisonText(/与保存草稿一致.*上次校准/)),
   ).toBeNull();
   expect(screen.getAllByText("已发布")).toHaveLength(3);
   expect(within(failed).getByRole("button", { name: "检查更新" })).toBeTruthy();
   expect(within(failed).getByRole("button", { name: "获取订阅" })).toBeTruthy();
-  expect(within(failed).queryByText(/请重新核对/)).toBeNull();
+  expect(within(failed).queryByText(/请重新检查/)).toBeNull();
   expect(within(failed).queryByRole("button", { name: "查看修改" })).toBeNull();
 });
 
@@ -225,7 +225,7 @@ it("fences a second known input mutation even when the input query stayed invali
   ).toBeNull();
   const check = await singleCheckAction(scenario);
   await scenario.click(() => check);
-  await screen.findByText(comparisonText(/与保存草稿一致.*上次核对/));
+  await screen.findByText(comparisonText(/与保存草稿一致.*上次校准/));
   expect(screen.queryByRole("dialog")).toBeNull();
   // This public callback is shared by actual source/collection/resource mutation
   // boundaries. Unlike observing cache events, a second call always advances it.
@@ -261,7 +261,7 @@ it("fences a second known input mutation even when the input query stayed invali
   });
   await screen.findByText("需要重新检查更新");
   expect(
-    screen.queryByText(comparisonText(/与保存草稿一致.*上次核对/)),
+    screen.queryByText(comparisonText(/与保存草稿一致.*上次校准/)),
   ).toBeNull();
   expect(checks).toBe(2);
 });
@@ -302,7 +302,7 @@ it("discards late results after search changes and never checks a replacement sc
   );
   await act(async () => late.forEach((finish) => finish()));
   expect(
-    screen.queryByText(comparisonText(/与保存草稿一致.*上次核对/)),
+    screen.queryByText(comparisonText(/与保存草稿一致.*上次校准/)),
   ).toBeNull();
   expect(screen.getByText("未检查更新")).toBeTruthy();
   expect(calls).toHaveLength(2);
@@ -338,7 +338,7 @@ it("never records a late private detail as fresh evidence after a known input mu
   );
   await waitFor(() =>
     expect(
-      screen.getAllByText(comparisonText(/有未发布修改.*上次核对/)),
+      screen.getAllByText(comparisonText(/有未发布修改.*上次校准/)),
     ).toHaveLength(2),
   );
   await scenario.click(() =>
@@ -374,7 +374,7 @@ it("never records a late private detail as fresh evidence after a known input mu
     screen.getByRole("row", { name: "客户端订阅 Android" }),
   ).findByText("需要重新检查更新");
   expect(
-    screen.queryByText(comparisonText(/与保存草稿一致.*上次核对/)),
+    screen.queryByText(comparisonText(/与保存草稿一致.*上次校准/)),
   ).toBeNull();
   expect(statusCalls).toBe(1);
   const coarse = client
@@ -430,13 +430,13 @@ it("projects a successful private detail without private rules and preserves it 
   await scenario.click(() =>
     within(dialog).getByRole("button", { name: "关闭" }),
   );
-  await screen.findByText(comparisonText(/有未发布修改.*上次核对/));
+  await screen.findByText(comparisonText(/有未发布修改.*上次校准/));
   await act(async () => {
     await client.invalidateQueries();
     await client.refetchQueries({ queryKey: ["outputs"], exact: true });
   });
   expect(
-    screen.getByText(comparisonText(/有未发布修改.*上次核对/)),
+    screen.getByText(comparisonText(/有未发布修改.*上次校准/)),
   ).toBeTruthy();
   expect(screen.getByText("未检查更新")).toBeTruthy();
   expect(statusCalls).toBe(1);
@@ -545,15 +545,15 @@ it("checks only after an explicit scoped action and keeps publication separate f
   const android = within(group).getByRole("row", {
     name: "客户端订阅 Android",
   });
-  await within(macbook).findByText(comparisonText(/与保存草稿一致.*上次核对/));
-  await within(android).findByText(comparisonText(/有未发布修改.*上次核对/));
+  await within(macbook).findByText(comparisonText(/与保存草稿一致.*上次校准/));
+  await within(android).findByText(comparisonText(/有未发布修改.*上次校准/));
   expect(within(macbook).getByText("已发布")).toBeTruthy();
   expect(within(android).getByText("已发布")).toBeTruthy();
   expect(within(android).getByText("有未发布修改").tagName).toBe("STRONG");
   expect(
-    within(android).getByText(comparisonText(/有未发布修改.*上次核对/))
+    within(android).getByText(comparisonText(/有未发布修改.*上次校准/))
       .textContent,
-  ).toMatch(/^有未发布修改 上次核对 \d{4}\//);
+  ).toMatch(/^有未发布修改 上次校准 \d{4}\//);
   expect(within(macbook).getByText("与保存草稿一致").tagName).toBe("SPAN");
   expect(
     within(android).getByRole("button", { name: "查看修改" }),
@@ -603,7 +603,7 @@ it("replaces an older unchanged receipt when a newer private recheck fails", asy
   );
   await waitFor(() =>
     expect(
-      screen.getAllByText(comparisonText(/与保存草稿一致.*上次核对/)),
+      screen.getAllByText(comparisonText(/与保存草稿一致.*上次校准/)),
     ).toHaveLength(2),
   );
   await scenario.click(() =>
@@ -618,10 +618,10 @@ it("replaces an older unchanged receipt when a newer private recheck fails", asy
   );
   await within(
     screen.getByRole("row", { name: "客户端订阅 MacBook" }),
-  ).findByText(comparisonText(/暂时无法比较.*上次核对/));
+  ).findByText(comparisonText(/暂时无法比较.*上次校准/));
   expect(
     within(screen.getByRole("row", { name: "客户端订阅 Android" })).getByText(
-      comparisonText(/与保存草稿一致.*上次核对/),
+      comparisonText(/与保存草稿一致.*上次校准/),
     ),
   ).toBeTruthy();
 });
@@ -681,7 +681,7 @@ it.for([false, true])(
     );
     await waitFor(() =>
       expect(
-        screen.getAllByText(comparisonText(/有未发布修改.*上次核对/)),
+        screen.getAllByText(comparisonText(/有未发布修改.*上次校准/)),
       ).toHaveLength(2),
     );
     expect(publications).toHaveLength(0);
@@ -718,7 +718,7 @@ it.for([false, true])(
     expect(
       within(
         screen.getByRole("row", { name: "客户端订阅 Android" }),
-      ).getByText(comparisonText(/有未发布修改.*上次核对/)),
+      ).getByText(comparisonText(/有未发布修改.*上次校准/)),
     ).toBeTruthy();
     expect(publications).toEqual([
       {
@@ -765,7 +765,7 @@ it("does not request deleted or reassigned devices and rejects mismatched compar
     screen.queryByRole("row", { name: "客户端订阅 MacBook" }),
   ).toBeNull();
   expect(
-    screen.queryByText(comparisonText(/与保存草稿一致.*上次核对/)),
+    screen.queryByText(comparisonText(/与保存草稿一致.*上次校准/)),
   ).toBeNull();
 });
 
@@ -833,7 +833,7 @@ it("invalidates accepted-input evidence for recovery refresh but not read-only s
   );
   await waitFor(() =>
     expect(
-      screen.getAllByText(comparisonText(/与保存草稿一致.*上次核对/)),
+      screen.getAllByText(comparisonText(/与保存草稿一致.*上次校准/)),
     ).toHaveLength(2),
   );
   await scenario.click(() =>
@@ -844,7 +844,7 @@ it("invalidates accepted-input evidence for recovery refresh but not read-only s
     within(dialog).getByRole("button", { name: "忽略本次更新" }),
   );
   await scenario.click(() =>
-    within(dialog).findByRole("button", { name: "核对当前状态" }),
+    within(dialog).findByRole("button", { name: "查看当前状态" }),
   );
   const refresh = await within(dialog).findByRole("button", {
     name: "重新获取来源",
@@ -869,7 +869,7 @@ it("invalidates accepted-input evidence for recovery refresh but not read-only s
       json({ ...source, revision: "source-3", candidate: undefined }),
     ),
   );
-  await within(screen.getByRole("dialog", { name: "核对来源状态" })).findByText(
+  await within(screen.getByRole("dialog", { name: "检查来源状态" })).findByText(
     "当前没有待检查内容",
   );
   expect(
@@ -909,7 +909,7 @@ it.for(["missing-revision", "missing-state"])(
     await scenario.click(() => singleCheckAction(scenario));
     await screen.findByText("暂时无法比较");
     expect(
-      screen.queryByText(comparisonText(/与保存草稿一致.*上次核对/)),
+      screen.queryByText(comparisonText(/与保存草稿一致.*上次校准/)),
     ).toBeNull();
   },
 );
@@ -937,7 +937,7 @@ it("immediately stales a visible receipt after known inputs change even when its
   );
   const { client } = mount();
   await scenario.click(() => singleCheckAction(scenario));
-  await screen.findByText(comparisonText(/与保存草稿一致.*上次核对/));
+  await screen.findByText(comparisonText(/与保存草稿一致.*上次校准/));
   client.setQueryData(["collections"], []);
   await act(async () => {
     await client.invalidateQueries({ refetchType: "none" });
@@ -947,7 +947,7 @@ it("immediately stales a visible receipt after known inputs change even when its
       ?.state.isInvalidated,
   ).toBe(true);
   expect(
-    screen.getByText(comparisonText(/与保存草稿一致.*上次核对/)),
+    screen.getByText(comparisonText(/与保存草稿一致.*上次校准/)),
   ).toBeTruthy();
   await act(async () => {
     invalidateOutputInputs(client);
@@ -964,7 +964,7 @@ it("immediately stales a visible receipt after known inputs change even when its
   // No close, remount, list refresh or user-triggered recheck may be necessary.
   await screen.findByText("需要重新检查更新");
   expect(
-    screen.queryByText(comparisonText(/与保存草稿一致.*上次核对/)),
+    screen.queryByText(comparisonText(/与保存草稿一致.*上次校准/)),
   ).toBeNull();
   expect(inventoryReads).toBe(2);
   expect(checks).toBe(1);

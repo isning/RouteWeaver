@@ -301,6 +301,14 @@ function OutputAccessTask({
   });
 
   const paused = query.fetchStatus === "paused";
+  const errorCode =
+    query.error instanceof APIError && query.error.status === 409
+      ? (query.error.details as { code?: string } | undefined)?.code
+      : undefined;
+  const recoveryConflict =
+    !paused &&
+    output.status === "published" &&
+    errorCode === "OUTPUT_REPUBLISH_REQUIRED";
   const accessReady = query.isSuccess && query.fetchStatus === "idle";
   const path = accessReady
     ? query.data?.feedURL || query.data?.feedPath
@@ -414,7 +422,10 @@ function OutputAccessTask({
         }}
         onReady={() => {
           surfaceShown.current = true;
+          const restore = returnToRecovery.current;
           returnToRecovery.current = false;
+          if (restore && recoveryConflict && !query.isFetching)
+            recoveryButton.current?.focus({ preventScroll: true });
         }}
         onClosed={() => {
           if (open) return;
@@ -478,16 +489,54 @@ function OutputAccessTask({
             <QueryState
               loading={query.isFetching}
               error={
-                paused
+                paused || recoveryConflict
                   ? null
                   : query.error
                     ? new Error("暂时无法获取此订阅，请稍后重试。")
                     : null
               }
               retry={() => {
-                if (active.current) void query.refetch();
+                if (!active.current) return;
+                accessState.current?.focus({ preventScroll: true });
+                void query.refetch();
               }}
             >
+              {recoveryConflict && !query.isFetching && (
+                <Notice
+                  tone="warning"
+                  className="output-access-notice mb-4"
+                  role="status"
+                  aria-live="polite"
+                  title="此订阅需要检查并更新"
+                  action={
+                    <div className="flex flex-wrap items-center gap-2">
+                      <ActionButton
+                        ref={recoveryButton}
+                        onClick={() => {
+                          if (!active.current) return;
+                          published.current = false;
+                          setReview(true);
+                        }}
+                        variant="default"
+                      >
+                        检查更新
+                      </ActionButton>
+                      <ActionButton
+                        onClick={() => {
+                          if (!active.current) return;
+                          accessState.current?.focus({ preventScroll: true });
+                          void query.refetch();
+                        }}
+                        variant="outline"
+                      >
+                        重试
+                      </ActionButton>
+                    </div>
+                  }
+                >
+                  当前订阅所关联的入口或资源状态已变化，请检查更新后重新获取，或稍后重试。
+                </Notice>
+              )}
               {bundleDownload && (
                 <div className="space-y-4 [&>h3]:font-semibold">
                   <h3>配置与规则文件包</h3>
@@ -747,7 +796,10 @@ export function UpdateOutput({
         !value ||
         typeof value !== "object" ||
         value.outputId !== attempt.id ||
-        value.previewScope !== "output-update"
+        value.previewScope !== "output-update" ||
+        (value.previewDigest !== undefined &&
+          (typeof value.previewDigest !== "string" ||
+            !/^[a-f0-9]{64}$/.test(value.previewDigest)))
       ) {
         setError(new Error("检查结果与此订阅不匹配，请重新检查。"));
         return;
@@ -866,24 +918,24 @@ export function UpdateOutput({
       : "确认更新";
   const confirm = () => {
     if (
-      !active.current ||
+      !review?.link ||
+      preview?.valid !== true ||
+      !current(review) ||
       inspect.isPending ||
-      writing.current ||
-      preview?.valid === false
+      writing.current
     )
       return;
-    if (review && !current(review)) return;
     writing.current = true;
     setError(null);
     publish.mutate({
-      id: review?.id || output.id,
-      name: review?.name || output.name,
-      profileId: review?.profileId || output.profileId,
-      target: { ...(review?.target || output.target) },
-      mode: review?.mode || output.mode,
-      generation: review?.generation ?? generation.current,
-      digest: preview?.previewDigest,
-      link: review?.link || "preserve",
+      id: review.id,
+      name: review.name,
+      profileId: review.profileId,
+      target: { ...review.target },
+      mode: review.mode,
+      generation: review.generation,
+      digest: preview.previewDigest,
+      link: review.link,
     });
   };
   return (
@@ -936,9 +988,10 @@ export function UpdateOutput({
               aria-label={`${label}「${review?.name || output.name}」`}
               aria-busy={publish.isPending}
               disabled={
+                !review?.link ||
+                preview?.valid !== true ||
                 inspect.isPending ||
-                publish.isPending ||
-                preview?.valid === false
+                publish.isPending
               }
               onClick={confirm}
               variant="default"

@@ -649,7 +649,7 @@ for (const gesture of ["double click", "held Enter"] as const) {
     expect(writes).toBe(0);
     expect(await json(page, "/me/outputs")).toEqual(before);
     await expect(
-      dialog.getByText("纯节点订阅，仅交付连接。", { exact: true }),
+      dialog.getByText("纯节点订阅，仅导出节点。", { exact: true }),
     ).toHaveCount(0);
     await expect(
       dialog.getByText(

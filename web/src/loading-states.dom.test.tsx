@@ -98,7 +98,7 @@ it("keeps available subscription profiles editable while the link read is held t
       </UIProviders>
     </QueryClientProvider>,
   );
-  await screen.findByText("正在核对配置与客户端订阅…");
+  await screen.findByText("正在刷新配置与客户端订阅…");
   expect(
     screen.getByRole("article", { name: "分流配置 Available profile" }),
   ).toBeTruthy();
@@ -109,7 +109,7 @@ it("keeps available subscription profiles editable while the link read is held t
   expect(
     screen.getByRole("article", { name: "分流配置 Available profile" }),
   ).toBeTruthy();
-  expect(screen.getByRole("button", { name: "重新核对订阅" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "重新刷新订阅" })).toBeTruthy();
 });
 it.each(["subscriptions", "servers"])(
   "shows offline initial %s reads as waiting, not empty",
@@ -132,7 +132,7 @@ it.each(["subscriptions", "servers"])(
       screen.queryByText(page === "servers" ? "添加首台服务器" : "暂无订阅"),
     ).toBeNull();
     expect(
-      screen.queryByText("正在核对配置与客户端订阅…"),
+      screen.queryByText("正在刷新配置与客户端订阅…"),
     ).toBeNull();
     expect(fetcher).not.toHaveBeenCalled();
   },

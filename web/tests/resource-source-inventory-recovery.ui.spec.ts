@@ -13,8 +13,8 @@ type Scenario = "resource" | "source-changed" | "source-removed";
 const csrf = "synthetic-inventory-review-only";
 const sourceName = "合成入口来源", otherSourceName = "合成备用来源", changedSourceName = "合成来源已更新";
 const resourceName = "合成入口规则", otherResourceName = "合成备用规则";
-const sourceNotice = "显示上次读取的来源，请重试以核对最新状态。";
-const resourceNotice = "显示上次读取的规则资源，请重试以核对最新状态。";
+const sourceNotice = "显示上次读取的来源，请重试以检查最新状态。";
+const resourceNotice = "显示上次读取的规则资源，请重试以检查最新状态。";
 const source: Source = {
   id: "synthetic-source", name: sourceName, kind: "text", enabled: true, revision: "synthetic-source-one",
   snapshot: { endpoints: [] },
@@ -206,7 +206,7 @@ for (const width of [390, 1440]) for (const scenario of ["resource", "source-cha
         const confirmation = page.getByRole("alertdialog");
         await expect(confirmation).toBeVisible();
         http.authorizeRefresh();
-        await confirmation.getByRole("button", { name: "读取并接纳", exact: true }).click();
+        await confirmation.getByRole("button", { name: "拉取并保存", exact: true }).click();
         await expect(confirmation).toHaveCount(0);
         await expect(page.getByText("合成清单核对失败", { exact: true })).toBeVisible();
         await expect(page.getByText(resourceNotice, { exact: true })).toBeVisible();

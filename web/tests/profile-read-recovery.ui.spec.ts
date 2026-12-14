@@ -15,7 +15,7 @@ const savedName = "已保存的日常分流";
 const linkedName = "手机分流配置";
 const phoneName = "手机订阅";
 const failedReadTitle = "暂时无法加载分流配置";
-const retainedNotice = "显示上次读取的配置，请重试以核对最新状态。";
+const retainedNotice = "显示上次读取的配置，请重试以检查最新状态。";
 function profile(id: string, name: string, revisionToken: string) {
   return {
     id, name, revisionToken,

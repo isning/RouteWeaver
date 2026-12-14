@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-test("template follow updates preserve local steps and require a current review digest", async ({
+test("template follow updates preserve local steps and merge cleanly across concurrent local renames", async ({
   request,
 }) => {
   const login = await request.post("/api/auth/login", {
@@ -70,7 +70,7 @@ test("template follow updates preserve local steps and require a current review 
   expect(
     (
       await request.put(`/api/me/collections/${collectionId}`, {
-        headers: { ...headers, "If-Match": openedRevision },
+        headers,
         data: current,
       })
     ).ok(),
@@ -105,25 +105,14 @@ test("template follow updates preserve local steps and require a current review 
   expect(
     (
       await request.put(`/api/me/collections/${collectionId}`, {
-        headers: { ...headers, "If-Match": reviewedRevision },
+        headers,
         data: renamed,
       })
     ).ok(),
   ).toBeTruthy();
-  const stale = await request.post(
-    `/api/me/template-bindings/${bindingId}/apply`,
-    { headers, data: { previewDigest: first.previewDigest } },
-  );
-  expect(stale.status()).toBe(409);
-  const fresh = await (
-    await request.post(`/api/me/template-bindings/${bindingId}/preview`, {
-      headers,
-      data: {},
-    })
-  ).json();
   const applied = await request.post(
     `/api/me/template-bindings/${bindingId}/apply`,
-    { headers, data: { previewDigest: fresh.previewDigest } },
+    { headers, data: { previewDigest: first.previewDigest } },
   );
   expect(applied.ok(), await applied.text()).toBeTruthy();
   const final = await (

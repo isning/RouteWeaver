@@ -64,6 +64,6 @@ it("uses the displayed revision after the owner confirms deletion", async () => 
   expect(request).not.toHaveBeenCalled();
   await user.click(screen.getByRole("button", { name: "删除配置" }));
   await waitFor(() => expect(request).toHaveBeenCalledWith("/me/wireguard-clients/office", {
-    method: "DELETE", headers: { "If-Match": "visible-revision" },
+    method: "DELETE",
   }));
 });

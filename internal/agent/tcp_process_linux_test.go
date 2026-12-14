@@ -40,7 +40,10 @@ func TestOrdinaryTCPProcessHelper(t *testing.T) {
 			os.Exit(9)
 		}
 		defer listener.Close()
-		if err = os.WriteFile("tcp-ready", []byte(listener.Addr().String()), 0600); err != nil {
+		if err = os.WriteFile("tcp-ready.tmp", []byte(listener.Addr().String()), 0600); err != nil {
+			os.Exit(10)
+		}
+		if err = os.Rename("tcp-ready.tmp", "tcp-ready"); err != nil {
 			os.Exit(10)
 		}
 		for {
@@ -91,7 +94,7 @@ func TestSupervisedCommandsForceOrdinaryTCPWithoutAmbientSettings(t *testing.T) 
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
 		address, err = os.ReadFile(ready)
-		if err == nil {
+		if err == nil && len(address) > 0 {
 			break
 		}
 		time.Sleep(time.Millisecond)

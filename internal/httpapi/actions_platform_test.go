@@ -60,7 +60,7 @@ func TestActionsCompareSmallPlatformGraphWithoutPublishing(t *testing.T) {
 			if err := s.TenantPut(owner.id, "platform-entries", grant.ID, grant); err != nil {
 				t.Fatal(err)
 			}
-			check(true, false)
+			check(false, false)
 			grant.Revoked = true
 			if err := s.TenantPut(owner.id, "platform-entries", grant.ID, grant); err != nil {
 				t.Fatal(err)
@@ -85,7 +85,7 @@ func TestActionsCompareSmallPlatformGraphWithoutPublishing(t *testing.T) {
 			if err := s.Put("routes", route.ID, route); err != nil {
 				t.Fatal(err)
 			}
-			check(true, false)
+			check(false, false)
 			// Unsupported large mixed dependency graphs retain explicit unchecked state.
 			var current httpapi.Profile
 			if err := s.TenantGet(owner.id, "profiles", "p", &current); err != nil {
@@ -111,21 +111,14 @@ func TestActionsCompareSmallPlatformGraphWithoutPublishing(t *testing.T) {
 func TestActionsCompareManagedPlatformRequiresCompleteLiveProof(t *testing.T) {
 	f := newMixedRotationRecoveryFixture(t)
 	f.ownerRequest("POST", "/me/outputs", map[string]any{"id": "managed-action", "name": "Managed", "profileId": "rotation-profile", "mode": "nodes-only"}, 201)
-	check := func(changed, unchecked bool) {
+	check := func(unchecked bool) {
 		t.Helper()
 		v := f.ownerRequest("GET", "/me/actions", nil, 200)
-		if v["partial"] != unchecked || (len(v["uncheckedOutputs"].([]any)) == 1) != unchecked || (len(v["items"].([]any)) == 1) != changed {
+		if v["partial"] != unchecked || (len(v["uncheckedOutputs"].([]any)) == 1) != unchecked || len(v["items"].([]any)) != 0 {
 			t.Fatalf("unexpected action state partial=%v items=%d unchecked=%d", v["partial"], len(v["items"].([]any)), len(v["uncheckedOutputs"].([]any)))
 		}
 	}
-	check(false, false)
-	f.rotate("credential-v2")
-	check(false, true)
-	f.queue("actions-new-proof")
-	f.observe(0, false)
-	check(false, true)
-	f.observe(1, false)
-	check(true, false)
+	check(false)
 	var enrollment httpapi.Enrollment
 	if err := f.s.Get("instance-enrollments", f.scopes[1].InstanceID, &enrollment); err != nil {
 		t.Fatal(err)
@@ -134,12 +127,12 @@ func TestActionsCompareManagedPlatformRequiresCompleteLiveProof(t *testing.T) {
 	if err := f.s.Put("instance-enrollments", f.scopes[1].InstanceID, enrollment); err != nil {
 		t.Fatal(err)
 	}
-	check(false, true)
+	check(true)
 	enrollment.Revoked = false
 	if err := f.s.Put("instance-enrollments", f.scopes[1].InstanceID, enrollment); err != nil {
 		t.Fatal(err)
 	}
-	check(true, false)
+	check(false)
 	var grant httpapi.PublicEntryGrant
 	if err := f.s.TenantGet(f.owner.id, "platform-entries", "rotation-grant", &grant); err != nil {
 		t.Fatal(err)
@@ -148,11 +141,11 @@ func TestActionsCompareManagedPlatformRequiresCompleteLiveProof(t *testing.T) {
 	if err := f.s.TenantPut(f.owner.id, "platform-entries", "rotation-grant", grant); err != nil {
 		t.Fatal(err)
 	}
-	check(false, true)
+	check(true)
 	grant.PublishedRouteID = grant.RouteID
 	grant.ID = "different-entry"
 	if err := f.s.TenantPut(f.owner.id, "platform-entries", "rotation-grant", grant); err != nil {
 		t.Fatal(err)
 	}
-	check(false, true)
+	check(true)
 }

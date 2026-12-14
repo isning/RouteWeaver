@@ -2248,6 +2248,7 @@ export function PublishOutput({
   const [created, setCreated] = useState<Output | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
   const creationWasUncertain = useRef(false);
+  const inspecting = useRef(false);
   const [pendingCreation, setPendingCreation] = useState<
     | (OutputCreation & {
         previewDigest?: string;
@@ -2340,6 +2341,9 @@ export function PublishOutput({
       )
         throw new Error("这份订阅未通过检查，请检查配置和客户端选择。");
       return { value, creation, version };
+    },
+    onSettled: () => {
+      inspecting.current = false;
     },
     onSuccess: ({ value, creation, version }) => {
       if (version === revision.current) {
@@ -2598,6 +2602,8 @@ export function PublishOutput({
       reviewStatus.current?.focus();
   }, [preview, profile?.id, suspended]);
   const checkPublication = () => {
+    if (inspecting.current || busy) return;
+    inspecting.current = true;
     setPreview(null);
     mutation.reset();
     inspect.mutate();
@@ -2675,7 +2681,9 @@ export function PublishOutput({
                   aria-label={preview ? "重新检查" : "检查发布内容"}
                   aria-busy={inspect.isPending}
                   disabled={locked || !presentation.writeReady}
-                  onClick={checkPublication}
+                  onClick={(event) => {
+                    if (event.detail <= 1) checkPublication();
+                  }}
                   variant="outline"
                   pending={!!inspect.isPending}
                 >
@@ -2686,7 +2694,7 @@ export function PublishOutput({
                 <ActionButton
                   key="retry-publication"
                   className="min-h-11 sm:min-h-9"
-                  disabled={busy || !presentation.writeReady}
+                  disabled={busy || inspect.isError || !presentation.writeReady}
                   aria-label="重试上次发布"
                   aria-busy={mutation.isPending}
                   onClick={() =>
@@ -2710,7 +2718,7 @@ export function PublishOutput({
                   className="h-auto min-h-11 sm:min-h-9 max-w-full whitespace-normal wrap-anywhere"
                   aria-label={`创建并发布「${reviewedCreation?.name || form.getFieldValue("name") || "新订阅"}」`}
                   aria-busy={mutation.isPending}
-                  disabled={busy || !presentation.writeReady}
+                  disabled={busy || inspect.isError || !presentation.writeReady}
                   variant="default"
                   pending={!!mutation.isPending}
                 >

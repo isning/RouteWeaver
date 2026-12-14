@@ -241,9 +241,9 @@ it.each(["profile", "server"] as const)(
     const outerClose =
       kind === "profile"
         ? screen.getByRole("button", { name: "返回", hidden: true })
-        : screen
-            .getByRole("region", { name: "编辑 JSON route", hidden: true })
-            .querySelector<HTMLButtonElement>('button[aria-label="关闭"]')!;
+        : within(
+            screen.getByRole("region", { name: "编辑 JSON route", hidden: true }),
+          ).getByRole("button", { name: "返回", hidden: true });
     expect(outerClose).not.toBeNull();
     fireEvent.click(outerClose);
     const confirmation = await screen.findByRole("alertdialog", {

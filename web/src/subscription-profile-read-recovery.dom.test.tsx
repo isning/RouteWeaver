@@ -175,7 +175,7 @@ it("explains a paused cached profile refresh while retaining identity and withho
     onlineManager.setOnline(false);
     void t.client.invalidateQueries({ queryKey: ["profiles"], exact: true });
   });
-  await screen.findByText("等待网络连接，恢复后将继续核对配置与客户端订阅。");
+  await screen.findByText("等待网络连接，恢复后将继续检查配置与客户端订阅。");
   expect(within(article("Linked profile")).getByRole("button", { name: "查看订阅 Phone" })).toBeTruthy();
   expectNoFalseOrphans();
   expect(update()).toHaveProperty("disabled", true);
@@ -185,7 +185,7 @@ it("explains a paused cached profile refresh while retaining identity and withho
   act(() => onlineManager.setOnline(true));
   await waitFor(() => expect(update()).toHaveProperty("disabled", false));
   expect(create()).toHaveProperty("disabled", false);
-  expect(screen.queryByText("等待网络连接，恢复后将继续核对配置与客户端订阅。")).toBeNull();
+  expect(screen.queryByText("等待网络连接，恢复后将继续检查配置与客户端订阅。")).toBeNull();
   expect(t.calls.filter((call) => call.path === "/api/me/profiles")).toHaveLength(priorReads + 1);
   expectNoFalseOrphans();
   expect(t.calls.filter((call) => call.method !== "GET")).toEqual([]);
@@ -205,7 +205,7 @@ it("shows a pending cached profile refresh without hiding the inventory or enabl
   t.state.pendingProfiles = new Promise((resolve) => { finish = resolve; });
   act(() => { void t.client.invalidateQueries({ queryKey: ["profiles"], exact: true }); });
   try {
-    await screen.findByText("正在核对配置与客户端订阅…");
+    await screen.findByText("正在刷新配置与客户端订阅…");
     expect(within(article("Linked profile")).getByRole("button", { name: "查看订阅 Phone" })).toBeTruthy();
     expectNoFalseOrphans();
     expect(update()).toHaveProperty("disabled", true);
@@ -216,7 +216,7 @@ it("shows a pending cached profile refresh without hiding the inventory or enabl
   }
   await waitFor(() => expect(update()).toHaveProperty("disabled", false));
   expect(create()).toHaveProperty("disabled", false);
-  expect(screen.queryByText("正在核对配置与客户端订阅…")).toBeNull();
+  expect(screen.queryByText("正在刷新配置与客户端订阅…")).toBeNull();
   expect(t.calls.filter((call) => call.method !== "GET")).toEqual([]);
   expect(t.unexpected).toEqual([]);
 });

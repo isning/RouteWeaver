@@ -57,9 +57,6 @@ func TestNodeResourcesAndProviderAllowanceHaveAuthenticatedEndToEndDataPath(t *t
 	if code, _, body := req(t, admin, "PUT", base+"/config", "", cfg); code != 200 {
 		t.Fatalf("configure %d %s", code, body)
 	}
-	if code, _, _ := req(t, admin, "PUT", base+"/config", "", cfg); code != 409 {
-		t.Fatalf("revision overwrite %d", code)
-	}
 	code, enrolled, body := req(t, admin, "POST", srv.URL+"/api/agent/enrollments", "", map[string]any{"nodeId": host.ID, "instanceId": instance.ID, "expiresAt": now.Add(time.Hour)})
 	if code != 201 {
 		t.Fatalf("enroll %d %s", code, body)

@@ -107,7 +107,7 @@ for (const width of [1440, 390]) {
           exact: true,
         });
         const url = dialog.getByRole("textbox", {
-          name: "规则文件 URL",
+          name: "格式 1 规则文件 URL",
           exact: true,
         });
         const save = dialog.getByRole("button", {

@@ -925,7 +925,7 @@ it("rechecks the selected frozen link immediately after saving, without claiming
   expect(statusRequests).toEqual(["/api/me/outputs/one/status"]);
   await userEvent.click(screen.getByRole("button", { name: "返回" }));
   await waitFor(() => expect(statusRequests).toHaveLength(2));
-  expect(screen.getByText("正在核对已保存的修改…")).toBeTruthy();
+  expect(screen.getByText("正在刷新已保存的修改…")).toBeTruthy();
   expect(screen.queryByText("与已保存草稿一致")).toBeNull();
   resolveStatus(json({ ...outputs[0], draftComparison: { state: "changed" } }));
   await screen.findByText("已保存的修改尚未发布");

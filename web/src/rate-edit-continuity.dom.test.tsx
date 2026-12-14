@@ -133,7 +133,7 @@ it("keeps the selected route, factor, and start time while a server failure need
   await user.click(
     within(dialog).getByRole("button", { name: "保存倍率版本" }),
   );
-  await screen.findByText("保存结果无法核对，请检查倍率记录，避免重复保存。");
+  await screen.findByText("保存结果无法确认，请检查倍率记录，避免重复保存。");
   expect(writes).toHaveLength(1);
   expect(
     within(dialog).getByRole("combobox", { name: "线路" }).textContent,

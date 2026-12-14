@@ -1,4 +1,7 @@
-import { ruleResourceReference } from "../src/rule-file-model";
+import {
+  primaryRuleFormat,
+  ruleResourceReference,
+} from "../src/rule-file-model";
 import { expect, test } from "@playwright/test";
 import { emptyProfile } from "../src/model";
 test("owned rule files publish a frozen ZIP bundle while a bare config feed is blocked", async ({
@@ -14,9 +17,13 @@ test("owned rule files publish a frozen ZIP bundle while a bare config feed is b
   const resource = {
     id: `rules-${suffix}`,
     name: "Private file",
-    format: "mihomo-yaml",
-    behavior: "domain",
     updatePolicy: "pinned",
+    formats: [
+      {
+        format: "mihomo-yaml",
+        behavior: "domain",
+      },
+    ],
   };
   const input = {
     resource,
@@ -28,7 +35,9 @@ test("owned rule files publish a frozen ZIP bundle while a bare config feed is b
   });
   expect(imported.status(), await imported.text()).toBe(201);
   const accepted = await imported.json();
-  expect(accepted.acceptedVersion).toBeTruthy();
+  const primary = primaryRuleFormat(accepted);
+  expect(primary?.acceptedVersion).toBeTruthy();
+  expect(primary?.path).toBeTruthy();
   expect(JSON.stringify(accepted)).not.toContain("private-rule.example");
   const profile = emptyProfile();
   profile.name = "Bundled config";
@@ -74,7 +83,7 @@ test("owned rule files publish a frozen ZIP bundle while a bare config feed is b
   expect(bundle.headers()["content-type"]).toBe("application/zip");
   const frozen = await bundle.body();
   expect(frozen.subarray(0, 4).toString("hex")).toBe("504b0304");
-  expect(frozen.includes(Buffer.from(accepted.path))).toBe(true);
+  expect(frozen.includes(Buffer.from(primary!.path!))).toBe(true);
   const replaced = await request.post("/api/me/resources/import", {
     headers,
     data: {
@@ -88,7 +97,19 @@ test("owned rule files publish a frozen ZIP bundle while a bare config feed is b
   expect(await (await request.get(access.downloadPath)).body()).toEqual(frozen);
   const invalid = await request.post("/api/me/resources/import", {
     headers,
-    data: { ...input, resource: { ...resource, path: "../../escape" } },
+    data: {
+      ...input,
+      resource: {
+        ...resource,
+        formats: [
+          {
+            format: "mihomo-yaml",
+            behavior: "domain",
+            path: "../../escape",
+          },
+        ],
+      },
+    },
   });
   expect(invalid.status()).toBe(400);
   const revoke = await request.post(`/api/me/outputs/${output.id}/revoke`, {

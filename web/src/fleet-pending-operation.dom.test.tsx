@@ -93,10 +93,10 @@ afterEach(async () => {
   vi.unstubAllEnvs();
 });
 it.for([
-  [422, "owned"],
-  [409, "owned"],
-  [422, "close"],
-  [409, "close"],
+  [502, "owned"],
+  [503, "owned"],
+  [502, "close"],
+  [503, "close"],
 ] as const)(
   "exposes pending creation after %s and respects %s focus on recovery",
   async ([status, focus], context) => {
@@ -138,7 +138,7 @@ it.for([
     const preview = dialog.getByRole("button", { name: "预览影响与差异" });
     await scenario.click(() => preview);
     await scenario.click(() =>
-      dialog.findByRole("checkbox", { name: "我已核对实例、阶段与影响范围" }),
+      dialog.findByRole("checkbox", { name: "我已确认实例、阶段与影响范围" }),
     );
     const create = dialog.getByRole("button", { name: "创建待执行批次" });
     await scenario.click(() => create);
@@ -270,18 +270,18 @@ it("requires a fresh review after rechecking a previously acknowledged fleet pla
     (content) => render(<QueryClientProvider client={client}><UIProviders>{content}</UIProviders></QueryClientProvider>));
   const preview = screen.getByRole("button", { name: "预览影响与差异" });
   await userEvent.click(preview);
-  await userEvent.click(await screen.findByRole("checkbox", { name: "我已核对实例、阶段与影响范围" }));
+  await userEvent.click(await screen.findByRole("checkbox", { name: "我已确认实例、阶段与影响范围" }));
   expect(screen.getByRole("button", { name: "创建待执行批次" })).toHaveProperty("disabled", false);
   await userEvent.click(preview);
   await waitFor(() => expect(previews).toBe(2));
   expect(screen.queryByRole("button", { name: "创建待执行批次" })).toBeNull();
-  expect(screen.queryByRole("checkbox", { name: "我已核对实例、阶段与影响范围" })).toBeNull();
+  expect(screen.queryByRole("checkbox", { name: "我已确认实例、阶段与影响范围" })).toBeNull();
   await act(async () => finish(json({ error: "Preview unavailable" }, 503)));
   await screen.findByText("Preview unavailable");
   expect(screen.queryByRole("button", { name: "创建待执行批次" })).toBeNull();
   expect(screen.getByRole("checkbox", { name: "选择实例 Office core" }).getAttribute("aria-checked")).toBe("true");
   await userEvent.click(preview);
-  const acknowledgment = await screen.findByRole("checkbox", { name: "我已核对实例、阶段与影响范围" });
+  const acknowledgment = await screen.findByRole("checkbox", { name: "我已确认实例、阶段与影响范围" });
   expect(acknowledgment.getAttribute("aria-checked")).toBe("false");
   expect(screen.getByRole("button", { name: "创建待执行批次" })).toHaveProperty("disabled", true);
   await userEvent.click(acknowledgment);

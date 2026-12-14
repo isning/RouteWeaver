@@ -127,10 +127,10 @@ it.each(["file", "reference"] as const)(
         }),
       );
     } else {
-      fireEvent.change(within(t.dialog).getByLabelText("规则文件 URL"), {
+      fireEvent.change(within(t.dialog).getByLabelText("格式 1 规则文件 URL"), {
         target: { value: "https://example.test/rules.yaml" },
       });
-      fireEvent.change(within(t.dialog).getByLabelText("SHA-256 校验值"), {
+      fireEvent.change(within(t.dialog).getByLabelText("格式 1 SHA-256 校验值"), {
         target: { value: "a".repeat(64) },
       });
     }
@@ -140,13 +140,10 @@ it.each(["file", "reference"] as const)(
     if (kind === "file")
       await userEvent.click(
         within(t.dialog).getByRole("button", {
-          name: "可选：核对预期文件校验值",
+          name: "可选：检查预期文件校验值",
         }),
       );
-    if (kind === "reference")
-      await userEvent.click(
-        within(t.dialog).getByRole("button", { name: "稳定引用标识" }),
-      );
+
     const submitFocus = vi.spyOn(submit, "focus");
     // Enter from an input, not just a pointer click on the action, must also
     // leave focus on the task's busy status action before fields disable.
@@ -203,10 +200,10 @@ it.each(["file", "reference"] as const)(
     };
     wrap.scrollTop = 0;
     submitFocus.mockClear();
-    transition(content, "opacity");
+    if (content) transition(content, "opacity");
     transition(t.field);
     expect(wrap.scrollTop).toBe(0);
-    transition(content);
+    if (content) transition(content);
     if (kind === "reference") {
       // Its fixed footer is outside the scrolling field area; expanding fields
       // must not scroll the body to chase a control it cannot reveal.
@@ -234,7 +231,7 @@ it.each(["file", "reference"] as const)(
     await userEvent.click(other);
     expect(document.activeElement).toBe(other);
     wrap.scrollTop = 0;
-    transition(content);
+    if (content) transition(content);
     expect(wrap.scrollTop).toBe(0);
     expect(document.activeElement).toBe(other);
     newer.unmount();
@@ -257,7 +254,7 @@ it.each(["file", "reference"] as const)(
     // after the current failure has handed ownership to its readable summary.
     wrap.scrollTop = 0;
     submitFocus.mockClear();
-    transition(content);
+    if (content) transition(content);
     expect(wrap.scrollTop).toBe(0);
     expect(submitFocus).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(summary);

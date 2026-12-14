@@ -166,7 +166,7 @@ it("retries a failed preview by keyboard with the stopped filter intact, then sa
     await user.click(editor.getByRole("button", { name: "保存集合" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(saves).toEqual([previews[1]]);
-    expect(saveRevisions).toEqual(["r1"]);
+    expect(saveRevisions).toEqual([null]);
   } finally {
     release(json({ endpoints: [] }));
   }

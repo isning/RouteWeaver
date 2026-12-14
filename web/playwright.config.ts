@@ -9,13 +9,16 @@ import {
 const reuseExistingServer =
   !process.env.CI && process.env.ROUTEWEAVER_REUSE_TEST_SERVERS === "1";
 
+export const controlPlaneOrigin =
+  process.env.ROUTEWEAVER_TEST_API_ORIGIN || "http://127.0.0.1:8080";
+const controlPlaneListen = new URL(controlPlaneOrigin).host;
+
 export const controlPlaneServer: Exclude<
   PlaywrightTestConfig["webServer"],
   unknown[] | undefined
 > = {
-  command:
-    "../scripts/go.sh run ./cmd/control-plane --demo --listen 127.0.0.1:8080",
-  url: "http://127.0.0.1:8080/healthz",
+  command: `../scripts/go.sh run ./cmd/control-plane --demo --listen ${controlPlaneListen}`,
+  url: `${controlPlaneOrigin}/healthz`,
   // Let the demo process remove its synthetic database on shutdown.
   gracefulShutdown: { signal: "SIGTERM", timeout: 15000 },
   reuseExistingServer,

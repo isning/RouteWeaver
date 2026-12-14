@@ -24,7 +24,6 @@ import { dateLabel } from "./model";
 import type { Entitlement, Service, UserRecord } from "./types";
 import type { EntitlementPolicyEditContext, NamedRecord } from "./access-policy-model";
 import { loadEntitlementPolicyEditContext } from "./service-policy-edit";
-import { EntitlementPolicyComparison } from "./EntitlementPolicyComparison";
 import { revealFocusedDrawerControl, revealFocusedDrawerControlAfterAccordionOpen, revealFocusedUsageResetControl } from "./drawer-control-visibility";
 import { PolicySummary, usePolicyChange } from "./AccessPolicy";
 import { ErrorNotice, QueryState, Section, KeyValue } from "./components";
@@ -96,10 +95,6 @@ type EditorProps = {
     onClose: () => void;
     returnFocus?: HTMLElement | null;
 };
-type DraftCopy = {
-    values: Record<string, any>;
-    context: EntitlementPolicyEditContext;
-};
 export function UserPolicyEditor(props: EditorProps) {
     const returnFocus = useTaskReturnFocus(props.returnFocus);
     const [context, setContext] = useState<EntitlementPolicyEditContext | null>(null);
@@ -133,25 +128,20 @@ export function UserPolicyForm({ initial, drawer = false, ...props }: EditorProp
     drawer?: boolean;
 }) {
     const returnFocus = useTaskReturnFocus(props.returnFocus);
-    const [context, setContext] = useState(initial), [generation, setGeneration] = useState(0), [retained, setRetained] = useState<DraftCopy[]>([]);
-    // Policy rebasing replaces its fields, not the separate reset-reason task.
     const usageReset = useUsageResetTask(props.user);
-    return <UserPolicyFields key={generation} usageReset={drawer ? usageReset : undefined} {...props} returnFocus={returnFocus} drawer={drawer} context={context} retained={retained} acceptLatest={(latest, draft) => { setRetained((values) => [...values, draft]); setContext(latest); setGeneration((value) => value + 1); }}/>;
+    return <UserPolicyFields usageReset={drawer ? usageReset : undefined} {...props} returnFocus={returnFocus} drawer={drawer} context={initial}/>;
 }
-function UserPolicyFields({ user, context, services, serviceCatalog, routes, displayRoutes = routes, onClose, retained, acceptLatest, drawer, returnFocus, usageReset }: EditorProps & {
+function UserPolicyFields({ user, context, services, serviceCatalog, routes, displayRoutes = routes, onClose, drawer, returnFocus, usageReset }: EditorProps & {
     drawer: boolean;
     usageReset?: ReturnType<typeof useUsageResetTask>;
     context: EntitlementPolicyEditContext;
-    retained: DraftCopy[];
-    acceptLatest: (latest: EntitlementPolicyEditContext, draft: DraftCopy) => void;
 }) {
     const [form] = useForm();
     const submitErrorFocusOwner = useRef({});
     const submitWithErrorFocus = useRef<AppFormSubmitHandle>(null);
-    const confirm = useConfirm();
     const [snapshot] = useState(() => structuredClone(context.effective));
     const [ent] = useState(() => structuredClone(context.record?.entitlement ?? context.effective.entitlement));
-    const policy = usePolicyChange({ mode: "guarded-entitlement", users: [user], services, routes: displayRoutes, retainedDrafts: retained, onApplied: onClose,
+    const policy = usePolicyChange({ mode: "guarded-entitlement", users: [user], services, routes: displayRoutes, onApplied: onClose,
         closeCompanion: usageReset && {
             pending: usageReset.pending,
             dirty: usageReset.reason !== "",
@@ -169,9 +159,7 @@ function UserPolicyFields({ user, context, services, serviceCatalog, routes, dis
     init.serviceMode = ent.serviceId ? "custom" : "inherit";
     init.routeMode = ent.routeIdsOverride == null ? "inherit" : ent.routeIdsOverride.length ? "custom" : "deny";
     init.routeIdsOverride = ent.routeIdsOverride || [];
-    const [latest, setLatest] = useState<EntitlementPolicyEditContext | null>(null), [latestError, setLatestError] = useState<Error | null>(null);
-    const [latestPending, setLatestPending] = useState(false), [conflicted, setConflicted] = useState(false);
-    const intent = useRef(0), latestController = useRef<AbortController | null>(null);
+
     const [dateOpen, setDateOpen] = useState<Record<string, boolean>>({});
     const openRef = useRef<Record<string, boolean>>({});
     const [unfinished, setUnfinished] = useState<Record<string, string>>({});
@@ -179,9 +167,7 @@ function UserPolicyFields({ user, context, services, serviceCatalog, routes, dis
     const [numberKeys, setNumberKeys] = useState<Record<string, number>>({});
     const [editSections, setEditSections] = useState<string[]>([]);
     const blocked = () => Object.values(openRef.current).some(Boolean) || Object.keys(unfinishedRef.current).length > 0;
-    const invalidate = (dirty = true) => { intent.current++; latestController.current?.abort(); setLatest(null); setLatestError(null); setLatestPending(false); policy.clearError(dirty); };
-    useEffect(() => () => { intent.current++; latestController.current?.abort(); }, []);
-    const baselineConflictVisible = false;
+    const invalidate = (dirty = true) => { policy.clearError(dirty); };
     const fieldPath = (key: string) => key.startsWith("cycle.") ? key.split(".") : key;
     const inputNumber = (key: string, text: string, scale = 1) => {
         invalidate();
@@ -235,39 +221,6 @@ function UserPolicyFields({ user, context, services, serviceCatalog, routes, dis
         if (hasInvalidEnabledOverride(form.getFieldsValue(true)) && !editSections.includes("overrides"))
             flushSync(() => setEditSections(sections => [...sections, "overrides"]));
     };
-    const readLatest = async () => {
-        latestController.current?.abort();
-        const owner = ++intent.current, controller = new AbortController();
-        latestController.current = controller;
-        setLatest(null);
-        setLatestError(null);
-        setLatestPending(true);
-        try {
-            const value = await loadEntitlementPolicyEditContext(user.id, controller.signal);
-            if (intent.current === owner)
-                setLatest(value);
-        }
-        catch (error) {
-            if (intent.current === owner)
-                setLatestError(error as Error);
-        }
-        finally {
-            if (intent.current === owner)
-                setLatestPending(false);
-        }
-    };
-    const useLatest = () => {
-        if (!commandAllowed() || !latest)
-            return;
-        const incoming = latest, owner = intent.current, previous = structuredClone({ values: form.getFieldsValue(true), context });
-        confirm({
-            title: "使用最新版本重新编辑？", description: "编辑区将换成最新保存的个人授权。本次草稿会保留为未保存副本，不会自动合并。", confirmLabel: "使用最新版本", cancelLabel: "保留当前编辑",
-            onConfirm: () => {
-                if (owner === intent.current && !blocked() && !policy.closingBlocked)
-                    acceptLatest(incoming, previous);
-            }
-        });
-    };
     const submit = (submitted: Record<string, any>) => {
         if (blocked() || policy.closingBlocked)
             return;
@@ -295,7 +248,6 @@ function UserPolicyFields({ user, context, services, serviceCatalog, routes, dis
         policy.propose({ entitlement }, context.precondition);
     };
     const content = (<>
-      {retained.length > 0 && <Accordion type="multiple">{(retained.map((copy, index) => ({ key: String(index), label: `保留的草稿 ${index + 1}（未保存）`, children: <RetainedEntitlementDraft copy={copy}/> }))).map(section => <AccordionItem key={section.key} value={String(section.key)}><AccordionTrigger>{section.label}</AccordionTrigger><AccordionContent className="space-y-4">{section.children}</AccordionContent></AccordionItem>)}</Accordion>}
       <Section title="当前生效授权" variant="plain" className="rounded-lg border bg-muted/30 p-4">
         <PolicySummary policy={snapshot} services={services} routes={displayRoutes} visibleFields={[
             "status",
@@ -323,14 +275,6 @@ function UserPolicyFields({ user, context, services, serviceCatalog, routes, dis
             }
         }} onFinish={submit}>
         <ErrorNotice error={policy.error} focusRef={policy.errorFocusRef}/>
-        {conflicted && <section className="space-y-4 rounded-lg border bg-muted/30 p-4" aria-label="处理个人授权版本变化">
-          {!baselineConflictVisible && <p>草稿尚未保存，请检查最新版本。</p>}
-          <ActionButton onClick={readLatest} pending={latestPending} disabled={policy.closingBlocked} variant="outline">查看最新版本</ActionButton><ErrorNotice error={latestError}/>
-          {latest && <>
-            {latest.record ? <EntitlementPolicyComparison services={services} resource={{ target: latest.target, before: context.record, after: latest.record }} title="已保存的个人授权变化" beforeLabel="打开时保存" afterLabel="最新保存"/> : <p>目前尚无个人授权设置。重新编辑将采用最新生效值，不会自动保存。</p>}
-            <ActionButton {...commandProps} aria-disabled={blocked() || policy.closingBlocked} onClick={useLatest} variant="outline">使用最新版本重新编辑</ActionButton>
-          </>}
-        </section>}
         {Object.values(dateOpen).some(Boolean) && <p role="status">请先确认或取消日期选择，再预览或重新编辑。</p>}
         <Section title="方案与线路" variant="plain">
           {serviceCatalog && (serviceCatalog.paused || serviceCatalog.pending || serviceCatalog.error) && (
@@ -477,23 +421,6 @@ function UserPolicyFields({ user, context, services, serviceCatalog, routes, dis
       {usageReset && <UsageReset task={usageReset} blocked={policy.closingBlocked}/>}
     </div>
   </TaskSheet> : content;
-}
-function RetainedEntitlementDraft({ copy }: {
-    copy: DraftCopy;
-}) {
-    const values = copy.values;
-    const rows: [
-        string,
-        unknown
-    ][] = [["方案来源", values.serviceMode], ["个人方案（ID，含未启用值）", values.serviceId], ["线路授权方式", values.routeMode], ["个人线路（ID，含未启用值）", values.routeIdsOverride], ["开通时间", values.startsAt], ["到期时间", values.expiresAt], ["暂停平台服务", values.paused]];
-    for (const field of overrideFields) {
-        rows.push([`覆盖${field.label}`, values[`${field.key}Enabled`]], [field.unit ? `${field.key === "quotaOverride" ? "个人周期额度（字节）" : "个人入口限速（字节/秒）"}，含未启用值` : `${field.label}（表单保存值）`, values[field.key]]);
-    }
-    for (const [key, label] of [["mode", "流量重置规则"], ["day", "每月几号"], ["days", "每周期天数"], ["anchor", "周期起点"], ["timezone", "周期时区"]])
-        rows.push([label, values.cycle?.[key]]);
-    return <section aria-label="保留的个人授权草稿" className="space-y-4 text-sm [overflow-wrap:anywhere]"><p>以下内容为上次未保存的草稿（包含未勾选生效的输入），仅供检查，不会自动覆盖或合并到当前生效设置。</p><dl className="divide-y">{rows.map(([label, value]) => <div key={label} className="grid gap-1 py-3 sm:grid-cols-2 sm:gap-4"><dt className="text-muted-foreground">{label}</dt><dd>{value === undefined ? "未设置" : value === "" ? "留空" : JSON.stringify(value)}</dd></div>)}</dl>
-    <details><summary>当时打开的个人设置</summary><pre className="mt-3 max-h-80 overflow-auto rounded-md bg-muted p-3 text-xs">{JSON.stringify(copy.context.record, null, 2)}</pre></details>
-  </section>;
 }
 type UsageResetOwner = {
     userId: string;

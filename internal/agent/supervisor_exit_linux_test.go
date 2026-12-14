@@ -188,10 +188,11 @@ func TestSupervisorActivateClosesLogWritersOnSetupAndStartError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	diag, err := OpenCoreDiagnostics(t.TempDir(), d.Scope)
+	diag, err := OpenCoreDiagnostics(filepath.Join(t.TempDir(), "diag"), d.Scope)
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer diag.Close()
 
 	makeBin := func(t *testing.T) string {
 		t.Helper()

@@ -374,7 +374,7 @@ it("labels bounded member and direct-reference lists without turning unknown use
   expect(changes.getByText("另有 2 个策略组引用未列出。")).toBeTruthy();
   expect(changes.getByText("直接引用信息不完整。")).toBeTruthy();
   expect(
-    changes.getByText("此处仅展示配置中的直接引用；完整间接依赖与实际流量需另行核对。"),
+    changes.getByText("此处仅展示配置中的直接引用；完整间接依赖与实际流量需另行检查。"),
   ).toBeTruthy();
   expect(changes.queryByText("无直接引用。")).toBeNull();
 });

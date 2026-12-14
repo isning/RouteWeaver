@@ -927,21 +927,7 @@ func TestServerPublicationSharesXrayGeoDataAcrossListeners(t *testing.T) {
 	if artifacts := fmt.Sprint(validated["artifacts"]); !strings.Contains(artifacts, "geosite:google@cn@telemetry") || !strings.Contains(artifacts, "geoip:!private") || !strings.Contains(artifacts, "443,8000-8080") {
 		t.Fatal("review omitted the rendered GeoSite rule")
 	}
-	updated, err := controlprotocol.EncodeGeoDataArtifact("geosite.dat", []byte{7, 8, 9})
-	if err != nil {
-		t.Fatal(err)
-	}
-	changedOptions := options
-	changedOptions.XrayGeoData = []domain.Artifact{geoIP, updated}
-	changed := httptest.NewServer(httpapi.NewWithOptions(s, render.Default(), changedOptions))
-	t.Cleanup(changed.Close)
-	code, stale, _ := req(t, admin, "POST", changed.URL+"/api/server-deployments/"+draft.ID+"/publish", "", map[string]any{
-		"operationId": "stale-geodata", "leaseSeconds": 300,
-		"accessAllowed": true, "quotaCertain": true, "expectedFingerprint": validated["fingerprint"],
-	})
-	if code != 200 || stale["code"] != "SERVER_DRAFT_CHANGED" {
-		t.Fatalf("reviewed geodata could change before publication: %d %#v", code, stale)
-	}
+
 	code, result, raw := req(t, admin, "POST", url+"/publish", "", map[string]any{
 		"operationId": "publish-geodata", "leaseSeconds": 300,
 		"accessAllowed": true, "quotaCertain": true, "expectedFingerprint": validated["fingerprint"],

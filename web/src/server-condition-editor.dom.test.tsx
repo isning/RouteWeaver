@@ -109,7 +109,7 @@ it("cancels then confirms subtree removal and leaves focus on the surviving edit
 
 it("selects only real compatible resources and retains an unavailable reference until explicitly changed", async () => {
   const user = userEvent.setup();
-  const program = { ...base, resources: [resource, { ...resource, id: "private", ownerId: "someone" }, { ...resource, id: "wrong-format", format: "mihomo-yaml" }, { ...resource, id: "duplicate" }, { ...resource, id: "duplicate" }] };
+  const program = { ...base, resources: [resource, { ...resource, id: "private", ownerId: "someone" }, { ...resource, id: "wrong-format", formats: [{ ...resource.formats[0], format: "mihomo-yaml" }] }, { ...resource, id: "duplicate" }, { ...resource, id: "duplicate" }] };
   render(<Harness program={program} initial={{ op: "resource", value: "missing" }} />);
   expect(current()).toEqual({ op: "resource", value: "missing" });
   expect((screen.getByRole("button", { name: "保存" }) as HTMLButtonElement).disabled).toBe(true);

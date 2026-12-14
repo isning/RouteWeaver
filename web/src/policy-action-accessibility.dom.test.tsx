@@ -477,7 +477,7 @@ it("keeps the common apply action name stable and clears busy state after a held
     owner.assertActive();
     const review = await screen.findByRole("dialog", { name: "确认授权变更" });
     owner.assertActive();
-    await user.click(screen.getByRole("checkbox", { name: /我已核对/ }));
+    await user.click(screen.getByRole("checkbox", { name: /我已确认/ }));
     owner.assertActive();
     const button = screen.getByRole("button", { name: "更新授权" });
     expectNamedAction(button, "更新授权", false);

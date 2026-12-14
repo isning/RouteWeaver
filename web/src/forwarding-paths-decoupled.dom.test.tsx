@@ -305,7 +305,7 @@ it("renders shared-core routes, hides debug details by default, and confirms app
   expect(deployedPayloads[0].expectedFingerprints).toEqual({
     "core-us": "fp-core-us-v2",
   });
-  expect(await screen.findByText("配置已提交下发（等待节点确认）")).toBeTruthy();
+  expect(await screen.findByText("配置已下发：0 个核心实例已同步，1 个仍在同步中")).toBeTruthy();
   await user.click(screen.getAllByRole("button", { name: "关闭" })[0]);
 
   // Open edit page for DE->US chained route: auto-transit caption, exit outbound selector, debug collapsed.

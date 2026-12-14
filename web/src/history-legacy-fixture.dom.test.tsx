@@ -123,7 +123,7 @@ it("opens the legacy route editor from the real App and preserves draft and exac
   const field = within(editor).getByRole("textbox", { name: "链路配置名称" });
   await user.clear(field);
   await user.type(field, "保留的跨区域链路草稿");
-  const close = within(editor).getByRole("button", { name: "关闭" });
+  const close = within(editor).getByRole("button", { name: "返回" });
   for (let n = 0; n < 2; n++) {
     await user.click(close);
     const review = await screen.findByRole("alertdialog", {

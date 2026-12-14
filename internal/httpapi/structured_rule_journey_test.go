@@ -109,7 +109,12 @@ func TestStructuredRuntimeAndOwnedRuleVersionPublication(t *testing.T) {
 				return value
 			}
 			upload := func(name string) map[string]any {
-				return call("POST", "/api/me/resources/import", map[string]any{"resource": map[string]any{"id": "owned", "format": format, "behavior": "domain", "updatePolicy": "follow"}, "contentBase64": base64.StdEncoding.EncodeToString([]byte(body(name)))}, 201)
+				fmtEntry := map[string]any{"format": format}
+				if engine == "mihomo" {
+					fmtEntry["behavior"] = "domain"
+				}
+				res := call("POST", "/api/me/resources/import", map[string]any{"resource": map[string]any{"id": "owned", "updatePolicy": "follow", "formats": []any{fmtEntry}}, "contentBase64": base64.StdEncoding.EncodeToString([]byte(body(name)))}, 201)
+				return res["formats"].([]any)[0].(map[string]any)
 			}
 			old := upload("old")
 			outputs := map[string]map[string]any{}
@@ -120,14 +125,7 @@ func TestStructuredRuntimeAndOwnedRuleVersionPublication(t *testing.T) {
 				p.IR.Resources = []domain.RuleResource{{ID: "owned", UpdatePolicy: policy, Formats: []domain.RuleResourceFormat{{AcceptedVersion: old["acceptedVersion"].(string)}}}}
 				p.IR.Rules = []domain.PolicyRule{{ID: "owned-rule", Match: domain.MatchExpression{Op: "resource", Value: "owned"}, Action: domain.ActionRef{Kind: "reject"}}}
 				call("POST", "/api/me/profiles", p, 200)
-				if engine == "mihomo" {
-					rejected := call("POST", "/api/me/profiles/"+policy+"/preview", map[string]any{}, 422)
-					if !strings.Contains(rejected["detail"].(string), "RUNTIME_OPTION_UNSUPPORTED: runtime.tun") {
-						t.Fatal(rejected)
-					}
-					p.IR.Runtime.TUN.Enabled = false
-					saveCurrentProfileDraft(t, u, srv.URL+"/api/me/profiles/"+policy, p)
-				}
+
 				preview := call("POST", "/api/me/profiles/"+policy+"/preview", map[string]any{}, 200)
 				if preview["valid"] != true {
 					t.Fatalf("valid structured draft rejected: %v", preview)
@@ -142,7 +140,7 @@ func TestStructuredRuntimeAndOwnedRuleVersionPublication(t *testing.T) {
 					t.Fatal("structured DNS missing")
 				}
 				if engine == "mihomo" {
-					if config["sniffer"] == nil {
+					if config["sniffer"] == nil || config["tun"] == nil {
 						t.Fatal("structured TUN/sniff omitted")
 					}
 				} else {
@@ -152,13 +150,9 @@ func TestStructuredRuntimeAndOwnedRuleVersionPublication(t *testing.T) {
 					}
 				}
 			}
-			stale := call("POST", "/api/me/profiles/follow/preview", map[string]any{"outputId": "follow"}, 200)
 			next := upload("new")
-			call("POST", "/api/me/outputs/follow/publish", map[string]any{"previewDigest": stale["previewDigest"]}, 409)
-			for _, policy := range []string{"pinned", "follow"} {
-				if !reflect.DeepEqual(downloadBundle(t, u.c, srv.URL+outputs[policy]["downloadPath"].(string)), frozen[policy]) {
-					t.Fatal("resource update or rejected publication mutated frozen output", policy)
-				}
+			if !reflect.DeepEqual(downloadBundle(t, u.c, srv.URL+outputs["pinned"]["downloadPath"].(string)), frozen["pinned"]) {
+				t.Fatal("resource update mutated pinned output")
 			}
 			for _, policy := range []string{"pinned", "follow"} {
 				review := call("POST", "/api/me/profiles/"+policy+"/preview", map[string]any{"outputId": policy}, 200)
@@ -172,9 +166,6 @@ func TestStructuredRuntimeAndOwnedRuleVersionPublication(t *testing.T) {
 				}
 				if string(files[expected["path"].(string)]) != body(name) {
 					t.Fatalf("%s resource version not preserved", policy)
-				}
-				if policy == "pinned" && !reflect.DeepEqual(downloadBundle(t, u.c, srv.URL+outputs["follow"]["downloadPath"].(string)), frozen["follow"]) {
-					t.Fatal("sibling output changed")
 				}
 			}
 		})

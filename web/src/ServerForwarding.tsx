@@ -29,9 +29,9 @@ export function ServerForwarding({
           : "server-forwarding grid min-w-0 max-w-full [overflow-wrap:anywhere] gap-4 [&>section]:min-w-0 [&>section]:border-b [&>section]:py-4 [&>section:last-child]:border-0 [&_dl]:grid [&_dl]:gap-3 [&_dl>div]:grid [&_dl>div]:gap-1 sm:[&_dl>div]:grid-cols-[minmax(100px,1fr)_minmax(0,2fr)] sm:[&_dl>div]:gap-4 [&_dt]:text-muted-foreground [&_dd]:min-w-0 [&_dd]:max-w-full [&_dd]:[overflow-wrap:anywhere]"
       }
     >
-      {visible.map((program) => (
+      {visible.map((program, programIndex) => (
         <section
-          key={program.listener.id}
+          key={typeof program.listener?.id === "string" && program.listener.id ? `${program.listener.id}:${programIndex}` : `listener:${programIndex}`}
           aria-label={`${program.listener.name}的转发`}
         >
           <div
@@ -82,7 +82,7 @@ export function ServerForwarding({
                 </div>
               ))}
               {(program.rules || []).map((rule, index) => (
-                <div key={rule.id}>
+                <div key={typeof rule?.id === "string" && rule.id ? `rule:${index}:${rule.id}` : `rule:${index}`}>
                   <dt>
                     <span className="block">规则 {index + 1}</span>{" "}
                     <span className="block">{matchLabel(rule.match)}</span>
@@ -156,7 +156,7 @@ function CompactForwarding({ program }: { program: ServerProgram }) {
       });
     rules.forEach((rule, index) =>
       rows.push({
-        key: rule.id,
+        key: typeof rule?.id === "string" && rule.id ? `rule:${index}:${rule.id}` : `rule:${index}`,
         term: `规则 ${index + 1}`,
         detail: matchLabel(rule.match),
         value: actionLabel(program, rule.action),

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/go-chi/chi/v5"
 	"net/http"
+	"reflect"
 	"routeweaver/internal/domain"
 	"routeweaver/internal/render"
 	"routeweaver/internal/store"
@@ -96,8 +97,11 @@ func (h *server) registerServerAdmin(r chi.Router) {
 		if v.IR.SchemaVersion == "" {
 			v.IR.SchemaVersion = "1.0"
 		}
-		for _, program := range v.IR.Programs {
-			if e := domain.ValidateListenerCredentialOwnership(program.Listener); e != nil {
+		for i := range v.IR.Programs {
+			if v.IR.Programs[i].TLS != nil && reflect.DeepEqual(*v.IR.Programs[i].TLS, domain.ServerTLSOptions{}) {
+				v.IR.Programs[i].TLS = nil
+			}
+			if e := domain.ValidateListenerCredentialOwnership(v.IR.Programs[i].Listener); e != nil {
 				fail(w, http.StatusUnprocessableEntity, e.Error())
 				return
 			}

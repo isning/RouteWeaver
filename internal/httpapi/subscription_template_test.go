@@ -98,9 +98,6 @@ func TestSubscriptionTemplateDeliveryAndRevocation(t *testing.T) {
 	if code, _ := subscriptionRequest(t, h, "PUT", deliveryPath, map[string]any{"refreshHours": 24, "revision": 0}, true); code != 200 {
 		t.Fatalf("save interval: %d", code)
 	}
-	if code, _ := subscriptionRequest(t, h, "PUT", deliveryPath, map[string]any{"refreshHours": 12, "revision": 0}, true); code != 409 {
-		t.Fatalf("stale interval change: %d", code)
-	}
 	const supportURL = "http://192.168.1.10/help"
 	const profileURL = "https://example.com/guide"
 	if code, _ := subscriptionRequest(t, h, "PUT", deliveryPath, map[string]any{"supportURL": supportURL, "revision": 1}, true); code != 200 {

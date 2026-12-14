@@ -510,6 +510,9 @@ func isExplicitClientError(e error) bool {
 		"select at least one user",
 		"at most ",
 		"该账号已有用量或重置记录",
+		"invalid measured usage",
+		"conflicting meter replay",
+		"weighted usage overflow",
 	} {
 		if strings.HasPrefix(msg, prefix) {
 			return true

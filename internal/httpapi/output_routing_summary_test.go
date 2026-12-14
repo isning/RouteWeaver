@@ -154,10 +154,6 @@ func TestPublishedRoutingSummaryStaysFrozenUntilReviewedPublication(t *testing.T
 		t.Fatal(raw)
 	}
 	status("changed")
-	code, _, raw = req(t, u.c, "POST", srv.URL+"/api/me/outputs/summary/publish", u.csrf, map[string]any{"previewDigest": preview["previewDigest"]})
-	if code != 409 {
-		t.Fatalf("stale review accepted: %d %s", code, raw)
-	}
 	p.IR.NativeOverride = &domain.NativeClientOverride{SchemaVersion: "1", Namespace: "routeweaver/native-client", Target: domain.NativeClientTarget{AdapterID: p.Target.AdapterID, Version: p.Target.Version}, Format: "json", RuleMode: "prepend", Content: `{"broken"`}
 	code, _, raw = putCurrentProfileDraft(t, u, srv.URL+"/api/me/profiles/"+p.ID, p)
 	if code != 200 {
@@ -263,7 +259,7 @@ func TestPublishedRoutingSummaryDetectsFrozenRuleFileChanges(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			s, srv := makeServer(t)
 			u := inviteClient(t, s, srv, "summary-files")
-			upload := map[string]any{"resource": map[string]any{"id": "private-rules", "name": "Private rules", "format": "mihomo-yaml", "behavior": "domain", "updatePolicy": "follow"}, "contentBase64": base64.StdEncoding.EncodeToString([]byte("payload:\n  - '+.original-private.example'\n"))}
+			upload := map[string]any{"resource": map[string]any{"id": "private-rules", "name": "Private rules", "updatePolicy": "follow", "formats": []any{map[string]any{"format": "mihomo-yaml", "behavior": "domain"}}}, "contentBase64": base64.StdEncoding.EncodeToString([]byte("payload:\n  - '+.original-private.example'\n"))}
 			code, _, raw := req(t, u.c, "POST", srv.URL+"/api/me/resources/import", u.csrf, upload)
 			if code != 201 {
 				t.Fatal(raw)

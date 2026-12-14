@@ -84,7 +84,7 @@ test("real password change preserves failed reauthentication draft, rotates cred
     await fillPassword(page, "synthetic-wrong-password", changedPassword);
     await submitPassword(page, 403);
     await expect(
-      page.getByText("当前密码或验证码不正确，请核对后重试。", { exact: true }),
+      page.getByText("当前密码或验证码不正确，请检查后重试。", { exact: true }),
     ).toBeVisible();
     expect(
       (await page.getByLabel("新密码", { exact: true }).inputValue()) ===
@@ -202,7 +202,7 @@ test("administrator resets a synthetic account through the UI and temporary logi
       .click();
     expect((await response).status()).toBe(403);
     await expect(
-      dialog.getByText("当前密码或验证码不正确，请核对后重试。", {
+      dialog.getByText("当前密码或验证码不正确，请检查后重试。", {
         exact: true,
       }),
     ).toBeVisible();

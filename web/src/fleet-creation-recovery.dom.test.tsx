@@ -34,7 +34,7 @@ async function mount(onCreated = vi.fn(), onClose = vi.fn(), deployment = "offic
 afterEach(() => { cleanup(); clients.splice(0).forEach((client) => client.clear()); sessionStorage.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 async function create() {
   await userEvent.click(screen.getByRole("button", { name: "预览影响与差异" }));
-  await userEvent.click(await screen.findByRole("checkbox", { name: "我已核对实例、阶段与影响范围" }));
+  await userEvent.click(await screen.findByRole("checkbox", { name: "我已确认实例、阶段与影响范围" }));
   await userEvent.click(screen.getByRole("button", { name: "创建待执行批次" }));
   await screen.findByText("创建结果尚未确认，批次可能已创建。请先查询该次结果。");
 }
@@ -80,9 +80,9 @@ it("cancels abandonment without losing recovery, and explicitly abandons only th
   const stored = sessionStorage.getItem(key);
   for (let i = 0; i < 2; i++) {
     await userEvent.click(screen.getByRole("button", { name: "放弃本页恢复记录" }));
-    const decision = await screen.findByRole("alertdialog", { name: "放弃核对这次创建？" });
+    const decision = await screen.findByRole("alertdialog", { name: "放弃检查这次创建？" });
     expect(within(decision).getByText(/不会删除服务器上的批次/)).toBeTruthy();
-    await userEvent.click(within(decision).getByRole("button", { name: "继续核对" }));
+    await userEvent.click(within(decision).getByRole("button", { name: "继续检查" }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(sessionStorage.getItem(key)).toBe(stored);
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "放弃本页恢复记录" })));
@@ -105,7 +105,7 @@ it("does not send a recovered batch into another deployment's contextual callbac
   }));
   const first = await mount(); await create(); first.unmount();
   const wrongCallback = vi.fn(); await mount(wrongCallback, vi.fn(), "other");
-  expect(screen.getByRole("dialog", { name: "核对批次创建结果" })).toBeTruthy();
+  expect(screen.getByRole("dialog", { name: "检查批次创建结果" })).toBeTruthy();
   await userEvent.click(screen.getByRole("button", { name: "查询该次结果" }));
   await screen.findByText("批次已创建");
   expect(screen.getByText("这是另一条转发路径的批次。请在执行任务中查看。")).toBeTruthy();
@@ -136,10 +136,10 @@ it.for(["recover", "abandon"] as const)("keeps saved-ID recovery available witho
     <QueryClientProvider client={client}><UIProviders>{content}</UIProviders></QueryClientProvider>), { force: true });
   await screen.findByText("Current inventory unavailable");
   expect((screen.getByRole("button", { name: "计划变更" }) as HTMLButtonElement).disabled).toBe(true);
-  const recover = screen.getByRole("button", { name: "继续核对创建结果" });
+  const recover = screen.getByRole("button", { name: "继续检查创建结果" });
   expect((recover as HTMLButtonElement).disabled).toBe(false);
   await userEvent.click(recover);
-  const sheet = within(await screen.findByRole("dialog", { name: "核对批次创建结果" }));
+  const sheet = within(await screen.findByRole("dialog", { name: "检查批次创建结果" }));
   expect(sheet.getByText("office", { exact: true })).toBeTruthy();
   expect(sessionStorage.getItem(key)).toBe(original);
   if (action === "recover") {
@@ -169,7 +169,7 @@ it("does not let a delayed abandonment focus handoff override a newer Close focu
   }));
   await mount(); await create();
   await userEvent.click(screen.getByRole("button", { name: "放弃本页恢复记录" }));
-  const decision = await screen.findByRole("alertdialog", { name: "放弃核对这次创建？" });
+  const decision = await screen.findByRole("alertdialog", { name: "放弃检查这次创建？" });
   const frames = new Map<number, FrameRequestCallback>();
   let nextFrame = 0;
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {

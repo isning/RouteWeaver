@@ -44,11 +44,27 @@ type preparedOutput struct {
 	digest string
 }
 
+func mapsHaveSameStringKeys(a, b map[string]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k := range b {
+		if _, ok := a[k]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
 func (h *server) prepareOutput(owner string, output Output, inputs *templateInputs) (preparedOutput, error) {
-	return h.prepareOutputWithAttribution(owner, output, inputs, nil, output.Attribution != nil && inputs.platform == nil)
+	return h.prepareOutputWithAttributionOpts(owner, output, inputs, nil, output.Attribution != nil && inputs.platform == nil, inputs.platform == nil)
 }
 
 func (h *server) prepareOutputWithAttribution(owner string, output Output, inputs *templateInputs, overlay map[string]PublicEntryGrant, bestEffortUnapplied bool) (preparedOutput, error) {
+	return h.prepareOutputWithAttributionOpts(owner, output, inputs, overlay, bestEffortUnapplied, false)
+}
+
+func (h *server) prepareOutputWithAttributionOpts(owner string, output Output, inputs *templateInputs, overlay map[string]PublicEntryGrant, bestEffortUnapplied bool, allowParentRotationPreview bool) (preparedOutput, error) {
 	var candidate preparedOutput
 	if output.Name == "" {
 		return candidate, fmt.Errorf("subscription name required")
@@ -59,7 +75,16 @@ func (h *server) prepareOutputWithAttribution(owner string, output Output, input
 	}
 	var reader tenantRecordReader = inputs
 	if output.Attribution != nil {
-		reader = attributedOutputReader{inputs: inputs, owner: owner, outputID: output.ID, attribution: output.Attribution, overlay: overlay, bestEffortUnapplied: bestEffortUnapplied}
+		reader = attributedOutputReader{
+			server:                     h,
+			inputs:                     inputs,
+			owner:                      owner,
+			outputID:                   output.ID,
+			attribution:                output.Attribution,
+			overlay:                    overlay,
+			bestEffortUnapplied:        bestEffortUnapplied,
+			allowParentRotationPreview: allowParentRotationPreview,
+		}
 	}
 	if err := h.materializeProfileWithReader(owner, &p, reader); err != nil {
 		return candidate, err
@@ -105,7 +130,7 @@ func (h *server) prepareOutputWithAttribution(owner string, output Output, input
 	if err != nil {
 		return candidate, err
 	}
-	files, err := freezeOutputRuleFiles(owner, result.Resources, inputs)
+	files, err := freezeOutputRuleFilesForTarget(owner, result.Resources, output.Target, inputs)
 	if err != nil {
 		return candidate, err
 	}
@@ -150,6 +175,7 @@ func (h *server) prepareOutputWithAttribution(owner string, output Output, input
 			}
 			compiled, err := clients.RenderBounded(alternate, candidate.target, output.Mode)
 			if err == nil && len(compiled.Artifacts) == 1 && len(compiled.Resources) == 0 &&
+				mapsHaveSameStringKeys(compiled.Names, result.Names) &&
 				len(compiled.Artifacts[0].Content) <= 1<<20 {
 				*candidate.content = compiled.Artifacts[0].Content
 			}
@@ -172,7 +198,7 @@ func (h *server) prepareOutputWithAttribution(owner string, output Output, input
 	} else if p.IR.NativeOverride == nil {
 		alternate := p.IR
 		alternate.NameAllocations = result.NameAllocations
-		if compiled, err := render.DefaultClients().RenderBounded(alternate, render.Target{AdapterID: "xray", Version: render.ClientXrayVersion}, output.Mode); err == nil && len(compiled.Artifacts) == 1 && len(compiled.Resources) == 0 && len(compiled.Artifacts[0].Content) <= 1<<20 {
+		if compiled, err := render.DefaultClients().RenderBounded(alternate, render.Target{AdapterID: "xray", Version: render.ClientXrayVersion}, output.Mode); err == nil && len(compiled.Artifacts) == 1 && len(compiled.Resources) == 0 && mapsHaveSameStringKeys(compiled.Names, result.Names) && len(compiled.Artifacts[0].Content) <= 1<<20 {
 			output.XrayFullConfig = compiled.Artifacts[0].Content
 		}
 	}
@@ -375,7 +401,7 @@ func (h *server) renderFeedLive(owner string, output Output, representation feed
 	}
 	var reader tenantRecordReader = liveFeedReader{h.s}
 	if output.Attribution != nil {
-		reader = attributedOutputReader{reader: h.s, owner: owner, outputID: output.ID, attribution: output.Attribution, bestEffortUnapplied: true}
+		reader = attributedOutputReader{server: h, reader: h.s, owner: owner, outputID: output.ID, attribution: output.Attribution, bestEffortUnapplied: true}
 	}
 	if err := h.materializeProfileWithReader(owner, &p, reader); err != nil {
 		return output, err
@@ -421,7 +447,7 @@ func (h *server) renderFeedLive(owner string, output Output, representation feed
 
 	switch representation {
 	case feedMetadata:
-		files, err := freezeOutputRuleFiles(owner, p.IR.Resources, reader)
+		files, err := freezeOutputRuleFilesForTarget(owner, p.IR.Resources, output.Target, reader)
 		if err != nil {
 			return output, err
 		}
@@ -441,8 +467,9 @@ func (h *server) renderFeedLive(owner string, output Output, representation feed
 		if representation == feedSingBoxAlternative {
 			target = render.Target{AdapterID: "sing-box", Version: render.SingBoxVersion}
 		}
+		primary, pErr := render.DefaultClients().RenderBounded(p.IR, output.Target, output.Mode)
 		compiled, err := render.DefaultClients().RenderBounded(p.IR, target, output.Mode)
-		if err != nil {
+		if err != nil || pErr != nil || !mapsHaveSameStringKeys(compiled.Names, primary.Names) {
 			if representation == feedMihomoAlternative {
 				output.MihomoAlternative = ""
 			} else {
@@ -450,7 +477,7 @@ func (h *server) renderFeedLive(owner string, output Output, representation feed
 			}
 			return output, nil
 		}
-		files, err := freezeOutputRuleFiles(owner, compiled.Resources, reader)
+		files, err := freezeOutputRuleFilesForTarget(owner, compiled.Resources, target, reader)
 		if err != nil {
 			return output, err
 		}
@@ -467,7 +494,7 @@ func (h *server) renderFeedLive(owner string, output Output, representation feed
 		return output, nil
 
 	case feedShareLinks, feedBase64Links, feedHappLinks, feedShadowrocketBase64Links:
-		files, err := freezeOutputRuleFiles(owner, p.IR.Resources, reader)
+		files, err := freezeOutputRuleFilesForTarget(owner, p.IR.Resources, output.Target, reader)
 		if err != nil {
 			return output, err
 		}
@@ -488,7 +515,7 @@ func (h *server) renderFeedLive(owner string, output Output, representation feed
 		return output, nil
 
 	case feedXrayConfig:
-		files, err := freezeOutputRuleFiles(owner, p.IR.Resources, reader)
+		files, err := freezeOutputRuleFilesForTarget(owner, p.IR.Resources, render.Target{AdapterID: "xray", Version: render.ClientXrayVersion}, reader)
 		if err != nil {
 			return output, err
 		}
@@ -502,7 +529,8 @@ func (h *server) renderFeedLive(owner string, output Output, representation feed
 		} else {
 			output.XrayFullConfig = ""
 			if p.IR.NativeOverride == nil {
-				if compiled, err := render.DefaultClients().RenderBounded(p.IR, render.Target{AdapterID: "xray", Version: render.ClientXrayVersion}, output.Mode); err == nil && len(compiled.Artifacts) == 1 && len(compiled.Resources) == 0 && len(compiled.Artifacts[0].Content) <= 1<<20 {
+				primary, pErr := render.DefaultClients().RenderBounded(p.IR, output.Target, output.Mode)
+				if compiled, err := render.DefaultClients().RenderBounded(p.IR, render.Target{AdapterID: "xray", Version: render.ClientXrayVersion}, output.Mode); err == nil && pErr == nil && mapsHaveSameStringKeys(compiled.Names, primary.Names) && len(compiled.Artifacts) == 1 && len(compiled.Resources) == 0 && len(compiled.Artifacts[0].Content) <= 1<<20 {
 					output.XrayFullConfig = compiled.Artifacts[0].Content
 				}
 			}
@@ -522,7 +550,7 @@ func (h *server) renderFeedLive(owner string, output Output, representation feed
 		if err != nil {
 			return output, err
 		}
-		files, err := freezeOutputRuleFiles(owner, result.Resources, reader)
+		files, err := freezeOutputRuleFilesForTarget(owner, result.Resources, output.Target, reader)
 		if err != nil {
 			return output, err
 		}

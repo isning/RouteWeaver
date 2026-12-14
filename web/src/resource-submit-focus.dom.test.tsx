@@ -100,7 +100,7 @@ it("returns an invalid public-reference submission to the first field requiring 
     name: "添加公开规则引用",
   });
   const name = within(dialog).getByRole("textbox", { name: "资源名称" });
-  const url = within(dialog).getByRole("textbox", { name: "规则文件 URL" });
+  const url = within(dialog).getByRole("textbox", { name: "格式 1 规则文件 URL" });
   await user.type(url, "https://example.test/retained.yaml");
   const submit = within(dialog).getByRole("button", { name: "保存公开引用" });
   await user.click(submit);
@@ -131,7 +131,7 @@ it("returns an invalid public-reference submission to the first field requiring 
   expect(
     (
       within(reopened).getByRole("textbox", {
-        name: "规则文件 URL",
+        name: "格式 1 规则文件 URL",
       }) as HTMLInputElement
     ).value,
   ).toBe("");

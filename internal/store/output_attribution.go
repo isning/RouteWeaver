@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"routeweaver/internal/domain"
@@ -331,6 +332,11 @@ func legacyTransitConnectorID(subjectID, endpointID string) string {
 	return "transit_" + base64.RawURLEncoding.EncodeToString(sum[:18])
 }
 
+func currentTransitConnectorID(subjectID, endpointID string) string {
+	sum := sha256.Sum256([]byte(subjectID + "\x00" + endpointID))
+	return "transit_" + hex.EncodeToString(sum[:])[:32]
+}
+
 // PurgeLegacyAttributionState deletes removed split-subsystem record kinds
 // (output-attribution-intents, output-attribution-queue, principal-delegations,
 // principal-provisioning-locks, principal-service-migrations), strips stale
@@ -495,6 +501,13 @@ func (s *Store) PurgeLegacyAttributionState() (int, error) {
 				}
 			}
 			if fp != nil {
+				removedTransit := map[string]bool{}
+				for _, hop := range fp.Hops {
+					if hop.Kind == domain.PublishedHopManaged && hop.EndpointID != "" {
+						removedTransit[legacyTransitConnectorID(subjectID, hop.EndpointID)] = true
+						removedTransit[currentTransitConnectorID(subjectID, hop.EndpointID)] = true
+					}
+				}
 				changed := false
 				for i := range fp.Hops {
 					hop := &fp.Hops[i]
@@ -502,16 +515,18 @@ func (s *Store) PurgeLegacyAttributionState() (int, error) {
 					for _, pr := range hop.Principals {
 						if pr.SubjectID == subjectID && (routeID == "" || pr.RouteID == routeID) {
 							changed = true
+							if pr.Action.Kind == "forward" && strings.HasPrefix(pr.Action.Ref, "transit_") {
+								removedTransit[pr.Action.Ref] = true
+							}
 							continue
 						}
 						filtered = append(filtered, pr)
 					}
 					hop.Principals = filtered
-					if len(hop.Connectors) > 0 && i+1 < len(fp.Hops) && fp.Hops[i+1].Kind == domain.PublishedHopManaged {
-						targetConn := legacyTransitConnectorID(subjectID, fp.Hops[i+1].EndpointID)
+					if len(hop.Connectors) > 0 {
 						conns := hop.Connectors[:0]
 						for _, c := range hop.Connectors {
-							if c.ID == targetConn {
+							if removedTransit[c.ID] {
 								changed = true
 								continue
 							}

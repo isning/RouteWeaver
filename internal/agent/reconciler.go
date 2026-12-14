@@ -216,34 +216,34 @@ type staleRuntimeCleaner interface {
 	CleanupStale(context.Context, string) error
 }
 
-func (r *Reconciler) cleanupStaleRuntimeLocked(ctx context.Context, target Adapter, prevPayload *Desired) error {
+func (r *Reconciler) tryCleanupStaleRuntimeLocked(ctx context.Context, target Adapter, prevPayload *Desired) (bool, error) {
+	ran := false
 	clean := func(a Adapter) error {
 		if a == nil {
 			return nil
 		}
 		if cleaner, ok := a.(staleRuntimeCleaner); ok {
+			ran = true
 			return cleaner.CleanupStale(ctx, r.root)
-		}
-		if restrictor, ok := a.(PolicyRestrictor); ok {
-			return restrictor.Restrict(ctx, r.root)
 		}
 		return nil
 	}
 	if r.disk.LastValid != nil {
 		if old, err := r.adapterForDesiredLocked(*r.disk.LastValid); err == nil {
 			if err := clean(old); err != nil {
-				return err
+				return ran, err
 			}
 		}
 	}
 	if prevPayload != nil {
 		if prev, err := r.adapterForDesiredLocked(*prevPayload); err == nil {
 			if err := clean(prev); err != nil {
-				return err
+				return ran, err
 			}
 		}
 	}
-	return clean(target)
+	err := clean(target)
+	return ran, err
 }
 
 func (r *Reconciler) evaluateLease(l PolicyLease, now time.Time) string {
@@ -300,7 +300,6 @@ func (r *Reconciler) Submit(ctx context.Context, d Desired) (State, error) {
 	if same && requestDigest(d) != r.disk.RequestDigest {
 		return r.out(ErrGenerationConflict)
 	}
-	needsStaleCleanup := false
 	var prevPayload *Desired
 	if r.disk.Payload != nil {
 		copied := *r.disk.Payload
@@ -308,10 +307,19 @@ func (r *Reconciler) Submit(ctx context.Context, d Desired) (State, error) {
 	}
 	if r.disk.State.RecoveryRequired {
 		if _, err = r.recoverLocked(ctx); err != nil {
-			if !same {
-				needsStaleCleanup = true
-			} else {
-				return r.out(err)
+			leaseBlockedAfterQuiesce := !same && !r.disk.State.RecoveryRequired && errors.Is(err, ErrLeaseBlocked)
+			if !leaseBlockedAfterQuiesce {
+				if same {
+					return r.out(err)
+				}
+				ranCleaner, cleanErr := r.tryCleanupStaleRuntimeLocked(ctx, a, prevPayload)
+				if !ranCleaner || cleanErr != nil {
+					return r.out(err)
+				}
+				_, err = r.recoverLocked(ctx)
+				if r.disk.State.RecoveryRequired || (err != nil && !errors.Is(err, ErrLeaseBlocked)) {
+					return r.out(err)
+				}
 			}
 		}
 	}
@@ -415,13 +423,6 @@ func (r *Reconciler) Submit(ctx context.Context, d Desired) (State, error) {
 	}
 	if err = r.gate(d); err != nil {
 		return r.restrictLocked(ctx)
-	}
-	if needsStaleCleanup {
-		if err := r.cleanupStaleRuntimeLocked(ctx, a, prevPayload); err != nil {
-			r.disk.State.RecoveryRequired = true
-			return r.fail(Unknown, "stale_runtime_cleanup_failed", err)
-		}
-		r.disk.State.Observed = nil
 	}
 	r.disk.State.Phase = Applying
 	r.disk.State.RecoveryRequired = true

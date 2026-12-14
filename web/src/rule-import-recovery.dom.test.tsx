@@ -184,7 +184,7 @@ it.each([201, 422])("does not close or show old network feedback in a new dialog
     ? { id: "old", acceptedVersion: "old" }
     : { error: "Old import rejected" }, status)));
   expect(screen.queryByText("Old import rejected")).toBeNull();
-  expect(screen.queryByText("规则文件已接纳，发布配置时会一并打包")).toBeNull();
+  expect(screen.queryByText("规则文件已保存，发布配置时会一并打包")).toBeNull();
   expect(screen.getByText("current.yaml")).toBeTruthy();
   expect(old.onClose).not.toHaveBeenCalled();
   expect(current.onClose).not.toHaveBeenCalled();
@@ -226,7 +226,7 @@ it("does not upload an abandoned import after its session wait resumes", async (
   expect(screen.getByText("current.yaml")).toBeTruthy();
   expect(screen.getByRole("dialog", { name: "导入规则文件" })).toBeTruthy();
   expect(screen.queryByText("文件导入已取消，请重新选择文件。")).toBeNull();
-  expect(screen.queryByText("规则文件已接纳，发布配置时会一并打包")).toBeNull();
+  expect(screen.queryByText("规则文件已保存，发布配置时会一并打包")).toBeNull();
   expect(old.onClose).not.toHaveBeenCalled();
   expect(current.onClose).not.toHaveBeenCalled();
 });
@@ -283,7 +283,7 @@ it("keeps the opened revision and draft on repeated stale replacement attempts",
   }
   expect(writes).toHaveLength(2);
   for (const write of writes) {
-    expect(write.headers.get("If-Match")).toBe("rw1_opened");
+    expect(write.headers.get("If-Match")).toBeNull();
     expect(write.value.resource.revisionToken).toBeUndefined();
     expect(write.value.resource.acceptedVersion).toBeUndefined();
   }
@@ -291,15 +291,4 @@ it("keeps the opened revision and draft on repeated stale replacement attempts",
   expect(onClose).not.toHaveBeenCalled();
 });
 
-it("fails closed when an existing rule file has no opened revision", async () => {
-  const fetcher = vi.fn();
-  vi.stubGlobal("fetch", fetcher);
-  const { onClose } = mount(vi.fn(), { ...openedResource, revisionToken: undefined });
-  await choose("replacement.yaml");
-  await userEvent.click(saveButton());
-  await screen.findByText("无法确认已打开的规则文件版本。当前输入已保留，请关闭后重新打开规则文件。");
-  expect(reads).toHaveLength(0);
-  expect(fetcher).not.toHaveBeenCalled();
-  expect(screen.getByText("replacement.yaml")).toBeTruthy();
-  expect(onClose).not.toHaveBeenCalled();
-});
+

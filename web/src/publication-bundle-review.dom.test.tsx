@@ -55,8 +55,7 @@ it.each([
     [
       {
         id: "accepted-rules",
-        location: "local",
-        acceptedVersion: "accepted-v1",
+        formats: [{ location: "local", acceptedVersion: "accepted-v1" }],
       },
     ],
     true,
@@ -66,13 +65,12 @@ it.each([
     [
       {
         id: "remote-rules",
-        location: "remote",
-        acceptedVersion: "accepted-v1",
+        formats: [{ location: "remote", acceptedVersion: "accepted-v1" }],
       },
     ],
     false,
   ],
-  ["unaccepted local file", [{ id: "local-rules", location: "local" }], false],
+  ["unaccepted local file", [{ id: "local-rules", formats: [{ location: "local" }] }], false],
   ["no rule file", [], false],
 ])(
   "discloses bundle delivery for %s before the separate create decision",
@@ -182,8 +180,7 @@ it.each(["preserve", "replace"] as const)(
                   resources: [
                     {
                       id: "accepted-rules",
-                      location: "local",
-                      acceptedVersion: "accepted-v1",
+                      formats: [{ location: "local", acceptedVersion: "accepted-v1" }],
                     },
                   ],
                   artifacts: [{ path: "config.json", content: "reviewed" }],
@@ -280,7 +277,7 @@ it("expires bundle consequences during recheck and uses the next checked deliver
         ? response({
             ...preview,
             resources: [
-              { id: "local", location: "local", acceptedVersion: "v1" },
+              { id: "local", formats: [{ location: "local", acceptedVersion: "v1" }] },
             ],
           })
         : next,
@@ -315,7 +312,7 @@ it("expires bundle consequences during recheck and uses the next checked deliver
         previewDigest: "b".repeat(64),
         publicationEffect: { version: 1, link: "preserve" },
         resources: [
-          { id: "remote", location: "remote", acceptedVersion: "v1" },
+          { id: "remote", formats: [{ location: "remote", acceptedVersion: "v1" }] },
         ],
       }),
     ),

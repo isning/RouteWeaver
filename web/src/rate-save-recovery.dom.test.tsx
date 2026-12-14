@@ -74,13 +74,13 @@ it.each(["failed", "stale", "mismatched", "lost receipt"])("preserves confirmed 
   fireEvent.change(within(dialog).getByLabelText("整条线路倍率（×）"), { target: { value: "2" } });
   await user.click(within(dialog).getByRole("button", { name: "保存倍率版本" }));
   if (followUp === "mismatched" || followUp === "lost receipt") {
-    await within(dialog).findByText("保存结果无法核对，请检查倍率记录，避免重复保存。");
+    await within(dialog).findByText("保存结果无法确认，请检查倍率记录，避免重复保存。");
     expect(within(dialog).getByRole("button", { name: "保存倍率版本" }).hasAttribute("disabled")).toBe(true);
     expect(screen.queryByText("线路倍率版本已保存")).toBeNull();
     // Native hash navigation uses the workspace's real departure confirmation.
     window.location.hash = "#nodes";
     const departure = await screen.findByRole("alertdialog", { name: "离开当前页面？" });
-    expect(departure.textContent).toContain("倍率保存结果尚未核对。离开不会撤销已提交的保存，请返回倍率记录核对，避免重复保存。");
+    expect(departure.textContent).toContain("倍率保存结果尚未检查。离开不会撤销已提交的保存，请返回倍率记录检查，避免重复保存。");
     expect(departure.textContent).not.toContain("当前编辑尚未保存。离开会放弃尚未保存的内容。");
     await user.click(within(departure).getByRole("button", { name: "留在当前页面" }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());

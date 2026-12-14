@@ -12,7 +12,7 @@ import { installSessionTransport } from "./api";
 import type { ReactNode } from "react";
 
 const diagnostic = "invalid or excessive mihomo-yaml rule file envelope";
-const recovery = "已保留所选文件和填写内容。请核对文件格式，或修正文件后重新选择，再导入。";
+const recovery = "已保留所选文件和填写内容。请检查文件格式，或修正文件后重新选择，再导入。";
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), {
   status, headers: { "Content-Type": "application/json" },
 });
@@ -113,9 +113,9 @@ it("does not label a fetched HTTPS envelope rejection as a retained local file",
   mount();
   fireEvent.change(screen.getByLabelText("导入资源名称"), { target: { value: "Remote file" } });
   await userEvent.click(screen.getByRole("combobox", { name: "规则文件导入方式" }));
-  await userEvent.click(screen.getByRole("option", { name: "读取 HTTPS 文件并接纳" }));
+  await userEvent.click(screen.getByRole("option", { name: "从 HTTPS 拉取并保存" }));
   fireEvent.change(screen.getByLabelText("导入文件 HTTPS 地址"), { target: { value: "https://example.test/rules.yaml" } });
-  await userEvent.click(screen.getByRole("button", { name: "读取并接纳文件" }));
+  await userEvent.click(screen.getByRole("button", { name: "拉取并保存文件" }));
   await screen.findByText(diagnostic);
   expect(screen.queryByText(recovery)).toBeNull();
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("group", { name: "操作未完成", description: diagnostic })));
@@ -160,26 +160,26 @@ it("reveals the current public-reference inspection failure without rewriting it
   await screen.findByText("暂无规则资源");
   await userEvent.click(screen.getByRole("button", { name: "添加公开引用" }));
   const save = screen.getByRole("button", { name: "保存公开引用" }) as HTMLButtonElement;
-  const disclosure = screen.getByText("远程文件随配置交付时，客户端会直接访问此地址。只有明确公开的规则文件可用于这种方式。");
+  const disclosure = screen.getByText("客户端拉取订阅时将直接访问此远程地址。请仅引用公开且不含敏感信息的规则集。");
   expect(document.getElementById(save.getAttribute("aria-describedby")!)).toBe(disclosure);
   expect(disclosure.closest("[data-task-overlay-footer]")).toBe(save.closest("[data-task-overlay-footer]"));
   expect(screen.getAllByText(disclosure.textContent!)).toHaveLength(1);
   expect(save.form).toBe(screen.getByLabelText("资源名称").closest("form"));
-  expect(screen.getByRole("combobox", { name: "文件格式" }).textContent).toBe("Mihomo YAML");
+  expect(screen.getByRole("combobox", { name: "格式 1 文件格式" }).textContent).toBe("Mihomo YAML");
   expect(screen.getByRole("combobox", { name: "更新策略" }).textContent).toBe("跟随远程更新");
-  expect((screen.getByLabelText("版本标识") as HTMLInputElement).value).toBe("1");
+  expect((screen.getByLabelText("格式 1 版本标识") as HTMLInputElement).value).toBe("1");
   expect((screen.getByLabelText("客户端更新间隔（秒）") as HTMLInputElement).value).toBe("86400");
   fireEvent.change(screen.getByLabelText("资源名称"), { target: { value: "Retained public reference" } });
-  fireEvent.change(screen.getByLabelText("规则文件 URL"), { target: { value: "https://127.0.0.1/rules.yaml" } });
+  fireEvent.change(screen.getByLabelText("格式 1 规则文件 URL"), { target: { value: "https://127.0.0.1/rules.yaml" } });
   await userEvent.click(screen.getByRole("button", { name: "读取文件并计算校验值" }));
   const summary = await screen.findByRole("group", {
     name: "无法读取此规则文件地址",
     description: "该地址不是允许读取的公开地址。当前输入已保留。请改用公开 HTTPS 地址，或取消后选择“导入规则文件”上传本地文件。",
   });
   await waitFor(() => expect(document.activeElement).toBe(summary));
-  expect((screen.getByLabelText("规则文件 URL") as HTMLInputElement).value).toBe("https://127.0.0.1/rules.yaml");
+  expect((screen.getByLabelText("格式 1 规则文件 URL") as HTMLInputElement).value).toBe("https://127.0.0.1/rules.yaml");
   expect((screen.getByLabelText("资源名称") as HTMLInputElement).value).toBe("Retained public reference");
-  expect((screen.getByLabelText("SHA-256 校验值") as HTMLInputElement).value).toBe("");
+  expect((screen.getByLabelText("格式 1 SHA-256 校验值") as HTMLInputElement).value).toBe("");
 });
 
 
@@ -190,7 +190,7 @@ it.each([401, 403])("leaves a status %s public-reference inspection failure to s
   mount(<ResourcesPage />);
   await screen.findByText("暂无规则资源");
   await userEvent.click(screen.getByRole("button", { name: "添加公开引用" }));
-  fireEvent.change(screen.getByLabelText("规则文件 URL"), { target: { value: "https://example.test/rules.yaml" } });
+  fireEvent.change(screen.getByLabelText("格式 1 规则文件 URL"), { target: { value: "https://example.test/rules.yaml" } });
   const inspect = screen.getByRole("button", { name: "读取文件并计算校验值" });
   await userEvent.click(inspect);
   await screen.findByText("Session must be confirmed");
@@ -205,7 +205,7 @@ it("does not move focus out of an active discard decision when inspection fails 
   await screen.findByText("暂无规则资源");
   await userEvent.click(screen.getByRole("button", { name: "添加公开引用" }));
   const reference = await screen.findByRole("dialog", { name: "添加公开规则引用" });
-  fireEvent.change(within(reference).getByLabelText("规则文件 URL"), { target: { value: "https://127.0.0.1/rules.yaml" } });
+  fireEvent.change(within(reference).getByLabelText("格式 1 规则文件 URL"), { target: { value: "https://127.0.0.1/rules.yaml" } });
   await userEvent.click(within(reference).getByRole("button", { name: "读取文件并计算校验值" }));
   await waitFor(() => expect(finish).toBeTypeOf("function"));
   await userEvent.click(within(reference).getByRole("button", { name: "取消" }));
@@ -230,7 +230,7 @@ it("leaves a deliberately focused field alone when its public-reference inspecti
   mount(<ResourcesPage />);
   await screen.findByText("暂无规则资源");
   await userEvent.click(screen.getByRole("button", { name: "添加公开引用" }));
-  fireEvent.change(screen.getByLabelText("规则文件 URL"), { target: { value: "https://127.0.0.1/rules.yaml" } });
+  fireEvent.change(screen.getByLabelText("格式 1 规则文件 URL"), { target: { value: "https://127.0.0.1/rules.yaml" } });
   await userEvent.click(screen.getByRole("button", { name: "读取文件并计算校验值" }));
   await waitFor(() => expect(finish).toBeTypeOf("function"));
   const name = screen.getByLabelText("资源名称");

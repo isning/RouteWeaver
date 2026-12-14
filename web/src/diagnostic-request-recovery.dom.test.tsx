@@ -51,16 +51,16 @@ it("persists before sending, retains an unknown request across remount and 404, 
   }));
   const first = mount();
   await submit();
-  await screen.findByRole("button", { name: "核对上次测试提交" });
+  await screen.findByRole("button", { name: "查看上次测试提交" });
   first.unmount();
   const completed = vi.fn();
   mount(completed);
-  await userEvent.click(await screen.findByRole("button", { name: "核对上次测试提交" }));
+  await userEvent.click(await screen.findByRole("button", { name: "查看上次测试提交" }));
   await screen.findByText("尚未查到该次测试，提交结果仍未确认。");
   expect(screen.queryByRole("button", { name: "提交测试" })).toBeNull();
   expect(sessionStorage.getItem(key)).not.toBeNull();
   available = true;
-  await userEvent.click(screen.getByRole("button", { name: "核对上次测试提交" }));
+  await userEvent.click(screen.getByRole("button", { name: "查看上次测试提交" }));
   await waitFor(() => expect(completed).toHaveBeenCalledWith(expect.objectContaining({ id: writes[0].id })));
   expect(reads).toEqual([`/api/admin/diagnostic-jobs/${writes[0].id}`, `/api/admin/diagnostic-jobs/${writes[0].id}`]);
   expect(writes).toHaveLength(1);
@@ -110,8 +110,8 @@ it.each(["id", "requestedBy", "maxBytes"])("does not accept a successful lookup 
     ...saved.request, requestedBy: "admin-a", status: "queued", [field]: field === "maxBytes" ? 1024 : "other",
   })));
   mount(completed);
-  await userEvent.click(await screen.findByRole("button", { name: "核对上次测试提交" }));
-  await screen.findByText("测试提交结果未确认。请核对上次提交，避免重复产生流量。");
+  await userEvent.click(await screen.findByRole("button", { name: "查看上次测试提交" }));
+  await screen.findByText("测试提交结果未确认。请检查上次提交，避免重复产生流量。");
   expect(completed).not.toHaveBeenCalled();
   expect(sessionStorage.getItem(key)).toBe(raw);
 });
@@ -126,13 +126,13 @@ it("does not consume an actor's pending record or adopt its delayed response aft
     return new Promise<Response>((resolve) => { resolveRead = resolve; });
   }));
   mount(completed);
-  await userEvent.click(await screen.findByRole("button", { name: "核对上次测试提交" }));
+  await userEvent.click(await screen.findByRole("button", { name: "查看上次测试提交" }));
   await waitFor(() => expect(resolveRead).toBeTypeOf("function"));
   currentSession = { ...session, user: { ...session.user, id: "admin-b" }, csrfToken: "other-secret" };
   fireEvent(window, new Event("online"));
   await screen.findByRole("button", { name: "提交测试" });
   resolveRead(json({ ...saved.request, requestedBy: "admin-a", status: "queued" }));
-  await waitFor(() => expect(screen.queryByRole("button", { name: "核对上次测试提交" })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("button", { name: "查看上次测试提交" })).toBeNull());
   expect(completed).not.toHaveBeenCalled();
   expect(sessionStorage.getItem(key)).toBe(raw);
 });
@@ -179,7 +179,7 @@ it("abandons a valid unknown record only after a named warning, and sends nothin
   await screen.findByText("请确认测试目标与流量上限");
   expect(writes).toEqual([]);
   await submit();
-  await screen.findByRole("button", { name: "核对上次测试提交" });
+  await screen.findByRole("button", { name: "查看上次测试提交" });
   expect(writes).toHaveLength(1);
   expect(writes[0].id).not.toBe("probe-pending");
 });
@@ -196,7 +196,7 @@ it("keeps a valid record when its abandon confirmation belongs to an obsolete se
   await waitFor(() => expect(document.querySelector("[data-session-workspace]")?.getAttribute("aria-busy")).toBe("false"));
   await userEvent.click(screen.getByRole("button", { name: "清除本页记录" }));
   expect(sessionStorage.getItem(key)).toBe(raw);
-  await screen.findByRole("button", { name: "核对上次测试提交" });
+  await screen.findByRole("button", { name: "查看上次测试提交" });
 });
 
 it("does not turn repeated form submissions into a new request across abandonment and fresh consent", async () => {
@@ -225,7 +225,7 @@ it("does not turn repeated form submissions into a new request across abandonmen
   await screen.findByText("请确认测试目标与流量上限");
   expect(writes).toHaveLength(1);
   await submit();
-  await screen.findByRole("button", { name: "核对上次测试提交" });
+  await screen.findByRole("button", { name: "查看上次测试提交" });
   expect(writes).toHaveLength(2);
   expect(writes[1].id).not.toBe(writes[0].id);
   expect(writes[0]).not.toHaveProperty("diagnosticRequestId");

@@ -165,110 +165,6 @@ const conflict = () =>
     409,
   );
 
-it("retains A's name draft while B's membership update requires explicit latest adoption before a guarded save", async () => {
-  let saved = group,
-    applies = 0;
-  const latest = { ...group, memberIds: ["u1", "u2"] };
-  const writes: any[] = [],
-    close = vi.fn();
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url, init) => {
-      if (String(url).includes("/edit-context/"))
-        return json(context(saved, saved === group ? "opened-1" : "opened-2"));
-      const body = JSON.parse(init!.body as string);
-      writes.push({ url: String(url), body });
-      if (String(url).endsWith("/preview"))
-        return body.precondition.revision === "opened-1"
-          ? conflict()
-          : json(reviewed(latest, body.change.group));
-      return ++applies === 1
-        ? json({ detail: "保存失败，请重试" }, 500)
-        : json({});
-    }),
-  );
-  mount(group, close);
-  await name("Family revised");
-  saved = latest;
-  await preview();
-  await screen.findByText("用户组已更新。当前草稿尚未保存，请查看最新版本。");
-  expect((screen.getByLabelText("用户组名称") as HTMLInputElement).value).toBe(
-    "Family revised",
-  );
-  expect(screen.queryByText("草稿尚未保存，请核对最新版本。")).toBeNull();
-  await name("Family revised again");
-  expect(screen.getByText("草稿尚未保存，请核对最新版本。")).toBeTruthy();
-  await preview();
-  await waitFor(() => expect(writes).toHaveLength(2));
-  expect(writes.map((write) => write.body.precondition.revision)).toEqual([
-    "opened-1",
-    "opened-1",
-  ]);
-  await waitFor(() =>
-    expect(
-      (
-        screen.getByRole("button", {
-          name: "查看最新版本",
-        }) as HTMLButtonElement
-      ).disabled,
-    ).toBe(false),
-  );
-  await owner.click(() => screen.getByRole("button", { name: "查看最新版本" }));
-  const savedComparison = within(
-    await screen.findByRole("table", { name: "已保存的用户组变化" }),
-  );
-  expect(savedComparison.getByText("1 位")).toBeTruthy();
-  expect(savedComparison.getByText("2 位")).toBeTruthy();
-  expect(
-    within(screen.getByRole("list", { name: "新增成员" })).getByText("u2"),
-  ).toBeTruthy();
-  expect((screen.getByLabelText("用户组名称") as HTMLInputElement).value).toBe(
-    "Family revised again",
-  );
-  await owner.click(() =>
-    screen.getByRole("button", { name: "使用最新版本重新编辑" }),
-  );
-  await owner.click(() => screen.getByRole("button", { name: "使用最新版本" }));
-  await waitFor(() =>
-    expect(
-      (screen.getByLabelText("用户组名称") as HTMLInputElement).value,
-    ).toBe("Family"),
-  );
-  expect(screen.getByText("上一版草稿（未保存）")).toBeTruthy();
-  await name("Family revised");
-  await preview();
-  let review = within(
-    await screen.findByRole("dialog", { name: "确认授权变更" }),
-  );
-  expect(review.getByRole("heading", { name: "用户组变更" })).toBeTruthy();
-  expect(writes[2].body).toMatchObject({
-    precondition: { exists: true, revision: "opened-2" },
-    change: { group: { name: "Family revised", memberIds: ["u1", "u2"] } },
-  });
-  const consent =
-    "我已核对本次授权变更，并同意更新成功后关闭编辑器、丢弃保留的未保存草稿副本";
-  await owner.click(() => review.getByRole("checkbox", { name: consent }));
-  await owner.click(() => review.getByRole("button", { name: "更新授权" }));
-  await screen.findByText("保存失败，请重试");
-  expect(close).not.toHaveBeenCalled();
-  expect(screen.getByText("上一版草稿（未保存）")).toBeTruthy();
-  await owner.click(() => review.getByRole("button", { name: "返回编辑" }));
-  await waitFor(() =>
-    expect(screen.queryByRole("dialog", { name: "确认授权变更" })).toBeNull(),
-  );
-  await preview();
-  review = within(await screen.findByRole("dialog", { name: "确认授权变更" }));
-  expect(
-    review.getByRole("checkbox", { name: consent }).getAttribute("aria-checked"),
-  ).toBe("false");
-  await owner.click(() => review.getByRole("checkbox", { name: consent }));
-  await owner.click(() => review.getByRole("button", { name: "更新授权" }));
-  await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
-  expect(writes.at(-1).body).toEqual({
-    change: writes.at(-2).body.change,
-    revision: "preview-1",
-  });
-});
 
 it("loads the saved group rather than stale catalog values and reviews priority even with no affected users", async () => {
   const saved = {
@@ -307,7 +203,6 @@ it.each([
   "before",
   "after",
   "candidate",
-  "presence",
   "unknown",
   "incomplete",
 ] as const)(
@@ -328,7 +223,6 @@ it.each([
         if (fault === "after") result.resource.after.group.id = "g2";
         if (fault === "candidate")
           result.resource.after.group.memberIds = ["u2"];
-        if (fault === "presence") result.resource.before = null;
         if (fault === "unknown")
           result.resource.after.group.futurePolicy = true;
         if (fault === "incomplete") delete result.resource.after.group.priority;
@@ -339,7 +233,7 @@ it.each([
     await name("Still my draft");
     await preview();
     await screen.findByText(
-      "服务未返回完整的用户组变更核对结果。当前草稿已保留，请重试。",
+      "服务未返回完整的用户组变更检查结果。当前草稿已保留，请重试。",
     );
     expect(screen.queryByRole("dialog", { name: "确认授权变更" })).toBeNull();
     expect(
@@ -351,12 +245,12 @@ it.each([
 );
 
 it.each([
+  "presence",
   "unknown",
   "target",
   "kind",
   "incomplete",
   "precondition",
-  "presence",
 ] as const)(
   "does not mount editable fields for a %s opening record",
   async (fault) => {
@@ -416,46 +310,6 @@ it("ignores a stale opening read when another same-named group becomes the activ
   ).toBe("20");
 });
 
-it("does not install a latest-version response after a newer local name edit", async (test) => {
-  let release!: () => void;
-  const held = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  test.onTestFinished(release);
-  let holdLatest = false;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url) =>
-      String(url).includes("/edit-context/")
-        ? !holdLatest
-          ? json(context(group))
-          : held.then(() =>
-              json({
-                ...context({ ...group, memberIds: ["u1", "u2"] }, "opened-2"),
-                references: {
-                  users: [{ id: "u2", name: "Obsolete snapshot name" }],
-                  services: [],
-                },
-              }),
-            )
-        : ((holdLatest = true), conflict()),
-    ),
-  );
-  mount();
-  await name("Draft");
-  await preview();
-  await screen.findByText("用户组已更新。当前草稿尚未保存，请查看最新版本。");
-  await owner.click(() => screen.getByRole("button", { name: "查看最新版本" }));
-  await name("Newer intent");
-  await act(async () => release());
-  expect(
-    screen.queryByRole("button", { name: "使用最新版本重新编辑" }),
-  ).toBeNull();
-  expect((screen.getByLabelText("用户组名称") as HTMLInputElement).value).toBe(
-    "Newer intent",
-  );
-  expect(screen.queryByText("Obsolete snapshot name")).toBeNull();
-});
 
 it("preserves null members in the submitted full record and accepts only documented server member normalization", async () => {
   let submitted: any;
@@ -476,110 +330,7 @@ it("preserves null members in the submitted full record and accepts only documen
   expect(submitted.change.group.memberIds).toBeNull();
 });
 
-it("keeps an absent creation draft after an ID collision and requires another explicitly absent ID", async () => {
-  let firstID = "",
-    collided = false;
-  const writes: any[] = [];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url, init) => {
-      if (String(url).includes("/edit-context/")) {
-        const id = decodeURIComponent(String(url).split("/").at(-1)!);
-        firstID ||= id;
-        return collided && id === firstID
-          ? json(context({ ...group, id }, "collision-present"))
-          : json({
-              target: { kind: "group", id },
-              record: null,
-              precondition: { exists: false, revision: `absent:${id}` },
-            });
-      }
-      const body = JSON.parse(init!.body as string);
-      writes.push(body);
-      if (body.change.group.id === firstID) {
-        collided = true;
-        return conflict();
-      }
-      return json(reviewed(null, body.change.group));
-    }),
-  );
-  mount(null);
-  await name("New family");
-  owner.assertActive();
-  await owner.click(() => screen.getByLabelText("组服务方案"));
-  await owner.click(() => screen.findByRole("option", { name: "Same name，标识：plan-a" }));
-  await preview();
-  await screen.findByText("用户组已更新。当前草稿尚未保存，请查看最新版本。");
-  expect(writes[0].precondition).toEqual({
-    exists: false,
-    revision: `absent:${firstID}`,
-  });
-  await owner.click(() => screen.getByRole("button", { name: "查看最新版本" }));
-  await owner.click(() =>
-    screen.findByRole("button", { name: "使用新标识另建用户组" }),
-  );
-  await waitFor(() =>
-    expect(
-      (screen.getByLabelText("用户组名称") as HTMLInputElement).value,
-    ).toBe("New family"),
-  );
-  expect(screen.getByText("上一版草稿（未保存）")).toBeTruthy();
-  await preview();
-  const review = within(
-    await screen.findByRole("dialog", { name: "确认授权变更" }),
-  );
-  expect(review.getByText("新建用户组")).toBeTruthy();
-  expect(writes[1].change.group.id).not.toBe(firstID);
-  expect(writes[1].change.group.serviceId).toBe("plan-a");
-  expect(writes[1].precondition).toEqual({
-    exists: false,
-    revision: `absent:${writes[1].change.group.id}`,
-  });
-});
 
-it("does not turn deletion into an implicit recreation of an existing group", async () => {
-  let deleted = false;
-  const requests: any[] = [];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url, init) =>
-      String(url).includes("/edit-context/")
-        ? json(
-            deleted
-              ? {
-                  target: { kind: "group", id: group.id },
-                  record: null,
-                  precondition: { exists: false, revision: "deleted" },
-                }
-              : context(group),
-          )
-        : (requests.push(JSON.parse(init!.body as string)),
-          (deleted = true),
-          conflict()),
-    ),
-  );
-  mount();
-  await name("Unsaved name");
-  await preview();
-  await screen.findByText("用户组已更新。当前草稿尚未保存，请查看最新版本。");
-  await owner.click(() => screen.getByRole("button", { name: "查看最新版本" }));
-  await screen.findByText("用户组已不存在，当前草稿不会自动新建同名用户组。");
-  expect(
-    screen.queryByRole("button", { name: "使用最新版本重新编辑" }),
-  ).toBeNull();
-  expect(
-    screen.queryByRole("button", { name: "使用新标识另建用户组" }),
-  ).toBeNull();
-  expect((screen.getByLabelText("用户组名称") as HTMLInputElement).value).toBe(
-    "Unsaved name",
-  );
-  await preview();
-  await waitFor(() => expect(requests).toHaveLength(2));
-  expect(requests.map((request) => request.precondition)).toEqual([
-    { exists: true, revision: "opened-1" },
-    { exists: true, revision: "opened-1" },
-  ]);
-});
 
 it("reviews a changed service identity even when the catalog gives both services the same name", async () => {
   vi.stubGlobal(
@@ -692,112 +443,8 @@ it.each(["-", "1e", "1.0000000000000001", "-2147483648.0000000000000001", "21474
   },
 );
 
-it.each([["-", "-（待修正）"], ["1e", "1e（待修正）"], ["+0002", "+0002"]])(
-  "retains exact priority text %j when explicitly adopting the latest group",
-  async (raw, displayed) => {
-    let saved = group;
-    vi.stubGlobal("fetch", vi.fn(async (url) => String(url).includes("/edit-context/")
-      ? json(context(saved, saved === group ? "opened-1" : "opened-2")) : conflict()));
-    mount();
-    await name("Draft before latest");
-    await preview();
-    await screen.findByText("用户组已更新。当前草稿尚未保存，请查看最新版本。");
-    owner.change(() => screen.getByLabelText("用户组优先级"), { target: { value: raw } });
-    saved = { ...group, priority: 9 };
-    await owner.click(() => screen.getByRole("button", { name: "查看最新版本" }));
-    await owner.click(() => screen.findByRole("button", { name: "使用最新版本重新编辑" }));
-    await owner.click(() => screen.getByRole("button", { name: "使用最新版本" }));
-    await waitFor(() => expect((screen.getByLabelText("用户组优先级") as HTMLInputElement).value).toBe("9"));
-    await owner.click(() => screen.getByText("上一版草稿（未保存）"));
-    const row = within(screen.getByRole("table", { name: "保留的草稿" })).getByRole("row", { name: /用户组优先级/ });
-    expect(within(row).getAllByRole("cell").map((cell) => cell.textContent)).toEqual(["1", displayed]);
-    expect(hasUnsavedChanges()).toBe(true);
-  },
-);
 
-it.each(["1e", "+0002"])("carries raw priority %j into a fresh creation identity after a collision", async (raw) => {
-  let firstID = "", collided = false;
-  const writes: any[] = [];
-  vi.stubGlobal("fetch", vi.fn(async (url, init) => {
-    if (String(url).includes("/edit-context/")) {
-      const id = decodeURIComponent(String(url).split("/").at(-1)!);
-      firstID ||= id;
-      return collided && id === firstID ? json(context({ ...group, id }, "collision-present"))
-        : json({ target: { kind: "group", id }, record: null, precondition: { exists: false, revision: `absent:${id}` } });
-    }
-    const body = JSON.parse(init!.body as string);
-    writes.push(body);
-    if (body.change.group.id === firstID) { collided = true; return conflict(); }
-    return json(reviewed(null, body.change.group));
-  }));
-  mount(null);
-  await name("New family");
-  await owner.click(() => screen.getByLabelText("组服务方案"));
-  await owner.click(() => screen.findByRole("option", { name: "Same name，标识：plan-a" }));
-  await preview();
-  await screen.findByText("用户组已更新。当前草稿尚未保存，请查看最新版本。");
-  owner.change(() => screen.getByLabelText("用户组优先级"), { target: { value: raw } });
-  await owner.click(() => screen.getByRole("button", { name: "查看最新版本" }));
-  await owner.click(() => screen.findByRole("button", { name: "使用新标识另建用户组" }));
-  const priority = await screen.findByLabelText("用户组优先级");
-  expect((priority as HTMLInputElement).value).toBe(raw);
-  expect(hasUnsavedChanges()).toBe(true);
-  await owner.click(() => screen.getByText("上一版草稿（未保存）"));
-  await owner.click(() => screen.getByRole("button", { name: "丢弃此草稿副本" }));
-  expect(screen.queryByText("上一版草稿（未保存）")).toBeNull();
-  // The active creation seed is still a draft after its backup copy is removed.
-  expect(hasUnsavedChanges()).toBe(true);
-  await owner.click(() => within(screen.getByRole("dialog", { name: "新建用户组" })).getByRole("button", { name: "取消" }));
-  const discard = await screen.findByRole("alertdialog", { name: "放弃尚未保存的授权修改？" });
-  await owner.click(() => within(discard).getByRole("button", { name: "继续编辑" }));
-  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-  expect((priority as HTMLInputElement).value).toBe(raw);
-  if (raw === "1e") {
-    fireEvent.submit(priority.closest("form")!);
-    await screen.findByText("请输入有效的 32 位整数优先级");
-    expect(writes).toHaveLength(1);
-    owner.change(() => priority, { target: { value: "-3" } });
-  }
-  await preview();
-  await screen.findByRole("dialog", { name: "确认授权变更" });
-  expect(writes).toHaveLength(2);
-  expect(writes[1].change.group).toMatchObject({ name: "New family", serviceId: "plan-a", priority: raw === "1e" ? -3 : 2 });
-  expect(writes[1].change.group.id).not.toBe(firstID);
-  expect(writes[1].precondition).toEqual({ exists: false, revision: `absent:${writes[1].change.group.id}` });
-});
 
-it("retires both a latest read and its adoption decision after newer raw priority intent", async (test) => {
-  let release!: () => void, readingLatest = false, hold = true;
-  const held = new Promise<void>((resolve) => { release = resolve; });
-  test.onTestFinished(release);
-  vi.stubGlobal("fetch", vi.fn(async (url) => {
-    if (String(url).includes("/edit-context/")) {
-      if (!readingLatest) return json(context(group));
-      if (hold) await held;
-      return json(context({ ...group, priority: 9 }, "opened-2"));
-    }
-    readingLatest = true;
-    return conflict();
-  }));
-  mount();
-  await name("Draft before conflict");
-  await preview();
-  await screen.findByText("用户组已更新。当前草稿尚未保存，请查看最新版本。");
-  await owner.click(() => screen.getByRole("button", { name: "查看最新版本" }));
-  owner.change(() => screen.getByLabelText("用户组优先级"), { target: { value: "-" } });
-  await act(async () => release());
-  expect(screen.queryByRole("button", { name: "使用最新版本重新编辑" })).toBeNull();
-  expect((screen.getByLabelText("用户组优先级") as HTMLInputElement).value).toBe("-");
-  hold = false;
-  await owner.click(() => screen.getByRole("button", { name: "查看最新版本" }));
-  await owner.click(() => screen.findByRole("button", { name: "使用最新版本重新编辑" }));
-  // As in the existing name-intent regression, deliver a later input before
-  // the old confirmation callback. It must no longer own draft replacement.
-  owner.change(() => screen.getByLabelText("用户组优先级"), { target: { value: "1e" } });
-  await owner.click(() => screen.getByRole("button", { name: "使用最新版本" }));
-  expect((screen.getByLabelText("用户组优先级") as HTMLInputElement).value).toBe("1e");
-  expect(screen.queryByText("上一版草稿（未保存）")).toBeNull();
-});
 
 it("retires a pending group preview when a newer raw priority edit cannot emit a number", async (test) => {
   let release!: () => void;
@@ -844,119 +491,7 @@ it.each([
   expect((priority as HTMLInputElement).value).toBe(raw);
 });
 
-it("keeps each retained group draft with its own opening record and keeps an incomplete priority incomplete", async () => {
-  let saved = group,
-    revision = "opened-1";
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url) =>
-      String(url).includes("/edit-context/")
-        ? json(context(saved, revision))
-        : conflict(),
-    ),
-  );
-  mount();
-  const priority = await screen.findByLabelText("用户组优先级");
-  owner.assertActive();
-  fireEvent.change(priority, { target: { value: "2" } });
-  saved = { ...group, priority: 9, memberIds: ["u1", "u2"] };
-  revision = "opened-2";
-  await preview();
-  await screen.findByText("用户组已更新。当前草稿尚未保存，请查看最新版本。");
-  const adopt = async () => {
-    await owner.click(() =>
-      screen.getByRole("button", { name: "查看最新版本" }),
-    );
-    await owner.click(() =>
-      screen.findByRole("button", { name: "使用最新版本重新编辑" }),
-    );
-    await owner.click(() =>
-      screen.getByRole("button", { name: "使用最新版本" }),
-    );
-  };
-  await adopt();
-  await waitFor(() =>
-    expect(
-      (screen.getByLabelText("用户组优先级") as HTMLInputElement).value,
-    ).toBe("9"),
-  );
-  await name("Second draft");
-  saved = { ...saved, priority: 20 };
-  revision = "opened-3";
-  await preview();
-  await screen.findByText("用户组已更新。当前草稿尚未保存，请查看最新版本。");
-  owner.assertActive();
-  fireEvent.change(screen.getByLabelText("用户组优先级"), {
-    target: { value: "" },
-  });
-  await adopt();
-  await waitFor(() =>
-    expect(
-      (screen.getByLabelText("用户组优先级") as HTMLInputElement).value,
-    ).toBe("20"),
-  );
-  await owner.click(() => screen.getByText("较早草稿 1（未保存）"));
-  await owner.click(() => screen.getByText("上一版草稿（未保存）"));
-  const tables = screen.getAllByRole("table", { name: "保留的草稿" });
-  const first = within(
-    within(tables[0]).getByRole("row", { name: /用户组优先级/ }),
-  ).getAllByRole("cell");
-  const second = within(
-    within(tables[1]).getByRole("row", { name: /用户组优先级/ }),
-  ).getAllByRole("cell");
-  expect(first.map((cell) => cell.textContent)).toEqual(["1", "2"]);
-  expect(second.map((cell) => cell.textContent)).toEqual(["9", "尚未填写"]);
-  const historicalMembers = within(
-    within(tables[0]).getByRole("row", { name: /^组成员 / }),
-  ).getAllByRole("cell");
-  expect(historicalMembers.map((cell) => cell.textContent)).toEqual([
-    "1 位",
-    "1 位",
-  ]);
-  const firstCopy = within(tables[0].closest("section")!);
-  await owner.click(() => firstCopy.getByText("查看完整成员与标识"));
-  expect(
-    within(
-      firstCopy.getByRole("list", { name: "当时打开的版本的完整成员" }),
-    ).getByText("u1"),
-  ).toBeTruthy();
-  const historicalDraftMembers = within(
-    firstCopy.getByRole("list", { name: "保留的草稿的完整成员" }),
-  );
-  expect(historicalDraftMembers.getByText("u1")).toBeTruthy();
-  expect(historicalDraftMembers.queryByText("u2")).toBeNull();
-});
 
-it("does not accept a latest-version confirmation after a newer local edit invalidates that decision", async () => {
-  let saved = group;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url) =>
-      String(url).includes("/edit-context/")
-        ? json(context(saved, saved === group ? "opened-1" : "opened-2"))
-        : conflict(),
-    ),
-  );
-  mount();
-  await name("Draft");
-  saved = { ...group, priority: 9 };
-  await preview();
-  await screen.findByText("用户组已更新。当前草稿尚未保存，请查看最新版本。");
-  await owner.click(() => screen.getByRole("button", { name: "查看最新版本" }));
-  await owner.click(() =>
-    screen.findByRole("button", { name: "使用最新版本重新编辑" }),
-  );
-  // A new form intent retires the confirmation's owner even if its callback is later delivered.
-  await name("Newer draft");
-  await owner.click(() => screen.getByRole("button", { name: "使用最新版本" }));
-  expect((screen.getByLabelText("用户组名称") as HTMLInputElement).value).toBe(
-    "Newer draft",
-  );
-  expect(
-    (screen.getByLabelText("用户组优先级") as HTMLInputElement).value,
-  ).toBe("1");
-  expect(screen.queryByText("上一版草稿（未保存）")).toBeNull();
-});
 
 it("invalidates group disposal consent when the retained-copy set changes without changing its count", async () => {
   vi.stubGlobal(
@@ -1004,7 +539,7 @@ it("invalidates group disposal consent when the retained-copy set changes withou
     await screen.findByRole("dialog", { name: "确认授权变更" }),
   );
   const consent =
-    "我已核对本次授权变更，并同意更新成功后关闭编辑器、丢弃保留的未保存草稿副本";
+    "我已确认本次授权变更，并同意更新成功后关闭编辑器、丢弃保留的未保存草稿副本";
   await owner.click(() => review.getByRole("checkbox", { name: consent }));
   expect(
     (review.getByRole("button", { name: "更新授权" }) as HTMLButtonElement)
@@ -1049,172 +584,7 @@ it("does not open a creation form for an already present ID and can retry with a
   ).toBe("");
 });
 
-it("shows snapshot names, distinct counts and one added identity without borrowing mutated catalogs", async () => {
-  const openingLabels: GroupReferenceLabels = {
-    users: [{ id: "u1", name: "Shared snapshot name" }],
-    services: [{ id: "plan-a", name: "Opening plan" }],
-  };
-  const latestLabels: GroupReferenceLabels = {
-    users: [
-      { id: "u1", name: "Shared snapshot name" },
-      { id: "u2", name: "Shared snapshot name" },
-    ],
-    services: [{ id: "plan-a", name: "Latest plan" }],
-  };
-  const previewLabels: GroupReferenceLabels = {
-    users: [
-      { id: "u1", name: "Preview Alice" },
-      { id: "u2", name: "Preview Bob" },
-    ],
-    services: [{ id: "plan-a", name: "Preview plan" }],
-  };
-  const latest = { ...group, memberIds: ["u1", "u2"] };
-  let saved = group;
-  const writes: any[] = [];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url, init) => {
-      if (String(url).includes("/edit-context/"))
-        return json({
-          ...context(saved, saved === group ? "opened-1" : "opened-2"),
-          references: saved === group ? openingLabels : latestLabels,
-        });
-      const body = JSON.parse(init!.body as string);
-      writes.push(body);
-      if (body.precondition.revision === "opened-1") return conflict();
-      return json({
-        ...reviewed(latest, body.change.group),
-        resource: {
-          ...reviewed(latest, body.change.group).resource,
-          references: { before: previewLabels, after: previewLabels },
-        },
-      });
-    }),
-  );
-  const view = mount();
-  await name("Renamed family");
-  saved = latest;
-  await preview();
-  await screen.findByText("用户组已更新。当前草稿尚未保存，请查看最新版本。");
-  view.rerenderCatalogs(
-    users.map((user) => ({ ...user, name: "Mutable catalog name" })),
-    services.map((plan) => ({ ...plan, name: "Mutable catalog plan" })),
-  );
-  await owner.click(() => screen.getByRole("button", { name: "查看最新版本" }));
-  const comparison = within(
-    await screen.findByRole("region", { name: "已保存的用户组变化" }),
-  );
-  const row = within(comparison.getByRole("row", { name: /^组成员 / }));
-  expect(row.getAllByRole("cell").map((cell) => cell.textContent)).toEqual([
-    "1 位",
-    "2 位",
-  ]);
-  const added = within(comparison.getByRole("list", { name: "新增成员" }));
-  expect(added.getAllByRole("listitem")).toHaveLength(1);
-  expect(added.getByText("Shared snapshot name")).toBeTruthy();
-  expect(added.getByText("u2")).toBeTruthy();
-  expect(comparison.queryByText("Mutable catalog name")).toBeNull();
-  expect(comparison.queryByText("u1、u2")).toBeNull();
-  expect((screen.getByLabelText("用户组名称") as HTMLInputElement).value).toBe(
-    "Renamed family",
-  );
-  await owner.click(() =>
-    screen.getByRole("button", { name: "使用最新版本重新编辑" }),
-  );
-  await owner.click(() =>
-    screen.findByRole("button", { name: "使用最新版本" }),
-  );
-  await waitFor(() =>
-    expect(
-      (screen.getByLabelText("用户组名称") as HTMLInputElement).value,
-    ).toBe("Family"),
-  );
-  await name("Renamed family");
-  await preview();
-  const review = within(
-    await screen.findByRole("dialog", { name: "确认授权变更" }),
-  );
-  await owner.click(() => review.getByText("查看完整成员与标识"));
-  expect(review.getAllByText("Preview Alice").length).toBeGreaterThan(0);
-  expect(review.getAllByText("Preview Bob").length).toBeGreaterThan(0);
-  expect(review.queryByText("Shared snapshot name")).toBeNull();
-  expect(review.queryByText("Mutable catalog name")).toBeNull();
-  expect(writes[1]).toEqual({
-    change: { group: { ...latest, name: "Renamed family" } },
-    precondition: { exists: true, revision: "opened-2" },
-  });
-});
 
-it("retains opening labels with their draft and uses an exact ID for a draft-only member absent from that snapshot", async () => {
-  const openingLabels: GroupReferenceLabels = {
-    users: [{ id: "u1", name: "Opening Alice" }],
-    services: [{ id: "plan-a", name: "Opening plan" }],
-  };
-  const latestLabels: GroupReferenceLabels = {
-    users: [{ id: "u1", name: "Latest Alice" }],
-    services: [{ id: "plan-a", name: "Latest plan" }],
-  };
-  let latest = false;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url) =>
-      String(url).includes("/edit-context/")
-        ? json({
-            ...context(
-              latest ? { ...group, priority: 9 } : group,
-              latest ? "opened-2" : "opened-1",
-            ),
-            references: latest ? latestLabels : openingLabels,
-          })
-        : ((latest = true), conflict()),
-    ),
-  );
-  const view = mount();
-  await screen.findByLabelText("组成员");
-  owner.assertActive();
-  await owner.click(() => screen.getByLabelText("组成员"));
-  await owner.click(() => screen.findByRole("option", { name: "Same person，标识：u2" }));
-  await name("Draft with new member");
-  await preview();
-  await screen.findByText("用户组已更新。当前草稿尚未保存，请查看最新版本。");
-  await owner.click(() => screen.getByRole("button", { name: "查看最新版本" }));
-  const latestRegion = within(
-    await screen.findByRole("region", { name: "已保存的用户组变化" }),
-  );
-  await owner.click(() => latestRegion.getByText("查看完整成员与标识"));
-  expect(latestRegion.getByText("Opening Alice")).toBeTruthy();
-  expect(latestRegion.getByText("Latest Alice")).toBeTruthy();
-  await owner.click(() =>
-    screen.getByRole("button", { name: "使用最新版本重新编辑" }),
-  );
-  await owner.click(() =>
-    screen.findByRole("button", { name: "使用最新版本" }),
-  );
-  await waitFor(() =>
-    expect(
-      (screen.getByLabelText("用户组优先级") as HTMLInputElement).value,
-    ).toBe("9"),
-  );
-  view.rerenderCatalogs(
-    users.map((user) => ({ ...user, name: "New catalog label" })),
-    services.map((plan) => ({ ...plan, name: "New catalog plan" })),
-  );
-  await owner.click(() => screen.getByText("上一版草稿（未保存）"));
-  const copyHeading = await screen.findByRole("heading", {
-    name: "保留的草稿",
-    level: 3,
-  });
-  const copySection = copyHeading.closest("section");
-  expect(copySection?.getAttribute("aria-labelledby")).toBe(copyHeading.id);
-  const copy = within(copySection!);
-  expect(
-    within(copy.getByRole("list", { name: "新增成员" })).getByText("u2"),
-  ).toBeTruthy();
-  expect(copy.queryByText("New catalog label")).toBeNull();
-  expect(copy.queryByText("Latest Alice")).toBeNull();
-  await owner.click(() => copy.getByText("查看完整成员与标识"));
-  expect(copy.getAllByText("Opening Alice")).toHaveLength(2);
-});
 
 const emptyLabels: GroupReferenceLabels = { users: [], services: [] };
 function comparisonResource(
@@ -1426,7 +796,7 @@ it.each([
     await name("Draft is retained");
     await preview();
     await screen.findByText(
-      "服务未返回完整的用户组变更核对结果。当前草稿已保留，请重试。",
+      "服务未返回完整的用户组变更检查结果。当前草稿已保留，请重试。",
     );
     expect(
       (screen.getByLabelText("用户组名称") as HTMLInputElement).value,
@@ -1575,7 +945,7 @@ it("rejects a label borrowed from the before-side ID set for a different after-s
   );
   await owner.click(() => screen.getByRole("button", { name: "Preview" }));
   await screen.findByText(
-    "服务未返回完整的用户组变更核对结果。当前草稿已保留，请重试。",
+    "服务未返回完整的用户组变更检查结果。当前草稿已保留，请重试。",
   );
   expect(screen.queryByRole("dialog", { name: "确认授权变更" })).toBeNull();
 });

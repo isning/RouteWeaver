@@ -100,7 +100,7 @@ it("guides a saved empty managed entry to public lines without editing or applyi
   expect(detail.getByText("草稿缺少可用用户入口", { exact: true })).toBeTruthy();
   expect(detail.getByText("草稿已保存，当前不能应用。", { exact: true })).toBeTruthy();
   expect(detail.getByText(/选择使用「首次配置转发路径」的公开线路/)).toBeTruthy();
-  expect(detail.getByText(/核对「用户授权」和「独立入口与运行确认」/)).toBeTruthy();
+  expect(detail.getByText(/检查「用户授权」和「独立入口与运行确认」/)).toBeTruthy();
   expect(detail.getByText(/返回重新检查/)).toBeTruthy();
   expect(detail.queryByRole("button", { name: "编辑并修复" })).toBeNull();
   expect(detail.queryByRole("button", { name: "确认并应用" })).toBeNull();

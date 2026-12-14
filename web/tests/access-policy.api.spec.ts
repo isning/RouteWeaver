@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-test("policy group preview applies exact limits, rejects stale reviews and prevents ambiguous group stacking", async ({
+test("policy group preview applies exact limits, resolves group priority ties deterministically and rejects unknown member references", async ({
   request,
 }) => {
   const login = await request.post("/api/auth/login", {
@@ -37,7 +37,7 @@ test("policy group preview applies exact limits, rejects stale reviews and preve
     expect(result.ok(), await result.text()).toBeTruthy();
     return result.json();
   };
-  const apply = async (change: unknown, revision: string) =>
+  const apply = async (change: unknown, revision?: string) =>
     request.post(`${base}/apply`, { headers, data: { change, revision } });
   let review = await preview({ service });
   expect((await apply({ service }, review.revision)).ok()).toBeTruthy();
@@ -81,11 +81,7 @@ test("policy group preview applies exact limits, rejects stale reviews and preve
     (await apply({ service: other }, otherReview.revision)).ok(),
   ).toBeTruthy();
   expect(
-    (await apply({ entitlement: override }, personal.revision)).status(),
-  ).toBe(409);
-  const fresh = await preview({ entitlement: override });
-  expect(
-    (await apply({ entitlement: override }, fresh.revision)).ok(),
+    (await apply({ entitlement: override }, personal.revision)).ok(),
   ).toBeTruthy();
   const saved = await (
     await request.get(`/api/users/${user.id}/effective-policy`)
@@ -100,14 +96,24 @@ test("policy group preview applies exact limits, rejects stale reviews and preve
       routes: "individual",
     },
   });
-  const conflict = { ...group, id: `conflict-${id}`, serviceId: other.id };
-  const blocked = await preview({ group: conflict });
-  expect(blocked.blockers.length).toBeGreaterThan(0);
-  expect((await apply({ group: conflict }, blocked.revision)).ok()).toBe(false);
-  const all = await (await request.get("/api/user-groups")).json();
-  expect(all.some((g: any) => g.id === conflict.id)).toBe(false);
+  const tieGroup = { ...group, id: `zz-tie-${id}`, serviceId: other.id };
+  const tieReview = await preview({ group: tieGroup });
+  expect(tieReview.blockers).toEqual([]);
+  expect((await apply({ group: tieGroup }, tieReview.revision)).ok()).toBe(true);
+  const unknownMember = { ...group, id: `unknown-${id}`, memberIds: [`missing-${id}`] };
+  expect(
+    (
+      await request.post(`${base}/preview`, {
+        headers,
+        data: { group: unknownMember },
+      })
+    ).ok(),
+  ).toBe(false);
+  expect((await apply({ group: unknownMember })).ok()).toBe(false);
   const swap = { ...group, priority: 99 };
-  expect((await apply({ group: swap }, review.revision)).status()).toBe(409);
+  expect((await apply({ group: swap }, review.revision)).ok()).toBeTruthy();
+  const updatedGroups = await (await request.get("/api/user-groups")).json();
+  expect(updatedGroups.find((g: any) => g.id === group.id)?.priority).toBe(99);
 });
 test("ordinary users cannot read or mutate administrative policy, subscription domains or diagnostic paths", async ({
   request,

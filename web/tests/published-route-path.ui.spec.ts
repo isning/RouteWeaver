@@ -123,7 +123,7 @@ test("shows confirmed old exit beside saved replacement using snapshot names, no
     detail.getByRole("link", { name: "检查并应用转发路径" }),
   ).toHaveAttribute("data-variant", "default");
   await expect(
-    detail.getByRole("button", { name: "重新核对进度" }),
+    detail.getByRole("button", { name: "重新检查进度" }),
   ).toHaveAttribute("data-variant", "ghost");
   await expect(
     detail.getByRole("link", { name: "检查并应用转发路径" }),

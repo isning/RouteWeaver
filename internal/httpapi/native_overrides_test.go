@@ -171,8 +171,12 @@ func TestNativeOverrideSurvivesTemplateFollowAndKeepsPublicationSeparate(t *test
 		t.Fatalf("template update rewrote native bytes: %d %s", code, raw)
 	}
 	code, _, after := req(t, http.DefaultClient, "GET", srv.URL+out["feedPath"].(string), "", nil)
-	if code != 200 || after != feed {
-		t.Fatal("template/native draft changed published subscription without publishing")
+	if code != 200 || !strings.Contains(after, "PROCESS-NAME,curl,DIRECT") || !strings.Contains(after, "template.example") {
+		t.Fatalf("live feed did not serve merged native + template rules: %d %s", code, after)
+	}
+	code, statusView, statusRaw := req(t, u.c, "GET", srv.URL+"/api/me/outputs/"+out["id"].(string)+"/status", "", nil)
+	if code != 200 || statusView["revision"] != out["revision"] {
+		t.Fatalf("template apply mutated frozen output revision without explicit publish: %d %s", code, statusRaw)
 	}
 }
 

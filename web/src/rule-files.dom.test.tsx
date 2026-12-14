@@ -171,5 +171,5 @@ it("lets the server detect the replacement file version instead of resubmitting 
   expect(body.resource.formatVersion).toBeUndefined();
   expect(body.resource.acceptedVersion).toBeUndefined();
   expect(body.resource.id).toBe("r1");
-  expect(revision).toBe("rw1_opened");
+  expect(revision).toBeNull();
 });

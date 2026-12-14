@@ -125,29 +125,29 @@ export function OverviewPage() {
   });
   const data = overview.data,
     detail = insights.data;
-  const used = data?.accountingPending ? undefined : data?.usage.weightedBytes;
+  const used = data?.accountingPending ? undefined : data?.usage?.weightedBytes;
   const remaining =
     data && used !== undefined
       ? Math.max(0, data.quotaBytes - used)
       : undefined;
   const forecastText = data && overview.isSuccess && !overview.isFetching && !overview.isPaused
     ? quotaForecastText(data, Date.now()) : null;
-  const names = new Map(data?.routes.map((r) => [r.id, r.name]));
-  const daily = detail?.daily.slice(-usageDays) ?? [];
+  const names = new Map((data?.routes ?? []).map((r) => [r.id, r.name]));
+  const daily = detail?.daily?.slice(-usageDays) ?? [];
   const observed = daily.filter(day => day.hasData === true || (day.hasData === undefined && (day.rawBytes > 0 || day.weightedBytes > 0)));
-  const showDaily = (detail?.daily.filter(day => day.hasData === true || (day.hasData === undefined && (day.rawBytes > 0 || day.weightedBytes > 0))).length ?? 0) >= 3;
+  const showDaily = (detail?.daily?.filter(day => day.hasData === true || (day.hasData === undefined && (day.rawBytes > 0 || day.weightedBytes > 0))).length ?? 0) >= 3;
   const average = observed.length ? observed.reduce((sum, day) => sum + day.weightedBytes, 0) / observed.length : undefined;
   const outputNames = new Map(outputs.data?.map((output) => [output.id, output.name]));
   const connectionsByIP = new Map<string, NonNullable<PersonalInsights["admission"]["connections"]>>();
-  for (const row of detail?.admission.connections ?? []) {
+  for (const row of detail?.admission?.connections ?? []) {
     const rows = connectionsByIP.get(row.ip) ?? [];
     rows.push(row);
     connectionsByIP.set(row.ip, rows);
   }
-  const online = detail?.admission.available === true;
+  const online = detail?.admission?.available === true;
   const onlineSnapshotStale = insights.isError || insights.isPaused;
-  const count = online ? (detail?.admission.onlineIps.length ?? 0) : 0;
-  const limit = detail?.limits.onlineIpLimit ?? 0;
+  const count = online ? (detail?.admission?.onlineIps?.length ?? 0) : 0;
+  const limit = detail?.limits?.onlineIpLimit ?? 0;
   const palette = [
     "bg-primary",
     "bg-primary/75",
@@ -161,7 +161,7 @@ export function OverviewPage() {
     usage.data.period === "current-cycle";
   const measured = new Map(
     usageReady
-      ? usage.data.outputs.map((row) => [row.outputId, row.rawBytes])
+      ? (usage.data.outputs ?? []).map((row) => [row.outputId, row.rawBytes])
       : [],
   );
   const outputRows = (outputs.data ?? []).map((output) => ({
@@ -173,7 +173,7 @@ export function OverviewPage() {
       : undefined,
   }));
   if (usageReady && outputs.isSuccess) {
-    for (const row of usage.data.outputs)
+    for (const row of usage.data.outputs ?? [])
       if (!outputs.data.some((output) => output.id === row.outputId))
         outputRows.push({
           id: row.outputId,
@@ -291,7 +291,7 @@ export function OverviewPage() {
                             实际流量
                           </dt>
                           <dd className="mt-1 text-lg font-semibold tracking-tight tabular-nums">
-                            {bytesLabel(data.usage.rawBytes)}
+                            {bytesLabel(data.usage?.rawBytes)}
                           </dd>
                         </div>
                         <div>
@@ -325,7 +325,7 @@ export function OverviewPage() {
                           </dt>
                           <dd className="mt-1 text-lg font-semibold tracking-tight tabular-nums">
                             {dateLabel(
-                              data.entitlement?.expiresAt || data.user.expiresAt,
+                              data.entitlement?.expiresAt || data.user?.expiresAt,
                             )}
                           </dd>
                         </div>
@@ -619,7 +619,7 @@ export function OverviewPage() {
                   </TableHeader>
                   <TableBody>
                     {visibleOutputRows.map((output) => {
-                      const last = fetches.data?.items.find(
+                      const last = fetches.data?.items?.find(
                         (item) => item.outputId === output.id,
                       );
                       return (
@@ -754,7 +754,7 @@ export function OverviewPage() {
             >
               {detail && (
                 <>
-                  {detail.routes.length ? (
+                  {detail.routes?.length ? (
                     <>
                       <RouteUsageChart routes={detail.routes} names={names} palette={palette} fallbackName={overview.isSuccess ? "历史线路" : "线路名称暂不可用"} />
                       <Table aria-label="线路用量" className="table-fixed">
@@ -772,7 +772,7 @@ export function OverviewPage() {
                         </TableHeader>
                         <TableBody>
                           {detail.routes.map((r, i) => {
-                            const route = data?.routes.find(
+                            const route = data?.routes?.find(
                               (route) => route.id === r.routeId,
                             );
                             return (

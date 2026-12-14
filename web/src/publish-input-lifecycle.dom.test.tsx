@@ -196,7 +196,7 @@ it("provides defaults before animation completion and starts a fresh review iden
   expect(
     ((await screen.findByLabelText("订阅名称")) as HTMLInputElement).value,
   ).toBe("Daily");
-  expect(screen.queryByRole("button", { name: /^创建并发布「/ })).toBeNull();
+  expect(screen.getByRole("button", { name: /^创建并发布「/ })).toBeTruthy();
   expect(
     (screen.getByRole("button", { name: "检查发布内容" }) as HTMLButtonElement)
       .disabled,
@@ -260,7 +260,7 @@ it.each(["reviewed", "pending"])(
     expect(
       screen.getByRole("combobox", { name: "输出内容" })?.textContent,
     ).toContain("纯节点输出");
-    expect(screen.queryByRole("button", { name: /^创建并发布「/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /^创建并发布「/ })).toBeTruthy();
     expect(screen.queryByText("兼容检查通过。")).toBeNull();
     screen.getByLabelText("订阅名称").focus();
     if (state === "pending") {
@@ -280,8 +280,8 @@ it.each(["reviewed", "pending"])(
       expect(document.activeElement).toBe(screen.getByLabelText("订阅名称"));
       expect(screen.queryByText("兼容检查通过。")).toBeNull();
       expect(
-        screen.queryByRole("button", { name: /^创建并发布「/ }),
-      ).toBeNull();
+        screen.getByRole("button", { name: /^创建并发布「/ }),
+      ).toBeTruthy();
     }
     expect(requests.some(({ path }) => path === "/api/me/outputs")).toBe(false);
     expect(reviews()).toHaveLength(1);
@@ -344,7 +344,7 @@ it("does not let a late check restore or focus a closed creation session", async
   expect(screen.queryByRole("dialog", { name: "新增客户端订阅" })).toBeNull();
   await userEvent.click(returnAction);
   expect(screen.queryByText("兼容检查通过。")).toBeNull();
-  expect(screen.queryByRole("button", { name: /^创建并发布「/ })).toBeNull();
+  expect(screen.getByRole("button", { name: /^创建并发布「/ })).toBeTruthy();
   expect(
     (screen.getByRole("button", { name: "检查发布内容" }) as HTMLButtonElement)
       .disabled,

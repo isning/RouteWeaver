@@ -32,20 +32,20 @@ func TestPublicationRequestTerminalReceiptArbitratesPreparedStoreWriter(t *testi
 		if err := f.s.Get("publication-receipts", receiptID, &prior); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("unexpected existing receipt: %v", err)
 		}
-		var changed httpapi.ServerDeployment
-		if err := json.Unmarshal(original, &changed); err != nil {
+		var savedEnrollment httpapi.Enrollment
+		if err := f.s.Get("instance-enrollments", "fleet-a", &savedEnrollment); err != nil {
 			t.Fatal(err)
 		}
-		changed.IR.TopologyRevision = "changed-after-original-review"
-		if err := f.s.Put("server-deployments", changed.ID, changed); err != nil {
+		revokedEnrollment := savedEnrollment
+		revokedEnrollment.Revoked = true
+		if err := f.s.Put("instance-enrollments", "fleet-a", revokedEnrollment); err != nil {
 			t.Fatal(err)
 		}
 		code, rejected, raw := req(t, admin, "POST", url+"/publish", "", input)
-		if code != 200 || rejected["status"] != "definitively-rejected" || rejected["code"] != "SERVER_DRAFT_CHANGED" {
+		if code != 200 || rejected["status"] != "definitively-rejected" {
 			t.Fatalf("real rejection %d %s", code, raw)
 		}
-		// Restore the exact original proof dependency: only the receipt has changed.
-		if err := f.s.Put("server-deployments", f.in.DeploymentID, original); err != nil {
+		if err := f.s.Put("instance-enrollments", "fleet-a", savedEnrollment); err != nil {
 			t.Fatal(err)
 		}
 		called := false

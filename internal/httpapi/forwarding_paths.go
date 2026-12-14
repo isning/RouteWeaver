@@ -256,15 +256,18 @@ func (h *server) buildForwardingPathView(
 			HasTLS:            hop.TLS != nil,
 			RuleCount:         len(hop.Rules),
 			ConnectorCount:    len(hop.Connectors),
-			PrincipalCount:    len(hop.Principals),
+			PrincipalCount:    0,
 		}
 		if len(hop.Connectors) > 0 {
 			hv.Connectors = serverSummary(hop.Connectors)
 		}
 		if len(hop.Principals) > 0 {
-			hv.Principals = make([]forwardingPathPrincipal, 0, len(hop.Principals))
+			visible := make([]forwardingPathPrincipal, 0, len(hop.Principals))
 			for _, pr := range hop.Principals {
-				hv.Principals = append(hv.Principals, forwardingPathPrincipal{
+				if strings.HasPrefix(pr.CredentialVersion, "out_") {
+					continue
+				}
+				visible = append(visible, forwardingPathPrincipal{
 					SubjectID:         pr.SubjectID,
 					AccountID:         pr.AccountID,
 					RouteID:           pr.RouteID,
@@ -272,6 +275,10 @@ func (h *server) buildForwardingPathView(
 					Action:            pr.Action,
 				})
 			}
+			if len(visible) > 0 {
+				hv.Principals = visible
+			}
+			hv.PrincipalCount = len(visible)
 		}
 		if hop.Kind == domain.PublishedHopManaged {
 			ep, ok := endpoints[hop.EndpointID]
@@ -397,8 +404,8 @@ func (h *server) buildForwardingPathView(
 	}
 
 	principalCount := 0
-	if len(fp.Hops) > 0 {
-		principalCount = len(fp.Hops[0].Principals)
+	if len(hops) > 0 {
+		principalCount = hops[0].PrincipalCount
 	}
 	var revSource any = fp
 	if len(raw) > 0 {
@@ -492,6 +499,64 @@ type forwardingPathSaveInput struct {
 	PreserveExistingSecrets bool `json:"preserveExistingSecrets,omitempty"`
 }
 
+func preserveManagedHopPrincipalsAndTransit(existing, incoming domain.ForwardingPath) domain.ForwardingPath {
+	existingByEndpoint := map[string]domain.ForwardingPathHop{}
+	existingNextManaged := map[string]string{}
+	for i, hop := range existing.Hops {
+		if hop.Kind == domain.PublishedHopManaged && hop.EndpointID != "" {
+			existingByEndpoint[hop.EndpointID] = hop
+			if i+1 < len(existing.Hops) && existing.Hops[i+1].Kind == domain.PublishedHopManaged {
+				existingNextManaged[hop.EndpointID] = existing.Hops[i+1].EndpointID
+			}
+		}
+	}
+	for i := range incoming.Hops {
+		hop := &incoming.Hops[i]
+		if hop.Kind != domain.PublishedHopManaged {
+			continue
+		}
+		prior, ok := existingByEndpoint[hop.EndpointID]
+		if !ok {
+			continue
+		}
+		sameNextManaged := i+1 < len(incoming.Hops) &&
+			incoming.Hops[i+1].Kind == domain.PublishedHopManaged &&
+			incoming.Hops[i+1].EndpointID != "" &&
+			incoming.Hops[i+1].EndpointID == existingNextManaged[hop.EndpointID]
+		if len(hop.Principals) == 0 && len(prior.Principals) > 0 && (i == 0 || sameNextManaged || i == len(incoming.Hops)-1) {
+			hop.Principals = prior.Principals
+		}
+		if sameNextManaged {
+			seen := map[string]bool{}
+			for _, c := range hop.Connectors {
+				seen[c.ID] = true
+			}
+			for _, c := range prior.Connectors {
+				if transitConnector(c.ID) && !seen[c.ID] {
+					hop.Connectors = append(hop.Connectors, c)
+				}
+			}
+		}
+	}
+	return incoming
+}
+
+func managedHopTopologyChanged(a, b domain.ForwardingPath) bool {
+	if len(a.Hops) != len(b.Hops) {
+		return true
+	}
+	for i := range a.Hops {
+		if a.Hops[i].Kind != b.Hops[i].Kind ||
+			a.Hops[i].EndpointID != b.Hops[i].EndpointID ||
+			a.Hops[i].IngressID != b.Hops[i].IngressID ||
+			a.Hops[i].ConnectorID != b.Hops[i].ConnectorID ||
+			a.Hops[i].DefaultAction != b.Hops[i].DefaultAction {
+			return true
+		}
+	}
+	return false
+}
+
 func mergePreservedHopSecrets(existing, incoming domain.ForwardingPath) domain.ForwardingPath {
 	existingByEndpoint := map[string]domain.ForwardingPathHop{}
 	existingNextManaged := map[string]string{}
@@ -562,7 +627,7 @@ func mergePreservedHopSecrets(existing, incoming domain.ForwardingPath) domain.F
 				continue
 			}
 			isCustomConnector := !transitConnector(c.ID) && !strings.HasPrefix(c.ID, "hop_")
-			if sameNextManaged || isCustomConnector || (i == len(incoming.Hops)-1 && transitConnector(c.ID)) {
+			if sameNextManaged || isCustomConnector {
 				hop.Connectors = append(hop.Connectors, c)
 			}
 		}
@@ -610,16 +675,73 @@ func (h *server) saveForwardingPath(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var existing domain.ForwardingPath
+	hasExisting := false
 	if expected.Expected != nil {
-		if raw, ok := expected.Expected.(json.RawMessage); ok && json.Unmarshal(raw, &existing) == nil {
+		if raw, ok := expected.Expected.(json.RawMessage); ok && json.Unmarshal(raw, &existing) == nil && existing.ID != "" {
+			hasExisting = true
 			if in.PreserveExistingSecrets || r.Header.Get("X-Preserve-Path-Secrets") == "1" {
 				fp = mergePreservedHopSecrets(existing, fp)
+			} else {
+				fp = preserveManagedHopPrincipalsAndTransit(existing, fp)
 			}
 		}
 	}
 
 	proof := &preparedFleet{}
 	proof.Compares = append(proof.Compares, *expected)
+
+	var activePathGrants []struct {
+		kind  string
+		raw   json.RawMessage
+		grant PublicEntryGrant
+	}
+	if hasExisting {
+		users, err := h.fleetList(proof, "users")
+		if err != nil {
+			storeError(w, err)
+			return
+		}
+		for _, uRaw := range users {
+			var u domain.User
+			if err := json.Unmarshal(uRaw, &u); err != nil {
+				storeError(w, err)
+				return
+			}
+			if u.ID == "" {
+				continue
+			}
+			kind := store.TenantKind(u.ID, "platform-entries")
+			eRaws, err := h.fleetList(proof, kind)
+			if err != nil {
+				storeError(w, err)
+				return
+			}
+			for _, eRaw := range eRaws {
+				var g PublicEntryGrant
+				if err := json.Unmarshal(eRaw, &g); err != nil {
+					storeError(w, err)
+					return
+				}
+				if !g.Revoked && (g.PublishedRouteID == fp.ID || g.RouteID == fp.ID) {
+					activePathGrants = append(activePathGrants, struct {
+						kind  string
+						raw   json.RawMessage
+						grant PublicEntryGrant
+					}{kind: kind, raw: eRaw, grant: g})
+				}
+			}
+		}
+		if len(activePathGrants) > 0 {
+			if len(existing.Hops) > 0 && existing.Hops[0].EndpointID != "" && fp.Hops[0].EndpointID != existing.Hops[0].EndpointID {
+				fail(w, 409, "此转发路径存在未吊销的用户入口凭证，不能直接更换首跳监听端点")
+				return
+			}
+			if fp.Exposure == domain.ForwardingPathExposureInternal {
+				fail(w, 409, "此转发路径存在未吊销的用户入口凭证，不能切换为仅内部路径")
+				return
+			}
+		}
+	}
 
 	// Verify all referenced endpoints & core instances exist.
 	endpoints := map[string]domain.ManagedEndpoint{}
@@ -743,6 +865,172 @@ func (h *server) saveForwardingPath(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	var transitRefreshWrites []store.RecordWrite
+	if hasExisting && len(fp.Hops[0].Principals) > 0 && managedHopTopologyChanged(existing, fp) {
+		nodes, nErr := h.loadNodeMap()
+		if nErr != nil {
+			storeError(w, nErr)
+			return
+		}
+		entryPrincipals := append([]domain.ServerPrincipal(nil), fp.Hops[0].Principals...)
+		for i := range fp.Hops {
+			if i > 0 {
+				fp.Hops[i].Principals = nil
+			}
+			if len(fp.Hops[i].Connectors) > 0 {
+				kept := make([]domain.ServerConnector, 0, len(fp.Hops[i].Connectors))
+				for _, c := range fp.Hops[i].Connectors {
+					if !transitConnector(c.ID) {
+						kept = append(kept, c)
+					}
+				}
+				if len(kept) == 0 {
+					kept = nil
+				}
+				fp.Hops[i].Connectors = kept
+			}
+		}
+		fp.Hops[0].Principals = nil
+		hopOwned := make([]map[string]bool, len(fp.Hops))
+		for i, hop := range fp.Hops {
+			if hop.Kind != domain.PublishedHopManaged {
+				continue
+			}
+			owned := map[string]bool{}
+			for _, c := range hop.Connectors {
+				if !strings.HasPrefix(c.ID, "hop_") {
+					if _, isGlobal := nodes[c.ID]; !isGlobal {
+						owned[c.ID] = true
+					}
+				}
+			}
+			hopOwned[i] = owned
+		}
+		synthesized, sErr := synthesizePathPrograms(fp, instances, endpoints, hosts, nodes)
+		if sErr != nil {
+			fail(w, 422, sErr.Error())
+			return
+		}
+		tempIR := domain.ServerDeploymentIR{SchemaVersion: "1.0", ID: domain.PathDeploymentID(fp.ID), TopologyRevision: "temp", Programs: synthesized}
+		route := fp.ToPublishedRoute()
+		epList := make([]domain.ManagedEndpoint, 0, len(route.EndpointIDs))
+		for _, eid := range route.EndpointIDs {
+			epList = append(epList, endpoints[eid])
+		}
+		defaultAction := tempIR.Programs[0].DefaultAction
+		if defaultAction.Kind == "" {
+			defaultAction = domain.ActionRef{Kind: "direct"}
+		}
+		grantBySubject := map[string]int{}
+		for gi, ag := range activePathGrants {
+			if ag.grant.SubjectID != "" {
+				grantBySubject[ag.grant.SubjectID] = gi
+			}
+		}
+		for _, pr := range entryPrincipals {
+			pr.Action = defaultAction
+			var bindings []TransitCredentialBinding
+			var issued []issuedTransitCredential
+			if len(epList) >= 2 {
+				act, b, recs, pErr := h.provisionPublishedTransit(&tempIR, route, epList, pr, defaultAction)
+				if pErr != nil {
+					fail(w, 422, pErr.Error())
+					return
+				}
+				lastProg := &tempIR.Programs[len(tempIR.Programs)-1]
+				if lastProg.Listener.Authentication == "principals" {
+					exitAction := lastProg.DefaultAction
+					if exitAction.Kind == "" {
+						exitAction = domain.ActionRef{Kind: "direct"}
+					}
+					setRoutePrincipalAction(lastProg, pr, exitAction)
+					for bi := range b {
+						if b[bi].EndpointID == lastProg.Listener.ID {
+							b[bi].Action = exitAction
+						}
+					}
+				}
+				pr.Action = act
+				bindings = b
+				issued = recs
+			}
+			tempIR.Programs[0].Principals = append(tempIR.Programs[0].Principals, pr)
+			if gi, ok := grantBySubject[pr.SubjectID]; ok {
+				ag := activePathGrants[gi]
+				updatedGrant := ag.grant
+				updatedGrant.RouteAction = pr.Action
+				updatedGrant.TransitCredentials = bindings
+				transitRefreshWrites = append(transitRefreshWrites, store.RecordWrite{Kind: ag.kind, ID: updatedGrant.ID, Value: updatedGrant})
+				for _, rec := range issued {
+					transitProto := endpoints[rec.EndpointID].Connection.Protocol
+					transitKey := principalCredentialIdentityKey(transitProto, rec.Credential)
+					if transitKey == "" {
+						transitKey = strings.ToLower(rec.Credential.UUID)
+						if transitKey == "" {
+							transitKey = "password:" + rec.Credential.Password
+						}
+					}
+					transitID := rec.InstanceID + ":" + auth.Digest(transitKey)
+					proof.Compares = append(proof.Compares, store.RecordCompare{Kind: "issued-principal-credentials", ID: transitID, Expected: nil})
+					transitRefreshWrites = append(transitRefreshWrites, store.RecordWrite{Kind: "issued-principal-credentials", ID: transitID, Value: pr.SubjectID})
+					if rec.Managed {
+						tb := store.EntryAdmissionBinding{
+							ID:                pr.SubjectID,
+							InstanceID:        rec.InstanceID,
+							EntryID:           rec.EndpointID,
+							SubjectID:         pr.SubjectID,
+							UserID:            updatedGrant.UserID,
+							RouteID:           updatedGrant.RouteID,
+							GrantID:           updatedGrant.ID,
+							CredentialVersion: updatedGrant.CredentialVersion,
+							OutputID:          updatedGrant.OutputID,
+							OutputRevision:    updatedGrant.OutputRevision,
+							TransitRelay:      true,
+						}
+						if tbRec, tbErr := store.EntryAdmissionBindingRecord(tb); tbErr == nil {
+							var priorBinding json.RawMessage
+							var expectedBinding any
+							if err := h.s.Get(tbRec.Kind, tbRec.ID, &priorBinding); err == nil {
+								expectedBinding = priorBinding
+							}
+							proof.Compares = append(proof.Compares, store.RecordCompare{Kind: tbRec.Kind, ID: tbRec.ID, Expected: expectedBinding})
+							transitRefreshWrites = append(transitRefreshWrites, tbRec)
+						}
+					}
+				}
+			}
+		}
+		progByEP := map[string]domain.ServerProgram{}
+		for _, prog := range tempIR.Programs {
+			progByEP[prog.Listener.ID] = prog
+		}
+		for i := range fp.Hops {
+			if fp.Hops[i].Kind != domain.PublishedHopManaged {
+				continue
+			}
+			if prog, ok := progByEP[fp.Hops[i].EndpointID]; ok {
+				fp.Hops[i].Principals = prog.Principals
+				owned := hopOwned[i]
+				persisted := make([]domain.ServerConnector, 0, len(prog.Connectors))
+				for _, c := range prog.Connectors {
+					if strings.HasPrefix(c.ID, "hop_") {
+						continue
+					}
+					if _, isGlobal := nodes[c.ID]; isGlobal {
+						continue
+					}
+					if transitConnector(c.ID) || owned[c.ID] {
+						persisted = append(persisted, c)
+					}
+				}
+				if len(persisted) == 0 {
+					persisted = nil
+				}
+				fp.Hops[i].Connectors = persisted
+			}
+		}
+	}
+
 	if err := domain.ValidateForwardingPath(fp); err != nil {
 		fail(w, 422, err.Error())
 		return
@@ -797,7 +1085,7 @@ func (h *server) saveForwardingPath(w http.ResponseWriter, r *http.Request) {
 	}
 
 	fp.UpdatedAt = time.Now().UTC()
-	writes := []store.RecordWrite{{Kind: "forwarding-paths", ID: fp.ID, Value: fp}}
+	writes := append([]store.RecordWrite{{Kind: "forwarding-paths", ID: fp.ID, Value: fp}}, transitRefreshWrites...)
 	var removals []store.RecordDelete
 
 	// Inspect and fence any existing published-routes and historical legacy routes
@@ -1163,6 +1451,23 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 			if !allowed {
 				fail(w, 403, "forwarding path is not assigned to this account")
 				return
+			}
+			if !batch && in.EntryID == "" {
+				if existingEntries, lErr := h.s.TenantList(in.AccountID, "platform-entries"); lErr == nil {
+					for _, eRaw := range existingEntries {
+						var existingGrant PublicEntryGrant
+						if json.Unmarshal(eRaw, &existingGrant) == nil &&
+							!existingGrant.Revoked &&
+							existingGrant.OutputID == "" &&
+							existingGrant.ParentGrantID == "" &&
+							existingGrant.PublishedRouteID == route.ID &&
+							existingGrant.RouteID == route.ID &&
+							domain.ValidID(existingGrant.ID) {
+							in.EntryID = existingGrant.ID
+							break
+						}
+					}
+				}
 			}
 			if err := ensureID(&in.EntryID); err != nil {
 				storeError(w, err)

@@ -174,7 +174,7 @@ export function RuntimeEditor({
     update({
       sniffOptions: cleanSniffOptions({ ...(runtime.sniffOptions || {}), ...patch }),
     });
-  const dnsServerOptions = (runtime.dns?.servers || []).map((s) => ({
+  const dnsServerOptions = (readableDNS ? dns!.servers : []).map((s) => ({
     value: s.id,
     label: s.address ? `${s.type}://${s.address}${s.port ? `:${s.port}` : ""}` : "未填写地址",
   }));

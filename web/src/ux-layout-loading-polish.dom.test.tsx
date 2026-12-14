@@ -969,7 +969,7 @@ describe("UX layout and loading polish", () => {
     await screen.findByRole("heading", { name: "暂无公告" });
     await user.click(screen.getByRole("tab", { name: "发送记录" }));
     await screen.findByRole("heading", { name: "暂无发送记录" });
-    expect(screen.getByText("触发站内提醒或外部渠道通知后，可在此核对投递结果与重试状态。")).toBeTruthy();
+    expect(screen.getByText("触发站内提醒或外部渠道通知后，可在此检查投递结果与重试状态。")).toBeTruthy();
     expect(screen.queryByRole("table")).toBeNull();
     expect(screen.queryByText(/已加载 0 条记录/)).toBeNull();
     notificationsView.unmount();

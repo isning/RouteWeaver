@@ -64,7 +64,7 @@ import {
   type DraftProfile,
   type DraftIR,
 } from "./profile-draft";
-import { invalidateOutputInputs } from "./output-comparison";
+import { invalidateOutputInputs, invalidateOutputPublication } from "./output-comparison";
 import { ruleResourceReference } from "./rule-file-model";
 import {
   bindCreatedGroup,
@@ -376,6 +376,9 @@ export function ProfileEditor({
   const linkedOutputs = (
     Array.isArray(outputs.data) ? outputs.data : []
   ).filter((item) => item.profileId === draft.id);
+  const publishedOutputs = linkedOutputs.filter(
+    (item) => item.status === "published",
+  );
   const resources = useQuery({
     queryKey: ["resources"],
     queryFn: () => list<RuleResource>("/me/resources"),
@@ -2148,12 +2151,12 @@ export function ProfileEditor({
                 submitting.current = false;
               }
             }}
-            variant={linkedOutputs.length > 0 ? "outline" : "default"}
+            variant={publishedOutputs.length > 0 ? "outline" : "default"}
             pending={!!save.isPending && !quickPublishing}
           >
             {!persisted || changed ? "保存并检查" : "检查发布"}
           </ActionButton>
-          {linkedOutputs.length > 0 && (
+          {publishedOutputs.length > 0 && (
             <ActionButton
               className="whitespace-nowrap"
               aria-label="保存并立即发布"
@@ -2176,12 +2179,13 @@ export function ProfileEditor({
                 setQuickPublishing(true);
                 try {
                   if (!persisted || changed) await save.mutateAsync();
-                  for (const output of linkedOutputs) {
+                  for (const output of publishedOutputs) {
                     await post<Output>(`/me/outputs/${output.id}/publish`, {});
+                    invalidateOutputPublication(client, output.id);
                   }
                   client.invalidateQueries({ queryKey: ["outputs"] });
                   message.success(
-                    `已保存并立即发布 ${linkedOutputs.length} 份订阅`,
+                    `已保存并立即发布 ${publishedOutputs.length} 份订阅`,
                   );
                 } catch (err) {
                   setError(err instanceof Error ? err : new Error(String(err)));

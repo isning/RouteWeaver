@@ -44,7 +44,7 @@ const absentCopy =
   "之前的请求仍可能完成。重试只会继续本次创建，不会覆盖已有端点。";
 const closeCopy =
   "端点可能已经创建，关闭不会撤销创建。再次添加会开始新的创建。";
-const differentCopy = "未覆盖现有资料。请在端点列表中核对，再决定是否编辑。";
+const differentCopy = "未覆盖现有资料。请在端点列表中检查，再决定是否编辑。";
 type RecordValue = typeof submitted & { id: string };
 type Gate = {
   ready: (error?: Error) => void;
@@ -696,7 +696,7 @@ for (const journey of [
           exact: true,
         });
         const keepChecking = closeDecision.getByRole("button", {
-          name: "继续核对",
+          name: "继续检查",
           exact: true,
         });
         await expect(closeDecision).toBeVisible();

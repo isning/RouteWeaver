@@ -16,6 +16,34 @@ import { ownedClickScenario } from "./test-support/owned-click-scenario";
 type Owner = ReturnType<typeof ownedClickScenario>;
 let currentOwner: Owner;
 const clients: QueryClient[] = [];
+
+function withGuardedPreview(rawBody: unknown, result: Record<string, unknown>) {
+  if ("guard" in result || "resource" in result) return result;
+  const body = typeof rawBody === "string" ? JSON.parse(rawBody) : (rawBody as { change?: Record<string, any> } | undefined);
+  const ch = body?.change ?? (body as Record<string, any> | undefined);
+  if (ch?.service) {
+    const svc = {
+      onlineIpLimit: 0, connectionLimit: 0, entryRateBps: 0, routeIds: [],
+      ...ch.service,
+      cycle: { anchor: "2026-01-01T00:00:00Z", timezone: "UTC+8", ...ch.service.cycle },
+    };
+    return { ...result, guard: "opened-record", resource: { target: { kind: "service", id: svc.id }, before: { service: svc }, after: { service: svc } } };
+  }
+  if (ch?.group) {
+    const grp = { ...ch.group, memberIds: [...new Set(ch.group.memberIds ?? [])].sort() };
+    return { ...result, guard: "opened-record", resource: { target: { kind: "group", id: grp.id }, before: { group: grp }, after: { group: grp } } };
+  }
+  if (ch?.entitlement) {
+    const ent = {
+      paused: false,
+      ...ch.entitlement,
+      cycle: { anchor: "2026-01-01T00:00:00Z", timezone: "UTC+8", ...ch.entitlement.cycle },
+    };
+    return { ...result, guard: "opened-record", resource: { target: { kind: "entitlement", id: ent.userId }, before: { entitlement: ent }, after: { entitlement: ent } } };
+  }
+  return result;
+}
+
 const json = (value: unknown, status = 200) =>
   new Response(JSON.stringify(value), {
     status,
@@ -26,6 +54,9 @@ const oldService = {
   name: "旧方案",
   quotaBytes: 53687091200,
   routeIds: ["r1"],
+  onlineIpLimit: 0,
+  connectionLimit: 0,
+  entryRateBps: 0,
   cycle: { mode: "none", anchor: "2026-01-01T00:00:00Z", timezone: "UTC+8" },
 };
 const nextService = { ...oldService, name: "新方案", quotaBytes: 107374182400 };
@@ -75,7 +106,7 @@ const after: EffectivePolicy = {
   },
 };
 const effect = { userId: "u1", before, after };
-const consent = "我已核对本次授权变更";
+const consent = "我已确认本次授权变更";
 
 beforeEach((context) => {
   currentOwner = ownedClickScenario(context);
@@ -193,9 +224,7 @@ it("pairs each changed field under one label and associates both values with the
   const owner = currentOwner;
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () =>
-      json({ revision: "paired", affected: [effect], blockers: [] }),
-    ),
+    vi.fn(async (_u, init) => json(withGuardedPreview(init?.body, { revision: "paired", affected: [effect], blockers: [] }))),
   );
   mount(owner, <Caller />);
   const dialog = await review(owner);
@@ -228,9 +257,7 @@ it("keeps full-view status, routes, validity, calendar and all zero-limit values
   const owner = currentOwner;
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () =>
-      json({ revision: "full", affected: [effect], blockers: [] }),
-    ),
+    vi.fn(async (_u, init) => json(withGuardedPreview(init?.body, { revision: "full", affected: [effect], blockers: [] }))),
   );
   mount(owner, <Caller />);
   const dialog = await review(owner);
@@ -290,13 +317,11 @@ it("includes changed status, validity and calendar without requiring full author
   };
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () =>
-      json({
+    vi.fn(async (_u, init) => json(withGuardedPreview(init?.body, {
         revision: "time-and-status",
         affected: [{ userId: "u1", before, after: changed }],
         blockers: [],
-      }),
-    ),
+      }))),
   );
   mount(owner, <Caller />);
   const dialog = await review(owner);
@@ -322,15 +347,13 @@ it("retains an authoritative user with no projected field changes and permits th
   const owner = currentOwner;
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () =>
-      json({
+    vi.fn(async (_u, init) => json(withGuardedPreview(init?.body, {
         revision: "unchanged-projection",
         affected: [
           { userId: "u1", before, after: { ...before, groupIds: ["g1"] } },
         ],
         blockers: [],
-      }),
-    ),
+      }))),
   );
   mount(owner, <Caller />);
   const dialog = await review(owner);
@@ -377,16 +400,17 @@ it("keeps five users per page and retains a failed review, but resets a differen
           { detail: "Policy was not saved; review is retained." },
           503,
         );
-      const change = JSON.parse(init!.body as string) as PolicyChange;
+      const raw = JSON.parse(init!.body as string);
+      const change = (raw.change ?? raw) as PolicyChange;
       proposed.push(change);
-      return json({
+      return json(withGuardedPreview(raw, {
         revision: "same-server-revision",
         affected: affected.map((effect) => ({
           ...effect,
           after: { ...effect.after, service: change.service },
         })),
         blockers: [],
-      });
+      }));
     }),
   );
   const mounted = mount(owner, <Caller users={users} />);
@@ -467,9 +491,7 @@ it("keeps the fixed five-user page size above fifty affected users without offer
   }));
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () =>
-      json({ revision: "large-review", affected, blockers: [] }),
-    ),
+    vi.fn(async (_u, init) => json(withGuardedPreview(init?.body, { revision: "large-review", affected, blockers: [] }))),
   );
   mount(owner, <Caller users={users} />);
   const dialog = await review(owner);
@@ -488,13 +510,13 @@ it("retains blocked paired values without a completeness claim or an apply reque
   const writes: string[] = [];
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (url) => {
+    vi.fn(async (url, init) => {
       writes.push(String(url));
-      return json({
+      return json(withGuardedPreview(init?.body, {
         revision: "blocked-pairs",
         affected: [effect],
         blockers: ["Stop active presences", "Keep this independent blocker"],
-      });
+      }));
     }),
   );
   mount(owner, <Caller />);
@@ -546,13 +568,11 @@ it("keeps matched snapshot labels and long unresolved referenced IDs when a live
   };
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () =>
-      json({
+    vi.fn(async (_u, init) => json(withGuardedPreview(init?.body, {
         revision: "long-identities",
         affected: [{ userId: "u1", before: longBefore, after: longAfter }],
         blockers: [],
-      }),
-    ),
+      }))),
   );
   const mounted = mount(
     owner,

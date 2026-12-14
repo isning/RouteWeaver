@@ -16,7 +16,7 @@ const session = (id = "A", enabled = false, token = `synthetic-${id}`) => ({
   user: { id, name: id, role: "admin", mfaEnabled: enabled }, csrfToken: token,
 });
 const material = (id = "A") => ({ secret: `SYNTHETIC-${id}`, uri: `otpauth://totp/test?secret=SYNTHETIC-${id}` });
-const unknownResult = "启用结果尚未确认。请先核对当前登录状态，不要重复提交。";
+const unknownResult = "启用结果尚未确认。请先查看当前登录状态，不要重复提交。";
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((finish) => { resolve = finish; });

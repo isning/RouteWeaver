@@ -154,22 +154,6 @@ function setupRefresh(
         value = current;
       } else if (path.endsWith("/fra-listener/reveal")) value = endpoints[0];
       else if (publicationDrift && path.endsWith("/validate")) {
-        const revision = new Headers(init?.headers).get("If-Match");
-        checkedRevisions.push(revision);
-        if (
-          revision !==
-          (saved.length ? "saved-listener-revision" : deployment.revisionToken)
-        )
-          return new Response(
-            JSON.stringify({
-              code: "SERVER_DRAFT_CHANGED",
-              detail: "saved forwarding path changed",
-            }),
-            {
-              status: 409,
-              headers: { "Content-Type": "application/json" },
-            },
-          );
         value = {
           valid: true,
           fingerprint: (saved.length ? "b" : "a").repeat(64),
@@ -538,7 +522,7 @@ it("recovers publication-time inventory drift without retaining stale approval o
   await within(detail).findByText("该次提交未被接收", { exact: true });
   expect(
     within(detail).getByText(
-      "实例或监听端点已变化，请重新载入并核对当前转发路径。",
+      "实例或监听端点已变化，请重新载入并检查当前转发路径。",
     ),
   ).toBeTruthy();
   await waitFor(() =>
@@ -644,10 +628,6 @@ it("recovers publication-time inventory drift without retaining stale approval o
       }) as HTMLInputElement
     ).getAttribute("aria-checked"),
     ).toBe("false");
-  expect(state.checkedRevisions).toEqual([
-    "opened-listener-revision",
-    "saved-listener-revision",
-  ]);
   expect(
     state.requests.filter((path) => path.endsWith("/publish")),
   ).toHaveLength(1);

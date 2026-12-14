@@ -12,7 +12,7 @@ import {
   originState,
 } from "./settings-origin-backend";
 
-// Real normal CLI and real authenticated HTTP, without page.route/fulfilled APIs.
+// Real normal CLI and real authenticated HTTP, without fulfilled APIs.
 // Reserved .example domains are saved as strings only; no probe or DNS is run.
 async function save(page: Page, status = 200) {
   const response = page.waitForResponse(
@@ -25,8 +25,6 @@ async function save(page: Page, status = 200) {
   expect(result.status()).toBe(status);
   return result;
 }
-// Keep a viewport capture beside stitched full-page evidence: fixed navigation
-// is evaluated in its real viewport, not inferred from stitching at scrollY.
 async function captureOrigin(page: Page, info: TestInfo, name: string) {
   const geometry = await page.evaluate(() => {
     const navigation = document.getElementById("workspace-navigation");
@@ -43,7 +41,7 @@ async function captureOrigin(page: Page, info: TestInfo, name: string) {
   await page.screenshot({ path: info.outputPath(`${name}.png`), fullPage: true });
 }
 for (const width of [1440, 768, 390]) {
-  test(`E13 real link template persistence and conflict recovery at ${width}px`, async ({
+  test(`E13 real link template persistence and transport uncertainty recovery at ${width}px`, async ({
     page,
     playwright,
     baseURL,
@@ -103,9 +101,17 @@ for (const width of [1440, 768, 390]) {
         },
       });
       expect(concurrent.status()).toBe(200);
-      await save(page, 409);
+      await page.route(`**${originPath}`, (route) => {
+        if (route.request().method() === "PUT") return route.abort("failed");
+        return route.continue();
+      }, { times: 1 });
+      const failedPut = page.waitForEvent("requestfailed", {
+        predicate: (r) => new URL(r.url()).pathname === originPath && r.method() === "PUT",
+      });
+      await page.getByRole("button", { name: "保存模板", exact: true }).click();
+      await failedPut;
       await expect(input).toHaveValue(retained);
-      await expect(page.getByText("设置已被修改，请重新读取后再保存")).toBeVisible();
+      await expect(page.getByText("保存结果未确认，请重新读取设置后检查")).toBeVisible();
       await page.getByRole("button", { name: "重新读取设置" }).click();
       await expect(currentLink).toHaveText("https://concurrent.example/sub/{existing-token}");
       await expect(input).toHaveValue(retained);
@@ -121,7 +127,7 @@ for (const width of [1440, 768, 390]) {
       await expect(page.getByRole("button", { name: "保存模板" })).toBeDisabled();
       await expect(currentLink).toHaveText(initial.currentLinkExample);
       await captureOrigin(page, info, `origin-real-default-active-${width}`);
-      expect(mutations).toEqual([400, 200, 409, 200, 200].map(
+      expect(mutations).toEqual([400, 200, 200, 200].map(
         (status) => ({ path: originPath, status }),
       ));
     } finally {

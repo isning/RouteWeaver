@@ -14,7 +14,7 @@ import { ResourcesPage } from "./Resources";
 import { UIProviders } from "./ui-patterns/providers";
 
 const clients: QueryClient[] = [];
-const reason = "刷新失败，保留已接纳文件。新发布前请重试或替换。";
+const reason = "刷新失败，已保留旧版文件。新发布前请重试或替换。";
 beforeEach(() => {
   vi.stubGlobal("matchMedia", () => ({
     matches: false,
@@ -57,14 +57,9 @@ it("keeps one current refresh error, restores row context, and clears failure af
             {
               id: "retained-rules",
               name: "已接纳的规则文件",
-              revision: "1",
-              format: "mihomo-yaml",
-              behavior: "domain",
-              location: "remote",
               updatePolicy: "pinned",
-              acceptedVersion: "accepted-1",
               revisionToken: `rw1_retained_refresh_${refreshes}`,
-              sizeBytes: 2450,
+              formats: [{ format: "mihomo-yaml", behavior: "domain", location: "remote", revision: "1", acceptedVersion: "accepted-1", sizeBytes: 2450 }],
               canRefresh: true,
               refreshStatus: state,
               visibility: "private",
@@ -108,7 +103,7 @@ it("keeps one current refresh error, restores row context, and clears failure af
   await user.click(screen.getByRole("menuitem", { name: "刷新文件" }));
   const decision = await screen.findByRole("alertdialog");
   await user.click(
-    within(decision).getByRole("button", { name: "读取并接纳" }),
+    within(decision).getByRole("button", { name: "拉取并保存" }),
   );
   await within(decision).findByText(requestFailure);
   await waitFor(() =>
@@ -155,7 +150,7 @@ it("keeps one current refresh error, restores row context, and clears failure af
   await user.click(screen.getByRole("menuitem", { name: "刷新文件" }));
   const retry = await screen.findByRole("alertdialog");
   expect(document.querySelectorAll('[role="alert"]')).toHaveLength(0);
-  await user.click(within(retry).getByRole("button", { name: "读取并接纳" }));
+  await user.click(within(retry).getByRole("button", { name: "拉取并保存" }));
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   await waitFor(() => expect(document.activeElement).toBe(refresh));
   expect(screen.queryByText(requestFailure)).toBeNull();
@@ -180,24 +175,20 @@ it("associates failed resource actions with the complete original reason without
           {
             id: "failed",
             name: "待刷新规则",
-            acceptedVersion: "accepted-1",
             refreshStatus: "failed",
             canRefresh: true,
-            format: "mihomo-yaml",
             updatePolicy: "pinned",
-            sizeBytes: 2450,
             visibility: "private",
+            formats: [{ format: "mihomo-yaml", behavior: "domain", location: "remote", acceptedVersion: "accepted-1", sizeBytes: 2450 }],
           },
           {
             id: "healthy",
             name: "已接纳规则",
-            acceptedVersion: "accepted-2",
             refreshStatus: "accepted",
             canRefresh: true,
-            format: "mihomo-yaml",
             updatePolicy: "pinned",
-            sizeBytes: 2450,
             visibility: "private",
+            formats: [{ format: "mihomo-yaml", behavior: "domain", location: "remote", acceptedVersion: "accepted-2", sizeBytes: 2450 }],
           },
         ]),
         { headers: { "Content-Type": "application/json" } },

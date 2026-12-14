@@ -130,7 +130,8 @@ func (h *server) processServiceHeartbeat(enrollment Enrollment, fact controlprot
 	} else if e != nil {
 		return result, e
 	}
-	if !intent.Running || intent.Current != desired.Identity() {
+	isInstanceDeployment := strings.HasPrefix(intent.BatchID, "instdeploy_")
+	if !intent.Running || intent.Current != desired.Identity() || (!isInstanceDeployment && (intent.Status == "review_required" || intent.Status == "crash_loop_blocked")) {
 		return result, nil
 	}
 	if desired.Action != "start" && desired.Action != "configure" {
@@ -143,18 +144,27 @@ func (h *server) processServiceHeartbeat(enrollment Enrollment, fact controlprot
 	if live && fact.PolicyIssuedAt != intent.Lease.IssuedAt && (intent.PendingRefresh == nil || fact.PolicyIssuedAt != intent.PendingRefresh.Lease.IssuedAt) {
 		return result, fmt.Errorf("unrecognized policy receipt")
 	}
+	if !isInstanceDeployment && live && intent.PendingRefresh == nil && !now.Before(intent.Lease.ExpiresAt) {
+		return result, nil
+	}
 	// Rate-limit expensive compiler work with a durable CAS claim. A crash only
 	// delays another attempt; concurrent handlers cannot issue multiple grants.
 	if now.Before(intent.ValidationNotBefore) {
 		return result, nil
 	}
 	if live && intent.PendingRefresh == nil && now.Before(intent.Lease.ExpiresAt.Add(-intent.Lease.ExpiresAt.Sub(intent.Lease.IssuedAt)/3)) {
-		if intent.Status != "running" || intent.AutomaticAttempts != 0 {
+		if isInstanceDeployment {
+			if intent.Status != "running" || intent.AutomaticAttempts != 0 {
+				next := intent
+				next.Status = "running"
+				next.AutomaticAttempts = 0
+				next.NextAttemptAt = time.Time{}
+				next.FailedGeneration = 0
+				return result, h.s.CompareAndPutRecords([]store.RecordCompare{{Kind: "agent-desired", ID: desired.InstanceID, Expected: desired}, {Kind: "instance-enrollments", ID: desired.InstanceID, Expected: enrollment}, {Kind: "agent-enrollments", ID: enrollment.TokenDigest, Expected: enrollment}, {Kind: "agent-service-intents", ID: desired.InstanceID, Expected: intent}}, []store.RecordWrite{{Kind: "agent-service-intents", ID: desired.InstanceID, Value: next}})
+			}
+		} else if intent.Status == "awaiting_observation" || intent.Status == "recovery_queued" {
 			next := intent
 			next.Status = "running"
-			next.AutomaticAttempts = 0
-			next.NextAttemptAt = time.Time{}
-			next.FailedGeneration = 0
 			return result, h.s.CompareAndPutRecords([]store.RecordCompare{{Kind: "agent-desired", ID: desired.InstanceID, Expected: desired}, {Kind: "instance-enrollments", ID: desired.InstanceID, Expected: enrollment}, {Kind: "agent-enrollments", ID: enrollment.TokenDigest, Expected: enrollment}, {Kind: "agent-service-intents", ID: desired.InstanceID, Expected: intent}}, []store.RecordWrite{{Kind: "agent-service-intents", ID: desired.InstanceID, Value: next}})
 		}
 		return result, nil
@@ -166,7 +176,7 @@ func (h *server) processServiceHeartbeat(enrollment Enrollment, fact controlprot
 	if e := h.s.CompareAndPutRecords(compares, []store.RecordWrite{{Kind: "agent-service-intents", ID: desired.InstanceID, Value: intent}, {Kind: "agent-service-receipts", ID: desired.InstanceID, Value: receipt}}); e != nil {
 		return result, e
 	}
-	if strings.HasPrefix(intent.BatchID, "instdeploy_") {
+	if isInstanceDeployment {
 		return h.processInstanceDeploymentServiceHeartbeat(enrollment, desired, intent, receipt, fact, live, now)
 	}
 	var record fleetRecord
@@ -178,19 +188,19 @@ func (h *server) processServiceHeartbeat(enrollment Enrollment, fact controlprot
 	}
 	prepared, e := h.prepareFleet(record.Batch.Input)
 	if e != nil {
-		return result, e
+		return result, h.blockService(intent, desired, "review_required")
 	}
 	prepared.Compares = append(prepared.Compares, store.RecordCompare{Kind: "agent-desired", ID: desired.InstanceID, Expected: desired}, store.RecordCompare{Kind: "instance-enrollments", ID: desired.InstanceID, Expected: enrollment}, store.RecordCompare{Kind: "agent-enrollments", ID: enrollment.TokenDigest, Expected: enrollment}, store.RecordCompare{Kind: "fleet-batches", ID: intent.BatchID, Expected: record}, store.RecordCompare{Kind: "agent-service-intents", ID: desired.InstanceID, Expected: intent}, store.RecordCompare{Kind: "agent-service-receipts", ID: desired.InstanceID, Expected: receipt})
 	if e = h.checkServiceAuthority(&prepared, intent); e != nil {
-		return result, e
+		return result, h.blockService(intent, desired, "review_required")
 	}
 	now = time.Now().UTC()
 	if now.Sub(receipt.ReceivedAt) > 15*time.Second {
 		return result, fmt.Errorf("service observation expired during validation")
 	}
 	digest, e := controlprotocol.ArtifactDigest(prepared.Artifacts[desired.InstanceID])
-	if e != nil || digest != desired.Digest || serverFingerprint(prepared.Deployment.IR) != serverFingerprint(record.Deployment.IR) || prepared.Enrollments[desired.InstanceID] != enrollment || !now.Before(enrollment.ExpiresAt) || enrollment.Revoked {
-		return result, fmt.Errorf("continuous service authority or artifact mismatch")
+	if e != nil || digest != desired.Digest || record.ContinuousAuthorityHash == "" || prepared.ContinuousAuthorityHash != record.ContinuousAuthorityHash || serverFingerprint(prepared.Deployment.IR) != serverFingerprint(record.Deployment.IR) || prepared.Enrollments[desired.InstanceID] != enrollment || !now.Before(enrollment.ExpiresAt) || enrollment.Revoked {
+		return result, h.blockService(intent, desired, "review_required")
 	}
 	deadline := receipt.ReceivedAt.Add(15 * time.Second)
 	if enrollment.ExpiresAt.Before(deadline) {
@@ -198,6 +208,9 @@ func (h *server) processServiceHeartbeat(enrollment Enrollment, fact controlprot
 	}
 	fence := servicePolicyFence(prepared, desired.InstanceID, deadline)
 	if !live {
+		if intent.AutomaticAttempts >= 3 {
+			return result, h.blockService(intent, desired, "crash_loop_blocked")
+		}
 		if intent.FailedGeneration != desired.Generation || intent.NextAttemptAt.IsZero() {
 			next := intent
 			next.FailedGeneration = desired.Generation
@@ -211,8 +224,11 @@ func (h *server) processServiceHeartbeat(enrollment Enrollment, fact controlprot
 		e = h.queueFleetServiceTarget(intent.BatchID, desired.InstanceID, fmt.Sprintf("service-%s-%d", intent.ID, intent.AutomaticAttempts+1), intent.ActorID, &serviceRecovery{Intent: intent, Receipt: receipt})
 		return result, e
 	}
-	if intent.PendingRefresh != nil && now.Before(intent.PendingRefresh.Lease.ExpiresAt) {
+	if intent.PendingRefresh != nil {
 		pending := *intent.PendingRefresh
+		if !now.Before(pending.Lease.ExpiresAt) {
+			return result, h.blockService(intent, desired, "review_required")
+		}
 		if fact.PolicyIssuedAt == pending.Lease.IssuedAt {
 			if pending.Lease.ExpiresAt.Before(fence.ValidUntil) {
 				fence.ValidUntil = pending.Lease.ExpiresAt
@@ -229,14 +245,17 @@ func (h *server) processServiceHeartbeat(enrollment Enrollment, fact controlprot
 			e = h.s.CompareServicePolicyAndPutRecords(fence, prepared.Compares, prepared.Sets, []store.RecordWrite{{Kind: "agent-service-intents", ID: desired.InstanceID, Value: next}, {Kind: "published-manifests", ID: desired.RevisionID, Value: manifest}})
 			return result, e
 		}
-		if pending.Lease.ExpiresAt.Before(fence.ValidUntil) {
-			fence.ValidUntil = pending.Lease.ExpiresAt
+		if !now.Before(intent.Lease.ExpiresAt) {
+			return result, nil
+		}
+		if intent.Lease.ExpiresAt.Before(fence.ValidUntil) {
+			fence.ValidUntil = intent.Lease.ExpiresAt
 		}
 		// A retry is the exact durable grant, never another sequence.
 		result.PolicyRefresh = &pending
 		return result, h.s.CompareServicePolicyAndPutRecords(fence, prepared.Compares, prepared.Sets, nil)
 	}
-	if intent.Sequence == math.MaxUint64 {
+	if !now.Before(intent.Lease.ExpiresAt) || intent.Sequence == math.MaxUint64 {
 		return result, nil
 	}
 	lease := controlprotocol.PolicyLease{Revision: desired.Lease.Revision, IssuedAt: now, ExpiresAt: now.Add(time.Duration(record.Batch.LeaseSeconds) * time.Second), AccessAllowed: true, QuotaCertain: true}
@@ -247,13 +266,10 @@ func (h *server) processServiceHeartbeat(enrollment Enrollment, fact controlprot
 	if !lease.IssuedAt.After(intent.Lease.IssuedAt) || !lease.ExpiresAt.After(lease.IssuedAt) {
 		return result, nil
 	}
-	if lease.ExpiresAt.Before(fence.ValidUntil) {
-		fence.ValidUntil = lease.ExpiresAt
+	if intent.Lease.ExpiresAt.Before(fence.ValidUntil) {
+		fence.ValidUntil = intent.Lease.ExpiresAt
 	}
 	next := intent
-	if intent.PendingRefresh != nil && fact.PolicyIssuedAt == intent.PendingRefresh.Lease.IssuedAt {
-		next.Lease = intent.PendingRefresh.Lease
-	}
 	next.Sequence++
 	next.PendingRefresh = &controlprotocol.PolicyRefresh{Identity: desired.Identity(), IntentID: intent.ID, Sequence: next.Sequence, Lease: lease}
 	e = h.s.CompareServicePolicyAndPutRecords(fence, prepared.Compares, prepared.Sets, []store.RecordWrite{{Kind: "agent-service-intents", ID: desired.InstanceID, Value: next}, {Kind: "audit", ID: fmt.Sprintf("service-refresh-%s-%d", intent.ID, next.Sequence), Value: store.AuditEvent{ID: fmt.Sprintf("service-refresh-%s-%d", intent.ID, next.Sequence), ActorID: intent.ActorID, Action: "service.policy.refresh.issued", TargetID: desired.InstanceID + "/" + intent.ID, At: now}}})
@@ -261,6 +277,12 @@ func (h *server) processServiceHeartbeat(enrollment Enrollment, fact controlprot
 		result.PolicyRefresh = next.PendingRefresh
 	}
 	return result, e
+}
+
+func (h *server) blockService(intent serviceIntent, desired controlprotocol.Desired, status string) error {
+	next := intent
+	next.Status = status
+	return h.s.CompareAndPutRecords([]store.RecordCompare{{Kind: "agent-service-intents", ID: desired.InstanceID, Expected: intent}, {Kind: "agent-desired", ID: desired.InstanceID, Expected: desired}}, []store.RecordWrite{{Kind: "agent-service-intents", ID: desired.InstanceID, Value: next}})
 }
 
 const maxServiceRecoveryBackoff = 5 * time.Minute

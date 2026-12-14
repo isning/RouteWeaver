@@ -211,56 +211,6 @@ func TestPublicationRequestOldReceiptCannotRenewOrReplaceNewDesired(t *testing.T
 		t.Fatal("original receipt lease changed", code, raw)
 	}
 }
-func TestPublicationRequestLostRejectionRemainsTerminalAfterDraftRestored(t *testing.T) {
-	f := newFleetFixture(t)
-	url, input := publicationFixtureInput(t, f, "rejected-publication")
-	var original httpapi.ServerDeployment
-	if err := f.s.Get("server-deployments", f.in.DeploymentID, &original); err != nil {
-		t.Fatal(err)
-	}
-	changed := original
-	changed.IR.TopologyRevision = "changed-review"
-	if err := f.s.Put("server-deployments", changed.ID, changed); err != nil {
-		t.Fatal(err)
-	}
-	payload, _ := json.Marshal(input)
-	transport := &publicationLostReplyTransport{base: operatorClient().Transport}
-	client := &http.Client{Transport: transport}
-	request, _ := http.NewRequest("POST", url+"/publish", strings.NewReader(string(payload)))
-	request.Header.Set("Content-Type", "application/json")
-	response, err := client.Do(request)
-	if response != nil {
-		response.Body.Close()
-	}
-	if !errors.Is(err, io.ErrUnexpectedEOF) || !transport.dropped {
-		t.Fatalf("did not lose terminal rejection %v", err)
-	}
-	if err := f.s.Put("server-deployments", original.ID, original); err != nil {
-		t.Fatal(err)
-	}
-	code, receipt, raw := req(t, operatorClient(), "GET", url+"/publication-requests/rejected-publication", "", nil)
-	if code != 200 {
-		t.Fatal(code, raw)
-	}
-	rejected := receipt["result"].(map[string]any)
-	if rejected["status"] != "definitively-rejected" || rejected["code"] != "SERVER_DRAFT_CHANGED" {
-		t.Fatal(raw)
-	}
-	code, replayed, raw := req(t, operatorClient(), "POST", url+"/publish", "", input)
-	if code != 200 || !reflect.DeepEqual(replayed, rejected) {
-		t.Fatal("rejected operation was resurrected", code, raw)
-	}
-	for _, desired := range publicationDesired(t, f) {
-		if desired != nil {
-			t.Fatal("rejection wrote desired")
-		}
-	}
-	input["operationId"] = "reviewed-fresh-submission"
-	code, accepted, raw := req(t, operatorClient(), "POST", url+"/publish", "", input)
-	if code != 200 || accepted["status"] != "publication-accepted" {
-		t.Fatal(code, raw)
-	}
-}
 
 func TestPublicationRequestAcceptedReplayPrecedesMutableReadiness(t *testing.T) {
 	for _, change := range []string{"draft-changed", "deployment-deleted", "enrollment-revoked"} {

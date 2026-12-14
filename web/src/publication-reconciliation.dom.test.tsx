@@ -432,7 +432,7 @@ it("does not acknowledge behind a new editor or leave recovery hidden by its per
   );
   expect(JSON.parse(sessionStorage.getItem(storageKey)!)).toEqual(envelope);
   expect(screen.queryByText("该次提交已接收", { exact: true })).toBeNull();
-  await user.click(within(editor).getByRole("button", { name: "关闭" }));
+  await user.click(within(editor).getByRole("button", { name: "返回" }));
   await screen.findByText("该次提交已接收", { exact: true });
   await waitFor(() => expect(sessionStorage.getItem(storageKey)).toBeNull());
 });

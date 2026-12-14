@@ -568,7 +568,7 @@ function UserEntryTask({
                                       <p>已下载的凭据不会因此从节点撤销。</p>
                                     </div>
                                   ),
-                                  confirmLabel: "\u505C\u6B62\u4EA4\u4ED8",
+                                  confirmLabel: "停用分发",
                                   cancelLabel: "\u4FDD\u7559",
                                   destructive: true,
                                   onConfirm: () => {

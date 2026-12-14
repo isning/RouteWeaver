@@ -175,7 +175,7 @@ it.each(["double click", "held Enter"])(
     );
     expect(hasUnsavedChanges()).toBe(false);
     await userEvent.click(review.getByRole("button", { name: "应用更新" }));
-    const verify = await review.findByRole("button", { name: "核对当前状态" });
+    const verify = await review.findByRole("button", { name: "查看当前状态" });
     if (gesture === "double click") await userEvent.dblClick(verify);
     else {
       verify.focus();
@@ -190,7 +190,7 @@ it.each(["double click", "held Enter"])(
       await userEvent.keyboard("{Enter>3/}");
     }
     review = within(
-      await screen.findByRole("dialog", { name: "核对来源状态" }),
+      await screen.findByRole("dialog", { name: "检查来源状态" }),
     );
     await waitFor(() =>
       expect(document.activeElement).toBe(
@@ -238,9 +238,9 @@ it("does not offer a paused accepted source as usable after verification or sile
   );
   await userEvent.click(review.getByRole("button", { name: "应用更新" }));
   await userEvent.click(
-    await review.findByRole("button", { name: "核对当前状态" }),
+    await review.findByRole("button", { name: "查看当前状态" }),
   );
-  review = within(await screen.findByRole("dialog", { name: "核对来源状态" }));
+  review = within(await screen.findByRole("dialog", { name: "检查来源状态" }));
   expect(review.getByText("来源已暂停")).toBeTruthy();
   expect(review.queryByRole("button", { name: "使用当前节点" })).toBeNull();
   expect(writes).toEqual(["/api/me/sources/source-one/apply"]);
@@ -280,7 +280,7 @@ it("requires a new explicit decision for a replacement candidate and submits its
   );
   await userEvent.click(review.getByRole("button", { name: "应用更新" }));
   await userEvent.click(
-    await review.findByRole("button", { name: "核对当前状态" }),
+    await review.findByRole("button", { name: "查看当前状态" }),
   );
   await review.findByText("Paris");
   expect(writes).toHaveLength(1);
@@ -360,16 +360,16 @@ it("rechecks a deferred accepted source on resume before using or deciding on it
   vi.stubGlobal("fetch", fetcher);
   mount();
   fireEvent.click(screen.getByRole("button", { name: "应用更新" }));
-  fireEvent.click(await screen.findByRole("button", { name: "核对当前状态" }));
+  fireEvent.click(await screen.findByRole("button", { name: "查看当前状态" }));
   await screen.findByRole("button", { name: "使用当前节点" });
   fireEvent.click(screen.getByRole("button", { name: "返回草稿" }));
   fireEvent.click(await screen.findByRole("button", { name: "继续来源任务" }));
   const review = within(
-    await screen.findByRole("dialog", { name: "核对来源状态" }),
+    await screen.findByRole("dialog", { name: "检查来源状态" }),
   );
   expect(review.queryByRole("button", { name: "使用当前节点" })).toBeNull();
   expect(reads).toBe(1);
-  fireEvent.click(review.getByRole("button", { name: "核对当前状态" }));
+  fireEvent.click(review.getByRole("button", { name: "查看当前状态" }));
   const current = within(
     await screen.findByRole("dialog", { name: "查看变化" }),
   );

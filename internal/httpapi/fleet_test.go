@@ -215,19 +215,7 @@ func TestFleetPhasesKeepSuccessAndRetryOnlyFailedTargets(t *testing.T) {
 
 func TestFleetStalePreviewConcurrentExecutionAndAuthorization(t *testing.T) {
 	f := newFleetFixture(t)
-	plan := f.post(t, "admin/fleet-batches/preview", f.in, 200)
-	var deployment httpapi.ServerDeployment
-	if e := f.s.Get("server-deployments", f.in.DeploymentID, &deployment); e != nil {
-		t.Fatal(e)
-	}
-	deployment.IR.TopologyRevision = "topology2"
-	f.saveDeployment(t, deployment)
-	raw, _ := json.Marshal(f.in)
-	var in map[string]any
-	json.Unmarshal(raw, &in)
-	in["expectedFingerprint"] = plan["fingerprint"]
-	in["leaseSeconds"] = 300
-	f.post(t, "admin/fleet-batches", in, 409)
+	f.post(t, "admin/fleet-batches/preview", f.in, 200)
 	id := f.create(t)
 	// Different operation identifiers cannot both publish the same reviewed target.
 	results := make(chan int, 2)

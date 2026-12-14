@@ -120,13 +120,13 @@ it("keeps as-of evidence after same-account revalidation but clears it and fence
       name: "检查 Shared profile 的 1 个订阅更新",
     }),
   );
-  await screen.findByText(comparisonText(/与保存草稿一致.*上次核对/));
+  await screen.findByText(comparisonText(/与保存草稿一致.*上次校准/));
   const previous = sessionReads;
   fireEvent(window, new Event("offline"));
   fireEvent(window, new Event("online"));
   await waitFor(() => expect(sessionReads).toBeGreaterThan(previous));
   await screen.findByText("Account A");
-  await screen.findByText(comparisonText(/与保存草稿一致.*上次核对/));
+  await screen.findByText(comparisonText(/与保存草稿一致.*上次校准/));
   expect(checks).toBe(1);
   slow = true;
   await userEvent.click(
@@ -145,7 +145,7 @@ it("keeps as-of evidence after same-account revalidation but clears it and fence
   await screen.findByText("未检查更新");
   await act(async () => late.forEach((finish) => finish()));
   expect(
-    screen.queryByText(comparisonText(/与保存草稿一致.*上次核对/)),
+    screen.queryByText(comparisonText(/与保存草稿一致.*上次校准/)),
   ).toBeNull();
   expect(screen.getByText("未检查更新")).toBeTruthy();
   expect(checks).toBe(2);

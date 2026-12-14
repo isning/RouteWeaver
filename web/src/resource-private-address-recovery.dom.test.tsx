@@ -51,13 +51,13 @@ async function open(task: Task, response: () => Response = () => json({ error: d
     await userEvent.click(screen.getByRole("button", { name: "添加公开引用" }));
   } else {
     await userEvent.click(screen.getByRole("combobox", { name: "规则文件导入方式" }));
-    await userEvent.click(screen.getByRole("option", { name: "读取 HTTPS 文件并接纳" }));
+    await userEvent.click(screen.getByRole("option", { name: "从 HTTPS 拉取并保存" }));
   }
   const name = screen.getByLabelText(task === "inspect" ? "资源名称" : "导入资源名称") as HTMLInputElement;
-  const url = screen.getByLabelText(task === "inspect" ? "规则文件 URL" : "导入文件 HTTPS 地址") as HTMLInputElement;
+  const url = screen.getByLabelText(task === "inspect" ? "格式 1 规则文件 URL" : "导入文件 HTTPS 地址") as HTMLInputElement;
   fireEvent.change(name, { target: { value: "Retained HTTPS rule draft" } });
   fireEvent.change(url, { target: { value: "https://127.0.0.1/rules.yaml" } });
-  const action = screen.getByRole("button", { name: task === "inspect" ? "读取文件并计算校验值" : "读取并接纳文件" });
+  const action = screen.getByRole("button", { name: task === "inspect" ? "读取文件并计算校验值" : "拉取并保存文件" });
   return { writes, name, url, action };
 }
 
@@ -74,7 +74,7 @@ it.each(["inspect", "fetch"] as const)("explains the exact %s address rejection,
   expect(within(details).getByText(diagnostic).textContent).toBe(diagnostic);
   expect(t.name.value).toBe("Retained HTTPS rule draft");
   expect(t.url.value).toBe("https://127.0.0.1/rules.yaml");
-  if (task === "inspect") expect((screen.getByLabelText("SHA-256 校验值") as HTMLInputElement).value).toBe("");
+  if (task === "inspect") expect((screen.getByLabelText("格式 1 SHA-256 校验值") as HTMLInputElement).value).toBe("");
   await userEvent.click(t.action);
   await waitFor(() => expect(t.writes).toHaveLength(2));
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("group", { name: title })));
@@ -85,7 +85,7 @@ it.each(["inspect", "fetch"] as const)("explains the exact %s address rejection,
   await waitFor(() => expect(t.writes).toHaveLength(3));
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("group", { name: title })));
   expect(t.writes.map((write) => write.path)).toEqual(Array(3).fill(task === "inspect" ? "/api/me/resources/inspect" : "/api/me/resources/import"));
-  expect(task === "inspect" ? t.writes[2].body.url : t.writes[2].body.resource.url).toBe("https://example.test/revised-rules.yaml");
+  expect(task === "inspect" ? t.writes[2].body.url : (t.writes[2].body.resource.formats?.[0]?.url ?? t.writes[2].body.resource.url)).toBe("https://example.test/revised-rules.yaml");
   if (task === "fetch") {
     await userEvent.click(screen.getByRole("combobox", { name: "规则文件导入方式" }));
     await userEvent.click(screen.getByRole("option", { name: "上传本地文件" }));
@@ -119,7 +119,7 @@ for (const task of ["inspect", "fetch"] as const) {
 
 it("does not attribute a public-reference save failure to an HTTPS inspection", async () => {
   const t = await open("inspect");
-  fireEvent.change(screen.getByLabelText("SHA-256 校验值"), { target: { value: "a".repeat(64) } });
+  fireEvent.change(screen.getByLabelText("格式 1 SHA-256 校验值"), { target: { value: "a".repeat(64) } });
   await userEvent.click(screen.getByRole("button", { name: "保存公开引用" }));
   const summary = await screen.findByRole("group", { name: "操作未完成", description: diagnostic });
   await waitFor(() => expect(document.activeElement).toBe(summary));

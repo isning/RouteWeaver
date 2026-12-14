@@ -50,7 +50,7 @@ for (const [mode, label] of cycleModes)
         });
         await expect(review).toBeVisible();
         await review
-          .getByRole("checkbox", { name: "我已核对本次授权变更", exact: true })
+          .getByRole("checkbox", { name: "我已确认本次授权变更", exact: true })
           .check();
         const applied = page.waitForResponse(
           (r) =>

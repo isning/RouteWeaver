@@ -318,7 +318,7 @@ for (const width of [1440, 390]) {
         .getByRole("button", { name: "预览影响", exact: true })
         .click();
       const consent = review.getByRole("checkbox", {
-        name: "我已核对本次授权变更",
+        name: "我已确认本次授权变更",
         exact: true,
       });
       await consent.scrollIntoViewIfNeeded();

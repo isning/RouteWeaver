@@ -234,7 +234,7 @@ it("keeps an ordinary checked draft through pending and failed profile reads wit
   act(() => {
     void t.client.invalidateQueries({ queryKey: ["profiles"] });
   });
-  await screen.findByText("正在核对分流配置…");
+  await screen.findByText("正在刷新分流配置…");
   expect(
     retained().getByRole("button", { name: "创建并发布「My phone」" }),
   ).toHaveProperty("disabled", true);
@@ -277,7 +277,7 @@ it("does not turn a paused cached profile read into publication authority or dis
     onlineManager.setOnline(false);
     void t.client.invalidateQueries({ queryKey: ["profiles"] });
   });
-  await screen.findByText("当前离线，恢复网络后继续核对。");
+  await screen.findByText("当前离线，恢复网络后继续检查。");
   expect(
     retained().getByRole("button", { name: "创建并发布「My phone」" }),
   ).toHaveProperty("disabled", true);
@@ -287,7 +287,7 @@ it("does not turn a paused cached profile read into publication authority or dis
   expect(t.creates).toHaveLength(0);
   expect(t.previews).toHaveLength(1);
   act(() => onlineManager.setOnline(true));
-  await screen.findByText("正在核对分流配置…");
+  await screen.findByText("正在刷新分流配置…");
   expect(
     retained().getByRole("button", { name: "创建并发布「My phone」" }),
   ).toHaveProperty("disabled", true);
@@ -344,7 +344,7 @@ it.each(["error", "missing"] as const)(
       retained().getByRole("button", { name: "创建并发布「My phone」" }),
     );
     const recover = await screen.findByRole("button", {
-      name: "核对上次发布结果",
+      name: "查看上次发布结果",
     });
     await waitFor(() => expect(recover).toHaveProperty("disabled", false));
     t.state.readProfiles = async () =>
@@ -366,7 +366,7 @@ it.each(["error", "missing"] as const)(
     };
     await userEvent.click(
       retained(undefined, true).getByRole("button", {
-        name: "核对上次发布结果",
+        name: "查看上次发布结果",
       }),
     );
     await screen.findByRole("dialog", { name: "获取「My phone」" });
@@ -482,7 +482,7 @@ it.each(["receipt", "retry"] as const)(
       retained().getByRole("button", { name: "创建并发布「My phone」" }),
     );
     owner.assertActive();
-    const label = action === "receipt" ? "核对上次发布结果" : "重试上次发布";
+    const label = action === "receipt" ? "查看上次发布结果" : "重试上次发布";
     const control = await screen.findByRole("button", {
       name: label,
     });

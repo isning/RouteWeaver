@@ -144,7 +144,7 @@ it("opens the first subscription form after a fresh empty read without a target 
   );
   expect(screen.getByText("创建新的客户端订阅，其他订阅保留原版本。")).toBeTruthy();
   expect(screen.getByRole("button", { name: "检查发布内容" })).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /创建并发布/ })).toBeNull();
+  expect(screen.getByRole("button", { name: "创建并发布「Daily」" })).toHaveProperty("disabled", false);
   expect(requests).toEqual([
     { path: "/api/me/outputs", method: "GET", body: null },
   ]);

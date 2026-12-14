@@ -26,7 +26,7 @@ test.use({
 });
 
 const GiB = 1024 ** 3;
-const consentLabel = "我已核对本次授权变更";
+const consentLabel = "我已确认本次授权变更";
 const failure = "授权暂时无法更新。修改已保留，请返回编辑后重新预览。";
 const service: Service = {
   id: "recovery-plan",

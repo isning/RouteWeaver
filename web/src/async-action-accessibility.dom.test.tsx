@@ -176,7 +176,7 @@ it.for(["preview", "create"] as const)(
       ).toBe(true);
     } else {
       const confirm = await dialog.findByRole("checkbox", {
-        name: "我已核对实例、阶段与影响范围",
+        name: "我已确认实例、阶段与影响范围",
       });
       const create = dialog.getByRole("button", {
         name: "创建待执行批次",
@@ -194,7 +194,7 @@ it.for(["preview", "create"] as const)(
       expect(create.closest("[inert]")).not.toBeNull();
       expect(create.getAttribute("aria-label")).toBe("创建待执行批次");
       await act(async () =>
-        pending.resolve(json({ error: "Plan rejected" }, 422)),
+        pending.resolve(json({ error: "Plan rejected" }, 503)),
       );
       await dialog.findByText("创建结果尚未确认，批次可能已创建。请先查询该次结果。");
       expect(dialog.queryByRole("button", { name: "创建待执行批次" })).toBeNull();
@@ -251,7 +251,7 @@ it.for(["upload", "fetch"] as const)(
         .getElementById(choice.getAttribute("aria-controls")!)!
         .closest("[data-slot=popover-content]")!;
       await scenario.click(() =>
-        within(popup as HTMLElement).getByText("读取 HTTPS 文件并接纳", {
+        within(popup as HTMLElement).getByText("从 HTTPS 拉取并保存", {
           selector: "[cmdk-item] span",
         }),
       );
@@ -259,7 +259,7 @@ it.for(["upload", "fetch"] as const)(
         target: { value: "https://example.test/private.yaml" },
       });
     }
-    const name = mode === "upload" ? "导入并保存文件" : "读取并接纳文件";
+    const name = mode === "upload" ? "导入并保存文件" : "拉取并保存文件";
     const button = dialog.getByRole("button", { name }) as HTMLButtonElement;
     await scenario.click(() => button);
     await waitFor(() => expect(writes).toHaveLength(1));

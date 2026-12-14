@@ -108,10 +108,10 @@ it("distinguishes queued, active, accepted, available and terminal records while
     expect(item(title).getByText("发送失败", { exact: true })).toBeTruthy();
     expect(item(title).getByText("已停止自动重试。接收方是否已接收尚未确认。")).toBeTruthy();
   }
-  expect(item("已用尽尝试通知").getByText("请先核对接收方记录，再决定是否在“提醒与渠道”发送新的测试。")).toBeTruthy();
+  expect(item("已用尽尝试通知").getByText("请先检查接收方记录，再决定是否在“提醒与渠道”发送新的测试。")).toBeTruthy();
   expect(item("最后尝试失败通知").getByText("请在“提醒与渠道”检查该渠道的目标地址、凭据和 TLS 设置。")).toBeTruthy();
-  expect(item("条件失效通知").getByText("接收对象或有效期已不符合发送条件。请核对通知的接收对象与有效期。")).toBeTruthy();
-  expect(item("渠道变更通知").getByText("渠道设置或发送许可已变更。请在“提醒与渠道”核对设置，需要验证时另行发送测试。")).toBeTruthy();
+  expect(item("条件失效通知").getByText("接收对象或有效期已不符合发送条件。请检查通知的接收对象与有效期。")).toBeTruthy();
+  expect(item("渠道变更通知").getByText("渠道设置或发送许可已变更。请在“提醒与渠道”检查设置，需要验证时另行发送测试。")).toBeTruthy();
   for (const title of ["正在重试通知", "渠道接收通知", "站内通知", "已用尽尝试通知", "最后尝试失败通知", "条件失效通知", "渠道变更通知"]) {
     expect(item(title).queryByText(/下次尝试|18:01/)).toBeNull();
   }
@@ -138,7 +138,7 @@ it("keeps unknown reasons and statuses honest with original technical detail ins
   expect(unknown.getByText("请刷新记录并查看技术详情。")).toBeTruthy();
   expect(unknown.queryByText("原因尚未识别，请查看技术详情。")).toBeNull();
   expect(unknown.queryByText(/下次尝试|已停止自动重试/)).toBeNull();
-  expect(item("原因缺失通知").getByText("服务端未提供原因，请核对该通知与渠道的记录。")).toBeTruthy();
+  expect(item("原因缺失通知").getByText("服务端未提供原因，请检查该通知与渠道的记录。")).toBeTruthy();
   expect(item("原因缺失通知").queryByText("技术详情", { exact: true })).toBeNull();
   expect(unexpected).toEqual([]);
 });

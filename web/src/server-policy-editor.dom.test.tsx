@@ -344,7 +344,6 @@ it("edits an existing conditional program's default destination and saves only t
     futureEnvelope: { enabled: true },
   });
   expect(sent.ir.topologyRevision).not.toBe("topology-r1");
-  expect(fixture.saveHeaders[0].get("If-Match")).toBe("policy-r1");
   expect(
     fixture.requests.filter((request) => !request.startsWith("GET ")),
   ).toEqual(["PUT /api/server-deployments/policy"]);
@@ -443,7 +442,6 @@ it("edits one supported rule action while preserving unsupported rules, unknown 
   const expected = structuredClone(fixture.deployment.ir.programs[0]);
   expected.rules[1].action = { kind: "forward", ref: "exit" };
   expect(fixture.saved[0].ir.programs).toEqual([expected]);
-  expect(fixture.saveHeaders[0].get("If-Match")).toBe("policy-r1");
   expect(
     fixture.requests.filter((request) => !request.startsWith("GET ")),
   ).toEqual(["PUT /api/server-deployments/policy"]);
@@ -923,7 +921,6 @@ it.each([
   const expected = structuredClone(fixture.deployment.ir.programs[0]);
   expected.rules[1].match = { op: "domain-suffix", value: "changed.invalid", children: [] };
   expect(fixture.saved[0].ir.programs).toEqual([expected]);
-  expect(fixture.saveHeaders[0].get("If-Match")).toBe("policy-r1");
   expect(fixture.requests.filter((request) => !request.startsWith("GET "))).toEqual(["PUT /api/server-deployments/policy"]);
   expect(fixture.unexpected).toEqual([]);
 });
@@ -1032,7 +1029,6 @@ it("edits a connector address and upstream through the policy page while preserv
   await user.click(save);
   await waitFor(() => expect(fixture.saved).toHaveLength(1));
   expect(fixture.saved[0].ir.programs).toEqual([expected]);
-  expect(fixture.saveHeaders[0].get("If-Match")).toBe("policy-r1");
   expect(fixture.requests.filter((request) => !request.startsWith("GET "))).toEqual(["PUT /api/server-deployments/policy"]);
 });
 
@@ -1063,7 +1059,6 @@ it("adds, reorders and confirms removal of supported rules without changing surv
     ...fixture.deployment.ir.programs[0],
     rules: [fixture.deployment.ir.programs[0].rules[0], { id: "rule-1", match: { op: "domain", value: "added.invalid" }, action: { kind: "reject" } }],
   }]);
-  expect(fixture.saveHeaders[0].get("If-Match")).toBe("policy-r1");
 });
 
 it("adds a health-tested server selection group and can route the listener through it", async () => {
@@ -1297,7 +1292,6 @@ it("opens one connection task, discards raw invalid port, then adopts valid fiel
   const expected = structuredClone(fixture.deployment.ir.programs[0]);
   expected.connectors![0].connection.port = 8443;
   expect(fixture.saved[0].ir.programs).toEqual([expected]);
-  expect(fixture.saveHeaders[0].get("If-Match")).toBe("policy-r1");
 });
 
 it("generates a rule identity without colliding with existing rule identities", async () => {
@@ -1360,7 +1354,6 @@ it("adds a connector without selecting it as a destination and removes only the 
   await user.click(within(editor).getByRole("button", { name: "保存草稿" }));
   await waitFor(() => expect(fixture.saved).toHaveLength(1));
   expect(fixture.saved[0].ir.programs).toEqual(fixture.deployment.ir.programs);
-  expect(fixture.saveHeaders[0].get("If-Match")).toBe("policy-r1");
 });
 
 it("offers and creates a sing-box Tailscale endpoint from the policy page", async () => {
@@ -1397,7 +1390,6 @@ it("edits a known nested condition while retaining an unsupported sibling and di
   const expected = structuredClone(fixture.deployment.ir.programs[0]);
   expected.rules[1].match.children![0].value = "changed.invalid";
   expect(fixture.saved[0].ir.programs).toEqual([expected]);
-  expect(fixture.saveHeaders[0].get("If-Match")).toBe("policy-r1");
 });
 
 it("edits and saves an Xray source-CIDR exclusion through the policy form", async () => {
@@ -1424,7 +1416,6 @@ it("edits and saves an Xray source-CIDR exclusion through the policy form", asyn
     match: { op: "not", children: [{ op: "source-ip-cidr", value: "198.51.100.0/24" }] },
     action: { kind: "reject" },
   }]);
-  expect(fixture.saveHeaders[0].get("If-Match")).toBe("policy-r1");
   expect(fixture.unexpected).toEqual([]);
 });
 

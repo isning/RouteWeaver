@@ -8,7 +8,9 @@ import {
 } from "./account-security-backend";
 
 // Public HTTP seams only, with an isolated synthetic owner and two outputs of
-// the SAME profile. Updating a draft must not silently republish either output.
+// the SAME profile. Previewing a template binding does not mutate the profile
+// or outputs; applying updates the profile (and live feed delivery) while
+// preserving per-output stored publication checkpoints until explicitly published.
 export async function templateFollowFixture(
   admin: APIRequestContext,
   owner: APIRequestContext,
@@ -59,8 +61,6 @@ export async function templateFollowFixture(
     data: profile,
   });
   expect(saved.status()).toBe(200);
-  // Derive the allowed origin from a successful non-secret fixture request.
-  // Neither a caller-supplied feed URL nor a redirect may choose a destination.
   const origin = new URL(saved.url()).origin;
   requireLoopback(origin);
   const spec = {
@@ -102,7 +102,31 @@ export async function templateFollowFixture(
   });
   expect(selected.status()).toBe(200);
   const bindingId = (await selected.json()).binding.id;
-  const outputs: { id: string; name: string; feedPath: string }[] = [];
+  async function draft() {
+    const response = await owner.get(`/api/me/profiles/${id}/reveal`);
+    expect(response.status()).toBe(200);
+    return response.json();
+  }
+  async function save(value: Record<string, unknown>) {
+    const { revisionToken, ...nextProfile } = value;
+    expect(typeof revisionToken).toBe("string");
+    expect(revisionToken).not.toBe("");
+    const response = await owner.put(`/api/me/profiles/${id}`, {
+      headers,
+      data: nextProfile,
+    });
+    expect(response.status()).toBe(200);
+  }
+  const personal = await draft();
+  personal.ir.groups[0].name = "Personal group";
+  personal.ir.runtime.mixedPort = 9999;
+  await save(personal);
+  const outputs: {
+    id: string;
+    name: string;
+    feedPath: string;
+    revision: string;
+  }[] = [];
   for (const [key, name] of [
     ["selected", "待更新订阅"],
     ["sibling", "保持不变订阅"],
@@ -115,9 +139,6 @@ export async function templateFollowFixture(
     outputs.push(await response.json());
   }
   async function feed(output: { feedPath: string }) {
-    // Playwright can include bearer URLs in transport diagnostics even with
-    // traces off. Keep delivery reads uninstrumented and never retain the URL,
-    // body, or original transport error in a failure message or error cause.
     let result: { status: number; body: string };
     try {
       const url = new URL(output.feedPath, origin);
@@ -137,28 +158,18 @@ export async function templateFollowFixture(
     expect(result.status, "Synthetic subscription delivery status").toBe(200);
     return result.body;
   }
+  async function comparison(output: { id: string }) {
+    const response = await owner.get(
+      `/api/me/outputs/${output.id}/comparison`,
+    );
+    expect(response.status()).toBe(200);
+    return response.json() as Promise<{
+      id: string;
+      revision: string;
+      draftComparison: { state: string; reason?: string };
+    }>;
+  }
   const before = await Promise.all(outputs.map(feed));
-  async function draft() {
-    const response = await owner.get(`/api/me/profiles/${id}/reveal`);
-    expect(response.status()).toBe(200);
-    return response.json();
-  }
-  async function save(value: Record<string, unknown>) {
-    const { revisionToken, ...profile } = value;
-    expect(typeof revisionToken).toBe("string");
-    expect(revisionToken).not.toBe("");
-    const response = await owner.put(`/api/me/profiles/${id}`, {
-      headers: { ...headers, "If-Match": revisionToken as string },
-      data: profile,
-    });
-    expect(response.status()).toBe(200);
-  }
-  const personal = await draft();
-  personal.ir.groups[0].name = "Personal group";
-  personal.ir.runtime.mixedPort = 9999;
-  await save(personal);
-  // Both upstream and owner edit the same fields. Existing semantics retain
-  // personal overrides while adding the upstream rule; do not invent a merge UI.
   spec.groups[0].name = "Upstream group";
   spec.runtime.mixedPort = 8888;
   spec.rules = [
@@ -176,6 +187,18 @@ export async function templateFollowFixture(
   await publishTemplate(1);
   async function unchanged() {
     expect(await Promise.all(outputs.map(feed))).toEqual(before);
+    const states = await Promise.all(outputs.map(comparison));
+    expect(states[0].revision).toBe(outputs[0].revision);
+    expect(states[1].revision).toBe(outputs[1].revision);
+    expect(states[0].draftComparison.state).toBe("unchanged");
+    expect(states[1].draftComparison.state).toBe("unchanged");
+  }
+  async function checkpointsPending() {
+    const states = await Promise.all(outputs.map(comparison));
+    expect(states[0].revision).toBe(outputs[0].revision);
+    expect(states[1].revision).toBe(outputs[1].revision);
+    expect(states[0].draftComparison.state).toBe("changed");
+    expect(states[1].draftComparison.state).toBe("changed");
   }
   async function inspect() {
     const response = await owner.post(
@@ -200,9 +223,11 @@ export async function templateFollowFixture(
     outputs,
     before,
     feed,
+    comparison,
     draft,
     save,
     unchanged,
+    checkpointsPending,
     inspect,
   };
 }

@@ -92,6 +92,9 @@ const fixtures: Record<string, unknown> = {
   "/state": state,
   "/services": [],
   "/published-routes": [],
+  "/forwarding-paths": [],
+  "/instance-deployments": [],
+  "/nodes": [],
   "/settings": {
     name: "协作平台",
     registration: "invite",
@@ -615,7 +618,7 @@ for (const width of [3440, 2880, 2560, 2304, 1920, 1536, 1440, 1366, 1280, 1024,
       page.getByRole("region", { name: "平台信息", exact: true }),
       linkSection,
     ]);
-    expect((await layout.boundingBox())!.width).toBeLessThanOrEqual(896);
+    expect((await layout.boundingBox())!.width).toBeLessThanOrEqual(1536);
     await page.screenshot({ path: info.outputPath(`context-settings-${width}.png`), fullPage: true });
 
     await editName.click();
@@ -686,7 +689,7 @@ for (const width of [3440, 2880, 2560, 2304, 1920, 1536, 1440, 1366, 1280, 1024,
     const createBox = (await page.getByRole("button", { name: "新建分流配置", exact: true }).boundingBox())!;
     const titleBox = (await page.getByRole("heading", { name: "我的订阅", exact: true }).boundingBox())!;
     expect(titleBox.x).toBeCloseTo(subscriptionPrimary.x, 0);
-    if (width >= 1024) expect(createBox.x + createBox.width).toBeCloseTo(subscriptionPrimary.x + subscriptionPrimary.width, 0);
+    if (width >= 1280) expect(createBox.x + createBox.width).toBeCloseTo(subscriptionPrimary.x + subscriptionPrimary.width, 0);
     const routes = page.getByRole("region", { name: "平台提供的线路 3 条", exact: true });
     await expect(routes).toBeVisible();
     await expect(routes.getByRole("listitem")).toHaveCount(3);
@@ -725,12 +728,12 @@ for (const width of [3440, 2880, 2560, 2304, 1920, 1536, 1440, 1366, 1280, 1024,
     await expect(page.getByRole("tablist")).toHaveCount(1);
     const editor = page.locator(".profile-intent-editor");
     const profilePrimary = (await editor.boundingBox())!;
-    expect(profilePrimary.width).toBeLessThanOrEqual(1280);
+    expect(profilePrimary.width).toBeLessThanOrEqual(1536);
     const editorCanvas = (await editor.locator("..").boundingBox())!;
     expect(profilePrimary.x - editorCanvas.x).toBeCloseTo(editorCanvas.x + editorCanvas.width - profilePrimary.x - profilePrimary.width, 0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-    const profileTitle = (await page.getByRole("heading", { name: profile.name, exact: true }).boundingBox())!;
-    expect(profileTitle.x).toBeCloseTo(profilePrimary.x, 0);
+    const profileHeader = (await page.locator(".profile-editor-heading").boundingBox())!;
+    expect(profileHeader.x).toBeCloseTo(profilePrimary.x, 0);
     const inspect = (await page.getByRole("button", { name: "检查发布", exact: true }).boundingBox())!;
     if (width >= 1024) expect(inspect.x + inspect.width).toBeCloseTo(profilePrimary.x + profilePrimary.width, 0);
     await expect(page.getByText("2 个有效连接", { exact: true })).toBeVisible();
@@ -751,11 +754,11 @@ for (const width of [3440, 2880, 2560, 2304, 1920, 1536, 1440, 1366, 1280, 1024,
       await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
       await settleSectionNavigation(page);
       expect(await page.evaluate(() => window.scrollY)).toBe(0);
-      const title = (await page.getByRole("heading", { name: profile.name, exact: true }).boundingBox())!;
-      const actions = (await page.locator(".profile-publish-action").boundingBox())!;
       const name = (await page.getByRole("textbox", { name: "配置名称", exact: true }).boundingBox())!;
-      expect(title.y + title.height).toBeLessThanOrEqual(actions.y);
-      expect(actions.y + actions.height).toBeLessThanOrEqual(name.y);
+      const actions = (await page.locator(".profile-publish-action").boundingBox())!;
+      const contentTabs = (await page.getByRole("tablist", { name: "配置内容", exact: true }).boundingBox())!;
+      expect(name.y + name.height).toBeLessThanOrEqual(actions.y + 4);
+      expect(actions.y + actions.height).toBeLessThanOrEqual(contentTabs.y);
       await page.screenshot({ path: info.outputPath(`context-profile-initial-viewport-${width}.png`) });
     }
     const profileHistory = await page.evaluate(() => ({ hash: location.hash, length: history.length }));
@@ -797,7 +800,7 @@ for (const width of [3440, 2880, 2560, 2304, 1920, 1536, 1440, 1366, 1280, 1024,
     expect(saveBox.y + saveBox.height).toBeLessThanOrEqual(strip.y);
     const capabilities = page.getByRole("group", { name: "客户端网络能力", exact: true });
     const rows = capabilities.locator(":scope > .runtime-setting-row");
-    await expect(rows).toHaveCount(3);
+    await expect(rows).toHaveCount(4);
     const rhythm = await rows.evaluateAll(elements => elements.map(el => {
       const box = el.getBoundingClientRect();
       const title = el.querySelector("h3")!;
@@ -817,24 +820,25 @@ for (const width of [3440, 2880, 2560, 2304, 1920, 1536, 1440, 1366, 1280, 1024,
     // Tailwind divide-y uses each preceding row's bottom border.
     await expect(rows.nth(0)).toHaveCSS("border-bottom-width", "1px");
     await expect(rows.nth(1)).toHaveCSS("border-bottom-width", "1px");
+    await expect(rows.nth(2)).toHaveCSS("border-bottom-width", "1px");
     await page.screenshot({ path: info.outputPath(`context-profile-runtime-focus-${width}.png`) });
     const dnsToggle = capabilities.getByRole("switch", { name: "启用 DNS", exact: true });
     await dnsToggle.focus();
     await page.keyboard.press("Space");
     await expect(dnsToggle).toBeChecked();
     await expect(dnsToggle).toBeFocused();
-    await expect(rows.nth(0).getByRole("textbox", { name: "DNS 服务器 1", exact: true })).toHaveValue("1.1.1.1");
+    await expect(rows.nth(1).getByRole("textbox", { name: "DNS 服务器 1", exact: true })).toHaveValue("1.1.1.1");
     const tunToggle = capabilities.getByRole("switch", { name: "启用 TUN", exact: true });
     await tunToggle.click();
-    await expect(rows.nth(2).getByRole("checkbox", { name: "自动配置路由", exact: true })).toBeChecked();
+    await expect(rows.nth(3).getByRole("checkbox", { name: "自动配置路由", exact: true })).toBeChecked();
     await settledTask(capabilities);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     await capabilities.screenshot({ path: info.outputPath(`context-profile-runtime-expanded-${width}.png`) });
     await tunToggle.click();
-    await expect(rows.nth(2).getByRole("checkbox", { name: "自动配置路由", exact: true })).toHaveCount(0);
+    await expect(rows.nth(3).getByRole("checkbox", { name: "自动配置路由", exact: true })).toHaveCount(0);
     await expect(tunToggle).toBeFocused();
     await dnsToggle.click();
-    await expect(rows.nth(0).getByRole("textbox", { name: "DNS 服务器 1", exact: true })).toHaveCount(0);
+    await expect(rows.nth(1).getByRole("textbox", { name: "DNS 服务器 1", exact: true })).toHaveCount(0);
     await page.locator(".profile-intent-task").evaluate(el => el.scrollIntoView({ block: "start" }));
     await settleSectionNavigation(page);
     await expect(page.getByRole("region", { name: "连接与流量", exact: true })).toBeVisible();
@@ -861,7 +865,7 @@ for (const width of [1536, 1920, 2560, 3440]) {
       await page.goto("/#settings", { waitUntil: "domcontentloaded" });
       await expect(page.getByRole("status", { name: "正在打开页面", exact: true })).toBeVisible();
       const frame = page.locator(".platform-settings-page");
-      const tabs = frame.getByRole("tablist", { name: "平台设置分类" });
+      const tabs = frame.getByRole("tablist", { name: "平台设置分类", includeHidden: true });
       const measure = async () => {
         const box = (await frame.boundingBox())!;
         const rail = (await tabs.boundingBox())!;
@@ -902,7 +906,7 @@ test("platform settings tabs and task share a contained column across desktop wi
     const [frameBox, tabsBox, formBox] = await Promise.all([
       frame.boundingBox(), tabs.boundingBox(), form.boundingBox(),
     ]);
-    expect(frameBox!.width).toBeLessThanOrEqual(896);
+    expect(frameBox!.width).toBeLessThanOrEqual(1536);
     expect(formBox!.x).toBeCloseTo(frameBox!.x, 0);
     expect(formBox!.width).toBeCloseTo(frameBox!.width, 0);
     expect(tabsBox!.y + tabsBox!.height).toBeLessThanOrEqual(formBox!.y);
@@ -1027,8 +1031,7 @@ for (const width of [320, 390, 768, 1440, 1920, 2048, 3440]) {
       const host = page.locator(".route-content");
       const content = (await host.boundingBox())!;
       const main = (await page.locator("#main").boundingBox())!;
-      const wideTable = ["sources", "collections", "resources", "activity", "published-routes"].includes(route);
-      const maximum = route === "fleet" ? 1280 : wideTable ? 1600 : 1152;
+      const maximum = 1536;
       const gutter = width < 640 ? 16 : 24;
       expect(content.width).toBeCloseTo(Math.min(maximum, main.width - gutter * 2), 0);
       expect(content.x - main.x).toBeGreaterThanOrEqual(gutter - 1);
@@ -1050,10 +1053,9 @@ for (const width of [320, 390, 768, 1440, 1920, 2048, 3440]) {
         }
       }
       if (route === "published-routes") {
-        const action = page.getByRole("link", { name: "创建转发路径", exact: true });
+        const action = page.getByRole("button", { name: "新建线路", exact: true });
         await expect(action).toHaveCount(1);
-        await expect(action).toHaveAttribute("href", "#routes");
-        await expect(page.getByText("需先建立服务器转发路径。", { exact: true })).toBeVisible();
+        await expect(page.getByText("暂无线路", { exact: true })).toBeVisible();
       }
       await page.screenshot({ path: info.outputPath(`route-width-${route}-${width}.png`), fullPage: true });
     }

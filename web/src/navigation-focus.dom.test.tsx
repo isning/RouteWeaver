@@ -217,7 +217,6 @@ it.each([false, true])(
     const field = await screen.findByLabelText("平台名称");
     fireEvent.change(field, { target: { value: "Retained settings draft" } });
     const nav = await task.open();
-    await userEvent.click(within(nav).getByText("订阅素材", { exact: true }));
     const chosen = within(nav).getByRole("button", { name: "规则资源" });
     await userEvent.click(chosen);
     const review = await screen.findByRole("alertdialog", {

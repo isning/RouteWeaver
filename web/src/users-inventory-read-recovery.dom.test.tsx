@@ -68,7 +68,7 @@ it("retains the searched page after a dependent read fails and fences row tasks 
   expect((screen.getByRole("textbox", { name: "搜索用户" }) as HTMLInputElement).value).toBe("Member");
   expect(screen.getByRole("button", { name: "Member 10" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Member 00" })).toBeNull();
-  await screen.findByText("暂时无法核对用户");
+  await screen.findByText("暂时无法加载用户");
   expect((screen.getByRole("button", { name: "Member 10" }) as HTMLButtonElement).disabled).toBe(true);
   expect(screen.queryByRole("button", { name: "Member 00" })).toBeNull();
   const actions = within(screen.getByRole("group", { name: "Member 10 的操作" }));
@@ -78,7 +78,7 @@ it("retains the searched page after a dependent read fails and fences row tasks 
   expect(task.requests.some(request => request.includes("/entries"))).toBe(false);
   const release = task.hold();
   await userEvent.click(screen.getByRole("button", { name: "重试用户列表" }));
-  await screen.findByText("正在核对用户…");
+  await screen.findByText("正在刷新用户…");
   expect((actions.getByRole("button", { name: "平台入口" }) as HTMLButtonElement).disabled).toBe(true);
   task.recover();
   await act(async () => { release(json([])); });
@@ -136,7 +136,7 @@ it("keeps cached zero users unknown while offline until the inventory is reconci
   await screen.findByText("暂无用户");
   act(() => onlineManager.setOnline(false));
   act(() => { void task.client.invalidateQueries({ queryKey: ["admin-state"] }); });
-  await screen.findByText("等待网络连接后核对用户。");
+  await screen.findByText("等待网络连接后刷新用户。");
   expect(screen.queryByText("暂无用户")).toBeNull();
   act(() => onlineManager.setOnline(true));
   expect(await screen.findByText("暂无用户")).toBeTruthy();
@@ -149,7 +149,7 @@ it("disables an already-open row menu when the inventory read loses authority", 
   await screen.findByRole("menuitem", { name: "编辑用户" });
   task.fail();
   await act(async () => { await task.client.invalidateQueries({ queryKey: ["admin-state"] }); });
-  await screen.findByText("暂时无法核对用户");
+  await screen.findByText("暂时无法加载用户");
   const edit = screen.getByRole("menuitem", { name: "编辑用户" });
   expect(edit.getAttribute("aria-disabled")).toBe("true");
   await userEvent.click(edit);
@@ -164,7 +164,7 @@ it("opens the recovered page-two user's own authorization context without writes
   await screen.findByRole("button", { name: "Member 10" });
   task.fail();
   await act(async () => { await task.client.invalidateQueries({ queryKey: ["admin-state"] }); });
-  await screen.findByText("暂时无法核对用户");
+  await screen.findByText("暂时无法加载用户");
   task.recover();
   await userEvent.click(screen.getByRole("button", { name: "重试用户列表" }));
   await waitFor(() => expect((screen.getByRole("button", { name: "更多操作 Member 10" }) as HTMLButtonElement).disabled).toBe(false));
@@ -191,7 +191,7 @@ it("keeps the users retry keyboard-owned while one read settles and hands succes
   const before = task.requests.filter(request => request === "GET /api/services").length;
   let release = task.hold();
   act(() => { retry.focus(); retry.click(); retry.click(); });
-  await screen.findByText("正在核对用户…");
+  await screen.findByText("正在刷新用户…");
   expect(retry).toHaveProperty("disabled", false);
   expect(retry.getAttribute("aria-disabled")).toBe("true");
   expect(retry.getAttribute("aria-busy")).toBe("true");
@@ -211,7 +211,7 @@ it("keeps the users retry keyboard-owned while one read settles and hands succes
   expect(retry.getAttribute("aria-busy")).not.toBe("true");
   release = task.hold();
   await user.keyboard("{Enter}");
-  await screen.findByText("正在核对用户…");
+  await screen.findByText("正在刷新用户…");
   task.recover();
   await act(async () => release(json([])));
   await waitFor(() => expect(screen.queryByRole("button", { name: "重试用户列表" })).toBeNull());
@@ -231,7 +231,7 @@ it.each([200, 503])("does not take a newer search or dialog focus when a users r
   for (const owner of ["search", "dialog"]) {
     const release = task.hold();
     await user.click(await screen.findByRole("button", { name: "重试用户列表" }));
-    await screen.findByText("正在核对用户…");
+    await screen.findByText("正在刷新用户…");
     if (owner === "search") {
       await user.tab();
       expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "搜索用户" }));
@@ -244,7 +244,7 @@ it.each([200, 503])("does not take a newer search or dialog focus when a users r
     expect(focused).not.toBe(document.body);
     task.recover();
     await act(async () => release(status === 200 ? json([]) : json({ detail: "Retry still unavailable" }, 503)));
-    await waitFor(() => expect(screen.queryByText("正在核对用户…")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("正在刷新用户…")).toBeNull());
     expect(document.activeElement).toBe(focused);
     expect(screen.getByRole("textbox", { name: "搜索用户", hidden: owner === "dialog" })).toHaveProperty("value", "Member 01");
     if (owner === "dialog") {
@@ -268,7 +268,7 @@ it("keeps the focused users retry queued offline without restarting its read on 
   const release = task.hold();
   act(() => onlineManager.setOnline(false));
   await user.click(retry);
-  await screen.findByText("等待网络连接后核对用户。");
+  await screen.findByText("等待网络连接后刷新用户。");
   expect(document.activeElement).toBe(retry);
   expect(retry).toHaveProperty("disabled", false);
   expect(retry.getAttribute("aria-disabled")).toBe("true");
@@ -276,7 +276,7 @@ it("keeps the focused users retry queued offline without restarting its read on 
   expect(task.requests.filter(request => request === "GET /api/services")).toHaveLength(before);
   expect(screen.getByRole("button", { name: "Member 00" })).toHaveProperty("disabled", true);
   act(() => onlineManager.setOnline(true));
-  await screen.findByText("正在核对用户…");
+  await screen.findByText("正在刷新用户…");
   expect(document.activeElement).toBe(retry);
   await user.keyboard("{Enter}");
   expect(task.requests.filter(request => request === "GET /api/services")).toHaveLength(before + 1);

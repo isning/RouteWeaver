@@ -69,12 +69,12 @@ it("retains source search and known identities after failed refresh while indepe
   expect(screen.getByRole("button", { name: /^Known source A 文本导入$/ })).toBeTruthy();
   expect(screen.getByRole("button", { name: /^Known source B 文本导入$/ })).toBeTruthy();
   expect(screen.getByRole("textbox", { name: "搜索来源" })).toHaveProperty("value", "Known");
-  expect(screen.getByText("显示上次读取的来源，请重试以核对最新状态。")).toBeTruthy();
+  expect(screen.getByText("显示上次读取的来源，请重试以检查最新状态。")).toBeTruthy();
   expect(screen.getByRole("button", { name: "应用更新 Known source A" })).toHaveProperty("disabled", true);
   expect(screen.getByRole("button", { name: "查看变化" })).toHaveProperty("disabled", true);
   await userEvent.click(screen.getByRole("button", { name: /^Known source A 文本导入$/ }));
   const detail = within(await screen.findByRole("dialog", { name: "Known source A" }));
-  expect(detail.getByText("显示上次读取的来源，请重试以核对最新状态。")).toBeTruthy();
+  expect(detail.getByText("显示上次读取的来源，请重试以检查最新状态。")).toBeTruthy();
   expect(detail.getByRole("button", { name: "应用更新 Known source A" })).toHaveProperty("disabled", true);
   expect(detail.getByRole("button", { name: "用此来源新建分流配置" })).toHaveProperty("disabled", true);
   await userEvent.keyboard("{Escape}");
@@ -109,10 +109,10 @@ it("retains source search and known identities after failed refresh while indepe
   held = new Promise<Response>((resolve) => { finish = resolve; });
   act(() => onlineManager.setOnline(false));
   await userEvent.click(screen.getByRole("button", { name: "重试来源列表" }));
-  await screen.findByText("等待网络连接后核对来源列表。");
+  await screen.findByText("等待网络连接后刷新来源列表。");
   expect(screen.getByRole("button", { name: "应用更新 Known source A" })).toHaveProperty("disabled", true);
   act(() => onlineManager.setOnline(true));
-  await screen.findByText("正在核对来源列表…");
+  await screen.findByText("正在刷新来源列表…");
   const retry = screen.getByRole("button", { name: "重试来源列表" });
   expect(retry).toHaveProperty("disabled", false);
   expect(retry.getAttribute("aria-busy")).toBe("true");
@@ -140,7 +140,7 @@ it("does not describe an initial failed source read as cached inventory or an em
   expect(screen.queryByText("暂无订阅来源")).toBeNull();
   await act(async () => finish(json({ error: "Initial sources unavailable" }, 503)));
   await screen.findByText("Initial sources unavailable");
-  expect(screen.queryByText("显示上次读取的来源，请重试以核对最新状态。")).toBeNull();
+  expect(screen.queryByText("显示上次读取的来源，请重试以检查最新状态。")).toBeNull();
   expect(screen.queryByText("暂无订阅来源")).toBeNull();
   initial = false;
   await userEvent.click(screen.getByRole("button", { name: "重试" }));

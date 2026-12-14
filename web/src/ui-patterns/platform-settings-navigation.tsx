@@ -18,7 +18,7 @@ export function PlatformSettingsTabList({
 }) {
   return (
     <div className="border-b">
-      <ScrollableTabsList aria-label="平台设置分类" variant="line" className="gap-5 px-0">
+      <ScrollableTabsList aria-label="平台设置分类" variant="line" className="gap-2.5 sm:gap-5 px-0">
         {platformSettingsTabs.map((tab) => (
           <TabsTrigger key={tab.key} value={tab.key} disabled={disabled}>
             {tab.label}

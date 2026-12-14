@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -623,5 +624,166 @@ func TestUnifiedForwardingPathSubscriptionIndependentMeteringAndCascadeRevoke(t 
 	_ = f.s.Get("forwarding-paths", "fp-unified", &fpAfterCascade)
 	if len(fpAfterCascade.Hops[0].Principals) != 0 {
 		t.Fatalf("expected 0 principals on ForwardingPath after base grant cascade revocation, got %+v", fpAfterCascade.Hops[0].Principals)
+	}
+}
+
+func TestUnifiedForwardingPathRotationReconcileAndAdminIsolationInvariants(t *testing.T) {
+	f := newPathFixture(t)
+	alice := inviteClient(t, f.s, f.srv, "fp-rot-reconcile-user")
+	f.addEndpoint(t, domain.ManagedEndpoint{
+		ID: "ep-fp-rot-1", Name: "FP Rot VLESS 1", InstanceID: "core-us", Authentication: "principals",
+		Connection: domain.Connection{Protocol: "vless", Host: "127.0.0.1", Port: 19444},
+	})
+	f.addEndpoint(t, domain.ManagedEndpoint{
+		ID: "ep-fp-rot-2", Name: "FP Rot VLESS 2", InstanceID: "core-us", Authentication: "principals",
+		Connection: domain.Connection{Protocol: "vless", Host: "127.0.0.1", Port: 19445},
+	})
+	f.call(t, "POST", "forwarding-paths", map[string]any{
+		"id": "fp-rot", "name": "Rotation FP", "enabled": true, "exposure": "public",
+		"publicHost": "127.0.0.1", "publicPort": 19444,
+		"hops": []map[string]any{{"kind": "managed", "endpointId": "ep-fp-rot-1"}},
+	}, 200)
+
+	routeIDs := []string{"fp-rot"}
+	_ = f.s.Put("entitlements", alice.id, map[string]any{
+		"userId":           alice.id,
+		"startsAt":         time.Now().Add(-time.Hour),
+		"routeIdsOverride": routeIDs,
+		"cycle":            map[string]any{"mode": "none", "timezone": "UTC+8"},
+	})
+
+	baseRes := f.call(t, "POST", "forwarding-paths/fp-rot/principals", map[string]any{
+		"accountId":         alice.id,
+		"credentialVersion": "v1",
+	}, 201)
+	baseEntryID := baseRes["entryId"].(string)
+	prev := f.call(t, "GET", "instance-deployments/core-us/preview", nil, 200)
+	f.call(t, "POST", "instance-deployments/deploy", map[string]any{
+		"operationId":          "op-fp-rot-base",
+		"leaseSeconds":         300,
+		"accessAllowed":        true,
+		"quotaCertain":         true,
+		"expectedFingerprints": map[string]string{"core-us": prev["fingerprint"].(string)},
+	}, 200)
+	f.observeCurrentDesired(t, "core-us")
+
+	prof := map[string]any{
+		"id":               "prof-fp-rot",
+		"name":             "Rotation Profile",
+		"platformEntryIds": []string{baseEntryID},
+		"target":           render.Target{AdapterID: "mihomo", Version: render.MihomoVersion},
+		"mode":             "nodes-only",
+		"ir":               map[string]any{"id": "prof-fp-rot", "name": "Rotation Profile", "defaultAction": map[string]any{"kind": "direct"}},
+	}
+	if code, _, raw := req(t, alice.c, "POST", f.srv.URL+"/api/me/profiles", alice.csrf, prof); code != 200 {
+		t.Fatalf("save profile failed: %d %s", code, raw)
+	}
+	code, sub, raw := req(t, alice.c, "POST", f.srv.URL+"/api/me/outputs", alice.csrf, map[string]any{
+		"id": "sub-rot", "name": "Phone Rot", "profileId": "prof-fp-rot",
+	})
+	if code != 201 {
+		t.Fatalf("create output failed: %d %s", code, raw)
+	}
+	feedPath := sub["feedPath"].(string)
+
+	var outBefore httpapi.Output
+	if err := f.s.TenantGet(alice.id, "outputs", "sub-rot", &outBefore); err != nil {
+		t.Fatal(err)
+	}
+	subGrantV1ID := outBefore.Attribution.Grants[baseEntryID]
+	var baseGrantV1, subGrantV1 httpapi.PublicEntryGrant
+	_ = f.s.TenantGet(alice.id, "platform-entries", baseEntryID, &baseGrantV1)
+	_ = f.s.TenantGet(alice.id, "platform-entries", subGrantV1ID, &subGrantV1)
+
+	// 1. Admin views hide internal out_*/og_* sub-grants and reject direct reveal/delete on og_*.
+	fpView := f.call(t, "GET", "forwarding-paths/fp-rot", nil, 200)
+	hop0View := fpView["hops"].([]any)[0].(map[string]any)
+	principalsView, _ := hop0View["principals"].([]any)
+	if fpView["principalCount"] != float64(1) || len(principalsView) != 1 {
+		t.Fatalf("expected GET /api/forwarding-paths/fp-rot to hide sub-grant principals and show 1 base principal, got count=%v principals=%#v", fpView["principalCount"], principalsView)
+	}
+	adminCode, _, adminEntriesRaw := req(t, operatorClient(), "GET", f.srv.URL+"/api/users/"+alice.id+"/entries", "", nil)
+	if adminCode != 200 || strings.Contains(adminEntriesRaw, subGrantV1ID) {
+		t.Fatalf("expected GET /api/users/{id}/entries to hide internal sub-grant %s: %d %s", subGrantV1ID, adminCode, adminEntriesRaw)
+	}
+	if c, _, r := req(t, operatorClient(), "GET", f.srv.URL+"/api/users/"+alice.id+"/entries/"+subGrantV1ID+"/reveal", "", nil); c != 409 {
+		t.Fatalf("expected 409 revealing internal sub-grant, got %d %s", c, r)
+	}
+	if c, _, r := req(t, operatorClient(), "DELETE", f.srv.URL+"/api/users/"+alice.id+"/entries/"+subGrantV1ID, "", nil); c != 409 {
+		t.Fatalf("expected 409 deleting internal sub-grant directly, got %d %s", c, r)
+	}
+
+	// 2. Admin PUT /api/forwarding-paths/fp-rot preserves Hop 0 principals without preserveExistingSecrets,
+	// while rejecting Hop 0 endpoint replacement or public -> internal downgrade when active grants exist.
+	f.call(t, "PUT", "forwarding-paths/fp-rot", map[string]any{
+		"id": "fp-rot", "name": "Rotation FP Renamed", "enabled": true, "exposure": "public",
+		"publicHost": "127.0.0.1", "publicPort": 19444,
+		"hops": []map[string]any{{"kind": "managed", "endpointId": "ep-fp-rot-1"}},
+	}, 200)
+	var fpStored domain.ForwardingPath
+	_ = f.s.Get("forwarding-paths", "fp-rot", &fpStored)
+	if len(fpStored.Hops[0].Principals) != 2 {
+		t.Fatalf("expected PUT /api/forwarding-paths/fp-rot to preserve both active Hop 0 principals, got %d", len(fpStored.Hops[0].Principals))
+	}
+	f.call(t, "PUT", "forwarding-paths/fp-rot", map[string]any{
+		"id": "fp-rot", "name": "Rotation FP Renamed", "enabled": true, "exposure": "public",
+		"publicHost": "127.0.0.1", "publicPort": 19445,
+		"hops": []map[string]any{{"kind": "managed", "endpointId": "ep-fp-rot-2"}},
+	}, 409)
+	f.call(t, "PUT", "forwarding-paths/fp-rot", map[string]any{
+		"id": "fp-rot", "name": "Rotation FP Renamed", "enabled": true, "exposure": "internal",
+		"hops": []map[string]any{{"kind": "managed", "endpointId": "ep-fp-rot-1"}},
+	}, 409)
+
+	// 3. Admin rotates base credential (v1 -> v2): read-only preview succeeds without mutating Output,
+	// and live /feed/{token} auto-reconciles to a fresh v2 sub-grant without ever leaking the base UUID.
+	f.call(t, "POST", "forwarding-paths/fp-rot/principals", map[string]any{
+		"accountId":         alice.id,
+		"entryId":           baseEntryID,
+		"credentialVersion": "v2",
+	}, 201)
+	var baseGrantV2 httpapi.PublicEntryGrant
+	_ = f.s.TenantGet(alice.id, "platform-entries", baseEntryID, &baseGrantV2)
+
+	if c, _, r := req(t, alice.c, "POST", f.srv.URL+"/api/me/profiles/prof-fp-rot/preview", alice.csrf, map[string]any{
+		"outputId": "sub-rot",
+		"target":   render.Target{AdapterID: "mihomo", Version: render.MihomoVersion},
+		"mode":     "nodes-only",
+	}); c != 200 {
+		t.Fatalf("read-only preview after base credential rotation failed: %d %s", c, r)
+	}
+	var outAfterPreview httpapi.Output
+	_ = f.s.TenantGet(alice.id, "outputs", "sub-rot", &outAfterPreview)
+	if outAfterPreview.Attribution.Grants[baseEntryID] != subGrantV1ID {
+		t.Fatalf("read-only preview unexpectedly mutated output attribution: %+v", outAfterPreview.Attribution)
+	}
+
+	feedCode, _, feedRaw := req(t, http.DefaultClient, "GET", f.srv.URL+feedPath, "", nil)
+	if feedCode != 200 {
+		t.Fatalf("live feed after base rotation failed: %d %s", feedCode, feedRaw)
+	}
+	var outAfterFeed httpapi.Output
+	_ = f.s.TenantGet(alice.id, "outputs", "sub-rot", &outAfterFeed)
+	subGrantV2ID := outAfterFeed.Attribution.Grants[baseEntryID]
+	if subGrantV2ID == "" || subGrantV2ID == subGrantV1ID {
+		t.Fatalf("expected live feed reconciliation to mint fresh v2 sub-grant, got %q (was %q)", subGrantV2ID, subGrantV1ID)
+	}
+	var subGrantV2 httpapi.PublicEntryGrant
+	_ = f.s.TenantGet(alice.id, "platform-entries", subGrantV2ID, &subGrantV2)
+	_ = f.s.TenantGet(alice.id, "platform-entries", subGrantV1ID, &subGrantV1)
+	if !subGrantV1.Revoked {
+		t.Fatalf("expected superseded sub-grant %s marked revoked after reconciliation", subGrantV1ID)
+	}
+	if !strings.Contains(feedRaw, subGrantV2.Connection.UUID) || strings.Contains(feedRaw, baseGrantV2.Connection.UUID) || strings.Contains(feedRaw, subGrantV1.Connection.UUID) {
+		t.Fatalf("expected feed to contain only fresh sub-grant UUID %s (never base %s or old %s): %s", subGrantV2.Connection.UUID, baseGrantV2.Connection.UUID, subGrantV1.Connection.UUID, feedRaw)
+	}
+
+	// 4. Revoking the base grant fails closed on both /access (409) and /feed/{token} (403).
+	f.call(t, "DELETE", "users/"+alice.id+"/entries/"+baseEntryID, nil, 200)
+	if c, _, r := req(t, alice.c, "GET", f.srv.URL+"/api/me/outputs/sub-rot/access", "", nil); c != 409 {
+		t.Fatalf("expected 409 on /access after base grant revocation, got %d %s", c, r)
+	}
+	if c, _, r := req(t, http.DefaultClient, "GET", f.srv.URL+feedPath, "", nil); c != 403 {
+		t.Fatalf("expected 403 on /feed/{token} after base grant revocation, got %d %s", c, r)
 	}
 }

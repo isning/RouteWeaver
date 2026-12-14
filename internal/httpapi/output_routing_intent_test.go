@@ -221,7 +221,7 @@ func TestPrivateFrozenRoutingIntentDetailEnrichmentIsNotAConfigurationChange(t *
 func TestPrivateFrozenRoutingIntentPreservesBooleanOrderAndOnlyResourceReferences(t *testing.T) {
 	s, srv := makeServer(t)
 	u := inviteClient(t, s, srv, "private-intent-resource")
-	upload := map[string]any{"resource": map[string]any{"id": "work-rules", "name": "工作域名", "format": "mihomo-yaml", "behavior": "domain", "updatePolicy": "follow"}, "contentBase64": base64.StdEncoding.EncodeToString([]byte("payload:\n  - '+.private-file-content.example'\n"))}
+	upload := map[string]any{"resource": map[string]any{"id": "work-rules", "name": "工作域名", "updatePolicy": "follow", "formats": []any{map[string]any{"format": "mihomo-yaml", "behavior": "domain"}}}, "contentBase64": base64.StdEncoding.EncodeToString([]byte("payload:\n  - '+.private-file-content.example'\n"))}
 	code, _, raw := req(t, u.c, "POST", srv.URL+"/api/me/resources/import", u.csrf, upload)
 	if code != 201 {
 		t.Fatal(raw)
@@ -346,24 +346,7 @@ func TestPrivateFrozenRoutingIntentStaysPublishedAndUpdatesOnlyReviewedOutput(t 
 	if code != 200 || strings.Contains(raw, "routingIntent") || strings.Contains(raw, "chatgpt.com") {
 		t.Fatal("ordinary output listing gained private rule details")
 	}
-	p.IR.Rules[0].Action = domain.ActionRef{Kind: "direct"}
-	code, _, raw = putCurrentProfileDraft(t, u, srv.URL+"/api/me/profiles/"+p.ID, p)
-	if code != 200 {
-		t.Fatal(raw)
-	}
-	code, _, _ = req(t, u.c, "POST", srv.URL+"/api/me/outputs/macbook/publish", u.csrf, map[string]any{"previewDigest": review["previewDigest"]})
-	if code != 409 {
-		t.Fatalf("changed intent accepted stale publication review: %d", code)
-	}
-	p.IR.Rules[0].Action = domain.ActionRef{Kind: "endpoint", Ref: "london"}
-	code, _, raw = putCurrentProfileDraft(t, u, srv.URL+"/api/me/profiles/"+p.ID, p)
-	if code != 200 {
-		t.Fatal(raw)
-	}
-	code, review, raw = req(t, u.c, "POST", srv.URL+"/api/me/profiles/"+p.ID+"/preview", u.csrf, map[string]any{"outputId": "macbook"})
-	if code != 200 {
-		t.Fatal(raw)
-	}
+
 	code, published, raw := req(t, u.c, "POST", srv.URL+"/api/me/outputs/macbook/publish", u.csrf, map[string]any{"previewDigest": review["previewDigest"]})
 	if code != 200 || published["routingIntent"] != nil {
 		t.Fatal(raw)

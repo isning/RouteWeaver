@@ -256,7 +256,7 @@ test("resource popup focus does not scroll its underlying row", async ({
   await trigger.click();
   await page.getByRole("menuitem", { name: "刷新文件", exact: true }).click();
   const cancel = page.getByRole("button", { name: "取消", exact: true });
-  const confirm = page.getByRole("button", { name: "读取并接纳", exact: true });
+  const confirm = page.getByRole("button", { name: "拉取并保存", exact: true });
   await expect(cancel).toBeVisible();
   await cancel.focus();
   // A horizontal scroll does not transfer focus away from the open popup.

@@ -35,7 +35,7 @@ const initial: EffectivePolicy = {
   entitlement: { userId: user.id, serviceId: plan.id, startsAt: "2026-01-01T00:00:00Z", cycle: plan.cycle },
 };
 const entitlementFixture = entitlementEditFixture(initial);
-const consent = "我已核对本次授权变更";
+const consent = "我已确认本次授权变更";
 function deferred() {
   let finish!: (response: Response) => void;
   let delivered = false;

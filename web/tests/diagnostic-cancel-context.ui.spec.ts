@@ -186,7 +186,7 @@ for (const width of [320, 390, 1440]) {
     await detail.getByRole("button", { name: "刷新结果", exact: true }).click();
     await expect(
       detail.getByText(
-        "最新列表尚未确认该次测试的状态，以下保留上次确认的记录。请刷新结果核对。",
+        "最新列表尚未确认该次测试的状态，以下保留上次确认的记录。请刷新查看结果。",
         { exact: true },
       ),
     ).toBeVisible();

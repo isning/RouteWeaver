@@ -63,7 +63,7 @@ func TestActionsCompareBoundedCollectionsAndMissingReferences(t *testing.T) {
 	if err := s.TenantPut(owner.id, "sources", source.ID, source); err != nil {
 		t.Fatal(err)
 	}
-	read("output-changed", false)
+	read("", false)
 	// Removing a selected endpoint reports the existing typed repair failure.
 	source.Snapshot.Endpoints = nil
 	if err := s.TenantPut(owner.id, "sources", source.ID, source); err != nil {
@@ -107,7 +107,7 @@ func TestActionsCompareBoundedCollectionsAndMissingReferences(t *testing.T) {
 	if err := s.TenantPut(owner.id, "collections", collection.ID, collection); err != nil {
 		t.Fatal(err)
 	}
-	read("output-changed", false) // exactly 16 sources / 256 endpoints
+	read("", false) // exactly 16 sources / 256 endpoints
 	collection.Sources = append(collection.Sources, domain.CollectionSource{SourceID: "source"})
 	if err := s.TenantPut(owner.id, "collections", collection.ID, collection); err != nil {
 		t.Fatal(err)

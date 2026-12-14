@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/netip"
 	"path"
+	"reflect"
 	"routeweaver/internal/domain"
 	"slices"
 	"strconv"
@@ -1095,6 +1096,9 @@ func validateListenerFallbacks(endpoint domain.ManagedEndpoint, instance domain.
 }
 
 func validateServerTLS(p domain.ServerProgram) error {
+	if p.TLS != nil && reflect.DeepEqual(*p.TLS, domain.ServerTLSOptions{}) {
+		p.TLS = nil
+	}
 	c := p.Listener.Connection
 	if p.Listener.HasTLSCertificateProvider() {
 		if c.TLS == nil || !c.TLS.Enabled || c.TLS.Reality != nil || p.Listener.Reality != nil {
