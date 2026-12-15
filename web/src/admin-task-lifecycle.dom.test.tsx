@@ -303,39 +303,6 @@ it("protects user edits from Escape dismissal", async () => {
   ).toBe("Unsaved user");
 });
 
-it("protects legacy route edits on drawer close", async () => {
-  fixture();
-  mount(<AdminPage page="legacy-routes" />);
-  await userEvent.click(
-    await screen.findByRole("button", { name: /^Example legacy route/ }),
-  );
-  const dialog = await screen.findByRole("region", {
-    name: "编辑链路配置 Example legacy route",
-  });
-  fireEvent.change(
-    within(dialog).getByRole("textbox", { name: "链路配置名称" }),
-    {
-      target: { value: "Unsaved route" },
-    },
-  );
-  await userEvent.click(
-    within(dialog).getByRole("button", { name: "返回" }),
-  );
-  const review = await screen.findByRole("alertdialog", {
-    name: "放弃未保存的链路配置修改？",
-  });
-  await userEvent.click(
-    within(review).getByRole("button", { name: "继续编辑" }),
-  );
-  expect(
-    (
-      within(dialog).getByRole("textbox", {
-        name: "链路配置名称",
-      }) as HTMLInputElement
-    ).value,
-  ).toBe("Unsaved route");
-});
-
 it("locks endpoint dismissal while saving, preserves failed input and allows a successful retry", async () => {
   let release!: (response: Response) => void;
   const pending = new Promise<Response>((resolve) => {
@@ -623,17 +590,6 @@ it("distinguishes editable link configuration from published network routes in n
   expect(
     within(navigation).queryByRole("button", { name: "链路配置预览" }),
   ).toBeNull();
-  await nav("历史兼容", "链路配置");
-  await screen.findByRole("heading", { name: "链路配置" });
-  await userEvent.click(screen.getByRole("button", { name: "新建链路配置" }));
-  const editor = await screen.findByRole("region", { name: "新建链路配置" });
-  expect(
-    within(editor).getByRole("textbox", { name: "链路配置名称" }),
-  ).toBeTruthy();
-  await userEvent.click(within(editor).getByRole("button", { name: "返回" }));
-  await waitFor(() =>
-    expect(screen.queryByRole("region", { name: "新建链路配置" })).toBeNull(),
-  );
   await nav("节点与线路", "线路");
   await screen.findByRole("heading", { name: "线路" });
   expect(screen.queryByRole("heading", { name: "链路配置" })).toBeNull();
@@ -954,7 +910,6 @@ it.each([
   ["nodes", "连接端点", "暂无连接端点"],
   ["users", "用户管理", "暂无用户"],
   ["services", "服务方案", "暂无服务方案"],
-  ["legacy-routes", "链路配置", "暂无链路配置"],
   ["activity", "变更记录", "还没有配置记录"],
 ])("allows administrator #%s entry and recovers an unavailable inventory without presenting false empty data", async (hash, title, empty) => {
   history.replaceState(null, "", `#${hash}`);
@@ -1021,8 +976,7 @@ it("does not expose editable default settings during initial loading or failure 
 });
 
 it.each([
-  ["nodes", "Alpha endpoint", "仍被链路配置引用的端点不能删除。请先从相关链路配置中移除引用。"],
-  ["legacy-routes", "Example legacy route", "已分配用户将不能从此链路配置获取新配置。"],
+  ["nodes", "Alpha endpoint", "仍被线路引用的外部出站不能删除。请先从相关线路中移除引用。"],
 ])("keeps the exact #%s deletion target and consequence through repeated safe-default cancellation", async (hash, target, consequence) => {
   history.replaceState(null, "", `#${hash}`);
   fixture();
@@ -1045,64 +999,6 @@ it.each([
     expect(screen.queryByRole("alertdialog")).toBeNull();
   }
   expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method && init.method !== "GET")).toEqual([]);
-});
-
-it("keeps legacy deletion behind its row menu and submits the exact target only after confirmation", async () => {
-  fixture();
-  const read = vi.mocked(fetch).getMockImplementation()!;
-  const deleted: string[] = [];
-  let release!: (response: Response) => void;
-  vi.mocked(fetch).mockImplementation(async (input, init) => {
-    if (init?.method === "DELETE") {
-      deleted.push(String(input));
-      return new Promise<Response>((resolve) => { release = resolve; });
-    }
-    return read(input, init);
-  });
-  mount(<AdminPage page="legacy-routes" />);
-  const opener = await screen.findByRole("button", { name: "更多操作 Example legacy route" });
-  const row = screen.getByRole("group", { name: "Example legacy route 的操作" });
-  expect(within(row).getByRole("button", { name: "编辑" })).toBeTruthy();
-  expect(within(row).getByRole("button", { name: "校验并生成 Example legacy route" })).toBeTruthy();
-  await userEvent.click(opener);
-  await userEvent.click(await screen.findByRole("menuitem", { name: "删除链路配置 Example legacy route" }));
-  const confirmation = await screen.findByRole("alertdialog", { name: "删除链路配置「Example legacy route」？" });
-  const keep = within(confirmation).getByRole("button", { name: "保留" });
-  await waitFor(() => expect(document.activeElement).toBe(keep));
-  expect(deleted).toEqual([]);
-  const remove = within(confirmation).getByRole("button", { name: "删除" });
-  await userEvent.dblClick(remove);
-  expect(deleted).toEqual(["/api/routes/route"]);
-  expect(remove).toHaveProperty("disabled", true);
-  await act(async () => { release(new Response(null, { status: 204 })); });
-  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-});
-
-it("preserves the exact legacy route draft after failed save, canceled discard, and explicit retry", async () => {
-  let attempts = 0;
-  const state = fixture(async (_url, value) => ++attempts === 1 ? json({ message: "链路草稿暂未保存" }, 503) : json(value));
-  mount(<AdminPage page="legacy-routes" />);
-  const opener = await screen.findByRole("button", { name: /^Example legacy route/ });
-  await userEvent.click(opener);
-  const dialog = await screen.findByRole("region", { name: "编辑链路配置 Example legacy route" });
-  const name = within(dialog).getByRole("textbox", { name: "链路配置名称" });
-  fireEvent.change(name, { target: { value: "Retained route draft" } });
-  await userEvent.click(within(dialog).getByRole("button", { name: "保存草稿" }));
-  await within(dialog).findByText("链路草稿暂未保存");
-  expect((name as HTMLInputElement).value).toBe("Retained route draft");
-  expect(state.writes).toEqual([{ url: "/api/routes/route", values: { id: "route", name: "Retained route draft", engine: "sing-box", hops: ["a"], userIds: [] } }]);
-  const close = within(dialog).getByRole("button", { name: "返回" });
-  await userEvent.click(close);
-  const confirmation = await screen.findByRole("alertdialog", { name: "放弃未保存的链路配置修改？" });
-  const keep = within(confirmation).getByRole("button", { name: "继续编辑" });
-  await waitFor(() => expect(document.activeElement).toBe(keep));
-  await userEvent.keyboard("{Escape}");
-  await waitFor(() => expect(document.activeElement).toBe(close));
-  await userEvent.click(within(dialog).getByRole("button", { name: "保存草稿" }));
-  await waitFor(() => expect(screen.queryByRole("region", { name: "编辑链路配置 Example legacy route" })).toBeNull());
-  expect(state.writes).toHaveLength(2);
-  expect(state.writes[1]).toEqual(state.writes[0]);
-  await waitFor(() => expect(document.activeElement).toBe(opener));
 });
 
 it.each([

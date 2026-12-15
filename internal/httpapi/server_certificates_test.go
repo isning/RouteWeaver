@@ -32,8 +32,8 @@ func TestPlatformCertificatesAreReusableWithoutReturningPrivateKeys(t *testing.T
 		Principals: []domain.ServerPrincipal{{SubjectID: "certificate-subject", AccountID: user.id, RouteID: "certificate-route", CredentialVersion: "v1", Credential: domain.PrincipalCredential{Password: "synthetic-password"}, Action: domain.ActionRef{Kind: "direct"}}},
 	}
 	source := httpapi.ServerDeployment{ID: "certificate-source", Name: "Existing path", IR: domain.ServerDeploymentIR{TopologyRevision: "v1", Programs: []domain.ServerProgram{program}}}
-	if err := s.Put("server-deployments", source.ID, source); err != nil {
-		t.Fatal(err)
+	if code, _, raw := req(t, admin, "POST", srv.URL+"/api/server-deployments", "", source); code != 200 {
+		t.Fatalf("save source deployment: %d %s", code, raw)
 	}
 	code, _, raw := req(t, admin, "GET", path, "", nil)
 	var certs []struct {

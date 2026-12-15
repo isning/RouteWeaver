@@ -901,7 +901,6 @@ describe("UX layout and loading polish", () => {
       ["services", "暂无服务方案", "搜索服务方案", "刷新服务方案", "调整方案内容将同步更新所有关联成员，个别账号仍支持单独覆盖"],
       ["users", "暂无用户", "搜索用户", "刷新用户", "账号密码重置、两步验证重置、停用与彻底删除均在此页一站完成"],
       ["nodes", "暂无连接端点", "搜索连接端点", "刷新连接端点", "受管服务器之间的中转由「线路」直接引用「监听端点」自动生成，无需在此重复添加"],
-      ["legacy-routes", "暂无链路配置", "搜索链路配置", "刷新链路配置", "适用于离线导出配置与历史版本留存；如需下发至线上核心，请使用「转发路径」"],
     ] as const) {
       const view = mountWithFetch(<AdminPage page={page} />, (pathname) => {
         if (pathname === "/api/state") return json(emptyStatePayload);
@@ -970,7 +969,7 @@ describe("UX layout and loading polish", () => {
     expect(screen.getByText("核心配置、服务授权、用量重置与账号安全等管理操作将自动留存审计记录。")).toBeTruthy();
     await user.click(screen.getByRole("tab", { name: "链路配置生成记录" }));
     await screen.findByRole("heading", { name: "还没有配置记录" });
-    expect(screen.getByText("校验或生成链路配置后，可随时回看当时的配置内容。")).toBeTruthy();
+    expect(screen.getByText("下发或变更线路配置后，可随时回看当时的配置内容。")).toBeTruthy();
     expect(screen.queryByRole("table")).toBeNull();
     expect(screen.queryByText(/0 条操作记录/)).toBeNull();
     activityView.unmount();

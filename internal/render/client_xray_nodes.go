@@ -13,7 +13,7 @@ const maxXrayNodesBytes = 1 << 20
 type XrayClient struct{}
 
 func (XrayClient) ClientCapability() ClientCapability {
-	return ClientCapability{AdapterID: "xray", Versions: []string{ClientXrayVersion, HistoricalClientXrayVersion},
+	return ClientCapability{AdapterID: "xray", Versions: []string{ClientXrayVersion},
 		Protocols: []string{"http", "socks", "shadowsocks", "vless", "vmess", "trojan", "masque"},
 		Groups:    []string{"manual", "url-test", "load-balance"}, MatchOps: []string{"domain", "domain-suffix", "domain-keyword", "domain-regex", "ip-cidr", "geoip", "geosite", "source-ip-cidr", "destination-port", "source-port", "network", "application-protocol", "http-header", "and", "or", "not"},
 		Runtime: []string{"dns", "sniff"}}
@@ -34,28 +34,6 @@ func (XrayClient) renderClient(p domain.ClientProfileIR, target Target, mode Out
 				firstErr = fmt.Errorf("endpoints[%d]: MASQUE_TARGET_UNSUPPORTED: select Xray %s", i, ClientXrayVersion)
 			}
 			continue
-		}
-		if target.Version == HistoricalClientXrayVersion {
-			if transport := endpoint.Connection.Transport; transport != nil {
-				if transport.FinalMask != nil {
-					if firstErr == nil {
-						firstErr = fmt.Errorf("endpoints[%d]: FINALMASK_TARGET_UNSUPPORTED: select Xray %s", i, ClientXrayVersion)
-					}
-					continue
-				}
-				if transport.Type == "mkcp" {
-					if firstErr == nil {
-						firstErr = fmt.Errorf("endpoints[%d]: MKCP_TRANSPORT_TARGET_UNSUPPORTED: select Xray %s", i, ClientXrayVersion)
-					}
-					continue
-				}
-				if transport.XHTTPMultiplex != nil {
-					if firstErr == nil {
-						firstErr = fmt.Errorf("endpoints[%d]: XHTTP_MULTIPLEX_TARGET_UNSUPPORTED: select Xray %s", i, ClientXrayVersion)
-					}
-					continue
-				}
-			}
 		}
 		if !supportsXrayClientOutbound(endpoint.Connection) {
 			if firstErr == nil {

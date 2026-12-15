@@ -14,7 +14,6 @@ const clients: QueryClient[] = [];
 afterEach(() => { cleanup(); clients.splice(0).forEach(c => c.clear()); onlineManager.setOnline(true); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 const variants = [
   { page: "nodes", kind: "nodes", noun: "连接端点", action: "删除端点" },
-  { page: "legacy-routes", kind: "routes", noun: "链路配置", action: "删除链路配置" },
 ] as const;
 type Variant = typeof variants[number];
 function mount(v: Variant, count = 25) {
@@ -37,13 +36,14 @@ function mount(v: Variant, count = 25) {
       if (++stateCount === 1) return json(state);
       const read = { gate: deferred<Response>(), snapshot: structuredClone(state) }; reads.push(read); return read.gate.promise.then(r => r.clone());
     }
-    if (["/api/services", "/api/published-routes"].includes(path)) return json([]);
+    if (path === "/api/services") return json(names.map(r => ({ id: r.id, name: r.name, quotaBytes: 0, routeIds: [], onlineIpLimit: 0, connectionLimit: 0, entryRateBps: 0, cycle: { mode: "none", timezone: "UTC+8", anchor: "2026-01-01T00:00:00Z" } })));
+    if (path === "/api/published-routes") return json([]);
     unexpected.push(key); throw new Error(`Unexpected read ${key}`);
   }));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } }); clients.push(client);
   function Harness() {
-    const [page, setPage] = useState<"nodes" | "legacy-routes">(v.page);
-    return <><button onClick={() => setPage(page === "nodes" ? "legacy-routes" : "nodes")}>Other inventory</button><button>Newer task</button><AdminPage page={page}/></>;
+    const [page, setPage] = useState<"nodes" | "services">(v.page);
+    return <><button onClick={() => setPage(page === "nodes" ? "services" : "nodes")}>Other inventory</button><button>Newer task</button><AdminPage page={page}/></>;
   }
   render(<QueryClientProvider client={client}><UIProviders><Harness/></UIProviders></QueryClientProvider>);
   return { client, id, writes, unexpected, requests, reads,
@@ -101,14 +101,14 @@ for (const v of variants) {
   });
   it(`${v.page}: confirmed result updates its own inventory after navigation without taking the newer page's focus`, async () => {
     const task = mount(v), opened = await open(v, task); act(() => fireEvent.click(screen.getByText("Other inventory")));
-    const otherNoun = v.page === "nodes" ? "链路配置" : "连接端点"; const otherSearch = screen.getByRole("textbox", { name: `搜索${otherNoun}`, hidden: true });
+    const otherNoun = v.page === "nodes" ? "服务方案" : "连接端点"; const otherSearch = screen.getByRole("textbox", { name: `搜索${otherNoun}`, hidden: true });
     const focus = vi.spyOn(otherSearch, "focus"); await act(async () => task.accept()); await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     await waitFor(() => expect(task.reads).toHaveLength(1)); await act(async () => task.failRead(0)); await screen.findByText("Synthetic reconciliation unavailable");
     expect(focus).not.toHaveBeenCalled();
     // Switching inventories creates its own table page; find the exact target
     // through the public search rather than assuming the old page number.
     await opened.user.clear(otherSearch); await opened.user.type(otherSearch, opened.target);
-    expect(screen.getByRole("button", { name: `更多操作 ${opened.target}` })).toBeTruthy();
+    expect(screen.getByRole("button", { name: opened.target })).toBeTruthy();
     await opened.user.click(screen.getByText("Other inventory")); expect(screen.queryByRole("button", { name: `更多操作 ${opened.target}` })).toBeNull(); oneDelete(v, task);
   });
 }

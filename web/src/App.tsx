@@ -178,8 +178,7 @@ export type Page =
   | "services"
   | "activity"
   | "settings"
-  | "servers"
-  | "legacy-routes";
+  | "servers";
 const personal = [
   { id: "overview", label: "概览", icon: <LayoutDashboard aria-hidden="true" /> },
   {
@@ -248,11 +247,6 @@ const admin = [
   },
   { id: "nodes", label: "外部出站", icon: <Globe aria-hidden="true" /> },
   {
-    id: "legacy-routes",
-    label: "链路配置",
-    icon: <ApartmentOutlined aria-hidden="true" />,
-  },
-  {
     id: "notifications",
     label: "公告与通知",
     icon: <Megaphone aria-hidden="true" />,
@@ -279,12 +273,6 @@ const navigationGroups: {
     label: "系统管理",
     pages: ["users", "services", "settings", "notifications", "activity"],
     discoverable: true,
-    adminOnly: true,
-  },
-  {
-    label: "历史兼容",
-    pages: ["legacy-routes"],
-    discoverable: false,
     adminOnly: true,
   },
 ];
@@ -371,7 +359,6 @@ const quickJumpKeywords: Partial<Record<Page, string[]>> = {
     "校准",
   ],
   nodes: ["nodes", "外部出站", "连接端点", "旧端点"],
-  "legacy-routes": ["legacy-routes", "链路配置", "连接诊断"],
   notifications: ["notifications", "公告与通知", "webhook", "smtp", "邮件", "渠道"],
 };
 function initialPage(): Page {

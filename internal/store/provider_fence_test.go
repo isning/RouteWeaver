@@ -36,8 +36,8 @@ func TestProviderSuspensionRequiresMonotonicPortableDowngradeFence(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(old.Migrations) != 2 {
-		t.Fatal("advisory-only data needlessly fenced", old.Migrations)
+	if len(old.Migrations) != 3 {
+		t.Fatal("fresh database must initialize all 3 migrations", old.Migrations)
 	}
 	invalid := state.Config
 	invalidProvider := *invalid.Provider
@@ -48,7 +48,7 @@ func TestProviderSuspensionRequiresMonotonicPortableDowngradeFence(t *testing.T)
 		t.Fatal("invalid source accepted")
 	}
 	unchanged, err := s.ExportSnapshot(context.Background())
-	if err != nil || len(unchanged.Migrations) != 2 {
+	if err != nil || len(unchanged.Migrations) != 3 {
 		t.Fatal("failed configuration persisted migration fence", err)
 	}
 	state.Config.Provider.ExhaustionAction = "suspend-managed"
@@ -133,6 +133,9 @@ func TestProviderSuspensionOpenRejectsUnmarkedEnforcingRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	if _, err = db.Exec(`DELETE FROM schema_migrations WHERE version=3`); err != nil {
+		t.Fatal(err)
+	}
 	var before, after []byte
 	if err = db.QueryRow(`SELECT data FROM records WHERE kind='metadata' AND id='key-check'`).Scan(&before); err != nil {
 		t.Fatal(err)

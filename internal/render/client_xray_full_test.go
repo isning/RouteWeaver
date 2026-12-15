@@ -1064,32 +1064,6 @@ func checkXrayFullClientRouting(t *testing.T, binary, network string, cidr, comp
 	}
 }
 
-func TestXrayHistoricalClientRejectsNewTransportOptions(t *testing.T) {
-	target := render.Target{AdapterID: "xray", Version: render.HistoricalClientXrayVersion}
-	for _, transport := range []*domain.TransportOptions{
-		{Type: "mkcp"},
-		{Type: "xhttp", Path: "/relay", XHTTPMultiplex: &domain.XHTTPMultiplexOptions{MaxConnections: 4}},
-	} {
-		t.Run(transport.Type, func(t *testing.T) {
-			f := clientProfile()
-			f.Endpoints = f.Endpoints[:1]
-			f.Endpoints[0].Connection = domain.Connection{
-				Host: "proxy.example", Port: 443, Protocol: "vless",
-				UUID: "00000000-0000-4000-8000-000000000011", Transport: transport,
-			}
-			f.Groups, f.Rules, f.Resources = nil, nil, nil
-			f.Runtime = domain.ClientRuntime{}
-			f.DefaultAction = domain.ActionRef{Kind: "direct"}
-			for _, mode := range []render.OutputMode{render.NodesOnly, render.FullConfig} {
-				_, err := render.DefaultClients().RenderBounded(f, target, mode)
-				if err == nil || !strings.Contains(err.Error(), "TARGET_UNSUPPORTED") || !strings.Contains(err.Error(), render.ClientXrayVersion) {
-					t.Fatalf("historical Xray did not report the transport incompatibility for %s: %v", mode, err)
-				}
-			}
-		})
-	}
-}
-
 func TestXrayFullConfigRendersGeoIPAndGeoSiteRoutingRules(t *testing.T) {
 	profile := xrayFullFixture()
 	profile.Rules = []domain.PolicyRule{

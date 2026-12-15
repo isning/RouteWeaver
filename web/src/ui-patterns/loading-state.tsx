@@ -34,7 +34,6 @@ const pageTitles: Record<string, string> = {
   activity: "变更记录",
   settings: "平台设置",
   nodes: "外部出站",
-  "legacy-routes": "链路配置",
   notifications: "公告与通知",
 };
 function StaticPageTitle({ page }: { page: string }) {

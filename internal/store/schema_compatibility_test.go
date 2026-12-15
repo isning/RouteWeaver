@@ -99,14 +99,11 @@ func TestReadinessRejectsUnsupportedLiveSchema(t *testing.T) {
 	}
 }
 
-func TestOpenMigratesSupportedHistoricalSchema(t *testing.T) {
+func TestOpenRejectsUnupgradedHistoricalSchema(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.db")
 	key := make([]byte, 32)
 	s, err := store.Open(path, key)
 	if err != nil {
-		t.Fatal(err)
-	}
-	if err = s.Put("audit", "keep", map[string]string{"value": "unchanged"}); err != nil {
 		t.Fatal(err)
 	}
 	s.Close()
@@ -114,21 +111,15 @@ func TestOpenMigratesSupportedHistoricalSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec(`DELETE FROM schema_migrations WHERE version=2`); err != nil {
+	if _, err = db.Exec(`DELETE FROM schema_migrations WHERE version=3`); err != nil {
 		t.Fatal(err)
 	}
 	db.Close()
-	s, err = store.Open(path, key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	var got map[string]string
-	if err = s.Get("audit", "keep", &got); err != nil || got["value"] != "unchanged" {
-		t.Fatalf("historical data lost: %v %v", got, err)
-	}
-	if err = s.Ready(context.Background()); err != nil {
-		t.Fatal(err)
+	if reopened, err := store.Open(path, key); !errors.Is(err, store.ErrUnsupportedSchema) {
+		if reopened != nil {
+			reopened.Close()
+		}
+		t.Fatalf("expected ErrUnsupportedSchema for unupgraded schema, got %v", err)
 	}
 }
 

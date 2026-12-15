@@ -106,7 +106,6 @@ it.each([
   "activity",
   "settings",
   "nodes",
-  "legacy-routes",
   "notifications",
 ])(
   "denies the administrator-only #%s route to a regular account without requesting its data",

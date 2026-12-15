@@ -194,22 +194,6 @@ func resolveForwardingPathAddresses(
 			hostAddr = ho.Address
 		}
 	}
-	// Preserve legacy explicit publicHost/publicPort overrides only when no
-	// ingressId was selected and publicHost was an unmigrated custom address
-	// distinct from the server's default dial host and defined ingresses.
-	defaultDialHost := domain.DefaultEndpointDialHost(ep.Connection.Host, hostAddr)
-	if fp.Hops[0].IngressID == "" && strings.TrimSpace(fp.PublicHost) != "" && fp.PublicPort > 0 && !strings.EqualFold(strings.TrimSpace(fp.PublicHost), defaultDialHost) {
-		matched := false
-		for _, cand := range domain.ListEffectiveEndpointIngresses(ep, hostAddr) {
-			if strings.EqualFold(cand.Host, strings.TrimSpace(fp.PublicHost)) {
-				matched = true
-				break
-			}
-		}
-		if !matched {
-			return fp
-		}
-	}
 	conn, resolvedIng, err := domain.ResolveEndpointIngressConnection(ep, hostAddr, fp.Hops[0].IngressID)
 	if err == nil {
 		fp.PublicHost = conn.Host
@@ -377,14 +361,7 @@ func (h *server) buildForwardingPathView(
 					allObservedCurrent = false
 				}
 			} else {
-				// Support legacy pre-ForwardingPath manifests that served this route ID
-				// before the first per-instance deployment is applied.
-				legacyMatched := slices.ContainsFunc(om.Routes, func(r domain.PublishedRoute) bool {
-					return r.ID == fp.ID
-				})
-				if !legacyMatched {
-					allObservedAny = false
-				}
+				allObservedAny = false
 				allObservedCurrent = false
 			}
 
@@ -855,32 +832,6 @@ func (h *server) saveForwardingPath(w http.ResponseWriter, r *http.Request) {
 				}
 				continue
 			}
-			// Backward compatibility for legacy API payloads supplying explicit
-			// publicHost/publicPort without ingressId.
-			if hop.IngressID == "" && strings.TrimSpace(fp.PublicHost) != "" && fp.PublicPort > 0 {
-				var matched *domain.ResolvedEndpointIngress
-				for _, cand := range domain.ListEffectiveEndpointIngresses(ep, ho.Address) {
-					if strings.EqualFold(cand.Host, strings.TrimSpace(fp.PublicHost)) && cand.Port == fp.PublicPort {
-						copyCand := cand
-						matched = &copyCand
-						break
-					}
-				}
-				if matched != nil {
-					fp.PublicHost = matched.Host
-					fp.PublicPort = matched.Port
-					if !matched.Builtin {
-						hop.IngressID = matched.ID
-					} else {
-						hop.IngressID = domain.DefaultEndpointIngressID
-					}
-					entryConnForSecurity = domain.ApplyEndpointIngressToConnection(ep.Connection, *matched)
-				} else {
-					entryConnForSecurity = ep.Connection
-				}
-				continue
-			}
-
 			entryConn, resolvedIng, err := domain.ResolveEndpointIngressConnection(ep, ho.Address, hop.IngressID)
 			if err != nil {
 				fail(w, 422, err.Error())
@@ -1203,21 +1154,6 @@ func (h *server) saveForwardingPath(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	var staleLegacyRaw json.RawMessage
-	if err := h.fleetRead(proof, "routes", fp.ID, &staleLegacyRaw, true); err != nil {
-		storeError(w, err)
-		return
-	}
-	if len(staleLegacyRaw) > 0 {
-		var legacy domain.Route
-		if err := json.Unmarshal(staleLegacyRaw, &legacy); err != nil {
-			storeError(w, err)
-			return
-		}
-		if legacy.Engine == "managed-server" {
-			removals = append(removals, store.RecordDelete{Kind: "routes", ID: fp.ID})
-		}
-	}
 
 	if err := h.s.CompareSetsAndMutateRecords(proof.Compares, proof.Sets, writes, removals); err != nil {
 		storeError(w, err)
@@ -1278,14 +1214,6 @@ func (h *server) deleteForwardingPath(w http.ResponseWriter, r *http.Request) {
 	}
 	if pr.ID != "" && pr.DeploymentID == domain.PathDeploymentID(id) {
 		removals = append(removals, store.RecordDelete{Kind: "published-routes", ID: id})
-	}
-	var legacyRoute domain.Route
-	if err := h.fleetRead(proof, "routes", id, &legacyRoute, true); err != nil {
-		storeError(w, err)
-		return
-	}
-	if legacyRoute.ID != "" && legacyRoute.Engine == "managed-server" {
-		removals = append(removals, store.RecordDelete{Kind: "routes", ID: id})
 	}
 
 	if err := h.s.CompareSetsAndRemoveRecords(removals, proof.Compares, proof.Sets); err != nil {

@@ -37,7 +37,7 @@ func nativeManagedServerTargets() []nativeTarget {
 }
 
 func nativeClientXrayTarget() nativeTarget {
-	return nativeTarget{render.Target{AdapterID: "xray", Version: render.HistoricalClientXrayVersion}, "xray", "ROUTEWEAVER_XRAY_BIN"}
+	return nativeTarget{render.Target{AdapterID: "xray", Version: render.ClientXrayVersion}, "xray", "ROUTEWEAVER_XRAY_BIN"}
 }
 
 func nativeProtocolTargets() []nativeTarget {

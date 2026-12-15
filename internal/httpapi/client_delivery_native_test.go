@@ -40,11 +40,10 @@ func TestNativeInvitedUserDownloadedClientTraffic(t *testing.T) {
 	singBox := render.Target{AdapterID: "sing-box", Version: render.SingBoxVersion}
 	clientSingBox := render.Target{AdapterID: "sing-box", Version: render.ClientSingBoxVersion}
 	xray := render.Target{AdapterID: "xray", Version: render.ClientXrayVersion}
-	historicalXray := render.Target{AdapterID: "xray", Version: render.HistoricalClientXrayVersion}
 	for _, scenario := range []struct {
 		name               string
 		published, runtime render.Target
-	}{{"mihomo", mihomo, mihomo}, {"sing-box", singBox, singBox}, {"sing-box-current", clientSingBox, clientSingBox}, {"auto-mihomo", singBox, mihomo}, {"auto-sing-box", mihomo, singBox}, {"xray-to-sing-box", xray, singBox}, {"xray", xray, xray}, {"historical-xray", historicalXray, historicalXray}} {
+	}{{"mihomo", mihomo, mihomo}, {"sing-box", singBox, singBox}, {"sing-box-current", clientSingBox, clientSingBox}, {"auto-mihomo", singBox, mihomo}, {"auto-sing-box", mihomo, singBox}, {"xray-to-sing-box", xray, singBox}, {"xray", xray, xray}} {
 		t.Run(scenario.name, func(t *testing.T) {
 			target := scenario.runtime
 			explicitAlternate := scenario.name == "xray-to-sing-box"
@@ -63,9 +62,6 @@ func TestNativeInvitedUserDownloadedClientTraffic(t *testing.T) {
 			}
 			if target.AdapterID == "xray" {
 				env, versionArgs = "ROUTEWEAVER_CLIENT_XRAY_CURRENT_BIN", []string{"version"}
-				if target.Version == render.HistoricalClientXrayVersion {
-					env = "ROUTEWEAVER_XRAY_BIN"
-				}
 			}
 			binary := os.Getenv(env)
 			if binary == "" {

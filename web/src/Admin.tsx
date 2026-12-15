@@ -170,11 +170,11 @@ const pageMeta: Record<
 };
 export function AdminPage({ page: selectedPage }: { page: Page }) {
   if (selectedPage === "users") return <UsersPage />;
-  return <LegacyAdminPage page={selectedPage} />;
+  return <AdminContentPage page={selectedPage} />;
 }
-function LegacyAdminPage({ page: selectedPage }: { page: Page }) {
+function AdminContentPage({ page: selectedPage }: { page: Page }) {
   const confirmRemoval = useConfirm();
-  const page = selectedPage === "legacy-routes" ? "routes" : selectedPage;
+  const page = selectedPage;
   const query = useQuery({
     queryKey: ["admin-state"],
     queryFn: async () => {
@@ -350,7 +350,7 @@ function LegacyAdminPage({ page: selectedPage }: { page: Page }) {
     confirmRemoval({
       title: `${kind === "nodes" ? "删除端点" : "删除链路配置"}「${record.name}」？`,
       description: kind === "nodes"
-        ? "仍被链路配置引用的端点不能删除。请先从相关链路配置中移除引用。"
+        ? "仍被线路引用的外部出站不能删除。请先从相关线路中移除引用。"
         : "已分配用户将不能从此链路配置获取新配置。",
       confirmLabel: "删除", cancelLabel: "保留", destructive: true,
       returnFocusOnSuccess: completedRemovalDestination(),
@@ -849,8 +849,7 @@ function LegacyAdminPage({ page: selectedPage }: { page: Page }) {
                           title: "关联线路",
                           render: (_, n) => {
                             const boundPaths = data.nodeBoundRoutes?.[n.id] || [];
-                            const legacyRoutes = routes.filter((r) => r.hops.includes(n.id));
-                            if (!boundPaths.length && !legacyRoutes.length) {
+                            if (!boundPaths.length) {
                               return <span className="text-xs text-muted-foreground">未绑定</span>;
                             }
                             return (
@@ -858,11 +857,6 @@ function LegacyAdminPage({ page: selectedPage }: { page: Page }) {
                                 {boundPaths.map((pathName) => (
                                   <Badge key={pathName} variant="outline" className="text-[11px]">
                                     {pathName}
-                                  </Badge>
-                                ))}
-                                {legacyRoutes.map((r) => (
-                                  <Badge key={r.id} variant="secondary" className="text-[11px] font-normal">
-                                    {r.name}
                                   </Badge>
                                 ))}
                               </div>
@@ -1155,10 +1149,10 @@ function LegacyAdminPage({ page: selectedPage }: { page: Page }) {
                       <EmptyState
                         icon={<FileCode2 aria-hidden="true" />}
                         title="还没有配置记录"
-                        description="校验或生成链路配置后，可随时回看当时的配置内容。"
+                        description="下发或变更线路配置后，可随时回看当时的配置内容。"
                         action={
                           <ActionButton variant="outline" asChild>
-                            <a href="#legacy-routes">前往链路配置</a>
+                            <a href="#published-routes">前往线路</a>
                           </ActionButton>
                         }
                       />

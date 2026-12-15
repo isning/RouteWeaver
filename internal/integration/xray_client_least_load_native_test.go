@@ -31,9 +31,6 @@ func TestNativeXrayClientLeastLoadPrefersStableProbe(t *testing.T) {
 	if binary := os.Getenv("ROUTEWEAVER_CLIENT_XRAY_CURRENT_BIN"); binary != "" {
 		targets = append(targets, struct{ version, binary string }{render.ClientXrayVersion, binary})
 	}
-	if binary := os.Getenv("ROUTEWEAVER_XRAY_BIN"); binary != "" {
-		targets = append(targets, struct{ version, binary string }{render.HistoricalClientXrayVersion, binary})
-	}
 	if len(targets) == 0 {
 		t.Fatal("selected native process test requires an exact local Xray binary")
 	}

@@ -1531,19 +1531,11 @@ func TestForwardingPathSaveNoLegacyRouteDuplicateAndExposureCleanup(t *testing.T
 		ID: "ep-us-vless", Name: "US VLESS", InstanceID: "core-us", Authentication: "principals",
 		Connection: domain.Connection{Protocol: "vless", Host: "127.0.0.1", Port: 15443},
 	})
-	// Seed a historical managed-server legacy route record to ensure save/cleanup removes it.
-	if err := f.s.Put("routes", "pub-clean", domain.Route{ID: "pub-clean", Name: "Old", Engine: "managed-server"}); err != nil {
-		t.Fatal(err)
-	}
 	f.call(t, "POST", "forwarding-paths", map[string]any{
 		"id": "pub-clean", "name": "Clean Path", "enabled": true, "exposure": "public",
 		"publicHost": "127.0.0.1", "publicPort": 15443,
 		"hops": []map[string]any{{"kind": "managed", "endpointId": "ep-us-vless"}},
 	}, 200)
-	var legacy domain.Route
-	if err := f.s.Get("routes", "pub-clean", &legacy); err != store.ErrNotFound {
-		t.Fatalf("expected legacy routes/pub-clean to be absent, got err=%v route=%+v", err, legacy)
-	}
 	var pub domain.PublishedRoute
 	if err := f.s.Get("published-routes", "pub-clean", &pub); err != nil {
 		t.Fatalf("expected published-routes/pub-clean to exist, got err=%v", err)
@@ -1574,15 +1566,12 @@ func TestForwardingPathSaveNoLegacyRouteDuplicateAndExposureCleanup(t *testing.T
 		t.Fatalf("expected stale published-routes/pub-clean to be removed on internal exposure, got err=%v", err)
 	}
 
-	// Deleting a public path atomically removes forwarding-paths, published-routes, and legacy routes.
+	// Deleting a public path atomically removes forwarding-paths and published-routes.
 	f.call(t, "POST", "forwarding-paths", map[string]any{
 		"id": "pub-del", "name": "Delete Me", "enabled": true, "exposure": "public",
 		"publicHost": "127.0.0.1", "publicPort": 15443,
 		"hops": []map[string]any{{"kind": "managed", "endpointId": "ep-us-vless"}},
 	}, 200)
-	if err := f.s.Put("routes", "pub-del", domain.Route{ID: "pub-del", Name: "Delete Me", Engine: "managed-server"}); err != nil {
-		t.Fatal(err)
-	}
 	f.call(t, "DELETE", "forwarding-paths/pub-del", nil, 200)
 	var fp domain.ForwardingPath
 	if err := f.s.Get("forwarding-paths", "pub-del", &fp); err != store.ErrNotFound {
@@ -1590,9 +1579,6 @@ func TestForwardingPathSaveNoLegacyRouteDuplicateAndExposureCleanup(t *testing.T
 	}
 	if err := f.s.Get("published-routes", "pub-del", &pub); err != store.ErrNotFound {
 		t.Fatalf("expected published-routes/pub-del removed, got %v", err)
-	}
-	if err := f.s.Get("routes", "pub-del", &legacy); err != store.ErrNotFound {
-		t.Fatalf("expected legacy routes/pub-del removed, got %v", err)
 	}
 }
 

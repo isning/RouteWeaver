@@ -9,13 +9,12 @@ import { useState } from "react";
 import { AdminPage } from "./Admin";
 import { UIProviders } from "./ui-patterns/providers";
 
-type Page = "nodes" | "legacy-routes";
+type Page = "nodes" | "services";
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
 const clients: QueryClient[] = [];
 afterEach(() => { cleanup(); clients.splice(0).forEach(client => client.clear()); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 const variants = [
   { page: "nodes", kind: "nodes", noun: "连接端点", action: "删除端点" },
-  { page: "legacy-routes", kind: "routes", noun: "链路配置", action: "删除链路配置" },
 ] as const;
 type Variant = typeof variants[number];
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(settle => { resolve = settle; }); return { promise, resolve }; }
@@ -48,7 +47,7 @@ function mount(v: Variant, mode: "remove" | "retain" | "fail" = "remove", count 
   function Harness() {
     const [page, setPage] = useState<Page>(v.page);
     const [version, setVersion] = useState(0);
-    return <><button onClick={() => setVersion(version + 1)}>Replace inventory owner</button><button onClick={() => setPage(page === "nodes" ? "legacy-routes" : "nodes")}>Go to other inventory</button><button>Independent newer control</button><AdminPage key={version} page={page} /></>;
+    return <><button onClick={() => setVersion(version + 1)}>Replace inventory owner</button><button onClick={() => setPage(page === "nodes" ? "services" : "nodes")}>Go to other inventory</button><button>Independent newer control</button><AdminPage key={version} page={page} /></>;
   }
   render(<QueryClientProvider client={client}><UIProviders><Harness /></UIProviders></QueryClientProvider>);
   return {
@@ -127,7 +126,7 @@ for (const mode of ["other-control", "other-control-then-body", "navigation", "n
     if (mode === "navigation") {
       const navigation = screen.getByRole("button", { name: "Go to other inventory" });
       await opened.user.click(navigation);
-      await screen.findByRole("textbox", { name: v.page === "nodes" ? "搜索链路配置" : "搜索连接端点" });
+      await screen.findByRole("textbox", { name: v.page === "nodes" ? "搜索服务方案" : "搜索连接端点" });
       owner = navigation;
     } else if (mode === "new-dialog") {
       // Cached row edits are fenced during reconciliation; independent creation
@@ -221,7 +220,7 @@ for (const transition of ["other-page", "away-and-back", "replacement-owner"] as
       act(() => fireEvent.click(screen.getByText("Go to other inventory")));
       if (transition === "away-and-back") act(() => fireEvent.click(screen.getByText("Go to other inventory")));
     }
-    const currentSearch = screen.getByLabelText(transition === "other-page" ? (v.page === "nodes" ? "搜索链路配置" : "搜索连接端点") : `搜索${v.noun}`);
+    const currentSearch = screen.getByLabelText(transition === "other-page" ? (v.page === "nodes" ? "搜索服务方案" : "搜索连接端点") : `搜索${v.noun}`);
     const focus = vi.spyOn(currentSearch, "focus");
     await act(async () => task.accept());
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());

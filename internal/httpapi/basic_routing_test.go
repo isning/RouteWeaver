@@ -71,7 +71,7 @@ func TestBasicRoutingSetupUsesEntitledRouteAndPrivateDefault(t *testing.T) {
 	if !strings.Contains(before, "DOMAIN-SUFFIX,chatgpt.com,ChatGPT") || !strings.Contains(before, "MATCH,其他流量") {
 		t.Fatalf("routing rules/default missing: %s", before)
 	}
-	xray := render.Target{AdapterID: "xray", Version: render.HistoricalClientXrayVersion}
+	xray := render.Target{AdapterID: "xray", Version: render.ClientXrayVersion}
 	code, xrayOutput, _ := req(t, user.c, "POST", srv.URL+"/api/me/outputs", user.csrf, map[string]any{
 		"id": "basic-xray", "name": "Daily Xray", "profileId": p.ID, "target": xray, "mode": render.FullConfig,
 	})

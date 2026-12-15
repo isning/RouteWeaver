@@ -51,7 +51,6 @@ func TestNativeDownloadedClientConfiguredDNS(t *testing.T) {
 		{"sing-box", "tls", render.Target{AdapterID: "sing-box", Version: render.SingBoxVersion}},
 		{"sing-box", "https", render.Target{AdapterID: "sing-box", Version: render.SingBoxVersion}},
 		{"xray", "https", render.Target{AdapterID: "xray", Version: render.ClientXrayVersion}},
-		{"historical-xray", "https", render.Target{AdapterID: "xray", Version: render.HistoricalClientXrayVersion}},
 		{"mihomo", "quic", render.Target{AdapterID: "mihomo", Version: render.MihomoVersion}},
 		{"mihomo", "quic-wrong-name", render.Target{AdapterID: "mihomo", Version: render.MihomoVersion}},
 		{"mihomo", "http3", render.Target{AdapterID: "mihomo", Version: render.MihomoVersion}},
@@ -59,7 +58,6 @@ func TestNativeDownloadedClientConfiguredDNS(t *testing.T) {
 		{"sing-box", "http3", render.Target{AdapterID: "sing-box", Version: render.SingBoxVersion}},
 		{"sing-box", "quic", render.Target{AdapterID: "sing-box", Version: render.SingBoxVersion}},
 		{"xray", "quic", render.Target{AdapterID: "xray", Version: render.ClientXrayVersion}},
-		{"historical-xray", "quic", render.Target{AdapterID: "xray", Version: render.HistoricalClientXrayVersion}},
 	} {
 		testName := scenario.name
 		if scenario.resolver != "udp" {
@@ -305,7 +303,6 @@ func TestNativePublishedClientDNSDomainRule(t *testing.T) {
 		{name: "xray-suffix", adapter: "xray", match: "domain-suffix", ruleDomain: "example.invalid"},
 		{name: "xray-keyword", adapter: "xray", match: "domain-keyword", ruleDomain: "resolved"},
 		{name: "xray-regex", adapter: "xray", match: "domain-regex", ruleDomain: `^resolved\.example\.invalid\.?$`},
-		{name: "xray-historical-regex", adapter: "xray", version: render.HistoricalClientXrayVersion, match: "domain-regex", ruleDomain: `^resolved\.example\.invalid\.?$`},
 	} {
 		scenario := scenario
 		adapter := scenario.adapter

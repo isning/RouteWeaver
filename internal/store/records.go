@@ -32,7 +32,8 @@ func (s *Store) migrate() error {
  CREATE TABLE IF NOT EXISTS identities(username TEXT PRIMARY KEY,account_id TEXT NOT NULL UNIQUE);
  CREATE TABLE IF NOT EXISTS token_index(kind TEXT NOT NULL,digest TEXT NOT NULL,record_id TEXT NOT NULL,PRIMARY KEY(kind,digest));
  INSERT OR IGNORE INTO schema_migrations(version,applied_at) VALUES(1,strftime('%Y-%m-%dT%H:%M:%SZ','now'));
- INSERT OR IGNORE INTO schema_migrations(version,applied_at) VALUES(2,strftime('%Y-%m-%dT%H:%M:%SZ','now'));`)
+ INSERT OR IGNORE INTO schema_migrations(version,applied_at) VALUES(2,strftime('%Y-%m-%dT%H:%M:%SZ','now'));
+ INSERT OR IGNORE INTO schema_migrations(version,applied_at) VALUES(3,strftime('%Y-%m-%dT%H:%M:%SZ','now'));`)
 	if e != nil {
 		return e
 	}
@@ -53,43 +54,6 @@ func (s *Store) verifyEncryption() error {
 		var raw json.RawMessage
 		if err := s.open(k, id, b, &raw); err != nil {
 			return fmt.Errorf("database key mismatch or corrupted record")
-		}
-	}
-	var present int
-	if err := s.db.QueryRow(`SELECT count(*) FROM schema_migrations WHERE version=?`, providerSuspensionMigrationVersion).Scan(&present); err != nil {
-		return err
-	}
-	if present != 1 {
-		rows, err := s.db.Query(`SELECT id,data FROM records WHERE kind='node-observability'`)
-		if err != nil {
-			return err
-		}
-		for rows.Next() {
-			var obsID string
-			var obsData []byte
-			if err = rows.Scan(&obsID, &obsData); err != nil {
-				rows.Close()
-				return err
-			}
-			var raw json.RawMessage
-			if err = s.open("node-observability", obsID, obsData, &raw); err != nil {
-				rows.Close()
-				return fmt.Errorf("database key mismatch or corrupted record")
-			}
-			needed, err := providerRecordNeedsFence("node-observability", raw)
-			if err != nil {
-				rows.Close()
-				return err
-			}
-			if needed {
-				rows.Close()
-				return unsupportedSchema(fmt.Errorf("provider admission policy requires its migration fence"))
-			}
-		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
-			return err
 		}
 	}
 	return s.put("metadata", "key-check", map[string]int{"version": 1})

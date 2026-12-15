@@ -45,6 +45,9 @@ func validateMigrationVersions(ctx context.Context, q schemaQuerier) error {
 	if n == 0 {
 		return errors.New("missing migration history")
 	}
+	if n < maxSchemaMigrationVersion {
+		return fmt.Errorf("schema migration version %d requires upgrade to version %d", n, maxSchemaMigrationVersion)
+	}
 	return nil
 }
 

@@ -16,7 +16,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); clients.splice(0).forEach(client => client.clear()); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-function mount(page: "services" | "users" | "nodes" | "legacy-routes" = "services") {
+function mount(page: "services" | "users" | "nodes" = "services") {
   const services = Array.from({ length: 25 }, (_, index) => ({
     id: `plan-${index}`, name: `Plan ${String(index).padStart(2, "0")}`,
     quotaBytes: 0, routeIds: [], onlineIpLimit: 0, connectionLimit: 0, entryRateBps: 0,
@@ -56,7 +56,7 @@ function mount(page: "services" | "users" | "nodes" | "legacy-routes" = "service
   } };
 }
 
-it.each([["services", "服务方案"], ["users", "用户"], ["nodes", "连接端点"], ["legacy-routes", "链路配置"]] as const)(
+it.each([["services", "服务方案"], ["users", "用户"], ["nodes", "连接端点"]] as const)(
   "%s: the empty-result Clear search action returns keyboard focus to its search field",
   async (page, label) => {
     const task = mount(page); const user = userEvent.setup();
@@ -109,7 +109,7 @@ it.each(["retained", "removed", "outside-current-search"] as const)(
   },
 );
 
-it.each([["services", "服务方案"], ["users", "用户"], ["nodes", "连接端点"], ["legacy-routes", "链路配置"]] as const)(
+it.each([["services", "服务方案"], ["users", "用户"], ["nodes", "连接端点"]] as const)(
   "%s: existing inline clear control is a passing comparison for focus and repeated recovery",
   async (page, label) => {
     const task = mount(page); const user = userEvent.setup();

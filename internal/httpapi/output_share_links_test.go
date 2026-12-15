@@ -392,7 +392,7 @@ func TestOutputXrayFullConfigKeepsPublishedPolicy(t *testing.T) {
 	if code != 200 || !strings.HasPrefix(config, "{") || !strings.Contains(config, "full:blocked.example") || !strings.Contains(config, "https+local://192.0.2.53:8443/dns-query") || !strings.Contains(config, `"domain":["full:relay.example"]`) || !strings.Contains(config, `"outboundTag":"node-node"`) {
 		t.Fatalf("full Xray configuration missing published policy: %d", code)
 	}
-	for _, version := range []string{render.ClientXrayVersion, render.HistoricalClientXrayVersion} {
+	for _, version := range []string{render.ClientXrayVersion} {
 		target := render.Target{AdapterID: "xray", Version: version}
 		code, primary, _ := req(t, user.c, "POST", base+"/outputs", user.csrf, map[string]any{
 			"id": "xray-primary-" + strings.ReplaceAll(version, ".", "-"), "name": "Xray primary", "profileId": profile.ID, "target": target, "mode": render.FullConfig,
@@ -809,7 +809,7 @@ func TestOutputXrayPortRulesAreDeliveredAtPublication(t *testing.T) {
 	if code, _, raw := req(t, user.c, "POST", base+"/profiles", user.csrf, profile); code != http.StatusOK {
 		t.Fatalf("save Xray port rules: HTTP %d %s", code, raw)
 	}
-	for _, version := range []string{render.ClientXrayVersion, render.HistoricalClientXrayVersion} {
+	for _, version := range []string{render.ClientXrayVersion} {
 		code, output, _ := req(t, user.c, "POST", base+"/outputs", user.csrf, map[string]any{
 			"id": "ports-" + strings.ReplaceAll(version, ".", "-"), "name": "Xray ports", "profileId": profile.ID,
 			"target": render.Target{AdapterID: "xray", Version: version}, "mode": render.FullConfig,
@@ -878,7 +878,7 @@ func TestOutputXrayPortUnionComplementIsDelivered(t *testing.T) {
 		{Port: "9010-9012", OutboundTag: "rw-reject"},
 		{OutboundTag: "rw-direct"},
 	}
-	for _, version := range []string{render.ClientXrayVersion, render.HistoricalClientXrayVersion} {
+	for _, version := range []string{render.ClientXrayVersion} {
 		code, output, _ := req(t, user.c, "POST", base+"/outputs", user.csrf, map[string]any{
 			"id": "union-" + strings.ReplaceAll(version, ".", "-"), "name": "Xray port union", "profileId": profile.ID,
 			"target": render.Target{AdapterID: "xray", Version: version}, "mode": render.FullConfig,

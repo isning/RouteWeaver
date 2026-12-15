@@ -22,7 +22,7 @@ func TestProviderSuspensionCapacityInventoryAcceptsSemanticFence(t *testing.T) {
 		t.Fatalf("valid provider semantic migration rejected by capacity inspector: %v", err)
 	}
 	// Exactly one provider record and one semantic migration were added.
-	if enabled.BackupRows.Count != before.BackupRows.Count+2 || enabled.BackupRows.AtLeast || enabled.ArchiveBytes != nil {
+	if enabled.BackupRows.Count != before.BackupRows.Count+1 || enabled.BackupRows.AtLeast || enabled.ArchiveBytes != nil {
 		t.Fatalf("incorrect bounded capacity result after enabling policy: before=%+v after=%+v", before, enabled)
 	}
 	state.Config.Provider.ExhaustionAction = "advisory"

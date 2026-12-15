@@ -15,7 +15,6 @@ const (
 	SingBoxVersion              = "1.14.3"
 	ClientSingBoxVersion        = "1.14.4"
 	ClientXrayVersion           = "26.10.31"
-	HistoricalClientXrayVersion = "26.3.27"
 )
 
 type OutputMode string
@@ -311,17 +310,6 @@ func validateEndpointForClientTarget(e domain.ClientEndpoint, target Target, c C
 	if c.AdapterID == "xray" {
 		if target.Version != ClientXrayVersion && e.Connection.Protocol == "masque" {
 			return fmt.Errorf("MASQUE_TARGET_UNSUPPORTED: select Xray %s", ClientXrayVersion)
-		}
-		if target.Version == HistoricalClientXrayVersion && e.Connection.Transport != nil {
-			if e.Connection.Transport.FinalMask != nil {
-				return fmt.Errorf("FINALMASK_TARGET_UNSUPPORTED: select Xray %s", ClientXrayVersion)
-			}
-			if e.Connection.Transport.Type == "mkcp" {
-				return fmt.Errorf("MKCP_TRANSPORT_TARGET_UNSUPPORTED: select Xray %s", ClientXrayVersion)
-			}
-			if e.Connection.Transport.XHTTPMultiplex != nil {
-				return fmt.Errorf("XHTTP_MULTIPLEX_TARGET_UNSUPPORTED: select Xray %s", ClientXrayVersion)
-			}
 		}
 		if !supportsXrayClientOutbound(e.Connection) {
 			return fmt.Errorf("XRAY_ENDPOINT_UNSUPPORTED: endpoint cannot be exported")

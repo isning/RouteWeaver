@@ -18,7 +18,7 @@ export function routeContentKind(page: string): ContentKind | "frame" {
     ].includes(page)
   )
     return "frame";
-  if (["fleet", "routes", "legacy-routes"].includes(page)) return "workspace";
+  if (["fleet", "routes"].includes(page)) return "workspace";
   // Wide inventories need room for columns. Reading/card lists and the
   // subscription workspace retain the narrower task width.
   if (

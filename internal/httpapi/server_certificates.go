@@ -71,21 +71,6 @@ func (m serverCertificateMaterial) summary() (serverCertificateSummary, bool) {
 	return serverCertificateSummary{ID: "cert_" + base64.RawURLEncoding.EncodeToString(digest[:]), Name: name, DNSNames: leaf.DNSNames, ValidFrom: validFrom, ExpiresAt: expiresAt}, true
 }
 
-func eachDeploymentCertificate(records []json.RawMessage, visit func(serverCertificateMaterial)) error {
-	for _, raw := range records {
-		var deployment ServerDeployment
-		if err := json.Unmarshal(raw, &deployment); err != nil {
-			return err
-		}
-		for _, program := range deployment.IR.Programs {
-			if p := program.TLS; p != nil && p.CertificatePEM != "" && p.PrivateKeyPEM != "" && p.Reality == nil {
-				visit(serverCertificateMaterial{p.CertificatePEM, p.PrivateKeyPEM})
-			}
-		}
-	}
-	return nil
-}
-
 func (h *server) uploadServerCertificate(w http.ResponseWriter, r *http.Request) {
 	var material serverCertificateMaterial
 	if !decode(w, r, &material) {
@@ -169,14 +154,6 @@ func (h *server) listServerCertificates(w http.ResponseWriter, r *http.Request) 
 		}
 		add(material)
 	}
-	legacy, err := h.s.List("server-deployments")
-	if err == nil {
-		err = eachDeploymentCertificate(legacy, add)
-	}
-	if err != nil {
-		storeError(w, err)
-		return
-	}
 	out := make([]serverCertificateSummary, 0, len(summaries))
 	for _, summary := range summaries {
 		out = append(out, summary)
@@ -199,7 +176,6 @@ func ResolveServerCertificates(repository *store.Store, ir *domain.ServerDeploym
 		return true, nil
 	}
 	matched := make(map[string]struct{}, len(ids))
-	var legacy []json.RawMessage
 	for i := range ir.Programs {
 		program := &ir.Programs[i]
 		id, selected := ids[program.Listener.ID]
@@ -214,19 +190,7 @@ func ResolveServerCertificates(repository *store.Store, ir *domain.ServerDeploym
 		switch err := repository.Get(serverCertificateKind, id, &material); err {
 		case nil:
 		case store.ErrNotFound:
-			if legacy == nil {
-				legacy, err = repository.List("server-deployments")
-				if err != nil {
-					return false, err
-				}
-			}
-			if err := eachDeploymentCertificate(legacy, func(candidate serverCertificateMaterial) {
-				if summary, ok := candidate.summary(); ok && summary.ID == id {
-					material = candidate
-				}
-			}); err != nil {
-				return false, err
-			}
+			return false, nil
 		default:
 			return false, err
 		}

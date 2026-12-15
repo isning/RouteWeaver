@@ -14,9 +14,8 @@ beforeEach(() => { onlineManager.setOnline(true); });
 afterEach(() => { cleanup(); clients.splice(0).forEach(client => client.clear()); onlineManager.setOnline(true); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 const cases = [
   { page: "nodes" as const, label: "连接端点", empty: "暂无连接端点", action: "添加端点", field: "端点名称" },
-  { page: "legacy-routes" as const, label: "链路配置", empty: "暂无链路配置", action: "新建链路配置", field: "链路配置名称" },
 ];
-function mount(page: "nodes" | "legacy-routes", initial: "success" | "failed" | "empty" = "success") {
+function mount(page: "nodes", initial: "success" | "failed" | "empty" = "success") {
   let failed = initial === "failed";
   let held: Promise<Response> | undefined;
   const records = Array.from({ length: 25 }, (_, i) => ({ id: `record-${i}`, name: `Record ${String(i).padStart(2,"0")}` }));
@@ -32,13 +31,14 @@ function mount(page: "nodes" | "legacy-routes", initial: "success" | "failed" | 
     requests.push(`${method} ${path}`);
     if (method !== "GET") { unexpected.push(`${method} ${path}`); throw new Error("This read-only fixture forbids writes"); }
     if (path === "/api/state") return held?.then(response => response.clone()) ?? (failed ? json({ detail: "Synthetic inventory unavailable" }, 503) : json(state));
-    if (["/api/services", "/api/published-routes", "/api/user-groups"].includes(path)) return json([]);
+    if (path === "/api/services") return json(initial === "empty" ? [] : records.map(r => ({ id: r.id, name: r.name, quotaBytes: 0, routeIds: [], onlineIpLimit: 0, connectionLimit: 0, entryRateBps: 0, cycle: { mode: "none", timezone: "UTC+8", anchor: "2026-01-01T00:00:00Z" } })));
+    if (["/api/published-routes", "/api/user-groups"].includes(path)) return json([]);
     unexpected.push(path); throw new Error(`Unexpected read ${path}`);
   }));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } }); clients.push(client);
   function Harness() {
-    const [currentPage, setCurrentPage] = useState<"nodes" | "legacy-routes" | "users">(page);
-    return <><button onClick={() => setCurrentPage(currentPage === "nodes" ? "legacy-routes" : "nodes")}>Other inventory</button><button onClick={() => setCurrentPage("users")}>Users inventory</button><AdminPage page={currentPage}/></>;
+    const [currentPage, setCurrentPage] = useState<"nodes" | "services" | "users">(page);
+    return <><button onClick={() => setCurrentPage(currentPage === "nodes" ? "services" : "nodes")}>Other inventory</button><button onClick={() => setCurrentPage("users")}>Users inventory</button><AdminPage page={currentPage}/></>;
   }
   render(<QueryClientProvider client={client}><UIProviders><Harness/></UIProviders></QueryClientProvider>);
   return {
@@ -128,8 +128,7 @@ for (const c of cases) {
     expect(rowActions.getByRole("button", { name: "编辑" })).toHaveProperty("disabled", true);
     expect(rowActions.getByRole("button", { name: "更多操作 Record 10" })).toHaveProperty("disabled", true);
     const name = screen.getByRole("button", { name: /^Record 10 / }); expect(name).toHaveProperty("disabled", true);
-    if (c.page === "legacy-routes") expect(rowActions.getByRole("button", { name: "校验 Record 10" })).toHaveProperty("disabled", true);
-    await user.click(name); await user.click(rowActions.getByRole("button", { name: "编辑" })); expect(screen.queryByRole("dialog")).toBeNull();
+        await user.click(name); await user.click(rowActions.getByRole("button", { name: "编辑" })); expect(screen.queryByRole("dialog")).toBeNull();
     await act(async () => settle(json({ detail: "Synthetic retry unavailable" }, 503))); await screen.findByText("Synthetic retry unavailable");
     expect(rowActions.getByRole("button", { name: "编辑" })).toHaveProperty("disabled", true); task.recover();
     await user.click(screen.getByRole("button", { name: `刷新${c.label}` }));
@@ -161,25 +160,19 @@ for (const c of cases) {
   });
 }
 
-it("a first-error retry explicitly started on a newer inventory owns that inventory's recovery", async () => {
-  const task = mount("nodes", "failed"), user = userEvent.setup(); await screen.findByRole("button", { name: "重试" });
-  await user.click(screen.getByText("Other inventory")); const retry = screen.getByRole("button", { name: "重试" }); const settle = task.hold();
-  await user.click(retry); task.recover(); await act(async () => settle(task.response()));
-  const search = await screen.findByRole("textbox", { name: "搜索链路配置" }); await waitFor(() => expect(document.activeElement).toBe(search)); noWrites(task);
-});
 it.each(["other-page", "away-and-back"] as const)("an older first-error retry cannot take inventory search focus after %s owner navigation", async transition => {
   const task = mount("nodes", "failed"), user = userEvent.setup(); const retry = await screen.findByRole("button", { name: "重试" }); const settle = task.hold();
   await user.click(retry); act(() => fireEvent.click(screen.getByText("Other inventory")));
   if (transition === "away-and-back") act(() => fireEvent.click(screen.getByText("Other inventory")));
   task.recover(); await act(async () => settle(task.response()));
-  const search = await screen.findByRole("textbox", { name: transition === "away-and-back" ? "搜索连接端点" : "搜索链路配置" });
+  const search = await screen.findByRole("textbox", { name: transition === "away-and-back" ? "搜索连接端点" : "搜索服务方案" });
   expect(document.activeElement).not.toBe(search); noWrites(task);
 });
 for (const c of cases) {
   it(`${c.page}: a same-event read change fences old row callbacks before disabled rendering catches up`, async () => {
     const task = mount(c.page); await pageTwo(c.label); const edit = within(screen.getByRole("group", { name: "Record 10 的操作" })).getByRole("button", { name: "编辑" });
-    const validate = c.page === "legacy-routes" ? screen.getByRole("button", { name: "校验 Record 10" }) : null; const settle = task.hold();
-    act(() => { void task.client.invalidateQueries({ queryKey: ["admin-state"] }); edit.click(); validate?.click(); });
+    const settle = task.hold();
+    act(() => { void task.client.invalidateQueries({ queryKey: ["admin-state"] }); edit.click(); });
     expect(screen.queryByRole("dialog")).toBeNull(); noWrites(task); await act(async () => settle(task.response()));
   });
 }
