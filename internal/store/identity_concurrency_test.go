@@ -110,7 +110,7 @@ func TestTOTPStepIsSingleUseAcrossStoreHandles(t *testing.T) {
 
 func TestInvitationIsSingleUseAcrossContendingStoreHandles(t *testing.T) {
 	first, second, writer := identityHandles(t)
-	_, token, err := first.CreateInvite("Invited user", "user", time.Now().Add(time.Hour))
+	_, token, err := first.CreateInvite("Invited user", "member@example.com", "user", time.Now().Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -60,7 +60,7 @@ func req(t *testing.T, c *http.Client, method, url, csrf string, v any) (int, ma
 }
 func inviteClient(t *testing.T, s *store.Store, srv *httptest.Server, name string) sessionClient {
 	t.Helper()
-	_, token, e := s.CreateInvite(name, "user", time.Now().Add(time.Hour))
+	_, token, e := s.CreateInvite(name, "member@example.com", "user", time.Now().Add(time.Hour))
 	if e != nil {
 		t.Fatal(e)
 	}

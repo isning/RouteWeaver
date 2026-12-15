@@ -15,7 +15,7 @@ func TestInviteIsSingleUseAndUsernameUnique(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer s.Close()
-	_, token, _ := s.CreateInvite("User", "user", time.Now().Add(time.Hour))
+	_, token, _ := s.CreateInvite("User", "member@example.com", "user", time.Now().Add(time.Hour))
 	a, e := s.AcceptInvite(token, "alice", "synthetic-test-password")
 	if e != nil {
 		t.Fatal(e)
@@ -23,7 +23,7 @@ func TestInviteIsSingleUseAndUsernameUnique(t *testing.T) {
 	if _, e = s.AcceptInvite(token, "another", "synthetic-test-password"); e == nil {
 		t.Fatal("invite reused")
 	}
-	_, second, _ := s.CreateInvite("Other", "user", time.Now().Add(time.Hour))
+	_, second, _ := s.CreateInvite("Other", "member@example.com", "user", time.Now().Add(time.Hour))
 	if _, e = s.AcceptInvite(second, "ALICE", "synthetic-test-password"); e == nil {
 		t.Fatal("case-insensitive username collision")
 	}
@@ -149,7 +149,7 @@ func TestAccountIdentifiersRejectWhitespaceAndUppercaseWithoutNormalization(t *t
 			t.Fatalf("bootstrap accepted %q", username)
 		}
 	}
-	_, token, err := s.CreateInvite("Alice", "user", time.Now().Add(time.Hour))
+	_, token, err := s.CreateInvite("Alice", "member@example.com", "user", time.Now().Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +177,7 @@ func TestClosedRegistrationBlocksInviteWithoutConsumingIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	_, token, err := s.CreateInvite("User", "user", time.Now().Add(time.Hour))
+	_, token, err := s.CreateInvite("User", "member@example.com", "user", time.Now().Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}

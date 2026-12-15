@@ -15,16 +15,25 @@ func TestInviteBatchCreatesSeparateSingleUseInvitations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if code, _, _ := req(t, tenant.c, "POST", path, tenant.csrf, map[string]any{"names": []string{"Unauthorized"}}); code != 403 {
+	if code, _, _ := req(t, tenant.c, "POST", path, tenant.csrf, map[string]any{"recipients": []map[string]string{{"name": "Unauthorized", "email": "unauth@example.com"}}}); code != 403 {
 		t.Fatalf("non-admin invitation generation: %d", code)
 	}
-	if code, _, _ := req(t, admin, "POST", path, "", map[string]any{"names": []string{"Valid", " "}}); code != 400 {
+	if code, _, _ := req(t, admin, "POST", path, "", map[string]any{"recipients": []map[string]string{{"name": "Valid", "email": "valid@example.com"}, {"name": " ", "email": "blank@example.com"}}}); code != 400 {
 		t.Fatalf("invalid invitation batch: %d", code)
+	}
+	if code, _, _ := req(t, admin, "POST", path, "", map[string]any{"recipients": []map[string]string{{"name": "NoEmail", "email": "not-an-email"}}}); code != 400 {
+		t.Fatalf("invalid email in invitation batch: %d", code)
 	}
 	if after, err := s.List("invites"); err != nil || len(after) != len(before) {
 		t.Fatalf("unsuccessful batch partially created invitations: %v", err)
 	}
-	code, response, _ := req(t, admin, "POST", path, "", map[string]any{"names": []string{"Alpha", "Beta"}, "expiresInHours": 12})
+	code, response, _ := req(t, admin, "POST", path, "", map[string]any{
+		"recipients": []map[string]string{
+			{"name": "Alpha", "email": "Alpha@Example.com"},
+			{"name": "Beta", "email": "beta@example.com"},
+		},
+		"expiresInHours": 12,
+	})
 	rows, ok := response["invitations"].([]any)
 	if code != 201 || !ok || len(rows) != 2 {
 		t.Fatalf("batch creation failed: %d", code)
@@ -33,10 +42,11 @@ func TestInviteBatchCreatesSeparateSingleUseInvitations(t *testing.T) {
 	for index, item := range rows {
 		row := item.(map[string]any)
 		name := []string{"Alpha", "Beta"}[index]
+		email := []string{"alpha@example.com", "beta@example.com"}[index]
 		token, _ := row["token"].(string)
 		id, _ := row["id"].(string)
-		if token == "" || seen[token] || id == "" || row["name"] != name || row["role"] != "user" {
-			t.Fatal("batch response omitted or duplicated an invitation")
+		if token == "" || seen[token] || id == "" || row["name"] != name || row["email"] != email || row["role"] != "user" {
+			t.Fatalf("batch response omitted or duplicated an invitation: %#v", row)
 		}
 		seen[token] = true
 		var event map[string]any

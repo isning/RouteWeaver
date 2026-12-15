@@ -2604,7 +2604,7 @@ function InvitationExpiryInput({ value = "", onValueChange, onKeyDown, ...props 
     }} />;
 }
 
-const inviteDefaults = { name: "", batchNames: "", role: "user", expiresInHours: "72" };
+const inviteDefaults = { name: "", email: "", batchNames: "", role: "user", groupId: "__none__", expiresInHours: "72" };
 
 export function BatchUserEditor({ users, services, ready, onClose, initialUserIds }: { users: UserRecord[]; services: Service[]; ready: boolean; onClose: () => void; initialUserIds?: string[] }) {
   const client = useQueryClient();
@@ -2866,11 +2866,35 @@ export function InviteUser({ open, onClose }: { open: boolean; onClose: () => vo
     };
   }, [open]);
   const { confirm, confirming } = useDiscardConfirmation("invite");
-  const [copyStatus, setCopyStatus] = useState<"copied" | "failed" | null>(null);
+  const [copyStatus, setCopyStatus] = useState<{ state: "copied" | "failed"; target: string } | null>(null);
   const [result, setResult] = useState<InvitationReceipt[] | null>(null);
+  const groupsQuery = useQuery({
+    queryKey: ["user-groups"],
+    queryFn: () => list<{ id: string; name: string }>("/user-groups"),
+    enabled: open,
+  });
+  const groupNameById = (id?: string) => (id ? groupsQuery.data?.find((g) => g.id === id)?.name || id : "");
   const generateButton = useRef<HTMLButtonElement>(null);
   const invitationLink = useRef<HTMLInputElement>(null);
   const focusReceipt = useRef<InvitationReceipt[] | null>(null);
+  const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  const parseBatchRecipients = (raw: string) => {
+    const lines = raw.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    return lines.map((line) => {
+      const sep = line.includes(",") ? "," : line.includes("，") ? "，" : null;
+      if (sep) {
+        const [rawName, rawEmail] = line.split(sep, 2).map((part) => part.trim());
+        return { name: rawName, email: (rawEmail ?? "").toLowerCase() };
+      }
+      const parts = line.split(/\s+/).filter(Boolean);
+      if (parts.length >= 2 && emailPattern.test(parts[parts.length - 1])) {
+        const email = parts[parts.length - 1].toLowerCase();
+        return { name: parts.slice(0, -1).join(" "), email };
+      }
+      const email = line.toLowerCase();
+      return { name: email.split("@")[0] || email, email };
+    });
+  };
   useLayoutEffect(() => {
     const cancelFocusHandoff = (event: FocusEvent) => {
       if (event.target !== generateButton.current) focusReceipt.current = null;
@@ -2891,8 +2915,10 @@ export function InviteUser({ open, onClose }: { open: boolean; onClose: () => vo
     gcTime: 0,
     mutationFn: async (values: {
       name: string;
+      email: string;
       batchNames?: string;
       role: string;
+      groupId?: string;
       expiresInHours: string;
     }) => {
       // Validate raw decimal intent at the request boundary as well as the field.
@@ -2902,12 +2928,22 @@ export function InviteUser({ open, onClose }: { open: boolean; onClose: () => vo
           : exactDraftInteger(values.expiresInHours, 168);
       if (values.expiresInHours !== "" && expiry === undefined)
         throw new Error("有效时长为 1–168 整数小时");
-      const names = batch ? (values.batchNames ?? "").split(/\r?\n/).map((name) => name.trim()).filter(Boolean) : [];
-      if (batch && (!names.length || names.length > 100))
-        throw new Error("请输入 1–100 个受邀人名称");
+      const recipients = batch ? parseBatchRecipients(values.batchNames ?? "") : [];
+      if (batch) {
+        if (!recipients.length || recipients.length > 100)
+          throw new Error("请输入 1–100 条受邀人信息");
+        const invalid = recipients.find((item) => !item.name || !emailPattern.test(item.email));
+        if (invalid)
+          throw new Error("每行都需包含有效邮箱（格式：邮箱 或 名称, 邮箱）");
+      } else {
+        const trimmedEmail = (values.email ?? "").trim().toLowerCase();
+        if (!emailPattern.test(trimmedEmail))
+          throw new Error("请输入有效的受邀人邮箱");
+      }
+      const selectedGroupId = values.groupId && values.groupId !== "__none__" ? values.groupId : undefined;
       const receipt = batch
-        ? await createInvitationBatch({ names, role: values.role, expiresInHours: expiry })
-        : [await createInvitation({ name: values.name, role: values.role, expiresInHours: expiry })];
+        ? await createInvitationBatch({ recipients, role: values.role, groupId: selectedGroupId, expiresInHours: expiry })
+        : [await createInvitation({ name: values.name.trim(), email: values.email.trim().toLowerCase(), role: values.role, groupId: selectedGroupId, expiresInHours: expiry })];
       if (active.current) {
         // Hand off only the still-focused submitter, never a user's newer focus.
         focusReceipt.current = document.activeElement === generateButton.current ? receipt : null;
@@ -2960,14 +2996,32 @@ export function InviteUser({ open, onClose }: { open: boolean; onClose: () => vo
   };
   const inviteURL = (receipt: InvitationReceipt) =>
     `${location.origin}/?invite=${encodeURIComponent(receipt.token)}`;
+  const copyText = async (text: string, target: string) => {
+    if (!active.current) return;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const el = document.createElement("textarea");
+        el.value = text;
+        el.style.position = "fixed";
+        el.style.opacity = "0";
+        document.body.appendChild(el);
+        el.select();
+        document.execCommand("copy");
+        document.body.removeChild(el);
+      }
+      if (active.current) setCopyStatus({ state: "copied", target });
+    } catch {
+      if (active.current) setCopyStatus({ state: "failed", target });
+    }
+  };
   const copyBatch = async () => {
     if (!result || !active.current) return;
-    try {
-      await navigator.clipboard.writeText(result.map((receipt) => `${receipt.name}\n${inviteURL(receipt)}`).join("\n\n"));
-      if (active.current) setCopyStatus("copied");
-    } catch {
-      if (active.current) setCopyStatus("failed");
-    }
+    await copyText(
+      result.map((receipt) => `${receipt.name} (${receipt.email})\n${inviteURL(receipt)}`).join("\n\n"),
+      "batch",
+    );
   };
   return (
     <TaskDialog
@@ -2989,38 +3043,77 @@ export function InviteUser({ open, onClose }: { open: boolean; onClose: () => vo
                 <p className="text-sm font-medium">已创建 {result.length} 份邀请</p>
                 <ActionButton variant="outline" onClick={() => void copyBatch()}>复制全部邀请链接</ActionButton>
               </div>
-              {copyStatus === "copied" && <p role="status" className="text-sm">已复制全部邀请链接</p>}
-              {copyStatus === "failed" && <p role="alert" className="text-sm text-destructive">复制失败，请重试或逐条复制</p>}
-              {result.map((receipt, index) => (
-                <label key={receipt.id} className="grid gap-2 text-sm font-medium">
-                  {receipt.name}
-                  <Input ref={index === 0 ? invitationLink : undefined} readOnly
-                    value={inviteURL(receipt)}
-                    onFocus={(event) => event.target.select()} />
-                </label>
-              ))}
-<p className="text-sm text-muted-foreground">{result[0].role === "admin" ? "管理员" : "个人账号"}，有效期至 {dateLabel(result[0].expiresAt)}</p>
+              {copyStatus?.state === "copied" && (
+                <p role="status" className="text-sm text-emerald-600 dark:text-emerald-400">
+                  {copyStatus.target === "batch" ? "已复制全部邀请链接" : "已复制该条邀请链接"}
+                </p>
+              )}
+              {copyStatus?.state === "failed" && <p role="alert" className="text-sm text-destructive">复制失败，请手动选中复制</p>}
+              {result.map((receipt, index) => {
+                const url = inviteURL(receipt);
+                return (
+                  <div key={receipt.id} className="grid gap-2 text-sm font-medium">
+                    <label className="flex items-center justify-between gap-2">
+                      <span>{receipt.name} <span className="font-normal text-muted-foreground">({receipt.email})</span></span>
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <Input
+                        ref={index === 0 ? invitationLink : undefined}
+                        readOnly
+                        value={url}
+                        className="cursor-pointer font-mono text-xs"
+                        title="点击自动复制邀请链接"
+                        onFocus={(event) => event.target.select()}
+                        onClick={(event) => {
+                          event.currentTarget.select();
+                          void copyText(url, receipt.id);
+                        }}
+                      />
+                      <ActionButton variant="outline" onClick={() => void copyText(url, receipt.id)}>
+                        {copyStatus?.state === "copied" && copyStatus.target === receipt.id ? "已复制" : "复制"}
+                      </ActionButton>
+                    </div>
+                  </div>
+                );
+              })}
+              <p className="text-sm text-muted-foreground">{result[0].role === "admin" ? "管理员" : "个人账号"}{result[0].groupId ? ` · 自动加入用户组「${groupNameById(result[0].groupId)}」` : ""}，有效期至 {dateLabel(result[0].expiresAt)}</p>
             </>
           ) : (
             <>
-          <Notice tone="success" title="邀请已创建">
-            <span className="block font-medium">{result[0].name}</span>{" "}
-            <span className="block text-muted-foreground">
-              {result[0].role === "admin" ? "管理员" : "个人账号"}
-            </span>
-          </Notice>
-          <label className="standalone-label grid gap-2 text-sm font-medium">
-            邀请链接
-            <Input
-              ref={invitationLink}
-              readOnly
-              value={inviteURL(result[0])}
-              onFocus={(e) => e.target.select()}
-            />
-          </label>
-          <p className="muted text-sm text-muted-foreground">
-            有效期至 {dateLabel(result[0].expiresAt)}，请通过安全方式交给受邀人。
-          </p>
+              <Notice tone="success" title="邀请已创建">
+                <span className="block font-medium">{result[0].name}</span>{" "}
+                <span className="block text-muted-foreground">{result[0].email}</span>
+                <span className="block text-muted-foreground">
+                  {result[0].role === "admin" ? "管理员" : "个人账号"}
+                  {result[0].groupId ? ` · 自动加入用户组「${groupNameById(result[0].groupId)}」` : ""}
+                </span>
+              </Notice>
+              <div className="standalone-label grid gap-2 text-sm font-medium">
+                <label htmlFor="single-invite-link">邀请链接（点击输入框可自动复制）</label>
+                <div className="flex items-center gap-2">
+                  <Input
+                    id="single-invite-link"
+                    ref={invitationLink}
+                    readOnly
+                    value={inviteURL(result[0])}
+                    className="cursor-pointer font-mono text-xs"
+                    title="点击自动复制邀请链接"
+                    onFocus={(e) => e.target.select()}
+                    onClick={(e) => {
+                      e.currentTarget.select();
+                      void copyText(inviteURL(result[0]), result[0].id);
+                    }}
+                  />
+                  <ActionButton variant="outline" onClick={() => void copyText(inviteURL(result[0]), result[0].id)}>
+                    {copyStatus?.state === "copied" && copyStatus.target === result[0].id ? "已复制" : "复制链接"}
+                  </ActionButton>
+                </div>
+                {copyStatus?.state === "copied" && <p role="status" className="text-sm font-normal text-emerald-600 dark:text-emerald-400">已复制邀请链接</p>}
+                {copyStatus?.state === "failed" && <p role="alert" className="text-sm font-normal text-destructive">复制失败，请手动选中复制</p>}
+              </div>
+              <p className="muted text-sm text-muted-foreground">
+                有效期至 {dateLabel(result[0].expiresAt)}，请通过安全方式交给受邀人。
+              </p>
             </>
           )}
         </>
@@ -3063,11 +3156,35 @@ export function InviteUser({ open, onClose }: { open: boolean; onClose: () => vo
             </label>
           </div>
           {batch ? (
-            <AppField key="batchNames" name="batchNames" label="受邀人名单" rules={[{ required: true }]}>
-              <Textarea rows={5} placeholder="每行一个名称" />
+            <AppField
+              key="batchNames"
+              name="batchNames"
+              label="受邀人名单（含邮箱）"
+              description="每行一条，支持「名称, 邮箱」或直接填邮箱（默认取邮箱前缀作为名称）。"
+              rules={[{ required: true, message: "请输入受邀人名单" }]}
+            >
+              <Textarea rows={5} placeholder={"Alice, alice@example.com\nbob@example.com"} />
             </AppField>
           ) : (
-            <AppField key="name" name="name" label="受邀人名称" rules={[{ required: true }]}><Input /></AppField>
+            <>
+              <AppField key="name" name="name" label="受邀人名称" rules={[{ required: true, message: "请输入受邀人名称" }]}><Input placeholder="例如：张三" /></AppField>
+              <AppField
+                key="email"
+                name="email"
+                label="受邀人邮箱"
+                rules={[
+                  { required: true, message: "请输入受邀人邮箱" },
+                  {
+                    validator: (_: unknown, value: string) =>
+                      !value || emailPattern.test(value.trim())
+                        ? Promise.resolve()
+                        : Promise.reject(new Error("请输入有效的邮箱地址")),
+                  },
+                ]}
+              >
+                <Input type="email" autoComplete="email" placeholder="user@example.com" />
+              </AppField>
+            </>
           )}
           <AppField
             name="role"
@@ -3079,6 +3196,19 @@ export function InviteUser({ open, onClose }: { open: boolean; onClose: () => vo
               options={[
                 { value: "user", label: "个人账号" },
                 { value: "admin", label: "管理员" },
+              ]}
+            />
+          </AppField>
+          <AppField
+            name="groupId"
+            label="绑定用户组（可选）"
+            description="受邀人接受邀请后将自动加入所选用户组并继承该组的下发线路、服务方案与额度。"
+            trigger="onValueChange"
+          >
+            <ChoiceSelect
+              options={[
+                { value: "__none__", label: "不绑定用户组" },
+                ...(groupsQuery.data || []).map((g) => ({ value: g.id, label: g.name })),
               ]}
             />
           </AppField>
@@ -3584,6 +3714,7 @@ function AuditLog({
     "service.saved": "保存服务方案",
     "service.deleted": "删除服务方案",
     "user-group.saved": "保存用户组",
+    "user-group.deleted": "删除用户组",
     "group.saved": "保存用户组",
     "entitlement.saved": "修改服务授权",
     "access-policy.applied": "更新服务授权",

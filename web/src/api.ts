@@ -238,14 +238,22 @@ export async function createNode(draft: NodeRecord): Promise<NodeRecord> {
 
 export type InvitationDraft = {
   name: string;
+  email: string;
   role: string;
+  groupId?: string;
   expiresInHours?: number;
+};
+export type InvitationBatchRecipient = {
+  name: string;
+  email: string;
 };
 export type InvitationReceipt = {
   id: string;
   token: string;
   name: string;
+  email: string;
   role: string;
+  groupId?: string;
   expiresAt: string;
 };
 export class InvitationCreationError extends Error {
@@ -280,7 +288,7 @@ async function sendInvitationDraft(path: string, draft: object): Promise<{ value
   } catch (error) {
     // Only a server rejection is definite. Session guards can also throw 409
     // after dispatch, so classify by the actual HTTP response, not error status.
-    if ([400, 401, 403, 404, 405, 413, 429].includes(response.status))
+    if ([400, 401, 403, 404, 405, 413, 422, 429].includes(response.status))
       throw new InvitationCreationError(
         error instanceof Error ? error.message : "邀请未创建。",
         "rejected",
@@ -296,12 +304,12 @@ export async function createInvitation(draft: InvitationDraft): Promise<Invitati
   return confirmInvitation(value, status, draft);
 }
 
-export async function createInvitationBatch(draft: Omit<InvitationDraft, "name"> & { names: string[] }): Promise<InvitationReceipt[]> {
+export async function createInvitationBatch(draft: Omit<InvitationDraft, "name" | "email"> & { recipients: InvitationBatchRecipient[] }): Promise<InvitationReceipt[]> {
   const { value, status } = await sendInvitationDraft("/invites/batch", draft);
   const rows = (value as { invitations?: unknown } | null)?.invitations;
-  if (!Array.isArray(rows) || rows.length !== draft.names.length)
+  if (!Array.isArray(rows) || rows.length !== draft.recipients.length)
     throw new InvitationCreationError("邀请创建结果尚未确认", "unknown");
-  const receipts = rows.map((row, index) => confirmInvitation(row, status, { name: draft.names[index], role: draft.role }));
+  const receipts = rows.map((row, index) => confirmInvitation(row, status, { name: draft.recipients[index].name, email: draft.recipients[index].email, role: draft.role, groupId: draft.groupId }));
   if (new Set(receipts.map(row => row.token)).size !== receipts.length ||
       new Set(receipts.map(row => row.id)).size !== receipts.length ||
       new Set(receipts.map(row => Date.parse(row.expiresAt))).size > 1)
@@ -320,7 +328,9 @@ function confirmInvitation(value: unknown, status: number, draft: InvitationDraf
     !receipt.id.trim() ||
     typeof receipt.token !== "string" ||
     !receipt.token.trim() ||
-    receipt.name !== draft.name ||
+    receipt.name !== draft.name.trim() ||
+    typeof receipt.email !== "string" ||
+    receipt.email.toLowerCase() !== draft.email.trim().toLowerCase() ||
     receipt.role !== draft.role ||
     typeof receipt.expiresAt !== "string" ||
     !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(

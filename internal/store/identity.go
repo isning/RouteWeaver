@@ -3,9 +3,13 @@ package store
 import (
 	"database/sql"
 	"fmt"
+	"net/mail"
 	"regexp"
+	"slices"
+	"strings"
 	"routeweaver/internal/auth"
 	"routeweaver/internal/domain"
+	"routeweaver/internal/service"
 	"time"
 )
 
@@ -14,6 +18,7 @@ type Account struct {
 	PasswordChangeRequired bool      `json:"passwordChangeRequired,omitempty"`
 	ID                     string    `json:"id"`
 	Name                   string    `json:"name"`
+	Email                  string    `json:"email,omitempty"`
 	Username               string    `json:"username"`
 	Role                   string    `json:"role"`
 	PasswordHash           []byte    `json:"passwordHash"`
@@ -33,7 +38,9 @@ type Session struct {
 type Invite struct {
 	ID         string     `json:"id"`
 	Name       string     `json:"name"`
+	Email      string     `json:"email"`
 	Role       string     `json:"role"`
+	GroupID    string     `json:"groupId,omitempty"`
 	Digest     string     `json:"digest"`
 	ExpiresAt  time.Time  `json:"expiresAt"`
 	RedeemedAt *time.Time `json:"redeemedAt,omitempty"`
@@ -120,10 +127,23 @@ func (s *Store) createAccountTx(tx *sql.Tx, a Account, invite *Invite) error {
 	if e = put("accounts", a.ID, a); e != nil {
 		return e
 	}
-	if e = put("users", a.ID, domain.User{ID: a.ID, Name: a.Name, Enabled: true}); e != nil {
+	if e = put("users", a.ID, domain.User{ID: a.ID, Name: a.Name, Email: a.Email, Enabled: true}); e != nil {
 		return e
 	}
 	if invite != nil {
+		if invite.GroupID != "" {
+			var group service.Group
+			if err := s.getTx(tx, "user-groups", invite.GroupID, &group); err == nil {
+				if !slices.Contains(group.MemberIDs, a.ID) {
+					group.MemberIDs = append(group.MemberIDs, a.ID)
+					if e = put("user-groups", group.ID, group); e != nil {
+						return e
+					}
+				}
+			} else if err != ErrNotFound {
+				return err
+			}
+		}
 		accepted := *invite
 		now := time.Now().UTC()
 		accepted.RedeemedAt = &now
@@ -133,9 +153,30 @@ func (s *Store) createAccountTx(tx *sql.Tx, a Account, invite *Invite) error {
 	}
 	return nil
 }
-func prepareInvite(name, role string, expires time.Time) (Invite, string, error) {
+func NormalizeInviteEmail(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.ContainsAny(trimmed, " \t\r\n") {
+		return "", fmt.Errorf("valid email required")
+	}
+	addr, err := mail.ParseAddress(trimmed)
+	if err != nil || addr.Name != "" || addr.Address != trimmed {
+		return "", fmt.Errorf("valid email required")
+	}
+	parts := strings.Split(addr.Address, "@")
+	if len(parts) != 2 || parts[0] == "" || !strings.Contains(parts[1], ".") || strings.HasPrefix(parts[1], ".") || strings.HasSuffix(parts[1], ".") {
+		return "", fmt.Errorf("valid email required")
+	}
+	return strings.ToLower(addr.Address), nil
+}
+
+func prepareInvite(name, email, role, groupID string, expires time.Time) (Invite, string, error) {
+	name = strings.TrimSpace(name)
+	normEmail, err := NormalizeInviteEmail(email)
+	if err != nil {
+		return Invite{}, "", err
+	}
 	if name == "" || (role != "user" && role != "admin") || !expires.After(time.Now()) {
-		return Invite{}, "", fmt.Errorf("name, valid role and future expiry required")
+		return Invite{}, "", fmt.Errorf("name, valid email, valid role and future expiry required")
 	}
 	token, e := auth.Token()
 	if e != nil {
@@ -145,12 +186,16 @@ func prepareInvite(name, role string, expires time.Time) (Invite, string, error)
 	if e != nil {
 		return Invite{}, "", e
 	}
-	v := Invite{ID: id, Name: name, Role: role, Digest: auth.Digest(token), ExpiresAt: expires}
+	v := Invite{ID: id, Name: name, Email: normEmail, Role: role, GroupID: strings.TrimSpace(groupID), Digest: auth.Digest(token), ExpiresAt: expires}
 	return v, token, nil
 }
 
-func (s *Store) CreateInvite(name, role string, expires time.Time) (Invite, string, error) {
-	v, token, err := prepareInvite(name, role, expires)
+func (s *Store) CreateInvite(name, email, role string, expires time.Time, groupID ...string) (Invite, string, error) {
+	gid := ""
+	if len(groupID) > 0 {
+		gid = strings.TrimSpace(groupID[0])
+	}
+	v, token, err := prepareInvite(name, email, role, gid, expires)
 	if err != nil {
 		return Invite{}, "", err
 	}
@@ -160,10 +205,17 @@ func (s *Store) CreateInvite(name, role string, expires time.Time) (Invite, stri
 	return v, token, nil
 }
 
+type InviteBatchRecipient struct {
+	Name  string `json:"name"`
+	Email string `json:"email"`
+}
+
 type InviteReceipt struct {
 	ID        string    `json:"id"`
 	Name      string    `json:"name"`
+	Email     string    `json:"email"`
 	Role      string    `json:"role"`
+	GroupID   string    `json:"groupId,omitempty"`
 	Token     string    `json:"token"`
 	ExpiresAt time.Time `json:"expiresAt"`
 }
@@ -171,16 +223,20 @@ type InviteReceipt struct {
 const MaxInviteBatch = 100
 
 // CreateInviteBatch writes every invitation and its audit entry together.
-func (s *Store) CreateInviteBatch(actor string, names []string, role string, expires time.Time) ([]InviteReceipt, error) {
-	if actor == "" || len(names) < 1 || len(names) > MaxInviteBatch {
+func (s *Store) CreateInviteBatch(actor string, recipients []InviteBatchRecipient, role string, expires time.Time, groupID ...string) ([]InviteReceipt, error) {
+	gid := ""
+	if len(groupID) > 0 {
+		gid = strings.TrimSpace(groupID[0])
+	}
+	if actor == "" || len(recipients) < 1 || len(recipients) > MaxInviteBatch {
 		return nil, fmt.Errorf("invalid invitation batch")
 	}
-	receipts := make([]InviteReceipt, 0, len(names))
-	compares := make([]RecordCompare, 0, 2*len(names))
-	writes := make([]RecordWrite, 0, 2*len(names))
+	receipts := make([]InviteReceipt, 0, len(recipients))
+	compares := make([]RecordCompare, 0, 2*len(recipients))
+	writes := make([]RecordWrite, 0, 2*len(recipients))
 	now := time.Now().UTC()
-	for _, name := range names {
-		invite, token, err := prepareInvite(name, role, expires)
+	for _, rec := range recipients {
+		invite, token, err := prepareInvite(rec.Name, rec.Email, role, gid, expires)
 		if err != nil {
 			return nil, err
 		}
@@ -190,7 +246,7 @@ func (s *Store) CreateInviteBatch(actor string, names []string, role string, exp
 			RecordWrite{Kind: "invites", ID: invite.Digest, Value: invite},
 			RecordWrite{Kind: "audit", ID: auditID, Value: AuditEvent{auditID, actor, "invite.created", invite.ID, now}},
 		)
-		receipts = append(receipts, InviteReceipt{ID: invite.ID, Name: invite.Name, Role: invite.Role, Token: token, ExpiresAt: invite.ExpiresAt})
+		receipts = append(receipts, InviteReceipt{ID: invite.ID, Name: invite.Name, Email: invite.Email, Role: invite.Role, GroupID: invite.GroupID, Token: token, ExpiresAt: invite.ExpiresAt})
 	}
 	if err := s.CompareAndPutRecords(compares, writes); err != nil {
 		return nil, err
@@ -217,7 +273,7 @@ func (s *Store) AcceptInvite(token, username, password string) (Account, error) 
 	if e = s.get("invites", digest, &inv); e != nil || inv.RedeemedAt != nil || !time.Now().Before(inv.ExpiresAt) {
 		return Account{}, fmt.Errorf("invite invalid or expired")
 	}
-	a := Account{ID: "u_" + id, Name: inv.Name, Username: username, Role: inv.Role, PasswordHash: hash}
+	a := Account{ID: "u_" + id, Name: inv.Name, Email: inv.Email, Username: username, Role: inv.Role, PasswordHash: hash}
 	if e = s.createAccount(a, &inv); e != nil {
 		return Account{}, e
 	}

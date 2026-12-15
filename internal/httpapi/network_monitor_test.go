@@ -388,7 +388,7 @@ func TestNetworkMonitorUnknownBreaksFailureStreak(t *testing.T) {
 
 func TestNetworkMonitorIsAdministratorOnly(t *testing.T) {
 	s, h, path := monitorFixture(t)
-	_, invite, err := s.CreateInvite("Member", "user", time.Now().Add(time.Hour))
+	_, invite, err := s.CreateInvite("Member", "member@example.com", "user", time.Now().Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}

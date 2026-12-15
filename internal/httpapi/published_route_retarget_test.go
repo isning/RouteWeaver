@@ -444,7 +444,7 @@ func TestManagedRouteRetargetReceiptCannotBeReplayedByAnotherAdministrator(t *te
 	if code != 200 {
 		t.Fatalf("save %d %s", code, raw)
 	}
-	_, token, err := s.CreateInvite("Other admin", "admin", time.Now().Add(time.Hour))
+	_, token, err := s.CreateInvite("Other admin", "member@example.com", "admin", time.Now().Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -7,6 +7,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"io"
 	"net/http"
+	"routeweaver/internal/domain"
 	"routeweaver/internal/service"
 	"routeweaver/internal/store"
 	"time"
@@ -50,6 +51,24 @@ func (h *server) registerAccessPolicyAdmin(r chi.Router) {
 		writeJSON(w, 200, status)
 	})
 	r.Get("/user-groups", func(w http.ResponseWriter, r *http.Request) { h.listGlobal(w, "user-groups") })
+	r.Delete("/user-groups/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id := chi.URLParam(r, "id")
+		if !domain.ValidID(id) {
+			fail(w, 400, "invalid user group id")
+			return
+		}
+		var existing service.Group
+		if err := h.s.Get("user-groups", id, &existing); err != nil {
+			storeError(w, err)
+			return
+		}
+		if err := h.s.Remove("user-groups", id); err != nil {
+			storeError(w, err)
+			return
+		}
+		_ = h.s.Audit(current(r).Account.ID, "user-group.deleted", id)
+		writeJSON(w, 200, map[string]any{"deleted": true, "id": id})
+	})
 	r.Get("/users/{id}/effective-policy", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		policy, e := h.s.EffectivePolicy(chi.URLParam(r, "id"), time.Now().UTC())

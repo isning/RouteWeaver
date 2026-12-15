@@ -25,7 +25,7 @@ func TestBackupStreamingInsertReuseRollsBackAndRetries(t *testing.T) {
 	if err = source.EnsureAdmin("operator", password); err != nil {
 		t.Fatal(err)
 	}
-	_, invitation, err := source.CreateInvite("Second account", "user", time.Now().Add(time.Hour))
+	_, invitation, err := source.CreateInvite("Second account", "member@example.com", "user", time.Now().Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}

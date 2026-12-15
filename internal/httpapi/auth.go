@@ -7,7 +7,7 @@ import (
 )
 
 func publicAccount(a store.Account) map[string]any {
-	return map[string]any{"id": a.ID, "name": a.Name, "username": a.Username, "role": a.Role, "mfaEnabled": a.TOTPSecret != "", "disabled": a.Disabled, "retired": a.Retired, "passwordChangeRequired": a.PasswordChangeRequired}
+	return map[string]any{"id": a.ID, "name": a.Name, "email": a.Email, "username": a.Username, "role": a.Role, "mfaEnabled": a.TOTPSecret != "", "disabled": a.Disabled, "retired": a.Retired, "passwordChangeRequired": a.PasswordChangeRequired}
 }
 func (h *server) establish(w http.ResponseWriter, a store.Account) {
 	s, token, e := h.s.NewSession(a, time.Now())

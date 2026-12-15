@@ -47,7 +47,7 @@ func newOIDCFixtureForBrowser(t *testing.T, browser bool) *oidcFixture {
 	t.Helper()
 	s, old := makeServer(t)
 	old.Close()
-	_, invite, e := s.CreateInvite("oidc-user", "user", time.Now().Add(time.Hour))
+	_, invite, e := s.CreateInvite("oidc-user", "member@example.com", "user", time.Now().Add(time.Hour))
 	if e != nil {
 		t.Fatal(e)
 	}

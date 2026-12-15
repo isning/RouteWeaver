@@ -88,6 +88,7 @@ func (h *server) registerForwardingPaths(r chi.Router) {
 	r.Delete("/forwarding-paths/{id}", h.deleteForwardingPath)
 	r.Post("/forwarding-paths/{id}/principals", h.saveForwardingPathPrincipal)
 	r.Post("/forwarding-paths/{id}/principals/batch", h.saveForwardingPathPrincipalBatch)
+	r.Post("/forwarding-paths/repair-principals", h.repairForwardingPathPrincipals)
 }
 
 func (h *server) loadPathInventoryMaps() (map[string]domain.Host, map[string]domain.CoreInstance, map[string]domain.ManagedEndpoint, error) {
@@ -499,8 +500,8 @@ func preserveManagedHopPrincipalsAndTransit(existing, incoming domain.Forwarding
 			incoming.Hops[i+1].Kind == domain.PublishedHopManaged &&
 			incoming.Hops[i+1].EndpointID != "" &&
 			incoming.Hops[i+1].EndpointID == existingNextManaged[hop.EndpointID]
-		if len(hop.Principals) == 0 && len(prior.Principals) > 0 && (i == 0 || sameNextManaged || i == len(incoming.Hops)-1) {
-			hop.Principals = prior.Principals
+		if len(prior.Principals) > 0 && (i == 0 || sameNextManaged || i == len(incoming.Hops)-1) {
+			hop.Principals = preserveHopPrincipals(prior.Principals, hop.Principals)
 		}
 		if sameNextManaged {
 			seen := map[string]bool{}
@@ -515,6 +516,70 @@ func preserveManagedHopPrincipalsAndTransit(existing, incoming domain.Forwarding
 		}
 	}
 	return incoming
+}
+
+
+func principalCredentialEmpty(c domain.PrincipalCredential) bool {
+	return c.UUID == "" && c.Password == "" && c.Username == ""
+}
+
+// preserveHopPrincipals restores redacted/empty principal credentials from prior
+// state and retains any existing managed or per-subscription (out_*) principals
+// that were hidden from redacted views.
+func preserveHopPrincipals(prior, incoming []domain.ServerPrincipal) []domain.ServerPrincipal {
+	if len(incoming) == 0 {
+		return prior
+	}
+	if len(prior) == 0 {
+		return incoming
+	}
+	type key struct {
+		subject string
+		route   string
+		ver     string
+	}
+	byExact := make(map[key]int, len(prior))
+	bySub := make(map[string]int, len(prior))
+	for i, pr := range prior {
+		byExact[key{pr.SubjectID, pr.RouteID, pr.CredentialVersion}] = i
+		if _, ok := bySub[pr.SubjectID]; !ok {
+			bySub[pr.SubjectID] = i
+		}
+	}
+	usedPrior := make([]bool, len(prior))
+	out := make([]domain.ServerPrincipal, 0, len(incoming)+len(prior))
+	for _, pr := range incoming {
+		idx, ok := byExact[key{pr.SubjectID, pr.RouteID, pr.CredentialVersion}]
+		if !ok {
+			idx, ok = bySub[pr.SubjectID]
+		}
+		if ok {
+			usedPrior[idx] = true
+			old := prior[idx]
+			if principalCredentialEmpty(pr.Credential) {
+				pr.Credential = old.Credential
+			}
+			if pr.CycleID == "" {
+				pr.CycleID = old.CycleID
+			}
+			if pr.PolicyRevision == "" {
+				pr.PolicyRevision = old.PolicyRevision
+			}
+			if !pr.TransitRelay && old.TransitRelay {
+				pr.TransitRelay = true
+			}
+			if pr.Action.Kind == "" {
+				pr.Action = old.Action
+			}
+		}
+		out = append(out, pr)
+	}
+	for i, pr := range prior {
+		if !usedPrior[i] {
+			out = append(out, pr)
+		}
+	}
+	return out
 }
 
 func managedHopTopologyChanged(a, b domain.ForwardingPath) bool {
@@ -585,8 +650,8 @@ func mergePreservedHopSecrets(existing, incoming domain.ForwardingPath) domain.F
 
 		// Preserve existing principals & transit connectors when saving from a
 		// high-level redacted view that does not supply raw principal secrets.
-		if len(hop.Principals) == 0 && len(prior.Principals) > 0 {
-			hop.Principals = prior.Principals
+		if len(prior.Principals) > 0 {
+			hop.Principals = preserveHopPrincipals(prior.Principals, hop.Principals)
 		}
 		if hop.TLS == nil && prior.TLS != nil {
 			hop.TLS = prior.TLS
@@ -1091,6 +1156,20 @@ func (h *server) saveForwardingPath(w http.ResponseWriter, r *http.Request) {
 
 	fp.UpdatedAt = time.Now().UTC()
 	writes := append([]store.RecordWrite{{Kind: "forwarding-paths", ID: fp.ID, Value: fp}}, transitRefreshWrites...)
+	if hasExisting && len(activePathGrants) > 0 && fp.Name != existing.Name {
+		alreadyWritten := map[string]bool{}
+		for _, w := range transitRefreshWrites {
+			alreadyWritten[w.Kind+"\x00"+w.ID] = true
+		}
+		for _, ag := range activePathGrants {
+			if alreadyWritten[ag.kind+"\x00"+ag.grant.ID] || ag.grant.Name == fp.Name {
+				continue
+			}
+			updatedGrant := ag.grant
+			updatedGrant.Name = fp.Name
+			writes = append(writes, store.RecordWrite{Kind: ag.kind, ID: updatedGrant.ID, Value: updatedGrant})
+		}
+	}
 	// Inspect and fence any existing published-routes projection before committing.
 	var existingPubRaw json.RawMessage
 	if err := h.fleetRead(proof, "published-routes", fp.ID, &existingPubRaw, true); err != nil {
@@ -1925,4 +2004,152 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 		return
 	}
 	writeJSON(w, 201, results[0])
+}
+
+func (h *server) repairForwardingPathPrincipals(w http.ResponseWriter, r *http.Request) {
+	users, err := h.s.List("users")
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	grantsByPath := map[string][]PublicEntryGrant{}
+	for _, uRaw := range users {
+		var u domain.User
+		if json.Unmarshal(uRaw, &u) != nil || u.ID == "" {
+			continue
+		}
+		eRaws, err := h.s.List(store.TenantKind(u.ID, "platform-entries"))
+		if err != nil {
+			storeError(w, err)
+			return
+		}
+		for _, eRaw := range eRaws {
+			var g PublicEntryGrant
+			if json.Unmarshal(eRaw, &g) != nil || g.Revoked || g.PublishedRouteID == "" || g.SubjectID == "" {
+				continue
+			}
+			grantsByPath[g.PublishedRouteID] = append(grantsByPath[g.PublishedRouteID], g)
+		}
+	}
+	pathRaws, err := h.s.List("forwarding-paths")
+	if err != nil {
+		storeError(w, err)
+		return
+	}
+	repairedPaths := 0
+	restoredPrincipals := 0
+	now := time.Now().UTC()
+	for _, raw := range pathRaws {
+		var fp domain.ForwardingPath
+		if json.Unmarshal(raw, &fp) != nil || fp.ID == "" || len(fp.Hops) == 0 {
+			continue
+		}
+		grants := grantsByPath[fp.ID]
+		if len(grants) == 0 {
+			continue
+		}
+		changed := false
+		for _, g := range grants {
+			entryCred := domain.PrincipalCredential{
+				UUID:     g.Connection.UUID,
+				Password: g.Connection.Password,
+				Username: g.Connection.Username,
+			}
+			if principalCredentialEmpty(entryCred) {
+				continue
+			}
+			found := false
+			for idx := range fp.Hops[0].Principals {
+				pr := &fp.Hops[0].Principals[idx]
+				if pr.SubjectID == g.SubjectID && pr.RouteID == g.RouteID && pr.CredentialVersion == g.CredentialVersion {
+					found = true
+					if principalCredentialEmpty(pr.Credential) {
+						pr.Credential = entryCred
+						if pr.Action.Kind == "" && g.RouteAction.Kind != "" {
+							pr.Action = g.RouteAction
+						}
+						changed = true
+						restoredPrincipals++
+					}
+					break
+				}
+			}
+			if !found {
+				act := g.RouteAction
+				if act.Kind == "" {
+					act = fp.Hops[0].DefaultAction
+					if act.Kind == "" {
+						act = domain.ActionRef{Kind: "direct"}
+					}
+				}
+				fp.Hops[0].Principals = append(fp.Hops[0].Principals, domain.ServerPrincipal{
+					SubjectID:         g.SubjectID,
+					AccountID:         g.UserID,
+					RouteID:           g.RouteID,
+					CredentialVersion: g.CredentialVersion,
+					Credential:        entryCred,
+					Action:            act,
+				})
+				changed = true
+				restoredPrincipals++
+			}
+			for _, tb := range g.TransitCredentials {
+				if principalCredentialEmpty(tb.Credential) {
+					continue
+				}
+				for hi := 1; hi < len(fp.Hops); hi++ {
+					if fp.Hops[hi].Kind != domain.PublishedHopManaged || fp.Hops[hi].EndpointID != tb.EndpointID {
+						continue
+					}
+					tFound := false
+					for idx := range fp.Hops[hi].Principals {
+						pr := &fp.Hops[hi].Principals[idx]
+						if pr.SubjectID == g.SubjectID && pr.RouteID == g.RouteID && pr.CredentialVersion == g.CredentialVersion {
+							tFound = true
+							if principalCredentialEmpty(pr.Credential) {
+								pr.Credential = tb.Credential
+								pr.TransitRelay = true
+								if pr.Action.Kind == "" && tb.Action.Kind != "" {
+									pr.Action = tb.Action
+								}
+								changed = true
+								restoredPrincipals++
+							}
+							break
+						}
+					}
+					if !tFound {
+						act := tb.Action
+						if act.Kind == "" {
+							act = domain.ActionRef{Kind: "direct"}
+						}
+						fp.Hops[hi].Principals = append(fp.Hops[hi].Principals, domain.ServerPrincipal{
+							SubjectID:         g.SubjectID,
+							AccountID:         g.UserID,
+							RouteID:           g.RouteID,
+							CredentialVersion: g.CredentialVersion,
+							Credential:        tb.Credential,
+							Action:            act,
+							TransitRelay:      true,
+						})
+						changed = true
+						restoredPrincipals++
+					}
+				}
+			}
+		}
+		if changed {
+			fp.UpdatedAt = now
+			if err := h.s.Put("forwarding-paths", fp.ID, fp); err != nil {
+				storeError(w, err)
+				return
+			}
+			if err := h.s.Put("published-routes", fp.ID, fp.ToPublishedRoute()); err != nil {
+				storeError(w, err)
+				return
+			}
+			repairedPaths++
+		}
+	}
+	writeJSON(w, 200, map[string]any{"repairedPaths": repairedPaths, "restoredPrincipals": restoredPrincipals})
 }

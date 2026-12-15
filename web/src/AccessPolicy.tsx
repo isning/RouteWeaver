@@ -10,6 +10,7 @@ import { Accordion, AccordionItem, AccordionTrigger, AccordionContent } from "@/
 import { Checkbox } from "@/components/ui/checkbox";
 import { Notice } from "@/ui-patterns/notice";
 import { ActionButton } from "@/ui-patterns/actions";
+import { useConfirm } from "@/ui-patterns/confirmations";
 import { useDiscardConfirmation } from "./useDiscardConfirmation";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -24,7 +25,7 @@ import { invalidateOutputInputs } from "./output-comparison";
 import { useUnsavedChanges } from "./navigation";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { APIError, list, post } from "./api";
+import { APIError, list, post, request } from "./api";
 import { bytesLabel, bitrateLabel, dateLabel } from "./model";
 import { EmptyState, ErrorNotice, KeyValue, QueryState, Section, type ErrorNoticeFocusHandle, } from "./components";
 import type { Service, UserRecord } from "./types";
@@ -629,6 +630,21 @@ export function UserGroups({ users, services, routes, }: {
     services: Service[];
     routes: NamedRecord[];
 }) {
+    const client = useQueryClient();
+    const confirm = useConfirm();
+    const [deleteError, setDeleteError] = useState<Error | null>(null);
+    const deleteGroup = useMutation({
+        mutationFn: (group: UserGroup) => request(`/user-groups/${encodeURIComponent(group.id)}`, { method: "DELETE" }),
+        onSuccess: async (_data, group) => {
+            setDeleteError(null);
+            toast.success(`已删除用户组「${group.name}」`);
+            await Promise.all([
+                client.invalidateQueries({ queryKey: ["user-groups"] }),
+                client.invalidateQueries({ queryKey: ["users"] }),
+            ]);
+        },
+        onError: (err) => setDeleteError(err instanceof Error ? err : new Error("删除用户组失败")),
+    });
     const query = useQuery({
         queryKey: ["user-groups"],
         queryFn: () => list<UserGroup>("/user-groups"),
@@ -662,6 +678,7 @@ export function UserGroups({ users, services, routes, }: {
         <ActionButton onClick={() => setEditing({ initial: null })} variant="outline">
           新建用户组
         </ActionButton></div>}>
+      <ErrorNotice error={deleteError} />
       {inventoryKnown && query.isError && <Notice tone="error" title="暂时无法刷新用户组">
         <p>{query.error.message}</p><p>列表暂未更新，请刷新重试。</p>
       </Notice>}
@@ -693,6 +710,27 @@ export function UserGroups({ users, services, routes, }: {
                     render: (_, g) => (<TableRowActions name={g.name}>
                     <ActionButton aria-label={`编辑 ${g.name}`} onClick={() => setEditing({ initial: g })} variant="outline">
                       编辑
+                    </ActionButton>
+                    <ActionButton
+                      aria-label={`删除 ${g.name}`}
+                      variant="destructive"
+                      disabled={deleteGroup.isPending}
+                      onClick={() =>
+                        confirm({
+                          title: `删除用户组「${g.name}」？`,
+                          description: g.memberIds?.length
+                            ? `该用户组当前包含 ${g.memberIds.length} 位成员。删除后，这些成员将不再继承此组的方案与额度（已单独设置个人方案的账号不受影响）。`
+                            : "删除后将无法恢复该用户组配置。",
+                          confirmLabel: "删除用户组",
+                          cancelLabel: "取消",
+                          destructive: true,
+                          onConfirm: async () => {
+                            await deleteGroup.mutateAsync(g);
+                          },
+                        })
+                      }
+                    >
+                      删除
                     </ActionButton>
                   </TableRowActions>),
                 },

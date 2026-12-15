@@ -28,7 +28,7 @@ func TestPasswordChangeRevokesOldSessionsAndPreservesOtherAccount(t *testing.T) 
 	if e != nil {
 		t.Fatal(e)
 	}
-	_, invite, e := s.CreateInvite("Other", "user", now.Add(time.Hour))
+	_, invite, e := s.CreateInvite("Other", "member@example.com", "user", now.Add(time.Hour))
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -199,7 +199,7 @@ func TestConcurrentAdministratorsCannotDisableEachOther(t *testing.T) {
 	}
 	defer s.Close()
 	s.EnsureAdmin("first-admin", "synthetic-admin-password")
-	_, invite, e := s.CreateInvite("Second", "admin", time.Now().Add(time.Hour))
+	_, invite, e := s.CreateInvite("Second", "member@example.com", "admin", time.Now().Add(time.Hour))
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -257,7 +257,7 @@ func TestSecurityAuditFailureRollsBackPasswordAndSessionChanges(t *testing.T) {
 		t.Fatal(e)
 	}
 
-	_, invite, e := s.CreateInvite("Audit target", "user", now.Add(time.Hour))
+	_, invite, e := s.CreateInvite("Audit target", "member@example.com", "user", now.Add(time.Hour))
 	if e != nil {
 		t.Fatal(e)
 	}

@@ -37,6 +37,7 @@ type Node struct {
 type User struct {
 	ID         string `json:"id"`
 	Name       string `json:"name"`
+	Email      string `json:"email,omitempty"`
 	Enabled    bool   `json:"enabled"`
 	QuotaBytes int64  `json:"quotaBytes"`
 	UsedBytes  int64  `json:"usedBytes"`

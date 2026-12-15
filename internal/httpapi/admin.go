@@ -87,7 +87,9 @@ func (h *server) registerAdmin(r chi.Router) {
 	r.Post("/invites", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			Name           string `json:"name"`
+			Email          string `json:"email"`
 			Role           string `json:"role"`
+			GroupID        string `json:"groupId,omitempty"`
 			ExpiresInHours int    `json:"expiresInHours"`
 		}
 		if !decode(w, r, &in) {
@@ -103,19 +105,32 @@ func (h *server) registerAdmin(r chi.Router) {
 			fail(w, 400, "invite expiry must be 1–168 hours")
 			return
 		}
-		v, token, e := h.s.CreateInvite(in.Name, in.Role, time.Now().Add(time.Duration(in.ExpiresInHours)*time.Hour))
+		in.GroupID = strings.TrimSpace(in.GroupID)
+		if in.GroupID != "" {
+			var ug service.Group
+			if !domain.ValidID(in.GroupID) || h.s.Get("user-groups", in.GroupID, &ug) != nil {
+				fail(w, 422, "selected user group not found")
+				return
+			}
+		}
+		v, token, e := h.s.CreateInvite(in.Name, in.Email, in.Role, time.Now().Add(time.Duration(in.ExpiresInHours)*time.Hour), in.GroupID)
 		if e != nil {
 			storeError(w, e)
 			return
 		}
 		h.s.Audit(current(r).Account.ID, "invite.created", v.ID)
-		writeJSON(w, 201, map[string]any{"id": v.ID, "token": token, "name": v.Name, "role": v.Role, "expiresAt": v.ExpiresAt})
+		resp := map[string]any{"id": v.ID, "token": token, "name": v.Name, "email": v.Email, "role": v.Role, "expiresAt": v.ExpiresAt}
+		if v.GroupID != "" {
+			resp["groupId"] = v.GroupID
+		}
+		writeJSON(w, 201, resp)
 	})
 	r.Post("/invites/batch", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
-			Names          []string `json:"names"`
-			Role           string   `json:"role"`
-			ExpiresInHours int      `json:"expiresInHours"`
+			Recipients     []store.InviteBatchRecipient `json:"recipients"`
+			Role           string                       `json:"role"`
+			GroupID        string                       `json:"groupId,omitempty"`
+			ExpiresInHours int                          `json:"expiresInHours"`
 		}
 		if !decode(w, r, &in) {
 			return
@@ -126,20 +141,34 @@ func (h *server) registerAdmin(r chi.Router) {
 		if in.ExpiresInHours == 0 {
 			in.ExpiresInHours = 24
 		}
-		if len(in.Names) < 1 || len(in.Names) > store.MaxInviteBatch || in.ExpiresInHours < 1 || in.ExpiresInHours > 168 ||
+		if len(in.Recipients) < 1 || len(in.Recipients) > store.MaxInviteBatch || in.ExpiresInHours < 1 || in.ExpiresInHours > 168 ||
 			(in.Role != "user" && in.Role != "admin") {
 			fail(w, 400, "invalid invitation count, role or expiry")
 			return
 		}
-		for i, name := range in.Names {
-			in.Names[i] = strings.TrimSpace(name)
-			if in.Names[i] == "" {
+		for i, rec := range in.Recipients {
+			in.Recipients[i].Name = strings.TrimSpace(rec.Name)
+			if in.Recipients[i].Name == "" {
 				fail(w, 400, "each invitation must have a name")
+				return
+			}
+			normEmail, err := store.NormalizeInviteEmail(rec.Email)
+			if err != nil {
+				fail(w, 400, "each invitation must have a valid email")
+				return
+			}
+			in.Recipients[i].Email = normEmail
+		}
+		in.GroupID = strings.TrimSpace(in.GroupID)
+		if in.GroupID != "" {
+			var ug service.Group
+			if !domain.ValidID(in.GroupID) || h.s.Get("user-groups", in.GroupID, &ug) != nil {
+				fail(w, 422, "selected user group not found")
 				return
 			}
 		}
 		expires := time.Now().Add(time.Duration(in.ExpiresInHours) * time.Hour)
-		receipts, err := h.s.CreateInviteBatch(current(r).Account.ID, in.Names, in.Role, expires)
+		receipts, err := h.s.CreateInviteBatch(current(r).Account.ID, in.Recipients, in.Role, expires, in.GroupID)
 		if err != nil {
 			storeError(w, err)
 			return

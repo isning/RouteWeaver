@@ -125,7 +125,7 @@ func TestSubscriptionOriginUsesOnlyExplicitDefaultAndAdminMayMaintainIt(t *testi
 		t.Fatalf("untrusted host altered feed: %d %#v", w.Code, access)
 	}
 	// A normal member cannot view domain settings or initiate outbound probes.
-	_, token, err := s.CreateInvite("Member", "user", time.Now().Add(time.Hour))
+	_, token, err := s.CreateInvite("Member", "member@example.com", "user", time.Now().Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}

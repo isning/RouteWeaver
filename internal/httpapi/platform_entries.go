@@ -707,6 +707,17 @@ func (h *server) resolveEntryWithReader(owner, id string, reader tenantRecordRea
 	if !authorized || grant.UserID != owner {
 		return domain.ClientEndpoint{}, fmt.Errorf("platform route is not entitled")
 	}
+	endpointName := grant.Name
+	pathID := grant.PublishedRouteID
+	if pathID == "" {
+		pathID = grant.RouteID
+	}
+	if pathID != "" {
+		var fp domain.ForwardingPath
+		if err := h.s.Get("forwarding-paths", pathID, &fp); err == nil && strings.TrimSpace(fp.Name) != "" {
+			endpointName = fp.Name
+		}
+	}
 	if grant.PublishedRouteID != "" {
 		bundle, err := h.appliedPublishedPathBundle(grant.PublishedRouteID)
 		if err != nil {
@@ -723,9 +734,9 @@ func (h *server) resolveEntryWithReader(owner, id string, reader tenantRecordRea
 				grant.Connection = connection
 			}
 		}
-		return domain.ClientEndpoint{ID: grant.ID, Name: grant.Name, OwnerID: owner, Origin: "platform-entry", Connection: grant.Connection, Provenance: []domain.SourceRef{{SourceID: grant.RouteID, SnapshotID: grant.CredentialVersion, EndpointID: grant.ID}}}, nil
+		return domain.ClientEndpoint{ID: grant.ID, Name: endpointName, OwnerID: owner, Origin: "platform-entry", Connection: grant.Connection, Provenance: []domain.SourceRef{{SourceID: grant.RouteID, SnapshotID: grant.CredentialVersion, EndpointID: grant.ID}}}, nil
 	}
-	return domain.ClientEndpoint{ID: grant.ID, Name: grant.Name, OwnerID: owner, Origin: "platform-entry", Connection: grant.Connection, Provenance: []domain.SourceRef{{SourceID: grant.RouteID, SnapshotID: grant.CredentialVersion, EndpointID: grant.ID}}}, nil
+	return domain.ClientEndpoint{ID: grant.ID, Name: endpointName, OwnerID: owner, Origin: "platform-entry", Connection: grant.Connection, Provenance: []domain.SourceRef{{SourceID: grant.RouteID, SnapshotID: grant.CredentialVersion, EndpointID: grant.ID}}}, nil
 }
 
 type platformEntrySummary struct {
