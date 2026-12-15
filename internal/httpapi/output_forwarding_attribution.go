@@ -975,7 +975,9 @@ func (h *server) pushForwardingPathInstancesBestEffort(instanceIDs []string) {
 			if compiled.Desired == nil ||
 				(compiled.Desired.Action != "configure" && compiled.Desired.Action != "start") ||
 				!compiled.Desired.Lease.AccessAllowed ||
-				!compiled.Desired.Lease.QuotaCertain {
+				!compiled.Desired.Lease.QuotaCertain ||
+				compiled.Enrollment.Revoked ||
+				!now.Before(compiled.Enrollment.ExpiresAt) {
 				break
 			}
 			ownerProof := &preparedFleet{}
@@ -988,10 +990,20 @@ func (h *server) pushForwardingPathInstancesBestEffort(instanceIDs []string) {
 				break
 			}
 			hasPrevService := prevService.ID != ""
+			activeLeaseUntil := compiled.Desired.Lease.ExpiresAt
 			if hasPrevService {
-				if !prevService.Running || h.checkServiceAuthority(ownerProof, prevService) != nil {
+				if !prevService.Running || prevService.Current != compiled.Desired.Identity() || h.checkServiceAuthority(ownerProof, prevService) != nil {
 					break
 				}
+				if prevService.Lease.ExpiresAt.After(activeLeaseUntil) {
+					activeLeaseUntil = prevService.Lease.ExpiresAt
+				}
+				if prevService.PendingRefresh != nil && prevService.PendingRefresh.Lease.ExpiresAt.After(activeLeaseUntil) {
+					activeLeaseUntil = prevService.PendingRefresh.Lease.ExpiresAt
+				}
+			}
+			if !now.Before(activeLeaseUntil) {
+				break
 			}
 			digest, err := controlprotocol.ArtifactDigest(compiled.Artifacts)
 			if err != nil {
@@ -1005,15 +1017,15 @@ func (h *server) pushForwardingPathInstancesBestEffort(instanceIDs []string) {
 			if err != nil {
 				break
 			}
-			leaseSeconds := 3600
-			if hasPrevService && prevService.LeaseSeconds >= 30 && prevService.LeaseSeconds <= 3600 {
-				leaseSeconds = prevService.LeaseSeconds
-			}
-			leaseExpires := now.Add(time.Duration(leaseSeconds) * time.Second)
+			leaseSeconds := prevService.LeaseSeconds
+			leaseExpires := activeLeaseUntil
 			if compiled.Enrollment.ExpiresAt.Before(leaseExpires) {
 				leaseExpires = compiled.Enrollment.ExpiresAt
 			}
 			leaseExpires = clampLeaseToPolicies(leaseExpires, compiled.Policies)
+			if !now.Before(leaseExpires) {
+				break
+			}
 			desired := controlprotocol.Desired{
 				Action:      "configure",
 				Scope:       compiled.Enrollment.Scope,
@@ -1069,7 +1081,8 @@ func (h *server) pushForwardingPathInstancesBestEffort(instanceIDs []string) {
 
 			compares, sets := mergeCompiledAndOwnerFences(compiled, ownerProof)
 			compares = append(compares, store.RecordCompare{Kind: "published-manifests", ID: desired.RevisionID})
-			_, err = h.s.CompareSetsAndGenerateRecords("agent-desired", []string{id}, compares, sets, func(generations map[string]uint64) ([]store.RecordWrite, error) {
+			fence := servicePolicyFence(preparedFleet{Deployment: compiledDep, Policies: compiled.Policies}, id, leaseExpires)
+			_, err = h.s.CompareServicePolicyAndGenerateRecords(fence, "agent-desired", []string{id}, compares, sets, func(generations map[string]uint64) ([]store.RecordWrite, error) {
 				gen := generations[id]
 				desiredCopy := desired
 				desiredCopy.Generation = gen

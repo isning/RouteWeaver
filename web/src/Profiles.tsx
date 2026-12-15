@@ -59,6 +59,7 @@ import {
   sourceStatusUnknown,
 } from "./source-failure";
 import {
+  normalizeProfileSlices,
   parseDraftIR,
   toPersistableProfile,
   type DraftProfile,
@@ -79,6 +80,7 @@ import {
   useEffect,
   useRef,
   useState,
+  useMemo,
   type ReactNode,
 } from "react";
 import {
@@ -169,7 +171,8 @@ export function ProfileEditor({
   onClose: () => void;
 }) {
   const replaceView = useWorkspaceViewEntry();
-  const [draft, setDraft] = useState<DraftProfile>(initial);
+  const normalizedInitial = useMemo(() => normalizeProfileSlices(initial), [initial]);
+  const [draft, setDraft] = useState<DraftProfile>(normalizedInitial);
   const [boundOutput, setBoundOutput] = useState(output);
   const [publishedAccess, setPublishedAccess] = useState<{
     output: Output;
@@ -181,7 +184,7 @@ export function ProfileEditor({
   // A suspended review owns its last ready payload and target selection.
   // Incomplete editor intent must never unmount that session or resume it.
   const [publicationProfile, setPublicationProfile] =
-    useState<Profile>(initial);
+    useState<Profile>(normalizedInitial);
   const [repairingReview, setRepairingReview] = useState(false);
   const [reviewRevision, setReviewRevision] = useState<number | null>(null);
   const [sourceTask, setSourceTask] = useState<{
@@ -884,7 +887,7 @@ export function ProfileEditor({
   );
   const selectedSourceIds =
     inputMode === "collection"
-      ? selectedCollection?.sources.map((ref) => ref.sourceId) || []
+      ? (selectedCollection?.sources ?? []).map((ref) => ref.sourceId)
       : draft.sourceIds || [];
   const inputsChecked =
     sourceCatalogChecked &&
@@ -1076,11 +1079,17 @@ export function ProfileEditor({
                       !draft.ir.resources.some((existing) => existing.id === res.id),
                   )
                   .map((res) => ruleResourceReference(res));
-                updateIR({
-                  rules: nextRules,
-                  ...(newResourceRefs.length
-                    ? { resources: [...draft.ir.resources, ...newResourceRefs] }
-                    : {}),
+                update({
+                  ...includeChosenEntries(
+                    nextRules.flatMap((r) => (r.action ? [r.action] : [])),
+                  ),
+                  ir: {
+                    ...draft.ir,
+                    rules: nextRules,
+                    ...(newResourceRefs.length
+                      ? { resources: [...draft.ir.resources, ...newResourceRefs] }
+                      : {}),
+                  },
                 });
               }}
               onSelectRuleAction={(index, action) => {
@@ -1237,10 +1246,16 @@ export function ProfileEditor({
                           const downloadVia = kind === "direct"
                             ? { kind: "direct" as const }
                             : { kind: kind as "endpoint" | "group", ref: parts.join(":") };
-                          updateIR({
-                            resources: draft.ir.resources.map((item) => item.id === resource.id
-                              ? { ...item, downloadVia: selected === "direct" || !selected ? undefined : downloadVia }
-                              : item),
+                          update({
+                            ...(selected && selected !== "direct"
+                              ? includeChosenEntries([downloadVia])
+                              : {}),
+                            ir: {
+                              ...draft.ir,
+                              resources: draft.ir.resources.map((item) => item.id === resource.id
+                                ? { ...item, downloadVia: selected === "direct" || !selected ? undefined : downloadVia }
+                                : item),
+                            },
                           });
                         }}
                       />
@@ -3078,7 +3093,18 @@ export function ProfileEditor({
             onClick={() => {
               try {
                 const ir = parseDraftIR(JSON.parse(code));
-                update({ ir });
+                const irActions: ActionRef[] = [
+                  ...(ir.defaultAction ? [ir.defaultAction] : []),
+                  ...(ir.rules ?? []).flatMap((r) => (r.action ? [r.action] : [])),
+                  ...(ir.resources ?? []).flatMap((res) => (res.downloadVia ? [res.downloadVia] : [])),
+                  ...(ir.groups ?? []).flatMap((g) => [
+                    ...(g.members ?? []),
+                    ...(g.xrayFallbackEndpointId
+                      ? [{ kind: "endpoint" as const, ref: g.xrayFallbackEndpointId }]
+                      : []),
+                  ]),
+                ];
+                update({ ...includeChosenEntries(irActions), ir });
                 // Applying JSON explicitly replaces the form intent, including
                 // raw numeric edits whose accepted value did not change.
                 setGroupIntervalDrafts({});

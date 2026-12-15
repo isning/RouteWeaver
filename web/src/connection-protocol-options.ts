@@ -74,15 +74,18 @@ export function normalizeProtocolOptions(connection: Connection): Connection {
     if (Object.values(h).every(value => value == null)) delete copy.hysteria;
     else copy.hysteria = h;
   }
-  if (copy.tuic?.initialPacketSize !== undefined) {
-    const raw = copy.tuic.initialPacketSize as unknown;
-    copy.tuic = { ...copy.tuic, initialPacketSize: raw === "" ? undefined : Number(raw) };
+  if (copy.tuic) {
+    const t = { ...copy.tuic };
+    if ("initialPacketSize" in t) {
+      const raw = t.initialPacketSize as unknown;
+      const trimmed = typeof raw === "string" ? raw.trim() : raw;
+      if (trimmed === "" || trimmed == null) delete t.initialPacketSize;
+      else if (/^\d+$/.test(String(trimmed))) t.initialPacketSize = Number(trimmed);
+    }
+    if (Object.values(t).every((value) => value == null || value === ""))
+      delete copy.tuic;
+    else copy.tuic = t;
   }
-  if (
-    copy.tuic &&
-    Object.values(copy.tuic).every((value) => value == null || value === "")
-  )
-    delete copy.tuic;
   const multiplex = copy.transport?.xhttpMultiplex;
   if (copy.transport && multiplex?.ranges) {
     const ranges = Object.fromEntries(Object.entries(multiplex.ranges).filter(([, range]) => range.min != null || range.max != null));

@@ -1905,6 +1905,11 @@ export function ForwardingPathsPage() {
                                 setDraft({
                                   ...draft,
                                   exitRules: draft.exitRules.filter((_, i) => i !== rIdx),
+                                  preservedExitRules: draft.preservedExitRules.map((item) =>
+                                    item.afterSimpleCount > rIdx
+                                      ? { ...item, afterSimpleCount: item.afterSimpleCount - 1 }
+                                      : item,
+                                  ),
                                 })
                               }
                             >

@@ -163,6 +163,67 @@ export function readNodeRecord(value: unknown): NodeRecord | null {
   return result;
 }
 
+const inventoryNodeKeys = [
+  ...nodeKeys,
+  "outbound",
+  "tuic",
+  "hysteria2",
+  "$schema",
+] as const;
+
+const inventoryNodeProtocols = [
+  "socks",
+  "socks4",
+  "socks4a",
+  "http",
+  "mixed",
+  "shadowsocks",
+  "vless",
+  "trojan",
+  "vmess",
+  "hysteria2",
+  "anytls",
+  "tuic",
+  "wireguard",
+  "openvpn",
+  "openconnect",
+  "tailscale",
+] as const;
+
+/** Validate an inventory entry from GET /api/state so node creation readback
+ * rejects corrupt snapshots without failing when outbound or modern-protocol
+ * nodes coexist alongside legacy endpoint nodes. */
+export function isPersistedInventoryNode(value: unknown): value is NodeRecord {
+  if (readNodeRecord(value)) return true;
+  if (
+    !object(value) ||
+    !keysWithin(value, inventoryNodeKeys) ||
+    !optionalText(value, [...optionalStrings, "$schema"]) ||
+    typeof value.id !== "string" ||
+    !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(value.id) ||
+    typeof value.name !== "string" ||
+    !value.name.trim() ||
+    typeof value.status !== "string" ||
+    !value.status ||
+    (value.tags !== undefined && !strings(value.tags)) ||
+    (value.tuic !== undefined && !object(value.tuic)) ||
+    (value.hysteria2 !== undefined && !object(value.hysteria2))
+  )
+    return false;
+  if (value.outbound !== undefined) {
+    return object(value.outbound);
+  }
+  return (
+    typeof value.host === "string" &&
+    value.host.length > 0 &&
+    Number.isInteger(value.port) &&
+    Number(value.port) >= 1 &&
+    Number(value.port) <= 65535 &&
+    typeof value.protocol === "string" &&
+    (inventoryNodeProtocols as readonly string[]).includes(value.protocol)
+  );
+}
+
 export function sameCreatedNode(
   submitted: NodeRecord,
   current: NodeRecord,

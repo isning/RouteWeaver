@@ -51,7 +51,7 @@ export function useEffectiveProfileInputs(
   );
   const sourceIds =
     mode === "collection"
-      ? collection?.sources.map((s) => s.sourceId) || []
+      ? (collection?.sources ?? []).map((s) => s.sourceId)
       : profile.sourceIds || [];
   const catalogs: ProfileInputCatalog<Source | Collection>[] =
     mode === "manual"
@@ -156,10 +156,11 @@ export function useEffectiveProfileInputs(
     retry,
   });
   if (mode === "manual") {
+    const manualEndpoints = profile.ir.endpoints ?? [];
     return {
       mode,
-      status: profile.ir.endpoints.length ? "success" : "empty",
-      endpoints: profile.ir.endpoints,
+      status: manualEndpoints.length ? "success" : "empty",
+      endpoints: manualEndpoints,
       diagnostics: [],
       error: null,
       retry,

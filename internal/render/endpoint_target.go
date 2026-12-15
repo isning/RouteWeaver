@@ -31,6 +31,9 @@ func validateOutboundTarget(c domain.Connection, target string) error {
 	}
 	switch target {
 	case "xray":
+		if c.ShadowsocksPlugin != nil {
+			return fmt.Errorf("SHADOWSOCKS_PLUGIN_TARGET_UNSUPPORTED: select sing-box or Mihomo")
+		}
 		if !has((Xray{}).Capability().Protocols, c.Protocol) {
 			return fmt.Errorf("PROTOCOL_UNSUPPORTED: selected Xray target")
 		}

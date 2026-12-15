@@ -40,12 +40,34 @@ func omitServerSecrets(tree any) {
 					continue
 				}
 				delete(value, key)
+			case "obfs":
+				if _, ok := child.(string); ok {
+					delete(value, key)
+				} else {
+					omitServerSecrets(child)
+				}
 			case "nativeoverride":
 				if m, ok := child.(map[string]any); ok {
 					delete(m, "content")
 					m["redacted"] = true
 				}
 			default:
+				if str, ok := child.(string); ok {
+					switch normalized {
+					case "url", "sourceurl", "testurl", "path", "tcphttppath", "servicename", "authority", "host":
+						value[key] = redactURL(str)
+					}
+					continue
+				}
+				if normalized == "httphosts" {
+					if list, ok := child.([]any); ok {
+						for i, item := range list {
+							if str, ok := item.(string); ok {
+								list[i] = redactURL(str)
+							}
+						}
+					}
+				}
 				if normalized == "controlwrap" {
 					if wrap, ok := child.(map[string]any); ok {
 						delete(wrap, "key")

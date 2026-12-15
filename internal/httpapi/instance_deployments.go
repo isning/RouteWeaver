@@ -695,10 +695,15 @@ func (h *server) deployInstanceDeployments(w http.ResponseWriter, r *http.Reques
 						storeError(w, err)
 						return
 					}
+					if existingRoute.DeploymentID != "" && existingRoute.DeploymentID != domain.PathDeploymentID(route.ID) {
+						fail(w, http.StatusConflict, fmt.Sprintf("公开线路标识 %q 已被独立服务端部署 %q 占用", route.ID, existingRoute.DeploymentID))
+						return
+					}
 				} else if !errors.Is(err, store.ErrNotFound) {
 					storeError(w, err)
 					return
 				}
+				allCompares = append(allCompares, store.RecordCompare{Kind: "published-routes", ID: route.ID, Expected: expectedRoute})
 				if expectedRoute == nil || !reflect.DeepEqual(existingRoute, route) {
 					routeSyncWrites = append(routeSyncWrites, store.RecordWrite{Kind: "published-routes", ID: route.ID, Value: route})
 				}

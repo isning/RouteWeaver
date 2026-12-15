@@ -2,6 +2,7 @@ package reuse
 
 import (
 	"fmt"
+	"reflect"
 	"regexp"
 	"routeweaver/internal/domain"
 	"strings"
@@ -100,7 +101,7 @@ func Validate(kind string, s Spec) error {
 		if s.AutomaticGroups != nil {
 			return fmt.Errorf("processing presets cannot generate groups")
 		}
-		if len(s.EndpointSlots)+len(s.ResourceSlots)+len(s.Groups)+len(s.Rules) > 0 || s.DefaultAction.Kind != "" || s.DefaultAction.Ref != "" || s.Runtime.MixedPort != 0 || s.Runtime.DNS != nil || s.Runtime.TUN != nil || s.Runtime.Sniff {
+		if len(s.EndpointSlots)+len(s.ResourceSlots)+len(s.Groups)+len(s.Rules) > 0 || s.DefaultAction.Kind != "" || s.DefaultAction.Ref != "" || !reflect.DeepEqual(s.Runtime, domain.ClientRuntime{}) {
 			return fmt.Errorf("processing preset cannot contain profile fields")
 		}
 		if len(s.Steps) == 0 {
@@ -182,6 +183,9 @@ func (s Spec) Instantiate(local domain.ClientProfileIR, b Bindings) (domain.Clie
 	out := clone(local)
 	out.Groups = []domain.PolicyGroup{}
 	out.Rules = clone(s.Rules)
+	if out.Rules == nil {
+		out.Rules = []domain.PolicyRule{}
+	}
 	out.DefaultAction = s.DefaultAction
 	out.Runtime = clone(s.Runtime)
 	endpointIDs, resourceIDs := map[string]bool{}, map[string]bool{}
@@ -226,7 +230,11 @@ func (s Spec) Instantiate(local domain.ClientProfileIR, b Bindings) (domain.Clie
 		}
 	}
 	for _, g := range s.Groups {
-		d := domain.PolicyGroup{ID: g.ID, Name: g.Name, Kind: g.Kind, Members: clone(g.Members), EmptyFallback: g.EmptyFallback, Icon: g.Icon, IntervalSeconds: g.IntervalSeconds, ToleranceMS: g.ToleranceMS, Strategy: g.Strategy}
+		members := clone(g.Members)
+		if members == nil {
+			members = []domain.ActionRef{}
+		}
+		d := domain.PolicyGroup{ID: g.ID, Name: g.Name, Kind: g.Kind, Members: members, EmptyFallback: g.EmptyFallback, Icon: g.Icon, IntervalSeconds: g.IntervalSeconds, ToleranceMS: g.ToleranceMS, Strategy: g.Strategy}
 		if g.Dynamic != nil {
 			f := g.Dynamic.domain()
 			d.Dynamic = &f

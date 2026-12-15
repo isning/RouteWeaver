@@ -1255,6 +1255,7 @@ export function ServersPage() {
           key={instance.id}
           activeTab={coreTab}
           onTabChange={requestCoreTabChange}
+          onSettledTabChange={setCoreTab}
           returnLabel={coreReturnLabel}
           onOpenHost={openCurrentHost}
           onOpenMovedCore={(moved) => openInstance(moved)}
@@ -1909,6 +1910,7 @@ export function InstanceObservation({ instanceId }: { instanceId: string }) {
 function InstanceDetail({
   activeTab,
   onTabChange,
+  onSettledTabChange,
   returnLabel,
   onOpenHost,
   onOpenMovedCore,
@@ -1936,6 +1938,7 @@ function InstanceDetail({
 }: {
   activeTab: "overview" | "settings" | "diagnostics" | "logs";
   onTabChange: (tab: "overview" | "settings" | "diagnostics" | "logs") => void;
+  onSettledTabChange: (tab: "overview" | "settings" | "diagnostics" | "logs") => void;
   returnLabel: string;
   onOpenHost: () => void;
   onOpenMovedCore: (instance: CoreInstance) => void;
@@ -2214,8 +2217,8 @@ function InstanceDetail({
                   presentation="inline"
                   scopeIssue={scopeIssue || undefined}
                   readScopeIssue={readScopeIssue}
-                  onClose={() => onTabChange("overview")}
-                  onSaved={() => onTabChange("overview")}
+                  onClose={() => onSettledTabChange("overview")}
+                  onSaved={() => onSettledTabChange("overview")}
                   onHostCreated={onHostCreated}
                   onCoreCreated={onCoreCreated}
                   onEndpointSaved={onEndpointSaved}

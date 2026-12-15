@@ -415,7 +415,7 @@ export function wrapPolicyModalTab(event: KeyboardEvent<HTMLDivElement>) {
         !wrap.contains(node) ||
         (node.closest("[data-task-overlay-wrap]") &&
           node.closest("[data-task-overlay-wrap]") !== wrap) ||
-        node.closest('[role="dialog"]') !== dialog ||
+        node.closest('[role="dialog"],[role="alertdialog"]') !== dialog ||
         node.closest(excluded) ||
         node.matches(":disabled") ||
         node.closest('[aria-disabled="true"]') ||

@@ -125,7 +125,7 @@ export function RowActionMenu({ name, disabled = false, actions }: {
         <Ellipsis aria-hidden="true" />
       </Button>
     </DropdownMenuTrigger>
-    <DropdownMenuContent align="end" onCloseAutoFocus={(event) => {
+    <DropdownMenuContent align="end" className="min-w-40" onCloseAutoFocus={(event) => {
       const action = actions.find(value => value.label === requested.current);
       requested.current = null;
       if (!action) return;

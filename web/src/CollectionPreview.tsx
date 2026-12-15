@@ -18,7 +18,7 @@ function stageLabel(
   )?.name;
   const steps =
     stage.scope === "source"
-      ? collection.sources.find((source) => source.sourceId === stage.sourceId)
+      ? (collection.sources ?? []).find((source) => source.sourceId === stage.sourceId)
           ?.steps
       : stage.scope === "aggregate"
         ? collection.steps

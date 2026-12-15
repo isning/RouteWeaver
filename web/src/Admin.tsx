@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { ConnectionFields, normalizeConnection } from "./ConnectionFields";
 import {
+  isPersistedInventoryNode,
   nodeCreationSnapshot,
   readNodeRecord,
   sameCreatedNode,
@@ -2188,15 +2189,16 @@ function EntityEditor({
       if (attempt.task.kind === "nodes") {
         if (!Array.isArray(snapshot?.nodes))
           throw new Error("未能读取端点列表，请重新检查。");
-        const records = snapshot.nodes.map(readNodeRecord);
         if (
-          records.some((record) => !record) ||
-          new Set(records.map((record) => record!.id)).size !== records.length
+          snapshot.nodes.some((node) => !isPersistedInventoryNode(node)) ||
+          new Set(snapshot.nodes.map((node) => node.id)).size !==
+            snapshot.nodes.length
         )
           throw new Error("未能读取端点列表，请重新检查。");
-        current =
-          records.find((record) => record!.id === attempt.record.id) ||
-          undefined;
+        const matched = snapshot.nodes.find(
+          (node) => node.id === attempt.record.id,
+        );
+        current = matched ? readNodeRecord(matched) || matched : undefined;
       } else {
         if (!Array.isArray(snapshot?.users))
           throw new Error("未能读取用户列表，请重新检查。");
@@ -3792,6 +3794,7 @@ function AdminRowMenu({
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="end"
+        className="min-w-40"
         onCloseAutoFocus={(event) => {
           const action = requestedAction.current;
           if (!action) return;

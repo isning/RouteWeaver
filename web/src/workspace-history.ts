@@ -376,7 +376,7 @@ export function createWorkspaceHistory(
           return true;
         }
         const item = entry(hash);
-        history.replaceState(state(item), "", hash);
+        history.replaceState(state(item), "", hash || location.pathname + location.search);
         entries.set(position, item);
         accepted = item;
         viewGeneration++;

@@ -255,7 +255,7 @@ export function SourcesPage({
       const references = [
         ...collections
           .filter((collection) =>
-            collection.sources.some((ref) => ref.sourceId === source.id),
+            (collection.sources ?? []).some((ref) => ref.sourceId === source.id),
           )
           .map((collection) => `集合：${collection.name}`),
         ...profiles
@@ -954,8 +954,8 @@ export function CollectionsPage({
   const [portFocus, setPortFocus] = useState({ source: null as string | null, id: "", request: 0 });
   const portKey = (source: string | null, id: string) => JSON.stringify([source, id]);
   const portLocations = (value: Collection | null) => [
-    ...(value?.sources.flatMap((source) => source.steps.filter((step) => step.kind === "override").map((step) => ({ source: source.sourceId, id: step.id }))) ?? []),
-    ...(value?.steps.filter((step) => step.kind === "override").map((step) => ({ source: null, id: step.id })) ?? []),
+    ...((value?.sources ?? []).flatMap((source) => (source.steps ?? []).filter((step) => step.kind === "override").map((step) => ({ source: source.sourceId, id: step.id })))),
+    ...((value?.steps ?? []).filter((step) => step.kind === "override").map((step) => ({ source: null, id: step.id }))),
   ];
   const invalidPort = portLocations(draft).find(({ source, id }) => {
     const raw = portDrafts[portKey(source, id)];
@@ -1346,8 +1346,8 @@ export function CollectionsPage({
               empty={<EmptyState title="没有匹配的节点集合" action={<ActionButton variant="outline" onClick={() => { setCollectionSearch(""); setCollectionPage(1); collectionSearchInput.current?.focus(); }}>清除搜索</ActionButton>} />}
               columns={[
                 {title:"集合",render:(_,item)=><button type="button" className="table-name inline-flex min-w-0 items-center gap-2 rounded-sm text-left text-sm font-medium wrap-anywhere text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={()=>edit(item)}>{item.name}</button>},
-                {title:"来源",render:(_,item)=>`${item.sources.length} 个来源`},
-                {title:"处理步骤",render:(_,item)=>`${item.steps.length} 个聚合步骤`},
+                {title:"来源",render:(_,item)=>`${(item.sources ?? []).length} 个来源`},
+                {title:"处理步骤",render:(_,item)=>`${(item.steps ?? []).length} 个聚合步骤`},
                 {title:"操作",align:"right",render:(_,item)=><TableRowActions name={item.name}>
                   {onQuickSubscribe && (
                     <ActionButton variant="outline" aria-label={`用集合 ${item.name} 快速生成订阅`} onClick={() => onQuickSubscribe(item.id)}>快速生成订阅</ActionButton>

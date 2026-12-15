@@ -98,6 +98,12 @@ func preserveServerConnectorSecrets(old, incoming domain.ServerConnector) domain
 	if out.Connection.SSHPrivateKeyPassphrase == "" {
 		out.Connection.SSHPrivateKeyPassphrase = old.Connection.SSHPrivateKeyPassphrase
 	}
+	if out.Connection.Hysteria != nil && old.Connection.Hysteria != nil &&
+		out.Connection.Hysteria.Obfs == "" {
+		h1 := *out.Connection.Hysteria
+		h1.Obfs = old.Connection.Hysteria.Obfs
+		out.Connection.Hysteria = &h1
+	}
 	if out.Connection.Hysteria2 != nil && old.Connection.Hysteria2 != nil &&
 		out.Connection.Hysteria2.Obfs != nil && old.Connection.Hysteria2.Obfs != nil &&
 		out.Connection.Hysteria2.Obfs.Password == "" {
@@ -208,6 +214,12 @@ func preserveServerConnectorSecrets(old, incoming domain.ServerConnector) domain
 		if nextHost := preserveRedactedURL(old.Connection.Transport.Host, tr.Host); nextHost != tr.Host {
 			tr.Host = nextHost
 			changed = true
+		}
+		if tr.FinalMask != nil && old.Connection.Transport.FinalMask != nil {
+			if nextFM, fmChanged := preserveFinalMaskSecrets(*old.Connection.Transport.FinalMask, *tr.FinalMask); fmChanged {
+				tr.FinalMask = &nextFM
+				changed = true
+			}
 		}
 		if changed {
 			out.Connection.Transport = &tr
@@ -406,4 +418,88 @@ func resolveNodeOutboundsForProgram(prog *domain.ServerProgram, nodes map[string
 		}
 	}
 	return nil
+}
+
+func isOmittedServerSecretKey(key string) bool {
+	normalized := strings.ToLower(strings.NewReplacer("_", "", "-", "").Replace(key))
+	switch normalized {
+	case "token", "psk", "userkey", "username", "password", "passwd", "uuid", "privatekey", "secretkey", "secret", "cookie", "pin", "value", "clientkey", "clientkeypassword", "mcakey", "mcakeypassword", "presharedkey", "privatekeypem", "sshprivatekey", "sshprivatekeypassphrase", "privatekeypassphrase", "tlsechkeypem", "certificatepem", "shortid", "shortids", "statickey", "authkey", "authstr", "headerprotectionkey", "headers", "tcphttpresponseheaders", "tcphttprequestheadervalues", "tcphttpresponseheadervalues", "extraheaders", "naiveheaders", "apitoken", "origincakey", "accountkey", "mackey", "accesskeysecret", "securitytoken", "zonetoken":
+		return true
+	default:
+		return false
+	}
+}
+
+func preserveFinalMaskSettingsMap(oldMap, newMap map[string]any) (map[string]any, bool) {
+	if len(oldMap) == 0 {
+		return newMap, false
+	}
+	out := make(map[string]any, len(newMap)+len(oldMap))
+	for k, v := range newMap {
+		out[k] = v
+	}
+	changed := false
+	for k, oldVal := range oldMap {
+		curVal, exists := out[k]
+		if !exists || curVal == "[REDACTED]" || curVal == "" {
+			if isOmittedServerSecretKey(k) {
+				raw, err := json.Marshal(oldVal)
+				if err == nil {
+					var cloned any
+					if json.Unmarshal(raw, &cloned) == nil {
+						out[k] = cloned
+						changed = true
+					}
+				}
+			}
+			continue
+		}
+		if oldSub, ok1 := oldVal.(map[string]any); ok1 {
+			if curSub, ok2 := curVal.(map[string]any); ok2 {
+				if mergedSub, subChanged := preserveFinalMaskSettingsMap(oldSub, curSub); subChanged {
+					out[k] = mergedSub
+					changed = true
+				}
+			}
+		}
+	}
+	if !changed {
+		return newMap, false
+	}
+	return out, true
+}
+
+func preserveFinalMaskList(oldList, newList []domain.FinalMaskMask) ([]domain.FinalMaskMask, bool) {
+	if len(oldList) == 0 || len(newList) == 0 {
+		return newList, false
+	}
+	out := make([]domain.FinalMaskMask, len(newList))
+	copy(out, newList)
+	changed := false
+	for i := range out {
+		if i < len(oldList) && oldList[i].Type == out[i].Type {
+			if merged, mChanged := preserveFinalMaskSettingsMap(oldList[i].Settings, out[i].Settings); mChanged {
+				out[i].Settings = merged
+				changed = true
+			}
+		}
+	}
+	if !changed {
+		return newList, false
+	}
+	return out, true
+}
+
+func preserveFinalMaskSecrets(old, incoming domain.FinalMaskOptions) (domain.FinalMaskOptions, bool) {
+	out := incoming
+	changed := false
+	if tcp, c := preserveFinalMaskList(old.TCP, out.TCP); c {
+		out.TCP = tcp
+		changed = true
+	}
+	if udp, c := preserveFinalMaskList(old.UDP, out.UDP); c {
+		out.UDP = udp
+		changed = true
+	}
+	return out, changed
 }

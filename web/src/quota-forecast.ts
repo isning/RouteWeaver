@@ -52,7 +52,7 @@ export function quotaForecastText(
   const bounds = [
     overview.cycle?.nextReset,
     overview.entitlement?.expiresAt,
-  ].filter((value) => value !== undefined);
+  ].filter((value): value is string => typeof value === "string" && value.length > 0);
   const deadlines = bounds.map(timestamp);
   if (deadlines.some((value) => !Number.isFinite(value) || value <= now))
     return null;

@@ -14,6 +14,24 @@ const record = (value: unknown): value is Record<string, unknown> =>
 const actionObject = (value: unknown): value is ActionRef =>
   record(value) && typeof value.kind === "string";
 
+export function normalizeProfileSlices<T extends Profile | DraftProfile>(profile: T): T {
+  const ir = profile.ir;
+  if (!ir) return profile;
+  const groups = (ir.groups ?? []).map((g) =>
+    Array.isArray(g.members) ? g : { ...g, members: [] },
+  );
+  return {
+    ...profile,
+    ir: {
+      ...ir,
+      endpoints: ir.endpoints ?? [],
+      groups,
+      rules: ir.rules ?? [],
+      resources: ir.resources ?? [],
+    },
+  };
+}
+
 /** Preserve unknown kinds/fields. Domain validation still owns action semantics. */
 export function parseDraftIR(value: unknown): DraftIR {
   if (
@@ -21,16 +39,34 @@ export function parseDraftIR(value: unknown): DraftIR {
     !Array.isArray(value.groups) ||
     !Array.isArray(value.rules) ||
     !value.runtime ||
-    !value.defaultAction
+    !value.defaultAction ||
+    (value.endpoints !== undefined && value.endpoints !== null && !Array.isArray(value.endpoints)) ||
+    (value.resources !== undefined && value.resources !== null && !Array.isArray(value.resources))
   )
     throw new Error("请保留 groups、rules、runtime 和 defaultAction 字段。");
+  for (const [index, group] of value.groups.entries()) {
+    if (
+      !record(group) ||
+      (group.members !== undefined && group.members !== null && !Array.isArray(group.members))
+    )
+      throw new Error(`策略组 ${index + 1} 的 members 需为成员数组。`);
+  }
   for (const [index, rule] of value.rules.entries()) {
     if (!record(rule) || !(rule.action === null || actionObject(rule.action)))
       throw new Error(
         `规则 ${index + 1} 的 action 需为动作对象或 null（尚未选择流量去向）。`,
       );
   }
-  return value as unknown as DraftIR;
+  const normalized: Record<string, unknown> = { ...value };
+  if (!Array.isArray(value.endpoints)) normalized.endpoints = [];
+  if (!Array.isArray(value.resources)) normalized.resources = [];
+  if (value.groups.some((g) => !Array.isArray((g as Record<string, unknown>).members))) {
+    normalized.groups = value.groups.map((g) => {
+      const groupRecord = g as Record<string, unknown>;
+      return Array.isArray(groupRecord.members) ? groupRecord : { ...groupRecord, members: [] };
+    });
+  }
+  return normalized as unknown as DraftIR;
 }
 
 /** No defaults, filtering or mutation: a request must contain every chosen action. */

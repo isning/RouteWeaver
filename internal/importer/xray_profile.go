@@ -131,27 +131,67 @@ func ParseXrayProfile(req ClientProfileImportRequest) (domain.ClientProfileIR, [
 				return domain.ClientProfileIR{}, nil, ErrInput
 			}
 		}
-		for key := range shape {
+		for key, rawVal := range shape {
+			if key == "domainStrategy" {
+				var ds string
+				if json.Unmarshal(rawVal, &ds) == nil && ds == "AsIs" {
+					continue
+				}
+			}
 			if key != "rules" && key != "balancers" {
 				return domain.ClientProfileIR{}, nil, fmt.Errorf("%w: Xray routing settings cannot be preserved", ErrInput)
 			}
 		}
 	}
+	hasObservatory := len(root["observatory"]) > 0
 	if len(balancers) > 0 {
 		if len(balancers) > 256 {
 			return domain.ClientProfileIR{}, nil, ErrInput
 		}
 		var observatory struct {
-			SubjectSelector []string `json:"subjectSelector"`
-			ProbeURL        string   `json:"probeUrl"`
-			ProbeInterval   string   `json:"probeInterval"`
+			SubjectSelector []string
+			ProbeURL        string
 		}
-		if len(root["observatory"]) == 0 || strictDecode(root["observatory"], &observatory) != nil || len(observatory.SubjectSelector) == 0 || observatory.ProbeURL == "" {
+		var interval time.Duration
+		if hasObservatory {
+			var rawObs struct {
+				SubjectSelector []string `json:"subjectSelector"`
+				ProbeURL        string   `json:"probeUrl"`
+				ProbeInterval   string   `json:"probeInterval"`
+			}
+			if strictDecode(root["observatory"], &rawObs) != nil || len(rawObs.SubjectSelector) == 0 || rawObs.ProbeURL == "" {
+				return domain.ClientProfileIR{}, nil, fmt.Errorf("%w: Xray leastPing balancers require a representable observatory", ErrInput)
+			}
+			var err error
+			interval, err = time.ParseDuration(rawObs.ProbeInterval)
+			if err != nil || interval <= 0 || interval%time.Second != 0 {
+				return domain.ClientProfileIR{}, nil, fmt.Errorf("%w: Xray observatory interval is invalid", ErrInput)
+			}
+			observatory.SubjectSelector = rawObs.SubjectSelector
+			observatory.ProbeURL = rawObs.ProbeURL
+		} else if len(root["burstObservatory"]) > 0 {
+			var rawBurst struct {
+				SubjectSelector []string `json:"subjectSelector"`
+				PingConfig      struct {
+					Destination string `json:"destination"`
+					Interval    string `json:"interval"`
+					Sampling    int    `json:"sampling"`
+					Timeout     string `json:"timeout"`
+					HTTPMethod  string `json:"httpMethod"`
+				} `json:"pingConfig"`
+			}
+			if strictDecode(root["burstObservatory"], &rawBurst) != nil || len(rawBurst.SubjectSelector) == 0 || rawBurst.PingConfig.Destination == "" {
+				return domain.ClientProfileIR{}, nil, fmt.Errorf("%w: leastLoad requires the standard Xray burstObservatory settings", ErrInput)
+			}
+			var err error
+			interval, err = time.ParseDuration(rawBurst.PingConfig.Interval)
+			if err != nil || interval < 10*time.Second || interval%time.Second != 0 {
+				return domain.ClientProfileIR{}, nil, fmt.Errorf("%w: leastLoad burstObservatory options cannot be preserved", ErrInput)
+			}
+			observatory.SubjectSelector = rawBurst.SubjectSelector
+			observatory.ProbeURL = rawBurst.PingConfig.Destination
+		} else {
 			return domain.ClientProfileIR{}, nil, fmt.Errorf("%w: Xray leastPing balancers require a representable observatory", ErrInput)
-		}
-		interval, err := time.ParseDuration(observatory.ProbeInterval)
-		if err != nil || interval <= 0 || interval%time.Second != 0 {
-			return domain.ClientProfileIR{}, nil, fmt.Errorf("%w: Xray observatory interval is invalid", ErrInput)
 		}
 		tags := outboundTags(outboundRows)
 		probeMembers := map[string]bool{}
@@ -240,12 +280,21 @@ func ParseXrayProfile(req ClientProfileImportRequest) (domain.ClientProfileIR, [
 				burstObservatoryConsumed = true
 			}
 		}
-		observedMembers, err := expandXraySelectorRefs(observatory.SubjectSelector, tags, actions)
-		if err != nil || !sameStringSet(observedMembers, probeMembers) {
-			return domain.ClientProfileIR{}, nil, fmt.Errorf("%w: Xray observatory targets do not match imported balancer members", ErrInput)
+		if !hasObservatory && !burstObservatoryConsumed {
+			return domain.ClientProfileIR{}, nil, fmt.Errorf("%w: Xray leastPing balancers require a representable observatory", ErrInput)
 		}
-		if burstObservatoryConsumed {
-			if err := validateXrayBurstObservatory(root["burstObservatory"], tags, actions, burstMembers, observatory.ProbeURL, int(interval/time.Second)); err != nil {
+		if hasObservatory {
+			observedMembers, err := expandXraySelectorRefs(observatory.SubjectSelector, tags, actions)
+			if err != nil || !sameStringSet(observedMembers, probeMembers) {
+				return domain.ClientProfileIR{}, nil, fmt.Errorf("%w: Xray observatory targets do not match imported balancer members", ErrInput)
+			}
+			if burstObservatoryConsumed {
+				if err := validateXrayBurstObservatory(root["burstObservatory"], tags, actions, burstMembers, observatory.ProbeURL, int(interval/time.Second)); err != nil {
+					return domain.ClientProfileIR{}, nil, err
+				}
+			}
+		} else {
+			if err := validateXrayBurstObservatory(root["burstObservatory"], tags, actions, probeMembers, observatory.ProbeURL, int(interval/time.Second)); err != nil {
 				return domain.ClientProfileIR{}, nil, err
 			}
 		}
@@ -262,7 +311,7 @@ func ParseXrayProfile(req ClientProfileImportRequest) (domain.ClientProfileIR, [
 	// routing profile. The routing section is partially imported above.
 	sectionsRoot := make(map[string]json.RawMessage, len(root))
 	for key, value := range root {
-		if key != "routing" && !(key == "observatory" && len(balancers) > 0) && !(key == "burstObservatory" && burstObservatoryConsumed) && !(key == "dns" && importedDNS) {
+		if key != "routing" && !(key == "observatory" && len(balancers) > 0 && hasObservatory) && !(key == "burstObservatory" && burstObservatoryConsumed) && !(key == "dns" && importedDNS) {
 			sectionsRoot[key] = value
 		}
 	}

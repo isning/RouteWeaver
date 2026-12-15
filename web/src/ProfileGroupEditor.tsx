@@ -127,7 +127,7 @@ export function GroupEditor({
   const xrayFallbackOptions = actions.filter(
     (action) =>
       action.value.startsWith("endpoint:") &&
-      !value.members.some((member) => action.value === actionValue(member)),
+      !(value.members ?? []).some((member) => action.value === actionValue(member)),
   );
   if (
     value.xrayFallbackEndpointId &&
@@ -915,13 +915,18 @@ export function GroupEditor({
                                   const fallback = selected
                                     ? parseAction(selected)
                                     : undefined;
-                                  onChange({
-                                    ...value,
-                                    xrayFallbackEndpointId:
-                                      fallback?.kind === "endpoint"
-                                        ? fallback.ref
-                                        : undefined,
-                                  });
+                                  onChange(
+                                    {
+                                      ...value,
+                                      xrayFallbackEndpointId:
+                                        fallback?.kind === "endpoint"
+                                          ? fallback.ref
+                                          : undefined,
+                                    },
+                                    fallback?.kind === "endpoint"
+                                      ? [fallback]
+                                      : undefined,
+                                  );
                                 }}
                               />
                               <span className="text-[11px] font-normal text-muted-foreground">

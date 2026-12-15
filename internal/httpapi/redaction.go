@@ -31,6 +31,9 @@ func redactTree(tree any) {
 			if key == "id" {
 				s, _ := value.(string)
 				secret = credentialUUID.MatchString(s)
+			} else if key == "obfs" {
+				_, isStr := value.(string)
+				secret = isStr && v["type"] != "hysteria2"
 			}
 			if secret {
 				switch value.(type) {
@@ -161,6 +164,16 @@ func redactTenantRecord(kind string, raw json.RawMessage) json.RawMessage {
 		}
 		for i := range v.IR.Endpoints {
 			v.IR.Endpoints[i] = redactEndpoint(v.IR.Endpoints[i])
+		}
+		for i := range v.IR.Resources {
+			if len(v.IR.Resources[i].Formats) > 0 {
+				fmts := make([]domain.RuleResourceFormat, len(v.IR.Resources[i].Formats))
+				copy(fmts, v.IR.Resources[i].Formats)
+				for j := range fmts {
+					fmts[j].URL = redactURL(fmts[j].URL)
+				}
+				v.IR.Resources[i].Formats = fmts
+			}
 		}
 		b, _ := json.Marshal(v)
 		return b

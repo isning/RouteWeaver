@@ -106,13 +106,13 @@ export function groupErrors(groups: Group[]): string[] {
     const group = groups.find((g) => g.id === id);
     if (!group) return;
     const next = new Set(path).add(id);
-    group.members
+    (group.members ?? [])
       .filter((m) => m.kind === "group")
       .forEach((m) => visit(m.ref || "", next));
   };
-  groups.forEach((g) => {
+  (groups ?? []).forEach((g) => {
     if (!g.name.trim()) errors.push("请为策略组命名。");
-    if (!g.members.length && !g.dynamic)
+    if (!(g.members ?? []).length && !g.dynamic)
       errors.push(
         `「${g.name || "新策略组"}」：请添加固定成员或开启自动加入连接。`,
       );

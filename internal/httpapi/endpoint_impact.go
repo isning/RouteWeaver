@@ -310,9 +310,10 @@ func (h *server) previewEndpointImpact(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, view)
 }
 func (h *server) saveReviewedEndpoint(r *http.Request, v domain.ManagedEndpoint, auditCompare store.RecordCompare, auditWrite store.RecordWrite) error {
+	proof := endpointImpactProof{}
 	if r.Method == http.MethodPut {
 		var old domain.ManagedEndpoint
-		if err := h.s.Get("managed-endpoints", v.ID, &old); err != nil {
+		if err := proof.read(h.s, "managed-endpoints", v.ID, &old); err != nil {
 			return err
 		}
 		if v.Name == "" {
@@ -323,13 +324,12 @@ func (h *server) saveReviewedEndpoint(r *http.Request, v domain.ManagedEndpoint,
 		return badRequestError(err)
 	}
 	var instance domain.CoreInstance
-	if err := h.s.Get("core-instances", v.InstanceID, &instance); err != nil {
+	if err := proof.read(h.s, "core-instances", v.InstanceID, &instance); err != nil {
 		return err
 	}
 	if err := validateProtocolEndpointTarget(v, instance); err != nil {
 		return badRequestError(err)
 	}
-	proof := endpointImpactProof{}
 	if err := validateFallbackListenerReferences(&proof, h.s, v, instance); err != nil {
 		return err
 	}
@@ -339,13 +339,13 @@ func (h *server) saveReviewedEndpoint(r *http.Request, v domain.ManagedEndpoint,
 	if err := render.ValidateEndpointReality(v, instance); err != nil {
 		return badRequestError(err)
 	}
-	var compares []store.RecordCompare
+	compares := append([]store.RecordCompare(nil), proof.compares...)
 	writes := []store.RecordWrite{{Kind: "managed-endpoints", ID: v.ID, Value: v}}
 	if auditWrite.Kind != "" {
 		compares = append(compares, auditCompare)
 		writes = append(writes, auditWrite)
 	}
-	return h.s.CompareAndPutRecords(compares, writes)
+	return h.s.CompareSetsAndPutRecords(compares, proof.sets, writes)
 }
 
 func validateFallbackListenerReferences(proof *endpointImpactProof, s *store.Store, listener domain.ManagedEndpoint, instance domain.CoreInstance) error {

@@ -189,8 +189,13 @@ func (h *server) refreshRuleResource(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		record.RefreshStatus = "failed"
 		record.LastRefreshError = err.Error()
-		if saveErr := h.s.TenantPut(owner, "resources", record.ID, record); saveErr != nil {
-			storeError(w, saveErr)
+		kind := store.TenantKind(owner, "resources")
+		saveErr := h.s.CompareAndPutRecords(
+			[]store.RecordCompare{{Kind: kind, ID: record.ID, Expected: previous}},
+			[]store.RecordWrite{{Kind: kind, ID: record.ID, Value: record}},
+		)
+		if saveErr != nil {
+			ruleResourceSaveError(w, saveErr)
 			return
 		}
 		fail(w, 422, err.Error())

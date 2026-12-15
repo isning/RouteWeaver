@@ -152,8 +152,31 @@ func TestSecurityHardeningDomainValidation(t *testing.T) {
 		if !reflect.DeepEqual(projectedTCP.Transport.TCPHTTPRequestHeaderValues["hOsT"], []string{"cdn.example"}) {
 			t.Fatalf("expected case-insensitive Host header values updated to [cdn.example], got %#v", projectedTCP.Transport.TCPHTTPRequestHeaderValues)
 		}
+		if projectedTCP.Transport.Host != "" {
+			t.Fatalf("expected TCP HTTP-header projection to keep Transport.Host empty, got %q", projectedTCP.Transport.Host)
+		}
+		if err := domain.ValidateConnection(projectedTCP); err != nil {
+			t.Fatalf("expected projected TCP HTTP-header connection to pass ValidateConnection, got %v", err)
+		}
 		if !reflect.DeepEqual(projectedTCP.Transport.TCPHTTPRequestHeaderValues["X-Custom"], []string{"v1", "v2"}) {
 			t.Fatalf("expected non-Host header values preserved, got %#v", projectedTCP.Transport.TCPHTTPRequestHeaderValues)
+		}
+		emptyHeaderTCP := domain.ApplyEndpointIngressToConnection(domain.Connection{
+			Protocol:  "vless",
+			Host:      "127.0.0.1",
+			Port:      8080,
+			UUID:      "11111111-1111-1111-1111-111111111111",
+			Transport: &domain.TransportOptions{Type: "tcp", TCPHTTPHeader: true},
+		}, domain.ResolvedEndpointIngress{
+			Host:          "198.51.100.10",
+			Port:          443,
+			TransportHost: "cdn.example.com",
+		})
+		if emptyHeaderTCP.Transport.Host != "" || !reflect.DeepEqual(emptyHeaderTCP.Transport.TCPHTTPRequestHeaderValues["Host"], []string{"cdn.example.com"}) {
+			t.Fatalf("expected Host header injected into TCPHTTPRequestHeaderValues, got %+v", emptyHeaderTCP.Transport)
+		}
+		if err := domain.ValidateConnection(emptyHeaderTCP); err != nil {
+			t.Fatalf("expected empty-header TCP HTTP-header ingress projection to pass ValidateConnection, got %v", err)
 		}
 		projectedTCP.Transport.TCPHTTPRequestHeaderValues["X-Custom"][0] = "mutated"
 		if origReqHeaders["hOsT"][0] != "origin.example" || origReqHeaders["X-Custom"][0] != "v1" {

@@ -294,7 +294,6 @@ func ApplyEndpointIngressToConnection(base Connection, ing ResolvedEndpointIngre
 		if c.TLS != nil {
 			tlsOpts.ALPN = append([]string(nil), c.TLS.ALPN...)
 			tlsOpts.Fingerprint = c.TLS.Fingerprint
-			tlsOpts.ECHConfig = c.TLS.ECHConfig
 		}
 		sni := strings.TrimSpace(ing.ServerName)
 		if sni == "" && c.Host != "" && net.ParseIP(c.Host) == nil {
@@ -309,33 +308,68 @@ func ApplyEndpointIngressToConnection(base Connection, ing ResolvedEndpointIngre
 	}
 	if ing.TransportHost != "" && c.Transport != nil {
 		tr := *c.Transport
-		if len(tr.HTTPHosts) > 0 {
-			tr.HTTPHosts = []string{ing.TransportHost}
+		if tr.Type == "tcp" && tr.TCPHTTPHeader {
 			tr.Host = ""
+			if len(tr.Headers) > 0 {
+				headers := make(map[string]string, len(tr.Headers)+1)
+				hostUpdated := false
+				for k, v := range tr.Headers {
+					if strings.EqualFold(k, "Host") {
+						headers[k] = ing.TransportHost
+						hostUpdated = true
+					} else {
+						headers[k] = v
+					}
+				}
+				if !hostUpdated {
+					headers["Host"] = ing.TransportHost
+				}
+				tr.Headers = headers
+			} else {
+				headerValues := make(map[string][]string, len(tr.TCPHTTPRequestHeaderValues)+1)
+				hostUpdated := false
+				for k, v := range tr.TCPHTTPRequestHeaderValues {
+					if strings.EqualFold(k, "Host") {
+						headerValues[k] = []string{ing.TransportHost}
+						hostUpdated = true
+					} else {
+						headerValues[k] = append([]string(nil), v...)
+					}
+				}
+				if !hostUpdated {
+					headerValues["Host"] = []string{ing.TransportHost}
+				}
+				tr.TCPHTTPRequestHeaderValues = headerValues
+			}
 		} else {
-			tr.Host = ing.TransportHost
-		}
-		if len(tr.Headers) > 0 {
-			headers := make(map[string]string, len(tr.Headers))
-			for k, v := range tr.Headers {
-				if strings.EqualFold(k, "Host") {
-					headers[k] = ing.TransportHost
-				} else {
-					headers[k] = v
-				}
+			if len(tr.HTTPHosts) > 0 {
+				tr.HTTPHosts = []string{ing.TransportHost}
+				tr.Host = ""
+			} else {
+				tr.Host = ing.TransportHost
 			}
-			tr.Headers = headers
-		}
-		if len(tr.TCPHTTPRequestHeaderValues) > 0 {
-			headerValues := make(map[string][]string, len(tr.TCPHTTPRequestHeaderValues))
-			for k, v := range tr.TCPHTTPRequestHeaderValues {
-				if strings.EqualFold(k, "Host") {
-					headerValues[k] = []string{ing.TransportHost}
-				} else {
-					headerValues[k] = append([]string(nil), v...)
+			if len(tr.Headers) > 0 {
+				headers := make(map[string]string, len(tr.Headers))
+				for k, v := range tr.Headers {
+					if strings.EqualFold(k, "Host") {
+						headers[k] = ing.TransportHost
+					} else {
+						headers[k] = v
+					}
 				}
+				tr.Headers = headers
 			}
-			tr.TCPHTTPRequestHeaderValues = headerValues
+			if len(tr.TCPHTTPRequestHeaderValues) > 0 {
+				headerValues := make(map[string][]string, len(tr.TCPHTTPRequestHeaderValues))
+				for k, v := range tr.TCPHTTPRequestHeaderValues {
+					if strings.EqualFold(k, "Host") {
+						headerValues[k] = []string{ing.TransportHost}
+					} else {
+						headerValues[k] = append([]string(nil), v...)
+					}
+				}
+				tr.TCPHTTPRequestHeaderValues = headerValues
+			}
 		}
 		c.Transport = &tr
 	}

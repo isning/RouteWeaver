@@ -19,7 +19,7 @@ export function groupUses(ir: DraftIR, id: string): GroupUse[] {
     ...(references(ir.defaultAction)
       ? [{ location: { kind: "default" as const }, label: "用于默认流量" }]
       : []),
-    ...ir.rules.flatMap((rule, index) =>
+    ...(ir.rules ?? []).flatMap((rule, index) =>
       references(rule.action)
         ? [
             {
@@ -29,8 +29,8 @@ export function groupUses(ir: DraftIR, id: string): GroupUse[] {
           ]
         : [],
     ),
-    ...ir.groups.flatMap((group) =>
-      group.members.some(references)
+    ...(ir.groups ?? []).flatMap((group) =>
+      (group.members ?? []).some(references)
         ? [
             {
               location: { kind: "group" as const, id: group.id },
@@ -48,9 +48,11 @@ export function bindCreatedGroup(
   group: Group,
   eligibleEntryIds: readonly string[],
 ): { ok: true; profile: DraftProfile } | { ok: false } {
+  const existingRules = profile.ir.rules ?? [];
+  const existingGroups = profile.ir.groups ?? [];
   const rules =
     target.kind === "rule"
-      ? profile.ir.rules.filter((rule) => rule.id === target.id)
+      ? existingRules.filter((rule) => rule.id === target.id)
       : [];
   const current =
     target.kind === "default"
@@ -61,17 +63,19 @@ export function bindCreatedGroup(
   if (
     current === undefined ||
     JSON.stringify(current) !== JSON.stringify(target.expected) ||
-    profile.ir.groups.some((existing) => existing.id === group.id)
+    existingGroups.some((existing) => existing.id === group.id)
   )
     return { ok: false };
   const action: ActionRef = { kind: "group", ref: group.id };
-  const addedEntries = group.members
-    .filter(
-      (member) =>
-        member.kind === "endpoint" &&
-        eligibleEntryIds.includes(member.ref || ""),
-    )
-    .map((member) => member.ref!);
+  const candidateEntryIds = [
+    ...(group.members ?? [])
+      .filter((member) => member.kind === "endpoint" && Boolean(member.ref))
+      .map((member) => member.ref!),
+    ...(group.xrayFallbackEndpointId ? [group.xrayFallbackEndpointId] : []),
+  ];
+  const addedEntries = candidateEntryIds.filter((id) =>
+    eligibleEntryIds.includes(id),
+  );
   return {
     ok: true,
     profile: {
@@ -88,11 +92,11 @@ export function bindCreatedGroup(
         : {}),
       ir: {
         ...profile.ir,
-        groups: [...profile.ir.groups, group],
+        groups: [...existingGroups, group],
         ...(target.kind === "default"
           ? { defaultAction: action }
           : {
-              rules: profile.ir.rules.map((rule) =>
+              rules: existingRules.map((rule) =>
                 rule.id === target.id ? { ...rule, action } : rule,
               ),
             }),

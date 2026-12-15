@@ -309,6 +309,9 @@ func (h *server) saveCollection(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if v.Sources == nil {
+		v.Sources = []domain.CollectionSource{}
+	}
 	if !pathMatches(r, v.ID) {
 		fail(w, 400, "id mismatch")
 		return
@@ -389,6 +392,20 @@ func (h *server) materializeProfileWithReader(owner string, p *Profile, reader t
 		imported = append(imported, entry)
 	}
 	p.IR.Endpoints = imported
+	if p.IR.Groups == nil {
+		p.IR.Groups = []domain.PolicyGroup{}
+	}
+	for i := range p.IR.Groups {
+		if p.IR.Groups[i].Members == nil {
+			p.IR.Groups[i].Members = []domain.ActionRef{}
+		}
+	}
+	if p.IR.Rules == nil {
+		p.IR.Rules = []domain.PolicyRule{}
+	}
+	if p.IR.Resources == nil {
+		p.IR.Resources = []domain.RuleResource{}
+	}
 	if len(p.IR.Resources) > resources.MaxBundleFiles {
 		return badRequestError(fmt.Errorf("too many rule file resources"))
 	}

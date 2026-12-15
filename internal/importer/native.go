@@ -73,6 +73,8 @@ type mihomoNode struct {
 	GRPC *struct {
 		ServiceName string `json:"grpc-service-name"`
 	} `json:"grpc-opts"`
+	Plugin     string          `json:"plugin"`
+	PluginOpts json.RawMessage `json:"plugin-opts"`
 }
 
 type singboxNode struct {
@@ -148,6 +150,13 @@ type singboxNode struct {
 			PublicKey string `json:"public_key"`
 			ShortID   string `json:"short_id"`
 		} `json:"reality"`
+		Fragment              bool   `json:"fragment"`
+		FragmentFallbackDelay string `json:"fragment_fallback_delay"`
+		RecordFragment        bool   `json:"record_fragment"`
+		KernelTX              bool   `json:"kernel_tx"`
+		KernelRX              bool   `json:"kernel_rx"`
+		Spoof                 string `json:"spoof"`
+		SpoofMethod           string `json:"spoof_method"`
 	} `json:"tls"`
 	Transport *struct {
 		Type                string            `json:"type"`
@@ -158,7 +167,12 @@ type singboxNode struct {
 		MaxEarlyData        int               `json:"max_early_data"`
 		EarlyDataHeaderName string            `json:"early_data_header_name"`
 		Headers             map[string]string `json:"headers"`
+		IdleTimeout         string            `json:"idle_timeout"`
+		PingTimeout         string            `json:"ping_timeout"`
+		PermitWithoutStream bool              `json:"permit_without_stream"`
 	} `json:"transport"`
+	Plugin     string `json:"plugin"`
+	PluginOpts string `json:"plugin_opts"`
 }
 
 func strictDecode(data []byte, out any) error {
@@ -531,6 +545,19 @@ func fromMihomo(raw []byte) (candidate, error) {
 			}
 			c.Hysteria2 = h
 		}
+	}
+	if n.Plugin != "" || len(n.PluginOpts) > 0 {
+		if n.Type != "ss" || (n.Plugin != "obfs-local" && n.Plugin != "obfs") || len(n.PluginOpts) == 0 {
+			return candidate{}, ErrInput
+		}
+		var opts struct {
+			Mode string `json:"mode"`
+			Host string `json:"host"`
+		}
+		if strictDecode(n.PluginOpts, &opts) != nil || opts.Mode != "http" {
+			return candidate{}, ErrInput
+		}
+		c.ShadowsocksPlugin = &domain.ShadowsocksPluginOptions{Type: "obfs-local", Mode: "http", Host: opts.Host}
 	}
 	switch n.Type {
 	case "ss":
@@ -948,8 +975,36 @@ func fromSingBox(raw []byte) (candidate, error) {
 			return candidate{}, ErrInput
 		}
 	}
+	if n.Plugin != "" || n.PluginOpts != "" {
+		if n.Type != "shadowsocks" || n.Plugin != "obfs-local" || n.PluginOpts == "" {
+			return candidate{}, ErrInput
+		}
+		options := map[string]string{}
+		for _, part := range strings.Split(n.PluginOpts, ";") {
+			key, value, ok := strings.Cut(part, "=")
+			if !ok || value == "" || (key != "obfs" && key != "obfs-host") || options[key] != "" {
+				return candidate{}, ErrInput
+			}
+			options[key] = value
+		}
+		if options["obfs"] != "http" {
+			return candidate{}, ErrInput
+		}
+		c.ShadowsocksPlugin = &domain.ShadowsocksPluginOptions{Type: "obfs-local", Mode: "http", Host: options["obfs-host"]}
+	}
 	if n.TLS != nil {
-		c.TLS = &domain.TLSOptions{Enabled: n.TLS.Enabled, ServerName: n.TLS.ServerName, ALPN: n.TLS.ALPN}
+		c.TLS = &domain.TLSOptions{
+			Enabled:               n.TLS.Enabled,
+			ServerName:            n.TLS.ServerName,
+			ALPN:                  n.TLS.ALPN,
+			Fragment:              n.TLS.Fragment,
+			FragmentFallbackDelay: n.TLS.FragmentFallbackDelay,
+			RecordFragment:        n.TLS.RecordFragment,
+			KernelTX:              n.TLS.KernelTX,
+			KernelRX:              n.TLS.KernelRX,
+			Spoof:                 n.TLS.Spoof,
+			SpoofMethod:           n.TLS.SpoofMethod,
+		}
 		if ech := n.TLS.ECH; ech != nil {
 			text := strings.TrimSpace(strings.Join(ech.Config, "\n"))
 			block, rest := pem.Decode([]byte(text))
@@ -997,6 +1052,45 @@ func fromSingBox(raw []byte) (candidate, error) {
 			}
 		}
 		c.Transport = &domain.TransportOptions{Type: n.Transport.Type, Path: n.Transport.Path, Host: host, HTTPHosts: httpHosts, HTTPMethod: n.Transport.HTTPMethod, ServiceName: n.Transport.ServiceName, MaxEarlyData: n.Transport.MaxEarlyData, EarlyDataHeaderName: n.Transport.EarlyDataHeaderName}
+		if n.Transport.IdleTimeout != "" || n.Transport.PingTimeout != "" || n.Transport.PermitWithoutStream {
+			parseSeconds := func(raw string) (int, error) {
+				if raw == "" {
+					return 0, nil
+				}
+				d, err := time.ParseDuration(raw)
+				if err != nil || d <= 0 || d%time.Second != 0 {
+					return 0, ErrInput
+				}
+				return int(d / time.Second), nil
+			}
+			idleSec, err := parseSeconds(n.Transport.IdleTimeout)
+			if err != nil {
+				return candidate{}, err
+			}
+			pingSec, err := parseSeconds(n.Transport.PingTimeout)
+			if err != nil {
+				return candidate{}, err
+			}
+			switch n.Transport.Type {
+			case "http":
+				if n.Transport.PermitWithoutStream {
+					return candidate{}, ErrInput
+				}
+				c.Transport.HTTPIdleTimeoutSeconds = idleSec
+				c.Transport.HTTPPingTimeoutSeconds = pingSec
+			case "grpc":
+				if idleSec == 0 {
+					return candidate{}, ErrInput
+				}
+				c.Transport.GRPCKeepalive = &domain.GRPCKeepaliveOptions{
+					IdleSeconds:         idleSec,
+					TimeoutSeconds:      pingSec,
+					PermitWithoutStream: n.Transport.PermitWithoutStream,
+				}
+			default:
+				return candidate{}, ErrInput
+			}
+		}
 		if err := importTransportHeaders(c.Transport, n.Transport.Headers); err != nil {
 			return candidate{}, err
 		}

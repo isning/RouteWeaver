@@ -399,7 +399,8 @@ func publicPrincipalConnection(route PublishedRoute, listener ManagedEndpoint, i
 			c.TLS = &options
 		}
 	}
-	if echKeyPEM != "" && (c.Protocol == "vless" || c.Protocol == "vmess" || c.Protocol == "trojan" || c.Protocol == "naive") {
+	if echKeyPEM != "" && (c.Protocol == "vless" || c.Protocol == "vmess" || c.Protocol == "trojan" || c.Protocol == "naive") &&
+		(entryIngress == nil || entryIngress.TLSMode == "" || entryIngress.TLSMode == IngressTLSModeInherit) {
 		config, err := publicListenerECHConfig(echKeyPEM)
 		if err != nil {
 			return Connection{}, err

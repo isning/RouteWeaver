@@ -58,7 +58,10 @@ for (const width of [1440, 390]) {
       const remove = page.getByRole("menuitem", { name: `删除链路配置 ${name}`, exact: true });
       await expect(remove).toBeFocused();
       await expect(remove).toHaveText("删除链路配置");
-      await expect.poll(async () => (await remove.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(touchTargetMinimum(page));
+      await expect.poll(async () => {
+        const box = await remove.boundingBox();
+        return box && box.x >= 0 && box.y >= 0 ? box.height : 0;
+      }).toBeGreaterThanOrEqual(touchTargetMinimum(page));
       const hitArea = await remove.evaluate((element) => {
         const rect = element.getBoundingClientRect();
         return {

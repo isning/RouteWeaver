@@ -353,7 +353,7 @@ export function QuickSubscriptionDialog({
   const collectionOptions = (collections.data || []).map((collection) => ({
     value: collection.id,
     label: collection.name,
-    description: `${collection.sources.length} 个来源`,
+    description: `${(collection.sources ?? []).length} 个来源`,
   }));
 
   const selectedOriginModes: Array<{ value: InputKind; label: string; count: number }> = [

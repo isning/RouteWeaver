@@ -67,9 +67,9 @@ export function actionRepair(ir: DraftIR, issue: MissingActionReference) {
             ? { title: "默认流量去向已不可用", action: "调整默认流量去向", tab: null }
             : null;
     if (location.kind === "group") {
-        const groups = ir.groups.filter((group) => group.id === location.id);
+        const groups = (ir.groups ?? []).filter((group) => group.id === location.id);
         if (groups.length !== 1 ||
-            !groups[0].members.some((member) => matches(member, issue)))
+            !(groups[0].members ?? []).some((member) => matches(member, issue)))
             return null;
         return {
             title: `策略组「${groups[0].name}」有不可用成员`,
@@ -77,10 +77,11 @@ export function actionRepair(ir: DraftIR, issue: MissingActionReference) {
             tab: "groups",
         };
     }
-    const rules = ir.rules.filter((rule) => rule.id === location.id);
+    const allRules = ir.rules ?? [];
+    const rules = allRules.filter((rule) => rule.id === location.id);
     if (rules.length !== 1 || !matches(rules[0].action, issue))
         return null;
-    const number = ir.rules.indexOf(rules[0]) + 1;
+    const number = allRules.indexOf(rules[0]) + 1;
     return {
         title: `规则 ${number} 的流量去向已不可用`,
         action: `调整规则 ${number} 的去向`,
@@ -108,8 +109,8 @@ export function missingActionOccurrences(ir: DraftIR, available: ReadonlySet<str
         });
     };
     append(ir.defaultAction, { kind: "default" });
-    ir.groups.forEach((group) => group.members.forEach((action) => append(action, { kind: "group", id: group.id })));
-    ir.rules.forEach((rule) => append(rule.action, { kind: "rule", id: rule.id }));
+    (ir.groups ?? []).forEach((group) => (group.members ?? []).forEach((action) => append(action, { kind: "group", id: group.id })));
+    (ir.rules ?? []).forEach((rule) => append(rule.action, { kind: "rule", id: rule.id }));
     return occurrences;
 }
 export function ProfileValidationNotice({ error, ir, onRepair, publicationTarget, }: {

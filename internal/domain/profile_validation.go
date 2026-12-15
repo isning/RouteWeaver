@@ -143,7 +143,7 @@ func ValidateConnection(c Connection) error {
 			return fmt.Errorf("ShadowTLS requires version 1, 2 or 3 and a password only for versions 2 and 3")
 		}
 		if c.TLS == nil || !c.TLS.Enabled || c.TLS.Reality != nil || c.TLS.ECHConfig != "" ||
-			c.TLS.Fingerprint != "" || len(c.TLS.ALPN) != 0 || c.TLS.HasSingBoxAdvancedOptions() || strings.ContainsAny(c.TLS.ServerName, " /\r\n\x00") {
+			c.TLS.Fingerprint != "" || c.TLS.CertFingerprint != "" || len(c.TLS.ALPN) != 0 || c.TLS.HasSingBoxAdvancedOptions() || strings.ContainsAny(c.TLS.ServerName, " /\r\n\x00") {
 			return fmt.Errorf("ShadowTLS requires ordinary verified TLS")
 		}
 		plain := Connection{Protocol: c.Protocol, Host: c.Host, Port: c.Port, Password: c.Password,
@@ -201,6 +201,9 @@ func ValidateConnection(c Connection) error {
 		if c.TLS == nil || !c.TLS.Enabled || c.TLS.Reality != nil || c.TLS.Fingerprint != "" ||
 			len(c.TLS.ALPN) > 0 || c.TLS.HasSingBoxAdvancedOptions() || strings.ContainsAny(c.TLS.ServerName, " /\r\n\x00") {
 			return fmt.Errorf("Naive requires ordinary verified TLS without custom ALPN or fingerprint")
+		}
+		if err := validateCertFingerprint(c.TLS.CertFingerprint); err != nil {
+			return err
 		}
 		if c.TLS.ECHConfig != "" {
 			name := c.TLS.ServerName
@@ -372,6 +375,9 @@ func ValidateConnection(c Connection) error {
 		if c.TLS == nil || !c.TLS.Enabled || c.TLS.Reality != nil || c.TLS.HasSingBoxAdvancedOptions() || strings.ContainsAny(c.TLS.ServerName, " /\r\n\x00") {
 			return fmt.Errorf("Hysteria v1 requires ordinary TLS")
 		}
+		if err := validateCertFingerprint(c.TLS.CertFingerprint); err != nil {
+			return err
+		}
 		if h != nil {
 			if h.UpMbps < 0 || h.DownMbps < 0 || h.UpMbps > 1_000_000 || h.DownMbps > 1_000_000 || len(h.Obfs) > 4096 || strings.ContainsAny(h.Obfs, "\r\n\x00") {
 				return fmt.Errorf("invalid Hysteria v1 bandwidth or obfuscation")
@@ -416,6 +422,9 @@ func ValidateConnection(c Connection) error {
 		}
 		if c.TLS == nil || !c.TLS.Enabled || c.TLS.Reality != nil || c.TLS.Fingerprint != "" || c.TLS.HasSingBoxAdvancedOptions() || strings.ContainsAny(c.TLS.ServerName, " /\r\n") {
 			return fmt.Errorf("TUIC requires ordinary verified TLS")
+		}
+		if err := validateCertFingerprint(c.TLS.CertFingerprint); err != nil {
+			return err
 		}
 		for _, alpn := range c.TLS.ALPN {
 			if len(alpn) == 0 || len(alpn) > 255 {
@@ -540,12 +549,18 @@ func ValidateConnection(c Connection) error {
 				return fmt.Errorf("invalid AnyTLS ALPN")
 			}
 		}
+		if err := validateCertFingerprint(c.TLS.CertFingerprint); err != nil {
+			return err
+		}
 		return validateOutboundTLSAdvanced(c)
 	}
 	if c.Protocol == "http" && c.TLS != nil {
 		tls := c.TLS
 		if !tls.Enabled || tls.Reality != nil || tls.Fingerprint != "" || len(tls.ALPN) > 0 || tls.ECHConfig != "" || strings.ContainsAny(tls.ServerName, " /\r\n\t") {
 			return fmt.Errorf("HTTP proxy TLS accepts an optional server name and uses HTTP/1.1")
+		}
+		if err := validateCertFingerprint(tls.CertFingerprint); err != nil {
+			return err
 		}
 		if err := validateOutboundTLSAdvanced(c); err != nil {
 			return err
@@ -778,10 +793,10 @@ func ValidateConnection(c Connection) error {
 		if t.Type != "xhttp" && t.Mode != "" {
 			return fmt.Errorf("transport mode requires XHTTP")
 		}
-		if err := validateTransportHeaderValues(t.TCPHTTPResponseHeaders, t.TCPHTTPResponseHeaderValues); err != nil {
+		if err := validateTransportHeaderValuesWithHost(t.TCPHTTPResponseHeaders, t.TCPHTTPResponseHeaderValues, false); err != nil {
 			return fmt.Errorf("TCP HTTP response headers: %w", err)
 		}
-		if err := validateTransportHeaderValues(t.Headers, t.TCPHTTPRequestHeaderValues); err != nil {
+		if err := validateTransportHeaderValuesWithHost(t.Headers, t.TCPHTTPRequestHeaderValues, t.Type == "tcp" && t.TCPHTTPHeader); err != nil {
 			return err
 		}
 		if len(t.Authority) > 1024 || strings.ContainsAny(t.Authority, "/\\?#@") || strings.IndexFunc(t.Authority, func(r rune) bool { return r <= 32 || r >= 127 }) >= 0 {
@@ -958,6 +973,9 @@ func validateOutboundTLSAdvanced(c Connection) error {
 func validateMasqueTLSALPN(tls *TLSOptions) error {
 	if tls == nil || !tls.Enabled || tls.Reality != nil || tls.Fingerprint != "" || tls.ECHConfig != "" || tls.HasSingBoxAdvancedOptions() {
 		return fmt.Errorf("MASQUE requires ordinary TLS without REALITY or a client fingerprint")
+	}
+	if err := validateCertFingerprint(tls.CertFingerprint); err != nil {
+		return err
 	}
 	if tls.ServerName != "" {
 		name := strings.TrimSuffix(strings.ToLower(tls.ServerName), ".")
@@ -2359,6 +2377,10 @@ func validateTransportHeaders(headers map[string]string) error {
 }
 
 func validateTransportHeaderValues(headers map[string]string, alternatives map[string][]string) error {
+	return validateTransportHeaderValuesWithHost(headers, alternatives, false)
+}
+
+func validateTransportHeaderValuesWithHost(headers map[string]string, alternatives map[string][]string, allowHost bool) error {
 	if len(headers) != 0 && len(alternatives) != 0 {
 		return fmt.Errorf("use either single-value or multiple-value transport headers")
 	}
@@ -2375,7 +2397,7 @@ func validateTransportHeaderValues(headers map[string]string, alternatives map[s
 	}
 	for key, values := range alternatives {
 		lower := strings.ToLower(key)
-		if key == "" || lower == "host" || seen[lower] {
+		if key == "" || (!allowHost && lower == "host") || seen[lower] {
 			return fmt.Errorf("ambiguous transport header name")
 		}
 		switch lower {
