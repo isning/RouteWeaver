@@ -49,6 +49,27 @@ type Store struct {
 	mu                   sync.Mutex
 	supersededMu         sync.Mutex
 	supersededCache      map[string]supersededSweepEntry
+	usageCacheMu         sync.RWMutex
+	usageCacheGen        int64
+	usageCache           map[usageCacheKey]usageCacheEntry
+}
+
+type usageCacheKey struct {
+	user        string
+	startUnix   int64
+	startNano   int32
+	startIsZero bool
+}
+
+type usageCacheEntry struct {
+	totals          service.UsageTotals
+	upload          int64
+	download        int64
+	directionsKnown bool
+	hasIncluded     bool
+	maxIncludedAt   time.Time
+	hasExcluded     bool
+	minExcludedAt   time.Time
 }
 
 type supersededSweepEntry struct {

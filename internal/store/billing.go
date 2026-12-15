@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"errors"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -164,83 +165,204 @@ func (s *Store) Usage(user string, start, end time.Time) (service.UsageTotals, e
 	return s.UsageContext(context.Background(), user, start, end)
 }
 
+func makeUsageCacheKey(user string, start time.Time) usageCacheKey {
+	if start.IsZero() {
+		return usageCacheKey{user: user, startIsZero: true}
+	}
+	u := start.UTC()
+	return usageCacheKey{user: user, startUnix: u.Unix(), startNano: int32(u.Nanosecond())}
+}
+
+func usageCacheMatchesEnd(entry usageCacheEntry, end time.Time) bool {
+	if end.IsZero() {
+		return !entry.hasExcluded
+	}
+	if entry.hasIncluded && !entry.maxIncludedAt.Before(end) {
+		return false
+	}
+	if entry.hasExcluded && entry.minExcludedAt.Before(end) {
+		return false
+	}
+	return true
+}
+
+func (s *Store) lookupUsageCache(generation int64, user string, start, end time.Time) (usageCacheEntry, bool) {
+	s.usageCacheMu.RLock()
+	defer s.usageCacheMu.RUnlock()
+	if s.usageCache == nil || s.usageCacheGen != generation {
+		return usageCacheEntry{}, false
+	}
+	entry, ok := s.usageCache[makeUsageCacheKey(user, start)]
+	if !ok || !usageCacheMatchesEnd(entry, end) {
+		return usageCacheEntry{}, false
+	}
+	return entry, true
+}
+
+func (s *Store) storeUsageCache(generation int64, user string, start time.Time, entry usageCacheEntry) {
+	s.usageCacheMu.Lock()
+	defer s.usageCacheMu.Unlock()
+	if s.usageCache == nil || generation > s.usageCacheGen {
+		s.usageCache = make(map[usageCacheKey]usageCacheEntry)
+		s.usageCacheGen = generation
+	} else if generation < s.usageCacheGen {
+		return
+	}
+	if len(s.usageCache) >= 1024 {
+		s.usageCache = make(map[usageCacheKey]usageCacheEntry)
+	}
+	s.usageCache[makeUsageCacheKey(user, start)] = entry
+}
+
+type usageScanResult struct {
+	entry     usageCacheEntry
+	totalsErr error
+}
+
+func (s *Store) scanUsageSnapshotTx(ctx context.Context, tx *sql.Tx, user string, start, end time.Time) (res usageScanResult, generation int64, clean bool, err error) {
+	generation, clean, genErr := s.usageGenerationTx(tx)
+	if genErr == nil && clean {
+		if entry, ok := s.lookupUsageCache(generation, user, start, end); ok {
+			return usageScanResult{entry: entry}, generation, true, nil
+		}
+	}
+
+	reduceFromRows := func(rows *sql.Rows, strictOwner bool) (usageScanResult, int64, error) {
+		defer rows.Close()
+		out := usageScanResult{
+			entry: usageCacheEntry{directionsKnown: true},
+		}
+		weightedMicros := new(big.Int)
+		var count int64
+		for rows.Next() {
+			if err := ctx.Err(); err != nil {
+				return out, count, err
+			}
+			var id string
+			var data []byte
+			if err := rows.Scan(&id, &data); err != nil {
+				return out, count, err
+			}
+			var record MeterRecord
+			if err := s.open("ledger", id, data, &record); err != nil {
+				return out, count, err
+			}
+			if record.UserID != user {
+				if strictOwner {
+					return out, count, fmt.Errorf("usage history owner mismatch")
+				}
+				continue
+			}
+			count++
+			if record.ObservedAt.Before(start) {
+				continue
+			}
+			if !end.IsZero() && !record.ObservedAt.Before(end) {
+				if !out.entry.hasExcluded || record.ObservedAt.Before(out.entry.minExcludedAt) {
+					out.entry.hasExcluded = true
+					out.entry.minExcludedAt = record.ObservedAt
+				}
+				continue
+			}
+			if !out.entry.hasIncluded || record.ObservedAt.After(out.entry.maxIncludedAt) {
+				out.entry.hasIncluded = true
+				out.entry.maxIncludedAt = record.ObservedAt
+			}
+			if out.totalsErr == nil {
+				if record.RawBytes > math.MaxInt64-out.entry.totals.RawBytes || record.ProviderBytes > math.MaxInt64-out.entry.totals.ProviderBytes {
+					out.totalsErr = fmt.Errorf("usage aggregate overflow")
+				} else {
+					out.entry.totals.RawBytes += record.RawBytes
+					weightedMicros.Add(weightedMicros, new(big.Int).Mul(big.NewInt(record.RawBytes), big.NewInt(record.RateMicros)))
+					out.entry.totals.ProviderBytes += record.ProviderBytes
+				}
+			}
+			if record.RawBytes != 0 && out.entry.directionsKnown {
+				if !record.DirectionsKnown || record.UploadBytes < 0 || record.DownloadBytes < 0 ||
+					record.UploadBytes > math.MaxInt64-out.entry.upload ||
+					record.DownloadBytes > math.MaxInt64-out.entry.download ||
+					record.UploadBytes > math.MaxInt64-record.DownloadBytes ||
+					record.UploadBytes+record.DownloadBytes != record.RawBytes {
+					out.entry.directionsKnown = false
+				} else {
+					out.entry.upload += record.UploadBytes
+					out.entry.download += record.DownloadBytes
+				}
+			}
+		}
+		if err := rows.Err(); err != nil {
+			return out, count, err
+		}
+		if out.totalsErr == nil {
+			weightedMicros.Add(weightedMicros, big.NewInt(service.RateScale-1))
+			weightedMicros.Div(weightedMicros, big.NewInt(service.RateScale))
+			if !weightedMicros.IsInt64() {
+				out.totalsErr = fmt.Errorf("weighted aggregate overflow")
+			} else {
+				out.entry.totals.WeightedBytes = weightedMicros.Int64()
+			}
+		}
+		return out, count, nil
+	}
+
+	if genErr == nil && clean {
+		if valid, indexErr := s.usageHistoryValidTx(ctx, tx, generation); indexErr == nil && valid {
+			token := s.usageHistoryToken(user)
+			expected, found, complete, indexErr := s.readUsageHistoryCountTx(ctx, tx, token)
+			if !found && indexErr == nil {
+				complete = true
+			}
+			if indexErr == nil && complete {
+				rows, qErr := tx.QueryContext(ctx, `SELECT h.id,r.data FROM usage_history AS h LEFT JOIN records AS r ON r.kind='ledger' AND r.id=h.id WHERE h.account=? ORDER BY h.id`, token)
+				if qErr == nil {
+					indexedRes, count, cErr := reduceFromRows(rows, true)
+					if cErr == nil && count == expected {
+						if indexedRes.totalsErr == nil {
+							s.storeUsageCache(generation, user, start, indexedRes.entry)
+						}
+						return indexedRes, generation, true, nil
+					}
+					if errors.Is(cErr, context.Canceled) || errors.Is(cErr, context.DeadlineExceeded) {
+						return usageScanResult{}, generation, false, cErr
+					}
+				}
+			}
+		}
+	}
+
+	if err := ctx.Err(); err != nil {
+		return usageScanResult{}, generation, false, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id,data FROM records WHERE kind='ledger' ORDER BY id`)
+	if err != nil {
+		return usageScanResult{}, generation, false, err
+	}
+	canonicalRes, _, err := reduceFromRows(rows, false)
+	if err != nil {
+		return usageScanResult{}, generation, false, err
+	}
+	if genErr == nil && clean && canonicalRes.totalsErr == nil {
+		s.storeUsageCache(generation, user, start, canonicalRes.entry)
+	}
+	return canonicalRes, generation, genErr == nil && clean, nil
+}
+
 // UsageDirections returns payload upload/download totals only when every
 // nonzero payload ledger record in the requested window has an observed split.
 // Legacy aggregate counters remain unknown rather than being represented as 0.
 func (s *Store) UsageDirections(ctx context.Context, user string, start, end time.Time) (upload, download int64, known bool, err error) {
-	known = true
+	if err = ctx.Err(); err != nil {
+		return 0, 0, false, err
+	}
 	err = s.readSnapshot(ctx, func(tx *sql.Tx) error {
-		consume := func(id string, data []byte, strictOwner bool) error {
-			var record MeterRecord
-			if err := s.open("ledger", id, data, &record); err != nil {
-				return err
-			}
-			if record.UserID != user {
-				if strictOwner {
-					return fmt.Errorf("usage history owner mismatch")
-				}
-				return nil
-			}
-			if record.ObservedAt.Before(start) || !end.IsZero() && !record.ObservedAt.Before(end) || record.RawBytes == 0 {
-				return nil
-			}
-			if !record.DirectionsKnown || record.UploadBytes < 0 || record.DownloadBytes < 0 || record.UploadBytes > math.MaxInt64-upload || record.DownloadBytes > math.MaxInt64-download || record.UploadBytes > math.MaxInt64-record.DownloadBytes || record.UploadBytes+record.DownloadBytes != record.RawBytes {
-				known = false
-				return nil
-			}
-			upload += record.UploadBytes
-			download += record.DownloadBytes
-			return nil
+		res, _, _, scanErr := s.scanUsageSnapshotTx(ctx, tx, user, start, end)
+		if scanErr != nil {
+			return scanErr
 		}
-		consumeRows := func(rows *sql.Rows, strictOwner bool) (int64, error) {
-			defer rows.Close()
-			var count int64
-			for rows.Next() {
-				if err := ctx.Err(); err != nil {
-					return count, err
-				}
-				var id string
-				var data []byte
-				if err := rows.Scan(&id, &data); err != nil {
-					return count, err
-				}
-				count++
-				if err := consume(id, data, strictOwner); err != nil {
-					return count, err
-				}
-			}
-			return count, rows.Err()
-		}
-		if generation, clean, indexErr := s.usageGenerationTx(tx); indexErr == nil && clean {
-			if valid, indexErr := s.usageHistoryValidTx(ctx, tx, generation); indexErr == nil && valid {
-				token := s.usageHistoryToken(user)
-				expected, found, complete, indexErr := s.readUsageHistoryCountTx(ctx, tx, token)
-				if !found && indexErr == nil {
-					complete = true
-				}
-				if indexErr == nil && complete {
-					rows, qErr := tx.QueryContext(ctx, `SELECT h.id,r.data FROM usage_history AS h LEFT JOIN records AS r ON r.kind='ledger' AND r.id=h.id WHERE h.account=? ORDER BY h.id`, token)
-					if qErr == nil {
-						count, cErr := consumeRows(rows, true)
-						if cErr == nil && count == expected {
-							return nil
-						}
-					}
-				}
-				// The index was unusable or incomplete. Discard its partial result
-				// before falling back to the canonical encrypted ledger below.
-				upload, download, known = 0, 0, true
-			}
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		rows, err := tx.QueryContext(ctx, `SELECT id,data FROM records WHERE kind='ledger' ORDER BY id`)
-		if err != nil {
-			return err
-		}
-		_, err = consumeRows(rows, false)
-		return err
+		upload = res.entry.upload
+		download = res.entry.download
+		known = res.entry.directionsKnown
+		return nil
 	})
 	return
 }
@@ -250,34 +372,19 @@ func (s *Store) UsageDirections(ctx context.Context, user string, start, end tim
 // history. Both paths use O(maximum record) memory and the same exact reducer.
 // It never substitutes the future-inclusive current-cycle projection.
 func (s *Store) UsageContext(ctx context.Context, user string, start, end time.Time) (totals service.UsageTotals, err error) {
+	if err = ctx.Err(); err != nil {
+		return service.UsageTotals{}, err
+	}
 	err = s.readSnapshot(ctx, func(tx *sql.Tx) error {
-		if indexed, usable, indexErr := s.indexedUsageTx(ctx, tx, user, start, end); indexErr == nil && usable {
-			totals = indexed
-			return nil
+		res, _, _, scanErr := s.scanUsageSnapshotTx(ctx, tx, user, start, end)
+		if scanErr != nil {
+			return scanErr
 		}
-		if err := ctx.Err(); err != nil {
-			return err
+		if res.totalsErr != nil {
+			return res.totalsErr
 		}
-		rows, e := tx.QueryContext(ctx, `SELECT id,data FROM records WHERE kind='ledger' ORDER BY id`)
-		if e != nil {
-			return e
-		}
-		defer rows.Close()
-		totals, e = reduceUsageRecords(func(r *MeterRecord) (bool, error) {
-			if !rows.Next() {
-				return false, rows.Err()
-			}
-			var id string
-			var data []byte
-			if e := rows.Scan(&id, &data); e != nil {
-				return false, e
-			}
-			if e := s.open("ledger", id, data, r); e != nil {
-				return false, e
-			}
-			return true, nil
-		}, user, start, end)
-		return e
+		totals = res.entry.totals
+		return nil
 	})
 	if err != nil {
 		return service.UsageTotals{}, err
