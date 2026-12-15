@@ -921,7 +921,7 @@ function SourceEditorSession({
             className="grid grid-cols-[minmax(0,1fr)_auto] items-center [&>*]:w-auto"
             name="applyMode"
             label="自动应用更新"
-            description={applyMode === "manual" ? "拉取更新后由你手动确认更新。" : "自动拉取并应用订阅更新。"}
+            description={applyMode === "manual" ? "按频率拉取远程订阅后保留为待确认变更，由你审核后再更新来源节点快照。" : "按频率自动拉取远程订阅并更新此来源的节点快照；已发布的客户端订阅不会自动改变，需另行同步。"}
             trigger="onCheckedChange"
             valuePropName="checked"
             getValueProps={(value) => ({ checked: (value ?? "auto") === "auto" })}
@@ -932,28 +932,38 @@ function SourceEditorSession({
           </div>
           )}
           </section>
-                    <AppField
-                      name="format"
-                      label="内容格式"
-                      trigger="onValueChange"
-                    >
-                      <ChoiceSelect
-                        placeholder="自动识别"
-                        selectedLabel={
-                          unsupportedFormat
-                            ? `${format}（不支持）`
-                            : formatAliases[format]
-                        }
-                        options={[
-                          { value: "auto", label: "自动识别" },
-                          { value: "uri-list", label: "节点 URI 列表" },
-                          { value: "base64", label: "Base64 订阅" },
-                          { value: "mihomo", label: "Mihomo YAML / JSON" },
-                          { value: "sing-box", label: "sing-box JSON" },
-                          { value: "xray-nodes", label: "Xray 节点 JSON" },
-                        ]}
-                      />
-                    </AppField>
+          <details
+            className="rounded-lg border bg-muted/20 px-4 py-3"
+            open={unsupportedFormat || (!!format && format !== "auto")}
+          >
+            <summary className="cursor-pointer text-sm font-medium text-muted-foreground select-none">
+              高级设置（默认自动识别内容格式）
+            </summary>
+            <div className="pt-3">
+              <AppField
+                name="format"
+                label="内容格式"
+                trigger="onValueChange"
+              >
+                <ChoiceSelect
+                  placeholder="自动识别"
+                  selectedLabel={
+                    unsupportedFormat
+                      ? `${format}（不支持）`
+                      : formatAliases[format]
+                  }
+                  options={[
+                    { value: "auto", label: "自动识别" },
+                    { value: "uri-list", label: "节点 URI 列表" },
+                    { value: "base64", label: "Base64 订阅" },
+                    { value: "mihomo", label: "Mihomo YAML / JSON" },
+                    { value: "sing-box", label: "sing-box JSON" },
+                    { value: "xray-nodes", label: "Xray 节点 JSON" },
+                  ]}
+                />
+              </AppField>
+            </div>
+          </details>
 
         </QueryState>
       </AppForm>

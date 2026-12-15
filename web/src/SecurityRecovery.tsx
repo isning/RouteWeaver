@@ -21,16 +21,18 @@ type RecoveryRecord = {
   startedAt: string;
 };
 const labels: Record<string, string> = {
+  profile: "更新个人资料",
   password: "修改密码",
   "revoke-others": "退出其他会话",
   "revoke-session": "退出所选会话",
   disable: "停用账号",
   enable: "恢复账号",
-  retire: "永久退役账号",
+  delete: "删除账号",
   "reset-password": "重置账号密码",
-  "reset-mfa": "重置二次验证",
-  "mfa-setup": "设置二次验证",
-  "mfa-enable": "验证并启用二次验证",
+  "reset-mfa": "重置两步验证",
+  "mfa-setup": "设置两步验证",
+  "mfa-enable": "验证并启用两步验证",
+  "mfa-disable": "关闭两步验证",
 };
 type RecoveryState = {
   record: RecoveryRecord | null;
@@ -115,8 +117,6 @@ class SecurityOperationOwner {
     this.publish({ record: null, state: null });
   }
   recheckStorage = () => {
-    // A retry may recover a recordless storage failure, never erase uncertainty
-    // or turn a live dispatch into a dismissible persisted reminder.
     if (
       this.snapshot.record ||
       this.snapshot.inFlight ||
@@ -143,7 +143,6 @@ class SecurityOperationOwner {
     valid: (value: T) => boolean,
     unknownMessage = "安全操作结果尚未确认。请查看当前状态，不要直接重复提交。",
   ) => {
-    // Dispatch refusal is not an attempted write. Check authority before recording.
     this.authorize(this.actor);
     if (this.snapshot.record || this.snapshot.error || this.snapshot.inFlight)
       throw new Error("请先查看尚未确认的安全操作。");
@@ -179,8 +178,6 @@ class SecurityOperationOwner {
       this.clear(attempt);
       return value;
     } catch (error) {
-      // Only the dispatched operation can definitively reject. A later authority
-      // check cannot turn a received result into a rejected write. 409 remains unknown.
       if (
         !received &&
         error instanceof APIError &&
@@ -212,7 +209,17 @@ class SecurityOperationOwner {
     try {
       const assertCurrent = this.authorize(this.actor);
       let summary: string;
-      if (attempt.action.startsWith("mfa-")) {
+      if (attempt.action === "profile") {
+        const value = await request<{
+          user: { id: string; name: string; username?: string };
+        }>("/auth/me");
+        if (
+          value?.user?.id !== this.actor ||
+          typeof value.user.name !== "string"
+        )
+          throw new Error("账号状态响应不完整");
+        summary = `当前显示名称：${value.user.name}${value.user.username ? `；登录名：${value.user.username}` : ""}。`;
+      } else if (attempt.action.startsWith("mfa-")) {
         const value = await request<{
           user: { id: string; mfaEnabled: boolean };
         }>("/auth/me");
@@ -221,7 +228,10 @@ class SecurityOperationOwner {
           typeof value.user.mfaEnabled !== "boolean"
         )
           throw new Error("账号状态响应不完整");
-        summary = `当前账号${value.user.mfaEnabled ? "已启用" : "未启用"}二次验证。当前状态不能确认上次设置或启用操作是否结束。`;
+        summary =
+          attempt.action === "mfa-disable"
+            ? `当前账号${value.user.mfaEnabled ? "已启用" : "未启用"}两步验证。当前状态不能确认上次关闭操作是否结束。`
+            : `当前账号${value.user.mfaEnabled ? "已启用" : "未启用"}二次验证。当前状态不能确认上次设置或启用操作是否结束。`;
       } else if (
         ["password", "revoke-others", "revoke-session"].includes(attempt.action)
       ) {
@@ -273,10 +283,9 @@ class SecurityOperationOwner {
         )
           throw new Error("账号状态响应不完整");
         summary = account
-          ? `目标账号当前状态：${account.retired ? "已永久退役" : account.disabled ? "已停用" : "未停用"}；${account.mfaEnabled ? "已启用二次验证" : "未启用二次验证"}；${account.passwordChangeRequired ? "须更换密码" : "未要求更换密码"}。`
-          : "当前账号列表中未找到目标，不能确认原因。";
+          ? `目标账号当前状态：${account.disabled ? "已停用" : "未停用"}；${account.mfaEnabled ? "已启用两步验证" : "未启用两步验证"}；${account.passwordChangeRequired ? "须更换密码" : "未要求更换密码"}。`
+          : "当前账号列表中未找到目标（若上次为删除操作，目标账号可能已被移除）。";
       }
-      // /auth/me is a session-entry read: retain the dispatch generation fence.
       assertCurrent?.();
       this.authorize(this.actor);
       if (this.snapshot.record === attempt) this.publish({ state: summary });
@@ -325,7 +334,6 @@ export function SecurityRecoveryProvider({
   ) => Promise<boolean | void>;
   children: ReactNode;
 }) {
-  // Above route/account/generation remounts: pending work retains its original owner.
   const [owners] = useState(() => new Map<string, SecurityOperationOwner>());
   return (
     <OwnerContext.Provider

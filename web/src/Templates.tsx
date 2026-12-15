@@ -35,7 +35,7 @@ import {
   useQueryClient,
   type UseQueryResult,
 } from "@tanstack/react-query";
-import { APIError, list, post } from "./api";
+import { APIError, list, post, saveRecord } from "./api";
 import type {
   ActionRef,
   Artifact,
@@ -55,7 +55,7 @@ import {
   QueryState,
   Section,
 } from "./components";
-import { dateLabel, newID, redact } from "./model";
+import { dateLabel, emptyProfile, newID, redact } from "./model";
 import {
   FrozenRoutingComparison,
   RoutingSummaryView,
@@ -705,11 +705,20 @@ export function TemplatesPage({ admin = false }: { admin?: boolean }) {
                     width: 104,
 
                     className: "template-binding-identity",
-                    render: (_, b) => (
-                      <span className="template-binding-name block wrap-anywhere">
-                        {targetName(b)}
-                      </span>
-                    ),
+                    render: (_, b) => {
+                      const href =
+                        b.targetKind === "collection"
+                          ? "#collections"
+                          : `#subscriptions?profile=${encodeURIComponent(b.targetId)}`;
+                      return (
+                        <a
+                          href={href}
+                          className="template-binding-name block font-medium text-primary underline-offset-4 hover:underline wrap-anywhere"
+                        >
+                          {targetName(b)}
+                        </a>
+                      );
+                    },
                   },
                   {
                     title: "模板",
@@ -1226,6 +1235,99 @@ function useTemplateEndpoints(profile: Profile | undefined, enabled: boolean) {
     },
   });
 }
+function formatDefaultAction(spec?: Spec): string {
+  const action = spec?.defaultAction;
+  if (!action) return "默认直连";
+  if (action.kind === "direct") return "直连";
+  if (action.kind === "reject") return "拦截";
+  if (action.kind === "group") {
+    const group = spec?.groups?.find((g) => g.id === action.ref);
+    return group ? `策略组：${group.name}` : `策略组：${action.ref || "未命名"}`;
+  }
+  if (action.kind === "endpoint") {
+    return `指定节点：${action.ref || "未指定"}`;
+  }
+  return String(action.kind);
+}
+
+function TemplateSpecSummary({
+  kind,
+  spec,
+}: {
+  kind: Kind;
+  spec?: Spec;
+}) {
+  if (!spec) return null;
+  if (kind === "processing-preset") {
+    const stepCount = spec.steps?.length ?? 0;
+    return (
+      <div className="space-y-2 rounded-lg border bg-muted/30 p-4 text-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-muted-foreground">节点处理步骤</span>
+          <span className="font-medium">{stepCount} 个步骤</span>
+        </div>
+      </div>
+    );
+  }
+  const groups = spec.groups ?? [];
+  const rules = spec.rules ?? [];
+  const resourceSlots = spec.resourceSlots ?? [];
+  const endpointSlots = spec.endpointSlots ?? [];
+
+  return (
+    <div className="space-y-3 rounded-lg border bg-muted/30 p-4 text-sm">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <span className="shrink-0 text-muted-foreground">策略组（{groups.length}）</span>
+        <div className="flex flex-wrap justify-end gap-1.5">
+          {groups.length > 0 ? (
+            groups.map((group) => (
+              <Badge key={group.id} variant="secondary">
+                {group.name || group.id}
+              </Badge>
+            ))
+          ) : (
+            <span className="text-muted-foreground">无</span>
+          )}
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-muted-foreground">分流规则</span>
+        <span className="font-medium">{rules.length} 条规则</span>
+      </div>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <span className="shrink-0 text-muted-foreground">所需规则资源</span>
+        <div className="flex flex-wrap justify-end gap-1.5">
+          {resourceSlots.length > 0 ? (
+            resourceSlots.map((slot) => (
+              <Badge key={slot.id} variant="outline">
+                {slot.name || slot.id}
+              </Badge>
+            ))
+          ) : (
+            <span className="text-muted-foreground">无需额外规则资源</span>
+          )}
+        </div>
+      </div>
+      {endpointSlots.length > 0 && (
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <span className="shrink-0 text-muted-foreground">所需连接槽位</span>
+          <div className="flex flex-wrap justify-end gap-1.5">
+            {endpointSlots.map((slot) => (
+              <Badge key={slot.id} variant="outline">
+                {slot.name || slot.id}
+              </Badge>
+            ))}
+          </div>
+        </div>
+      )}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-muted-foreground">默认去向</span>
+        <span className="font-medium">{formatDefaultAction(spec)}</span>
+      </div>
+    </div>
+  );
+}
+
 function SelectTemplate({
   template,
   profiles,
@@ -1238,6 +1340,10 @@ function SelectTemplate({
   onClose: () => void;
 }) {
   const [version, setVersion] = useState<number>(template.version);
+  const [targetMode, setTargetMode] = useState<"new" | "existing">("new");
+  const [newDraftName, setNewDraftName] = useState<string>(
+    `${template.name}${template.kind === "processing-preset" ? " 集合" : " 配置"}`,
+  );
   const [targetId, setTargetId] = useState<string>();
   const [selectedNames, setSelectedNames] = useState<Record<string, string>>(
     {},
@@ -1323,38 +1429,81 @@ function SelectTemplate({
       submitting.current = false;
       invalidateOutputInputs(client);
     },
-    mutationFn: (submission: {
+    mutationFn: async (submission: {
       templateId: string;
+      createNew?: {
+        kind: Kind;
+        name: string;
+      };
       input: {
         version: number;
         mode: Binding["mode"];
-        targetId: string;
+        targetId?: string;
         target: Profile["target"] | undefined;
         bindings: SlotBindings;
       };
-    }) =>
-      post(`/me/templates/${submission.templateId}/select`, submission.input),
-    onSuccess: () => {
+    }) => {
+      let resolvedTargetId = submission.input.targetId;
+      let resolvedTarget = submission.input.target;
+      if (submission.createNew) {
+        if (submission.createNew.kind === "processing-preset") {
+          const created = await saveRecord<Collection>(
+            "me/collections",
+            {
+              id: newID("collection"),
+              name: submission.createNew.name,
+              sources: [],
+              steps: [],
+            },
+            true,
+          );
+          resolvedTargetId = created.id;
+          resolvedTarget = undefined;
+        } else {
+          const draft = emptyProfile();
+          draft.name = submission.createNew.name;
+          draft.ir.name = submission.createNew.name;
+          const created = await saveRecord<Profile>("me/profiles", draft, true);
+          resolvedTargetId = created.id;
+          resolvedTarget = created.target;
+        }
+      }
+      return post(`/me/templates/${submission.templateId}/select`, {
+        ...submission.input,
+        targetId: resolvedTargetId!,
+        target: resolvedTarget,
+      });
+    },
+    onSuccess: (_data, variables) => {
       client.invalidateQueries();
       if (!active.current) return;
       setOpen(false);
-      message.success("模板已用于草稿，已发布订阅保留原版本");
+      message.success(
+        variables.createNew
+          ? `已创建「${variables.createNew.name}」并应用模板`
+          : "模板已用于草稿，已发布订阅保留原版本",
+      );
     },
   });
+  const requiresSlots =
+    !!(chosen?.spec.endpointSlots?.length) ||
+    !!(chosen?.spec.resourceSlots?.length);
   const complete =
-    !!targetId &&
-    catalogReady(targets) &&
-    !missingTarget &&
     catalogReady(versions) &&
     !!chosen &&
-    (chosen.spec.endpointSlots || []).every((s) =>
-      endpoints.some((e) => e.id === endpointBindings[s.id]),
-    ) &&
-    (chosen.spec.resourceSlots || []).every((s) =>
-      resources.some((r) => r.id === resourceBindings[s.id]),
-    );
+    (targetMode === "new"
+      ? !!newDraftName.trim() && !requiresSlots
+      : !!targetId &&
+        catalogReady(targets) &&
+        !missingTarget &&
+        (chosen.spec.endpointSlots || []).every((s) =>
+          endpoints.some((e) => e.id === endpointBindings[s.id]),
+        ) &&
+        (chosen.spec.resourceSlots || []).every((s) =>
+          resources.some((r) => r.id === resourceBindings[s.id]),
+        ));
   const dirty =
-    !!targetId ||
+    (targetMode === "existing" && !!targetId) ||
     mode !== "copy" ||
     version !== template.version ||
     Object.keys(endpointBindings).length > 0 ||
@@ -1441,98 +1590,129 @@ function SelectTemplate({
               disabled={select.isPending || !open}
             />
           </label>
-          <Accordion type="multiple">
-            {[
-              {
-                key: "spec",
-                label: "查看模板结构",
-                children: (
-                  <CodePreview
-                    tabIndex={select.isPending || !open ? -1 : 0}
-                    content={JSON.stringify(chosen?.spec, null, 2)}
-                  />
-                ),
-              },
-            ].map((section) => (
-              <AccordionItem
-                key={section.key}
-                value={String(section.key)}
-                disabled={
-                  (select.isPending || !open ? "disabled" : undefined) ===
-                    "disabled" ||
-                  ("collapsible" in section &&
-                    section.collapsible === "disabled")
+          <div className="space-y-2">
+            <span className="text-sm font-medium">模板摘要</span>
+            <TemplateSpecSummary kind={template.kind} spec={chosen?.spec} />
+            <details className="rounded-lg border bg-background/60 px-3 py-2">
+              <summary className="cursor-pointer text-xs font-medium text-muted-foreground select-none">
+                查看原始 JSON
+              </summary>
+              <div className="pt-2">
+                <CodePreview
+                  tabIndex={select.isPending || !open ? -1 : 0}
+                  content={JSON.stringify(chosen?.spec, null, 2)}
+                />
+              </div>
+            </details>
+          </div>
+          <div className="standalone-label grid min-w-0 gap-2 text-sm font-medium">
+            <span>应用方式</span>
+            <RadioGroup
+              aria-label="模板应用方式"
+              className="grid gap-2 sm:grid-cols-2"
+              value={targetMode}
+              onValueChange={(value) => {
+                if (value === "new" || value === "existing") {
+                  setTargetMode(value);
                 }
-              >
-                <AccordionTrigger>{section.label}</AccordionTrigger>
-                <AccordionContent
-                  forceMount
-                  className="data-[state=closed]:hidden"
-                >
-                  {section.children}
-                </AccordionContent>
-              </AccordionItem>
-            ))}
-          </Accordion>
-          <label className="standalone-label grid min-w-0 gap-2 text-sm font-medium">
-            应用到
-            {template?.kind === "processing-preset" ? "节点集合" : "客户端配置"}
-            <ChoiceSelect
-              aria-label="模板目标"
-              value={targetId}
-              placeholder="选择已有草稿"
-              options={[
-                ...(targets.data || []).map((t) => ({
-                  value: t.id,
-                  label: targets.data?.some(
-                    (other) => other.id !== t.id && other.name === t.name,
-                  ) ? (
-                    <span className="grid min-w-0 gap-1">
-                      <span>{t.name}</span>{" "}
-                      <span className="text-xs font-normal text-muted-foreground wrap-anywhere">
-                        {t.id}
-                      </span>
-                    </span>
-                  ) : t.name,
-                })),
-                ...unavailableOptions(
-                  targetId,
-                  targets.data || [],
-                  !catalogReady(targets),
-                  selectedNames.target,
-                ),
-              ]}
-              onValueChange={(v) => {
-                if (v === undefined) return;
-                setTargetId(v);
-                setSelectedNames({
-                  target: targets.data?.find((t) => t.id === v)?.name || v,
-                });
-                setEndpointBindings({});
-                setResourceBindings({});
               }}
               disabled={select.isPending || !open}
-            />
-          </label>
-          <TemplateCatalogNotice
-            query={targets}
-            label={
-              template?.kind === "processing-preset"
-                ? "节点集合列表"
-                : "客户端配置列表"
-            }
-          />
-          {missingTarget && (
-            <ErrorNotice error={new Error("所选草稿已不可用，请重新选择。")} />
-          )}
-          {catalogReady(targets) && !targets.data?.length && (
-            <p role="status">
-              暂无可用草稿，请先创建
-              {template?.kind === "processing-preset"
-                ? "节点集合"
-                : "客户端配置"}
-              。
-            </p>
+            >
+              <Label className="flex cursor-pointer items-center gap-2 rounded-lg border p-3 text-sm has-[[data-state=checked]]:border-primary has-[[data-state=checked]]:bg-accent">
+                <RadioGroupItem value="new" />
+                {template?.kind === "processing-preset"
+                  ? "新建节点集合并应用（推荐）"
+                  : "新建分流配置并应用（推荐）"}
+              </Label>
+              <Label className="flex cursor-pointer items-center gap-2 rounded-lg border p-3 text-sm has-[[data-state=checked]]:border-primary has-[[data-state=checked]]:bg-accent">
+                <RadioGroupItem value="existing" />
+                应用到已有草稿
+              </Label>
+            </RadioGroup>
+          </div>
+          {targetMode === "new" ? (
+            <div className="space-y-2">
+              <label className="standalone-label grid min-w-0 gap-2 text-sm font-medium">
+                {template?.kind === "processing-preset"
+                  ? "新节点集合名称"
+                  : "新分流配置名称"}
+                <Input
+                  aria-label="新草稿名称"
+                  value={newDraftName}
+                  placeholder={
+                    template?.kind === "processing-preset"
+                      ? "例如：常用节点集合"
+                      : "例如：日常分流配置"
+                  }
+                  disabled={select.isPending || !open}
+                  onChange={(event) => setNewDraftName(event.target.value)}
+                />
+              </label>
+              {requiresSlots && (
+                <Notice tone="info" title="此模板需要绑定已有连接或规则资源">
+                  请切换到「应用到已有草稿」选择包含对应连接或规则资源的草稿，再绑定槽位。
+                </Notice>
+              )}
+            </div>
+          ) : (
+            <>
+              <label className="standalone-label grid min-w-0 gap-2 text-sm font-medium">
+                应用到
+                {template?.kind === "processing-preset" ? "节点集合" : "客户端配置"}
+                <ChoiceSelect
+                  aria-label="模板目标"
+                  value={targetId}
+                  placeholder="选择已有草稿"
+                  options={[
+                    ...(targets.data || []).map((t) => ({
+                      value: t.id,
+                      label: targets.data?.some(
+                        (other) => other.id !== t.id && other.name === t.name,
+                      ) ? (
+                        <span className="grid min-w-0 gap-1">
+                          <span>{t.name}</span>{" "}
+                          <span className="text-xs font-normal text-muted-foreground wrap-anywhere">
+                            {t.id}
+                          </span>
+                        </span>
+                      ) : t.name,
+                    })),
+                    ...unavailableOptions(
+                      targetId,
+                      targets.data || [],
+                      !catalogReady(targets),
+                      selectedNames.target,
+                    ),
+                  ]}
+                  onValueChange={(v) => {
+                    if (v === undefined) return;
+                    setTargetId(v);
+                    setSelectedNames({
+                      target: targets.data?.find((t) => t.id === v)?.name || v,
+                    });
+                    setEndpointBindings({});
+                    setResourceBindings({});
+                  }}
+                  disabled={select.isPending || !open}
+                />
+              </label>
+              <TemplateCatalogNotice
+                query={targets}
+                label={
+                  template?.kind === "processing-preset"
+                    ? "节点集合列表"
+                    : "客户端配置列表"
+                }
+              />
+              {missingTarget && (
+                <ErrorNotice error={new Error("所选草稿已不可用，请重新选择。")} />
+              )}
+              {catalogReady(targets) && !targets.data?.length && (
+                <p role="status" className="text-sm text-muted-foreground">
+                  暂无已有草稿，可切换回上方「新建并应用（推荐）」直接创建。
+                </p>
+              )}
+            </>
           )}
           <div className="standalone-label grid min-w-0 gap-2 text-sm font-medium">
             <span>引用方式</span>
@@ -1578,7 +1758,7 @@ function SelectTemplate({
           {hasEndpointSlots && target && (
             <TemplateCatalogNotice query={endpointCatalog} label="可用连接列表" />
           )}
-          {chosen?.spec.endpointSlots?.map((slot) => (
+          {targetMode === "existing" && chosen?.spec.endpointSlots?.map((slot) => (
             <label
               key={slot.id}
               className="standalone-label grid min-w-0 gap-2 text-sm font-medium"
@@ -1613,7 +1793,7 @@ function SelectTemplate({
               />
             </label>
           ))}
-          {chosen?.spec.resourceSlots?.map((slot) => (
+          {targetMode === "existing" && chosen?.spec.resourceSlots?.map((slot) => (
             <label
               key={slot.id}
               className="standalone-label grid min-w-0 gap-2 text-sm font-medium"
@@ -1690,14 +1870,17 @@ function SelectTemplate({
               submit.focus();
             select.mutate({
               templateId: template.id,
+              ...(targetMode === "new"
+                ? { createNew: { kind: template.kind, name: newDraftName.trim() } }
+                : {}),
               input: {
                 version: chosen!.version,
                 mode,
-                targetId: targetId!,
-                target: target?.target,
+                targetId: targetMode === "existing" ? targetId : undefined,
+                target: targetMode === "existing" ? target?.target : undefined,
                 bindings: structuredClone({
-                  endpoints: endpointBindings,
-                  resources: resourceBindings,
+                  endpoints: targetMode === "existing" ? endpointBindings : {},
+                  resources: targetMode === "existing" ? resourceBindings : {},
                 }),
               },
             });
@@ -1705,7 +1888,7 @@ function SelectTemplate({
           variant="default"
           pending={!!select.isPending}
         >
-          应用模板到草稿
+          {targetMode === "new" ? "新建并应用模板" : "应用模板到草稿"}
         </ActionButton>
       </div>
     </TaskDialog>

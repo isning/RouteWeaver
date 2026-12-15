@@ -1,4 +1,4 @@
-import { HostAgentPanel } from "./HostAgent";
+import { HostAgentPanel, useHostAgentState, type HostAgentState } from "./HostAgent";
 import { CoreMaterializedOutboundsSection } from "./CoreOutboundsSection";
 import {
   AgentDeploymentGuide,
@@ -71,6 +71,57 @@ import type {
   Infrastructure,
   ManagedEndpoint,
 } from "./types";
+
+
+const serverCardAgentLabels: Record<HostAgentState["phase"], { label: string; dotClass: string }> = {
+  online: { label: "Agent 在线", dotClass: "bg-success" },
+  offline: { label: "Agent 连接已中断", dotClass: "bg-warning" },
+  "awaiting-agent": { label: "等待 Agent 连接", dotClass: "bg-warning" },
+  unregistered: { label: "Agent 未接入", dotClass: "bg-muted-foreground/50" },
+  expired: { label: "Agent 凭据已到期", dotClass: "bg-destructive" },
+  revoked: { label: "Agent 已撤销", dotClass: "bg-destructive" },
+};
+
+function ServerCardFooterStatus({
+  hostId,
+  nextStep,
+}: {
+  hostId: string;
+  nextStep: string | null;
+}) {
+  const agent = useHostAgentState(hostId, { enabled: nextStep === null });
+  if (nextStep !== null) {
+    return <p className="text-xs text-muted-foreground">下一步：{nextStep}</p>;
+  }
+  if (agent.isPending) {
+    return (
+      <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+        <span aria-hidden="true" className="size-1.5 rounded-full bg-muted-foreground/40" />
+        正在读取在线状态
+      </span>
+    );
+  }
+  if (agent.isError || !agent.data) {
+    return (
+      <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+        <span aria-hidden="true" className="size-1.5 rounded-full bg-warning" />
+        在线状态暂不可读
+      </span>
+    );
+  }
+  const meta = serverCardAgentLabels[agent.data.phase];
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1.5 text-xs",
+        agent.data.phase === "online" ? "font-medium text-foreground" : "text-muted-foreground",
+      )}
+    >
+      <span aria-hidden="true" className={cn("size-2 rounded-full", meta.dotClass)} />
+      {meta.label}
+    </span>
+  );
+}
 
 function endpointBoundRouteList(ep: ManagedEndpoint): EndpointBoundRoute[] {
   if (ep.boundRoutes && ep.boundRoutes.length > 0) {
@@ -864,7 +915,7 @@ export function ServersPage() {
                       const coreIds = new Set(cores.map((core) => core.id));
                       const listeners = data.endpoints.filter((endpoint) => coreIds.has(endpoint.instanceId));
                       const paths = collectBoundRoutes(listeners);
-                      const nextStep = !cores.length ? "添加运行核心" : !listeners.length ? "设置监听入口" : !paths.length ? "创建线路" : "查看配置与节点上报";
+                      const nextStep = !cores.length ? "添加运行核心" : !listeners.length ? "设置监听入口" : !paths.length ? "创建线路" : null;
                       const coreAdapters = Array.from(
                         new Set(cores.map((core) => core.adapterId.replace(/^routeweaver\//, ""))),
                       ).join(", ");
@@ -966,7 +1017,7 @@ export function ServersPage() {
                           </div>
                         </div>
                         <div className="server-card-footer flex items-center justify-between gap-3 border-t bg-muted/20 px-5 py-2.5">
-                          <p className="text-xs text-muted-foreground">下一步：{nextStep}</p>
+                          <ServerCardFooterStatus hostId={value.id} nextStep={nextStep} />
                           <ActionButton
                             onClick={() => openHost(value)}
                             aria-label={`进入服务器 ${value.name}`}
@@ -1218,7 +1269,7 @@ export function ServersPage() {
                         : "需先创建核心实例，再为其配置监听端点。"
                     }
                     points={[
-                      "保存后可在多条转发路径中复用，调整路由时无需修改底层监听",
+                      "保存后可在多条线路中复用，调整路由时无需修改底层监听",
                       "面向客户端的公网接入地址与访问权限可在「线路」中独立发布",
                     ]}
                     action={
@@ -1363,18 +1414,16 @@ export function ServersPage() {
               if (current) openInstance(current);
             }}>打开核心所在服务器</ActionButton>}
           </Notice>}
-          <Tabs value={section} onValueChange={changeSection} className="min-w-0 gap-5">
+          <Tabs value={section === "network-monitor" ? "diagnostics" : section} onValueChange={changeSection} className="min-w-0 gap-5">
             <div className="border-b">
               <ScrollableTabsList aria-label="服务器详情" variant="line" className="gap-5 px-0">
                 <TabsTrigger value="overview">概览</TabsTrigger>
                 <TabsTrigger value="cores">核心与监听</TabsTrigger>
-                <TabsTrigger ref={(node) => { if (node) sectionTabs.current.set("records", node); else sectionTabs.current.delete("records"); }} value="records">关联线路</TabsTrigger>
-                <TabsTrigger ref={(node) => { if (node) sectionTabs.current.set("diagnostics", node); else sectionTabs.current.delete("diagnostics"); }} value="diagnostics">诊断</TabsTrigger>
-                <TabsTrigger value="network-monitor">连通性</TabsTrigger>
+                <TabsTrigger ref={(node) => { if (node) sectionTabs.current.set("records", node); else sectionTabs.current.delete("records"); }} value="records">资源与额度</TabsTrigger>
+                <TabsTrigger ref={(node) => { if (node) sectionTabs.current.set("diagnostics", node); else sectionTabs.current.delete("diagnostics"); }} value="diagnostics">连通性与诊断</TabsTrigger>
               </ScrollableTabsList>
             </div>
             <ErrorNotice error={instance && section === "cores" ? null : editError} />
-            <TabsContent value="network-monitor"><NetworkMonitor key={host.id} host={host} /></TabsContent>
             <TabsContent value="overview" className="@container/server-overview space-y-6">
               <div className="grid items-start gap-6 @min-[68rem]/server-overview:grid-cols-[minmax(0,1fr)_19rem]">
                 <div className="min-w-0 space-y-6">
@@ -1393,27 +1442,52 @@ export function ServersPage() {
                     </ServerSetupTip>
                   )}
                   {hostCores.length > 0 && coreList}
-                  <ServerResourceOverview host={host} onOpenResources={() => changeSection("diagnostics", true)} />
+                  <ServerResourceOverview host={host} onOpenResources={() => changeSection("records", true)} />
                 </div>
                 <aside className="min-w-0 space-y-4">
                   <HostAgentPanel key={host.id} host={host} disabled={!!readHostScopeIssue()} onConnect={() => {const issue=readHostScopeIssue();if(issue){setEditError(new Error(issue));return;}setEnrollmentOpen(true);}} />
-                  {hostRoutes.length > 0 && (
-                    <div className="flex items-center justify-between gap-3 rounded-lg border bg-card px-5 py-4">
+                  <div className="space-y-3 rounded-lg border bg-card px-5 py-4">
+                    <div className="flex items-center justify-between gap-2">
                       <div className="min-w-0 space-y-0.5">
                         <h2 className="text-sm font-semibold tracking-tight">关联线路</h2>
-                        <p className="text-xs tabular-nums text-muted-foreground">{hostRoutes.length} 条线路</p>
+                        <p className="text-xs tabular-nums text-muted-foreground">
+                          {hostRoutes.length > 0 ? `${hostRoutes.length} 条线路` : "尚未加入线路"}
+                        </p>
                       </div>
                       <ActionButton
-                        onClick={() => changeSection("records", true)}
+                        asChild
                         variant="outline"
                         size="sm"
                         className="shrink-0"
                       >
-                        查看线路
-                        <ArrowRight aria-hidden="true" />
+                        <a href="#published-routes">
+                          前往线路
+                          <ArrowRight aria-hidden="true" />
+                        </a>
                       </ActionButton>
                     </div>
-                  )}
+                    {hostRoutes.length > 0 && (
+                      <ul className="divide-y text-xs">
+                        {hostRoutes.slice(0, 5).map((route) => (
+                          <li key={route.id} className="flex items-center justify-between gap-2 py-2 first:pt-0 last:pb-0">
+                            <a
+                              href="#published-routes"
+                              aria-label={`查看线路 ${route.name}`}
+                              className="min-w-0 truncate font-medium text-foreground underline-offset-2 hover:text-primary hover:underline"
+                            >
+                              {route.name}
+                            </a>
+                            <span className="shrink-0 text-muted-foreground tabular-nums">{route.hopCount} 跳</span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {hostRoutes.length > 5 && (
+                      <p className="text-xs text-muted-foreground">
+                        另有 {hostRoutes.length - 5} 条关联线路，可在「线路」页查看全部。
+                      </p>
+                    )}
+                  </div>
                   <div className="rounded-lg border bg-card px-4 py-1">
                     <Accordion type="multiple" className="w-full">
                       <AccordionItem value="identity" className="border-b-0">
@@ -1431,34 +1505,11 @@ export function ServersPage() {
               {coreList}
             </TabsContent>
             <TabsContent value="records" className="space-y-4">
-              <Section title="关联线路" variant="plain">
-                {hostRoutes.length ? hostRoutes.map((route) => <div key={route.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card p-4">
-                  <div className="min-w-0"><p className="break-words text-sm font-medium">{route.name}</p><p className="text-sm text-muted-foreground">{route.hopCount} 跳线路</p></div>
-                  <ActionButton asChild variant="outline"><a href="#published-routes" aria-label={`查看线路 ${route.name}`}>前往线路</a></ActionButton>
-                </div>) : (
-                  <EmptyState
-                    icon={<Route aria-hidden="true" />}
-                    title="暂无关联线路"
-                    description="此服务器上的端点尚未加入任何线路。"
-                    action={
-                      !scopeIssue ? (
-                        <ActionButton asChild variant="outline">
-                          <a href="#published-routes">前往线路</a>
-                        </ActionButton>
-                      ) : undefined
-                    }
-                  />
-                )}
-              </Section>
+              <NodeObservation host={host} instances={data.instances} />
             </TabsContent>
-            <TabsContent value="diagnostics" className="space-y-4">
-              <Tabs defaultValue="resources" className="min-w-0 gap-4">
-                <div className="border-b">
-                  <ScrollableTabsList aria-label="诊断类别" variant="line" className="gap-5 px-0"><TabsTrigger value="resources">资源与额度</TabsTrigger><TabsTrigger value="connections">连接诊断</TabsTrigger></ScrollableTabsList>
-                </div>
-                <TabsContent value="resources"><NodeObservation host={host} instances={data.instances} /></TabsContent>
-                <TabsContent value="connections"><DiagnosticsPanel host={host} instances={data.instances} /></TabsContent>
-              </Tabs>
+            <TabsContent value="diagnostics" className="space-y-6">
+              <NetworkMonitor key={host.id} host={host} />
+              <DiagnosticsPanel host={host} instances={data.instances} />
             </TabsContent>
           </Tabs>
           {enrollmentOpen && <Enrollment key={host.id} host={host} scopeIssue={readHostScopeIssue()} readScopeIssue={readHostScopeIssue} onClose={() => {setEnrollmentOpen(false);client.invalidateQueries({queryKey:["host-agent",host.id]});}} />}
@@ -1575,7 +1626,7 @@ function instanceApplyFeedback(data: AgentState) {
     title = "配置未通过节点检查";
     explanation = "本次配置未通过节点校验，未进入应用步骤。";
     nextStep =
-      "请查看实例技术详情并检查节点校验记录，编辑转发路径修复问题，再重新检查并确认应用。";
+      "请查看实例技术详情并检查节点校验记录，前往「线路」修复配置问题，再重新检查并确认应用。";
   } else if (
     state.phase === "apply_failed" &&
     ["recovered_not_applied", "activation_not_applied"].includes(
@@ -1588,7 +1639,7 @@ function instanceApplyFeedback(data: AgentState) {
         ? "节点检查后确认，本次配置未应用。"
         : "节点确认，本次配置未应用。";
     nextStep =
-      "请返回对应的转发路径，检查配置与节点状态，重新检查并明确确认应用。";
+      "请前往「线路」检查对应线路配置与节点状态，重新检查并确认应用。";
   } else if (
     state.phase === "apply_failed" &&
     state.code === "runtime_not_running"
@@ -1596,7 +1647,7 @@ function instanceApplyFeedback(data: AgentState) {
     title = "节点报告核心未运行";
     explanation = "最近一次节点检查未发现该实例的运行进程。";
     nextStep =
-      "请检查节点与转发路径，再通过「实例操作」检查并确认新的启动计划。";
+      "请检查节点状态与对应「线路」，再通过「实例操作」检查并确认新的启动计划。";
   }
   if (data.phase === "pending-new-generation") {
     return {
@@ -1758,7 +1809,18 @@ export function InstanceObservation({ instanceId }: { instanceId: string }) {
             </p>
           )}
           {feedback && (
-            <Notice tone="warning" title={feedback.title} aria-label="实例处理建议">
+            <Notice
+              tone="warning"
+              title={feedback.title}
+              aria-label="实例处理建议"
+              action={
+                feedback.nextStep.includes("「线路」") ? (
+                  <ActionButton asChild variant="outline" size="sm">
+                    <a href="#published-routes">前往「线路」</a>
+                  </ActionButton>
+                ) : undefined
+              }
+            >
               {data.state?.errorDetail
                 ? <code className="block whitespace-pre-wrap break-all text-xs">{data.state.errorDetail}</code>
                 : <p>{feedback.explanation}</p>}
@@ -2109,7 +2171,7 @@ function InstanceDetail({
                         <EmptyState
                           icon={<KeyOutlined aria-hidden="true" />}
                           title="此核心尚未配置监听端点。"
-                          description="配置入站协议与监听地址后，即可在转发路径或公开线路中使用。"
+                          description="配置入站协议与监听地址后，即可在「线路」中组合与下发。"
                         />
                       )}
                       {!!endpoints?.length && <div className="-mx-5 divide-y border-y sm:-mx-6">

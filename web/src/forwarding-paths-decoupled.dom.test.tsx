@@ -301,7 +301,7 @@ it("renders shared-core routes, hides debug details by default, and confirms app
     screen.getByRole("group", { name: "US 1 VLESS Reality 的操作" }),
   ).toBeTruthy();
   expect(screen.getByText("US Residential SOCKS5")).toBeTruthy();
-  expect(screen.getByText("1 个核心实例有待应用的线路变更")).toBeTruthy();
+  expect(screen.getByText("1 个实例待应用")).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "立即确认应用" }));
   expect(await screen.findByText("共享核心实例影响范围")).toBeTruthy();
   expect(

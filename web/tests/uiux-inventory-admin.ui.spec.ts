@@ -134,7 +134,7 @@ for (const width of [1440, 390]) for (const [route, title] of routes) {
           await expect(edit).toBeFocused();
           inventory.interactions.push("platform name: Enter open, input focus, unchanged keyboard Cancel, opener focus restored");
           await inventory.tab("账号安全");
-          await expect(page.getByRole("heading", { name: "管理员二次验证", exact: true })).toBeVisible();
+          await expect(page.getByRole("heading", { name: "两步验证", exact: true })).toBeVisible();
           await inventory.capture("security-tab", "configured", "Platform settings security tab is administrator MFA setup entry, distinct from ordinary-user account security; setup not started, no secret/QR");
           await inventory.tab("备份与恢复");
           await expect(page.getByRole("heading", { name: "完整加密备份", exact: true })).toBeVisible();

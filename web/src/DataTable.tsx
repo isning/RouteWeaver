@@ -426,7 +426,7 @@ export function DataTable<T extends object>({
     const element = viewport.querySelector("table");
     if (element) observer.observe(element);
     return () => observer.disconnect();
-  });
+  }, [rows.length, scrollHintId, minWidth, columns.length, Boolean(selection), Boolean(expandedRow)]);
   const columnStyles = (id: string): CSSProperties => {
     const index = columns.findIndex(
         (column, index) => columnId(column, index) === id,

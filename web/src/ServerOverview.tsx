@@ -146,7 +146,7 @@ export function ServerResourceOverview({ host, onOpenResources }: { host: HostRe
               {sample.cpuPercent == null && <p>需要连续两次有效数据才能计算。</p>}
               <p>1 分钟负载 {Number.isFinite(sample.metrics.load1) ? sample.metrics.load1.toFixed(2) : "未确定"}</p>
             </Metric>
-            <Metric icon={<MemoryStick />} label="已用内存" value={bytes(sample.metrics.memoryTotalBytes - sample.metrics.memoryAvailableBytes)}><p>总内存 {bytes(sample.metrics.memoryTotalBytes)}</p><p>可用 {bytes(sample.metrics.memoryAvailableBytes)}</p></Metric>
+            <Metric icon={<MemoryStick />} label="已用内存 / 总内存" value={`${bytes(Math.max(0, sample.metrics.memoryTotalBytes - sample.metrics.memoryAvailableBytes))} / ${bytes(sample.metrics.memoryTotalBytes)}`}><p>可用 {bytes(sample.metrics.memoryAvailableBytes)}</p></Metric>
             {!!data?.config.billedInterfaces?.length && <Metric icon={<ArrowDownUp />} label="计费网卡流量" value={rate(sample.receiveBytesPerSecond)}>
               {(sample.receiveBytesPerSecond == null || sample.transmitBytesPerSecond == null) && <p>需要连续两次有效数据才能计算网速。</p>}
               <p>当前接收速率</p><p className="font-medium text-foreground">发送 {rate(sample.transmitBytesPerSecond)}</p>

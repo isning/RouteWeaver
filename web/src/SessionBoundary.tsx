@@ -157,7 +157,7 @@ export function SessionBoundary({
           }
           return;
         }
-        if (action !== "password" && action !== "mfa-enable") return;
+        if (!["password", "mfa-enable", "mfa-disable", "profile"].includes(action)) return;
         lifecycle.changed();
         await lifecycle.check();
         // A successful read publishes accepting; wait for the matching React
@@ -169,7 +169,8 @@ export function SessionBoundary({
         }
         const current = lifecycle.getSnapshot();
         if (current.session?.user.id !== actor || current.phase !== "active" ||
-            action === "mfa-enable" && current.session.user.mfaEnabled !== true)
+            action === "mfa-enable" && current.session.user.mfaEnabled !== true ||
+            action === "mfa-disable" && current.session.user.mfaEnabled !== false)
           throw new Error("安全操作结果尚未确认。");
       }}>
       {snapshot.session && (

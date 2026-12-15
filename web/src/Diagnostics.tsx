@@ -271,6 +271,11 @@ export function DiagnosticsPanel({
               icon={<Activity aria-hidden="true" />}
               title="暂无测试记录"
               description="选择测试目标发起探测后，可查看延迟、吞吐速率与流量消耗。"
+              action={
+                <ActionButton onClick={() => setCreating(true)} variant="default">
+                  新建测试
+                </ActionButton>
+              }
             />
           )}
           <Accordion type="multiple" defaultValue={[]} className="w-full">
@@ -722,12 +727,12 @@ function DiagnosticStartEditor({
   const recovery = useDiagnosticRequest(onCreated);
   const [id, setId] = useState(() => newID("probe"));
   const currentRequestId = useRef(id);
-  const replaceRequestId = () => {
+  const replaceRequestId = (resetConfirm = false) => {
     const next = newID("probe");
     // Revoke captured callbacks before React commits the replacement form.
     currentRequestId.current = next;
     form.setFieldValue("diagnosticRequestId", next);
-    form.setFieldValue("confirmed", false);
+    if (resetConfirm) form.setFieldValue("confirmed", false);
     setId(next);
   };
   const [dirty, setDirty] = useState(false);
@@ -753,12 +758,15 @@ function DiagnosticStartEditor({
     (path) => path.publishedRouteId === routeId,
   );
   const target = targets.find((t) => t.id === targetId);
+  const requiresConfirmation = kind === "upload" || kind === "download";
   const submit = (values: any) => {
     // Validation can finish after a local abandonment or another edit. Check
-    // both the callback owner and the values owner, including fresh consent.
+    // both the callback owner and the values owner; require explicit consent
+    // only for upload (PUT) or payload download tests, not read-only HEAD checks.
+    const needsConfirm = values.kind === "upload" || values.kind === "download";
     if (retired.current || id !== currentRequestId.current ||
       values.diagnosticRequestId !== currentRequestId.current ||
-      values.confirmed !== true || form.getFieldValue("confirmed") !== true) return;
+      (needsConfirm && (values.confirmed !== true || form.getFieldValue("confirmed") !== true))) return;
     const timeoutSeconds = exactDraftInteger(String(values.timeoutSeconds ?? ""), 30);
     const maxKiB = values.kind === "connectivity" ? 0
       : exactDraftInteger(String(values.maxKiB ?? ""), 16384);
@@ -883,11 +891,16 @@ function DiagnosticStartEditor({
         onValuesChange={(changed) => {
           setDirty(true);
           if (!("confirmed" in changed)) {
-            replaceRequestId();
+            const affectsScope =
+              "targetId" in changed ||
+              "kind" in changed ||
+              "maxKiB" in changed ||
+              "pathMode" in changed ||
+              "publishedRouteId" in changed;
+            replaceRequestId(affectsScope);
             if ("targetId" in changed) form.setFieldValue("kind", undefined);
             if ("pathMode" in changed)
               form.setFieldValue("publishedRouteId", undefined);
-            form.setFieldValue("confirmed", false);
           }
         }}
         onFinish={submit}
@@ -973,8 +986,7 @@ function DiagnosticStartEditor({
               </QueryState>
               <ActionButton
                 onClick={() => {
-                  form.setFieldValue("confirmed", false);
-                  paths.refetch();
+                  void paths.refetch();
                 }}
                 variant="outline"
                 size="sm"
@@ -1070,22 +1082,24 @@ function DiagnosticStartEditor({
             }
           </Notice>
         )}
-        <AppField
-          name="confirmed"
-          rules={[
-            {
-              validator: (_, value) =>
-                value
-                  ? Promise.resolve()
-                  : Promise.reject(new Error("请确认测试目标与流量上限")),
-            },
-          ]}
-          trigger="onCheckedChange"
-          valuePropName="checked"
-          label={<>我确认目标与测试上限，提交后由节点执行</>}
-        >
-          <Checkbox />
-        </AppField>
+        {requiresConfirmation && (
+          <AppField
+            name="confirmed"
+            rules={[
+              {
+                validator: (_, value) =>
+                  value
+                    ? Promise.resolve()
+                    : Promise.reject(new Error("请确认测试目标与流量上限")),
+              },
+            ]}
+            trigger="onCheckedChange"
+            valuePropName="checked"
+            label={<>我确认目标与测试上限，提交后由节点执行</>}
+          >
+            <Checkbox />
+          </AppField>
+        )}
         <div className="form-footer flex flex-wrap items-center justify-end gap-2 border-t pt-4 mt-6">
           <ActionButton onClick={close} variant="outline">
             取消

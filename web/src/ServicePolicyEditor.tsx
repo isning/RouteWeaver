@@ -12,7 +12,7 @@ import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { APIError } from "./api";
 import { ErrorNotice, QueryState } from "./components";
-import { newID } from "./model";
+import { bytesLabel, newID } from "./model";
 import type { Service, UserRecord } from "./types";
 import type { NamedRecord, ServicePolicyEditContext } from "./access-policy-model";
 import { usePolicyChange } from "./AccessPolicy";
@@ -22,7 +22,7 @@ import { revealFocusedDrawerControl, revealFocusedDrawerControlAfterAccordionOpe
 const countFields = ["onlineIpLimit", "connectionLimit"] as const;
 type CountField = typeof countFields[number];
 type CountText = Partial<Record<CountField, string>>;
-const countLabels: Record<CountField, string> = { onlineIpLimit: "在线 IP 上限", connectionLimit: "并发逻辑流上限" };
+const countLabels: Record<CountField, string> = { onlineIpLimit: "在线 IP 上限", connectionLimit: "并发连接上限" };
 type Props = {
     initial: Service | null;
     users: UserRecord[];
@@ -198,13 +198,13 @@ function ServicePolicyDraft({ context, ...props }: Props & {
             {
                 validator: () => pendingQuota.current === null && Number.isSafeInteger(acceptedQuota.current) && acceptedQuota.current >= 0
                     ? Promise.resolve()
-                    : Promise.reject(new Error("额度必须能表示为安全范围内的整数字节")),
+                    : Promise.reject(new Error("请输入有效的非负流量额度（GiB）")),
             },
         ]} trigger="onValueChange" validateTrigger="onInputText">
             <NumericInput min={0} max={Number.MAX_SAFE_INTEGER / 1024 ** 3} resetKey={quotaKey} onInputText={inputQuota}/>
           </AppField>
           {unfinishedQuota !== null && <div role="status" className="space-y-2">
-            <p>输入「{unfinishedQuota}」无法换算为有效字节数，请修改后再保存；当前额度为 {acceptedQuota.current} 字节。</p>
+            <p>输入「{unfinishedQuota}」格式无效，请修改后再保存；当前额度为 {bytesLabel(acceptedQuota.current)}。</p>
             <ActionButton onClick={discardQuota} variant="outline">放弃未完成输入，保留当前额度</ActionButton>
           </div>}
           <CycleFields planDefaults numericControls={{
@@ -228,7 +228,7 @@ function ServicePolicyDraft({ context, ...props }: Props & {
         <Accordion type="multiple" value={limitSections} onValueChange={setLimitSections}>{([
             {
                 key: "limits",
-                label: "\u5728\u7EBF\u3001\u5E76\u53D1\u4E0E\u901F\u7387\u9650\u5236",
+                label: "在线、并发与速率限制",
                 children: <LimitFields rateInput={{ onInput: inputRate, valid: rateReady, resetKey: rateKey, initialInputText: rawRateText.current }} countInputs={Object.fromEntries(countFields.map(field => [field, {
                     onInput: (text: string) => inputCount(field, text), valid: () => countReady(field), resetKey: countKeys[field], initialInputText: rawCounts[field],
                 }]))}/>,

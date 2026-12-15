@@ -49,29 +49,37 @@ import {
 } from "@/components/ui/collapsible";
 import { TaskSheet } from "@/ui-patterns/task-overlays";
 import { Spinner } from "@/components/ui/spinner";
-import { ChevronDown, Search } from "lucide-react";
+import { cn } from "@/lib/utils";
+import {
+  ArrowRight as ArrowRightOutlined,
+  Bell as BellOutlined,
+  BookOpen as BookOutlined,
+  ChevronDown,
+  Compass as CompassOutlined,
+  FileCode2,
+  Folder as FolderOutlined,
+  Globe,
+  History,
+  Layers,
+  LayoutDashboard,
+  Link as LinkOutlined,
+  LogOut as LogoutOutlined,
+  Megaphone,
+  Menu as MenuOutlined,
+  Package,
+  Search,
+  Server as CloudServerOutlined,
+  Settings as SettingOutlined,
+  ShieldCheck,
+  Users as TeamOutlined,
+  Workflow as ApartmentOutlined,
+  Zap as ThunderboltOutlined,
+} from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { useForm, useWatch, AppField, AppForm } from "@/ui-patterns/form";
 import { Notice } from "@/ui-patterns/notice";
 import { ActionButton } from "@/ui-patterns/actions";
 import { useConfirm } from "@/ui-patterns/confirmations";
-import {
-  Bell as BellOutlined,
-  Workflow as ApartmentOutlined,
-  Grid2X2 as AppstoreOutlined,
-  ArrowRight as ArrowRightOutlined,
-  BookOpen as BookOutlined,
-  Server as CloudServerOutlined,
-  Compass as CompassOutlined,
-  Database as DatabaseOutlined,
-  Folder as FolderOutlined,
-  Link as LinkOutlined,
-  LogOut as LogoutOutlined,
-  Menu as MenuOutlined,
-  Settings as SettingOutlined,
-  Users as TeamOutlined,
-  Zap as ThunderboltOutlined,
-} from "lucide-react";
 import { usePublicationRequest } from "./usePublicationRequest";
 import type { SourceProfileEntry } from "./Subscriptions";
 import {
@@ -123,6 +131,9 @@ const ResourcesPage = lazyPage(() =>
 const AdminPage = lazyPage(() =>
   import("./Admin").then((m) => ({ default: m.AdminPage })),
 );
+const UsersPage = lazyPage(() =>
+  import("./UsersManagement").then((m) => ({ default: m.UsersPage })),
+);
 const ServersPage = lazyPage(() =>
   import("./Infrastructure").then((m) => ({ default: m.ServersPage })),
 );
@@ -170,16 +181,16 @@ export type Page =
   | "servers"
   | "legacy-routes";
 const personal = [
-  { id: "overview", label: "概览", icon: <AppstoreOutlined aria-hidden="true" /> },
+  { id: "overview", label: "概览", icon: <LayoutDashboard aria-hidden="true" /> },
   {
     id: "account-security",
     label: "账号安全",
-    icon: <SettingOutlined aria-hidden="true" />,
+    icon: <ShieldCheck aria-hidden="true" />,
   },
   {
     id: "subscriptions",
     label: "我的订阅",
-    icon: <CompassOutlined aria-hidden="true" />,
+    icon: <Layers aria-hidden="true" />,
   },
   {
     id: "sources",
@@ -194,7 +205,7 @@ const personal = [
   {
     id: "resources",
     label: "规则资源",
-    icon: <BookOutlined aria-hidden="true" />,
+    icon: <FileCode2 aria-hidden="true" />,
   },
   {
     id: "templates",
@@ -219,23 +230,23 @@ const admin = [
     label: "执行任务",
     icon: <ThunderboltOutlined aria-hidden="true" />,
   },
-  { id: "users", label: "用户", icon: <TeamOutlined aria-hidden="true" /> },
+  { id: "users", label: "用户管理", icon: <TeamOutlined aria-hidden="true" /> },
   {
     id: "services",
     label: "服务方案",
-    icon: <AppstoreOutlined aria-hidden="true" />,
+    icon: <Package aria-hidden="true" />,
   },
   {
     id: "activity",
     label: "变更记录",
-    icon: <DatabaseOutlined aria-hidden="true" />,
+    icon: <History aria-hidden="true" />,
   },
   {
     id: "settings",
     label: "平台设置",
     icon: <SettingOutlined aria-hidden="true" />,
   },
-  { id: "nodes", label: "连接端点", icon: <LinkOutlined aria-hidden="true" /> },
+  { id: "nodes", label: "外部出站", icon: <Globe aria-hidden="true" /> },
   {
     id: "legacy-routes",
     label: "链路配置",
@@ -244,7 +255,7 @@ const admin = [
   {
     id: "notifications",
     label: "公告与通知",
-    icon: <BellOutlined aria-hidden="true" />,
+    icon: <Megaphone aria-hidden="true" />,
   },
 ];
 const navigationGroups: {
@@ -266,7 +277,14 @@ const navigationGroups: {
   },
   {
     label: "系统管理",
-    pages: ["users", "services", "settings", "notifications", "activity", "legacy-routes"],
+    pages: ["users", "services", "settings", "notifications", "activity"],
+    discoverable: true,
+    adminOnly: true,
+  },
+  {
+    label: "历史兼容",
+    pages: ["legacy-routes"],
+    discoverable: false,
     adminOnly: true,
   },
 ];
@@ -329,7 +347,7 @@ const quickJumpKeywords: Partial<Record<Page, string[]>> = {
     "tls",
   ],
   fleet: ["fleet", "执行任务", "节点状态", "agent", "健康", "发布进度"],
-  users: ["users", "用户", "邀请", "账号", "授权", "续期", "用户组"],
+  users: ["users", "用户管理", "用户", "邀请", "账号", "授权", "续期", "用户组", "删除账号"],
   services: [
     "services",
     "服务方案",
@@ -352,7 +370,7 @@ const quickJumpKeywords: Partial<Record<Page, string[]>> = {
     "ip库",
     "校准",
   ],
-  nodes: ["nodes", "连接端点", "旧端点"],
+  nodes: ["nodes", "外部出站", "连接端点", "旧端点"],
   "legacy-routes": ["legacy-routes", "链路配置", "连接诊断"],
   notifications: ["notifications", "公告与通知", "webhook", "smtp", "邮件", "渠道"],
 };
@@ -373,16 +391,30 @@ function subscriptionInventoryHash(hash: string) {
   return `${page}${params.size ? `?${params}` : ""}`;
 }
 // Exit animation retains the DOM briefly; closed links must stop being interactive immediately.
+const SIDEBAR_GROUP_STORAGE_PREFIX = "routeweaver.sidebar-group.v1:";
+
 export function SidebarNavigationGroup({
   defaultOpen,
   label,
+  storageKey,
   children,
 }: {
   defaultOpen: boolean;
   label: string;
+  storageKey?: string;
   children: ReactNode;
 }) {
-  const [open, setOpen] = useState(defaultOpen);
+  const key = `${SIDEBAR_GROUP_STORAGE_PREFIX}${storageKey ?? label}`;
+  const [open, setOpen] = useState(() => {
+    try {
+      const saved = window.localStorage.getItem(key);
+      if (saved === "1") return true;
+      if (saved === "0") return false;
+    } catch {
+      /* Ignore storage restrictions. */
+    }
+    return defaultOpen;
+  });
   const triggerRef = useRef<HTMLButtonElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   return (
@@ -394,6 +426,11 @@ export function SidebarNavigationGroup({
           triggerRef.current?.focus();
         }
         setOpen(nextOpen);
+        try {
+          window.localStorage.setItem(key, nextOpen ? "1" : "0");
+        } catch {
+          /* Ignore storage restrictions. */
+        }
       }}
       className="group/collapsible"
     >
@@ -594,6 +631,16 @@ function Workspace() {
   const [authError, setAuthError] = useState<Error | null>(null);
   const isAdmin = session?.user.role === "admin";
   const adminMode = page === "routes" || admin.some((i) => i.id === page);
+  const [workspaceSegment, setWorkspaceSegment] = useState<"personal" | "admin">(
+    () => (adminMode ? "admin" : "personal"),
+  );
+  useEffect(() => {
+    if (!isAdmin) return;
+    setWorkspaceSegment(adminMode ? "admin" : "personal");
+  }, [isAdmin, adminMode]);
+  const isMac =
+    typeof navigator !== "undefined" &&
+    /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
   useEffect(() => {
     if (passwordRequired || snapshot.concealed || snapshot.phase !== "active")
       setQuickJumpOpen(false);
@@ -860,10 +907,15 @@ function Workspace() {
       ? "published-routes"
       : page;
   const current = menu.find((item) => item.id === navigationPage);
-  const groups = navigationGroups.filter(
+  const allGroups = navigationGroups.filter(
     (group) => !passwordRequired && (!group.adminOnly || isAdmin),
   );
-  const currentGroup = groups.find((group) =>
+  const visibleGroups = isAdmin
+    ? allGroups.filter((group) =>
+        workspaceSegment === "admin" ? Boolean(group.adminOnly) : !group.adminOnly,
+      )
+    : allGroups;
+  const currentGroup = allGroups.find((group) =>
     group.pages.includes(navigationPage),
   );
   const navButton = (id: Page) => {
@@ -907,26 +959,66 @@ function Workspace() {
         </a>
       </SidebarHeader>
       <SidebarContent>
+        {isAdmin && !passwordRequired && (
+          <div className="px-3 pt-3 pb-1">
+            <div
+              role="tablist"
+              aria-label="工作空间切换"
+              className="grid grid-cols-2 rounded-lg bg-muted p-1"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={workspaceSegment === "personal"}
+                onClick={() => setWorkspaceSegment("personal")}
+                className={cn(
+                  "rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  workspaceSegment === "personal"
+                    ? "bg-background text-foreground shadow-xs"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                个人空间
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={workspaceSegment === "admin"}
+                onClick={() => setWorkspaceSegment("admin")}
+                className={cn(
+                  "rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  workspaceSegment === "admin"
+                    ? "bg-background text-foreground shadow-xs"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                平台管理
+              </button>
+            </div>
+          </div>
+        )}
         <nav aria-label="工作空间导航" className="space-y-0">
-          {groups.map((group) => (
+          {visibleGroups.map((group) => (
             <SidebarGroup key={group.label} className="py-1">
               <SidebarNavigationGroup
                 defaultOpen={Boolean(
                   group.discoverable || group.pages.includes(navigationPage),
                 )}
-                key={`${group.label}:${group.pages.includes(navigationPage)}`}
+                key={group.label}
                 label={group.label}
               >
                 <SidebarMenu>{group.pages.map(navButton)}</SidebarMenu>
               </SidebarNavigationGroup>
             </SidebarGroup>
           ))}
-          <SidebarGroup>
-            <SidebarMenu>
-              {navButton("inbox")}
-              {navButton("account-security")}
-            </SidebarMenu>
-          </SidebarGroup>
+          {(!isAdmin || passwordRequired || workspaceSegment === "personal") && (
+            <SidebarGroup>
+              <SidebarMenu>
+                {navButton("inbox")}
+                {navButton("account-security")}
+              </SidebarMenu>
+            </SidebarGroup>
+          )}
         </nav>
       </SidebarContent>
       <SidebarFooter className="border-t p-2">
@@ -1063,8 +1155,8 @@ function Workspace() {
               variant="ghost"
             />
             {narrow ? (
-              <span className="text-sm font-semibold tracking-tight">
-                {brand.name}
+              <span className="truncate text-sm font-semibold tracking-tight">
+                {current?.label || (adminMode ? "受限页面" : brand.name)}
               </span>
             ) : (
               <span className="breadcrumb flex items-center gap-2 text-sm">
@@ -1097,7 +1189,7 @@ function Workspace() {
             >
               <span className="hidden sm:inline">快速跳转</span>
               <kbd className="pointer-events-none hidden rounded border bg-muted px-1.5 py-0.5 font-mono text-[11px] font-medium text-muted-foreground sm:inline-block">
-                ⌘K
+                {isMac ? "⌘K" : "Ctrl+K"}
               </kbd>
             </ActionButton>
           )}
@@ -1128,7 +1220,7 @@ function Workspace() {
                         lifecycle.forget();
                       }}
                       mfaSettings={
-                        isAdmin && !passwordRequired ? <AccountMFA recoveryNotice={false} /> : undefined
+                        !passwordRequired ? <AccountMFA recoveryNotice={false} /> : undefined
                       }
                     />
                   ) : adminMode ? (
@@ -1143,6 +1235,8 @@ function Workspace() {
                             publicationRequests.pendingDeploymentId
                           }
                         />
+                      ) : page === "users" ? (
+                        <UsersPage />
                       ) : page === "servers" ? (
                         <ServersPage />
                       ) : page === "routes" ? (
@@ -1233,7 +1327,7 @@ function Workspace() {
       >
         <DialogContent
           showCloseButton={false}
-          className="top-1/3 translate-y-0 overflow-hidden rounded-lg! p-0 sm:max-w-lg"
+          className="top-[15vh] max-h-[70vh] translate-y-0 overflow-hidden rounded-lg! p-0 sm:max-w-lg"
         >
           <DialogHeader className="sr-only">
             <DialogTitle>快速跳转</DialogTitle>
@@ -1245,7 +1339,7 @@ function Workspace() {
           <CommandInput
             placeholder="搜索页面或功能（如：订阅、倍率、备份、WireGuard）…"
           />
-          <CommandList>
+          <CommandList className="max-h-[calc(70vh-3.5rem)]">
             <CommandEmpty>未找到匹配的页面或操作</CommandEmpty>
             <CommandGroup heading="常用操作">
               <CommandItem
@@ -1257,43 +1351,13 @@ function Workspace() {
                 <span>快速生成订阅</span>
               </CommandItem>
               <CommandItem
-                value="task-subscriptions"
-                keywords={["新建分流配置", "获取订阅", "订阅链接", "分流规则"]}
-                onSelect={() => runQuickJump(() => navigate("subscriptions"))}
+                value="task-logout"
+                keywords={["退出登录", "登出", "注销", "logout", "sign out"]}
+                onSelect={() => runQuickJump(() => void logout())}
               >
-                <CompassOutlined aria-hidden="true" />
-                <span>管理我的订阅与分流</span>
+                <LogoutOutlined aria-hidden="true" />
+                <span>退出登录</span>
               </CommandItem>
-              <CommandItem
-                value="task-sources"
-                keywords={["导入订阅来源", "添加来源", "订阅链接", "外部机场"]}
-                onSelect={() => runQuickJump(() => navigate("sources"))}
-              >
-                <LinkOutlined aria-hidden="true" />
-                <span>导入或更新订阅来源</span>
-              </CommandItem>
-              {isAdmin && (
-                <>
-                  <CommandItem
-                    value="task-published-routes"
-                    keywords={["新建线路", "配置线路", "中转线路", "用户入口", "直连"]}
-                    onSelect={() =>
-                      runQuickJump(() => navigate("published-routes"))
-                    }
-                  >
-                    <CompassOutlined aria-hidden="true" />
-                    <span>管理线路</span>
-                  </CommandItem>
-                  <CommandItem
-                    value="task-servers"
-                    keywords={["添加服务器", "核心", "监听端点", "vless", "sing-box"]}
-                    onSelect={() => runQuickJump(() => navigate("servers"))}
-                  >
-                    <CloudServerOutlined aria-hidden="true" />
-                    <span>管理服务器与核心</span>
-                  </CommandItem>
-                </>
-              )}
             </CommandGroup>
             <CommandSeparator />
             <CommandGroup heading="个人空间">
@@ -1388,8 +1452,8 @@ const invitePasswordRule = {
       ? Promise.resolve()
       : Promise.reject(
           new Error(bytes < 12
-            ? "密码太短，请增加长度"
-            : "密码太长，请缩短后重试"),
+            ? "密码至少需要 12 个字符（按字节计）"
+            : "密码不能超过 72 字节，请缩短后重试"),
         );
   },
 };
@@ -1631,11 +1695,12 @@ function LoginForm({
               ? "加入工作空间"
               : mode === "admin"
                 ? "管理员登录"
-                : passwordMFA ? "二次验证" : `登录 ${brand.name}`}
+                : passwordMFA ? "两步验证" : `登录 ${brand.name}`}
           </h1>
           {snapshot.session && (
             <div role="status" className="space-y-1 rounded-lg bg-muted/50 p-3 text-sm leading-relaxed">
               <p className="font-medium">登录已过期，请重新登录</p>
+              <p className="text-xs text-muted-foreground">重新登录后将返回当前页面，未提交的输入不会丢失。</p>
             </div>
           )}
           {mode === "invite" && brand.registration === "closed" && <Notice title="账号注册已关闭" />}
@@ -1653,7 +1718,7 @@ function LoginForm({
               initialValues={{ totp: "" }}
               onFinish={(values) => oidcAction("complete", oidcStage === "mfa" ? String(values.totp || "") : undefined)}
             >
-              {oidcStage === "mfa" && <AppField name="totp" label="二次验证码" description="输入验证器中的 6 位数字" rules={[{ required: true, message: "请输入二次验证码" }, { pattern: /^[0-9]{6}$/, message: "请输入 6 位数字验证码" }]}>
+              {oidcStage === "mfa" && <AppField name="totp" label="两步验证码" description="输入验证器中的 6 位数字" rules={[{ required: true, message: "请输入两步验证码" }, { pattern: /^[0-9]{6}$/, message: "请输入 6 位数字验证码" }]}>
                 <LoginOTP autoFocus />
               </AppField>}
               <ActionButton type="submit" pending={busy} className="w-full">{oidcStage === "mfa" ? "验证并登录" : "完成单点登录"}</ActionButton>
@@ -1688,7 +1753,7 @@ function LoginForm({
                     label="邀请码"
                     rules={[{ required: true, message: "请输入邀请码" }]}
                   >
-                    <PasswordInput revealLabel="邀请码" autoComplete="off" />
+                    <Input className="h-11 font-mono" autoComplete="off" placeholder="输入邀请码" />
                   </AppField>
                 )}
                 <AppField
@@ -1713,7 +1778,7 @@ function LoginForm({
                   label="密码"
                   description={
                     mode === "invite"
-                      ? "至少 12 位（不超过 72 字节）"
+                      ? "12–72 个字符（按 UTF-8 字节计，中文约占 3 字节）"
                       : undefined
                   }
                   rules={[
@@ -1766,7 +1831,7 @@ function LoginForm({
               void lifecycle.check();
             }}>检查其他登录方式</ActionButton>}
           </div>}
-          <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-center [&_button]:h-auto [&_button]:min-h-9 [&_button]:px-0 [&_button]:text-xs [&_button]:font-normal [&_button]:text-muted-foreground [&_button:hover]:bg-transparent [&_button:hover]:text-foreground">
+          <div className="flex flex-col items-center gap-2 border-t pt-4 text-center">
             {mode === "login" ? (
               <>
                 <ActionButton
@@ -1776,6 +1841,7 @@ function LoginForm({
                     setError(null);
                   }}
                   variant="link"
+                  className="px-0 text-xs font-normal text-muted-foreground hover:text-foreground"
                 >
                   我有邀请码
                 </ActionButton>
@@ -1784,7 +1850,8 @@ function LoginForm({
                     changeMode("admin");
                     setError(null);
                   }}
-                  variant="ghost"
+                  variant="link"
+                  className="px-0 text-[11px] font-normal text-muted-foreground/70 hover:text-muted-foreground"
                 >
                   管理员令牌登录
                 </ActionButton>

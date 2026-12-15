@@ -482,21 +482,31 @@ export function RouteApplyDialog({
 
             {actionablePreviews.length > 0 &&
               !acceptedDeployResult && (
-                <div className="space-y-3 rounded-lg border bg-muted/30 p-4">
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <div className="space-y-1.5">
-                      <label className="text-sm font-medium" htmlFor="deploy-lease">
-                        策略租约时长（秒，30–3600）
-                      </label>
-                      <Input
-                        id="deploy-lease"
-                        inputMode="numeric"
-                        value={leaseSeconds}
-                        onChange={(e) => setLeaseSeconds(e.target.value)}
-                      />
-                    </div>
-                  </div>
-                </div>
+                <Accordion type="single" collapsible className="rounded-lg border px-4">
+                  <AccordionItem value="advanced-deploy" className="border-b-0">
+                    <AccordionTrigger className="py-3 text-sm font-medium">
+                      高级下发参数
+                    </AccordionTrigger>
+                    <AccordionContent className="space-y-2 pb-4">
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <div className="space-y-1.5">
+                          <label className="text-sm font-medium" htmlFor="deploy-lease">
+                            策略租约时长（秒，30–3600）
+                          </label>
+                          <Input
+                            id="deploy-lease"
+                            inputMode="numeric"
+                            value={leaseSeconds}
+                            onChange={(e) => setLeaseSeconds(e.target.value)}
+                          />
+                        </div>
+                      </div>
+                      <p className="text-xs leading-relaxed text-muted-foreground">
+                        控制节点向控制台续期授权的窗口（默认 300 秒）。Agent 在线时会自动续期，不会在 300 秒后断开正在运行的长连接代理。
+                      </p>
+                    </AccordionContent>
+                  </AccordionItem>
+                </Accordion>
               )}
           </div>
         </QueryState>

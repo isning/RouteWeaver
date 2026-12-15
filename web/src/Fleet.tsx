@@ -22,7 +22,7 @@ import { useConfirm } from "@/ui-patterns/confirmations";
 import { Notice } from "@/ui-patterns/notice";
 import { TaskSheet } from "@/ui-patterns/task-overlays";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Layers } from "lucide-react";
+import { Check, Layers } from "lucide-react";
 import {
   type ReactNode,
   useEffect,
@@ -63,6 +63,7 @@ import {
 import { coreName, loadInfrastructure } from "./infrastructure-data";
 import { dateLabel, newID } from "./model";
 import { useUnsavedChanges } from "./navigation";
+import { coreWorkspaceHash } from "./server-workspace";
 import type { Infrastructure } from "./types";
 import { useDiscardConfirmation } from "./useDiscardConfirmation";
 const base = "/admin/fleet-batches";
@@ -320,9 +321,12 @@ export function FleetPlanForm({
   // Missing inventory blocks new planning, never recovery of a saved request.
   const inventory = currentInventory ?? emptyInventory;
   const confirmPathChange = useConfirm();
+  const client = useQueryClient();
   const access = useOptionalSessionAccess();
   const creation = useFleetCreation(access?.lifecycle);
   const [creationMode, setCreationMode] = useState<"create" | "lookup">("create");
+  const autoExecuteStage1 = useRef(false);
+  const [executingStage1, setExecutingStage1] = useState(false);
   const recoveryAction = useRef<HTMLButtonElement>(null);
   const pathSelect = useRef<HTMLButtonElement>(null);
   const [action, setAction] = useState<FleetAction>(
@@ -503,7 +507,7 @@ export function FleetPlanForm({
   }, [creation.busy, creation.error, creation.result, creation.envelope, creation.storageReady, creation.reviewChanged, review]);
   const { confirm: confirmDiscard } = useDiscardConfirmation("fleet-plan");
   const close = () => {
-    if (creation.busy) return;
+    if (creation.busy || executingStage1) return;
     cancelAbandonFocus();
     if (creation.envelope || (!creation.storageReady && creation.error) || !dirty) return onClose();
     confirmDiscard(
@@ -554,6 +558,36 @@ export function FleetPlanForm({
     if (!batch || (initialDeploymentId && batch.deploymentId !== initialDeploymentId)) return;
     if (clear?.()) onCreated(batch);
   };
+  useEffect(() => {
+    if (!autoExecuteStage1.current || !creation.result || creation.busy) return;
+    const batch = creation.result;
+    if (initialDeploymentId && batch.deploymentId !== initialDeploymentId) {
+      autoExecuteStage1.current = false;
+      return;
+    }
+    const clear = creation.prepareClear();
+    if (!clear) return;
+    autoExecuteStage1.current = false;
+    if (!clear()) return;
+    setExecutingStage1(true);
+    void post<FleetBatch>(`${base}/${batch.id}/execute`, {
+      requestId: newID("fleet-request"),
+      stage: 0,
+    })
+      .then((executed) => {
+        client.setQueryData(["fleet-batch", executed.id], executed);
+        client.invalidateQueries({ queryKey: ["fleet-batches"] });
+        client.invalidateQueries({ queryKey: ["instance-state"] });
+        onCreated(executed);
+      })
+      .catch(() => {
+        client.invalidateQueries({ queryKey: ["fleet-batches"] });
+        onCreated(batch);
+      })
+      .finally(() => {
+        setExecutingStage1(false);
+      });
+  }, [creation.result, creation.busy, creation, client, initialDeploymentId, onCreated]);
   const currentInspection = inspect.variables === revision.current;
   const previewPending = currentInspection && inspect.isPending;
   const createError = !creation.envelope && creation.storageReady && creation.error
@@ -586,7 +620,46 @@ export function FleetPlanForm({
       {!creation.envelope && !currentInventory && (
         <Notice tone="warning" title="当前实例与转发路径尚未载入，暂不能计划新批次。" />
       )}
-      <div ref={form} hidden={!!creation.envelope || !currentInventory} inert={creation.busy || !!creation.envelope || !currentInventory} className="space-y-5">
+      <div ref={form} hidden={!!creation.envelope || !currentInventory} inert={creation.busy || executingStage1 || !!creation.envelope || !currentInventory} className="space-y-5">
+        <ol
+          aria-label="批量变更步骤"
+          className="grid grid-cols-2 gap-3 border-b pb-4 text-xs sm:text-sm"
+        >
+          {[
+            { num: 1, title: "选择操作与目标" },
+            { num: 2, title: "检查差异与阶段" },
+          ].map((item) => {
+            const active = item.num === (review ? 2 : 1);
+            const completed = item.num === 1 && !!review;
+            return (
+              <li
+                key={item.num}
+                aria-current={active ? "step" : undefined}
+                className={
+                  active || completed
+                    ? "flex items-center gap-2 font-medium text-foreground"
+                    : "flex items-center gap-2 text-muted-foreground"
+                }
+              >
+                <span
+                  aria-hidden="true"
+                  className={`flex size-6 shrink-0 items-center justify-center rounded-full text-xs ${
+                    completed
+                      ? "bg-success text-success-foreground"
+                      : active
+                        ? "bg-primary text-primary-foreground"
+                        : "border bg-background"
+                  }`}
+                >
+                  {completed ? <Check className="size-3.5" /> : item.num}
+                </span>
+                <span>{item.title}</span>
+              </li>
+            );
+          })}
+        </ol>
+        {!review && (
+        <div className="space-y-5">
         {directPending && (
           <Notice
             tone="warning"
@@ -1070,6 +1143,8 @@ export function FleetPlanForm({
             <ErrorNotice error={previewError} />
           </div>
         )}
+        </div>
+        )}
         {review && (
           <Section title="变更检查">
             <p>
@@ -1115,26 +1190,58 @@ export function FleetPlanForm({
               />
               我已确认实例、阶段与影响范围
             </label>
-            <div className="form-footer flex flex-wrap items-center justify-end gap-2 border-t pt-4 mt-6">
+            <div className="form-footer flex flex-wrap items-center justify-between gap-2 border-t pt-4 mt-6">
               <ActionButton
-                disabled={directPending || !confirmed || !review.plan.supported || !creation.available || creation.blocked}
-                ref={createAction}
-                aria-label="创建待执行批次"
-                aria-describedby={
-                  createError ? `${feedbackId}-create` : undefined
-                }
-                aria-busy={creation.busy}
-                pending={creation.busy}
+                variant="outline"
+                disabled={creation.busy || executingStage1}
                 onClick={() => {
-                  if (!currentInventory || !review || blocksConfigure(review.input)) return;
-                  beforeCreationOperation("create");
-                  void creation.start({ ...review.input,
-                    expectedFingerprint: review.plan.fingerprint, leaseSeconds: review.leaseSeconds });
+                  setReview(null);
+                  setConfirmed(false);
                 }}
-                variant="default"
               >
-                创建待执行批次
+                返回修改
               </ActionButton>
+              <div className="flex flex-wrap items-center gap-2">
+                <ActionButton
+                  disabled={directPending || !confirmed || !review.plan.supported || !creation.available || creation.blocked || executingStage1}
+                  ref={createAction}
+                  aria-label="仅创建计划"
+                  aria-describedby={
+                    createError ? `${feedbackId}-create` : undefined
+                  }
+                  aria-busy={creation.busy && !autoExecuteStage1.current}
+                  pending={creation.busy && !autoExecuteStage1.current}
+                  onClick={() => {
+                    if (!currentInventory || !review || blocksConfigure(review.input)) return;
+                    autoExecuteStage1.current = false;
+                    beforeCreationOperation("create");
+                    void creation.start({ ...review.input,
+                      expectedFingerprint: review.plan.fingerprint, leaseSeconds: review.leaseSeconds });
+                  }}
+                  variant="outline"
+                >
+                  仅创建计划
+                </ActionButton>
+                <ActionButton
+                  disabled={directPending || !confirmed || !review.plan.supported || !creation.available || creation.blocked || executingStage1}
+                  aria-label="创建并执行第 1 阶段"
+                  aria-describedby={
+                    createError ? `${feedbackId}-create` : undefined
+                  }
+                  aria-busy={(creation.busy && autoExecuteStage1.current) || executingStage1}
+                  pending={(creation.busy && autoExecuteStage1.current) || executingStage1}
+                  onClick={() => {
+                    if (!currentInventory || !review || blocksConfigure(review.input)) return;
+                    autoExecuteStage1.current = true;
+                    beforeCreationOperation("create");
+                    void creation.start({ ...review.input,
+                      expectedFingerprint: review.plan.fingerprint, leaseSeconds: review.leaseSeconds });
+                  }}
+                  variant="default"
+                >
+                  创建并执行第 1 阶段
+                </ActionButton>
+              </div>
             </div>
             {createError && (
               <div id={`${feedbackId}-create`}>
@@ -1142,7 +1249,7 @@ export function FleetPlanForm({
               </div>
             )}
             <p className="muted text-sm text-muted-foreground">
-              创建计划后，需逐阶段确认开始执行。
+              选择「仅创建计划」后可在批次详情中逐阶段确认；选择「创建并执行第 1 阶段」将创建计划并立即下发第 1 阶段。
             </p>
           </Section>
         )}
@@ -1163,10 +1270,14 @@ function FleetTargets({
   targets,
   selected,
   onSelect,
+  onRetryTarget,
+  retryDisabled = false,
 }: {
   targets: FleetTarget[];
   selected?: string[];
   onSelect?: (ids: string[]) => void;
+  onRetryTarget?: (instanceId: string) => void;
+  retryDisabled?: boolean;
 }) {
   return (
     <DataTable
@@ -1249,7 +1360,12 @@ function FleetTargets({
           title: "实例",
           render: (_, t) => (
             <>
-              <strong>{t.name || t.instanceId}</strong>
+              <a
+                href={t.nodeId ? coreWorkspaceHash(t.nodeId, t.instanceId, "#fleet") : "#servers"}
+                className="font-semibold text-primary underline-offset-4 hover:underline"
+              >
+                {t.name || t.instanceId}
+              </a>
               <p className="muted text-sm text-muted-foreground">
                 {t.adapterId?.replace("routeweaver/", "")}{" "}
                 {t.currentVersion && t.currentVersion !== t.coreVersion
@@ -1272,11 +1388,24 @@ function FleetTargets({
         {
           title: "状态",
           render: (_, t) => (
-            <StatusBadge tone={t.agentPlatform && t.releasePlatform && t.agentPlatform !== t.releasePlatform || !t.supported ? "warning" : fleetStatusTone(t.status)}>
-              {t.agentPlatform && t.releasePlatform && t.agentPlatform !== t.releasePlatform
-                ? "平台不匹配"
-                : t.supported ? fleetStatus(t.status) : "不支持此操作"}
-            </StatusBadge>
+            <div className="flex flex-wrap items-center gap-2">
+              <StatusBadge tone={t.agentPlatform && t.releasePlatform && t.agentPlatform !== t.releasePlatform || !t.supported ? "warning" : fleetStatusTone(t.status)}>
+                {t.agentPlatform && t.releasePlatform && t.agentPlatform !== t.releasePlatform
+                  ? "平台不匹配"
+                  : t.supported ? fleetStatus(t.status) : "不支持此操作"}
+              </StatusBadge>
+              {onRetryTarget && t.status === "failed" && (
+                <ActionButton
+                  size="sm"
+                  variant="outline"
+                  disabled={retryDisabled}
+                  aria-label={`重试 ${t.name || t.instanceId}`}
+                  onClick={() => onRetryTarget(t.instanceId)}
+                >
+                  重试
+                </ActionButton>
+              )}
+            </div>
           ),
         },
       ]}
@@ -1369,13 +1498,23 @@ export function FleetBatchDetail({
     onError: () => query.refetch(),
   });
   const batch = query.data;
-  const progressReady = query.isSuccess && !query.isFetching && !query.isPaused;
-  const begin = (stage?: number) => {
+  const progressReady =
+    query.isSuccess &&
+    !query.isPending &&
+    !query.isError &&
+    !query.isPaused &&
+    !execute.isPending;
+  const failedTargetIds = (batch?.targets || [])
+    .filter((t) => t.status === "failed")
+    .map((t) => t.instanceId);
+  const begin = (stage?: number, explicitTargetIds?: string[]) => {
     if (!progressReady || execute.isPending) return;
     const retry = stage === undefined;
-    const targetIds = selected.filter((id) =>
+    const sourceIds = explicitTargetIds ?? selected;
+    const targetIds = sourceIds.filter((id) =>
       batch?.targets.some((t) => t.instanceId === id && t.status === "failed"),
     );
+    if (retry && targetIds.length === 0) return;
     const op = {
       endpoint: retry ? "retry" : "execute",
       body: {
@@ -1424,7 +1563,7 @@ export function FleetBatchDetail({
         // A confirmation keeps its opening closure. Read the current cache before
         // authorizing a new request, including refreshes completed while it was open.
         const current = client.getQueryState<FleetBatch>(["fleet-batch", id]);
-        if (current?.status !== "success" || current.fetchStatus !== "idle" || current.data !== batch) {
+        if (current?.status !== "success" || current.fetchStatus === "paused" || current.data !== batch) {
           throw new Error("批次进度尚未检查。请取消，刷新进度后重新确认。");
         }
         setOperation(op);
@@ -1447,13 +1586,11 @@ export function FleetBatchDetail({
       size="xl"
     >
       <ErrorNotice error={execute.error} />
-      {batch && !progressReady && (
+      {batch && (query.isError || query.isPaused) && (
         <Notice tone={query.isError ? "warning" : "info"}>
           {query.isPaused
             ? "等待网络连接，以下为上次读取的批次进度。暂不能开始新的执行或目标重试。"
-            : query.isError
-              ? "批次进度刷新失败，以下为上次读取的记录。请刷新进度后再开始新的执行或目标重试。"
-              : "正在刷新批次进度，以下为上次读取的记录。暂不能开始新的执行或目标重试。"}
+            : "批次进度刷新失败，以下为上次读取的记录。请刷新进度后再开始新的执行或目标重试。"}
         </Notice>
       )}
       <QueryState
@@ -1488,11 +1625,22 @@ export function FleetBatchDetail({
               targets={batch.targets}
               selected={selected}
               onSelect={setSelected}
+              onRetryTarget={(instanceId) => begin(undefined, [instanceId])}
+              retryDisabled={execute.isPending || !progressReady}
             />
             <div className="form-footer flex flex-wrap items-center justify-end gap-2 border-t pt-4 mt-6">
               <ActionButton onClick={() => query.refetch()} variant="outline">
                 刷新进度
               </ActionButton>
+              {failedTargetIds.length > 0 && (
+                <ActionButton
+                  disabled={execute.isPending || !progressReady}
+                  onClick={() => begin(undefined, failedTargetIds)}
+                  variant="default"
+                >
+                  重试全部失败实例
+                </ActionButton>
+              )}
               <ActionButton
                 disabled={
                   !selected.some((id) =>
@@ -1571,8 +1719,8 @@ export function FleetBatchDetail({
             </Section>
             <p className="muted text-sm text-muted-foreground">
               等待确认或结果不明的实例不会自动重试。请先查看对应实例的实际运行状态。
-              <a href="#routes">
-                查看路径与实例状态
+              <a href="#servers" className="ml-1 text-primary underline-offset-4 hover:underline">
+                查看服务器与实例状态
               </a>
             </p>
           </>

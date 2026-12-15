@@ -1,5 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { Badge } from "@/components/ui/badge";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { ActionButton } from "@/ui-patterns/actions";
 import { ErrorNotice, Section } from "./components";
 import { request } from "./api";
@@ -182,16 +188,35 @@ export function HostAgentPanel({
       className="rounded-lg"
       title="服务器 Agent"
       extra={
-        <ActionButton
-          onClick={onConnect}
-          disabled={disabled || query.isPending || query.isError}
-          variant="outline"
-          size="sm"
-        >
-          {query.data && query.data.phase !== "unregistered"
-            ? "重新接入 Agent"
-            : "接入 Agent"}
-        </ActionButton>
+        query.data && query.data.phase !== "unregistered" ? (
+          <TooltipProvider>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <ActionButton
+                  onClick={onConnect}
+                  disabled={disabled || query.isPending || query.isError}
+                  title="签发新纪元（epoch）接入凭据并替换旧令牌，旧令牌将失效"
+                  variant="outline"
+                  size="sm"
+                >
+                  重新接入 Agent
+                </ActionButton>
+              </TooltipTrigger>
+              <TooltipContent side="left" className="max-w-xs text-xs">
+                将签发新纪元（epoch）接入凭据并替换旧令牌，旧令牌会立即失效，需在服务器上更新令牌后重连。
+              </TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
+        ) : (
+          <ActionButton
+            onClick={onConnect}
+            disabled={disabled || query.isPending || query.isError}
+            variant="outline"
+            size="sm"
+          >
+            接入 Agent
+          </ActionButton>
+        )
       }
     >
       {query.isPending ? (
@@ -240,9 +265,13 @@ export function HostAgentPanel({
               </p>
             ) : query.data.phase === "awaiting-agent" ? (
               <p className="text-xs leading-relaxed text-muted-foreground">
-                凭据已签发，正在等待服务器上的 Agent 完成首次连接。
+                凭据已签发，正在等待服务器上的 Agent 完成首次连接。重新接入将签发新纪元（epoch）凭据并替换旧令牌。
               </p>
-            ) : null}
+            ) : (
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                如需轮换凭据或更换运行环境，可点击「重新接入 Agent」签发新纪元（epoch）凭据并替换旧令牌。
+              </p>
+            )}
           </div>
         )
       )}

@@ -62,12 +62,12 @@ function policyDisplayFields(policy: EffectivePolicy, services: NamedRecord[], r
             "onlineIpLimit",
         ],
         [
-            "并发逻辑流上限",
+            "并发连接上限",
             policy.connectionLimit ? `${policy.connectionLimit} 条` : "不限制",
             "connectionLimit",
         ],
         [
-            "每个逻辑入口速率",
+            "单入口限速 (Mbps)",
             policy.entryRateBps ? bitrateLabel(policy.entryRateBps) : "不限制",
             "entryRateBps",
         ],

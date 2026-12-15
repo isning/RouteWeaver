@@ -10,13 +10,12 @@ import { Notice } from "@/ui-patterns/notice";
 import { ActionButton } from "@/ui-patterns/actions";
 import { toast } from "sonner";
 import { useForm, AppField, AppForm } from "@/ui-patterns/form";
-import { Download as DownloadOutlined, LoaderCircle as LoadingOutlined, Upload as UploadOutlined } from "lucide-react";
-import { wrapPublicationModalTab } from "./publication-modal-focus";
+import { Download as DownloadOutlined, Upload as UploadOutlined } from "lucide-react";
 import { revealFocusedPolicyModalControl } from "./drawer-control-visibility";
 import { useEffect, useId, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BackupRestoreError, postArchive, put, request, requestFile, restoreArchive, type BackupRestoreResult, } from "./api";
-import { ErrorNotice, Section } from "./components";
+import { ErrorNotice } from "./components";
 import { bytesLabel, dateLabel } from "./model";
 interface BackupPreview {
     manifest: {
@@ -51,6 +50,21 @@ const backupKindLabels = new Map<string, string>([
 const restoreConfirmationPhrase = "恢复到新数据库";
 type ScheduleSettings = { paused: boolean; intervalMinutes: number };
 
+const intervalPresets = [
+  { label: "每 6 小时", minutes: 360 },
+  { label: "每 12 小时", minutes: 720 },
+  { label: "每天", minutes: 1440 },
+  { label: "每 3 天", minutes: 4320 },
+  { label: "每周", minutes: 10080 },
+] as const;
+
+function formatIntervalHint(minutes: number) {
+  if (!minutes) return "沿用调度进程默认周期";
+  if (minutes % 1440 === 0) return `每 ${minutes / 1440} 天`;
+  if (minutes % 60 === 0) return `每 ${minutes / 60} 小时`;
+  return `每 ${minutes} 分钟`;
+}
+
 function BackupScheduleSettings({ settings }: { settings: ScheduleSettings }) {
   const [paused, setPaused] = useState(settings.paused);
   const [interval, setInterval] = useState(String(settings.intervalMinutes || ""));
@@ -59,19 +73,43 @@ function BackupScheduleSettings({ settings }: { settings: ScheduleSettings }) {
   const client = useQueryClient();
   const save = useMutation({
     mutationFn: () => put<ScheduleSettings>("/admin/backups/schedule", { paused, intervalMinutes: minutes }),
-    onSuccess: () => client.invalidateQueries({ queryKey: ["backup-schedule"] }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["backup-schedule"] });
+      toast.success("备份计划已保存");
+    },
   });
   return (
-    <div className="grid gap-3">
+    <div className="grid gap-3 pt-2 border-t">
       <label className="flex items-center justify-between gap-3 text-sm">
         暂停定时备份
         <Switch checked={paused} onCheckedChange={setPaused} disabled={save.isPending} />
       </label>
-      <label className="grid gap-2 text-sm">
-        备份周期（分钟）
-        <Input value={interval} inputMode="numeric" onChange={event => setInterval(event.target.value)}
-          placeholder="沿用调度进程设置" aria-invalid={!valid || undefined} disabled={save.isPending} />
-      </label>
+      <div className="grid gap-2">
+        <label className="grid gap-2 text-sm">
+          <span>备份周期（分钟）</span>
+          <Input value={interval} inputMode="numeric" onChange={event => setInterval(event.target.value)}
+            placeholder="沿用调度进程设置" aria-invalid={!valid || undefined} disabled={save.isPending} />
+        </label>
+        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="快捷周期预设">
+          {intervalPresets.map((preset) => (
+            <ActionButton
+              key={preset.minutes}
+              type="button"
+              size="sm"
+              variant={minutes === preset.minutes ? "default" : "outline"}
+              disabled={save.isPending}
+              onClick={() => setInterval(String(preset.minutes))}
+            >
+              {preset.label}
+            </ActionButton>
+          ))}
+        </div>
+        {valid && (
+          <p className="text-xs text-muted-foreground">
+            当前设定：{formatIntervalHint(minutes)}
+          </p>
+        )}
+      </div>
       <ErrorNotice error={save.error} />
       <ActionButton className="justify-self-start" variant="outline" pending={save.isPending}
         disabled={!valid || (settings.paused === paused && settings.intervalMinutes === minutes)}
@@ -104,7 +142,7 @@ export function BackupScheduleProgress() {
             <dd>{status.data?.complete ? dateLabel(status.data.complete) : "暂无"}</dd>
             {status.data?.lastAttempt && <>
               <dt className="text-muted-foreground">最近一次尝试</dt>
-        <dd>{status.data.lastAttempt.outcome === "failed" ? "失败" : "已发送"}，{dateLabel(status.data.lastAttempt.finishedAt)}</dd>
+              <dd>{status.data.lastAttempt.outcome === "failed" ? "失败" : "已发送"}，{dateLabel(status.data.lastAttempt.finishedAt)}</dd>
             </>}
             {status.data?.pending && <>
               <dt className="text-muted-foreground">待发送周期</dt>
@@ -352,7 +390,7 @@ export function BackupSettings() {
       </PageSection>
       <BackupScheduleProgress />
       <PageSection id={`${sectionID}-backup-restore`} label="恢复备份设置">
-      <SettingsGroup title="恢复备份" description="恢复到独立的新数据库，保留当前数据；服务切换需另行操作。">
+      <SettingsGroup title="恢复备份" description="按步骤校验并恢复到独立的新数据库，保留当前数据；服务切换需另行操作。">
         <div className="settings-form backup-restore-form w-full max-w-[41rem] space-y-5 px-5 pb-5 sm:px-6">
           <ErrorNotice error={fileError || inspectionError}/>
           <ErrorNotice error={restoreError}/>
@@ -391,114 +429,160 @@ export function BackupSettings() {
                 </p>)}
             </details>)}
           {result && (<Notice className="mb-5" tone="success" title="已恢复到新数据库，尚未启用">{`目标：${result.target}。由运维人员停止服务后选择该数据库启动；当前服务未切换。`}</Notice>)}
-          <div className="standalone-label grid gap-2 text-sm font-medium">
-            <label htmlFor={fileInputID}>加密备份文件</label>
-            <input id={fileInputID} ref={fileInput} type="file" hidden accept=".age,application/octet-stream" aria-label="选择加密备份" aria-describedby={fileDescriptionID} disabled={restore.isPending} onChange={(e) => selectFile(e.target.files?.[0])}/>
-            <ActionButton ref={fileTrigger} className="backup-file-trigger w-full sm:w-auto sm:justify-self-start" disabled={restore.isPending} aria-controls={fileInputID} aria-describedby={fileDescriptionID} onClick={() => fileInput.current?.click()} variant="outline">
-              选择备份文件
-            </ActionButton>
-            <span id={fileDescriptionID} className="grid min-w-0 gap-1 [overflow-wrap:anywhere]">
-              {file ? <><span>{file.name}</span>{" "}<span className="text-sm text-muted-foreground">{bytesLabel(file.size)}</span></> : "未选择文件"}
-            </span>
-          </div>
-          <label className="standalone-label grid gap-2 text-sm font-medium">
-            备份密码
-            <PasswordInput ref={restorePasswordInput} value={password} disabled={restore.isPending} autoComplete="off" onChange={(e) => {
-            if (activeAttempt.current !== null)
-                return;
-            revision.current++;
-            setInspectionError(null);
-            setPassword(e.target.value);
-            setPreview(null);
-            setConfirmation("");
-        }}/>
-          </label>
-          <p id={uploadDescriptionID} className="text-sm text-muted-foreground">
-            选择文件不会上传；校验时会将备份文件和密码发送到当前控制平面。
-          </p>
-          <div className="flex flex-wrap items-center gap-2">
-            <ActionButton ref={inspectTrigger} leadingIcon={<UploadOutlined aria-hidden="true"/>} aria-describedby={uploadDescriptionID} aria-label="校验备份并查看影响" aria-busy={inspect.isPending} pending={inspect.isPending} disabled={!file || !!fileError || !password || restore.isPending} onClick={() => {
-              if (activeAttempt.current !== null ||
-                  activeInspection.current !== null ||
-                  !file ||
-                  !password ||
-                  fileError)
-                  return;
-              setInspectionError(null);
-              setPreview(null);
-              setConfirmation("");
-              const version = ++revision.current;
-              activeInspection.current = version;
-              inspectionSubmission.current = { version, password, file };
-              restore.reset();
-              setRestoreError(null);
-              inspect.mutate({ version });
-          }} variant="outline">
-              校验备份并查看影响
-            </ActionButton>
-            {(file || password) && (<ActionButton disabled={restore.isPending} onClick={(event) => {
-                  if (activeAttempt.current !== null)
+
+          <ol className="space-y-4">
+            <li className="space-y-4 rounded-lg border p-4">
+              <div className="flex items-center gap-2.5">
+                <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground">
+                  1
+                </span>
+                <h3 className="text-sm font-semibold text-foreground">选择并校验</h3>
+              </div>
+              <div className="standalone-label grid gap-2 text-sm font-medium">
+                <label htmlFor={fileInputID}>加密备份文件</label>
+                <input id={fileInputID} ref={fileInput} type="file" hidden accept=".age,application/octet-stream" aria-label="选择加密备份" aria-describedby={fileDescriptionID} disabled={restore.isPending} onChange={(e) => selectFile(e.target.files?.[0])}/>
+                <ActionButton ref={fileTrigger} className="backup-file-trigger w-full sm:w-auto sm:justify-self-start" disabled={restore.isPending} aria-controls={fileInputID} aria-describedby={fileDescriptionID} onClick={() => fileInput.current?.click()} variant="outline">
+                  选择备份文件
+                </ActionButton>
+                <span id={fileDescriptionID} className="grid min-w-0 gap-1 [overflow-wrap:anywhere]">
+                  {file ? <><span>{file.name}</span>{" "}<span className="text-sm text-muted-foreground">{bytesLabel(file.size)}</span></> : "未选择文件"}
+                </span>
+              </div>
+              <label className="standalone-label grid gap-2 text-sm font-medium">
+                备份密码
+                <PasswordInput ref={restorePasswordInput} value={password} disabled={restore.isPending} autoComplete="off" onChange={(e) => {
+                if (activeAttempt.current !== null)
+                    return;
+                revision.current++;
+                setInspectionError(null);
+                setPassword(e.target.value);
+                setPreview(null);
+                setConfirmation("");
+            }}/>
+              </label>
+              <p id={uploadDescriptionID} className="text-sm text-muted-foreground">
+                选择文件不会上传；校验时会将备份文件和密码发送到当前控制平面。
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <ActionButton ref={inspectTrigger} leadingIcon={<UploadOutlined aria-hidden="true"/>} aria-describedby={uploadDescriptionID} aria-label="校验备份并查看影响" aria-busy={inspect.isPending} pending={inspect.isPending} disabled={!file || !!fileError || !password || restore.isPending} onClick={() => {
+                  if (activeAttempt.current !== null ||
+                      activeInspection.current !== null ||
+                      !file ||
+                      !password ||
+                      fileError)
                       return;
-                  revision.current++;
                   setInspectionError(null);
-                  setPassword("");
-                  setFile(null);
                   setPreview(null);
                   setConfirmation("");
-                  setFileError(null);
-                  activeInspection.current = null;
-                  inspectionSubmission.current = null;
-                  inspect.reset();
+                  const version = ++revision.current;
+                  activeInspection.current = version;
+                  inspectionSubmission.current = { version, password, file };
                   restore.reset();
                   setRestoreError(null);
-                  if (fileInput.current)
-                      fileInput.current.value = "";
-                  if (event.currentTarget.ownerDocument.activeElement === event.currentTarget)
-                      fileTrigger.current?.focus();
-              }} variant="ghost">
-                清空备份输入
-              </ActionButton>)}
-          </div>
-          {preview && (<div className="backup-preview space-y-4 border-t pt-4">
-              <p role="status">文件校验通过</p>
-              <div className="key-value flex flex-wrap justify-between gap-x-6 gap-y-1 text-sm">
-                <span>备份时间</span>
-                <strong>{dateLabel(preview.manifest.createdAt)}</strong>
+                  inspect.mutate({ version });
+              }} variant="outline">
+                  校验备份并查看影响
+                </ActionButton>
+                {(file || password) && (<ActionButton disabled={restore.isPending} onClick={(event) => {
+                      if (activeAttempt.current !== null)
+                          return;
+                      revision.current++;
+                      setInspectionError(null);
+                      setPassword("");
+                      setFile(null);
+                      setPreview(null);
+                      setConfirmation("");
+                      setFileError(null);
+                      activeInspection.current = null;
+                      inspectionSubmission.current = null;
+                      inspect.reset();
+                      restore.reset();
+                      setRestoreError(null);
+                      if (fileInput.current)
+                          fileInput.current.value = "";
+                      if (event.currentTarget.ownerDocument.activeElement === event.currentTarget)
+                          fileTrigger.current?.focus();
+                  }} variant="ghost">
+                    清空备份输入
+                  </ActionButton>)}
               </div>
-              <details className="my-4 space-y-3 rounded-lg border p-3 text-sm">
-                <summary className="cursor-pointer font-medium">备份详情</summary>
-                <div className="key-value flex flex-wrap justify-between gap-x-6 gap-y-1 text-sm">
-                  <span>数据版本</span>
-                  <strong>{preview.manifest.schemaVersion}</strong>
+            </li>
+
+            <li className={`space-y-4 rounded-lg border p-4 ${preview ? "" : "bg-muted/20"}`}>
+              <div className="flex items-center gap-2.5">
+                <span className={`inline-flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${preview ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"}`}>
+                  2
+                </span>
+                <h3 className="text-sm font-semibold text-foreground">确认差异</h3>
+              </div>
+              {preview ? (
+                <div className="backup-preview space-y-4">
+                  <p role="status" className="text-sm font-medium text-success">文件校验通过</p>
+                  <div className="key-value flex flex-wrap justify-between gap-x-6 gap-y-1 text-sm">
+                    <span>备份时间</span>
+                    <strong>{dateLabel(preview.manifest.createdAt)}</strong>
+                  </div>
+                  <details className="space-y-3 rounded-lg border p-3 text-sm" open>
+                    <summary className="cursor-pointer font-medium">备份详情</summary>
+                    <div className="key-value flex flex-wrap justify-between gap-x-6 gap-y-1 text-sm">
+                      <span>数据版本</span>
+                      <strong>{preview.manifest.schemaVersion}</strong>
+                    </div>
+                    <DataTable rowKey="kind" rows={Object.entries(preview.counts).map(([kind, count]) => ({ kind, count }))} columns={[
+                      {
+                          title: "内容",
+                          accessor: "kind",
+                          render: (kind: string) => backupKindLabels.get(kind) ?? kind,
+                      },
+                      { title: "记录数", accessor: "count" },
+                    ]} pageSize={0} compact/>
+                  </details>
+                  {!preview.restoreAvailable && (
+                    <Notice tone="warning" title="当前环境未开放恢复写入">
+                      备份已验证，可以由运维人员在配置好的恢复目录执行下一步。
+                    </Notice>
+                  )}
                 </div>
-                <DataTable rowKey="kind" rows={Object.entries(preview.counts).map(([kind, count]) => ({ kind, count }))} columns={[
-                {
-                    title: "内容",
-                    accessor: "kind",
-                    render: (kind: string) => backupKindLabels.get(kind) ?? kind,
-                },
-                { title: "记录数", accessor: "count" },
-            ]} pageSize={0} compact/>
-              </details>
-              {!preview.restoreAvailable ? (<Notice tone="warning" title="当前环境未开放恢复写入">{"\u5907\u4EFD\u5DF2\u9A8C\u8BC1\uFF0C\u53EF\u4EE5\u7531\u8FD0\u7EF4\u4EBA\u5458\u5728\u914D\u7F6E\u597D\u7684\u6062\u590D\u76EE\u5F55\u6267\u884C\u4E0B\u4E00\u6B65\u3002"}</Notice>) : (<>
-                  <p>
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  完成步骤 1 校验后，将在此展示备份时间、数据版本与包含的记录数摘要。
+                </p>
+              )}
+            </li>
+
+            <li className={`space-y-4 rounded-lg border p-4 ${preview?.restoreAvailable ? "" : "bg-muted/20"}`}>
+              <div className="flex items-center gap-2.5">
+                <span className={`inline-flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${preview?.restoreAvailable ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"}`}>
+                  3
+                </span>
+                <h3 className="text-sm font-semibold text-foreground">执行恢复</h3>
+              </div>
+              {preview?.restoreAvailable ? (
+                <div className="space-y-4">
+                  <p className="text-sm text-muted-foreground">
                     备份包含当时的账号、二次验证、会话与订阅凭据。启用前，请检查备份后撤销过的权限和凭据。
                   </p>
-                  <label className="standalone-label mt-5 grid gap-2 text-sm font-medium">
+                  <label className="standalone-label grid gap-2 text-sm font-medium">
                     {`输入“${restoreConfirmationPhrase}”以确认`}
                     <Input value={confirmation} disabled={restore.isPending} onChange={(e) => {
-                    if (activeAttempt.current !== null)
-                        return;
-                    setConfirmation(e.target.value);
-                }} autoComplete="off"/>
+                      if (activeAttempt.current !== null)
+                          return;
+                      setConfirmation(e.target.value);
+                    }} autoComplete="off"/>
                   </label>
                   <ActionButton disabled={confirmation !== restoreConfirmationPhrase ||
                     inspect.isPending ||
                     !!unresolved} aria-label="恢复到新数据库" aria-busy={restore.isPending} pending={restore.isPending} onClick={beginRestore} variant="default">
                     恢复到新数据库
                   </ActionButton>
-                </>)}
-            </div>)}
+                </div>
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  {preview ? "当前环境未开放写入恢复，无法在此执行。" : "请先完成备份校验并确认内容差异。"}
+                </p>
+              )}
+            </li>
+          </ol>
         </div>
       </SettingsGroup>
       </PageSection>

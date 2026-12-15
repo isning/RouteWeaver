@@ -123,6 +123,45 @@ function nextUnusedFormat(existing: FormatDraft[]): string {
   return preferred.find((fmt) => !used.has(fmt)) ?? "srs";
 }
 
+const INTERVAL_PRESETS = [
+  { value: "21600", label: "每 6 小时" },
+  { value: "86400", label: "每天" },
+  { value: "604800", label: "每周" },
+  { value: "custom", label: "自定义" },
+] as const;
+
+type IntervalPreset = (typeof INTERVAL_PRESETS)[number]["value"];
+
+function intervalPresetFor(seconds: unknown): IntervalPreset {
+  const num = Number(seconds);
+  if (num === 21600) return "21600";
+  if (num === 86400) return "86400";
+  if (num === 604800) return "604800";
+  return "custom";
+}
+
+function slugifyResourceId(name: string, fallbackId: string): string {
+  const ascii = name
+    .normalize("NFKD")
+    .replace(/[^a-zA-Z0-9_-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^[-_]+|[-_]+$/g, "")
+    .toLowerCase()
+    .slice(0, 64);
+  if (ascii && /^[a-zA-Z0-9]/.test(ascii)) return ascii;
+  return fallbackId;
+}
+
+function inferFormatFromUrl(url: string): string | undefined {
+  const clean = url.trim().split(/[?#]/)[0].toLowerCase();
+  if (clean.endsWith(".mrs")) return "mrs";
+  if (clean.endsWith(".srs")) return "srs";
+  if (clean.endsWith(".yaml") || clean.endsWith(".yml")) return "mihomo-yaml";
+  if (clean.endsWith(".json")) return "sing-box-source";
+  if (clean.endsWith(".txt") || clean.endsWith(".list")) return "mihomo-text";
+  return undefined;
+}
+
 // Check decimal text before Number conversion: a fractional tail must not round
 // into an integer. Bounds are the existing resource editor bounds.
 function resourceInteger(value: unknown, min: number, max: number): number | undefined {
@@ -263,6 +302,9 @@ export function ResourcesPage() {
   const inventoryReady = query.isSuccess && query.fetchStatus === "idle";
   const [current, setCurrent] = useState<RuleResource | null>(null);
   const [open, setOpen] = useState(false);
+  const [idManuallyEdited, setIdManuallyEdited] = useState(false);
+  const fallbackSlugId = useRef(newID("resource"));
+  const [intervalPreset, setIntervalPreset] = useState<IntervalPreset>("86400");
   const [importing, setImporting] = useState<{
     identity: string;
     initial?: RuleResource;
@@ -466,6 +508,12 @@ export function ResourcesPage() {
     cancelInspection();
     setFormatValidationError(null);
     setCurrent(resource || null);
+    const freshFallbackId = newID("resource");
+    fallbackSlugId.current = freshFallbackId;
+    setIdManuallyEdited(!!resource);
+    setIntervalPreset(
+      resource ? intervalPresetFor(resource.intervalSeconds) : "86400",
+    );
     form.resetFields();
     form.setFieldsValue(
       resource
@@ -478,7 +526,7 @@ export function ResourcesPage() {
                 : [defaultFormatEntry()],
           }
         : {
-            id: newID("resource"),
+            id: freshFallbackId,
             visibility: "public",
             updatePolicy: "follow",
             intervalSeconds: 86400,
@@ -532,15 +580,15 @@ export function ResourcesPage() {
         title="规则资源"
         action={
           <div className="flex flex-wrap items-center gap-2">
-            <ActionButton onClick={() => edit()} variant="outline">
-              添加公开引用
+            <ActionButton onClick={() => startImport()} variant="outline">
+              导入规则文件
             </ActionButton>
             <ActionButton
               leadingIcon={<Plus aria-hidden="true" />}
-              onClick={() => startImport()}
+              onClick={() => edit()}
               variant="default"
             >
-              导入规则文件
+              添加公开引用
             </ActionButton>
           </div>
         }
@@ -978,8 +1026,28 @@ export function ResourcesPage() {
           />
           <div className="form-grid grid gap-4 sm:grid-cols-2 [&>label]:grid [&>label]:gap-2 [&>label]:text-sm">
             <AppField
+              name="name"
+              label="资源名称"
+              rules={[{ required: true, message: "给规则资源起一个名称" }]}
+            >
+              <Input
+                placeholder="例如：常用网站规则"
+                onChange={(event) => {
+                  const nextName = event.target.value;
+                  form.setFieldValue("name", nextName);
+                  if (!current && !idManuallyEdited) {
+                    form.setFieldValue(
+                      "id",
+                      slugifyResourceId(nextName, fallbackSlugId.current),
+                    );
+                  }
+                }}
+              />
+            </AppField>
+            <AppField
               name="id"
               label="资源标识"
+              description={!current ? "根据名称自动生成，也可手动修改" : undefined}
               rules={[
                 { required: true, message: "请输入资源标识" },
                 {
@@ -991,33 +1059,46 @@ export function ResourcesPage() {
               <Input
                 placeholder="例如：geo-cn"
                 disabled={!!current || mutation.isPending}
+                onChange={(event) => {
+                  setIdManuallyEdited(true);
+                  form.setFieldValue("id", event.target.value);
+                }}
               />
             </AppField>
-            <AppField
-              name="name"
-              label="资源名称"
-              rules={[{ required: true, message: "给规则资源起一个名称" }]}
-            >
-              <Input placeholder="例如：常用网站规则" />
-            </AppField>
-            <AppField
-              name="updatePolicy"
-              label="更新策略"
-              trigger="onValueChange"
-            >
+            <label className="grid gap-2 text-sm font-medium">
+              客户端更新间隔
               <ChoiceSelect
-                options={[{ value: "follow", label: "跟随远程更新" }]}
+                aria-label="客户端更新间隔"
+                value={intervalPreset}
+                options={INTERVAL_PRESETS.map((opt) => ({
+                  value: opt.value,
+                  label: opt.label,
+                }))}
+                onValueChange={(value) => {
+                  if (!value) return;
+                  const preset = value as IntervalPreset;
+                  setIntervalPreset(preset);
+                  if (preset !== "custom") {
+                    form.setFieldValue("intervalSeconds", Number(preset));
+                  }
+                }}
               />
-            </AppField>
-            <AppField
-              name="intervalSeconds"
-              label="客户端更新间隔（秒）"
-              required
-              rules={[integerRule(60, 2592000)]}
-              trigger="onValueChange"
-            >
-              <ResourceIntegerInput min={60} max={2592000} />
-            </AppField>
+            </label>
+            {intervalPreset === "custom" ? (
+              <AppField
+                name="intervalSeconds"
+                label="自定义间隔（秒）"
+                required
+                rules={[integerRule(60, 2592000)]}
+                trigger="onValueChange"
+              >
+                <ResourceIntegerInput min={60} max={2592000} />
+              </AppField>
+            ) : (
+              <AppField name="intervalSeconds" hidden rules={[integerRule(60, 2592000)]}>
+                <Input />
+              </AppField>
+            )}
           </div>
 
           <div className="space-y-3">
@@ -1177,6 +1258,8 @@ export function ResourcesPage() {
                         className="font-mono text-xs"
                         value={entry.url ?? ""}
                         onChange={(e) => {
+                          const nextUrl = e.target.value;
+                          const inferred = inferFormatFromUrl(nextUrl);
                           cancelInspection();
                           setInspections((prev) => {
                             const copy = { ...prev };
@@ -1184,11 +1267,26 @@ export function ResourcesPage() {
                             return copy;
                           });
                           updateFormats((prev) =>
-                            prev.map((item, i) =>
-                              i === idx
-                                ? { ...item, url: e.target.value, digest: "" }
-                                : item,
-                            ),
+                            prev.map((item, i) => {
+                              if (i !== idx) return item;
+                              if (inferred && inferred !== item.format) {
+                                return {
+                                  ...item,
+                                  url: nextUrl,
+                                  digest: "",
+                                  format: inferred,
+                                  formatVersion: isSingBoxFormat(inferred)
+                                    ? item.formatVersion || 3
+                                    : undefined,
+                                  behavior: isMihomoFormat(inferred)
+                                    ? inferred === "mrs" && item.behavior === "classical"
+                                      ? "domain"
+                                      : item.behavior || "domain"
+                                    : undefined,
+                                };
+                              }
+                              return { ...item, url: nextUrl, digest: "" };
+                            }),
                           );
                         }}
                       />

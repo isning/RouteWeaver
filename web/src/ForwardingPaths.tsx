@@ -1573,7 +1573,7 @@ export function ForwardingPathsPage() {
 
           <Section
             title="端点组合"
-            description="每一跳由（监听端点，接入入口）二元组确定。对外连接地址与节点间中转拨号地址自动跟随所选接入入口；若端点配置了 CDN 等多个入口，可在对应跳中按需选用。"
+            description="为每一跳选择监听端点及对应的连接地址 / CDN 入口。客户端连接与节点间中转拨号会自动使用所选入口地址；若端点配置了多个 CDN 或边缘入口，可在对应跳中按需切换。"
             extra={
               <ActionButton
                 variant="outline"
@@ -1591,6 +1591,47 @@ export function ForwardingPathsPage() {
               </ActionButton>
             }
           >
+            <div
+              role="region"
+              aria-label="链路拓扑预览"
+              className="mb-3 flex flex-wrap items-center gap-1.5 rounded-lg border bg-muted/30 px-3 py-2.5 text-xs"
+            >
+              <span className="inline-flex items-center rounded-md border bg-background px-2 py-0.5 font-medium text-foreground">
+                客户端
+              </span>
+              {draft.hops.map((hop, idx) => {
+                const ep = inventory.endpoints.find((e) => e.id === hop.endpointId);
+                const epHost = hostForEndpoint(ep);
+                const roleTag =
+                  draft.hops.length === 1
+                    ? "入口 / 出口"
+                    : idx === 0
+                      ? "入口"
+                      : idx === draft.hops.length - 1
+                        ? "出口"
+                        : "中转";
+                const nodeLabel = ep
+                  ? epHost?.name
+                    ? `${epHost.name} / ${ep.name}`
+                    : ep.name
+                  : "待选择";
+                return (
+                  <span key={`topo-${idx}`} className="inline-flex items-center gap-1.5">
+                    <span aria-hidden="true" className="text-muted-foreground">→</span>
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 ${
+                        ep
+                          ? "bg-card text-foreground"
+                          : "border-dashed bg-background text-muted-foreground"
+                      }`}
+                    >
+                      <span className="font-medium text-primary">{roleTag}</span>
+                      <span className="max-w-[12rem] truncate">{nodeLabel}</span>
+                    </span>
+                  </span>
+                );
+              })}
+            </div>
             <div className="space-y-3">
               {draft.hops.map((hop, idx) => {
                 const ep = inventory.endpoints.find((e) => e.id === hop.endpointId);
@@ -1678,7 +1719,7 @@ export function ForwardingPathsPage() {
                           htmlFor={`hop-${idx}-ingress`}
                           className="text-sm font-medium"
                         >
-                          接入入口
+                          连接地址 / CDN 入口
                         </label>
                         <ChoiceSelect
                           id={`hop-${idx}-ingress`}
@@ -2076,59 +2117,39 @@ export function ForwardingPathsPage() {
         }
       />
 
-      {failedInstances.length > 0 && (
-        <Notice
-          tone="error"
-          title={`${failedInstances.length} 个核心实例应用失败`}
-          action={
-            <ActionButton
-              variant="outline"
-              size="sm"
-              onClick={() =>
-                setApplyInstanceIds(failedInstances.map((i) => i.instanceId))
-              }
-            >
-              重试应用
-            </ActionButton>
-          }
-        >
-          <div className="space-y-1.5">
-            {failedInstances.map((inst) => (
-              <div key={inst.instanceId} className="space-y-0.5">
-                <div className="font-medium">
-                  {inst.hostName} / {inst.instanceName}
-                  {inst.observedCode ? ` (${inst.observedCode})` : ""}
-                </div>
-                {inst.errorDetail && (
-                  <code className="block whitespace-pre-wrap break-all rounded bg-destructive/10 px-2 py-1 text-xs">
-                    {inst.errorDetail}
-                  </code>
-                )}
-              </div>
-            ))}
-          </div>
-        </Notice>
-      )}
-
-      {pendingInstances.length > 0 && (
-        <Notice
-          tone={pendingInstances.some((i) => i.status === "error") ? "error" : "warning"}
-          title={`${pendingInstances.length} 个核心实例有待应用的线路变更`}
-          action={
-            <ActionButton
-              variant="outline"
-              size="sm"
-              onClick={() =>
-                setApplyInstanceIds(pendingInstances.map((i) => i.instanceId))
-              }
-            >
-              立即确认应用
-            </ActionButton>
-          }
-        >
-          受影响核心：{pendingInstances.map((i) => `${i.hostName} / ${i.instanceName}`).join("、")}
-        </Notice>
-      )}
+      {(pendingInstances.length > 0 || failedInstances.length > 0) && (() => {
+        const attentionInstanceIds = Array.from(
+          new Set([
+            ...failedInstances.map((i) => i.instanceId),
+            ...pendingInstances.map((i) => i.instanceId),
+          ]),
+        );
+        const hasError =
+          failedInstances.length > 0 ||
+          pendingInstances.some((i) => i.status === "error");
+        const parts: string[] = [];
+        if (pendingInstances.length > 0) {
+          parts.push(`${pendingInstances.length} 个实例待应用`);
+        }
+        if (failedInstances.length > 0) {
+          parts.push(`${failedInstances.length} 个应用失败`);
+        }
+        return (
+          <Notice
+            tone={hasError ? "error" : "warning"}
+            title={parts.join(" · ")}
+            action={
+              <ActionButton
+                variant="outline"
+                size="sm"
+                onClick={() => setApplyInstanceIds(attentionInstanceIds)}
+              >
+                {failedInstances.length > 0 ? "查看详情并应用" : "立即确认应用"}
+              </ActionButton>
+            }
+          />
+        );
+      })()}
 
       <QueryState
         loading={pathsQuery.isLoading || infraQuery.isLoading}

@@ -282,7 +282,7 @@ describe("UX layout and loading polish", () => {
     const usersView = mountWithFetch(<AdminPage page="users" />, () =>
       json({ users: [], nodes: [], routes: [], services: [], capabilities: [] }),
     );
-    expect(await usersView.findByRole("heading", { name: "用户" })).toBeTruthy();
+    expect(await usersView.findByRole("heading", { name: "用户管理" })).toBeTruthy();
     expect(usersView.queryByText("管理账号访问、额度与服务授权。")).toBeNull();
     usersView.unmount();
 
@@ -671,6 +671,7 @@ describe("UX layout and loading polish", () => {
     const detectSwitch = await screen.findByRole("switch", { name: "自动识别客户端格式" });
     expect(screen.queryByRole("textbox", { name: "Xray JSON 客户端匹配" })).toBeNull();
     await user.click(detectSwitch);
+    await user.click(screen.getByRole("button", { name: "高级：客户端匹配与响应头" }));
     expect(screen.getByRole("textbox", { name: "Xray JSON 客户端匹配" })).toBeTruthy();
 
     const pageSwitch = screen.getByRole("switch", { name: "使用内建订阅说明页" });
@@ -841,6 +842,10 @@ describe("UX layout and loading polish", () => {
 
   it("omits empty DataTable chrome in RateSettings and renders concept guides in empty Services and UserGroups", async () => {
     const rateView = mountWithFetch(<RateSettings routes={[]} />, () => json([]));
+    expect(await screen.findByRole("tab", { name: "各线路当前倍率总览" })).toBeTruthy();
+    await screen.findByRole("heading", { name: "暂无公开线路" });
+    expect(screen.queryByRole("table")).toBeNull();
+    await userEvent.click(screen.getByRole("tab", { name: "历史倍率记录" }));
     await screen.findByRole("heading", { name: "暂无倍率调整记录" });
     expect(screen.getByText("未单独设置倍率的线路默认按 1×（即实际流量 1:1）扣减额度")).toBeTruthy();
     expect(screen.queryByRole("table")).toBeNull();
@@ -863,6 +868,8 @@ describe("UX layout and loading polish", () => {
     expect(servicePoints?.querySelectorAll("li")).toHaveLength(2);
     expect(screen.getByText("集中配置周期额度、重置规则、授权线路及在线 IP、并发与速率上限")).toBeTruthy();
     expect(serviceEmpty.querySelector('[data-slot="empty-header"] [data-slot="empty-content"]')).toBeTruthy();
+    await userEvent.click(screen.getByRole("tab", { name: "线路扣量倍率" }));
+    await userEvent.click(await screen.findByRole("tab", { name: "历史倍率记录" }));
     await screen.findByRole("heading", { name: "暂无倍率调整记录" });
     expect(screen.queryByRole("table")).toBeNull();
     servicesView.unmount();
@@ -874,9 +881,11 @@ describe("UX layout and loading polish", () => {
       return json([]);
     });
     await screen.findByRole("heading", { name: "暂无用户" });
-    expect(screen.getByText("创建账号或签发注册邀请，统一管理成员的服务方案、有效期与流量额度。")).toBeTruthy();
-    expect(screen.getByText("密码重置、会话管理及账号停用操作位于「账号安全」")).toBeTruthy();
+    expect(screen.getByText("直接创建登录账号或签发注册邀请，统一管理成员的登录安全、服务方案、有效期与流量额度。")).toBeTruthy();
+    expect(screen.getByText("账号密码重置、两步验证重置、停用与彻底删除均在此页一站完成")).toBeTruthy();
     expect(screen.queryByRole("heading", { level: 3 })).toBeNull();
+    expect(screen.queryByRole("table")).toBeNull();
+    await userEvent.click(screen.getByRole("tab", { name: "用户组" }));
     await screen.findByRole("heading", { name: "暂无用户组" });
     expect(screen.getByText("将账号归入用户组并绑定服务方案，可按组批量分配线路与额度。")).toBeTruthy();
     expect(screen.getAllByRole("button", { name: "新建用户组" })).toHaveLength(1);
@@ -890,7 +899,7 @@ describe("UX layout and loading polish", () => {
 
     for (const [page, emptyTitle, searchLabel, refreshLabel, pointText] of [
       ["services", "暂无服务方案", "搜索服务方案", "刷新服务方案", "调整方案内容将同步更新所有关联成员，个别账号仍支持单独覆盖"],
-      ["users", "暂无用户", "搜索用户", null, "密码重置、会话管理及账号停用操作位于「账号安全」"],
+      ["users", "暂无用户", "搜索用户", "刷新用户", "账号密码重置、两步验证重置、停用与彻底删除均在此页一站完成"],
       ["nodes", "暂无连接端点", "搜索连接端点", "刷新连接端点", "受管服务器之间的中转由「线路」直接引用「监听端点」自动生成，无需在此重复添加"],
       ["legacy-routes", "暂无链路配置", "搜索链路配置", "刷新链路配置", "适用于离线导出配置与历史版本留存；如需下发至线上核心，请使用「转发路径」"],
     ] as const) {
@@ -915,7 +924,7 @@ describe("UX layout and loading polish", () => {
     const serversEmptyView = mountWithFetch(<ServersPage />, () => json([]));
     await screen.findByRole("heading", { name: "添加首台服务器" });
     expect(screen.queryByText("暂无服务器")).toBeNull();
-    expect(screen.getByRole("button", { name: "保存并继续" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "保存并生成部署命令" })).toBeTruthy();
     expect(screen.queryByRole("tab")).toBeNull();
     expect(screen.queryByRole("button", { name: "添加服务器" })).toBeNull();
     expect(
@@ -923,7 +932,7 @@ describe("UX layout and loading polish", () => {
         "仅在控制平面登记主机信息，不会主动连接或修改服务器配置",
       ),
     ).toBeNull();
-    expect(screen.queryByRole("heading", { level: 3 })).toBeNull();
+    expect(screen.getByRole("button", { name: /高级设置：凭据有效期/ })).toBeTruthy();
     serversEmptyView.unmount();
 
     const serversPopulatedView = mountWithFetch(<ServersPage />, (pathname) => {
@@ -959,6 +968,7 @@ describe("UX layout and loading polish", () => {
     });
     await screen.findByRole("heading", { name: "暂无管理操作记录" });
     expect(screen.getByText("核心配置、服务授权、用量重置与账号安全等管理操作将自动留存审计记录。")).toBeTruthy();
+    await user.click(screen.getByRole("tab", { name: "链路配置生成记录" }));
     await screen.findByRole("heading", { name: "还没有配置记录" });
     expect(screen.getByText("校验或生成链路配置后，可随时回看当时的配置内容。")).toBeTruthy();
     expect(screen.queryByRole("table")).toBeNull();
@@ -1022,5 +1032,43 @@ describe("UX layout and loading polish", () => {
       expect(inlineBox?.className).toContain("border-dashed");
       expect(inlineBox?.className).toContain("bg-muted/20");
     }
+  });
+
+  it("renders live Host Agent online status in ServerCard footer once core, listener, and route are all configured", async () => {
+    history.replaceState(null, "", "#servers");
+    mountWithFetch(<ServersPage />, async (pathname) => {
+      if (pathname === "/api/hosts") {
+        return json([
+          { id: "host-online", name: "洛杉矶一区", address: "136.175.83.249", group: "US", tags: [] },
+          { id: "host-stale", name: "法兰克福一区", address: "38.59.228.190", group: "EU", tags: [] },
+        ]);
+      }
+      if (pathname === "/api/core-instances") {
+        return json([
+          { id: "core-us", hostId: "host-online", name: "Xray US", adapterId: "routeweaver/managed-xray", version: "26.10.31-rw1" },
+          { id: "core-eu", hostId: "host-stale", name: "Xray EU", adapterId: "routeweaver/managed-xray", version: "26.10.31-rw1" },
+        ]);
+      }
+      if (pathname === "/api/managed-endpoints") {
+        return json([
+          { id: "ep-us", instanceId: "core-us", name: "US 443", authentication: "principals", boundRoutes: [{ id: "r-us", name: "US Direct" }], connection: { protocol: "vless", host: "us.example", port: 443 } },
+          { id: "ep-eu", instanceId: "core-eu", name: "EU 443", authentication: "principals", boundRoutes: [{ id: "r-eu", name: "EU Direct" }], connection: { protocol: "vless", host: "eu.example", port: 443 } },
+        ]);
+      }
+      if (pathname === "/api/agent/hosts/host-online/state") {
+        return json({ nodeId: "host-online", phase: "online" });
+      }
+      if (pathname === "/api/agent/hosts/host-stale/state") {
+        return json({ nodeId: "host-stale", phase: "offline" });
+      }
+      return json([]);
+    });
+
+    const usCard = (await screen.findByRole("button", { name: "进入服务器 洛杉矶一区" })).closest(".server-card") as HTMLElement;
+    const euCard = (await screen.findByRole("button", { name: "进入服务器 法兰克福一区" })).closest(".server-card") as HTMLElement;
+    await within(usCard).findByText("Agent 在线");
+    await within(euCard).findByText("Agent 连接已中断");
+    expect(screen.queryByText(/查看配置与节点上报/)).toBeNull();
+    expect(within(usCard).queryByText("已就绪")).toBeNull();
   });
 });

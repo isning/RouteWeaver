@@ -427,7 +427,7 @@ function UserEntryTask({
             <EmptyState
               icon={<KeyRound aria-hidden="true" />}
               title="暂无已分配的公开入口"
-              description="为用户分配公开线路或手动添加入口后，可在此查看、轮换或撤销连接凭据。"
+              description="为用户分配公开线路后，可在此查看、轮换或撤销连接凭据。"
             />
           ) : (
             <>
@@ -462,7 +462,7 @@ function UserEntryTask({
                             : g.status === "effective"
                               ? "运行中"
                               : g.publishedRouteId
-                                ? "同步中"
+                                ? "待应用配置"
                                 : "已配置"}
                         </Badge>
                       </div>
@@ -558,7 +558,7 @@ function UserEntryTask({
                               variant="destructive"
                               onClick={() =>
                                 confirm({
-                                  title: `停用分发「${g.name}」？`,
+                                  title: `撤销入口「${g.name}」？`,
                                   description: g.staticPrincipal ? (
                                     <div className="space-y-1.5">
                                       <p>订阅将停用分发。</p>
@@ -578,7 +578,7 @@ function UserEntryTask({
                                       <p>已下载的凭据不会因此从节点撤销。</p>
                                     </div>
                                   ),
-                                  confirmLabel: "停用分发",
+                                  confirmLabel: "撤销入口",
                                   cancelLabel: "\u4FDD\u7559",
                                   destructive: true,
                                   onConfirm: () => {
@@ -590,7 +590,7 @@ function UserEntryTask({
                                 })
                               }
                             >
-                              停用分发
+                              撤销入口
                             </ActionButton>
                           )}
                         </div>

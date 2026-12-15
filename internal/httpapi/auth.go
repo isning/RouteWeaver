@@ -88,8 +88,8 @@ func (h *server) logout(w http.ResponseWriter, r *http.Request) {
 }
 func (h *server) setupMFA(w http.ResponseWriter, r *http.Request) {
 	p := current(r)
-	if p.Bearer || p.Account.Role != "admin" {
-		fail(w, 403, "local administrator session required")
+	if p.Bearer {
+		fail(w, 403, "local browser session required")
 		return
 	}
 	if !h.allowLogin(r) {
@@ -111,8 +111,8 @@ func (h *server) setupMFA(w http.ResponseWriter, r *http.Request) {
 }
 func (h *server) enableMFA(w http.ResponseWriter, r *http.Request) {
 	p := current(r)
-	if p.Bearer || p.Account.Role != "admin" {
-		fail(w, 403, "local administrator session required")
+	if p.Bearer {
+		fail(w, 403, "local browser session required")
 		return
 	}
 	if !h.allowLogin(r) {
@@ -131,5 +131,33 @@ func (h *server) enableMFA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.s.Audit(p.Account.ID, "mfa.enabled", p.Account.ID)
+	h.sessionResponse(w, a, session, token)
+}
+func (h *server) disableMFA(w http.ResponseWriter, r *http.Request) {
+	if !h.localSecuritySession(w, r) {
+		return
+	}
+	p := current(r)
+	if !h.allowLogin(r) {
+		fail(w, 429, "too many MFA attempts; retry later")
+		return
+	}
+	var in struct {
+		CurrentPassword string `json:"currentPassword"`
+		TOTP            string `json:"totp"`
+		Code            string `json:"code"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	code := in.TOTP
+	if code == "" {
+		code = in.Code
+	}
+	a, session, token, e := h.s.DisableMFA(p.Account.ID, p.Session.Digest, in.CurrentPassword, code, time.Now())
+	if e != nil {
+		securityError(w, e)
+		return
+	}
 	h.sessionResponse(w, a, session, token)
 }

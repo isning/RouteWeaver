@@ -1,6 +1,12 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Check, Copy, RotateCw, Terminal } from "lucide-react";
+import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+} from "@/components/ui/accordion";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -29,7 +35,6 @@ import type { HostRecord } from "./types";
 const onboardingSteps = [
   "添加服务器",
   "部署主机 Agent",
-  "配置核心与监听",
 ] as const;
 
 type IssuedHostEnrollment = {
@@ -226,52 +231,60 @@ export function AgentDeploymentGuide({
         </p>
       </div>
 
-      <div className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-sm font-medium">2. 手动凭据与前台命令（备选）</p>
-          <ActionButton
-            type="button"
-            variant="outline"
-            size="sm"
-            leadingIcon={
-              copiedKey === "token" ? (
-                <Check aria-hidden="true" className="size-3.5" />
-              ) : (
-                <Copy aria-hidden="true" className="size-3.5" />
-              )
-            }
-            onClick={() => void copy("token", token)}
-          >
-            {copiedKey === "token" ? "已复制" : "复制令牌"}
-          </ActionButton>
-        </div>
-        <p className="text-xs leading-relaxed text-muted-foreground">
-          适用于非 systemd 容器或手动放置程序的场景：保存令牌至 <code className="font-mono">/etc/routeweaver/agent.token</code>（权限 600）后运行下方前台命令。
-        </p>
-        <div className="grid gap-1.5 text-sm font-medium">
-          <label htmlFor={tokenId}>接入令牌</label>
-          <PasswordInput
-            id={tokenId}
-            revealLabel="接入令牌"
-            value={token}
-            readOnly
-            autoComplete="off"
-          />
-        </div>
-        <CodePreview
-          label="前台启动命令"
-          ariaLabel="Agent 前台启动命令"
-          content={command}
-          wrap
-          copyLabel="复制启动命令"
-          copied={copiedKey === "command"}
-          onCopy={() => void copy("command", command)}
-        />
+      <div className="py-2">
+        <Accordion type="single" collapsible className="w-full">
+          <AccordionItem value="manual-credentials" className="border-b-0">
+            <AccordionTrigger className="py-2 text-sm font-medium">
+              手动凭据与前台运行命令
+            </AccordionTrigger>
+            <AccordionContent className="space-y-3 pt-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  适用于非 systemd 容器或手动放置程序的场景：保存令牌至 <code className="font-mono">/etc/routeweaver/agent.token</code>（权限 600）后运行下方前台命令。
+                </p>
+                <ActionButton
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  leadingIcon={
+                    copiedKey === "token" ? (
+                      <Check aria-hidden="true" className="size-3.5" />
+                    ) : (
+                      <Copy aria-hidden="true" className="size-3.5" />
+                    )
+                  }
+                  onClick={() => void copy("token", token)}
+                >
+                  {copiedKey === "token" ? "已复制" : "复制令牌"}
+                </ActionButton>
+              </div>
+              <div className="grid gap-1.5 text-sm font-medium">
+                <label htmlFor={tokenId}>接入令牌</label>
+                <PasswordInput
+                  id={tokenId}
+                  revealLabel="接入令牌"
+                  value={token}
+                  readOnly
+                  autoComplete="off"
+                />
+              </div>
+              <CodePreview
+                label="前台启动命令"
+                ariaLabel="Agent 前台启动命令"
+                content={command}
+                wrap
+                copyLabel="复制启动命令"
+                copied={copiedKey === "command"}
+                onCopy={() => void copy("command", command)}
+              />
+            </AccordionContent>
+          </AccordionItem>
+        </Accordion>
       </div>
 
       <div className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-sm font-medium">3. 连接状态</p>
+          <p className="text-sm font-medium">2. 连接状态</p>
           {stateQuery.isError ? (
             <ActionButton
               type="button"
@@ -349,7 +362,7 @@ export function AgentDeploymentGuide({
   );
 }
 
-/** Unified 3-step onboarding wizard rendered inline for empty inventory or in a dialog thereafter. */
+/** Streamlined 2-step onboarding wizard rendered inline for empty inventory or in a dialog thereafter. */
 export function ServerOnboardingWizard({
   mode,
   open = true,
@@ -365,15 +378,15 @@ export function ServerOnboardingWizard({
 }) {
   const client = useQueryClient();
   const hostFormId = useId();
-  const enrollFormId = useId();
   const tokenId = useId();
+  const defaultExpiresAt = () => new Date(Date.now() + 7 * 86400000).toISOString();
 
-  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [step, setStep] = useState<1 | 2>(1);
   const [createdHost, setCreatedHost] = useState<HostRecord | null>(null);
   const [issued, setIssued] = useState<IssuedHostEnrollment | null>(null);
+  const [expiresAt, setExpiresAt] = useState<string>(defaultExpiresAt);
 
   const [hostForm] = useForm();
-  const [enrollForm] = useForm();
   const [hostBaseline, setHostBaseline] = useState("");
   const hostValues = useWatch([], { form: hostForm, preserve: true });
   const [dateOpen, setDateOpen] = useState(false);
@@ -381,7 +394,6 @@ export function ServerOnboardingWizard({
 
   const draftHostIdRef = useRef(newID("host"));
   const hostFocusOwnerRef = useRef({});
-  const enrollFocusOwnerRef = useRef({});
   const activeRef = useRef(true);
   const enrollSubmittingRef = useRef(false);
 
@@ -396,15 +408,9 @@ export function ServerOnboardingWizard({
     if (!open || step !== 1) return;
     hostForm.resetFields();
     hostForm.setFieldsValue({});
+    setExpiresAt(defaultExpiresAt());
     setHostBaseline(JSON.stringify(hostForm.getFieldsValue(true)));
   }, [open, step, hostForm]);
-
-  useLayoutEffect(() => {
-    if (!open || step !== 2 || !createdHost || issued) return;
-    enrollForm.setFieldsValue({
-      expiresAt: new Date(Date.now() + 7 * 86400000).toISOString(),
-    });
-  }, [open, step, createdHost, issued, enrollForm]);
 
   const { confirm, confirming } = useDiscardConfirmation(
     mode === "dialog"
@@ -412,8 +418,25 @@ export function ServerOnboardingWizard({
       : "server-onboarding-wizard-inline",
   );
 
+  const enrollMutation = useMutation({
+    mutationFn: async (values: { expiresAt: string; nodeId: string }) => {
+      const response = await post<IssuedHostEnrollment>(
+        "/agent/hosts/enrollments",
+        values,
+      );
+      if (activeRef.current) setIssued(response);
+      return response;
+    },
+    retry: false,
+    networkMode: "always",
+    gcTime: 0,
+    onSettled: () => {
+      if (activeRef.current) enrollSubmittingRef.current = false;
+    },
+  });
+
   const hostMutation = useMutation({
-    mutationFn: (fields: Record<string, unknown>) => {
+    mutationFn: async (fields: Record<string, unknown>) => {
       const value = { ...fields, id: draftHostIdRef.current };
       return saveRecord<HostRecord>("hosts", value, true);
     },
@@ -425,22 +448,13 @@ export function ServerOnboardingWizard({
       onHostRegistered(saved);
       setCreatedHost(saved);
       setStep(2);
-    },
-  });
-
-  const enrollMutation = useMutation({
-    mutationFn: async (values: { expiresAt: string; nodeId: string }) => {
-      const response = await post<IssuedHostEnrollment>(
-        "/agent/hosts/enrollments",
-        values,
-      );
-      if (activeRef.current) setIssued(response);
-    },
-    retry: false,
-    networkMode: "always",
-    gcTime: 0,
-    onSettled: () => {
-      if (activeRef.current) enrollSubmittingRef.current = false;
+      if (!enrollSubmittingRef.current) {
+        enrollSubmittingRef.current = true;
+        enrollMutation.mutate({
+          expiresAt: expiresAt || defaultExpiresAt(),
+          nodeId: saved.id,
+        });
+      }
     },
   });
 
@@ -461,15 +475,13 @@ export function ServerOnboardingWizard({
   );
 
   const agentQuery = useHostAgentState(createdHost?.id ?? "", {
-    enabled: Boolean(open && createdHost && (issued || step === 3)),
+    enabled: Boolean(open && createdHost && issued),
     refetchInterval: (q) =>
       open && step === 2 && issued && q.state.data?.phase !== "online"
         ? 3000
         : false,
   });
   const agentOnline = agentQuery.data?.phase === "online";
-  const agentPhase =
-    agentQuery.data?.phase ?? (issued ? "awaiting-agent" : "unregistered");
   const busy = hostMutation.isPending || enrollMutation.isPending || confirming;
   const submitting = hostMutation.isPending || enrollMutation.isPending;
 
@@ -511,19 +523,30 @@ export function ServerOnboardingWizard({
     onClose?.();
   };
 
+  const retryIssueCredential = () => {
+    if (!createdHost || enrollSubmittingRef.current || enrollMutation.isPending || dateOpen || datePending) {
+      return;
+    }
+    enrollSubmittingRef.current = true;
+    enrollMutation.mutate({
+      expiresAt: expiresAt || defaultExpiresAt(),
+      nodeId: createdHost.id,
+    });
+  };
+
   const stepper = (
     <ol
       aria-label="服务器接入流程"
-      className="grid grid-cols-3 gap-3 text-xs sm:text-sm"
+      className="grid grid-cols-2 gap-3 text-xs sm:text-sm"
     >
       {onboardingSteps.map((title, index) => {
-        const stepNumber = (index + 1) as 1 | 2 | 3;
-        const completed = step > stepNumber;
-        const active = step === stepNumber;
+        const stepNumber = (index + 1) as 1 | 2;
+        const completed = step > stepNumber || (stepNumber === 2 && agentOnline);
+        const active = step === stepNumber && !completed;
         return (
           <li
             key={title}
-            aria-current={active ? "step" : undefined}
+            aria-current={step === stepNumber ? "step" : undefined}
             className={
               active || completed
                 ? "font-medium text-foreground"
@@ -558,7 +581,7 @@ export function ServerOnboardingWizard({
           submitErrorFocusOwner={open && step === 1 ? hostFocusOwnerRef.current : null}
           disabled={hostMutation.isPending || confirming}
           onFinish={(values) => {
-            if (!activeRef.current || hostMutation.isPending || confirming) {
+            if (!activeRef.current || hostMutation.isPending || confirming || dateOpen || datePending) {
               return;
             }
             hostMutation.mutate(values);
@@ -601,6 +624,30 @@ export function ServerOnboardingWizard({
               />
             </AppField>
           </div>
+          <Accordion type="single" collapsible className="w-full rounded-lg border px-4">
+            <AccordionItem value="advanced-ttl" className="border-b-0">
+              <AccordionTrigger className="py-3 text-sm font-medium">
+                高级设置：凭据有效期（默认 7 天）
+              </AccordionTrigger>
+              <AccordionContent className="space-y-2 pb-4">
+                <div className="grid gap-1.5 text-sm font-medium">
+                  <label>凭据到期时间</label>
+                  <PolicyDateInput
+                    value={expiresAt}
+                    allowClear={false}
+                    onChange={(next) => {
+                      if (next) setExpiresAt(next);
+                    }}
+                    onOpenChange={setDateOpen}
+                    onPendingChange={setDatePending}
+                  />
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  默认签发 7 天有效的一次性主机接入凭据，可在到期前随时重新接入轮换。
+                </p>
+              </AccordionContent>
+            </AccordionItem>
+          </Accordion>
         </AppForm>
       )}
 
@@ -619,49 +666,43 @@ export function ServerOnboardingWizard({
           </div>
 
           {!issued ? (
-            <AppForm<{ expiresAt: string }>
-              id={enrollFormId}
-              form={enrollForm}
-              submitErrorFocusOwner={open && step === 2 && !issued ? enrollFocusOwnerRef.current : null}
-              disabled={enrollMutation.isPending}
-              onFinish={(values) => {
-                if (
-                  !activeRef.current ||
-                  enrollSubmittingRef.current ||
-                  issued ||
-                  dateOpen ||
-                  datePending
-                ) {
-                  return;
-                }
-                enrollSubmittingRef.current = true;
-                enrollMutation.mutate({
-                  expiresAt: values.expiresAt,
-                  nodeId: createdHost.id,
-                });
-              }}
-            >
+            <div className="space-y-3">
               <ErrorNotice error={enrollMutation.error} />
-              <p className="text-sm text-muted-foreground">
-                为「{createdHost.name}」签发一次性主机接入凭据，随后在服务器保存令牌并启动 Agent。
-              </p>
-              <AppField
-                name="expiresAt"
-                label="凭据到期时间"
-                rules={[{ required: true }]}
-              >
-                <PolicyDateInput
-                  allowClear={false}
-                  onOpenChange={setDateOpen}
-                  onPendingChange={setDatePending}
-                />
-              </AppField>
-            </AppForm>
+              {enrollMutation.isPending ? (
+                <p role="status" className="text-sm text-muted-foreground">
+                  正在自动签发主机接入凭据并生成部署命令…
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  <p className="text-sm text-muted-foreground">
+                    服务器「{createdHost.name}」已保存，但自动签发接入凭据未完成。可点击下方按钮重试签发，或稍后在服务器详情中接入。
+                  </p>
+                  <div className="grid gap-1.5 text-sm font-medium">
+                    <label>凭据到期时间</label>
+                    <PolicyDateInput
+                      value={expiresAt}
+                      allowClear={false}
+                      onChange={(next) => {
+                        if (next) setExpiresAt(next);
+                      }}
+                      onOpenChange={setDateOpen}
+                      onPendingChange={setDatePending}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
           ) : (
             <div className="space-y-4">
-              <Notice tone="success" title="接入凭据已创建">
-                每台服务器只需接入一次 Agent，后续添加核心无需重新接入
-              </Notice>
+              {agentOnline ? (
+                <Notice tone="success" title="主机 Agent 已在线就绪">
+                  现在可直接添加受管核心（sing-box 或 Xray）并创建监听端点。
+                </Notice>
+              ) : (
+                <Notice tone="success" title="接入凭据已创建">
+                  每台服务器只需接入一次 Agent，后续添加核心无需重新接入
+                </Notice>
+              )}
               <AgentDeploymentGuide
                 hostId={createdHost.id}
                 scope={issued.scope}
@@ -669,60 +710,10 @@ export function ServerOnboardingWizard({
                 tokenId={tokenId}
               />
               <p className="text-xs text-muted-foreground">
-                继续或离开后将清除此页显示的接入令牌，请先保存到对应服务器。
+                离开此页后将清除显示的接入令牌，请先在目标服务器执行命令或保存令牌。
               </p>
             </div>
           )}
-        </div>
-      )}
-
-      {step === 3 && createdHost && (
-        <div className="space-y-4">
-          <div className="divide-y rounded-lg border bg-card">
-            <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm">
-              <span className="text-muted-foreground">服务器</span>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="font-medium text-foreground">
-                  {createdHost.name}
-                </span>
-                <span className="font-mono text-xs text-muted-foreground">
-                  {createdHost.address}
-                </span>
-                <Badge variant="secondary" className="font-normal">
-                  已保存
-                </Badge>
-              </div>
-            </div>
-            <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm">
-              <span className="text-muted-foreground">主机 Agent</span>
-              <div className="flex flex-wrap items-center gap-2">
-                <Badge variant="outline" className="gap-1.5 font-normal">
-                  <span
-                    aria-hidden="true"
-                    className={`size-1.5 rounded-full ${
-                      agentPhase === "online"
-                        ? "bg-success"
-                        : agentPhase === "unregistered"
-                          ? "bg-muted-foreground/50"
-                          : "bg-warning"
-                    }`}
-                  />
-                  {hostAgentPhases[agentPhase]}
-                </Badge>
-                {agentQuery.data?.platform && (
-                  <Badge variant="outline" className="font-mono text-[11px]">
-                    {agentQuery.data.platform}
-                  </Badge>
-                )}
-              </div>
-            </div>
-          </div>
-
-          <p className="text-sm leading-relaxed text-muted-foreground">
-            {agentOnline
-              ? "主机 Agent 已就绪。可立即添加受管核心（受管 sing-box 或受管 Xray），下发配置并创建监听端点。"
-              : "服务器已保存并签发接入凭据。可先添加受管核心实例草稿，待主机 Agent 连接上线后下发应用。"}
-          </p>
         </div>
       )}
     </>
@@ -730,11 +721,7 @@ export function ServerOnboardingWizard({
 
   const footer =
     step === 1 ? (
-      <div
-        className={`flex w-full flex-wrap items-center gap-2 ${
-          mode === "dialog" ? "justify-end" : "justify-end"
-        }`}
-      >
+      <div className="flex w-full flex-wrap items-center justify-end gap-2">
         {mode === "dialog" && (
           <ActionButton
             type="button"
@@ -749,55 +736,33 @@ export function ServerOnboardingWizard({
           type="submit"
           form={hostFormId}
           variant="default"
-          pending={hostMutation.isPending}
-          disabled={confirming}
+          pending={hostMutation.isPending || enrollMutation.isPending}
+          disabled={confirming || dateOpen || datePending}
         >
-          保存并继续
+          保存并生成部署命令
           <ArrowRight aria-hidden="true" className="size-4" />
         </ActionButton>
       </div>
-    ) : step === 2 ? (
-      !issued ? (
-        <div className="flex w-full flex-wrap items-center justify-between gap-2">
-          <ActionButton
-            type="button"
-            variant="ghost"
-            disabled={enrollMutation.isPending}
-            onClick={() => finishToHost("overview")}
-          >
-            稍后接入，进入服务器
-          </ActionButton>
-          <ActionButton
-            type="submit"
-            form={enrollFormId}
-            variant="default"
-            disabled={dateOpen || datePending}
-            pending={enrollMutation.isPending}
-          >
-            创建接入凭据
-          </ActionButton>
-        </div>
-      ) : (
-        <div className="flex w-full flex-wrap items-center justify-between gap-2">
-          <ActionButton
-            type="button"
-            variant="outline"
-            onClick={() => finishToHost("overview")}
-          >
-            {agentOnline ? "进入服务器概览" : "暂不等待，进入服务器"}
-          </ActionButton>
-          <ActionButton
-            type="button"
-            variant="default"
-            onClick={() => {
-              setIssued(null);
-              setStep(3);
-            }}
-          >
-            {agentOnline ? "下一步：配置核心" : "继续下一步"}
-          </ActionButton>
-        </div>
-      )
+    ) : !issued ? (
+      <div className="flex w-full flex-wrap items-center justify-between gap-2">
+        <ActionButton
+          type="button"
+          variant="ghost"
+          disabled={enrollMutation.isPending}
+          onClick={() => finishToHost("overview")}
+        >
+          稍后接入，进入服务器
+        </ActionButton>
+        <ActionButton
+          type="button"
+          variant="default"
+          disabled={dateOpen || datePending}
+          pending={enrollMutation.isPending}
+          onClick={retryIssueCredential}
+        >
+          重新签发部署凭据
+        </ActionButton>
+      </div>
     ) : (
       <div className="flex w-full flex-wrap items-center justify-between gap-2">
         <ActionButton
@@ -805,14 +770,14 @@ export function ServerOnboardingWizard({
           variant="outline"
           onClick={() => finishToHost("overview")}
         >
-          进入服务器概览
+          {agentOnline ? "进入服务器概览" : "暂不等待，进入服务器"}
         </ActionButton>
         <ActionButton
           type="button"
-          variant="default"
+          variant={agentOnline ? "default" : "outline"}
           onClick={() => finishToHost("add-core")}
         >
-          添加第一个核心
+          {agentOnline ? "立即添加核心" : "先去添加核心"}
         </ActionButton>
       </div>
     );
@@ -828,11 +793,7 @@ export function ServerOnboardingWizard({
         </div>
         <div className="space-y-6 p-5 sm:p-8">
           <h2 className="text-xl font-semibold tracking-tight">
-            {step === 1
-              ? "添加首台服务器"
-              : step === 2
-                ? "部署主机 Agent"
-                : "配置核心与监听"}
+            {step === 1 ? "添加首台服务器" : "部署主机 Agent"}
           </h2>
           {stepBody}
           <div className="border-t pt-5">{footer}</div>

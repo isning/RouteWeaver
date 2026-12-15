@@ -113,7 +113,7 @@ for (const existing of [false, true])
         if (url === "/api/services") return json([plan]);
         if (url === "/api/user-groups") return json(existing ? [saved] : []);
         if (
-          ["/api/published-routes", "/api/invites", "/api/rates"].includes(url)
+          ["/api/published-routes", "/api/invites", "/api/rates", "/api/admin/accounts"].includes(url)
         )
           return json([]);
         if (url.startsWith("/api/access-policy/edit-context/group/"))
@@ -147,6 +147,7 @@ for (const existing of [false, true])
     await act(async () => {
       await vi.dynamicImportSettled();
     });
+    await owner.click(() => screen.findByRole("tab", { name: "用户组" }));
     await owner.click(() =>
       screen.findByRole("button", {
         name: existing ? "编辑 Saved team" : "新建用户组",

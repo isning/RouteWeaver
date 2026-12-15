@@ -13,6 +13,7 @@ import { RotateCw as ReloadOutlined } from "lucide-react";
 import { useState } from "react";
 import { request } from "./api";
 import { EmptyState, QueryState, Section } from "./components";
+import { ResourceHistory } from "./ResourceHistory";
 import { DataTable } from "./DataTable";
 import { bytesLabel, dateLabel } from "./model";
 import {
@@ -45,7 +46,7 @@ export function NodeObservation({
   const query = useQuery({
     queryKey: ["node-observation", host.id],
     queryFn: () => request<NodeObservationView>(observationPath(host.id)),
-    refetchInterval: 30000,
+    refetchInterval: 15000,
   });
   const [config, setConfig] = useState<NodeObservationView | null>(null);
   const [measurement, setMeasurement] = useState<{
@@ -121,9 +122,9 @@ export function NodeObservation({
                   }
                 />
                 <Metric
-                  label="可用内存"
-                  value={exactBytes(sample.metrics.memoryAvailableBytes)}
-                  detail={`共 ${exactBytes(sample.metrics.memoryTotalBytes)}`}
+                  label="已用内存 / 总内存"
+                  value={`${exactBytes(Math.max(0, sample.metrics.memoryTotalBytes - sample.metrics.memoryAvailableBytes))} / ${exactBytes(sample.metrics.memoryTotalBytes)}`}
+                  detail={`可用 ${exactBytes(sample.metrics.memoryAvailableBytes)}`}
                 />
                 <Metric
                   label="负载（1 / 5 / 15 分钟）"
@@ -147,6 +148,9 @@ export function NodeObservation({
               {!currentSample && <p className="text-sm text-muted-foreground">
                 无法确认这些数据反映最近 15 分钟的情况，请刷新后再查看。
               </p>}
+              {data && Boolean(sample || data.config.observerKind === "host-agent" || data.config.observerInstanceId) && (
+                <ResourceHistory key={host.id} nodeId={host.id} latest={sample} />
+              )}
               <Accordion type="multiple" defaultValue={[]} className="w-full">
                 {[
                   {

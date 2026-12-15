@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Public App navigation and real controls; synthetic HTTP only, no authenticator.
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import {
   act,
   cleanup,
@@ -13,6 +13,10 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { UIProviders } from "./ui-patterns/providers";
 import App from "./App";
+
+beforeAll(async () => {
+  await Promise.all([import("./AccountSecurity"), import("./Admin")]);
+});
 
 const json = (value: unknown) =>
   new Response(JSON.stringify(value), {
@@ -148,11 +152,15 @@ function mountTask(sessionCurrent = true) {
     },
   };
 }
+async function openTab(name: "基本资料" | "登录与两步验证" | "活跃会话与隐私") {
+  await userEvent.click(await screen.findByRole("tab", { name }));
+}
 async function setup(task: ReturnType<typeof mountTask>) {
+  await openTab("登录与两步验证");
   fireEvent.change(await screen.findByLabelText("验证当前账号密码"), {
     target: { value: "synthetic-password" },
   });
-  fireEvent.click(screen.getByRole("button", { name: "设置二次验证" }));
+  fireEvent.click(screen.getByRole("button", { name: "设置两步验证" }));
   await waitFor(() => expect(task.writes).toContain("/api/auth/mfa/setup"));
 }
 async function navigate(hash: string) {
@@ -166,10 +174,11 @@ const disabled = (name: string) =>
 
 it("does not start a replacement MFA setup after leaving and returning while the first setup is unresolved", async () => {
   const { writes, pending } = mountTask();
+  await openTab("登录与两步验证");
   fireEvent.change(await screen.findByLabelText("验证当前账号密码"), {
     target: { value: "synthetic-password" },
   });
-  fireEvent.click(screen.getByRole("button", { name: "设置二次验证" }));
+  fireEvent.click(screen.getByRole("button", { name: "设置两步验证" }));
   await waitFor(() => expect(writes).toEqual(["/api/auth/mfa/setup"]));
   await act(async () => {
     location.hash = "#activity";
@@ -181,14 +190,15 @@ it("does not start a replacement MFA setup after leaving and returning while the
     fireEvent(window, new HashChangeEvent("hashchange"));
   });
   await screen.findByRole("heading", { name: "账号安全" });
-  await screen.findByRole("heading", { name: "管理员二次验证" });
+  await openTab("登录与两步验证");
+  await screen.findByRole("heading", { name: "两步验证" });
   // The user may return to a pending/recovery task. If setup is offered again,
   // using it must not replace the server's one pending secret before settlement.
   const password = screen.queryByLabelText("验证当前账号密码");
   if (password) {
     await act(async () => {
       fireEvent.change(password, { target: { value: "synthetic-password" } });
-      fireEvent.click(screen.getByRole("button", { name: "设置二次验证" }));
+      fireEvent.click(screen.getByRole("button", { name: "设置两步验证" }));
     });
   }
   try {
@@ -209,10 +219,16 @@ it("does not start a replacement MFA setup after leaving and returning while the
 
 it("blocks password, session and account changes while MFA setup is pending, including after an unchanged false MFA read", async () => {
   const task = mountTask();
+  fireEvent.change(await screen.findByLabelText("显示名称"), {
+    target: { value: "Modified Display Name" },
+  });
   await setup(task);
   expect(disabled("修改密码")).toBe(true);
+  await openTab("基本资料");
+  expect(disabled("保存资料")).toBe(true);
+  await openTab("活跃会话与隐私");
   expect(disabled("退出其他所有会话")).toBe(true);
-  expect(disabled("管理 Target")).toBe(true);
+  await openTab("登录与两步验证");
   expect(disabled("查看当前状态")).toBe(true);
   const record = JSON.parse(
     sessionStorage.getItem("routeweaver.security-recovery.v1:synthetic-admin")!,
@@ -230,7 +246,7 @@ it("blocks password, session and account changes while MFA setup is pending, inc
   });
   await waitFor(() => expect(task.reads).toBeGreaterThan(before));
   expect(disabled("查看当前状态")).toBe(true);
-  expect(disabled("设置二次验证")).toBe(true);
+  expect(disabled("设置两步验证")).toBe(true);
   expect(
     screen.queryByRole("button", { name: "已查看状态，关闭提醒" }),
   ).toBeNull();
@@ -250,26 +266,29 @@ it.each(["same actor rotation", "A to B to A"])(
       await act(async () => {
         fireEvent(window, new Event("online"));
       });
-      await waitFor(() => expect(disabled("设置二次验证")).toBe(false));
-      expect(screen.queryByText("正在提交安全操作")).toBeNull();
+      await waitFor(() => expect(screen.queryByText("正在提交安全操作")).toBeNull());
+      await openTab("登录与两步验证");
+      await waitFor(() => expect(disabled("设置两步验证")).toBe(false));
     }
     task.setActor("synthetic-admin", "synthetic-rotated");
     await act(async () => {
       fireEvent(window, new Event("online"));
     });
     await screen.findByText("正在提交安全操作");
-    expect(disabled("设置二次验证")).toBe(true);
+    if (kind === "A to B to A") await openTab("登录与两步验证");
+    expect(disabled("设置两步验证")).toBe(true);
     expect(disabled("查看当前状态")).toBe(true);
     await task.settle();
     await screen.findByText("安全操作结果尚未确认");
     expect(screen.queryByLabelText("验证器设置密钥")).toBeNull();
-    expect(disabled("设置二次验证")).toBe(true);
+    expect(disabled("设置两步验证")).toBe(true);
     expect(task.writes).toEqual(["/api/auth/mfa/setup"]);
   },
 );
 
-it("blocks MFA through both account security and settings while password change is unresolved", async () => {
+it("blocks MFA and cross-account actions across account security and users management while password change is unresolved", async () => {
   const task = mountTask();
+  await openTab("登录与两步验证");
   fireEvent.change(await screen.findByLabelText("当前密码", { exact: true }), {
     target: { value: "synthetic-old-password" },
   });
@@ -281,20 +300,19 @@ it("blocks MFA through both account security and settings while password change 
   });
   fireEvent.click(screen.getByRole("button", { name: "修改密码" }));
   await waitFor(() => expect(task.writes).toEqual(["/api/auth/password"]));
-  expect(disabled("设置二次验证")).toBe(true);
-  await navigate("settings");
+  expect(disabled("设置两步验证")).toBe(true);
+  await navigate("users");
   fireEvent.click(
     await screen.findByRole("button", { name: "放弃修改并离开" }),
   );
-  await waitFor(() =>
-    expect(
-      (screen.getByRole("tab", { name: "账号安全" }) as HTMLButtonElement)
-        .disabled,
-    ).toBe(false),
-  );
-  await userEvent.click(screen.getByRole("tab", { name: "账号安全" }));
+  await screen.findByRole("heading", { name: "用户管理" });
+  await screen.findByRole("button", { name: "管理 Target" });
+  expect(disabled("管理 Target")).toBe(true);
+  expect(disabled("新建账号")).toBe(true);
+  await navigate("account-security");
+  await openTab("登录与两步验证");
   await screen.findByLabelText("验证当前账号密码");
-  expect(disabled("设置二次验证")).toBe(true);
+  expect(disabled("设置两步验证")).toBe(true);
   expect(disabled("查看当前状态")).toBe(true);
   const before = task.reads;
   task.setActor("synthetic-admin", "synthetic-password-rotation");
@@ -303,7 +321,7 @@ it("blocks MFA through both account security and settings while password change 
     csrfToken: "synthetic-password-rotation",
   });
   await waitFor(() => expect(task.reads).toBeGreaterThan(before));
-  await waitFor(() => expect(disabled("设置二次验证")).toBe(false));
+  await waitFor(() => expect(disabled("设置两步验证")).toBe(false));
   expect(task.writes).toEqual(["/api/auth/password"]);
 });
 
@@ -324,9 +342,10 @@ it("keeps an unresolved enable blocked after navigation and a false status read,
   await navigate("activity");
   await screen.findByRole("heading", { name: "操作审计" });
   await navigate("account-security");
+  await openTab("登录与两步验证");
   await screen.findByLabelText("验证当前账号密码");
   expect(screen.queryByLabelText("验证器设置密钥")).toBeNull();
-  expect(disabled("设置二次验证")).toBe(true);
+  expect(disabled("设置两步验证")).toBe(true);
   await act(async () => {
     fireEvent(window, new Event("online"));
   });
@@ -334,23 +353,24 @@ it("keeps an unresolved enable blocked after navigation and a false status read,
   await task.settle(1, {});
   await screen.findByText("安全操作结果尚未确认");
   expect(disabled("修改密码")).toBe(true);
-  expect(disabled("设置二次验证")).toBe(true);
+  expect(disabled("设置两步验证")).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "查看当前状态" }));
   await screen.findByText(
     "当前账号未启用二次验证。当前状态不能确认上次设置或启用操作是否结束。",
   );
-  expect(disabled("设置二次验证")).toBe(true);
+  expect(disabled("设置两步验证")).toBe(true);
   expect(task.writes).toEqual(["/api/auth/mfa/setup", "/api/auth/mfa/enable"]);
 });
 
 it("does not send MFA setup when the shared recovery record cannot be saved", async () => {
   const task = mountTask();
+  await openTab("登录与两步验证");
   const password = await screen.findByLabelText("验证当前账号密码");
   vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
     throw new Error("synthetic storage failure");
   });
   fireEvent.change(password, { target: { value: "synthetic-password" } });
-  fireEvent.click(screen.getByRole("button", { name: "设置二次验证" }));
+  fireEvent.click(screen.getByRole("button", { name: "设置两步验证" }));
   await screen.findAllByText(
     "无法保存安全操作记录，本次尚未提交。请检查浏览器会话存储。",
   );
@@ -361,6 +381,7 @@ it.each([true, false])(
   "reconciles detached session revocation without confusing current=%s with another session",
   async (current) => {
     const task = mountTask(current);
+    await openTab("活跃会话与隐私");
     fireEvent.click(
       await screen.findByRole("button", {
         name: current ? "退出当前会话" : "退出此会话",
@@ -402,6 +423,7 @@ it.each([true, false])(
 
 it("recovers recordless storage failure only after explicitly rechecking restored storage", async () => {
   const task = mountTask();
+  await openTab("登录与两步验证");
   const password = await screen.findByLabelText("验证当前账号密码");
   const storage = vi
     .spyOn(Storage.prototype, "setItem")
@@ -409,15 +431,15 @@ it("recovers recordless storage failure only after explicitly rechecking restore
       throw new Error("synthetic storage failure");
     });
   fireEvent.change(password, { target: { value: "synthetic-password" } });
-  fireEvent.click(screen.getByRole("button", { name: "设置二次验证" }));
+  fireEvent.click(screen.getByRole("button", { name: "设置两步验证" }));
   await screen.findAllByText(
     "无法保存安全操作记录，本次尚未提交。请检查浏览器会话存储。",
   );
   expect(task.writes).toEqual([]);
   storage.mockRestore();
-  expect(disabled("设置二次验证")).toBe(true);
+  expect(disabled("设置两步验证")).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "重新检查操作记录" }));
-  await waitFor(() => expect(disabled("设置二次验证")).toBe(false));
+  await waitFor(() => expect(disabled("设置两步验证")).toBe(false));
   await setup(task);
   await task.settle();
   await screen.findByLabelText("验证器验证码");
@@ -447,7 +469,8 @@ it("rechecks an unreadable record without erasing restored unknown MFA metadata"
   sessionStorage.setItem(key, JSON.stringify(record));
   fireEvent.click(screen.getByRole("button", { name: "重新检查操作记录" }));
   await screen.findByText("安全操作结果尚未确认");
-  expect(disabled("设置二次验证")).toBe(true);
+  await openTab("登录与两步验证");
+  expect(disabled("设置两步验证")).toBe(true);
   expect(disabled("查看当前状态")).toBe(false);
   expect(screen.queryByRole("button", { name: "重新检查操作记录" })).toBeNull();
   expect(sessionStorage.getItem(key)).toBe(JSON.stringify(record));

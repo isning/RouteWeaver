@@ -441,6 +441,17 @@ export function ServerRoutesPage({
           </ActionButton>
         }
       />
+      <Notice
+        tone="info"
+        title="高级 / 旧版转发路径视图"
+        action={
+          <ActionButton asChild variant="outline" size="sm">
+            <a href="#published-routes">前往「线路」</a>
+          </ActionButton>
+        }
+      >
+        当前页面为高级 / 旧版底层转发路径管理视图，适用于历史路径维护或底层配置排查。日常新增、组合与下发线路推荐使用「线路」工作流。
+      </Notice>
       <ErrorNotice error={editError} />
       {entryLoading && <p role="status" className="text-sm text-muted-foreground">正在读取入口监听…</p>}
       {entryRetry && <ActionButton variant="outline" onClick={() => setRequestedEntry(entryRetry)}>重新读取入口</ActionButton>}

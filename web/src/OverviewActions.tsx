@@ -218,12 +218,16 @@ export function OverviewActions({
     for (const query of queries)
       if (query.isError || query.isPaused) void query.refetch();
   };
+  const showAttention =
+    items.length > 0 || unavailable || Boolean(summary.data?.partial);
   return (
     <div className="space-y-3">
-      {(items.length > 0 ||
-        unavailable ||
-        loading ||
-        summary.data?.partial) && (
+      {loading && !showAttention && (
+        <span role="status" className="sr-only">
+          正在读取待办…
+        </span>
+      )}
+      {showAttention && (
         <section
           aria-labelledby="home-attention"
           className={cn("overflow-hidden rounded-lg border bg-card text-card-foreground", items.length > 0 && "border-warning/35")}
@@ -236,14 +240,6 @@ export function OverviewActions({
               </span>
             </h2>
           </div>
-          {loading && (
-            <p
-              role="status"
-              className="px-5 py-3 text-sm text-muted-foreground"
-            >
-              正在读取待办…
-            </p>
-          )}
           {(unavailable || summary.data?.partial) && (
             <div
               role="status"
@@ -289,13 +285,15 @@ export function OverviewActions({
                       {item.description}
                     </p>
                   </div>
-                  <ActionButton
-                    size="sm"
-                    variant="outline"
-                    onClick={() => navigate(item.href)}
-                  >
-                    {item.label}
-                  </ActionButton>
+                  {item.href !== "#overview" && (
+                    <ActionButton
+                      size="sm"
+                      variant="outline"
+                      onClick={() => navigate(item.href)}
+                    >
+                      {item.label}
+                    </ActionButton>
+                  )}
                 </li>
               );
             })}
@@ -331,12 +329,14 @@ export function OverviewActions({
         go={go}
       />
       {drafts.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-          <FilePenLine aria-hidden="true" className="size-4" />
-          <span>{drafts.length} 份草稿</span>
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-5 py-3 text-sm">
+          <div className="flex items-center gap-2.5 text-muted-foreground">
+            <FilePenLine aria-hidden="true" className="size-4 shrink-0" />
+            <span>有 {drafts.length} 份尚未发布的分流配置草稿</span>
+          </div>
           <ActionButton
             size="sm"
-            variant="ghost"
+            variant="outline"
             onClick={() =>
               go(
                 drafts.length === 1

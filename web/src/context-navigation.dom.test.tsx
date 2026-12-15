@@ -65,15 +65,16 @@ it.each(["loaded", "failed"] as const)(
         </UIProviders>
       </QueryClientProvider>,
     );
+    await userEvent.click(screen.getByRole("tab", { name: "登录与两步验证" }));
     const password = screen.getByLabelText("新密码", { exact: true });
     fireEvent.change(password, {
       target: { value: "synthetic-unsaved-password" },
     });
     const region = screen.getByRole("region", {
-      name: "管理员二次验证设置",
+      name: "两步验证设置",
     });
     expect(
-      within(region).getByRole("status", { name: "正在加载二次验证设置" }),
+      within(region).getByRole("status", { name: "正在加载两步验证设置" }),
     ).toBeTruthy();
     await act(async () => {
       if (outcome === "loaded")

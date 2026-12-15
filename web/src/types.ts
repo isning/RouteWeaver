@@ -69,10 +69,21 @@ export interface Validation {
   revision?: Revision;
   nativeChecked?: boolean;
 }
+export interface AdminAccount {
+  id: string;
+  name: string;
+  username: string;
+  role: string;
+  mfaEnabled?: boolean;
+  disabled: boolean;
+  retired: boolean;
+  passwordChangeRequired?: boolean;
+}
 export interface Session {
   user: {
     id: string;
     name: string;
+    username?: string;
     role: string;
     mfaEnabled?: boolean;
     passwordChangeRequired?: boolean;

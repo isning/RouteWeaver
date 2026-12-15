@@ -28,7 +28,7 @@ function mountRead(hash: string, endpoint: string, result: unknown, role = "admi
     "/api/me/insights": {daily: [], routes: [], admission: {available: false}, limits: {}},
     "/api/me/subscription-fetches": {items: [], limit: 100, windowDays: 14},
     "/api/me/output-usage": {complete: true, period: "current-cycle", outputs: [], unattributedRawBytes: 0},
-    "/api/admin/announcements": [], "/api/me/profiles": [], "/api/me/outputs": [],
+    "/api/admin/announcements": [], "/api/me/profiles": [], "/api/me/outputs": [], "/api/me/subscription-fetch-privacy": { newIpAlertEnabled: false },
   };
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method && init.method !== "GET") { state.unexpected.push(`${init.method} ${url}`); throw new Error("Read-only case"); }
@@ -47,7 +47,7 @@ function mountRead(hash: string, endpoint: string, result: unknown, role = "admi
 }
 
 it.each([
-  { hash: "account-security", endpoint: "/api/admin/accounts", section: "账号恢复与退役", empty: "没有账号记录。", result: [{ id: "recovered", name: "Recovered account", username: "recovered", role: "user", disabled: false, retired: false }], visible: "Recovered account", tab: "" },
+  { hash: "account-security", endpoint: "/api/auth/sessions", section: "登录会话", empty: "没有有效会话。", result: [{ id: "sess-1", current: true, expiresAt: "2027-01-01T00:00:00Z" }], visible: "当前会话", tab: "活跃会话与隐私" },
   { hash: "activity", endpoint: "/api/audit", section: "操作审计", empty: "暂无管理操作记录", result: [{ id: "audit-1", actorId: "admin", action: "fleet.stop.queued", targetId: "batch/core", at: "2026-11-01T10:00:00Z" }], visible: "batch/core", tab: "" },
   { hash: "notifications", endpoint: "/api/admin/notifications/outbox", section: "通知发送记录", empty: "暂无发送记录", result: [{ eventId: "delivery-1", title: "Recovered delivery", channel: "email", status: "failed", attempts: 1, lastError: "SMTP unavailable", createdAt: "2026-11-01T10:00:00Z" }], visible: "Recovered delivery", tab: "发送记录" },
 ])("recovers the $section secondary list without presenting pending or failed reads as empty", async ({ hash, endpoint, section, empty, result, visible, tab }) => {
@@ -70,8 +70,9 @@ it.each([
     expect(region.getByText("提交核心停止")).toBeTruthy();
     const row = region.getByText(visible).closest("tr")!;
     await userEvent.click(within(row).getByRole("button", { name: "展开详情" }));
+    expect(within(row).getByText("admin")).toBeTruthy();
     expect(region.getByText("操作代码：fleet.stop.queued")).toBeTruthy();
-    expect(region.getByText("操作者账号：admin")).toBeTruthy();
+    expect(region.getByText("操作者标识：admin")).toBeTruthy();
   }
   expect(task.state.reads).toBe(2); expect(task.state.unexpected).toEqual([]);
 });

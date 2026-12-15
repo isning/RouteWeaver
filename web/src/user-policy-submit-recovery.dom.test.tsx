@@ -127,6 +127,7 @@ it("returns an invalid personal service preview to its choice while retaining th
           "/api/services",
           "/api/rates",
           "/api/user-groups",
+          "/api/admin/accounts",
         ].includes(url)
       )
         return json([]);
@@ -164,9 +165,8 @@ it("returns an invalid personal service preview to its choice while retaining th
   });
   owner.assertActive();
   await owner.click(() =>
-    screen.findByRole("button", { name: "更多操作 Alice" }),
+    screen.findByRole("button", { name: "授权与续期" }),
   );
-  await owner.click(() => screen.getByRole("menuitem", { name: "授权与续期" }));
   await screen.findByLabelText("开通时间");
   owner.assertActive();
   const ui = within(screen.getByRole("dialog", { name: "Alice 的服务授权" }));
@@ -239,9 +239,8 @@ it("returns an invalid personal service preview to its choice while retaining th
   );
   owner.assertActive();
   await owner.click(() =>
-    screen.getByRole("button", { name: "更多操作 Alice" }),
+    screen.getByRole("button", { name: "授权与续期" }),
   );
-  await owner.click(() => screen.getByRole("menuitem", { name: "授权与续期" }));
   await screen.findByLabelText("开通时间");
   owner.assertActive();
   const fresh = within(

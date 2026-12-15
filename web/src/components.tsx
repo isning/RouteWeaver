@@ -6,7 +6,6 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
-import { Button } from "@/components/ui/button";
 import { ActionButton } from "@/ui-patterns/actions";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -117,7 +116,7 @@ export function QueryState({ loading, paused, loadingLayout = "summary", error, 
   retry?: () => void;
   children: ReactNode;
 }) {
-  if (error) return <Notice tone="error" title="暂时无法加载" action={retry && <Button type="button" variant="outline" onClick={retry}><RotateCw aria-hidden="true" />重试</Button>}>{error.message}</Notice>;
+  if (error) return <Notice tone="error" title="暂时无法加载" action={retry && <ActionButton variant="outline" leadingIcon={<RotateCw aria-hidden="true" />} onClick={retry}>重试</ActionButton>}>{error.message}</Notice>;
   if (loading && paused) return <Notice tone="info" title="等待网络连接">连接恢复后将继续加载。</Notice>;
   if (loading) return <LoadingState layout={loadingLayout} />;
   return <>{children}</>;

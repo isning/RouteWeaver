@@ -1,11 +1,12 @@
 import { NumericInput } from "@/ui-patterns/numeric-input";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { ScrollableTabsList } from "@/ui-patterns/scrollable-tabs-list";
+import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs";
 import { DataTable } from "./DataTable";
 import { Accordion, AccordionItem, AccordionTrigger, AccordionContent } from "@/components/ui/accordion";
 import { TaskSheet, useTaskReturnFocus } from "@/ui-patterns/task-overlays";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
-import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Switch } from "@/components/ui/switch";
 import { Notice } from "@/ui-patterns/notice";
@@ -13,13 +14,13 @@ import { ChoiceSelect, MultiChoice } from "@/ui-patterns/choice-select";
 import { ActionButton } from "@/ui-patterns/actions";
 import { useConfirm, type ConfirmationHandle } from "@/ui-patterns/confirmations";
 import { useForm, AppField, AppForm, type AppFormSubmitHandle } from "@/ui-patterns/form";
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { flushSync } from "react-dom";
 import { ByteQuantityInput } from "./ByteQuantityInput";
 import { PolicyDateInput } from "./PolicyDateInput";
 import { isPolicyTimestamp } from "./policy-date-model";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { APIError, post, request } from "./api";
+import { post, request } from "./api";
 import { dateLabel } from "./model";
 import type { Entitlement, Service, UserRecord } from "./types";
 import type { EntitlementPolicyEditContext, NamedRecord } from "./access-policy-model";
@@ -27,23 +28,24 @@ import { loadEntitlementPolicyEditContext } from "./service-policy-edit";
 import { revealFocusedDrawerControl, revealFocusedDrawerControlAfterAccordionOpen, revealFocusedUsageResetControl } from "./drawer-control-visibility";
 import { PolicySummary, usePolicyChange } from "./AccessPolicy";
 import { ErrorNotice, QueryState, Section, KeyValue } from "./components";
-import { CycleFields, wholeNumberRules, byteQuantityRules, } from "./PolicyFields";
+import { CycleFields, wholeNumberRules, byteQuantityRules } from "./PolicyFields";
 import { useUnsavedChanges } from "./navigation";
+import { useDiscardConfirmation } from "./useDiscardConfirmation";
 // Go's zero time represents an implicit start, not a date chosen by the user.
 const zeroStart = "0001-01-01T00:00:00Z";
 const overrideFields = [
-    { key: "quotaOverride", label: "个人周期额度（GiB）", unit: "GiB" },
+    { key: "quotaOverride", label: "周期额度（GiB）", unit: "GiB" },
     {
         key: "onlineIpLimitOverride",
-        label: "个人在线 IP 数上限",
+        label: "在线 IP 上限",
         unit: undefined,
     },
     {
         key: "connectionLimitOverride",
-        label: "个人并发逻辑流数上限",
+        label: "并发连接上限",
         unit: undefined,
     },
-    { key: "entryRateBpsOverride", label: "个人入口限速（Mbps）", unit: "Mbps" },
+    { key: "entryRateBpsOverride", label: "单入口限速 (Mbps)", unit: "Mbps" },
 ] as const;
 // Enabled inputs must contain a number. Only disabling an override means
 // inheritance; a cleared field must not become a null override on submission.
@@ -137,19 +139,51 @@ function UserPolicyFields({ user, context, services, serviceCatalog, routes, dis
     context: EntitlementPolicyEditContext;
 }) {
     const [form] = useForm();
+    const [activeTab, setActiveTab] = useState<"policy" | "usage">("policy");
+    const [policyDirty, setPolicyDirty] = useState(false);
     const submitErrorFocusOwner = useRef({});
     const submitWithErrorFocus = useRef<AppFormSubmitHandle>(null);
+    const formId = `user-policy-form-${user.id}`;
     const [snapshot] = useState(() => structuredClone(context.effective));
     const [ent] = useState(() => structuredClone(context.record?.entitlement ?? context.effective.entitlement));
-    const policy = usePolicyChange({ mode: "guarded-entitlement", users: [user], services, routes: displayRoutes, onApplied: onClose,
-        closeCompanion: usageReset && {
-            pending: usageReset.pending,
-            dirty: usageReset.reason !== "",
-            revision: usageReset.revision,
-            label: "重置原因",
-            discardDescription: "重置原因尚未提交。",
-        },
+    const { confirm: confirmUsageDiscard, confirming: confirmingUsageDiscard } = useDiscardConfirmation(useId());
+    const policy = usePolicyChange({
+        mode: "guarded-entitlement",
+        users: [user],
+        services,
+        routes: displayRoutes,
+        onApplied: onClose,
     });
+    const sheetBusy = policy.closingBlocked || Boolean(usageReset?.pending);
+    const requestSheetClose = () => {
+        if (sheetBusy || confirmingUsageDiscard) return;
+        const resetDirty = Boolean(usageReset && usageReset.reason !== "");
+        if (resetDirty && !policyDirty) {
+            confirmUsageDiscard(
+                {
+                    title: "放弃重置原因？",
+                    description: "重置原因尚未提交。放弃后将无法恢复。",
+                    confirmLabel: "放弃修改",
+                    cancelLabel: "继续编辑",
+                },
+                onClose,
+            );
+            return;
+        }
+        if (resetDirty && policyDirty) {
+            confirmUsageDiscard(
+                {
+                    title: "放弃授权修改与重置原因？",
+                    description: "当前授权修改尚未保存。重置原因尚未提交。放弃后将无法恢复。",
+                    confirmLabel: "放弃修改",
+                    cancelLabel: "继续编辑",
+                },
+                onClose,
+            );
+            return;
+        }
+        policy.requestClose();
+    };
     const implicitStart = ent.startsAt === zeroStart;
     const init: Record<string, unknown> = { ...ent, startsAt: implicitStart ? "" : ent.startsAt };
     for (const field of overrideFields) {
@@ -167,7 +201,10 @@ function UserPolicyFields({ user, context, services, serviceCatalog, routes, dis
     const [numberKeys, setNumberKeys] = useState<Record<string, number>>({});
     const [editSections, setEditSections] = useState<string[]>([]);
     const blocked = () => Object.values(openRef.current).some(Boolean) || Object.keys(unfinishedRef.current).length > 0;
-    const invalidate = (dirty = true) => { policy.clearError(dirty); };
+    const invalidate = (dirty = true) => {
+        if (dirty) setPolicyDirty(true);
+        policy.clearError(dirty);
+    };
     const fieldPath = (key: string) => key.startsWith("cycle.") ? key.split(".") : key;
     const inputNumber = (key: string, text: string, scale = 1) => {
         invalidate();
@@ -206,23 +243,23 @@ function UserPolicyFields({ user, context, services, serviceCatalog, routes, dis
     // Capture eligibility before a pointer dismisses the picker. These actions
     // use aria-disabled, not native disabled, so their owned start always arrives.
     const commandStartedBlocked = useRef(false);
-    const commandStart = () => { commandStartedBlocked.current = blocked() || policy.closingBlocked; };
-    const commandAllowed = () => { const staleStart = commandStartedBlocked.current; commandStartedBlocked.current = false; return !staleStart && !blocked() && !policy.closingBlocked; };
+    const commandStart = () => { commandStartedBlocked.current = blocked() || sheetBusy; };
+    const commandAllowed = () => { const staleStart = commandStartedBlocked.current; commandStartedBlocked.current = false; return !staleStart && !blocked() && !sheetBusy; };
     const commandProps = { onPointerDownCapture: commandStart, onKeyDownCapture: (event: KeyboardEvent) => {
             if (event.key === "Enter" || event.key === " ")
                 commandStart();
         },
         // Match themed disabled paint without suppressing the owned start event.
-        className: blocked() || policy.closingBlocked ? "opacity-50 cursor-not-allowed" : undefined };
+        className: blocked() || sheetBusy ? "opacity-50 cursor-not-allowed" : undefined };
     const prepareOverrideValidation = () => {
-        if (blocked() || policy.closingBlocked) return;
+        if (blocked() || sheetBusy) return;
         // Register the missing field rules before either native submit or the
         // guarded Preview command enters existing error-focus recovery.
         if (hasInvalidEnabledOverride(form.getFieldsValue(true)) && !editSections.includes("overrides"))
             flushSync(() => setEditSections(sections => [...sections, "overrides"]));
     };
     const submit = (submitted: Record<string, any>) => {
-        if (blocked() || policy.closingBlocked)
+        if (blocked() || sheetBusy)
             return;
         const full = form.getFieldsValue(true);
         const values = { ...full, ...submitted, cycle: { ...ent.cycle, ...full.cycle, ...submitted.cycle } };
@@ -259,7 +296,7 @@ function UserPolicyFields({ user, context, services, serviceCatalog, routes, dis
         <Accordion type="multiple">{([
             {
                 key: "effective-details",
-                label: "\u67E5\u770B\u9650\u901F\u3001\u5E76\u53D1\u4E0E\u91CD\u7F6E\u5468\u671F",
+                label: "查看限速、并发与重置周期",
                 children: (<PolicySummary policy={snapshot} services={services} routes={displayRoutes} visibleFields={[
                         "onlineIpLimit",
                         "connectionLimit",
@@ -269,7 +306,7 @@ function UserPolicyFields({ user, context, services, serviceCatalog, routes, dis
             },
         ]).map(section => <AccordionItem key={section.key} value={String(section.key)}><AccordionTrigger>{section.label}</AccordionTrigger><AccordionContent className="space-y-4">{section.children}</AccordionContent></AccordionItem>)}</Accordion>
       </Section>
-      <AppForm form={form} submitErrorFocusOwner={submitErrorFocusOwner.current} submitWithErrorFocusRef={submitWithErrorFocus} initialValues={init} onValuesChange={() => invalidate()} onFocusCapture={revealFocusedDrawerControl} onSubmitCapture={prepareOverrideValidation} onKeyDownCapture={(event) => {
+      <AppForm id={formId} form={form} submitErrorFocusOwner={submitErrorFocusOwner.current} submitWithErrorFocusRef={submitWithErrorFocus} initialValues={init} onValuesChange={() => invalidate()} onFocusCapture={revealFocusedDrawerControl} onSubmitCapture={prepareOverrideValidation} onKeyDownCapture={(event) => {
             if (event.key === "Enter" && blocked()) {
                 event.preventDefault();
             }
@@ -286,8 +323,8 @@ function UserPolicyFields({ user, context, services, serviceCatalog, routes, dis
           )}
           <AppField name="serviceMode" label="方案来源" trigger="onValueChange">
             <RadioGroup>{([
-        { value: "inherit", label: "\u7EE7\u627F\u7528\u6237\u7EC4\u65B9\u6848" },
-        { value: "custom", label: "\u6307\u5B9A\u4E2A\u4EBA\u65B9\u6848" },
+        { value: "inherit", label: "继承用户组方案" },
+        { value: "custom", label: "指定个人方案" },
     ]).map(option => <label key={option.value} className="flex items-center gap-2 text-sm"><RadioGroupItem value={option.value}/>{option.label}</label>)}</RadioGroup>
           </AppField>
           <AppField noStyle shouldUpdate={(a, b) => a.serviceMode !== b.serviceMode || a.serviceId !== b.serviceId}>
@@ -310,9 +347,9 @@ function UserPolicyFields({ user, context, services, serviceCatalog, routes, dis
           </AppField>
           <AppField name="routeMode" label="线路授权方式" trigger="onValueChange">
             <RadioGroup>{([
-        { value: "inherit", label: "\u7EE7\u627F\u7EBF\u8DEF\u6388\u6743" },
-        { value: "custom", label: "\u6307\u5B9A\u4E2A\u4EBA\u7EBF\u8DEF" },
-        { value: "deny", label: "\u7981\u6B62\u6240\u6709\u7EBF\u8DEF" },
+        { value: "inherit", label: "继承线路授权" },
+        { value: "custom", label: "指定个人线路" },
+        { value: "deny", label: "禁止所有线路" },
     ]).map(option => <label key={option.value} className="flex items-center gap-2 text-sm"><RadioGroupItem value={option.value}/>{option.label}</label>)}</RadioGroup>
           </AppField>
           <AppField noStyle shouldUpdate={(a, b) => a.routeMode !== b.routeMode}>
@@ -361,7 +398,7 @@ function UserPolicyFields({ user, context, services, serviceCatalog, routes, dis
         <Accordion type="multiple" value={editSections} onValueChange={setEditSections}>{([
             {
                 key: "overrides",
-                label: "\u4E2A\u4EBA\u989D\u5EA6\u4E0E\u9650\u5236",
+                label: "个人额度与限制",
                 children: (<>
                   <p className="muted text-sm text-muted-foreground">
                     勾选后以个人数值覆盖服务方案的默认限制（填 0 表示不限制）；取消勾选则恢复使用方案默认值。
@@ -379,13 +416,13 @@ function UserPolicyFields({ user, context, services, serviceCatalog, routes, dis
                     </div>))}
                   <div className="muted space-y-1 text-sm leading-relaxed text-muted-foreground">
                     <p>在线 IP 按全部入口去重统计不同公网 IP；并发连接统计同时建立的代理会话总数，单台设备打开网页时也可能发起多条连接，因此不等同于设备台数。</p>
-                    <p>入口限速针对单个线路入口单独生效，该入口上的上传、下载及全部并发连接共享这一速率上限。</p>
+                    <p>单入口限速针对单个线路入口单独生效，该入口上的上传、下载及全部并发连接共享这一速率上限。</p>
                   </div>
                 </>),
             },
             {
                 key: "cycle",
-                label: "\u9AD8\u7EA7\uFF1A\u8D26\u53F7\u6D41\u91CF\u5468\u671F",
+                label: "高级：账号流量周期",
                 children: (<>
                   <CycleFields modeDisabled={Object.hasOwn(unfinished, "cycle.day") || Object.hasOwn(unfinished, "cycle.days")} numericControls={{ day: { onInput: text => inputNumber("cycle.day", text), resetKey: numberKeys["cycle.day"] }, days: { onInput: text => inputNumber("cycle.days", text), resetKey: numberKeys["cycle.days"] } }}/>
                   {unfinishedNotice("cycle.day")}{unfinishedNotice("cycle.days")}
@@ -395,32 +432,76 @@ function UserPolicyFields({ user, context, services, serviceCatalog, routes, dis
                 </>),
             },
         ]).map(section => <AccordionItem key={section.key} value={String(section.key)}><AccordionTrigger>{section.label}</AccordionTrigger><AccordionContent className={section.key === "overrides" ? "space-y-4 px-1" : "space-y-4"} onAnimationEnd={section.key === "overrides" ? revealFocusedDrawerControlAfterAccordionOpen : undefined}>{section.children}</AccordionContent></AccordionItem>)}</Accordion>
-        <div className="form-footer flex flex-wrap items-center justify-end gap-2 border-t pt-4">
-          <ActionButton disabled={policy.closingBlocked} onClick={policy.requestClose} variant="outline">
-            取消
-          </ActionButton>
-          <ActionButton {...commandProps} type="button" aria-disabled={blocked() || policy.closingBlocked} onClick={() => {
-            if (commandAllowed()) {
-                prepareOverrideValidation();
-                submitWithErrorFocus.current?.submit();
-            }
-        }} aria-label="预览影响" aria-busy={policy.pending} keepFocusableWhilePending pending={policy.pending} variant="default">
-            预览影响
-          </ActionButton>
-        </div>
+        {!drawer && (
+          <div className="form-footer flex flex-wrap items-center justify-end gap-2 border-t pt-4">
+            <ActionButton disabled={sheetBusy} onClick={policy.requestClose} variant="outline">
+              取消
+            </ActionButton>
+            <ActionButton {...commandProps} form={formId} type="button" aria-disabled={blocked() || sheetBusy} onClick={() => {
+              if (commandAllowed()) {
+                  prepareOverrideValidation();
+                  submitWithErrorFocus.current?.submit();
+              }
+            }} aria-label="预览影响" aria-busy={policy.pending} keepFocusableWhilePending pending={policy.pending} variant="default">
+              预览影响
+            </ActionButton>
+          </div>
+        )}
       </AppForm>
-      {policy.dialog}
+      {!drawer && policy.dialog}
     </>);
-    return drawer ? <TaskSheet returnFocus={returnFocus} title={`${user.name} 的服务授权`} open onOpenChange={open => {
-            if (!open)
-                (policy.requestClose)();
-        }} pending={!(!policy.closingBlocked)} size="xl" bodyProps={{ className: "space-y-6" }}>
-    {content}
-    <div className="space-y-6 border-t pt-6">
-      <AdmissionStatus user={user}/>
-      {usageReset && <UsageReset task={usageReset} blocked={policy.closingBlocked}/>}
-    </div>
-  </TaskSheet> : content;
+    const drawerFooter = (
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <ActionButton disabled={sheetBusy} onClick={requestSheetClose} variant="outline">
+          取消
+        </ActionButton>
+        <ActionButton {...commandProps} form={formId} type="button" aria-disabled={blocked() || sheetBusy} onClick={() => {
+          if (commandAllowed()) {
+              prepareOverrideValidation();
+              submitWithErrorFocus.current?.submit();
+          }
+        }} aria-label="预览影响" aria-busy={policy.pending} keepFocusableWhilePending pending={policy.pending} variant="default">
+          预览影响
+        </ActionButton>
+      </div>
+    );
+    return drawer ? (
+      <TaskSheet
+        returnFocus={returnFocus}
+        title={`${user.name} 的服务授权`}
+        open
+        onOpenChange={(open) => {
+          if (!open) requestSheetClose();
+        }}
+        pending={sheetBusy}
+        size="xl"
+        bodyProps={{ className: "space-y-5" }}
+        footer={drawerFooter}
+      >
+        <Tabs
+          value={activeTab}
+          onValueChange={(value) => {
+            if (value === "policy" || value === "usage") setActiveTab(value);
+          }}
+          className="space-y-5"
+        >
+          <div className="border-b">
+            <ScrollableTabsList aria-label="用户授权与在线状态" variant="line" className="gap-2.5 px-0 sm:gap-5">
+              <TabsTrigger value="policy">授权与额度</TabsTrigger>
+              <TabsTrigger value="usage">在线与用量重置</TabsTrigger>
+            </ScrollableTabsList>
+          </div>
+          <TabsContent value="policy" forceMount hidden={activeTab !== "policy"} className="mt-0 space-y-6">
+            {content}
+          </TabsContent>
+          <TabsContent value="usage" forceMount hidden={activeTab !== "usage"} className="mt-0 space-y-6">
+            <AdmissionStatus user={user} />
+            {usageReset && <UsageReset task={usageReset} blocked={sheetBusy} />}
+          </TabsContent>
+        </Tabs>
+        {policy.dialog}
+      </TaskSheet>
+    ) : content;
 }
 type UsageResetOwner = {
     userId: string;
@@ -608,42 +689,52 @@ function AdmissionStatus({ user }: {
         refetchInterval: 15_000,
         refetchIntervalInBackground: false,
     });
-    return (<Accordion type="multiple">{([
-            {
-                key: "online",
-                label: "当前在线 IP 与并发连接",
-                children: (<>
-              <ActionButton onClick={() => query.refetch()} pending={query.isFetching} variant="outline">
-                刷新在线情况
-              </ActionButton>
-              <QueryState loading={query.isPending} paused={query.isPaused} loadingLayout="summary" error={query.error} retry={() => query.refetch()}>
-                {query.data && (<>
-                    <div className="space-y-1 text-sm text-muted-foreground">
-                      <p>截至 {dateLabel(query.data.asOf)}</p>
-                      <p>
-                        按节点上报的活跃连接统计；已断开但核心尚未回报的连接最多保留{" "}
-                        {query.data.maxLeaseSeconds} 秒。
-                      </p>
-                    </div>
-                    <KeyValue label="在线 IP">
-                      {query.data.onlineIps.length ? query.data.onlineIps.join("\u3001") : "\u65E0\u6709\u6548\u5728\u7EBF IP"}
-                    </KeyValue>
-                    <KeyValue label="并发连接数">
-                      {query.data.activeStreams} 条
-                    </KeyValue>
-                    {query.data.entries.length > 0 && (
-                      <DataTable rowKey={r => `${r.instanceId}-${r.entryId}`} rows={query.data.entries} columns={[
-                              { title: "\u903B\u8F91\u5165\u53E3", accessor: "entryId" },
-                              { title: "并发连接", accessor: "activeStreams" },
-                              {
-                                  title: "\u63A5\u5165\u6709\u6548\u81F3",
-                                  render: (_, r) => dateLabel(r.latestExpiry),
-                              },
-                          ]} pageSize={0} compact/>
-                    )}
-                  </>)}
-              </QueryState>
-            </>),
-            },
-        ]).map(section => <AccordionItem key={section.key} value={String(section.key)}><AccordionTrigger>{section.label}</AccordionTrigger><AccordionContent className="space-y-4">{section.children}</AccordionContent></AccordionItem>)}</Accordion>);
+    return (
+      <Section
+        title="当前在线 IP 与并发连接"
+        extra={
+          <ActionButton onClick={() => query.refetch()} pending={query.isFetching} variant="outline">
+            刷新在线情况
+          </ActionButton>
+        }
+      >
+        <QueryState loading={query.isPending} paused={query.isPaused} loadingLayout="summary" error={query.error} retry={() => query.refetch()}>
+          {query.data && (
+            <div className="space-y-4">
+              <div className="space-y-1 text-sm text-muted-foreground">
+                <p>截至 {dateLabel(query.data.asOf)}</p>
+                <p>
+                  按节点上报的活跃连接统计；已断开但核心尚未回报的连接最多保留{" "}
+                  {query.data.maxLeaseSeconds} 秒。
+                </p>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <KeyValue label="在线 IP">
+                  {query.data.onlineIps.length ? query.data.onlineIps.join("、") : "无有效在线 IP"}
+                </KeyValue>
+                <KeyValue label="并发连接数">
+                  {query.data.activeStreams} 条
+                </KeyValue>
+              </div>
+              {query.data.entries.length > 0 && (
+                <DataTable
+                  rowKey={(r) => `${r.instanceId}-${r.entryId}`}
+                  rows={query.data.entries}
+                  columns={[
+                    { title: "逻辑入口", accessor: "entryId" },
+                    { title: "并发连接", accessor: "activeStreams" },
+                    {
+                      title: "接入有效至",
+                      render: (_, r) => dateLabel(r.latestExpiry),
+                    },
+                  ]}
+                  pageSize={0}
+                  compact
+                />
+              )}
+            </div>
+          )}
+        </QueryState>
+      </Section>
+    );
 }

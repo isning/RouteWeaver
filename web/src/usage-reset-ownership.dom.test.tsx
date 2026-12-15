@@ -95,10 +95,14 @@ function mount(content: ReactNode = <FormHost />) {
   clients.push(client);
   return render(content, { wrapper: ({ children }) => <StrictMode><QueryClientProvider client={client}><UIProviders>{children}</UIProviders></QueryClientProvider></StrictMode> });
 }
+async function switchTab(sheet: HTMLElement, tabName: "授权与额度" | "在线与用量重置") {
+  await owner.click(() => within(sheet).getByRole("tab", { name: tabName }));
+}
 async function open(name = "Alice") {
   await owner.click(() => screen.getByRole("button", { name: "Open authorization" }));
   const sheet = await screen.findByRole("dialog", { name: `${name} 的服务授权` });
   owner.assertActive();
+  await switchTab(sheet, "在线与用量重置");
   return sheet;
 }
 function reason(sheet: HTMLElement) {
@@ -151,6 +155,7 @@ it("composes policy and reason discard into one decision without clearing either
   mount();
   const sheet = await open();
   edit(sheet, "Independent reason");
+  await switchTab(sheet, "授权与额度");
   await owner.click(() => within(sheet).getByRole("switch", { name: "暂停平台服务" }));
   await owner.click(() => within(sheet).getByRole("button", { name: "取消" }));
   const discard = await screen.findByRole("alertdialog", { name: "放弃授权修改与重置原因？" });
@@ -312,7 +317,7 @@ it("names reset-reason disposal in policy-apply consent without putting reason i
   expect(net.writes).toEqual([{ path: "/api/access-policy/preview", body: {
     change: { entitlement: original }, precondition: { exists: true, revision: "opened-1" },
   } }]);
-  const consentLabel = "我已确认本次授权变更，并同意更新成功后关闭编辑器、丢弃重置原因";
+  const consentLabel = "我已确认本次授权变更";
   expect(within(review).getByRole("checkbox", { name: consentLabel })).toBeTruthy();
   expect((within(review).getByRole("button", { name: "更新授权" }) as HTMLButtonElement).disabled).toBe(true);
   await owner.click(() => within(review).getByRole("button", { name: "返回编辑" }));
@@ -339,15 +344,16 @@ it("keeps reset review on canceled browser Back and retires it after explicit na
   await screen.findByRole("heading", { name: "服务方案", level: 1 });
   owner.assertActive();
   const navigation = screen.getByRole("navigation", { name: "工作空间导航" });
-  await owner.click(() => within(navigation).getByRole("button", { name: "用户" }));
-  await screen.findByRole("heading", { name: "用户", level: 1 });
+  await owner.click(() => within(navigation).getByRole("button", { name: "用户管理" }));
+  await screen.findByRole("heading", { name: "用户管理", level: 1 });
   owner.assertActive();
-  await owner.click(() => screen.getByRole("button", { name: "更多操作 Alice" }));
-  await owner.click(() => screen.getByRole("menuitem", { name: "授权与续期" }));
+  await owner.click(() => screen.getByRole("button", { name: "授权与续期" }));
   // The loading sheet is replaced when its context arrives; own the current control.
+  await screen.findByRole("tab", { name: "在线与用量重置" });
+  const sheet = screen.getByRole("dialog", { name: "Alice 的服务授权" });
+  await switchTab(sheet, "在线与用量重置");
   await screen.findByRole("textbox", { name: "重置原因" });
   owner.assertActive();
-  const sheet = screen.getByRole("dialog", { name: "Alice 的服务授权" });
   edit(sheet, "Keep on canceled Back");
   await reviewReset(sheet);
   const proof = history.state;
@@ -375,7 +381,7 @@ it("keeps reset review on canceled browser Back and retires it after explicit na
   expect(net.writes).toEqual([]);
   await act(async () => history.forward());
   owner.assertActive();
-  await screen.findByRole("heading", { name: "用户", level: 1 });
+  await screen.findByRole("heading", { name: "用户管理", level: 1 });
   owner.assertActive();
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.queryByRole("alertdialog")).toBeNull();
@@ -434,15 +440,16 @@ it("does not take newer sheet focus when a successful reset decision finishes cl
 async function openWorkspaceEditor() {
   await screen.findByRole("heading", { name: "服务方案", level: 1 });
   owner.assertActive();
-  await owner.click(() => within(screen.getByRole("navigation", { name: "工作空间导航" })).getByRole("button", { name: "用户" }));
-  await screen.findByRole("heading", { name: "用户", level: 1 });
+  await owner.click(() => within(screen.getByRole("navigation", { name: "工作空间导航" })).getByRole("button", { name: "用户管理" }));
+  await screen.findByRole("heading", { name: "用户管理", level: 1 });
   owner.assertActive();
-  await owner.click(() => screen.getByRole("button", { name: "更多操作 Alice" }));
-  await owner.click(() => screen.getByRole("menuitem", { name: "授权与续期" }));
+  await owner.click(() => screen.getByRole("button", { name: "授权与续期" }));
   // The loading sheet is replaced when its context arrives; own the current control.
+  await screen.findByRole("tab", { name: "在线与用量重置" });
+  const sheet = screen.getByRole("dialog", { name: "Alice 的服务授权" });
+  await switchTab(sheet, "在线与用量重置");
   await screen.findByRole("textbox", { name: "重置原因" });
   owner.assertActive();
-  const sheet = screen.getByRole("dialog", { name: "Alice 的服务授权" });
   return sheet;
 }
 it("warns that pending reset is not canceled by Back, preserves it on stay, then suppresses late completion after leaving", async () => {
@@ -493,11 +500,12 @@ it.each([
   mount();
   const sheet = await open();
   edit(sheet, "Keep after failed policy apply");
+  await switchTab(sheet, "授权与额度");
   await owner.click(() => within(sheet).getByRole("switch", { name: "暂停平台服务" }));
   await owner.click(() => within(sheet).getByRole("button", { name: "预览影响" }));
   const review = await screen.findByRole("dialog", { name: "确认授权变更" });
   owner.assertActive();
-  await owner.click(() => within(review).getByRole("checkbox", { name: "我已确认本次授权变更，并同意更新成功后关闭编辑器、丢弃重置原因" }));
+  await owner.click(() => within(review).getByRole("checkbox", { name: "我已确认本次授权变更" }));
   await owner.click(() => within(review).getByRole("button", { name: "更新授权" }));
   await screen.findByText(visible);
   owner.assertActive();
@@ -636,7 +644,7 @@ it("cancels the deferred success handoff when navigation discards the reset edit
   expect(restoredDepartingInput).toBe(false);
   expect(sheet.contains(document.activeElement)).toBe(false);
   await act(async () => history.forward());
-  await screen.findByRole("heading", { name: "用户", level: 1 });
+  await screen.findByRole("heading", { name: "用户管理", level: 1 });
   owner.assertActive();
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(restoredDepartingInput).toBe(false);

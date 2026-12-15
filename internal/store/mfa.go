@@ -12,7 +12,7 @@ func (s *Store) BeginMFA(id, password string, now time.Time) (string, string, er
 	if e := s.Get("accounts", id, &a); e != nil {
 		return "", "", e
 	}
-	if a.Role != "admin" || a.Disabled || a.Retired || !auth.CheckPassword(a.PasswordHash, password) {
+	if a.Disabled || a.Retired || a.PasswordChangeRequired || !auth.CheckPassword(a.PasswordHash, password) {
 		return "", "", fmt.Errorf("invalid credentials")
 	}
 	if a.TOTPSecret != "" {
@@ -29,6 +29,7 @@ func (s *Store) BeginMFA(id, password string, now time.Time) (string, string, er
 	defer s.mu.Unlock()
 	return secret, uri, s.updateAuthenticatedAccount(expected, a)
 }
+
 func (s *Store) EnableMFA(id, code string, now time.Time) (Account, Session, string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -37,7 +38,7 @@ func (s *Store) EnableMFA(id, code string, now time.Time) (Account, Session, str
 		return a, Session{}, "", e
 	}
 	step, valid := auth.MatchTOTPStep(a.PendingTOTPSecret, code, now)
-	if a.Disabled || a.Retired || a.Role != "admin" || a.TOTPSecret != "" || a.PendingTOTPSecret == "" || !now.Before(a.PendingTOTPExpires) || !valid {
+	if a.Disabled || a.Retired || a.PasswordChangeRequired || a.TOTPSecret != "" || a.PendingTOTPSecret == "" || !now.Before(a.PendingTOTPExpires) || !valid {
 		return a, Session{}, "", fmt.Errorf("MFA enrollment expired, already completed, or invalid code")
 	}
 	expected := a
@@ -47,6 +48,63 @@ func (s *Store) EnableMFA(id, code string, now time.Time) (Account, Session, str
 	a.LastTOTPStep = step
 	session, token, e := s.commitSession(expected, a, now, true)
 	return a, session, token, e
+}
+
+func (s *Store) DisableMFA(id, digest, currentPassword, code string, now time.Time) (Account, Session, string, error) {
+	var probe Account
+	if e := s.Get("accounts", id, &probe); e != nil {
+		return Account{}, Session{}, "", ErrCredentials
+	}
+	if probe.TOTPSecret == "" {
+		return Account{}, Session{}, "", fmt.Errorf("%w: MFA is not enabled", ErrInvalidSecurityAction)
+	}
+	if code == "" {
+		return Account{}, Session{}, "", ErrCredentials
+	}
+	a, expected, e := s.verifyAccount(id, currentPassword, code, now)
+	if e != nil {
+		return Account{}, Session{}, "", e
+	}
+	if a.PasswordChangeRequired {
+		return Account{}, Session{}, "", ErrAccountProtected
+	}
+	a.TOTPSecret = ""
+	a.PendingTOTPSecret = ""
+	a.PendingTOTPExpires = time.Time{}
+	a.LastTOTPStep = 0
+	session, token, e := newSecuritySession(a, now)
+	if e != nil {
+		return a, Session{}, "", e
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, e := s.beginWriteTx()
+	if e != nil {
+		return a, Session{}, "", e
+	}
+	defer tx.Rollback()
+	if e = s.requireSessionTx(tx, id, digest, now); e != nil {
+		return a, Session{}, "", e
+	}
+	if e = s.compareRecordsTx(tx, []RecordCompare{{Kind: "accounts", ID: id, Expected: expected}}, nil); e != nil {
+		return a, Session{}, "", e
+	}
+	if e = s.revokeSessionsTx(tx, id, ""); e != nil {
+		return a, Session{}, "", e
+	}
+	if e = s.putTx(tx, "accounts", id, a); e != nil {
+		return a, Session{}, "", e
+	}
+	if e = s.putTx(tx, "sessions", session.Digest, session); e != nil {
+		return a, Session{}, "", e
+	}
+	if e = s.securityAuditTx(tx, id, "mfa.disabled", id, "", now); e != nil {
+		return a, Session{}, "", e
+	}
+	if e = tx.Commit(); e != nil {
+		return a, Session{}, "", e
+	}
+	return a, session, token, nil
 }
 
 // commitSession atomically persists accepted MFA step and the new session. When

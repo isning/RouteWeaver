@@ -153,7 +153,7 @@ for (const width of [1440, 390]) for (const [route, title] of routes) {
           expect((await read(page.request, "/auth/sessions")).length).toBeGreaterThan(0);
           await expect(page.getByRole("heading", { name: "登录会话", exact: true })).toBeVisible();
           await expect(page.getByRole("heading", { name: "账号恢复与退役", exact: true })).toHaveCount(0);
-          await expect(page.getByRole("heading", { name: "管理员二次验证", exact: true })).toHaveCount(0);
+          await expect(page.getByRole("heading", { name: "两步验证", exact: true })).toBeVisible();
           const current = page.getByLabel("当前密码", { exact: true });
           await current.focus();
           await expect(current).toBeFocused();

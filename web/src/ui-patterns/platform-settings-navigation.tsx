@@ -4,10 +4,9 @@ import { TabsTrigger } from "@/components/ui/tabs";
 export const platformSettingsPageClass = "platform-settings-page mx-auto flex w-full min-w-0 max-w-[96rem] flex-col gap-6";
 
 const platformSettingsTabs = [
-  { key: "basic", label: "基本设置" },
-  { key: "security", label: "账号安全" },
-  { key: "backup", label: "备份与恢复" },
-  { key: "ip-metadata", label: "IP 元数据" },
+  { key: "basic", label: "基础与外观" },
+  { key: "subscription", label: "订阅与分发" },
+  { key: "backup", label: "备份与维护" },
 ] as const;
 
 /** The pending and ready bands use the same wrapping and touch-target geometry. */

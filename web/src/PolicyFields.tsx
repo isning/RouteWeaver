@@ -11,10 +11,10 @@ const nonnegativeIntegerRule = (message: string) => ({
         : Promise.reject(new Error(message)),
 });
 export const wholeNumberRules = [
-    nonnegativeIntegerRule("请输入安全范围内的非负整数"),
+    nonnegativeIntegerRule("请输入非负整数"),
 ];
 export const byteQuantityRules = [
-    nonnegativeIntegerRule("请输入可精确换算为整数字节的非负数值，且不超过安全范围"),
+    nonnegativeIntegerRule("请输入有效的非负数值"),
 ];
 const supportedCycleTimezone = (value: unknown) => value === undefined ||
     value === "" ||
@@ -98,9 +98,12 @@ export function CycleFields({ planDefaults = false, numericControls, modeDisable
                 : [{ required: true }]}>
           <Input placeholder="2026-10-19T00:00:00+08:00"/>
         </AppField>)}
-      {!planDefaults && (<AppField name={["cycle", "timezone"]} label="周期时区" trigger="onValueChange">
-          <ChoiceSelect options={[{ value: "UTC+8", label: "UTC+8" }]}/>
-        </AppField>)}
+      {!planDefaults && (<div className="space-y-1.5">
+          <span className="text-sm font-medium leading-none">周期时区</span>
+          <div className="flex h-9 items-center rounded-md border bg-muted/40 px-3 text-sm text-muted-foreground">
+            {timezone === "Asia/Shanghai" ? "Asia/Shanghai（UTC+8）" : "UTC+8（中国标准时间）"}
+          </div>
+        </div>)}
       {planDefaults && repair.timezone && (<AppField name={["cycle", "timezone"]} label="修正周期时区" description="原有时区不受支持。请输入 UTC+8 或 Asia/Shanghai；留空使用 UTC+8。" rules={[{
                     validator: (_: unknown, value: unknown) => supportedCycleTimezone(value)
                         ? Promise.resolve()
@@ -117,7 +120,7 @@ type CountInput = {
     initialInputText?: string;
 };
 const countRules = (input?: CountInput) => input ? [{
-    validator: () => input.valid() ? Promise.resolve() : Promise.reject(new Error("请输入安全范围内的非负整数")),
+    validator: () => input.valid() ? Promise.resolve() : Promise.reject(new Error("请输入非负整数")),
 }] : wholeNumberRules;
 export function LimitFields({ rateInput, countInputs }: {
     countInputs?: Partial<Record<"onlineIpLimit" | "connectionLimit", CountInput>>;
@@ -130,14 +133,14 @@ export function LimitFields({ rateInput, countInputs }: {
 } = {}) {
     return (<>
       <div className="form-grid grid gap-5 sm:grid-cols-2">
-        <AppField name="onlineIpLimit" label="账号在线 IP 数上限" description="统计该账号在所有入口同时在线的不同公网 IP 数；同一公网 IP 跨入口或多设备共用时只计 1 个。" rules={countRules(countInputs?.onlineIpLimit)} trigger="onValueChange" validateTrigger={countInputs?.onlineIpLimit ? "onInputText" : undefined}>
+        <AppField name="onlineIpLimit" label="在线 IP 上限" description="统计该账号在所有入口同时在线的不同公网 IP 数；同一公网 IP 跨入口或多设备共用时只计 1 个。" rules={countRules(countInputs?.onlineIpLimit)} trigger="onValueChange" validateTrigger={countInputs?.onlineIpLimit ? "onInputText" : undefined}>
           <NumericInput min={0} max={Number.MAX_SAFE_INTEGER} onInputText={countInputs?.onlineIpLimit?.onInput} resetKey={countInputs?.onlineIpLimit?.resetKey} initialInputText={countInputs?.onlineIpLimit?.initialInputText}/>
         </AppField>
-        <AppField name="connectionLimit" label="账号并发逻辑流数上限" description="统计所有入口同时建立的代理连接数；单个应用或网页会同时发起多条连接，不等同于在线设备台数。" rules={countRules(countInputs?.connectionLimit)} trigger="onValueChange" validateTrigger={countInputs?.connectionLimit ? "onInputText" : undefined}>
+        <AppField name="connectionLimit" label="并发连接上限" description="统计所有入口同时建立的代理连接数；单个应用或网页会同时发起多条连接，不等同于在线设备台数。" rules={countRules(countInputs?.connectionLimit)} trigger="onValueChange" validateTrigger={countInputs?.connectionLimit ? "onInputText" : undefined}>
           <NumericInput min={0} max={Number.MAX_SAFE_INTEGER} onInputText={countInputs?.connectionLimit?.onInput} resetKey={countInputs?.connectionLimit?.resetKey} initialInputText={countInputs?.connectionLimit?.initialInputText}/>
         </AppField>
-        <AppField name="entryRateBps" label="每个入口限速（Mbps）" description="限制该账号在单个线路入口的最高带宽；同一入口的上传、下载与多条并发连接共享此速率。" rules={rateInput ? [{
-            validator: () => rateInput.valid() ? Promise.resolve() : Promise.reject(new Error("请输入非负 Mbps 数值，需为 0.000008 Mbps 的整数倍且不超过上限")),
+        <AppField name="entryRateBps" label="单入口限速 (Mbps)" description="限制该账号在单个线路入口的最高带宽；同一入口的上传、下载与多条并发连接共享此速率。" rules={rateInput ? [{
+            validator: () => rateInput.valid() ? Promise.resolve() : Promise.reject(new Error("请输入有效的非负限速数值（Mbps）")),
         }] : byteQuantityRules} validateTrigger={rateInput ? "onInput" : undefined}>
           <ByteQuantityInput unit="Mbps" onInput={rateInput?.onInput} inputResetKey={rateInput?.resetKey} initialInputText={rateInput?.initialInputText}/>
         </AppField>

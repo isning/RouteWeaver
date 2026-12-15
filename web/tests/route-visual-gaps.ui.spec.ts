@@ -655,7 +655,7 @@ for (const width of [3440, 2880, 2560, 2304, 1920, 1536, 1440, 1366, 1280, 1024,
       cardWithHeading("修改密码"),
       cardWithHeading("登录会话"),
       cardWithHeading("账号恢复与退役"),
-      cardWithHeading("管理员二次验证"),
+      cardWithHeading("两步验证"),
     ]);
     for (const label of ["当前密码", "新密码", "确认新密码", "验证当前密码"]) {
       const field = page.getByLabel(label, { exact: true });
@@ -677,7 +677,7 @@ for (const width of [3440, 2880, 2560, 2304, 1920, 1536, 1440, 1366, 1280, 1024,
       await expect(region.getByRole("list")).toHaveCount(0);
     }
     await page.screenshot({ path: info.outputPath(`context-account-security-${width}.png`), fullPage: true });
-    const mfa = page.getByRole("region", { name: "管理员二次验证设置", exact: true });
+    const mfa = page.getByRole("region", { name: "两步验证设置", exact: true });
     await expect(mfa.getByLabel("验证当前账号密码", { exact: true })).toBeVisible();
     await page.goto("/#subscriptions");
     // Subscription management owns its full canvas. Usage has moved to Overview;

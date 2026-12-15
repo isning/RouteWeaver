@@ -134,9 +134,6 @@ function ValueRow({
       </span>
       <span className="text-right font-medium tabular-nums">
         {bytesLabel(value)}
-        <span className="block text-[10px] font-normal text-muted-foreground">
-          {value.toLocaleString()} B
-        </span>
       </span>
     </div>
   );
@@ -151,50 +148,84 @@ export function DailyUsageChart({
   const chart = useChartSelection(JSON.stringify(daily.map(day => day.date)));
   const max = Math.max(1, ...daily.map((day) => day.weightedBytes));
   const active = chart.selection && daily[chart.selection.index];
+  const midIndex = daily.length >= 3 ? Math.floor((daily.length - 1) / 2) : -1;
   return (
     <div ref={chart.ref} {...chart.container} className="relative mt-4">
-      <ol aria-label="每日额度消耗" className="flex h-32 items-end gap-1.5">
-        {daily.map((day, index) => (
-          <li
-            key={day.date}
-            className="relative flex h-full min-w-0 flex-1 flex-col justify-end"
+      <div className="relative flex items-stretch gap-2">
+        <div
+          aria-hidden="true"
+          className="flex h-32 w-14 shrink-0 flex-col justify-between text-right text-[11px] leading-none tabular-nums text-muted-foreground"
+        >
+          <span>{bytesLabel(max)}</span>
+          <span>{bytesLabel(max / 2)}</span>
+          <span>0</span>
+        </div>
+        <div className="relative min-w-0 flex-1">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 flex flex-col justify-between"
           >
-            <button
-              type="button"
-              {...chart.button(index)}
-              aria-label={`${day.date}用量`}
-              className="relative flex h-full w-full flex-col justify-end rounded-t-md focus-visible:outline-2 focus-visible:outline-ring"
-            >
-              <span className="sr-only">
-                {day.date}：额度消耗 {bytesLabel(day.weightedBytes)}，实际流量{" "}
-                {bytesLabel(day.rawBytes)}
-              </span>
-              {chart.selection?.index === index && (
-                <span
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-y-0 left-1/2 border-l border-dashed border-foreground/40"
-                />
-              )}
-              <span
-                aria-hidden="true"
-                className={`relative w-full rounded-t-md ${index >= daily.length - 7 ? "bg-primary" : "bg-primary/20"}`}
-                style={{
-                  height: `${(day.weightedBytes / max) * 100}%`,
-                  minHeight: day.weightedBytes > 0 ? 2 : 0,
-                }}
+            <span className="border-t border-dashed border-border/60" />
+            <span className="border-t border-dashed border-border/60" />
+            <span className="border-t border-border/80" />
+          </div>
+          <ol aria-label="每日额度消耗" className="relative flex h-32 items-end gap-1.5">
+            {daily.map((day, index) => (
+              <li
+                key={day.date}
+                className="relative flex h-full min-w-0 flex-1 flex-col justify-end"
               >
-                {chart.selection?.index === index && (
-                  <span className="absolute -top-1 left-1/2 size-2 -translate-x-1/2 rounded-full border-2 border-background bg-primary" />
-                )}
-              </span>
-            </button>
-          </li>
-        ))}
-      </ol>
-      <div className="mt-2 flex justify-between text-xs tabular-nums text-muted-foreground">
-        <span>{shortDay(daily[0]?.date)}</span>
-        <span>{shortDay(daily.at(-1)?.date)}</span>
+                <button
+                  type="button"
+                  {...chart.button(index)}
+                  aria-label={`${day.date}用量`}
+                  className="relative flex h-full w-full flex-col justify-end rounded-t-md focus-visible:outline-2 focus-visible:outline-ring"
+                >
+                  <span className="sr-only">
+                    {day.date}：额度消耗 {bytesLabel(day.weightedBytes)}，实际流量{" "}
+                    {bytesLabel(day.rawBytes)}
+                  </span>
+                  {chart.selection?.index === index && (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-y-0 left-1/2 border-l border-dashed border-foreground/40"
+                    />
+                  )}
+                  <span
+                    aria-hidden="true"
+                    className={`relative w-full rounded-t-md ${index >= daily.length - 7 ? "bg-primary" : "bg-primary/20"}`}
+                    style={{
+                      height: `${(day.weightedBytes / max) * 100}%`,
+                      minHeight: day.weightedBytes > 0 ? 2 : 0,
+                    }}
+                  >
+                    {chart.selection?.index === index && (
+                      <span className="absolute -top-1 left-1/2 size-2 -translate-x-1/2 rounded-full border-2 border-background bg-primary" />
+                    )}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ol>
+          <div className="mt-2 flex items-center justify-between text-xs tabular-nums text-muted-foreground">
+            <span>{shortDay(daily[0]?.date)}</span>
+            {midIndex >= 0 && <span>{shortDay(daily[midIndex]?.date)}</span>}
+            <span>{shortDay(daily.at(-1)?.date)}</span>
+          </div>
+        </div>
       </div>
+      {daily.length > 7 && (
+        <div className="mt-2 flex flex-wrap items-center justify-end gap-4 text-xs text-muted-foreground">
+          <span className="inline-flex items-center gap-1.5">
+            <span aria-hidden="true" className="size-2 rounded-xs bg-primary" />
+            近 7 天
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span aria-hidden="true" className="size-2 rounded-xs bg-primary/20" />
+            更早
+          </span>
+        </div>
+      )}
       {active && chart.selection && (
         <ChartTooltip id={chart.id} anchor={chart.selection}>
           <div className="mb-2 font-medium">

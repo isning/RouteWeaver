@@ -1,9 +1,15 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Badge } from "@/components/ui/badge";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import { Copy, Download, Link } from "lucide-react";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ChevronDown, Copy, Download, Link } from "lucide-react";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { ActionButton } from "@/ui-patterns/actions";
@@ -74,17 +80,16 @@ export function AccessSubscription(props: {
     />
   );
 }
-function OutputDevicePolicy({ output }: { output: Output }) {
+function OutputDevicePolicy({ output, active = true }: { output: Output; active?: boolean }) {
   const client = useQueryClient();
   const confirm = useConfirm();
-  const [expanded, setExpanded] = useState(false);
   const query = useQuery({
     queryKey: ["output-devices", output.id],
     queryFn: () => request<{ deviceLimit: number; devices?: Array<{
       id: string; firstSeen: string; lastSeen: string; userAgent?: string;
       os?: string; osVersion?: string; model?: string;
     }> | null }>(`/me/outputs/${output.id}/devices`),
-    enabled: output.status === "published" && expanded,
+    enabled: output.status === "published" && active,
   });
   const [enabled, setEnabled] = useState((output.deviceLimit || 0) > 0);
   const [limit, setLimit] = useState(String(output.deviceLimit || 1));
@@ -122,12 +127,7 @@ function OutputDevicePolicy({ output }: { output: Output }) {
     },
   });
   return (
-    <Accordion type="single" collapsible value={expanded ? "devices" : ""} onValueChange={(value) => setExpanded(value === "devices")} className="mt-5 rounded-lg border px-4">
-      <AccordionItem value="devices" className="border-0">
-        <AccordionTrigger className="py-4 text-sm font-medium hover:no-underline">
-          订阅拉取名额
-        </AccordionTrigger>
-        <AccordionContent className="space-y-4 pb-4">
+    <div className="space-y-4 pt-1">
           <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg bg-muted/40 p-4">
             <div className="min-w-0 space-y-1.5">
               <Label htmlFor={`device-limit-${output.id}`}>限制可拉取此订阅的客户端标识数</Label>
@@ -197,9 +197,7 @@ function OutputDevicePolicy({ output }: { output: Output }) {
               </>
             );
           })()}
-        </AccordionContent>
-      </AccordionItem>
-    </Accordion>
+    </div>
   );
 }
 
@@ -222,6 +220,7 @@ function OutputAccessTask({
   const [readOwner] = useState(() => newID("output-access"));
   const [readGeneration, setReadGeneration] = useState(0);
   const [review, setReview] = useState(false);
+  const [accessTab, setAccessTab] = useState<"access" | "devices">("access");
   const recoveryButton = useRef<HTMLButtonElement>(null);
   // A nested review hides/reopens this surface. rc-dialog would recapture the
   // detached review button as its trigger; keep this task's original trigger.
@@ -248,6 +247,7 @@ function OutputAccessTask({
     setOutput(initialOutput);
     setContentPublished(false);
     setReview(false);
+    setAccessTab("access");
     setReadGeneration((generation) => generation + 1);
     returnToRecovery.current = false;
   }
@@ -537,6 +537,17 @@ function OutputAccessTask({
                   当前订阅所关联的入口或资源状态已变化，请检查更新后重新获取，或稍后重试。
                 </Notice>
               )}
+              {output && (bundleDownload || (url && !bundle)) ? (
+                <Tabs
+                  value={accessTab}
+                  onValueChange={(value) => setAccessTab(value as "access" | "devices")}
+                  className="space-y-4"
+                >
+                  <TabsList>
+                    <TabsTrigger value="access">获取订阅</TabsTrigger>
+                    <TabsTrigger value="devices">订阅拉取名额</TabsTrigger>
+                  </TabsList>
+                  <TabsContent value="access" className="mt-0 space-y-4">
               {bundleDownload && (
                 <div className="space-y-4 [&>h3]:font-semibold">
                   <h3>配置与规则文件包</h3>
@@ -617,53 +628,41 @@ function OutputAccessTask({
                             href={query.data?.configURL || url}
                             download={`${output?.name || "config"}.${output?.target.adapterId === "mihomo" ? "yaml" : "json"}`}
                           >
-                            {<Download aria-hidden="true" />}
+                            <Download aria-hidden="true" />
                             下载配置
                           </a>
                         </ActionButton>
-                        {query.data?.shareLinksURL && (
-                          <ActionButton variant="outline" asChild>
-                            <a href={query.data.shareLinksURL} download>
-                              <Download aria-hidden="true" />
-                              下载分享链接
-                            </a>
-                          </ActionButton>
-                        )}
-                        {query.data?.encodedLinksURL && (
-                          <ActionButton variant="outline" asChild>
-                            <a href={query.data.encodedLinksURL} download>
-                              <Download aria-hidden="true" />
-                              下载 Base64 节点列表
-                            </a>
-                          </ActionButton>
-                        )}
-                        {query.data?.happURL && (
-                          <ActionButton variant="outline" asChild>
-                            <a href={query.data.happURL} download>
-                              <Download aria-hidden="true" />
-                              下载 Happ 订阅
-                            </a>
-                          </ActionButton>
-                        )}
-                        {query.data?.xrayURL && (
-                          <ActionButton variant="outline" asChild>
-                            <a href={query.data.xrayURL} download>
-                              <Download aria-hidden="true" />
-                              下载 Xray JSON
-                            </a>
-                          </ActionButton>
-                        )}
-                        {[
-                          { url: query.data?.mihomoURL, label: "下载 Mihomo 配置" },
-                          { url: query.data?.singBoxURL, label: "下载 sing-box 配置" },
-                        ].map(({ url, label }) => url && (
-                          <ActionButton key={label} variant="outline" asChild>
-                            <a href={url} download>
-                              <Download aria-hidden="true" />
-                              {label}
-                            </a>
-                          </ActionButton>
-                        ))}
+                        {(() => {
+                          const extraFormats = [
+                            { href: query.data?.shareLinksURL, label: "分享链接 (.txt)" },
+                            { href: query.data?.encodedLinksURL, label: "Base64 节点列表" },
+                            { href: query.data?.happURL, label: "Happ 订阅" },
+                            { href: query.data?.xrayURL, label: "Xray JSON" },
+                            { href: query.data?.mihomoURL, label: "Mihomo 配置" },
+                            { href: query.data?.singBoxURL, label: "sing-box 配置" },
+                          ].filter((item): item is { href: string; label: string } => !!item.href);
+                          if (!extraFormats.length) return null;
+                          return (
+                            <DropdownMenu>
+                              <DropdownMenuTrigger asChild>
+                                <ActionButton variant="outline">
+                                  其他格式下载
+                                  <ChevronDown aria-hidden="true" className="size-4" />
+                                </ActionButton>
+                              </DropdownMenuTrigger>
+                              <DropdownMenuContent align="start">
+                                {extraFormats.map((item) => (
+                                  <DropdownMenuItem key={item.label} asChild>
+                                    <a href={item.href} download>
+                                      <Download aria-hidden="true" className="mr-2 size-4" />
+                                      {item.label}
+                                    </a>
+                                  </DropdownMenuItem>
+                                ))}
+                              </DropdownMenuContent>
+                            </DropdownMenu>
+                          );
+                        })()}
                       </div>
                       <p className="access-note text-sm leading-relaxed text-muted-foreground">
                         链接包含访问凭据，请仅添加到你信任的客户端。
@@ -680,7 +679,16 @@ function OutputAccessTask({
                   </div>
                 </div>
               )}
-              {output && <OutputDevicePolicy key={output.id} output={output} />}
+                  </TabsContent>
+                  <TabsContent value="devices" className="mt-0">
+                    <OutputDevicePolicy key={output.id} output={output} active={accessTab === "devices"} />
+                  </TabsContent>
+                </Tabs>
+              ) : (
+                output && !recoveryConflict && (
+                  <OutputDevicePolicy key={output.id} output={output} active={false} />
+                )
+              )}
             </QueryState>
           </div>
         </div>

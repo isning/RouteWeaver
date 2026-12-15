@@ -145,18 +145,67 @@ export function OverviewOutputChecks({
       })
       .catch(() => setError("未能完成检查，请重新读取后再试。"));
   };
+  const checkablePairs = bounded
+    .map((target) => ({
+      target,
+      output: outputs.find(
+        (item) =>
+          item.id === target.id &&
+          item.status === "published" &&
+          item.revision === target.revision,
+      ),
+    }))
+    .filter((entry): entry is { target: UncheckedOutput; output: Output } => Boolean(entry.output));
+  const checkAll = () => {
+    if (!ready || checks.running || !checkablePairs.length) return;
+    setError(undefined);
+    void checks
+      .run(
+        checkablePairs.map((entry) => entry.output),
+        async () => {
+          const fresh = await readInventory();
+          for (const { target } of checkablePairs) {
+            const selected = fresh.find((item) => item.id === target.id);
+            if (
+              !selected ||
+              selected.status !== "published" ||
+              selected.revision !== target.revision
+            )
+              throw Error("部分订阅已变化，请重新读取后再检查。");
+          }
+          return fresh;
+        },
+      )
+      .catch(() => setError("未能完成检查，请重新读取后再试。"));
+  };
   if (!bounded.length) return null;
   return (
     <section
       aria-labelledby="overview-output-checks"
-      className="rounded-lg border bg-card text-card-foreground"
+      className="overflow-hidden rounded-lg border bg-card text-card-foreground"
     >
-      <h2
-        id="overview-output-checks"
-        className="px-4 py-3 text-sm font-semibold"
-      >
-        订阅变更检查
-      </h2>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b px-5 py-3">
+        <h2
+          id="overview-output-checks"
+          className="text-sm font-semibold"
+        >
+          订阅变更检查
+          <span className="ml-1.5 font-normal text-muted-foreground tabular-nums">
+            {bounded.length} 项
+          </span>
+        </h2>
+        {checkablePairs.length > 0 && (
+          <ActionButton
+            size="sm"
+            variant="outline"
+            pending={checks.running}
+            disabled={!ready || checks.running}
+            onClick={checkAll}
+          >
+            一键检查全部
+          </ActionButton>
+        )}
+      </div>
       {error && (
         <p role="alert" className="px-4 pb-3 text-sm text-destructive">
           {error}

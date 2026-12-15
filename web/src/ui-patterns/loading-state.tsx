@@ -11,7 +11,9 @@ export type LoadingLayout =
   | "settings"
   | "field"
   | "subscriptions"
-  | "summary";
+  | "summary"
+  | "overview"
+  | "inbox";
 const pageTitles: Record<string, string> = {
   overview: "概览",
   subscriptions: "我的订阅",
@@ -31,7 +33,7 @@ const pageTitles: Record<string, string> = {
   services: "服务方案",
   activity: "变更记录",
   settings: "平台设置",
-  nodes: "连接端点",
+  nodes: "外部出站",
   "legacy-routes": "链路配置",
   notifications: "公告与通知",
 };
@@ -136,6 +138,80 @@ function ContentSkeleton({ layout }: { layout: LoadingLayout }) {
         </div>
       </div>
     );
+  if (layout === "overview")
+    return (
+      <div className="@container/overview-skeleton space-y-6">
+        <div className="grid gap-6 @min-[52rem]/overview-skeleton:grid-cols-3">
+          <div className="space-y-5 rounded-lg border bg-card p-5 @min-[52rem]/overview-skeleton:col-span-2 sm:p-6">
+            <Skeleton className="h-4 w-28" />
+            <div className="flex flex-wrap items-end justify-between gap-4">
+              <Skeleton className="h-12 w-40" />
+              <Skeleton className="h-5 w-28" />
+            </div>
+            <Skeleton className="h-2.5 w-full" />
+            <div className="grid grid-cols-2 gap-4 border-t pt-4 sm:grid-cols-4">
+              {[0, 1, 2, 3].map((item) => (
+                <div key={item} className="space-y-2">
+                  <Skeleton className="h-3 w-16" />
+                  <Skeleton className="h-5 w-24" />
+                </div>
+              ))}
+            </div>
+          </div>
+          <div className="space-y-4 rounded-lg border bg-card p-5 sm:p-6">
+            <Skeleton className="h-4 w-24" />
+            <Skeleton className="h-10 w-32" />
+            <Skeleton className="h-2 w-full" />
+            <div className="space-y-2.5 pt-2">
+              <Skeleton className="h-11 w-full" />
+              <Skeleton className="h-11 w-full" />
+            </div>
+          </div>
+        </div>
+        <div className="grid gap-6 @min-[52rem]/overview-skeleton:grid-cols-3">
+          <div className="space-y-3 rounded-lg border bg-card p-5 @min-[52rem]/overview-skeleton:col-span-2 sm:p-6">
+            <Skeleton className="h-5 w-32" />
+            {[0, 1, 2].map((row) => (
+              <div key={row} className="flex items-center justify-between gap-4 border-t pt-3">
+                <Skeleton className="h-4 w-1/3" />
+                <Skeleton className="h-3 w-1/4" />
+                <Skeleton className="h-8 w-20" />
+              </div>
+            ))}
+          </div>
+          <div className="space-y-3 rounded-lg border bg-card p-5 sm:p-6">
+            <Skeleton className="h-5 w-24" />
+            <Skeleton className="h-4 w-full" />
+            <Skeleton className="h-3 w-3/4" />
+            <Skeleton className="h-3 w-2/3" />
+          </div>
+        </div>
+      </div>
+    );
+  if (layout === "inbox")
+    return (
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <Skeleton className="h-9 w-64 max-w-full" />
+          <Skeleton className="h-9 w-36" />
+        </div>
+        <div className="divide-y overflow-hidden rounded-lg border bg-card">
+          {[0, 1, 2, 3].map((row) => (
+            <div key={row} className="flex items-start gap-3 p-4">
+              <Skeleton className="mt-1.5 size-2 shrink-0 rounded-full" />
+              <div className="min-w-0 flex-1 space-y-2">
+                <div className="flex items-center gap-2">
+                  <Skeleton className="h-4 w-12" />
+                  <Skeleton className="h-4 w-48 max-w-full" />
+                </div>
+                <Skeleton className="h-3.5 w-5/6" />
+              </div>
+              <Skeleton className="h-4 w-24 shrink-0" />
+            </div>
+          ))}
+        </div>
+      </div>
+    );
   if (layout === "cards")
     return (
       <div className="grid gap-4 lg:grid-cols-2">
@@ -207,11 +283,15 @@ export function PageSkeleton({ page }: { page: string }) {
     "outputs",
   ].includes(page)
     ? "subscriptions"
-    : page === "settings"
-      ? "settings"
-      : page === "servers"
-        ? "cards"
-        : "table";
+    : page === "overview"
+      ? "overview"
+      : page === "inbox"
+        ? "inbox"
+        : page === "settings"
+          ? "settings"
+          : page === "servers"
+            ? "cards"
+            : "table";
   if (page === "account-security") {
     return (
       <div role="status" aria-label="正在打开页面" aria-busy="true" className="mx-auto w-full min-w-0 max-w-[96rem] space-y-6">

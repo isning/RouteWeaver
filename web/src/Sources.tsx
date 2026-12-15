@@ -9,12 +9,20 @@ import { Notice } from "@/ui-patterns/notice";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { ActionButton } from "@/ui-patterns/actions";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { useConfirm } from "@/ui-patterns/confirmations";
 import { toast } from "sonner";
 import {
   ArrowUp,
   ArrowDown,
   ChevronRight,
+  Ellipsis,
   Trash2,
   FileText,
   Layers,
@@ -662,8 +670,10 @@ export function SourcesPage({
         source={review}
         recovery={reviewRecovery}
         onAccepted={(receipt, source) => {
-          // Acceptance is complete: do not keep a pending review/dirty guard alive.
-          setReview(null);
+          const hasAffectedSubscriptions = (review?.candidate?.affected || []).some(
+            (item) => item.kind === "subscription",
+          );
+          if (!hasAffectedSubscriptions) setReview(null);
           setSetupSource((current) => current?.id === source.id ? source : current);
           message.success(`「${source.name}」已应用，已发布订阅未改变`, {
             id: sourceApplicationNoticeID(source.id),
@@ -1349,14 +1359,33 @@ export function CollectionsPage({
                 {title:"来源",render:(_,item)=>`${(item.sources ?? []).length} 个来源`},
                 {title:"处理步骤",render:(_,item)=>`${(item.steps ?? []).length} 个聚合步骤`},
                 {title:"操作",align:"right",render:(_,item)=><TableRowActions name={item.name}>
-                  {onQuickSubscribe && (
-                    <ActionButton variant="outline" aria-label={`用集合 ${item.name} 快速生成订阅`} onClick={() => onQuickSubscribe(item.id)}>快速生成订阅</ActionButton>
-                  )}
-                  {onCreateProfile && (
-                    <ActionButton variant="outline" aria-label={`用集合 ${item.name} 新建分流配置`} onClick={() => onCreateProfile(item.id)}>新建分流配置</ActionButton>
-                  )}
-                  <ActionButton variant="ghost" aria-label={`${item.name} 编辑集合`} onClick={()=>edit(item)}>编辑集合</ActionButton>
-                  <ActionButton variant="ghost" className="text-muted-foreground hover:text-destructive" aria-label={`${item.name} 删除集合`} onClick={()=>setDeleting(item)}>删除</ActionButton>
+                  <ActionButton variant="outline" size="sm" aria-label={`${item.name} 编辑集合`} onClick={()=>edit(item)}>编辑</ActionButton>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <ActionButton variant="ghost" size="icon-sm" aria-label={`${item.name} 更多操作`}>
+                        <Ellipsis aria-hidden="true" className="size-4" />
+                      </ActionButton>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      {onQuickSubscribe && (
+                        <DropdownMenuItem onSelect={() => onQuickSubscribe(item.id)}>
+                          快速生成订阅
+                        </DropdownMenuItem>
+                      )}
+                      {onCreateProfile && (
+                        <DropdownMenuItem onSelect={() => onCreateProfile(item.id)}>
+                          新建分流配置
+                        </DropdownMenuItem>
+                      )}
+                      {(onQuickSubscribe || onCreateProfile) && <DropdownMenuSeparator />}
+                      <DropdownMenuItem
+                        className="text-destructive focus:text-destructive"
+                        onSelect={() => setDeleting(item)}
+                      >
+                        删除
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                 </TableRowActions>},
               ]}
             />

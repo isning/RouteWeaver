@@ -190,7 +190,7 @@ async function nav(group: string, name: string) {
   ) {
     // Radix correctly makes sidebar interaction inert. Exercise the existing
     // external hash-navigation guard while the asynchronous editor is pending.
-    const pages: Record<string, string> = { 用户: "users", 连接端点: "nodes" };
+    const pages: Record<string, string> = { 用户管理: "users", 连接端点: "nodes", 外部出站: "nodes" };
     if (!pages[name])
       throw new Error(`Missing external navigation target: ${name}`);
     await act(async () => {
@@ -394,15 +394,15 @@ it("does not let an older endpoint save dismiss a new editor after explicit navi
   });
   await userEvent.click(save(first));
   await waitFor(() => expect(state.writes).toHaveLength(1));
-  await nav("系统管理", "用户");
+  await nav("系统管理", "用户管理");
   const review = await screen.findByRole("alertdialog", {
     name: "放弃未保存的修改？",
   });
   await userEvent.click(
     within(review).getByRole("button", { name: "放弃修改并离开" }),
   );
-  await screen.findByRole("heading", { name: "用户" });
-  await nav("节点与线路", "连接端点");
+  await screen.findByRole("heading", { name: "用户管理" });
+  await nav("节点与线路", "外部出站");
   const second = await openNode("Beta endpoint");
   fireEvent.change(within(second).getByRole("textbox", { name: "端点名称" }), {
     target: { value: "Unsaved Beta" },
@@ -469,15 +469,17 @@ it("keeps basic platform settings in one editable section without saving drafts"
   await userEvent.click(await screen.findByRole("button", { name: "编辑平台名称" }));
   const name = await screen.findByRole("textbox", { name: "平台名称" });
   fireEvent.change(name, { target: { value: "Retained local name" } });
-  const domain = await screen.findByRole("textbox", { name: "订阅链接模板" });
-  fireEvent.change(domain, { target: { value: "https://draft.example.test" } });
   expect(screen.queryByRole("navigation", { name: "本页设置" })).toBeNull();
   expect(screen.queryByRole("alertdialog")).toBeNull();
   expect((name as HTMLInputElement).value).toBe("Retained local name");
-  expect((domain as HTMLInputElement).value).toBe("https://draft.example.test");
-  expect(state.writes).toEqual([]);
   expect(screen.queryByText("用于记录此控制平面的名称。")).toBeNull();
   expect(screen.getByRole("form", { name: "平台基本设置" })).toBeTruthy();
+  await userEvent.click(screen.getByRole("tab", { name: "订阅与分发" }));
+  const domain = await screen.findByRole("textbox", { name: "订阅链接模板" });
+  fireEvent.change(domain, { target: { value: "https://draft.example.test" } });
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect((domain as HTMLInputElement).value).toBe("https://draft.example.test");
+  expect(state.writes).toEqual([]);
 });
 
 it("protects unsaved basic settings through real workspace navigation", async () => {
@@ -487,7 +489,7 @@ it("protects unsaved basic settings through real workspace navigation", async ()
   await userEvent.click(await screen.findByRole("button", { name: "编辑平台名称" }));
   const field = await screen.findByRole("textbox", { name: "平台名称" });
   fireEvent.change(field, { target: { value: "Unsaved platform" } });
-  await nav("系统管理", "用户");
+  await nav("系统管理", "用户管理");
   const review = await screen.findByRole("alertdialog", {
     name: "放弃未保存的修改？",
   });
@@ -510,8 +512,8 @@ it("returns to the authoritative saved settings without a stale cached name", as
   });
   await userEvent.click(screen.getByRole("button", { name: "保存设置" }));
   await screen.findAllByText("平台设置已保存");
-  await nav("系统管理", "用户");
-  await screen.findByRole("heading", { name: "用户" });
+  await nav("系统管理", "用户管理");
+  await screen.findByRole("heading", { name: "用户管理" });
   expect(
     screen.queryByRole("alertdialog", { name: "放弃未保存的修改？" }),
   ).toBeNull();
@@ -553,7 +555,7 @@ it("keeps newer settings edits dirty when an older save succeeds", async () => {
   });
   await screen.findAllByText("提交的设置已保存，当前修改尚未保存");
   expect((field as HTMLInputElement).value).toBe("Newer unsaved platform");
-  await nav("系统管理", "用户");
+  await nav("系统管理", "用户管理");
   expect(
     await screen.findByRole("alertdialog", { name: "放弃未保存的修改？" }),
   ).toBeTruthy();
@@ -597,8 +599,8 @@ it("fences a pre-save settings read so its late result cannot replace accepted s
     );
     await oldRead;
   });
-  await nav("系统管理", "用户");
-  await screen.findByRole("heading", { name: "用户" });
+  await nav("系统管理", "用户管理");
+  await screen.findByRole("heading", { name: "用户管理" });
   await nav("系统管理", "平台设置");
   await userEvent.click(await screen.findByRole("button", { name: "编辑平台名称" }));
   expect(
@@ -616,12 +618,12 @@ it("distinguishes editable link configuration from published network routes in n
   await screen.findByRole("heading", { name: "连接端点" });
   const navigation = screen.getByRole("navigation", { name: "工作空间导航" });
   expect(
-    within(navigation).getByRole("button", { name: "连接端点" }),
+    within(navigation).getByRole("button", { name: "外部出站" }),
   ).toBeTruthy();
   expect(
     within(navigation).queryByRole("button", { name: "链路配置预览" }),
   ).toBeNull();
-  await nav("系统管理", "链路配置");
+  await nav("历史兼容", "链路配置");
   await screen.findByRole("heading", { name: "链路配置" });
   await userEvent.click(screen.getByRole("button", { name: "新建链路配置" }));
   const editor = await screen.findByRole("region", { name: "新建链路配置" });
@@ -879,7 +881,7 @@ it("does not let a departed name-only save close or unlock the current user's pe
   );
   fireEvent.submit((save(first) as HTMLButtonElement).form!);
   await waitFor(() => expect(state.writes).toHaveLength(1));
-  await nav("节点与线路", "连接端点");
+  await nav("节点与线路", "外部出站");
   const review = await screen.findByRole("alertdialog", {
     name: "放弃未保存的修改？",
   });
@@ -887,7 +889,7 @@ it("does not let a departed name-only save close or unlock the current user's pe
     within(review).getByRole("button", { name: "放弃修改并离开" }),
   );
   await screen.findByRole("heading", { name: "连接端点" });
-  await nav("系统管理", "用户");
+  await nav("系统管理", "用户管理");
   await userEvent.click(
     await screen.findByRole("button", { name: "Example user" }),
   );
@@ -950,7 +952,7 @@ it("does not let a departed name-only save close or unlock the current user's pe
 
 it.each([
   ["nodes", "连接端点", "暂无连接端点"],
-  ["users", "用户", "暂无用户"],
+  ["users", "用户管理", "暂无用户"],
   ["services", "服务方案", "暂无服务方案"],
   ["legacy-routes", "链路配置", "暂无链路配置"],
   ["activity", "变更记录", "还没有配置记录"],
@@ -971,7 +973,7 @@ it.each([
       return json({ nodes: [], users: [], routes: [], revisions: [], capabilities: [] });
     }
     if (url === "/api/settings") return json({ name: "Read-only fixture", registration: "invite" });
-    if (["/api/services", "/api/published-routes", "/api/rates", "/api/user-groups", "/api/audit"].includes(url)) return json([]);
+    if (["/api/services", "/api/published-routes", "/api/rates", "/api/user-groups", "/api/audit", "/api/admin/accounts"].includes(url)) return json([]);
     unexpected.push(url);
     throw new Error(`Unexpected inventory request ${url}`);
   }));
@@ -984,6 +986,9 @@ it.each([
   await within(main).findByText(`${title}读取暂不可用`);
   expect(within(main).queryByText(empty)).toBeNull();
   await userEvent.click(within(main).getByRole("button", { name: "重试" }));
+  if (hash === "activity") {
+    await userEvent.click(await within(main).findByRole("tab", { name: "链路配置生成记录" }));
+  }
   await within(main).findByText(empty);
   expect(within(main).queryByText(`${title}读取暂不可用`)).toBeNull();
   expect(stateReads).toBe(2);
@@ -1058,7 +1063,7 @@ it("keeps legacy deletion behind its row menu and submits the exact target only 
   const opener = await screen.findByRole("button", { name: "更多操作 Example legacy route" });
   const row = screen.getByRole("group", { name: "Example legacy route 的操作" });
   expect(within(row).getByRole("button", { name: "编辑" })).toBeTruthy();
-  expect(within(row).getByRole("button", { name: "校验 Example legacy route" })).toBeTruthy();
+  expect(within(row).getByRole("button", { name: "校验并生成 Example legacy route" })).toBeTruthy();
   await userEvent.click(opener);
   await userEvent.click(await screen.findByRole("menuitem", { name: "删除链路配置 Example legacy route" }));
   const confirmation = await screen.findByRole("alertdialog", { name: "删除链路配置「Example legacy route」？" });
@@ -1131,7 +1136,7 @@ it("keeps settings edits and exact navigation focus through two canceled departu
   fireEvent.change(field, { target: { value: "Retained settings" } });
   const group = screen.getByRole("button", { name: "系统管理" });
   if (group.getAttribute("aria-expanded") === "false") await userEvent.click(group);
-  const target = within(screen.getByRole("navigation", { name: "工作空间导航" })).getByRole("button", { name: "用户" });
+  const target = within(screen.getByRole("navigation", { name: "工作空间导航" })).getByRole("button", { name: "用户管理" });
   for (let attempt = 0; attempt < 2; attempt++) {
     await userEvent.click(target);
     const review = await screen.findByRole("alertdialog", { name: "放弃未保存的修改？" });
@@ -1267,7 +1272,8 @@ it("keeps user browsing and group access independent of unavailable platform set
   mount();
   await screen.findByRole("button", { name: "Example user" });
   await screen.findAllByText("Existing team");
-  expect(screen.getByRole("button", { name: "编辑 Existing team" })).toBeTruthy();
+  await userEvent.click(screen.getByRole("tab", { name: "用户组" }));
+  expect(await screen.findByRole("button", { name: "编辑 Existing team" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "新建用户组" })).toBeTruthy();
   expect(state.settingsReads).toBe(0);
   expect(state.writes).toEqual([]);

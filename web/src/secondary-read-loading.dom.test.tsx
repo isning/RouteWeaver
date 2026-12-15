@@ -144,10 +144,10 @@ const cases = [
     layout: "table",
   },
   {
-    kind: "accounts",
-    key: "security-accounts",
-    endpoint: "/api/admin/accounts",
-    empty: "没有账号记录。",
+    kind: "sessions",
+    key: "account-sessions",
+    endpoint: "/api/auth/sessions",
+    empty: "没有有效会话。",
     layout: "table",
   },
   {
@@ -174,7 +174,8 @@ it.each(cases)(
     client.setQueryData(["admin-state"], state);
     client.setQueryData(["announcement-users"], state);
     if (key !== "announcements") client.setQueryData(["announcements"], []);
-    client.setQueryData(["account-sessions", session.user.id], []);
+    if (key !== "account-sessions") client.setQueryData(["account-sessions", session.user.id], []);
+    client.setQueryData(["subscription-fetch-privacy"], { newIpAlertEnabled: false });
     client.setQueryData(["infrastructure"], inventory);
     let release!: (response: Response) => void;
     let reads = 0;
@@ -197,7 +198,7 @@ it.each(cases)(
         <UIProviders>
           {kind === "audit" ? (
             <AdminPage page="activity" />
-          ) : kind === "accounts" ? (
+          ) : kind === "sessions" ? (
             <AccountSecurityPage
               session={session}
               onSessionChanged={() => {}}
@@ -215,6 +216,8 @@ it.each(cases)(
       await user.click(screen.getByRole("tab", { name: "提醒与渠道" }));
     if (kind === "outbox")
       await user.click(screen.getByRole("tab", { name: "发送记录" }));
+    if (kind === "sessions")
+      await user.click(screen.getByRole("tab", { name: "活跃会话与隐私" }));
     if (kind === "planning") {
       expect(screen.queryByRole("status", { name: "正在加载" })).toBeNull();
       expect(screen.queryByText("等待网络连接")).toBeNull();
@@ -253,7 +256,7 @@ it.each(cases)(
     expect(reads).toBe(2);
     let refresh!: Promise<void>;
     act(() => {
-      refresh = client.refetchQueries({ queryKey: [key], exact: true });
+      refresh = client.refetchQueries({ queryKey: key === "account-sessions" ? [key, session.user.id] : [key], exact: true });
     });
     await waitFor(() => expect(reads).toBe(3));
     await loaded();

@@ -14,6 +14,11 @@ import { flushSync } from "react-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { UIProviders } from "./ui-patterns/providers";
 import { AccountSecurityPage } from "./AccountSecurity";
+import { SecuritySettings } from "./Security";
+import type { Session } from "./types";
+import { SessionBoundary } from "./SessionBoundary";
+import { UsersPage } from "./UsersManagement";
+import { setCSRF, setToken } from "./api";
 const json = (v: unknown, status = 200) =>
   new Response(JSON.stringify(v), {
     status,
@@ -49,8 +54,33 @@ afterEach(() => {
   client.clear();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  setCSRF("");
+  setToken("");
   sessionStorage.clear();
 });
+
+function mountAdminUsers(adminSession: Session) {
+  client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={client}>
+      <UIProviders>
+        <SessionBoundary login={() => null}>
+          <UsersPage />
+        </SessionBoundary>
+      </UIProviders>
+    </QueryClientProvider>,
+  );
+}
+
+function adminReadFallback(url: unknown, adminSession: unknown, accounts: unknown[]) {
+  const s = String(url);
+  if (s.endsWith("/auth/me")) return json(adminSession);
+  if (s.endsWith("/api/state")) return json({ users: [], nodes: [], routes: [], revisions: [], capabilities: [] });
+  if (s.endsWith("/admin/accounts")) return json(accounts);
+  return json([]);
+}
 it("lets an ordinary user change their password with fresh credentials and accepts the rotated session", async () => {
   const before = {
     user: { id: "person", name: "Person", role: "user" },
@@ -85,6 +115,7 @@ it("lets an ordinary user change their password with fresh credentials and accep
       </UIProviders>
     </QueryClientProvider>,
   );
+  await openTab("登录与两步验证");
   fireEvent.change(screen.getByLabelText("当前密码"), {
     target: { value: "old-password-example" },
   });
@@ -145,6 +176,7 @@ it.each([false, true])(
       </QueryClientProvider>,
     );
     await screen.findByRole("heading", { name: "账号安全" });
+    if (!required) await openTab("登录与两步验证");
     expect(screen.getByRole("button", { name: "修改密码" })).toBeTruthy();
     expect(reads).not.toContain("/api/admin/accounts");
     if (required) {
@@ -173,37 +205,20 @@ it("shows the exact target and consequence before an administrator disables an a
           disabled: true,
         });
       }
-      return json(
-        String(url).endsWith("/admin/accounts")
-          ? [
-              {
-                id: "target",
-                name: "Target · Personal",
-                username: "target",
-                role: "user",
-                disabled: false,
-                retired: false,
-                mfaEnabled: false,
-              },
-            ]
-          : [],
-      );
+      return adminReadFallback(url, session, [
+        {
+          id: "target",
+          name: "Target · Personal",
+          username: "target",
+          role: "user",
+          disabled: false,
+          retired: false,
+          mfaEnabled: false,
+        },
+      ]);
     }),
   );
-  client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  render(
-    <QueryClientProvider client={client}>
-      <UIProviders>
-        <AccountSecurityPage
-          session={session}
-          onSessionChanged={() => {}}
-          onSignedOut={() => {}}
-        />
-      </UIProviders>
-    </QueryClientProvider>,
-  );
+  mountAdminUsers(session);
   fireEvent.click(await screen.findByRole("button", { name: "管理 Target · Personal" }));
   const dialog = screen.getByRole("dialog", { name: "管理 Target · Personal 的账号" });
   expect(within(dialog).getByText("登录名：target")).toBeTruthy();
@@ -230,7 +245,7 @@ it("shows the exact target and consequence before an administrator disables an a
   });
 });
 
-const person = {
+const person: Session = {
   user: { id: "person", name: "Person", role: "user", mfaEnabled: true },
   csrfToken: "old",
 };
@@ -261,6 +276,9 @@ function mountSecurity(session = person) {
 function fill(label: string, value: string) {
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 }
+async function openTab(name: "基本资料" | "登录与两步验证" | "活跃会话与隐私") {
+  await userEvent.click(await screen.findByRole("tab", { name }));
+}
 it("keeps the password draft after failed reauthentication, then sends the enrolled MFA code without the confirmation field", async () => {
   const writes: any[] = [];
   vi.stubGlobal(
@@ -276,6 +294,7 @@ it("keeps the password draft after failed reauthentication, then sends the enrol
     }),
   );
   const task = mountSecurity();
+  await openTab("登录与两步验证");
   fill("当前密码", "wrong-current-password");
   fill("新密码", "new-password-example");
   fill("确认新密码", "new-password-example");
@@ -306,12 +325,13 @@ it("validates password byte length and matching confirmation before sending", as
     }),
   );
   mountSecurity();
+  await openTab("登录与两步验证");
   fill("当前密码", "current-password");
   fill("新密码", "密".repeat(25));
   fill("确认新密码", "different");
   fill("验证器验证码", "123456");
   fireEvent.click(screen.getByRole("button", { name: "修改密码" }));
-  await screen.findByText("密码过长，请缩短后重试");
+  await screen.findByText("密码过长，请控制在 72 字符（字节）以内");
   await screen.findByText("两次输入的新密码不一致");
   expect(writes).toEqual([]);
 });
@@ -326,9 +346,12 @@ it("revokes other sessions with fresh credentials while preserving the current l
     }),
   );
   const task = mountSecurity();
+  await openTab("活跃会话与隐私");
+  fireEvent.click(screen.getByRole("button", { name: "退出其他所有会话" }));
+  const dialog = await screen.findByRole("dialog", { name: "退出其他所有会话" });
   fill("验证当前密码", "current-password");
   fill("退出其他会话的验证码", "123456");
-  fireEvent.click(screen.getByRole("button", { name: "退出其他所有会话" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "确认退出其他会话" }));
   await waitFor(() => expect(writes).toHaveLength(1));
   expect(writes[0]).toEqual({
     url: "/api/auth/sessions/revoke-others",
@@ -353,6 +376,7 @@ it.each([true, false])(
       }),
     );
     const task = mountSecurity();
+    await openTab("活跃会话与隐私");
     fireEvent.click(
       await screen.findByRole("button", {
         name: current ? "退出当前会话" : "退出此会话",
@@ -383,6 +407,7 @@ it("ignores late password completion after the account changes and clears the ol
     vi.fn(async (_url, init) => (init?.method === "POST" ? held : json([]))),
   );
   const task = mountSecurity();
+  await openTab("登录与两步验证");
   fill("当前密码", "current-password");
   fill("新密码", "new-password-example");
   fill("确认新密码", "new-password-example");
@@ -403,10 +428,14 @@ it("ignores late password completion after the account changes and clears the ol
   expect((screen.getByLabelText("新密码") as HTMLInputElement).value).toBe("");
 });
 
-it.each(["reset-password", "reset-mfa", "retire", "enable"] as const)(
+it.each(["reset-password", "reset-mfa", "delete", "enable"] as const)(
   "submits the explicitly reviewed administrator action %s without unrelated fields",
   async (action) => {
     const writes: any[] = [];
+    const adminSession = {
+      ...person,
+      user: { ...person.user, id: "admin", role: "admin" },
+    };
     const target = {
       id: "target",
       name: "Target",
@@ -421,15 +450,12 @@ it.each(["reset-password", "reset-mfa", "retire", "enable"] as const)(
       vi.fn(async (url, init) => {
         if (init?.method === "POST") {
           writes.push(JSON.parse(init.body));
-          return json(target);
+          return json(action === "delete" ? { id: target.id, deleted: true } : target);
         }
-        return json(String(url).endsWith("/admin/accounts") ? [target] : []);
+        return adminReadFallback(url, adminSession, [target]);
       }),
     );
-    mountSecurity({
-      ...person,
-      user: { ...person.user, id: "admin", role: "admin" },
-    });
+    mountAdminUsers(adminSession);
     fireEvent.click(await screen.findByRole("button", { name: "管理 Target" }));
     Object.defineProperty(window, "innerHeight", {
       configurable: true,
@@ -443,8 +469,8 @@ it.each(["reset-password", "reset-mfa", "retire", "enable"] as const)(
     );
     const labels = {
       "reset-password": "重置账号密码",
-      "reset-mfa": "重置二次验证",
-      retire: "永久退役账号",
+      "reset-mfa": "重置两步验证",
+      delete: "删除账号",
       enable: "恢复账号",
     };
     if (action !== "enable") {
@@ -456,16 +482,14 @@ it.each(["reset-password", "reset-mfa", "retire", "enable"] as const)(
     }
     if (action === "reset-password")
       fill("临时密码", "temporary-password-example");
-    if (action === "retire") {
+    if (action === "delete") {
       const warning = within(screen.getByRole("dialog")).getByText(
-        /永久阻止登录和订阅分发/,
+        /彻底删除该账号及其用户配额/,
       ).parentElement!;
-      expect(warning.textContent).toContain("账号不能重新启用");
-      expect(warning.textContent).toContain("托管入口将拒绝新连接与续期");
-      expect(warning.textContent).toContain("已有连接可能在续期被拒绝或租约到期时结束");
+      expect(warning.textContent).toContain("不会保留任何“已退役”残留记录");
+      expect(warning.textContent).toContain("登录用户名将立即释放");
       expect(warning.textContent).toContain("非托管节点");
-      expect(warning.textContent).not.toContain("立即断开");
-      fill("输入登录名以确认永久退役", "target-login");
+      fill("输入登录名以确认删除账号", "target-login");
     }
     fill("操作原因", "Verified owner recovery");
     fill("管理员当前密码", "admin-current-password");
@@ -484,31 +508,28 @@ it.each(["reset-password", "reset-mfa", "retire", "enable"] as const)(
   },
 );
 it("preserves the reason but clears credentials after uncertain administrator recovery and requires confirmation before discarding it", async () => {
+  const adminSession = {
+    ...person,
+    user: { ...person.user, id: "admin", role: "admin" },
+  };
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url, init) =>
       init?.method === "POST"
         ? json({ detail: "required audit unavailable" }, 500)
-        : json(
-            String(url).endsWith("/admin/accounts")
-              ? [
-                  {
-                    id: "target",
-                    name: "Target",
-                    username: "target",
-                    role: "user",
-                    disabled: false,
-                    retired: false,
-                  },
-                ]
-              : [],
-          ),
+        : adminReadFallback(url, adminSession, [
+            {
+              id: "target",
+              name: "Target",
+              username: "target",
+              role: "user",
+              disabled: false,
+              retired: false,
+            },
+          ]),
     ),
   );
-  mountSecurity({
-    ...person,
-    user: { ...person.user, id: "admin", role: "admin" },
-  });
+  mountAdminUsers(adminSession);
   fireEvent.click(await screen.findByRole("button", { name: "管理 Target" }));
   fill("操作原因", "Keep this recovery reason");
   fill("管理员当前密码", "admin-current-password");
@@ -561,6 +582,7 @@ it("conceals the security draft on expired-session failure without retrying the 
     </QueryClientProvider>,
   );
   await screen.findByRole("heading", { name: "账号安全" });
+  await openTab("登录与两步验证");
   fill("当前密码", "current-password");
   fill("新密码", "new-password-example");
   fill("确认新密码", "new-password-example");
@@ -572,8 +594,9 @@ it("conceals the security draft on expired-session failure without retrying the 
 
 
 it("keeps account recovery Close focus after twice canceling a dirty reason", async () => {
-  vi.stubGlobal("fetch", vi.fn(async (url) => json(String(url).endsWith("/admin/accounts") ? [{ id: "target", name: "Target", username: "target", role: "user", disabled: false, retired: false }] : [])));
-  mountSecurity({ ...person, user: { ...person.user, id: "admin", role: "admin" } });
+  const adminSession = { ...person, user: { ...person.user, id: "admin", role: "admin" } };
+  vi.stubGlobal("fetch", vi.fn(async (url) => adminReadFallback(url, adminSession, [{ id: "target", name: "Target", username: "target", role: "user", disabled: false, retired: false }])));
+  mountAdminUsers(adminSession);
   await userEvent.click(await screen.findByRole("button", { name: "管理 Target" }));
   fill("操作原因", "Retained recovery reason");
   const dialog = screen.getByRole("dialog");
@@ -612,13 +635,11 @@ it("renders empty security records without empty list surfaces and refreshes rea
       </UIProviders>
     </QueryClientProvider>,
   );
+  await openTab("活跃会话与隐私");
   await screen.findByText("没有有效会话。");
-  await screen.findByText("没有账号记录。");
+  expect(screen.queryByText("没有账号记录。")).toBeNull();
   const region = screen.getByRole("region", { name: "登录会话设置" });
   expect(within(region).queryByRole("list")).toBeNull();
-  expect(
-    screen.getByText("没有账号记录。").parentElement?.querySelector("ul"),
-  ).toBeNull();
   expect(
     within(region).getByRole("button", { name: "退出其他所有会话" }),
   ).toBeTruthy();
@@ -657,6 +678,7 @@ it.each([0, 409, 500, 200])("keeps an uncertain password outcome (%s) across rem
     return json([{ id: "current", current: true, expiresAt: "2027-01-01" }]);
   }));
   const first = mountSecurity();
+  await openTab("登录与两步验证");
   fillPasswordAttempt();
   fireEvent.click(screen.getByRole("button", { name: "修改密码" }));
   await screen.findByText("安全操作结果尚未确认。请查看当前状态，不要直接重复提交。");
@@ -674,6 +696,7 @@ it.each([0, 409, 500, 200])("keeps an uncertain password outcome (%s) across rem
   fireEvent.click(screen.getByRole("button", { name: "查看当前状态" }));
   await screen.findByText("当前可见有效会话：1。");
   expect(writes).toBe(1);
+  await openTab("登录与两步验证");
   expect((screen.getByRole("button", { name: "修改密码" }) as HTMLButtonElement).disabled).toBe(true);
   expect(screen.getByText(/关闭提醒不会取消原操作/)).toBeTruthy();
   expect(sessionStorage.getItem("routeweaver.security-recovery.v1:person")).toBe(persistedAtDispatch);
@@ -685,6 +708,7 @@ it("does not dispatch when recovery metadata cannot be saved", async () => {
     return json([]);
   }));
   mountSecurity();
+  await openTab("登录与两步验证");
   vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("storage denied"); });
   fillPasswordAttempt();
   fireEvent.click(screen.getByRole("button", { name: "修改密码" }));
@@ -700,6 +724,7 @@ it("keeps an old actor's reminder private when switching accounts and ignores la
     return json([]);
   }));
   const task = mountSecurity();
+  await openTab("登录与两步验证");
   fillPasswordAttempt();
   fireEvent.click(screen.getByRole("button", { name: "修改密码" }));
   await waitFor(() => expect(writes).toBe(1));
@@ -722,15 +747,17 @@ it("treats a failed current-state read as inconclusive and keeps the write block
   fireEvent.click(screen.getByRole("button", { name: "查看当前状态" }));
   await screen.findByText("无法读取当前状态。请确认登录和网络后再次查看；原操作仍未确认。");
   expect(screen.queryByRole("button", { name: "已查看状态，关闭提醒" })).toBeNull();
+  await openTab("登录与两步验证");
   expect((screen.getByRole("button", { name: "修改密码" }) as HTMLButtonElement).disabled).toBe(true);
   expect(writes).toBe(0);
 });
 
 it("does not interpret incomplete account state as disabled or MFA being off", async () => {
+  const adminSession = { ...person, user: { ...person.user, id: "admin", role: "admin" } };
   sessionStorage.setItem("routeweaver.security-recovery.v1:admin", JSON.stringify({ actor: "admin", target: "target", action: "reset-mfa", startedAt: "2026-11-06T00:00:00Z" }));
-  vi.stubGlobal("fetch", vi.fn(async (url) => json(String(url).endsWith("/admin/accounts") ? [{ id: "target", name: "Target", username: "target" }] : [])));
-  mountSecurity({ ...person, user: { ...person.user, id: "admin", role: "admin" } });
-  fireEvent.click(screen.getByRole("button", { name: "查看当前状态" }));
+  vi.stubGlobal("fetch", vi.fn(async (url) => adminReadFallback(url, adminSession, [{ id: "target", name: "Target", username: "target" }])));
+  mountAdminUsers(adminSession);
+  fireEvent.click(await screen.findByRole("button", { name: "查看当前状态" }));
   await screen.findByText("无法读取当前状态。请确认登录和网络后再次查看；原操作仍未确认。");
   expect(screen.queryByText(/目标账号当前状态/)).toBeNull();
   expect(screen.queryByRole("button", { name: "已查看状态，关闭提醒" })).toBeNull();
@@ -746,6 +773,7 @@ it("requires explicit duplicate-action confirmation before dismissing a recovery
   expect(review.textContent).toContain("再次提交可能重复执行");
   fireEvent.click(within(review).getByRole("button", { name: "保留提醒" }));
   await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  await openTab("登录与两步验证");
   expect((screen.getByRole("button", { name: "修改密码" }) as HTMLButtonElement).disabled).toBe(true);
 });
 it("blocks writes when persisted metadata belongs to another actor", async () => {
@@ -753,6 +781,7 @@ it("blocks writes when persisted metadata belongs to another actor", async () =>
   vi.stubGlobal("fetch", vi.fn(async () => json([])));
   mountSecurity();
   await screen.findByText("无法读取安全操作记录。请恢复浏览器会话存储后重新检查操作记录；暂不提交新的安全操作。");
+  await openTab("登录与两步验证");
   expect((screen.getByRole("button", { name: "修改密码" }) as HTMLButtonElement).disabled).toBe(true);
   expect(screen.queryByText(/目标标识：other/)).toBeNull();
 });
@@ -768,13 +797,21 @@ it.each([
     return json([]);
   }));
   const task = mountSecurity();
-  if (operation === "password") fillPasswordAttempt();
-  else {
+  let button: HTMLElement;
+  if (operation === "password") {
+    await openTab("登录与两步验证");
+    fillPasswordAttempt();
+    button = screen.getByRole("button", { name: "修改密码" });
+  } else {
+    await openTab("活跃会话与隐私");
+    fireEvent.click(screen.getByRole("button", { name: "退出其他所有会话" }));
+    const dialog = await screen.findByRole("dialog", { name: "退出其他所有会话" });
     fill("验证当前密码", "current-secret-example");
     fill("退出其他会话的验证码", "123456");
+    button = within(dialog).getByRole("button", { name: "确认退出其他会话" });
   }
-  const button = screen.getByRole("button", { name: operation === "password" ? "修改密码" : "退出其他所有会话" });
-  const form = button.closest("form");
+  const formId = button.getAttribute("form");
+  const form = button.closest("form") || (formId ? document.getElementById(formId) : null);
   expect(form).not.toBeNull();
   // Native form submit starts asynchronous validation. Remove the owning task
   // in the same event turn, before promise-based validation can finish.
@@ -798,9 +835,12 @@ it("keeps unknown revoke-other outcome across remount without repeating the writ
     return json([]);
   }));
   mountSecurity();
+  await openTab("活跃会话与隐私");
+  fireEvent.click(screen.getByRole("button", { name: "退出其他所有会话" }));
+  const dialog = await screen.findByRole("dialog", { name: "退出其他所有会话" });
   fill("验证当前密码", "current-secret-example");
   fill("退出其他会话的验证码", "123456");
-  fireEvent.click(screen.getByRole("button", { name: "退出其他所有会话" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "确认退出其他会话" }));
   await screen.findByText("安全操作结果尚未确认。请查看当前状态，不要直接重复提交。");
   expect((screen.getByLabelText("验证当前密码") as HTMLInputElement).value).toBe("");
   expect((screen.getByLabelText("退出其他会话的验证码") as HTMLInputElement).value).toBe("");
@@ -809,6 +849,7 @@ it("keeps unknown revoke-other outcome across remount without repeating the writ
   await screen.findByText("安全操作结果尚未确认");
   fireEvent.click(screen.getByRole("button", { name: "查看当前状态" }));
   await screen.findByText("当前可见有效会话：0。");
+  await openTab("活跃会话与隐私");
   expect((screen.getByRole("button", { name: "退出其他所有会话" }) as HTMLButtonElement).disabled).toBe(true);
   expect(writes).toBe(1);
 });
@@ -818,9 +859,9 @@ it("retains an unknown administrator operation after closing its task and remoun
   const target = { id: "target", name: "Target", username: "target", role: "user", disabled: false, retired: false, mfaEnabled: false, passwordChangeRequired: false };
   vi.stubGlobal("fetch", vi.fn(async (url, init) => {
     if (init?.method === "POST") { writes++; target.disabled = true; throw new TypeError("lost response"); }
-    return json(String(url).endsWith("/admin/accounts") ? [target] : []);
+    return adminReadFallback(url, admin, [target]);
   }));
-  mountSecurity(admin);
+  mountAdminUsers(admin);
   fireEvent.click(await screen.findByRole("button", { name: "管理 Target" }));
   fill("操作原因", "Owner requested disable");
   fill("管理员当前密码", "admin-secret-example");
@@ -829,10 +870,10 @@ it("retains an unknown administrator operation after closing its task and remoun
   await screen.findByText("安全操作结果尚未确认。请查看当前状态，不要直接重复提交。");
   expect((screen.getByLabelText("管理员当前密码") as HTMLInputElement).value).toBe("");
   cleanup(); client.clear();
-  mountSecurity(admin);
+  mountAdminUsers(admin);
   await screen.findByText("安全操作结果尚未确认");
-  fireEvent.click(screen.getByRole("button", { name: "查看当前状态" }));
-  await screen.findByText("目标账号当前状态：已停用；未启用二次验证；未要求更换密码。");
+  fireEvent.click(await screen.findByRole("button", { name: "查看当前状态" }));
+  await screen.findByText("目标账号当前状态：已停用；未启用两步验证；未要求更换密码。");
   expect(screen.getByText(/当前状态不能证明上次操作是否完成/)).toBeTruthy();
   expect((screen.getByRole("button", { name: "管理 Target" }) as HTMLButtonElement).disabled).toBe(true);
   expect(writes).toBe(1);
@@ -845,14 +886,14 @@ it("names each account password reveal and toggles only the chosen field by keyb
     return json([]);
   }));
   mountSecurity();
-  const controls = [
+  await openTab("登录与两步验证");
+  const authControls = [
     ["当前密码", "当前密码"],
     ["新密码", "新密码"],
     ["确认新密码", "确认新密码"],
-    ["验证当前密码", "退出其他会话的验证密码"],
   ];
   const user = userEvent.setup();
-  for (const [label, revealLabel] of controls) {
+  for (const [label, revealLabel] of authControls) {
     const field = screen.getByLabelText(label, { exact: true });
     fill(label, "synthetic-private-password");
     field.focus();
@@ -863,7 +904,7 @@ it("names each account password reveal and toggles only the chosen field by keyb
     expect(field.getAttribute("type")).toBe("text");
     expect(show.getAttribute("aria-label")).toBe(`隐藏${revealLabel}`);
     expect(show.getAttribute("aria-pressed")).toBe("true");
-    for (const [other] of controls.filter(([candidate]) => candidate !== label))
+    for (const [other] of authControls.filter(([candidate]) => candidate !== label))
       expect(screen.getByLabelText(other, { exact: true }).getAttribute("type")).toBe("password");
     expect(document.activeElement).toBe(show);
     await user.keyboard(" ");
@@ -871,16 +912,33 @@ it("names each account password reveal and toggles only the chosen field by keyb
     expect(show.getAttribute("aria-pressed")).toBe("false");
     expect(field).toHaveProperty("value", "synthetic-private-password");
   }
+  await openTab("活跃会话与隐私");
+  fireEvent.click(screen.getByRole("button", { name: "退出其他所有会话" }));
+  await screen.findByRole("dialog", { name: "退出其他所有会话" });
+  const revokeField = screen.getByLabelText("验证当前密码", { exact: true });
+  fill("验证当前密码", "synthetic-private-password");
+  revokeField.focus();
+  await user.tab();
+  const revokeShow = screen.getByRole("button", { name: "显示退出其他会话的验证密码" });
+  expect(document.activeElement).toBe(revokeShow);
+  await user.keyboard("{Enter}");
+  expect(revokeField.getAttribute("type")).toBe("text");
+  expect(revokeShow.getAttribute("aria-label")).toBe("隐藏退出其他会话的验证密码");
+  expect(revokeShow.getAttribute("aria-pressed")).toBe("true");
+  await user.keyboard(" ");
+  expect(revokeField.getAttribute("type")).toBe("password");
+  expect(revokeShow.getAttribute("aria-pressed")).toBe("false");
   expect(writes).toEqual([]);
 });
 
 it("separates the target temporary password reveal from administrator authentication", async () => {
+  const adminSession = { ...person, user: { ...person.user, id: "admin", role: "admin" } };
   const writes: string[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url, init) => {
     if (init?.method && init.method !== "GET") writes.push(`${init.method} ${url}`);
-    return json(String(url).endsWith("/admin/accounts") ? [{ id: "target", name: "Target", username: "target", role: "user", disabled: false, retired: false, mfaEnabled: false }] : []);
+    return adminReadFallback(url, adminSession, [{ id: "target", name: "Target", username: "target", role: "user", disabled: false, retired: false, mfaEnabled: false }]);
   }));
-  mountSecurity({ ...person, user: { ...person.user, id: "admin", role: "admin" } });
+  mountAdminUsers(adminSession);
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "管理 Target" }));
   const dialog = within(screen.getByRole("dialog"));
@@ -908,4 +966,182 @@ it("separates the target temporary password reveal from administrator authentica
   await user.keyboard(" ");
   expect(ownPassword.getAttribute("type")).toBe("password");
   expect(writes).toEqual([]);
+});
+
+
+it("lets a user update display name without password friction and requires step-up credentials when changing username", async () => {
+  const initialSession = {
+    user: { id: "person", name: "Person", username: "person_old", role: "user", mfaEnabled: true },
+    csrfToken: "csrf-1",
+  };
+  const writes: Array<{ url: string; body: unknown }> = [];
+  let attempt = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url, init) => {
+      if (init?.method === "POST" && String(url) === "/api/auth/profile") {
+        const body = JSON.parse(String(init.body));
+        writes.push({ url: String(url), body });
+        attempt++;
+        if (attempt === 2) return json({ detail: "username unavailable" }, 409);
+        return json({
+          user: { ...initialSession.user, name: body.name, username: body.username },
+          csrfToken: `csrf-${attempt + 1}`,
+        });
+      }
+      return json([]);
+    }),
+  );
+  const task = mountSecurity(initialSession);
+  fill("显示名称", "Person Renamed");
+  expect(screen.queryByLabelText("验证当前密码（修改登录名）")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "保存资料" }));
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0]).toEqual({
+    url: "/api/auth/profile",
+    body: { name: "Person Renamed", username: "person_old" },
+  });
+  expect(task.changed).toHaveBeenLastCalledWith({
+    user: { ...initialSession.user, name: "Person Renamed", username: "person_old" },
+    csrfToken: "csrf-2",
+  });
+
+  task.rerender({
+    user: { ...initialSession.user, name: "Person Renamed", username: "person_old" },
+    csrfToken: "csrf-2",
+  });
+  fill("登录用户名", "taken_handle");
+  await screen.findByLabelText("验证当前密码（修改登录名）");
+  fill("验证当前密码（修改登录名）", "current-secret-123");
+  fill("两步验证码（修改登录名）", "123456");
+  fireEvent.click(screen.getByRole("button", { name: "保存资料" }));
+  await screen.findByText("该登录用户名已被占用，请更换后重试。");
+
+  fill("登录用户名", "person_new");
+  fill("验证当前密码（修改登录名）", "current-secret-123");
+  fill("两步验证码（修改登录名）", "654321");
+  fireEvent.click(screen.getByRole("button", { name: "保存资料" }));
+  await waitFor(() => expect(writes).toHaveLength(3));
+  expect(writes[2]).toEqual({
+    url: "/api/auth/profile",
+    body: {
+      name: "Person Renamed",
+      username: "person_new",
+      currentPassword: "current-secret-123",
+      totp: "654321",
+    },
+  });
+});
+
+it("lets any enrolled user disable their own two-factor verification with password and fresh TOTP", async () => {
+  const enrolledSession = {
+    user: { id: "ordinary", name: "Ordinary", username: "ordinary", role: "user", mfaEnabled: true },
+    csrfToken: "csrf-mfa-on",
+  };
+  const updatedSession = {
+    user: { ...enrolledSession.user, mfaEnabled: false },
+    csrfToken: "csrf-mfa-off",
+  };
+  let currentSession = enrolledSession;
+  const writes: Array<{ url: string; body: unknown }> = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url, init) => {
+      const s = String(url);
+      if (init?.method === "POST" && s === "/api/auth/mfa/disable") {
+        writes.push({ url: s, body: JSON.parse(String(init.body)) });
+        currentSession = updatedSession;
+        return json(updatedSession);
+      }
+      if (s.endsWith("/auth/me")) return json(currentSession);
+      return json([]);
+    }),
+  );
+  client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <UIProviders>
+        <SessionBoundary login={() => null}>
+          <SecuritySettings />
+        </SessionBoundary>
+      </UIProviders>
+    </QueryClientProvider>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "关闭两步验证" }));
+  fireEvent.change(await screen.findByLabelText("验证当前密码（关闭两步验证）"), {
+    target: { value: "ordinary-password-123" },
+  });
+  fireEvent.change(screen.getByLabelText("验证器 6 位验证码"), {
+    target: { value: "246810" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "确认关闭两步验证" }));
+  await screen.findByRole("button", { name: "设置两步验证" });
+  expect(writes).toEqual([
+    {
+      url: "/api/auth/mfa/disable",
+      body: { currentPassword: "ordinary-password-123", totp: "246810" },
+    },
+  ]);
+});
+
+it("supports direct login account creation and complete quota-only user deletion on UsersPage", async () => {
+  const adminSession = {
+    user: { id: "admin", name: "Admin", username: "admin", role: "admin", mfaEnabled: false },
+    csrfToken: "csrf-admin",
+  };
+  const writes: Array<{ url: string; body: unknown }> = [];
+  let users = [{ id: "quota-u1", name: "Quota Subject", enabled: true, quotaBytes: 0, usedBytes: 0 }];
+  let accounts: any[] = [{ id: "admin", name: "Admin", username: "admin", role: "admin", disabled: false, retired: false, mfaEnabled: false }];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url, init) => {
+      const s = String(url);
+      if (init?.method === "POST" && s === "/api/admin/accounts") {
+        const body = JSON.parse(String(init.body));
+        writes.push({ url: s, body });
+        const created = { id: "new-acc", name: body.name, username: body.username, role: body.role, disabled: false, retired: false, mfaEnabled: false, passwordChangeRequired: body.passwordChangeRequired };
+        accounts = [...accounts, created];
+        users = [...users, { id: "new-acc", name: body.name, enabled: true, quotaBytes: 0, usedBytes: 0 }];
+        return json(created, 201);
+      }
+      if (init?.method === "POST" && s === "/api/admin/users/quota-u1/purge") {
+        writes.push({ url: s, body: JSON.parse(String(init.body)) });
+        users = users.filter((u) => u.id !== "quota-u1");
+        return json({ id: "quota-u1", deleted: true });
+      }
+      if (s.endsWith("/auth/me")) return json(adminSession);
+      if (s.endsWith("/api/state")) return json({ users, nodes: [], routes: [], revisions: [], capabilities: [] });
+      if (s.endsWith("/admin/accounts")) return json(accounts);
+      return json([]);
+    }),
+  );
+  mountAdminUsers(adminSession);
+  await userEvent.click(await screen.findByRole("button", { name: "新建账号" }));
+  const createDialog = within(await screen.findByRole("dialog", { name: "新建登录账号" }));
+  fireEvent.change(createDialog.getByLabelText("显示名称"), { target: { value: "New Member" } });
+  fireEvent.change(createDialog.getByLabelText("登录用户名"), { target: { value: "new_member" } });
+  fireEvent.change(createDialog.getByLabelText("初始密码"), { target: { value: "initial-secret-123" } });
+  await userEvent.click(createDialog.getByRole("button", { name: "创建账号" }));
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0]).toEqual({
+    url: "/api/admin/accounts",
+    body: {
+      name: "New Member",
+      username: "new_member",
+      password: "initial-secret-123",
+      role: "user",
+      passwordChangeRequired: false,
+    },
+  });
+  await screen.findByText("@new_member");
+
+  await userEvent.click(screen.getByRole("button", { name: "更多操作 Quota Subject" }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: "删除用户 Quota Subject" }));
+  const confirmDialog = within(await screen.findByRole("alertdialog", { name: "彻底删除用户「Quota Subject」？" }));
+  await userEvent.click(confirmDialog.getByRole("button", { name: "彻底删除" }));
+  await waitFor(() => expect(writes).toHaveLength(2));
+  expect(writes[1]).toEqual({ url: "/api/admin/users/quota-u1/purge", body: {} });
+  await waitFor(() => expect(screen.queryByText("Quota Subject")).toBeNull());
 });

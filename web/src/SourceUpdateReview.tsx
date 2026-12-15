@@ -211,6 +211,10 @@ function SourceReviewSession({
   const [operationError, setOperationError] = useState<Error | null>(
     recovery?.error ?? null,
   );
+  const [appliedSummary, setAppliedSummary] = useState<{
+    source: Source;
+    affectedSubscriptions: Array<{ id: string; name: string; profileName?: string }>;
+  } | null>(null);
   const alive = useRef(true);
   const running = useRef(false);
   const summary = useRef<HTMLDivElement>(null);
@@ -278,27 +282,47 @@ function SourceReviewSession({
         (action === "accept" && (!result.enabled || !result.snapshot))
       )
         throw new Error("来源的当前状态需要检查。");
+      const affectedSubscriptions =
+        action === "accept"
+          ? (reviewed.candidate?.affected || [])
+              .filter((item) => item.kind === "subscription")
+              .map((item) => ({
+                id: item.id,
+                name: item.name,
+                profileName: item.profileName,
+              }))
+          : [];
       return {
         source: result,
         receipt:
           action === "accept"
             ? sourceAcceptanceReceipt(reviewed, result)
             : null,
+        affectedSubscriptions,
       };
     },
-    onSuccess: ({ source: result, receipt }, action) => {
+    onSuccess: ({ source: result, receipt, affectedSubscriptions }, action) => {
       invalidate();
       if (!alive.current) return;
-      if (action === "accept" && receipt && onAccepted)
-        onAccepted(receipt, result);
-      else if (action === "reject" && onRejected) onRejected(result);
+      if (action === "accept") {
+        setSource(result);
+        if (affectedSubscriptions.length > 0) {
+          setAppliedSummary({ source: result, affectedSubscriptions });
+        }
+        if (receipt && onAccepted) {
+          onAccepted(receipt, result);
+          return;
+        }
+        message.success("来源已更新，已发布订阅未改变");
+        if (affectedSubscriptions.length === 0) onClose(result);
+        return;
+      }
+      if (action === "reject" && onRejected) onRejected(result);
       else {
         message.success(
-          action === "accept"
-            ? "来源已更新，已发布订阅未改变"
-            : result.snapshot
-              ? "已保留原有选项"
-              : "未导入候选选项，来源输入仍已保存",
+          result.snapshot
+            ? "已保留原有选项"
+            : "未导入候选选项，来源输入仍已保存",
         );
         onClose(result);
       }
@@ -430,8 +454,34 @@ function SourceReviewSession({
               event.preventDefault();
           }}
         >
-          {candidate ? (
+          {appliedSummary ? (
             <>
+              <ActionButton
+                key="close-applied"
+                variant="outline"
+                onClick={() => onClose(appliedSummary.source)}
+              >
+                完成
+              </ActionButton>
+              <ActionButton key="sync-affected-subscriptions" variant="default" asChild>
+                <a
+                  href="#subscriptions"
+                  onClick={() => onClose(appliedSummary.source)}
+                >
+                  前往同步受影响的订阅（{appliedSummary.affectedSubscriptions.length}）
+                </a>
+              </ActionButton>
+            </>
+          ) : candidate ? (
+            <>
+              <ActionButton
+                key="defer-candidate"
+                disabled={busy}
+                onClick={() => onClose(source)}
+                variant="ghost"
+              >
+                稍后处理
+              </ActionButton>
               <ActionButton
                 key="reject-candidate"
                 aria-label="忽略本次更新"
@@ -521,7 +571,15 @@ function SourceReviewSession({
                 : "尚无可用节点"}
           </span>
         </p>
-        {!candidate && <p role="status">当前没有待检查内容</p>}
+        {appliedSummary ? (
+          <Notice tone="success" title="来源更新已应用">
+            <p>
+              来源节点快照已更新。有 {appliedSummary.affectedSubscriptions.length} 份已发布订阅引用了此来源，当前仍保留原版本，可前往「我的订阅」检查并同步。
+            </p>
+          </Notice>
+        ) : !candidate ? (
+          <p role="status">当前没有待检查内容</p>
+        ) : null}
       </div>
       {needsVerification && (
         <Notice
@@ -676,15 +734,7 @@ function SourceReviewSession({
               <p>忽略更新或稍后处理时，已保存的来源输入仍会保留。</p>
             )}
           </div>
-          <div className={"flex flex-wrap items-center gap-2"}>
-            <ActionButton
-              disabled={busy}
-              onClick={() => onClose(source)}
-              variant="link"
-            >
-              稍后处理
-            </ActionButton>
-          </div>
+
         </>
       )}
     </TaskSheet>

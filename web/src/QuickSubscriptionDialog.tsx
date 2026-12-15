@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { CheckCircle2, SlidersHorizontal, Zap } from "lucide-react";
+import { CheckCircle2, Eye, SlidersHorizontal } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
@@ -18,12 +18,16 @@ import { emptyProfile, newID } from "./model";
 import { invalidateOutputInputs } from "./output-comparison";
 import { sourceSelectionIssue, sourceSelectionLabel } from "./SourceSelectionIssues";
 import type {
+  ActionRef,
   Collection,
+  Group,
   Output,
   OutputCreation,
   PlatformEntry,
   Preview,
   Profile,
+  Rule,
+  Runtime,
   Source,
 } from "./types";
 
@@ -32,13 +36,36 @@ export interface QuickSubscriptionSeed {
   collectionId?: string;
 }
 
-type InputKind = "platform" | "source" | "collection";
+type ExternalOriginKind = "source" | "collection";
+
+interface QuickTemplate {
+  id: string;
+  name: string;
+  kind: "processing-preset" | "client-profile";
+  version: number;
+  spec?: {
+    endpointSlots?: { id: string; name: string }[];
+    resourceSlots?: { id: string; name: string }[];
+    groups?: Group[];
+    rules?: Rule[];
+    defaultAction?: ActionRef;
+    runtime?: Runtime;
+  };
+}
 
 function isUsableSource(source: Source): boolean {
   return (
     source.enabled &&
     !sourceSelectionIssue(source) &&
     (source.snapshot?.endpoints?.length ?? 0) > 0
+  );
+}
+
+function isDirectlyApplicableTemplate(template: QuickTemplate): boolean {
+  return (
+    template.kind === "client-profile" &&
+    !(template.spec?.endpointSlots?.length) &&
+    !(template.spec?.resourceSlots?.length)
   );
 }
 
@@ -77,13 +104,19 @@ export function QuickSubscriptionDialog({
     queryFn: () => list<PlatformEntry>("/me/platform-entries"),
     enabled: open,
   });
+  const templates = useQuery({
+    queryKey: ["templates"],
+    queryFn: () => list<QuickTemplate>("/templates"),
+    enabled: open,
+  });
 
-  const [inputKind, setInputKind] = useState<InputKind>("source");
+  const [externalKind, setExternalKind] = useState<ExternalOriginKind>("source");
   const [selectedEntries, setSelectedEntries] = useState<string[]>([]);
   const [selectedSources, setSelectedSources] = useState<string[]>([]);
   const [selectedCollectionId, setSelectedCollectionId] = useState<string>("");
   const [targetAdapter, setTargetAdapter] = useState("mihomo");
   const [mode, setMode] = useState<"full" | "nodes-only">("full");
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string>("blank");
   const [name, setName] = useState("日常订阅");
   const [nameEdited, setNameEdited] = useState(false);
 
@@ -91,10 +124,17 @@ export function QuickSubscriptionDialog({
   const outputIdRef = useRef(newID("output"));
   const initializedSeedKey = useRef<string | null>(null);
   const autoSelected = useRef(false);
+  const autoSelectedTemplate = useRef(false);
   const orphanProfileIdRef = useRef<string | null>(null);
   const [savedProfile, setSavedProfile] = useState<Profile | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [reviewedCreation, setReviewedCreation] = useState<OutputCreation | null>(null);
+
+  const availableTemplates = (templates.data || []).filter(isDirectlyApplicableTemplate);
+  const chosenTemplate =
+    selectedTemplateId !== "blank"
+      ? availableTemplates.find((item) => item.id === selectedTemplateId)
+      : undefined;
 
   const cleanupOrphanProfile = (clearState = true) => {
     const orphanId = orphanProfileIdRef.current;
@@ -120,6 +160,7 @@ export function QuickSubscriptionDialog({
       cleanupOrphanProfile();
       initializedSeedKey.current = null;
       autoSelected.current = false;
+      autoSelectedTemplate.current = false;
       setPreview(null);
       setReviewedCreation(null);
       setSavedProfile(null);
@@ -136,21 +177,24 @@ export function QuickSubscriptionDialog({
     setReviewedCreation(null);
     setTargetAdapter("mihomo");
     setMode("full");
+    setSelectedTemplateId("blank");
+    autoSelectedTemplate.current = false;
     setNameEdited(false);
 
     if (seed?.collectionId) {
-      setInputKind("collection");
+      setExternalKind("collection");
       setSelectedCollectionId(seed.collectionId);
       setSelectedSources([]);
       setSelectedEntries([]);
       autoSelected.current = true;
     } else if (seed?.sourceId) {
-      setInputKind("source");
+      setExternalKind("source");
       setSelectedSources([seed.sourceId]);
       setSelectedCollectionId("");
       setSelectedEntries([]);
       autoSelected.current = true;
     } else {
+      setExternalKind("source");
       setSelectedEntries([]);
       setSelectedSources([]);
       setSelectedCollectionId("");
@@ -170,7 +214,6 @@ export function QuickSubscriptionDialog({
     const availableCollections = collections.data || [];
 
     if (availableEntries.length > 0) {
-      setInputKind("platform");
       const readyEntries = availableEntries.filter(
         (item) => item.status !== "pending-deployment",
       );
@@ -181,35 +224,59 @@ export function QuickSubscriptionDialog({
       );
       autoSelected.current = true;
     } else if (usableSources.length > 0) {
-      setInputKind("source");
+      setExternalKind("source");
       setSelectedSources([usableSources[0].id]);
       autoSelected.current = true;
     } else if (availableCollections.length > 0) {
-      setInputKind("collection");
+      setExternalKind("collection");
       setSelectedCollectionId(availableCollections[0].id);
       autoSelected.current = true;
     }
   }, [open, entries.isPending, entries.data, sources.isPending, sources.data, collections.isPending, collections.data]);
 
+  // Auto-select the first available client-profile template if one exists.
+  useEffect(() => {
+    if (!open || autoSelectedTemplate.current || templates.isPending) return;
+    autoSelectedTemplate.current = true;
+    if (availableTemplates.length > 0) {
+      setSelectedTemplateId(availableTemplates[0].id);
+    }
+  }, [open, templates.isPending, availableTemplates]);
+
   // Keep suggested default name synced with selected source/collection until user edits it.
   useEffect(() => {
     if (!open || nameEdited) return;
-    if (inputKind === "collection" && selectedCollectionId) {
+    if (externalKind === "collection" && selectedCollectionId && selectedEntries.length === 0) {
       const col = collections.data?.find((item) => item.id === selectedCollectionId);
       setName(col?.name ? `${col.name} 订阅` : "日常订阅");
       return;
     }
-    if (inputKind === "source" && selectedSources.length === 1) {
+    if (externalKind === "source" && selectedSources.length === 1 && selectedEntries.length === 0) {
       const src = sources.data?.find((item) => item.id === selectedSources[0]);
       setName(src?.name ? `${src.name} 订阅` : "日常订阅");
       return;
     }
-    if (inputKind === "source" && selectedSources.length > 1) {
+    const externalCount =
+      externalKind === "collection" ? (selectedCollectionId ? 1 : 0) : selectedSources.length;
+    if (selectedEntries.length > 0 && externalCount > 0) {
+      setName("聚合订阅");
+      return;
+    }
+    if (externalKind === "source" && selectedSources.length > 1) {
       setName("聚合订阅");
       return;
     }
     setName("日常订阅");
-  }, [open, nameEdited, inputKind, selectedCollectionId, selectedSources, sources.data, collections.data]);
+  }, [
+    open,
+    nameEdited,
+    externalKind,
+    selectedCollectionId,
+    selectedSources,
+    selectedEntries,
+    sources.data,
+    collections.data,
+  ]);
 
   const invalidateReview = () => {
     setPreview(null);
@@ -223,6 +290,36 @@ export function QuickSubscriptionDialog({
     const trimmedName = name.trim() || "日常订阅";
     const groupId = "quick_proxy_select";
     const isFull = mode === "full";
+    const templateSpec = isFull && chosenTemplate?.spec ? chosenTemplate.spec : undefined;
+
+    const groups: Group[] = !isFull
+      ? []
+      : templateSpec?.groups?.length
+        ? structuredClone(templateSpec.groups)
+        : [
+            {
+              id: groupId,
+              name: "节点选择",
+              kind: "manual",
+              members: [],
+              dynamic: {},
+            },
+          ];
+
+    const rules: Rule[] =
+      isFull && templateSpec?.rules?.length ? structuredClone(templateSpec.rules) : [];
+
+    const defaultAction: ActionRef = !isFull
+      ? { kind: "direct" }
+      : templateSpec?.defaultAction
+        ? structuredClone(templateSpec.defaultAction)
+        : { kind: "group", ref: groupId };
+
+    const runtime: Runtime =
+      isFull && templateSpec?.runtime
+        ? { ...base.ir.runtime, ...structuredClone(templateSpec.runtime) }
+        : base.ir.runtime;
+
     return {
       ...base,
       ...(savedProfile?.revisionToken ? { revisionToken: savedProfile.revisionToken } : {}),
@@ -230,36 +327,27 @@ export function QuickSubscriptionDialog({
       name: trimmedName,
       target,
       mode,
-      collectionId: inputKind === "collection" ? selectedCollectionId || undefined : undefined,
-      sourceIds: inputKind === "source" ? selectedSources : [],
-      platformEntryIds: inputKind === "platform" ? selectedEntries : [],
+      collectionId: externalKind === "collection" ? selectedCollectionId || undefined : undefined,
+      sourceIds: externalKind === "source" ? selectedSources : [],
+      platformEntryIds: selectedEntries,
       ir: {
         ...base.ir,
         id,
         name: trimmedName,
         endpoints: [],
         resources: [],
-        groups: isFull
-          ? [
-              {
-                id: groupId,
-                name: "节点选择",
-                kind: "manual",
-                members: [],
-                dynamic: {},
-              },
-            ]
-          : [],
-        rules: [],
-        defaultAction: isFull ? { kind: "group", ref: groupId } : { kind: "direct" },
+        groups,
+        rules,
+        defaultAction,
+        runtime,
       },
     };
   };
 
   const hasSelection =
-    (inputKind === "platform" && selectedEntries.length > 0) ||
-    (inputKind === "source" && selectedSources.length > 0) ||
-    (inputKind === "collection" && !!selectedCollectionId);
+    selectedEntries.length > 0 ||
+    (externalKind === "source" && selectedSources.length > 0) ||
+    (externalKind === "collection" && !!selectedCollectionId);
 
   const reviewMutation = useMutation({
     mutationFn: async () => {
@@ -288,6 +376,14 @@ export function QuickSubscriptionDialog({
     onSettled: () => invalidateOutputInputs(client),
     mutationFn: async (): Promise<{ kind: "published"; output: Output }> => {
       const profilePayload = buildDraftProfile();
+      // Auto-check subscription compatibility before persisting and publishing.
+      if (!preview?.valid) {
+        const checked = await post<Preview>("/me/profiles/preview", profilePayload);
+        if (checked.valid !== true || !checked.artifacts?.length) {
+          throw new Error("这份订阅未通过兼容检查，请确认所选连接和客户端设置。");
+        }
+        setPreview(checked);
+      }
       const createdFreshProfile = !savedProfile;
       const persisted = await saveRecord<Profile>(
         "me/profiles",
@@ -356,10 +452,18 @@ export function QuickSubscriptionDialog({
     description: `${(collection.sources ?? []).length} 个来源`,
   }));
 
-  const selectedOriginModes: Array<{ value: InputKind; label: string; count: number }> = [
-    ...(entryOptions.length > 0 ? [{ value: "platform" as const, label: "平台线路", count: entryOptions.length }] : []),
-    ...(sourceOptions.length > 0 ? [{ value: "source" as const, label: "订阅来源", count: sourceOptions.length }] : []),
-    ...(collectionOptions.length > 0 ? [{ value: "collection" as const, label: "节点集合", count: collectionOptions.length }] : []),
+  const hasExternalOptions = sourceOptions.length > 0 || collectionOptions.length > 0;
+  const hasBothExternalKinds = sourceOptions.length > 0 && collectionOptions.length > 0;
+
+  const templateOptions = [
+    ...availableTemplates.map((item) => ({
+      value: item.id,
+      label: `${item.name}（v${item.version}）`,
+    })),
+    {
+      value: "blank",
+      label: "空白 / 全局代理（无分流规则）",
+    },
   ];
 
   const handleClose = () => {
@@ -371,7 +475,7 @@ export function QuickSubscriptionDialog({
   return (
     <TaskDialog
       open={open}
-      title="快速生成订阅"
+      title="新建订阅"
       size="lg"
       pending={busy}
       bodyProps={{ className: "space-y-5" }}
@@ -404,29 +508,17 @@ export function QuickSubscriptionDialog({
             >
               取消
             </ActionButton>
-            <>
-                <ActionButton
-                  type="button"
-                  variant="outline"
-                  pending={reviewMutation.isPending}
-                  disabled={busy || inventoryPending || !hasSelection || !name.trim()}
-                  leadingIcon={<Zap aria-hidden="true" />}
-                  onClick={() => reviewMutation.mutate()}
-                >
-                  检查订阅内容
-                </ActionButton>
-                <ActionButton
-                  type="button"
-                  variant="default"
-                  pending={publishMutation.isPending}
-                  disabled={busy || inventoryPending || !hasSelection || !name.trim()}
-                  onClick={(event) => {
-                    if (event.detail <= 1) publishMutation.mutate();
-                  }}
-                >
-                  创建并获取订阅
-                </ActionButton>
-              </>
+            <ActionButton
+              type="button"
+              variant="default"
+              pending={publishMutation.isPending}
+              disabled={busy || inventoryPending || !hasSelection || !name.trim()}
+              onClick={(event) => {
+                if (event.detail <= 1) publishMutation.mutate();
+              }}
+            >
+              创建并获取订阅
+            </ActionButton>
           </div>
         </div>
       }
@@ -468,40 +560,20 @@ export function QuickSubscriptionDialog({
           </Notice>
         ) : (
           <div className="space-y-5">
-            {selectedOriginModes.length > 1 && (
-              <div className="space-y-2">
-                <span className="text-sm font-medium">连接方式</span>
-                <RadioGroup
-                  aria-label="连接来源类型"
-                  value={inputKind}
-                  onValueChange={(value) => {
-                    setInputKind(value as InputKind);
-                    invalidateReview();
-                    reviewMutation.reset();
-                    publishMutation.reset();
-                  }}
-                  className="grid gap-2 sm:grid-cols-3"
-                >
-                  {selectedOriginModes.map((option) => (
-                    <Label
-                      key={option.value}
-                      className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border p-3 text-sm font-normal has-[[data-state=checked]]:border-primary has-[[data-state=checked]]:bg-primary/5"
-                    >
-                      <span>{option.label}（{option.count}）</span>
-                      <RadioGroupItem value={option.value} />
-                    </Label>
-                  ))}
-                </RadioGroup>
-              </div>
-            )}
-
-            <div className="space-y-2">
-              {inputKind === "platform" && (
+            <div className="space-y-4">
+              {entryOptions.length > 0 && (
                 <label className="grid gap-2 text-sm font-medium">
-                  选择平台线路
+                  <span>
+                    平台线路
+                    {hasExternalOptions && (
+                      <span className="ml-1.5 text-xs font-normal text-muted-foreground">
+                        可与下方外部来源同时组合
+                      </span>
+                    )}
+                  </span>
                   <MultiChoice
                     aria-label="快速订阅平台线路"
-                    placeholder="选择平台提供的线路"
+                    placeholder="选择平台提供的线路（可选）"
                     options={entryOptions}
                     value={selectedEntries}
                     onValueChange={(values) => {
@@ -511,35 +583,69 @@ export function QuickSubscriptionDialog({
                   />
                 </label>
               )}
-              {inputKind === "source" && (
-                <label className="grid gap-2 text-sm font-medium">
-                  选择订阅来源
-                  <MultiChoice
-                    aria-label="快速订阅来源"
-                    placeholder="选择一个或多个来源"
-                    options={sourceOptions}
-                    value={selectedSources}
-                    onValueChange={(values) => {
-                      setSelectedSources(values);
-                      invalidateReview();
-                    }}
-                  />
-                </label>
-              )}
-              {inputKind === "collection" && (
-                <label className="grid gap-2 text-sm font-medium">
-                  选择节点集合
-                  <ChoiceSelect
-                    aria-label="快速订阅节点集合"
-                    placeholder="选择已保存的节点集合"
-                    options={collectionOptions}
-                    value={selectedCollectionId || undefined}
-                    onValueChange={(value) => {
-                      setSelectedCollectionId(value || "");
-                      invalidateReview();
-                    }}
-                  />
-                </label>
+
+              {hasExternalOptions && (
+                <div className="space-y-3">
+                  {hasBothExternalKinds && (
+                    <div className="space-y-2">
+                      <span className="text-sm font-medium">外部节点来源</span>
+                      <RadioGroup
+                        aria-label="外部节点来源类型"
+                        value={externalKind}
+                        onValueChange={(value) => {
+                          setExternalKind(value as ExternalOriginKind);
+                          invalidateReview();
+                          reviewMutation.reset();
+                          publishMutation.reset();
+                        }}
+                        className="grid gap-2 sm:grid-cols-2"
+                      >
+                        <Label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border p-3 text-sm font-normal has-[[data-state=checked]]:border-primary has-[[data-state=checked]]:bg-primary/5">
+                          <span>订阅来源（{sourceOptions.length}）</span>
+                          <RadioGroupItem value="source" />
+                        </Label>
+                        <Label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border p-3 text-sm font-normal has-[[data-state=checked]]:border-primary has-[[data-state=checked]]:bg-primary/5">
+                          <span>节点集合（{collectionOptions.length}）</span>
+                          <RadioGroupItem value="collection" />
+                        </Label>
+                      </RadioGroup>
+                    </div>
+                  )}
+
+                  {(externalKind === "source" || !collectionOptions.length) && sourceOptions.length > 0 && (
+                    <label className="grid gap-2 text-sm font-medium">
+                      选择订阅来源
+                      <MultiChoice
+                        aria-label="快速订阅来源"
+                        placeholder="选择一个或多个外部来源（可选）"
+                        options={sourceOptions}
+                        value={selectedSources}
+                        onValueChange={(values) => {
+                          setExternalKind("source");
+                          setSelectedSources(values);
+                          invalidateReview();
+                        }}
+                      />
+                    </label>
+                  )}
+
+                  {(externalKind === "collection" || !sourceOptions.length) && collectionOptions.length > 0 && (
+                    <label className="grid gap-2 text-sm font-medium">
+                      选择节点集合
+                      <ChoiceSelect
+                        aria-label="快速订阅节点集合"
+                        placeholder="选择已保存的节点集合"
+                        options={collectionOptions}
+                        value={selectedCollectionId || undefined}
+                        onValueChange={(value) => {
+                          setExternalKind("collection");
+                          setSelectedCollectionId(value || "");
+                          invalidateReview();
+                        }}
+                      />
+                    </label>
+                  )}
+                </div>
               )}
             </div>
 
@@ -575,7 +681,7 @@ export function QuickSubscriptionDialog({
               </label>
             </div>
 
-            <div className="space-y-2">
+            <div className="space-y-3">
               <span id={modeId} className="text-sm font-medium">配置模式</span>
               <RadioGroup
                 aria-labelledby={modeId}
@@ -591,7 +697,9 @@ export function QuickSubscriptionDialog({
                   <span className="grid gap-0.5 text-sm font-normal">
                     <span className="font-medium text-foreground">完整配置（推荐）</span>
                     <span className="text-xs leading-relaxed text-muted-foreground">
-                      自动创建「节点选择」手动策略组并设为默认流量去向。
+                      {chosenTemplate
+                        ? `套用「${chosenTemplate.name}」分流模板，包含预置策略组与规则。`
+                        : "空白 / 全局代理模式：创建「节点选择」策略组，默认流量全部走代理。"}
                     </span>
                   </span>
                 </Label>
@@ -605,6 +713,42 @@ export function QuickSubscriptionDialog({
                   </span>
                 </Label>
               </RadioGroup>
+
+              {mode === "full" && (
+                <label className="grid gap-2 text-sm font-medium">
+                  分流模板
+                  <ChoiceSelect
+                    aria-label="选择分流模板"
+                    value={selectedTemplateId}
+                    options={templateOptions}
+                    onValueChange={(value) => {
+                      if (!value) return;
+                      setSelectedTemplateId(value);
+                      invalidateReview();
+                    }}
+                  />
+                  <span className="text-xs font-normal text-muted-foreground">
+                    {chosenTemplate
+                      ? `已选模板含 ${chosenTemplate.spec?.groups?.length ?? 0} 个策略组、${chosenTemplate.spec?.rules?.length ?? 0} 条规则。`
+                      : "选择「空白 / 全局代理」将不含分流规则，后续可在分流编辑器中随时补充。"}
+                  </span>
+                </label>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/20 px-4 py-3 text-xs text-muted-foreground">
+              <span>点击「创建并获取订阅」时将自动执行兼容检查。</span>
+              <ActionButton
+                type="button"
+                size="sm"
+                variant="ghost"
+                pending={reviewMutation.isPending}
+                disabled={busy || inventoryPending || !hasSelection || !name.trim()}
+                leadingIcon={<Eye aria-hidden="true" />}
+                onClick={() => reviewMutation.mutate()}
+              >
+                预览检查
+              </ActionButton>
             </div>
 
             {preview?.valid && (
@@ -622,7 +766,11 @@ export function QuickSubscriptionDialog({
                     {clientTargets.find((item) => item.value === targetAdapter)?.label || targetAdapter}
                   </MetadataItem>
                   <MetadataItem>
-                    {mode === "full" ? "完整配置（节点选择）" : "纯节点列表"}
+                    {mode === "full"
+                      ? chosenTemplate
+                        ? `模板：${chosenTemplate.name}`
+                        : "空白 / 全局代理"
+                      : "纯节点列表"}
                   </MetadataItem>
                   {preview.endpoints && (
                     <MetadataItem>

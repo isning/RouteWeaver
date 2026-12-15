@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"routeweaver/internal/auth"
+	"routeweaver/internal/domain"
 	"sort"
 	"strings"
 	"time"
@@ -15,6 +16,7 @@ import (
 var ErrInvalidSecurityAction = errors.New("invalid security action")
 var ErrCredentials = errors.New("invalid credentials")
 var ErrAccountProtected = errors.New("account action is not allowed")
+var ErrUsernameUnavailable = errors.New("username unavailable")
 
 // SecurityAction carries fresh credentials, never a reusable step-up bearer proof.
 type SecurityAction struct {
@@ -29,6 +31,14 @@ type SessionView struct {
 	ID        string    `json:"id"`
 	ExpiresAt time.Time `json:"expiresAt"`
 	Current   bool      `json:"current"`
+}
+
+func validateAccountDisplayName(raw string) (string, error) {
+	name := strings.TrimSpace(raw)
+	if len(name) < 1 || len(name) > 128 || strings.ContainsAny(name, "\r\n\x00") {
+		return "", fmt.Errorf("%w: display name must be 1–128 bytes", ErrInvalidSecurityAction)
+	}
+	return name, nil
 }
 
 func (s *Store) verifyAccount(id, password, code string, now time.Time) (Account, Account, error) {
@@ -92,6 +102,162 @@ func newSecuritySession(a Account, now time.Time) (Session, string, error) {
 		return Session{}, "", e
 	}
 	return Session{ID: id, Digest: auth.Digest(token), AccountID: a.ID, CSRFToken: csrf, ExpiresAt: now.Add(12 * time.Hour)}, token, nil
+}
+
+func (s *Store) UpdateOwnProfile(id, digest, rawName, rawUsername, currentPassword, code string, now time.Time) (Account, error) {
+	name, e := validateAccountDisplayName(rawName)
+	if e != nil {
+		return Account{}, e
+	}
+	username := strings.TrimSpace(rawUsername)
+	if !usernamePattern.MatchString(username) {
+		return Account{}, fmt.Errorf("%w: invalid username", ErrInvalidSecurityAction)
+	}
+	var probe Account
+	if e = s.Get("accounts", id, &probe); e != nil {
+		return Account{}, ErrCredentials
+	}
+	if probe.Disabled || probe.Retired || probe.PasswordChangeRequired {
+		return Account{}, ErrAccountProtected
+	}
+	changingUsername := username != probe.Username
+	var updated, expected Account
+	if changingUsername {
+		updated, expected, e = s.verifyAccount(id, currentPassword, code, now)
+		if e != nil {
+			return Account{}, e
+		}
+		if updated.Username != probe.Username {
+			return Account{}, ErrConflict
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, e := s.beginWriteTx()
+	if e != nil {
+		return Account{}, e
+	}
+	defer tx.Rollback()
+	if e = s.requireSessionTx(tx, id, digest, now); e != nil {
+		return Account{}, e
+	}
+	if changingUsername {
+		if e = s.compareRecordsTx(tx, []RecordCompare{{Kind: "accounts", ID: id, Expected: expected}}, nil); e != nil {
+			return Account{}, e
+		}
+		var existingOwner string
+		err := tx.QueryRow(`SELECT account_id FROM identities WHERE username=?`, username).Scan(&existingOwner)
+		if err == nil && existingOwner != id {
+			return Account{}, ErrUsernameUnavailable
+		}
+		if err != nil && err != sql.ErrNoRows {
+			return Account{}, err
+		}
+		if _, e = tx.Exec(`DELETE FROM identities WHERE account_id=?`, id); e != nil {
+			return Account{}, e
+		}
+		if _, e = tx.Exec(`INSERT INTO identities(username,account_id) VALUES(?,?)`, username, id); e != nil {
+			return Account{}, ErrUsernameUnavailable
+		}
+		updated.Name = name
+		updated.Username = username
+	} else {
+		if e = s.getTx(tx, "accounts", id, &updated); e != nil {
+			return Account{}, e
+		}
+		if updated.Disabled || updated.Retired || updated.PasswordChangeRequired {
+			return Account{}, ErrAccountProtected
+		}
+		if updated.Username != username {
+			return Account{}, ErrConflict
+		}
+		updated.Name = name
+	}
+	if e = s.putTx(tx, "accounts", id, updated); e != nil {
+		return Account{}, e
+	}
+	var u domain.User
+	if err := s.getTx(tx, "users", id, &u); err == nil {
+		u.Name = name
+		if e = s.putTx(tx, "users", id, u); e != nil {
+			return Account{}, e
+		}
+	} else if err != ErrNotFound {
+		return Account{}, err
+	}
+	if e = s.securityAuditTx(tx, id, "account.profile-updated", id, "", now); e != nil {
+		return Account{}, e
+	}
+	if e = tx.Commit(); e != nil {
+		return Account{}, e
+	}
+	return updated, nil
+}
+
+func (s *Store) AdminCreateAccount(actor, digest, rawName, rawUsername, password, role string, requirePasswordChange bool, now time.Time) (Account, error) {
+	name, e := validateAccountDisplayName(rawName)
+	if e != nil {
+		return Account{}, e
+	}
+	username := strings.TrimSpace(rawUsername)
+	if !usernamePattern.MatchString(username) {
+		return Account{}, fmt.Errorf("%w: invalid username", ErrInvalidSecurityAction)
+	}
+	if role != "user" && role != "admin" {
+		return Account{}, fmt.Errorf("%w: invalid role", ErrInvalidSecurityAction)
+	}
+	hash, e := auth.HashPassword(password)
+	if e != nil {
+		return Account{}, fmt.Errorf("%w: %v", ErrInvalidSecurityAction, e)
+	}
+	tok, e := auth.Token()
+	if e != nil {
+		return Account{}, e
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, e := s.beginWriteTx()
+	if e != nil {
+		return Account{}, e
+	}
+	defer tx.Rollback()
+	if e = s.requireSessionTx(tx, actor, digest, now); e != nil {
+		return Account{}, e
+	}
+	var actorAcct Account
+	if e = s.getTx(tx, "accounts", actor, &actorAcct); e != nil {
+		return Account{}, ErrCredentials
+	}
+	if actorAcct.Role != "admin" || actorAcct.Disabled || actorAcct.Retired || actorAcct.PasswordChangeRequired {
+		return Account{}, ErrAccountProtected
+	}
+	var existingOwner string
+	if err := tx.QueryRow(`SELECT account_id FROM identities WHERE username=?`, username).Scan(&existingOwner); err == nil {
+		return Account{}, ErrUsernameUnavailable
+	} else if err != sql.ErrNoRows {
+		return Account{}, err
+	}
+	a := Account{
+		ID:                     "u_" + tok,
+		Name:                   name,
+		Username:               username,
+		Role:                   role,
+		PasswordHash:           hash,
+		PasswordChangeRequired: requirePasswordChange,
+	}
+	if e = s.createAccountTx(tx, a, nil); e != nil {
+		if strings.Contains(e.Error(), "username unavailable") {
+			return Account{}, ErrUsernameUnavailable
+		}
+		return Account{}, e
+	}
+	if e = s.securityAuditTx(tx, actor, "account.created", a.ID, "", now); e != nil {
+		return Account{}, e
+	}
+	if e = tx.Commit(); e != nil {
+		return Account{}, e
+	}
+	return a, nil
 }
 
 func (s *Store) ChangePassword(id, digest, currentPassword, newPassword, code string, now time.Time) (Account, Session, string, error) {
@@ -279,9 +445,6 @@ func (s *Store) AccountSecurity(actor, digest, target string, in SecurityAction,
 		v.Disabled = true
 	case "enable":
 		v.Disabled = false
-	case "retire":
-		v.Disabled = true
-		v.Retired = true
 	case "reset-password":
 		v.PasswordHash = hash
 		v.PasswordChangeRequired = true
@@ -293,7 +456,7 @@ func (s *Store) AccountSecurity(actor, digest, target string, in SecurityAction,
 	default:
 		return v, fmt.Errorf("%w: unsupported account security action", ErrInvalidSecurityAction)
 	}
-	if v.Role == "admin" && (in.Action == "disable" || in.Action == "retire") {
+	if v.Role == "admin" && in.Action == "disable" {
 		all, e := s.listTx(tx, "accounts")
 		if e != nil {
 			return v, e

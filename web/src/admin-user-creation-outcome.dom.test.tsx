@@ -187,7 +187,7 @@ function mount(
         });
       if (workspace && url === "/api/settings")
         return json({ name: "RouteWeaver", registration: "invite" });
-      if (workspace && url === "/api/me/notifications") return json([]);
+      if (workspace && (url === "/api/me/notifications" || url === "/api/admin/accounts")) return json([]);
       if (url === "/api/services" || url === "/api/published-routes")
         return json([]);
       throw new Error("Unexpected request");
@@ -249,7 +249,14 @@ function mount(
   };
 }
 async function open() {
-  await owner.click(() => screen.findByRole("button", { name: "添加用户" }));
+  await screen.findByRole("button", { name: /^(添加用户|更多操作)$/ });
+  const direct = screen.queryByRole("button", { name: "添加用户" });
+  if (direct) {
+    await owner.click(() => direct);
+  } else {
+    await owner.click(() => screen.getByRole("button", { name: "更多操作" }));
+    await owner.click(() => screen.getByRole("menuitem", { name: "添加用户（仅配额主体）" }));
+  }
   return screen.findByRole("dialog", { name: "添加用户" });
 }
 async function start() {
@@ -653,7 +660,7 @@ it("does not reopen a discarded creation when a route-leave decision is accepted
 
 it("notifies only active opt-in navigation owners once per decision under StrictMode", async () => {
   mount("lost response", true, false, true);
-  await screen.findByRole("heading", { name: "用户" });
+  await screen.findByRole("heading", { name: "用户管理" });
   const first = await navigateAway();
   await stayOnPage(first);
   expect(screen.getByText("独立草稿确认次数：1")).toBeTruthy();

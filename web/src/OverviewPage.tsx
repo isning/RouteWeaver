@@ -201,12 +201,12 @@ export function OverviewPage() {
       />
       <OverviewActions go={go} overview={overview.isSuccess && !overview.isFetching && !overview.isPaused ? data : undefined} now={now} />
       <div
-        className="grid gap-6 @min-[66rem]/overview:grid-cols-3"
+        className="grid gap-6 @min-[52rem]/overview:grid-cols-3"
         data-testid="overview-primary-grid"
         id="overview-account-details"
         tabIndex={-1}
       >
-        <Card className="min-w-0 rounded-lg shadow-none @min-[66rem]/overview:col-span-2">
+        <Card className="min-w-0 rounded-lg shadow-none @min-[52rem]/overview:col-span-2">
           <QueryState
             loading={overview.isPending}
             paused={overview.isPaused}
@@ -394,11 +394,10 @@ export function OverviewPage() {
                 size="icon"
                 variant="ghost"
                 aria-label="刷新在线情况"
-                disabled={insights.isFetching}
+                pending={insights.isFetching}
+                leadingIcon={<RefreshCw className="size-4" aria-hidden="true" />}
                 onClick={() => insights.refetch()}
-              >
-                <RefreshCw className="size-4" aria-hidden="true" />
-              </ActionButton>
+              />
             </CardAction>
           </CardHeader>
           <CardContent className="flex flex-1 flex-col justify-between gap-4">
@@ -415,7 +414,7 @@ export function OverviewPage() {
                         / {limit || "不限"} 个 IP
                       </span>
                     </p>
-                    {limit > 0 && limit <= 20 && (
+                    {limit > 0 && (limit <= 20 ? (
                       <div aria-hidden="true" className="mb-2 flex gap-1">
                         {Array.from({ length: limit }, (_, i) => (
                           <span
@@ -424,7 +423,13 @@ export function OverviewPage() {
                           />
                         ))}
                       </div>
-                    )}
+                    ) : (
+                      <Progress
+                        className="mb-2 h-2"
+                        value={Math.min(100, (count / limit) * 100)}
+                        aria-label="在线 IP 使用比例"
+                      />
+                    ))}
                     {!onlineSnapshotStale && <p className="text-xs text-muted-foreground">
                       {limit
                         ? count >= limit
@@ -536,10 +541,10 @@ export function OverviewPage() {
         </Card>
       </div>
       <div
-        className="grid gap-6 @min-[66rem]/overview:grid-cols-3"
+        className="grid gap-6 @min-[52rem]/overview:grid-cols-3"
         data-testid="overview-secondary-grid"
       >
-        <Card className="min-w-0 rounded-lg shadow-none @min-[66rem]/overview:col-span-2">
+        <Card className="min-w-0 rounded-lg shadow-none @min-[52rem]/overview:col-span-2">
           <CardHeader className="grid-cols-[minmax(0,1fr)_auto] grid-rows-[auto_auto]">
             <CardTitle
               role="heading"
@@ -602,7 +607,7 @@ export function OverviewPage() {
               ) : (
                 <Table
                   aria-label="订阅用量与最近拉取"
-                  className="min-w-[40rem] table-fixed"
+                  className="w-full table-fixed"
                   data-testid="top-subscriptions-table"
                 >
                   <TableHeader className="border-y bg-muted/30">
@@ -698,18 +703,19 @@ export function OverviewPage() {
                                   获取订阅
                                 </ActionButton>
                               )}
-                              <ActionButton
-                                size="sm"
-                                variant="ghost"
-                                disabled={output.historical}
-                                onClick={() =>
-                                  go(
-                                    `#subscriptions?output=${encodeURIComponent(output.id)}`,
-                                  )
-                                }
-                              >
-                                查看
-                              </ActionButton>
+                              {!output.historical && (
+                                <ActionButton
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() =>
+                                    go(
+                                      `#subscriptions?output=${encodeURIComponent(output.id)}`,
+                                    )
+                                  }
+                                >
+                                  查看
+                                </ActionButton>
+                              )}
                             </div>
                           </TableCell>
                         </TableRow>

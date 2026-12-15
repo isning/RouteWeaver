@@ -1299,22 +1299,22 @@ export function SubscriptionsPage({
               </DropdownMenuContent>
             </DropdownMenu>
             <ActionButton
-              variant="outline"
-              leadingIcon={<Zap aria-hidden="true" />}
-              disabled={!!opening}
-              onClick={() => setQuickSubSeed({})}
-            >
-              快速生成订阅
-            </ActionButton>
-            <ActionButton
               className="subscription-create-action"
               data-return-focus="new-profile"
               leadingIcon={<Plus aria-hidden="true" />}
               onClick={() => edit()}
-              variant={onStartProxySubscription && !groups.length ? "outline" : "default"}
+              variant="outline"
               pending={!!opening}
             >
               新建分流配置
+            </ActionButton>
+            <ActionButton
+              variant={onStartProxySubscription && !groups.length ? "outline" : "default"}
+              leadingIcon={<Zap aria-hidden="true" />}
+              disabled={!!opening}
+              onClick={() => setQuickSubSeed({})}
+            >
+              新建订阅
             </ActionButton>
             </div>
           }

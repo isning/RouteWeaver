@@ -312,13 +312,10 @@ it("forced-password administrator cannot load admin work or recovery until a suc
   const restricted = () => {
     expect(screen.getByText("请先更换临时密码")).toBeTruthy();
     expect(
-      screen.queryByRole("region", { name: "账号恢复与退役设置" }),
+      screen.queryByRole("heading", { name: "个人资料与登录身份" }),
     ).toBeNull();
     expect(
-      screen.queryByRole("heading", { name: "管理员二次验证" }),
-    ).toBeNull();
-    expect(
-      screen.queryByRole("button", { name: "前往管理员二次验证" }),
+      screen.queryByRole("heading", { name: "两步验证" }),
     ).toBeNull();
     expect(calls.every((c) => c.path.startsWith("/api/auth/"))).toBe(true);
   };
@@ -340,18 +337,20 @@ it("forced-password administrator cannot load admin work or recovery until a suc
   );
   await screen.findByRole("heading", { name: "连接端点", level: 1 });
   expect(screen.queryByText("请先更换临时密码")).toBeNull();
-  await userEvent.click(screen.getByRole("button", { name: "账号安全" }));
-  await screen.findByRole("heading", { name: "账号恢复与退役" });
-  await screen.findByRole("heading", { name: "管理员二次验证" });
+  expect(screen.getByRole("button", { name: "用户管理" })).toBeTruthy();
+  await userEvent.click(screen.getByRole("button", { name: /Restricted admin/ }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: "账号安全" }));
+  await screen.findByRole("heading", { name: "个人资料与登录身份" });
+  await userEvent.click(screen.getByRole("tab", { name: "登录与两步验证" }));
+  await screen.findByRole("heading", { name: "两步验证" });
   const mfaRegion = screen.getByRole("region", {
-    name: "管理员二次验证设置",
+    name: "两步验证设置",
   });
   const mfaPassword = within(mfaRegion).getByLabelText("验证当前账号密码", {
     exact: true,
   });
   fireEvent.change(mfaPassword, { target: { value: "synthetic-mfa-draft" } });
   const beforeSettings = calls.slice();
-  expect(screen.queryByRole("button", { name: "前往管理员二次验证" })).toBeNull();
   expect(
     within(mfaRegion).getByLabelText("验证当前账号密码", { exact: true }),
   ).toBe(mfaPassword);
@@ -368,10 +367,10 @@ it("forced-password administrator cannot load admin work or recovery until a suc
   expect(unexpected).toEqual([]);
 });
 
-it("keeps administrator MFA content and its directory entry absent for an ordinary account", async () => {
+it("exposes personal profile and universal two-factor verification to an ordinary account without admin directory queries", async () => {
   const unexpected: string[] = [];
   const session = {
-    user: { id: "ordinary-security", name: "Ordinary", role: "user" },
+    user: { id: "ordinary-security", name: "Ordinary", username: "ordinary", role: "user" },
     csrfToken: "ordinary-csrf",
   };
   vi.stubGlobal(
@@ -380,19 +379,22 @@ it("keeps administrator MFA content and its directory entry absent for an ordina
       const method = init?.method || "GET";
       if (method === "GET" && url === "/api/auth/me") return json(session);
       if (method === "GET" && url === "/api/auth/sessions") return json([]);
+      if (method === "GET" && url === "/api/me/subscription-fetch-privacy")
+        return json({ newIpAlertEnabled: false });
       unexpected.push(`${method} ${url}`);
       throw new Error(`Unexpected request: ${method} ${url}`);
     }),
   );
   mount();
   await screen.findByRole("heading", { name: "账号安全", level: 1 });
+  expect(await screen.findByRole("heading", { name: "个人资料与登录身份" })).toBeTruthy();
+  await userEvent.click(screen.getByRole("tab", { name: "登录与两步验证" }));
+  expect(await screen.findByRole("heading", { name: "两步验证" })).toBeTruthy();
+  expect(
+    screen.getByRole("region", { name: "两步验证设置" }),
+  ).toBeTruthy();
+  await userEvent.click(screen.getByRole("tab", { name: "活跃会话与隐私" }));
   await screen.findByText("没有有效会话。");
-  expect(screen.queryByRole("heading", { name: "管理员二次验证" })).toBeNull();
-  expect(
-    screen.queryByRole("region", { name: "管理员二次验证设置" }),
-  ).toBeNull();
-  expect(
-    screen.queryByRole("button", { name: "前往管理员二次验证" }),
-  ).toBeNull();
+  expect(screen.queryByRole("button", { name: "用户管理" })).toBeNull();
   expect(unexpected).toEqual([]);
 });

@@ -50,7 +50,7 @@ test("synthetic administrator enrolls an authenticator, logs in with TOTP, and r
     await page.goto("/#account-security");
     await submitLogin(page, account.username, initialPassword);
     await expect(
-      page.getByRole("heading", { name: "管理员二次验证", exact: true }),
+      page.getByRole("heading", { name: "两步验证", exact: true }),
     ).toBeVisible();
     await page
       .getByLabel("验证当前账号密码", { exact: true })
