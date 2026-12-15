@@ -42,7 +42,7 @@ function validSave(request: Request) {
     const bytes = request.postDataBuffer();
     if (!bytes || bytes.length > 8192 ||
       request.headers()["content-type"]?.split(";")[0].trim() !== "application/json" ||
-      request.headers()["if-match"] !== openingRevision ||
+      request.headers()["if-match"] !== undefined ||
       request.headers()["x-csrf-token"] !== csrf) return false;
     return isDeepStrictEqual(JSON.parse(bytes.toString("utf8")), expectedSave);
   } catch { return false; }

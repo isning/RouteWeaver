@@ -749,7 +749,7 @@ const filterSummary = source.filter ? [source.filter.protocol, source.filter.reg
                       <label className="grid gap-1 text-sm">标签（逗号分隔）<CommaSeparatedInput aria-label={`订阅节点标签筛选 ${group.name}`} placeholder="必须同时包含这些标签" value={sourceFilter.tags || []} onValuesChange={(tags) => updateSourceFilter({ tags })} /></label>
                       <ChoiceSelect
                         aria-label={`选择订阅来源 ${group.name}`}
-                        value=""
+                        value={undefined}
                         placeholder="选择来源并导入节点"
                         options={sourceOptions.filter((item) => item.enabled && item.snapshot?.snapshotId).map((item) => ({ value: item.id, label: `${item.name}（${item.snapshot?.endpoints.length || 0} 个节点）` }))}
                         onValueChange={(sourceID) => {

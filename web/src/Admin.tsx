@@ -290,13 +290,16 @@ export function AdminPage({ page: selectedPage }: { page: Page }) {
     isNew: boolean;
     existing?: NodeRecord;
   } | null>(null);
+  const outboundDialogSeq = useRef(0);
   const openOutboundNodeDialog = async (
     kind: "proxy" | "wireguard" | "openvpn" | "openconnect" | "tailscale",
     existing?: NodeRecord,
   ) => {
+    const seq = ++outboundDialogSeq.current;
     if (existing) {
       try {
         const full = await request<NodeRecord>(`/nodes/${encodeURIComponent(existing.id)}/reveal`);
+        if (outboundDialogSeq.current !== seq) return;
         const connector = full.outbound || {
           id: full.id,
           name: full.name,
@@ -324,7 +327,7 @@ export function AdminPage({ page: selectedPage }: { page: Page }) {
           existing: full,
         });
       } catch (err) {
-        setError(err as Error);
+        if (outboundDialogSeq.current === seq) setError(err as Error);
       }
       return;
     }
@@ -580,6 +583,7 @@ export function AdminPage({ page: selectedPage }: { page: Page }) {
               {(page === "services" || legacyInventoryPage) && data !== undefined && (
                 <ActionButton
                   ref={refreshActionRef}
+                  className="scroll-m-1"
                   onClick={() => void query.refetch({ cancelRefetch: false })}
                   pending={query.isFetching || query.isPaused}
                   keepFocusableWhilePending
@@ -1426,13 +1430,17 @@ export function AdminPage({ page: selectedPage }: { page: Page }) {
       </TaskSheet>
       {outboundNodeDialog && (
         <ServerConnectorConnectionDialog
+          key={outboundNodeDialog.connectorId}
           mode="outbound"
           program={outboundNodeDialog.program}
           schemaVersion="1.0"
           connectorId={outboundNodeDialog.connectorId}
           isNew={outboundNodeDialog.isNew}
           onEditingChange={() => {}}
-          onClose={() => setOutboundNodeDialog(null)}
+          onClose={() => {
+            outboundDialogSeq.current++;
+            setOutboundNodeDialog(null);
+          }}
           onApply={async (nextProgram) => {
             const updated = (nextProgram.connectors || []).find(
               (c) => c.id === outboundNodeDialog.connectorId,
@@ -3466,7 +3474,7 @@ function Settings({
     },
   });
   useUnsavedChanges(
-    !sameSettings(values || initial, baseline) || save.isPending || saveUnconfirmed,
+    (editingName && !sameSettings(values || initial, baseline)) || save.isPending || saveUnconfirmed,
     save.isPending || saveUnconfirmed
       ? "平台设置保存可能已完成，离开不会撤销保存。离开会丢失当前输入和同步信息。"
       : undefined,

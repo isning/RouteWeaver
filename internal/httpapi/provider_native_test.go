@@ -105,18 +105,20 @@ func runNativeProviderSuspension(t *testing.T, f fleetFixture, conn net.Conn, d 
 	statement(1000000000, time.Now().UTC())
 	awaitClosed(recovered, entrypolicy.MaxLease+3*time.Second)
 	settled()
-	// A new explicit cycle permits an older but still fresh independent statement.
-	// This tests the evidence expiry ceiling with real time, not a fake clock.
+	// Test the explicit provider expiry ceiling with real time (no fake clock):
+	// active leases clip to Provider.ExpiresAt, close on expiry, fail closed for
+	// new flows while expired, and recover once extended with fresh usage.
 	cfg.Provider.ExhaustionAction = "advisory"
 	cfg.Provider.CycleID = "provider-native-next-cycle"
 	configure()
-	at := time.Now().UTC().Add(-observability.FreshFor + 4*time.Second)
-	statement(12, at)
+	expiry := time.Now().UTC().Add(4 * time.Second)
+	statement(12, time.Now().UTC())
+	cfg.Provider.ExpiresAt = &expiry
 	cfg.Provider.ExhaustionAction = "suspend-managed"
 	configure()
 	clipped, err := dial()
 	if err != nil {
-		t.Fatal("near-expiry fresh statement did not admit", err)
+		t.Fatal("near-expiry provider did not admit", err)
 	}
 	expected += uint64(2 * len("before-renewal"))
 	status, err := f.s.AdmissionStatus(user, time.Now())
@@ -124,16 +126,18 @@ func runNativeProviderSuspension(t *testing.T, f fleetFixture, conn net.Conn, d 
 		t.Fatal("missing clipped live reservation", status, err)
 	}
 	for _, entry := range status.Entries {
-		if entry.LatestExpiry.After(at.Add(observability.FreshFor)) {
-			t.Fatal("native admission outlived statement freshness", entry.LatestExpiry)
+		if entry.LatestExpiry.After(expiry) {
+			t.Fatal("native admission outlived provider expiry", entry.LatestExpiry)
 		}
 	}
 	freshnessClose := awaitClosed(clipped, 7*time.Second)
 	settled()
 	if denied, err := dial(); err == nil {
 		denied.Close()
-		t.Fatal("stale provider statement admitted new native flow")
+		t.Fatal("expired provider admitted new native flow")
 	}
+	cfg.Provider.ExpiresAt = nil
+	configure()
 	statement(13, time.Now().UTC())
 	final, err := dial()
 	if err != nil {

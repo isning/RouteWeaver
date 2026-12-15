@@ -32,9 +32,12 @@ import (
 	"github.com/xtls/xray-core/proxy/vmess"
 	vmessinbound "github.com/xtls/xray-core/proxy/vmess/inbound"
 	"github.com/xtls/xray-core/transport/internet"
+	xhttpupgrade "github.com/xtls/xray-core/transport/internet/httpupgrade"
 	xreality "github.com/xtls/xray-core/transport/internet/reality"
 	"github.com/xtls/xray-core/transport/internet/splithttp"
+	xtcp "github.com/xtls/xray-core/transport/internet/tcp"
 	xtls "github.com/xtls/xray-core/transport/internet/tls"
+	xwebsocket "github.com/xtls/xray-core/transport/internet/websocket"
 	"google.golang.org/protobuf/proto"
 	"routeweaver/internal/entrypolicy"
 )
@@ -208,16 +211,24 @@ func (x *managedSplitHTTPOptions) validate(inbound bool, depth int) error {
 	return nil
 }
 
+type managedProxyProtoTransport struct {
+	AcceptProxyProtocol bool `json:"acceptProxyProtocol"`
+}
+
 type managedStreamProfile struct {
-	Network   string                   `json:"network"`
-	Method    string                   `json:"method"`
-	Security  string                   `json:"security"`
-	Sockopt   managedSocketOptions     `json:"sockopt"`
-	TLS       managedTLSOptions        `json:"tlsSettings"`
-	REALITY   managedREALITYOptions    `json:"realitySettings"`
-	XHTTP     *managedSplitHTTPOptions `json:"xhttpSettings"`
-	SplitHTTP *managedSplitHTTPOptions `json:"splithttpSettings"`
-	FinalMask managedFinalMaskOptions  `json:"finalmask"`
+	Network     string                     `json:"network"`
+	Method      string                     `json:"method"`
+	Security    string                     `json:"security"`
+	Sockopt     managedSocketOptions       `json:"sockopt"`
+	TLS         managedTLSOptions          `json:"tlsSettings"`
+	REALITY     managedREALITYOptions      `json:"realitySettings"`
+	TCP         managedProxyProtoTransport `json:"tcpSettings"`
+	Raw         managedProxyProtoTransport `json:"rawSettings"`
+	WS          managedProxyProtoTransport `json:"wsSettings"`
+	HTTPUpgrade managedProxyProtoTransport `json:"httpupgradeSettings"`
+	XHTTP       *managedSplitHTTPOptions   `json:"xhttpSettings"`
+	SplitHTTP   *managedSplitHTTPOptions   `json:"splithttpSettings"`
+	FinalMask   managedFinalMaskOptions    `json:"finalmask"`
 }
 
 type managedREALITYOptions struct {
@@ -300,6 +311,9 @@ func (s managedStreamProfile) validate(inbound bool, protocol string, depth int)
 			return errors.New("unsupported entry security")
 		}
 		return errors.New("unsupported egress security")
+	}
+	if s.TCP.AcceptProxyProtocol || s.Raw.AcceptProxyProtocol || s.WS.AcceptProxyProtocol || s.HTTPUpgrade.AcceptProxyProtocol {
+		return errors.New("acceptProxyProtocol unsupported on managed path")
 	}
 	if s.Sockopt.bad {
 		return errors.New(s.Sockopt.badReason)
@@ -798,6 +812,9 @@ var (
 	tlsConfigType                  = serial.GetMessageType((*xtls.Config)(nil))
 	realityConfigType              = serial.GetMessageType((*xreality.Config)(nil))
 	splithttpConfigType            = serial.GetMessageType((*splithttp.Config)(nil))
+	tcpConfigType                  = serial.GetMessageType((*xtcp.Config)(nil))
+	websocketConfigType            = serial.GetMessageType((*xwebsocket.Config)(nil))
+	httpupgradeConfigType          = serial.GetMessageType((*xhttpupgrade.Config)(nil))
 	freedomConfigType              = serial.GetMessageType((*freedom.Config)(nil))
 	vlessInboundConfigType         = serial.GetMessageType((*vlessinbound.Config)(nil))
 	vlessAccountType               = serial.GetMessageType((*vless.Account)(nil))
@@ -1028,7 +1045,36 @@ func inspectStreamConfig(sc *internet.StreamConfig, inbound bool, protocol strin
 		return errors.New("built stream transport unsupported on managed path")
 	}
 	for _, ts := range sc.TransportSettings {
-		if ts != nil && ts.Settings != nil && ts.Settings.Type == splithttpConfigType {
+		if ts == nil || ts.Settings == nil {
+			continue
+		}
+		switch ts.Settings.Type {
+		case tcpConfigType:
+			var cfg xtcp.Config
+			if err := proto.Unmarshal(ts.Settings.Value, &cfg); err != nil {
+				return err
+			}
+			if cfg.AcceptProxyProtocol {
+				return errors.New("acceptProxyProtocol unsupported on managed path")
+			}
+		case websocketConfigType:
+			var cfg xwebsocket.Config
+			if err := proto.Unmarshal(ts.Settings.Value, &cfg); err != nil {
+				return err
+			}
+			if cfg.AcceptProxyProtocol {
+				return errors.New("acceptProxyProtocol unsupported on managed path")
+			}
+		case httpupgradeConfigType:
+			var cfg xhttpupgrade.Config
+			if err := proto.Unmarshal(ts.Settings.Value, &cfg); err != nil {
+				return err
+			}
+			if cfg.AcceptProxyProtocol {
+				return errors.New("acceptProxyProtocol unsupported on managed path")
+			}
+		}
+		if ts.Settings.Type == splithttpConfigType {
 			var cfg splithttp.Config
 			if err := proto.Unmarshal(ts.Settings.Value, &cfg); err != nil {
 				return err

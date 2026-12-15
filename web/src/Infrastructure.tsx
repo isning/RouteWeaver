@@ -57,6 +57,7 @@ import { RawCoreLogsPanel } from "./RawCoreLogsPanel";
 import { phaseLabel } from "./infrastructure-model";
 import { dateLabel, newID } from "./model";
 import { hasUnsavedChanges, useUnsavedChanges } from "./navigation";
+import { useDiscardConfirmation } from "./useDiscardConfirmation";
 import { WorkspaceHistoryContext } from "./SubscriptionContext";
 import { readServerWorkspace, serverWorkspaceHash, type ServerWorkspaceSection } from "./server-workspace";
 import { useWorkspaceViewEntry } from "./useWorkspaceViewEntry";
@@ -196,6 +197,23 @@ export function ServersPage() {
   const [instance, setInstance] = useState<CoreInstance | null>(null);
   const [coreReturnOrigin, setCoreReturnOrigin] = useState<CoreReturnOrigin | null>(null);
   const [coreTab, setCoreTab] = useState<"overview" | "settings" | "diagnostics" | "logs">("overview");
+  const { confirm: confirmCoreTabDiscard } = useDiscardConfirmation(`core-tab:${instance?.id || "none"}`);
+  const requestCoreTabChange = (nextTab: "overview" | "settings" | "diagnostics" | "logs") => {
+    if (nextTab === coreTab) return;
+    if (hasUnsavedChanges()) {
+      confirmCoreTabDiscard(
+        {
+          title: "放弃当前未保存修改？",
+          description: "切换标签页会丢失当前尚未保存的配置修改。",
+          confirmLabel: "放弃修改",
+          cancelLabel: "继续编辑",
+        },
+        () => setCoreTab(nextTab),
+      );
+      return;
+    }
+    setCoreTab(nextTab);
+  };
   const [section, setSection] = useState<ServerWorkspaceSection>("overview");
   const [enrollmentOpen, setEnrollmentOpen] = useState(false);
   const [addServerWizardOpen, setAddServerWizardOpen] = useState(false);
@@ -1236,14 +1254,14 @@ export function ServersPage() {
         <InstanceDetail
           key={instance.id}
           activeTab={coreTab}
-          onTabChange={setCoreTab}
+          onTabChange={requestCoreTabChange}
           returnLabel={coreReturnLabel}
           onOpenHost={openCurrentHost}
           onOpenMovedCore={(moved) => openInstance(moved)}
           onBackToList={backToList}
           host={host}
           onClose={closeInstance}
-          onEditCore={() => setCoreTab("settings")}
+          onEditCore={() => requestCoreTabChange("settings")}
           onCopyCore={() => edit(instance, "core-instances", host.id, undefined, true)}
           scopeIssue={scopeIssue}
           readScopeIssue={readScopeIssue}

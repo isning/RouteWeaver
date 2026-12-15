@@ -165,6 +165,12 @@ func routingLabelSanitizer(endpoints []domain.ClientEndpoint) func(string) strin
 					variant.Transport.Headers[key] = transform(value)
 				}
 			}
+			if c.Masque != nil && len(c.Masque.Headers) > 0 {
+				variant.Masque = &domain.MasqueOptions{Headers: make(map[string]string, len(c.Masque.Headers))}
+				for key, value := range c.Masque.Headers {
+					variant.Masque.Headers[key] = transform(value)
+				}
+			}
 			if c.TLS != nil && c.TLS.Reality != nil {
 				variant.TLS = &domain.TLSOptions{Reality: &domain.RealityOptions{ShortID: transform(c.TLS.Reality.ShortID)}}
 			}

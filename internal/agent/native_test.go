@@ -244,6 +244,9 @@ func TestNativeXrayGeoDataPackagedBinary(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
+	if err := os.Chmod(root, 0700); err != nil {
+		t.Fatal(err)
+	}
 	broker, err := StartAdmissionBroker(root, brokerAuthority{})
 	if err != nil {
 		t.Fatal(err)

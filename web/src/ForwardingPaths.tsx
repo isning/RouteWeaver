@@ -367,6 +367,31 @@ function EndpointQuickAdjustDialog({
   );
   const [error, setError] = useState<Error | null>(null);
   const [saving, setSaving] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const { confirm: confirmQuickDiscard, confirming: quickConfirming } = useDiscardConfirmation(
+    `quick-adjust:${endpoint?.id || "none"}`,
+  );
+  useUnsavedChanges(open && !!endpoint && (dirty || saving));
+
+  const requestClose = () => {
+    if (saving || quickConfirming) return;
+    if (dirty) {
+      confirmQuickDiscard(
+        {
+          title: "放弃端点调整？",
+          description: "尚未保存的端口与接入入口修改将被丢弃。",
+          confirmLabel: "放弃修改",
+          cancelLabel: "继续编辑",
+        },
+        () => {
+          setDirty(false);
+          onClose();
+        },
+      );
+      return;
+    }
+    onClose();
+  };
 
   useEffect(() => {
     if (!open || !endpoint) return;
@@ -374,6 +399,7 @@ function EndpointQuickAdjustDialog({
     setRevealed(null);
     setRevealState("loading");
     setRevealError(null);
+    setDirty(false);
     setName(endpoint.name);
     setPort(String(endpoint.connection.port));
     setSni(endpoint.connection.tls?.serverName || "");
@@ -407,6 +433,7 @@ function EndpointQuickAdjustDialog({
           ),
         );
         setDisableDefaultIngress(Boolean(full.disableDefaultIngress));
+        setDirty(false);
         setRevealState("ready");
       })
       .catch((err: unknown) => {
@@ -509,6 +536,7 @@ function EndpointQuickAdjustDialog({
         body: JSON.stringify(updated),
       });
       toast.success("端点与接入入口配置已更新，确认应用后将同步下发至共享核心。");
+      setDirty(false);
       onSaved();
       onClose();
     } catch (err) {
@@ -521,21 +549,21 @@ function EndpointQuickAdjustDialog({
   return (
     <TaskDialog
       open={open && !!endpoint}
-      pending={saving}
+      pending={saving || quickConfirming}
       onOpenChange={(next) => {
-        if (!next) onClose();
+        if (!next) requestClose();
       }}
       size="lg"
       title={endpoint ? `调整端点：${endpoint.name}` : "调整端点"}
       description="调整此端点的监听端口或对外/中转接入入口（如 CDN 域名、边缘 TLS 或多 IP 入口）；完整协议与证书参数可在「服务器」页中管理。"
       footer={
         <>
-          <ActionButton variant="outline" onClick={onClose} disabled={saving}>
+          <ActionButton variant="outline" onClick={requestClose} disabled={saving || quickConfirming}>
             取消
           </ActionButton>
           <ActionButton
             pending={saving}
-            disabled={revealState !== "ready" || saving}
+            disabled={revealState !== "ready" || saving || quickConfirming}
             onClick={() => void handleSave()}
           >
             保存端点配置
@@ -563,6 +591,11 @@ function EndpointQuickAdjustDialog({
           />
         )}
         <ErrorNotice error={error} />
+        <fieldset
+          disabled={revealState !== "ready" || saving || quickConfirming}
+          onChangeCapture={() => setDirty(true)}
+          className="min-w-0 space-y-4"
+        >
         <div className="space-y-1.5">
           <label className="text-sm font-medium" htmlFor="quick-ep-name">
             端点名称
@@ -615,12 +648,13 @@ function EndpointQuickAdjustDialog({
               size="sm"
               variant="outline"
               leadingIcon={<Plus className="size-3.5" aria-hidden="true" />}
-              onClick={() =>
+              onClick={() => {
+                setDirty(true);
                 setIngresses((prev) => [
                   ...prev,
                   { id: newID("ing"), tlsMode: "inherit" },
-                ])
-              }
+                ]);
+              }}
             >
               添加接入入口
             </ActionButton>
@@ -638,13 +672,14 @@ function EndpointQuickAdjustDialog({
                   <ActionButton
                     variant="ghost"
                     size="sm"
-                    onClick={() =>
+                    onClick={() => {
+                      setDirty(true);
                       setIngresses((prev) => {
                         const next = prev.filter((_, i) => i !== idx);
                         if (next.length === 0) setDisableDefaultIngress(false);
                         return next;
-                      })
-                    }
+                      });
+                    }}
                   >
                     移除
                   </ActionButton>
@@ -711,15 +746,16 @@ function EndpointQuickAdjustDialog({
                         aria-label={`自定义入口 ${idx + 1} 外层 TLS 模式`}
                         searchable={false}
                         value={ing.tlsMode || "inherit"}
-                        onValueChange={(v) =>
+                        onValueChange={(v) => {
+                          setDirty(true);
                           setIngresses((prev) =>
                             prev.map((item, i) =>
                               i === idx
                                 ? { ...item, tlsMode: (v || "inherit") as "inherit" | "edge" }
                                 : item,
                             ),
-                          )
-                        }
+                          );
+                        }}
                         options={[
                           { value: "inherit", label: "跟随监听端点 TLS" },
                           { value: "edge", label: "边缘反代 / CDN 终结 TLS" },
@@ -770,7 +806,10 @@ function EndpointQuickAdjustDialog({
               <Checkbox
                 id="quick-ep-disable-default"
                 checked={disableDefaultIngress}
-                onCheckedChange={(checked) => setDisableDefaultIngress(checked === true)}
+                onCheckedChange={(checked) => {
+                  setDirty(true);
+                  setDisableDefaultIngress(checked === true);
+                }}
               />
               <label htmlFor="quick-ep-disable-default" className="text-xs">
                 禁用默认直连入口（仅允许通过自定义接入入口连接）
@@ -778,6 +817,7 @@ function EndpointQuickAdjustDialog({
             </div>
           )}
         </div>
+        </fieldset>
 
         {endpoint && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
@@ -897,7 +937,7 @@ function PathPrincipalsDialog({
               id="path-principal-account"
               aria-label="选择用户账号"
               disabled={busy}
-              value={accountId}
+              value={accountId || undefined}
               onValueChange={(v) => setAccountId(v || "")}
               options={userChoices}
               placeholder="选择已授权此线路的账号"
@@ -1950,6 +1990,7 @@ export function ForwardingPathsPage() {
 
         {inlineOutboundDialog && (
           <ServerConnectorConnectionDialog
+            key={inlineOutboundDialog.connectorId}
             mode="outbound"
             program={inlineOutboundDialog.program}
             schemaVersion="1.0"

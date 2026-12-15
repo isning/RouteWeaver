@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"routeweaver/internal/controlprotocol"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -195,4 +197,86 @@ func verifyStage(root, stage string, d Desired) error {
 		}
 	}
 	return nil
+}
+
+func pruneRevisions(root string, keep ...string) {
+	parent := filepath.Join(root, "revisions")
+	pInfo, err := os.Lstat(parent)
+	if err != nil || !pInfo.IsDir() || pInfo.Mode()&os.ModeSymlink != 0 {
+		return
+	}
+	active, err := currentStage(root)
+	if err != nil {
+		return
+	}
+	protected := map[string]bool{}
+	if validStage(active) {
+		protected[active] = true
+	}
+	for _, st := range keep {
+		if validStage(st) {
+			protected[st] = true
+		}
+	}
+	if raw, err := os.ReadFile(filepath.Join(root, "owned-process.json")); err == nil {
+		var proc struct {
+			CacheStage string `json:"cacheStage"`
+		}
+		if json.Unmarshal(raw, &proc) != nil {
+			return
+		}
+		if validStage(proc.CacheStage) {
+			protected[proc.CacheStage] = true
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		return
+	}
+	type revEntry struct {
+		stage string
+		path  string
+		gen   uint64
+		mtime time.Time
+	}
+	var candidates []revEntry
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasPrefix(name, "g") {
+			continue
+		}
+		genStr, _, ok := strings.Cut(strings.TrimPrefix(name, "g"), "-")
+		if !ok {
+			continue
+		}
+		gen, err := strconv.ParseUint(genStr, 10, 64)
+		if err != nil {
+			continue
+		}
+		full := filepath.Join(parent, name)
+		info, err := os.Lstat(full)
+		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			continue
+		}
+		candidates = append(candidates, revEntry{
+			stage: filepath.Join("revisions", name),
+			path:  full,
+			gen:   gen,
+			mtime: info.ModTime(),
+		})
+	}
+	sort.Slice(candidates, func(i, j int) bool {
+		if candidates[i].gen != candidates[j].gen {
+			return candidates[i].gen > candidates[j].gen
+		}
+		return candidates[i].mtime.After(candidates[j].mtime)
+	})
+	for idx, cand := range candidates {
+		if idx < 2 || protected[cand.stage] {
+			continue
+		}
+		_ = os.RemoveAll(cand.path)
+	}
 }

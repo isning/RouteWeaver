@@ -1821,3 +1821,94 @@ func TestMultiListenerXrayRejectsConflictingDomainStrategyAndObservatory(t *test
 		}
 	})
 }
+
+func TestManagedXrayMultiListenerPrefixFreeBalancerTagsAndLeastLoadCosts(t *testing.T) {
+	ir := serverIR(render.ServerAdapterManagedXray, render.ManagedXrayVersion)
+	first := ir.Programs[0]
+	first.Egress = nil
+	setTestListenerPrincipal(&first, domain.PrincipalCredential{Username: "u-first", Password: "pw1"})
+	first.Connectors = []domain.ServerConnector{
+		{ID: "hk", Name: "HK Primary", Connection: domain.Connection{Protocol: "socks", Host: "127.0.0.1", Port: 21080}},
+		{ID: "hk-backup", Name: "HK Backup", Connection: domain.Connection{Protocol: "socks", Host: "127.0.0.1", Port: 21081}},
+	}
+	first.Balancers = []domain.ServerBalancer{{
+		ID:           "bal-hk",
+		Name:         "HK LeastLoad",
+		Kind:         "url-test",
+		Strategy:     "leastLoad",
+		ConnectorIDs: []string{"hk", "hk-backup"},
+		ProbeURL:     "https://cp.cloudflare.com/generate_204",
+		XrayLeastLoad: &domain.XrayLeastLoad{
+			Expected: 1,
+			Costs: []domain.XrayLeastLoadCost{
+				{Match: "hk", Value: 0.5},
+				{Match: "hk-backup", Value: 2.0},
+			},
+		},
+	}}
+	first.DefaultAction = domain.ActionRef{Kind: "balancer", Ref: "bal-hk"}
+	first.Principals[0].Action = first.DefaultAction
+
+	second := ir.Programs[0]
+	second.Listener.ID = "second"
+	second.Listener.Connection.Port++
+	second.Principals = nil
+	setTestListenerPrincipal(&second, domain.PrincipalCredential{Username: "u-second", Password: "pw2"})
+	second.Principals[0].AccountID = "acct-2"
+	second.Principals[0].RouteID = "route-2"
+	second.Principals[0].CredentialVersion = "v2"
+	ir.Programs = []domain.ServerProgram{first, second}
+
+	artifacts, err := renderNativeServer(ir)
+	if err != nil {
+		t.Fatalf("renderNativeServer failed: %v", err)
+	}
+	var cfg struct {
+		Outbounds []struct {
+			Tag string `json:"tag"`
+		} `json:"outbounds"`
+		Routing struct {
+			Balancers []struct {
+				Selector []string `json:"selector"`
+				Strategy struct {
+					Type     string `json:"type"`
+					Settings struct {
+						Costs []struct {
+							Match  string  `json:"match"`
+							Regexp bool    `json:"regexp"`
+							Value  float64 `json:"value"`
+						} `json:"costs"`
+					} `json:"settings"`
+				} `json:"strategy"`
+			} `json:"balancers"`
+		} `json:"routing"`
+	}
+	if err := json.Unmarshal([]byte(artifacts[0].Content), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Routing.Balancers) != 1 {
+		t.Fatalf("expected 1 balancer, got %d", len(cfg.Routing.Balancers))
+	}
+	bal := cfg.Routing.Balancers[0]
+	// Every selector must be prefix-free across all rendered outbounds (each selector matches exactly 1 outbound by prefix).
+	for _, sel := range bal.Selector {
+		matches := 0
+		for _, ob := range cfg.Outbounds {
+			if strings.HasPrefix(ob.Tag, sel) {
+				matches++
+			}
+		}
+		if matches != 1 {
+			t.Fatalf("selector %q matched %d outbounds by prefix (want exact 1): outbounds=%+v", sel, matches, cfg.Outbounds)
+		}
+	}
+	// LeastLoad costs must be rewritten to exact scoped outbound tags rather than raw connector IDs.
+	if len(bal.Strategy.Settings.Costs) != 2 {
+		t.Fatalf("expected 2 rewritten LeastLoad costs, got %+v", bal.Strategy.Settings.Costs)
+	}
+	for _, cost := range bal.Strategy.Settings.Costs {
+		if cost.Match == "hk" || cost.Match == "hk-backup" || !slices.Contains(bal.Selector, cost.Match) {
+			t.Fatalf("expected LeastLoad cost match rewritten to scoped selector tag, got %+v (selectors=%v)", cost, bal.Selector)
+		}
+	}
+}

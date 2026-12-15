@@ -440,3 +440,56 @@ func TestValidateXrayLogTargets(t *testing.T) {
 		})
 	}
 }
+
+func TestManagedRejectsTransportLevelAcceptProxyProtocol(t *testing.T) {
+	cases := []struct {
+		name           string
+		streamSettings map[string]any
+	}{
+		{
+			name: "tcpSettings",
+			streamSettings: map[string]any{
+				"network":     "tcp",
+				"security":    "none",
+				"tcpSettings": map[string]any{"acceptProxyProtocol": true},
+			},
+		},
+		{
+			name: "rawSettings",
+			streamSettings: map[string]any{
+				"network":     "raw",
+				"security":    "none",
+				"rawSettings": map[string]any{"acceptProxyProtocol": true},
+			},
+		},
+		{
+			name: "wsSettings",
+			streamSettings: map[string]any{
+				"network":    "ws",
+				"security":   "none",
+				"wsSettings": map[string]any{"path": "/ws", "acceptProxyProtocol": true},
+			},
+		},
+		{
+			name: "httpupgradeSettings",
+			streamSettings: map[string]any{
+				"network":             "httpupgrade",
+				"security":            "none",
+				"httpupgradeSettings": map[string]any{"path": "/up", "acceptProxyProtocol": true},
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var doc map[string]any
+			if err := json.Unmarshal(config(22015), &doc); err != nil {
+				t.Fatal(err)
+			}
+			doc["inbounds"].([]any)[0].(map[string]any)["streamSettings"] = tc.streamSettings
+			raw, _ := json.Marshal(doc)
+			if err := managed.Validate(raw, descriptor()); err == nil {
+				t.Fatalf("expected %s acceptProxyProtocol=true to be rejected", tc.name)
+			}
+		})
+	}
+}

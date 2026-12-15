@@ -146,11 +146,12 @@ export function ChoiceSelect<V extends Value = string>({
   }, []);
   const { visible, total } = boundedOptions(options, query);
   const selected = flat(options).find((o) => o.value === value);
+  const hasSelection = selected !== undefined || (value !== undefined && value !== "");
   const changeOpen = (next: boolean) => {
     // Compact choices reopen at the committed identity, not the first item or
     // a keyboard highlight left behind by a canceled, still-animating popover.
     if (next && !hasSearch) {
-      setActiveValue(value !== undefined ? JSON.stringify(value) : undefined);
+      setActiveValue(hasSelection && value !== undefined ? JSON.stringify(value) : undefined);
       if (!selected) setActiveItemId(undefined);
     }
     reopeningRetainedContent.current = next && !open && !!contentRef.current?.isConnected;
@@ -200,7 +201,7 @@ export function ChoiceSelect<V extends Value = string>({
           >
             {selectedLabel ??
               selected?.label ??
-              (value !== undefined ? String(value) : placeholder)}
+              (hasSelection ? String(value) : placeholder)}
           </span>
           <ChevronsUpDown
             className="ml-2 size-4 shrink-0 opacity-50"
@@ -272,7 +273,7 @@ export function ChoiceSelect<V extends Value = string>({
           >
             <ChoiceListSurface {...(!hasSearch ? { "aria-activedescendant": activeItemId } : {})}>
               <CommandEmpty>{emptyMessage}</CommandEmpty>
-              {clearable && value !== undefined && !query.trim() && (
+              {clearable && hasSelection && !query.trim() && (
                 <CommandGroup>
                   <CommandItem
                     value="__clear"

@@ -329,3 +329,70 @@ func TestConfigValidationForbidsServicesMixedCaseRouteBypassAndDeepNesting(t *te
 		}
 	})
 }
+
+func TestRouteOutboundsDisabledWhenShadowedOrPartiallyCovered(t *testing.T) {
+	twoBindings := baseDescriptor(
+		entrypolicy.Binding{
+			SubjectID: "sub_alice", AccountID: "acct_alice", RouteID: "route_a",
+			EntryID: "entry-1", InboundTag: "entry-1", CredentialVersion: "cv1", PolicyRevision: "pr1", CycleID: "cy1",
+		},
+		entrypolicy.Binding{
+			SubjectID: "sub_bob", AccountID: "acct_bob", RouteID: "route_a",
+			EntryID: "entry-1", InboundTag: "entry-1", CredentialVersion: "cv1", PolicyRevision: "pr1", CycleID: "cy1",
+		},
+	)
+
+	t.Run("unauthenticated-generic-rule-before-principal-disables-route-outbounds", func(t *testing.T) {
+		doc := map[string]any{
+			"inbounds": []any{map[string]any{
+				"type": "vless", "tag": "entry-1", "listen": "127.0.0.1", "listen_port": 10001,
+				"users": []any{
+					map[string]any{"name": "sub_alice", "uuid": "00000000-0000-4000-8000-000000000001"},
+					map[string]any{"name": "sub_bob", "uuid": "00000000-0000-4000-8000-000000000002"},
+				},
+			}},
+			"outbounds": []any{map[string]any{"type": "direct", "tag": "rw-direct"}},
+			"route": map[string]any{
+				"rules": []any{
+					map[string]any{"inbound": []string{"entry-1"}, "domain_suffix": []string{".example"}, "action": "route", "outbound": "rw-direct"},
+					map[string]any{"inbound": []string{"entry-1"}, "auth_user": []string{"sub_alice"}, "action": "route", "outbound": "rw-direct"},
+					map[string]any{"inbound": []string{"entry-1"}, "auth_user": []string{"sub_bob"}, "action": "route", "outbound": "rw-direct"},
+				},
+			},
+		}
+		raw, _ := json.Marshal(doc)
+		parsed, err := parseAndValidate(raw, twoBindings)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(parsed.routeOutbounds) != 0 {
+			t.Fatalf("expected shadowed principal rules to disable routeOutbounds, got %#v", parsed.routeOutbounds)
+		}
+	})
+
+	t.Run("partial-binding-coverage-disables-route-outbounds", func(t *testing.T) {
+		doc := map[string]any{
+			"inbounds": []any{map[string]any{
+				"type": "vless", "tag": "entry-1", "listen": "127.0.0.1", "listen_port": 10001,
+				"users": []any{
+					map[string]any{"name": "sub_alice", "uuid": "00000000-0000-4000-8000-000000000001"},
+					map[string]any{"name": "sub_bob", "uuid": "00000000-0000-4000-8000-000000000002"},
+				},
+			}},
+			"outbounds": []any{map[string]any{"type": "direct", "tag": "rw-direct"}},
+			"route": map[string]any{
+				"rules": []any{
+					map[string]any{"inbound": []string{"entry-1"}, "auth_user": []string{"sub_alice"}, "action": "route", "outbound": "rw-direct"},
+				},
+			},
+		}
+		raw, _ := json.Marshal(doc)
+		parsed, err := parseAndValidate(raw, twoBindings)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(parsed.routeOutbounds) != 0 {
+			t.Fatalf("expected partial binding coverage to disable routeOutbounds, got %#v", parsed.routeOutbounds)
+		}
+	})
+}

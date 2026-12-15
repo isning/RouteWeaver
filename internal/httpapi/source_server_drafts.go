@@ -36,6 +36,9 @@ func (h *server) syncFollowedSourceDrafts(before, after Source, inputs *template
 			return nil, fmt.Errorf("cannot read server deployment while synchronizing followed subscription sources")
 		}
 		set.IDs = append(set.IDs, deployment.ID)
+		if strings.HasPrefix(deployment.ID, "instdeploy_") {
+			continue
+		}
 		inputs.records["server-deployments\x00"+deployment.ID] = store.RecordCompare{Kind: "server-deployments", ID: deployment.ID, Expected: raw}
 		updated, changed, err := synchronizeDeploymentSource(raw, &deployment, before, after)
 		if err != nil {
@@ -46,7 +49,129 @@ func (h *server) syncFollowedSourceDrafts(before, after Source, inputs *template
 		}
 	}
 	inputs.sets = append(inputs.sets, set)
+
+	fpRaws, err := h.s.List("forwarding-paths")
+	if err != nil {
+		return nil, err
+	}
+	if len(fpRaws) > 2000 {
+		return nil, fmt.Errorf("too many forwarding paths to synchronize followed subscription sources")
+	}
+	fpSet := store.RecordSetCompare{Kind: "forwarding-paths", IDs: make([]string, 0, len(fpRaws))}
+	for _, raw := range fpRaws {
+		var fp domain.ForwardingPath
+		if err := json.Unmarshal(raw, &fp); err != nil || fp.ID == "" {
+			return nil, fmt.Errorf("cannot read forwarding path while synchronizing followed subscription sources")
+		}
+		fpSet.IDs = append(fpSet.IDs, fp.ID)
+		inputs.records["forwarding-paths\x00"+fp.ID] = store.RecordCompare{Kind: "forwarding-paths", ID: fp.ID, Expected: raw}
+		changed, err := synchronizeForwardingPathSource(&fp, before, after)
+		if err != nil {
+			return nil, fmt.Errorf("cannot synchronize followed source in forwarding path %s: %w", fp.ID, err)
+		}
+		if changed {
+			fp.UpdatedAt = time.Now().UTC()
+			writes = append(writes, store.RecordWrite{Kind: "forwarding-paths", ID: fp.ID, Value: fp})
+		}
+	}
+	inputs.sets = append(inputs.sets, fpSet)
 	return writes, nil
+}
+
+func synchronizeForwardingPathSource(fp *domain.ForwardingPath, before, after Source) (bool, error) {
+	changed := false
+	for hopIndex := range fp.Hops {
+		hop := &fp.Hops[hopIndex]
+		if len(hop.Balancers) == 0 {
+			continue
+		}
+		synthetic := domain.ServerProgram{
+			DefaultAction: hop.DefaultAction,
+			Rules:         hop.Rules,
+			Connectors:    hop.Connectors,
+			Balancers:     hop.Balancers,
+			Principals:    hop.Principals,
+		}
+		hopChanged := false
+		removedIDs := map[string]bool{}
+		newConnectors := make([]domain.ServerConnector, 0)
+		for groupIndex := range synthetic.Balancers {
+			group := &synthetic.Balancers[groupIndex]
+			sourceIndex := -1
+			for i, source := range group.Sources {
+				if source.OwnerID == after.OwnerID && source.SourceID == after.ID && source.FollowUpdates {
+					if sourceIndex >= 0 {
+						return false, fmt.Errorf("duplicate followed source reference in health group %s", group.ID)
+					}
+					sourceIndex = i
+				}
+			}
+			if sourceIndex < 0 {
+				continue
+			}
+			source := group.Sources[sourceIndex]
+			connectors, err := sourceSnapshotConnectors(after, group.ID, source.Filter, sourceLabelRedactor(before.Snapshot, after.Snapshot))
+			if err != nil {
+				return false, err
+			}
+			oldIDs := make(map[string]bool, len(source.ConnectorIDs))
+			for _, id := range source.ConnectorIDs {
+				oldIDs[id] = true
+			}
+			merged := make([]string, 0, len(group.ConnectorIDs)+len(connectors))
+			seen := make(map[string]bool)
+			for _, id := range group.ConnectorIDs {
+				if !oldIDs[id] && !seen[id] {
+					merged = append(merged, id)
+					seen[id] = true
+				}
+			}
+			for _, connector := range connectors {
+				if seen[connector.ID] {
+					return false, fmt.Errorf("imported connector identity collides with an existing group member")
+				}
+				merged = append(merged, connector.ID)
+				seen[connector.ID] = true
+			}
+			if len(merged) < 2 {
+				return false, fmt.Errorf("accepted source update would leave health group %s with fewer than two nodes; add another connector or disable automatic follow", group.ID)
+			}
+			outside := serverGroupExternalConnectorReferences(synthetic, groupIndex, after.OwnerID, after.ID)
+			for id := range oldIDs {
+				if !outside[id] {
+					removedIDs[id] = true
+				}
+			}
+			for _, connector := range connectors {
+				if seenConnectorID(synthetic.Connectors, connector.ID) && !oldIDs[connector.ID] {
+					return false, fmt.Errorf("imported connector identity collides with a connector retained elsewhere")
+				}
+			}
+			source.SnapshotID = after.Snapshot.SnapshotID
+			source.ConnectorIDs = make([]string, len(connectors))
+			for i, connector := range connectors {
+				source.ConnectorIDs[i] = connector.ID
+			}
+			group.ConnectorIDs = merged
+			group.Sources[sourceIndex] = source
+			newConnectors = append(newConnectors, connectors...)
+			hopChanged = true
+			changed = true
+		}
+		if !hopChanged {
+			continue
+		}
+		kept := make([]domain.ServerConnector, 0, len(synthetic.Connectors)+len(newConnectors))
+		for _, connector := range synthetic.Connectors {
+			if !removedIDs[connector.ID] {
+				kept = append(kept, connector)
+			}
+		}
+		kept = append(kept, newConnectors...)
+		hop.Connectors = kept
+		hop.Balancers = synthetic.Balancers
+	}
+	return changed, nil
 }
 
 func synchronizeDeploymentSource(raw json.RawMessage, deployment *ServerDeployment, before, after Source) ([]byte, bool, error) {

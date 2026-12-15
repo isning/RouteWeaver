@@ -113,14 +113,14 @@ function programShape(program: ServerProgram, inventory: Infrastructure): void {
     !validID(program.instance.id) || program.listener.instanceId !== program.instance.id) fail();
   if (!targets[program.instance.adapterId]?.includes(program.instance.version))
     fail("此核心版本的链式转发尚未支持，请在完整配置中检查。");
-  for (const key of ["egress", "connectors", "rules", "resources", "principals"] as const)
+  for (const key of ["egress", "connectors", "balancers", "rules", "resources", "principals"] as const)
     if (!objects(program[key])) fail();
   const owners = inventory.instances.filter(instance => instance.id === program.instance.id);
   const endpoints = inventory.endpoints.filter(endpoint => endpoint.id === program.listener.id);
   if (owners.length !== 1 || endpoints.length !== 1 || endpoints[0].instanceId !== program.instance.id ||
     owners[0].hostId !== program.instance.hostId || owners[0].adapterId !== program.instance.adapterId ||
     owners[0].version !== program.instance.version || inventory.hosts.filter(host => host.id === program.instance.hostId).length !== 1) fail();
-  if (program.rules?.length || program.principals?.length) fail();
+  if (program.rules?.length || program.principals?.length || program.balancers?.length) fail();
   const action = program.defaultAction;
   if (action && (typeof action !== "object" || Array.isArray(action) ||
     Object.keys(action).some(key => !["kind", "ref"].includes(key)) ||
@@ -246,8 +246,8 @@ export function compileOrderedServerPath(draft: ServerDeployment, hops: OrderedS
   if (wanted.length > 32) fail("代理链最多包含 64 跳和 32 个服务器。");
   if (wire(hops) === wire(before.hops)) return draft;
   for (const segment of before.segments) {
-    if (!seen.has(segment.program.listener.id) && (segment.program.connectors?.length || segment.program.resources?.length || segment.program.destinationPolicy || segment.program.xrayFreedom ||
-            Object.keys(segment.program).some(key => !["instance", "listener", "egress", "rules", "resources", "tls", "defaultAction", "connectors", "principals", "destinationPolicy", "xrayFreedom"].includes(key))))
+    if (!seen.has(segment.program.listener.id) && (segment.program.connectors?.length || segment.program.balancers?.length || segment.program.resources?.length || segment.program.destinationPolicy || segment.program.xrayFreedom ||
+            Object.keys(segment.program).some(key => !["instance", "listener", "egress", "rules", "resources", "tls", "defaultAction", "connectors", "balancers", "principals", "destinationPolicy", "xrayFreedom"].includes(key))))
       fail("此服务器仍保存连接器或独立设置，请先在转发设置中处理，再移除服务器。");
   }
   const selected = wanted.map(({ endpointId }) => {

@@ -135,15 +135,28 @@ func preserveServerConnectorSecrets(old, incoming domain.ServerConnector) domain
 		}
 		out.Connection.NaiveHeaders = m
 	}
-	if out.Connection.Masque != nil && old.Connection.Masque != nil &&
-		len(out.Connection.Masque.Headers) == 0 && len(old.Connection.Masque.Headers) > 0 {
+	if out.Connection.Masque != nil && old.Connection.Masque != nil {
 		mq := *out.Connection.Masque
-		m := make(map[string]string, len(old.Connection.Masque.Headers))
-		for k, v := range old.Connection.Masque.Headers {
-			m[k] = v
+		changed := false
+		if len(mq.Headers) == 0 && len(old.Connection.Masque.Headers) > 0 {
+			m := make(map[string]string, len(old.Connection.Masque.Headers))
+			for k, v := range old.Connection.Masque.Headers {
+				m[k] = v
+			}
+			mq.Headers = m
+			changed = true
 		}
-		mq.Headers = m
-		out.Connection.Masque = &mq
+		if nextPath := preserveRedactedURL(old.Connection.Masque.Path, mq.Path); nextPath != mq.Path {
+			mq.Path = nextPath
+			changed = true
+		}
+		if nextAuth := preserveRedactedURL(old.Connection.Masque.Authority, mq.Authority); nextAuth != mq.Authority {
+			mq.Authority = nextAuth
+			changed = true
+		}
+		if changed {
+			out.Connection.Masque = &mq
+		}
 	}
 	if out.Connection.Transport != nil && old.Connection.Transport != nil {
 		tr := *out.Connection.Transport
@@ -178,6 +191,22 @@ func preserveServerConnectorSecrets(old, incoming domain.ServerConnector) domain
 				m[k] = append([]string(nil), v...)
 			}
 			tr.TCPHTTPResponseHeaderValues = m
+			changed = true
+		}
+		if nextPath := preserveRedactedURL(old.Connection.Transport.Path, tr.Path); nextPath != tr.Path {
+			tr.Path = nextPath
+			changed = true
+		}
+		if nextSvc := preserveRedactedURL(old.Connection.Transport.ServiceName, tr.ServiceName); nextSvc != tr.ServiceName {
+			tr.ServiceName = nextSvc
+			changed = true
+		}
+		if nextAuth := preserveRedactedURL(old.Connection.Transport.Authority, tr.Authority); nextAuth != tr.Authority {
+			tr.Authority = nextAuth
+			changed = true
+		}
+		if nextHost := preserveRedactedURL(old.Connection.Transport.Host, tr.Host); nextHost != tr.Host {
+			tr.Host = nextHost
 			changed = true
 		}
 		if changed {

@@ -609,8 +609,8 @@ func inspectionNodeShape(adapter string, m map[string]any) ([]string, bool) {
 				}
 			}
 			if adapter == "mihomo" {
-				allowed = append(allowed, "sni")
-				if !truth(m, "tls", false) || !str(m, "sni", false) || present(m, "sni") && !present(m, "tls") {
+				allowed = append(allowed, "sni", "fingerprint")
+				if !truth(m, "tls", false) || !str(m, "sni", false) || !str(m, "fingerprint", false) || (present(m, "sni") || present(m, "fingerprint")) && !present(m, "tls") {
 					return nil, false
 				}
 			}

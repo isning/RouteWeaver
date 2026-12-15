@@ -15,12 +15,14 @@ export function supportsMultipleListeners(instance?: CoreInstance): boolean {
 export function refreshDraftCoreSettings(draft: ServerDeployment, inventory: Infrastructure): ServerDeployment {
   if (!Array.isArray(draft.ir.programs)) return draft;
 
-  const settings = (core: CoreInstance) => [
+  const settings = (core: CoreInstance) => semanticJSON([
+    core.name ?? "",
     core.logLevel ?? "", core.logTimestamp ?? false, core.logDNS ?? false, core.disableAccessLog ?? false, core.logAddressMask ?? "", core.ntp?.server ?? "", core.ntp?.port ?? 0, core.ntp?.intervalSeconds ?? 0,
     core.cache?.mode ?? "", core.cache?.storeDNS ?? false, core.cache?.storeFakeIP ?? false, core.cache?.id ?? "",
     core.fakeIP?.domainSuffix ?? "", core.fakeIP?.ipv4Range ?? "", core.fakeIP?.ipv6Range ?? "", core.dnsCacheCapacity ?? 0, core.dnsCacheDisableExpire ?? false, core.dnsCacheDisabled ?? false, core.dnsClientSubnet ?? "", core.dnsCacheRefresh?.enabled ?? false, core.dnsCacheRefresh?.staleSeconds ?? 0,
-    core.dnsUpstream?.address ?? "", core.dnsUpstream?.port ?? 0, core.dnsUpstream?.transport ?? "", core.dnsUpstream?.serverName ?? "", core.dnsUpstream?.path ?? "", core.dnsUpstream?.addressFamily ?? "",
-  ];
+    core.dnsUpstream ?? null, core.dnsRoutes ?? null, core.dnsHosts ?? null,
+    core.destinationPolicy ?? null, core.directOutbound ?? null, core.xrayFreedom ?? null,
+  ]);
   let changed = false;
   const programs = draft.ir.programs.map((program) => {
     const previous = program?.instance;
@@ -28,10 +30,34 @@ export function refreshDraftCoreSettings(draft: ServerDeployment, inventory: Inf
     const current = inventory.instances.find(core => core.id === previous.id);
     if (!current || current.adapterId !== previous.adapterId || current.hostId !== previous.hostId ||
       current.version !== previous.version) return program;
-    const latest = settings(current);
-    if (settings(previous).every((value, index) => value === latest[index])) return program;
+    if (settings(previous) === settings(current)) return program;
     changed = true;
-    return { ...program, instance: { ...previous, logLevel: current.logLevel, logTimestamp: current.logTimestamp, logDNS: current.logDNS, disableAccessLog: current.disableAccessLog, logAddressMask: current.logAddressMask, ntp: current.ntp, cache: current.cache, fakeIP: current.fakeIP, dnsCacheCapacity: current.dnsCacheCapacity, dnsCacheDisableExpire: current.dnsCacheDisableExpire, dnsCacheDisabled: current.dnsCacheDisabled, dnsCacheRefresh: current.dnsCacheRefresh, dnsClientSubnet: current.dnsClientSubnet, dnsUpstream: current.dnsUpstream } };
+    return {
+      ...program,
+      instance: {
+        ...previous,
+        name: current.name,
+        logLevel: current.logLevel,
+        logTimestamp: current.logTimestamp,
+        logDNS: current.logDNS,
+        disableAccessLog: current.disableAccessLog,
+        logAddressMask: current.logAddressMask,
+        ntp: current.ntp,
+        cache: current.cache,
+        fakeIP: current.fakeIP,
+        dnsCacheCapacity: current.dnsCacheCapacity,
+        dnsCacheDisableExpire: current.dnsCacheDisableExpire,
+        dnsCacheDisabled: current.dnsCacheDisabled,
+        dnsCacheRefresh: current.dnsCacheRefresh,
+        dnsClientSubnet: current.dnsClientSubnet,
+        dnsUpstream: current.dnsUpstream,
+        dnsRoutes: current.dnsRoutes,
+        dnsHosts: current.dnsHosts,
+        destinationPolicy: current.destinationPolicy,
+        directOutbound: current.directOutbound,
+        xrayFreedom: current.xrayFreedom,
+      },
+    };
   });
   return changed ? { ...draft, ir: { ...draft.ir, programs } } : draft;
 }
@@ -84,6 +110,7 @@ export function canEditLegacyPath(
     const action = program.defaultAction;
     if (
       program.connectors?.length ||
+      program.balancers?.length ||
       program.rules?.length ||
       program.principals?.length ||
       program.resources?.length ||

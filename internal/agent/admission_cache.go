@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"net/netip"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -59,14 +60,19 @@ type syntheticPresence struct {
 	key       admissionCacheKey
 	baseReq   entrypolicy.AdmissionRequest
 
-	settling        bool
-	openedUpstream  bool
-	upstreamClosed  bool
-	unlimited       bool
-	upstreamGranted uint64
-	upstreamSettled uint64
-	settledUpload   uint64
-	settledDownload uint64
+	settling         bool
+	openedUpstream   bool
+	upstreamClosed   bool
+	unlimited        bool
+	lastUpstreamSync time.Time
+	upstreamRotation uint64
+	baseSettled      uint64
+	baseUpload       uint64
+	baseDownload     uint64
+	upstreamGranted  uint64
+	upstreamSettled  uint64
+	settledUpload    uint64
+	settledDownload  uint64
 
 	targetBytes    uint64
 	targetUpload   uint64
@@ -256,7 +262,7 @@ func (c *CachedAdmission) maybeCleanupLocked(now time.Time) {
 			if len(c.synthetic) < maxSynthetic {
 				break
 			}
-			if !pres.settling {
+			if !pres.settling && (!pres.openedUpstream || pres.upstreamClosed) {
 				delete(c.synthetic, id)
 			}
 		}
@@ -323,7 +329,8 @@ func (c *CachedAdmission) touchSyntheticLocked(req entrypolicy.AdmissionRequest,
 		pres.targetFinal = true
 	}
 
-	needSettle := !c.closed && !pres.settling && (pres.targetBytes > pres.upstreamSettled || (pres.openedUpstream && !pres.upstreamClosed && (pres.targetFinal || pres.releasePending)))
+	needKeepalive := !req.Final && pres.openedUpstream && !pres.upstreamClosed && (pres.lastUpstreamSync.IsZero() || now.Sub(pres.lastUpstreamSync) >= entrypolicy.RenewInterval)
+	needSettle := !c.closed && !pres.settling && (pres.targetBytes > pres.upstreamSettled || needKeepalive || (pres.openedUpstream && !pres.upstreamClosed && (pres.targetFinal || pres.releasePending)))
 	if needSettle {
 		pres.settling = true
 		c.settleWG.Add(1)
@@ -341,6 +348,9 @@ func (c *CachedAdmission) Acquire(ctx context.Context, req entrypolicy.Admission
 	}
 	if c.ttl <= 0 {
 		return c.upstream.Acquire(ctx, req)
+	}
+	if req.ClientIP != "" && !validUnicastClientIP(req.ClientIP) {
+		return entrypolicy.Lease{Allowed: false, Reason: "invalid-client-ip"}, nil
 	}
 
 	key := admissionCacheKey{
@@ -577,32 +587,69 @@ func (c *CachedAdmission) Release(ctx context.Context, leaseID string) error {
 	return c.upstream.Release(ctx, leaseID)
 }
 
+func (p *syntheticPresence) upstreamPresenceID() string {
+	if p.upstreamRotation == 0 {
+		return p.baseReq.PresenceID
+	}
+	return fmt.Sprintf("%s-r%d", p.baseReq.PresenceID, p.upstreamRotation)
+}
+
+func isRotatableUpstreamPresenceDenial(reason string) (rotate bool, immediateRetry bool) {
+	switch strings.TrimSpace(strings.ToLower(reason)) {
+	case "policy-boundary-reconnect":
+		return true, true
+	case "quota-budget-pending":
+		return true, false
+	default:
+		return false, false
+	}
+}
+
+func (p *syntheticPresence) rotateUpstreamSubPresenceLocked() {
+	p.baseSettled = p.upstreamSettled
+	p.baseUpload = p.settledUpload
+	p.baseDownload = p.settledDownload
+	p.upstreamRotation++
+	p.openedUpstream = false
+	p.upstreamClosed = false
+	p.unlimited = false
+	p.upstreamGranted = p.baseSettled
+	p.lastUpstreamSync = time.Time{}
+}
+
 func (c *CachedAdmission) settlePresenceAsync(presenceID string, gen uint64) {
 	defer c.settleWG.Done()
 
 	for {
+		nowCheck := c.now()
 		c.mu.Lock()
 		pres, ok := c.synthetic[presenceID]
 		if !ok {
 			c.mu.Unlock()
 			return
 		}
-		needOpen := !pres.openedUpstream && pres.targetBytes > 0
+		targetFinal := pres.targetFinal || pres.releasePending
+		needOpen := !pres.openedUpstream && pres.targetBytes > pres.baseSettled
 		needBytes := pres.openedUpstream && !pres.upstreamClosed && pres.targetBytes > pres.upstreamSettled
-		needClose := pres.openedUpstream && !pres.upstreamClosed && (pres.targetFinal || pres.releasePending) && pres.targetBytes <= pres.upstreamSettled
-		if !needOpen && !needBytes && !needClose {
+		needClose := pres.openedUpstream && !pres.upstreamClosed && targetFinal && pres.targetBytes <= pres.upstreamSettled
+		needKeepalive := pres.openedUpstream && !pres.upstreamClosed && !targetFinal && pres.targetBytes <= pres.upstreamSettled && (pres.lastUpstreamSync.IsZero() || nowCheck.Sub(pres.lastUpstreamSync) >= entrypolicy.RenewInterval)
+		if !needOpen && !needBytes && !needClose && !needKeepalive {
 			pres.settling = false
-			if pres.upstreamClosed || (!pres.openedUpstream && (pres.targetFinal || pres.releasePending)) {
+			if pres.upstreamClosed || (!pres.openedUpstream && targetFinal) {
 				delete(c.synthetic, presenceID)
 			}
 			c.mu.Unlock()
 			return
 		}
 		baseReq := pres.baseReq
+		baseReq.PresenceID = pres.upstreamPresenceID()
 		accountID := pres.accountID
 		bKey := pres.bKey
 		key := pres.key
 		unlimited := pres.unlimited
+		baseSettled := pres.baseSettled
+		baseUp := pres.baseUpload
+		baseDown := pres.baseDownload
 		granted := pres.upstreamGranted
 		settled := pres.upstreamSettled
 		settledUp := pres.settledUpload
@@ -611,7 +658,6 @@ func (c *CachedAdmission) settlePresenceAsync(presenceID string, gen uint64) {
 		targetUp := pres.targetUpload
 		targetDown := pres.targetDownload
 		dirKnown := pres.targetDirKnown
-		targetFinal := pres.targetFinal || pres.releasePending
 		c.mu.Unlock()
 
 		rpcCtx, rpcCancel := context.WithTimeout(c.ctx, 10*time.Second)
@@ -633,7 +679,6 @@ func (c *CachedAdmission) settlePresenceAsync(presenceID string, gen uint64) {
 				return
 			}
 			if err != nil {
-				// Fail-open on transient network errors; retain targetBytes for the next renewal/final.
 				pres.settling = false
 				c.mu.Unlock()
 				return
@@ -641,18 +686,79 @@ func (c *CachedAdmission) settlePresenceAsync(presenceID string, gen uint64) {
 			if !lease.Allowed {
 				c.recordAsyncDenialLocked(key, bKey, accountID, lease, gen, now)
 				pres.settling = false
-				if pres.targetFinal || pres.releasePending {
+				if (pres.targetFinal || pres.releasePending) && !isTransientAdmissionDenial(lease.Reason) {
 					delete(c.synthetic, presenceID)
 				}
 				c.mu.Unlock()
 				return
 			}
 			pres.openedUpstream = true
+			pres.lastUpstreamSync = now
 			if lease.ByteBudget == nil {
 				pres.unlimited = true
 			} else {
 				pres.unlimited = false
-				pres.upstreamGranted = *lease.ByteBudget
+				pres.upstreamGranted = pres.baseSettled + *lease.ByteBudget
+			}
+			c.mu.Unlock()
+			continue
+		}
+
+		if needKeepalive || (!unlimited && granted <= settled && !needClose) {
+			renewReq := baseReq
+			renewReq.AdmittedBytes = settled - baseSettled
+			if dirKnown {
+				renewReq.DirectionsKnown = true
+				renewReq.UploadBytes = settledUp - baseUp
+				renewReq.DownloadBytes = settledDown - baseDown
+			} else {
+				renewReq.DirectionsKnown = false
+			}
+			renewReq.Final = false
+			lease, err := c.upstream.Acquire(rpcCtx, renewReq)
+			rpcCancel()
+			now := c.now()
+
+			c.mu.Lock()
+			pres, ok = c.synthetic[presenceID]
+			if !ok {
+				c.mu.Unlock()
+				return
+			}
+			if err != nil {
+				pres.settling = false
+				c.mu.Unlock()
+				return
+			}
+			if !lease.Allowed {
+				rotate, retryNow := isRotatableUpstreamPresenceDenial(lease.Reason)
+				c.recordAsyncDenialLocked(key, bKey, accountID, lease, gen, now)
+				c.mu.Unlock()
+				c.closeSettledUpstreamPresence(baseReq, settled-baseSettled, settledUp-baseUp, settledDown-baseDown, dirKnown)
+				c.mu.Lock()
+				if p, exists := c.synthetic[presenceID]; exists {
+					if rotate && !(p.targetFinal || p.releasePending) {
+						p.rotateUpstreamSubPresenceLocked()
+						if retryNow && p.targetBytes > p.baseSettled {
+							c.mu.Unlock()
+							continue
+						}
+						p.settling = false
+					} else {
+						p.upstreamClosed = true
+						p.settling = false
+						delete(c.synthetic, presenceID)
+					}
+				}
+				c.mu.Unlock()
+				return
+			}
+			pres.lastUpstreamSync = now
+			if lease.ByteBudget == nil {
+				pres.unlimited = true
+			} else {
+				pres.unlimited = false
+				pres.upstreamGranted = pres.baseSettled + *lease.ByteBudget
 			}
 			c.mu.Unlock()
 			continue
@@ -661,70 +767,19 @@ func (c *CachedAdmission) settlePresenceAsync(presenceID string, gen uint64) {
 		// Step monotonically within the control plane's granted raw ceiling so
 		// finite-quota accounts never trigger ErrAdmissionEvidence (> GrantedRaw).
 		step := targetBytes
-		if !unlimited {
-			if granted <= settled {
-				// Request a fresh chunk reservation at the current settled watermark first.
-				renewReq := baseReq
-				renewReq.AdmittedBytes = settled
-				if dirKnown {
-					renewReq.DirectionsKnown = true
-					renewReq.UploadBytes = settledUp
-					renewReq.DownloadBytes = settledDown
-				} else {
-					renewReq.DirectionsKnown = false
-				}
-				renewReq.Final = false
-				lease, err := c.upstream.Acquire(rpcCtx, renewReq)
-				rpcCancel()
-				now := c.now()
-
-				c.mu.Lock()
-				pres, ok = c.synthetic[presenceID]
-				if !ok {
-					c.mu.Unlock()
-					return
-				}
-				if err != nil {
-					pres.settling = false
-					c.mu.Unlock()
-					return
-				}
-				if !lease.Allowed {
-					c.recordAsyncDenialLocked(key, bKey, accountID, lease, gen, now)
-					// Close the upstream budget at the already-settled watermark so it
-					// does not remain unclosed until lease expiry.
-					c.mu.Unlock()
-					c.closeSettledUpstreamPresence(baseReq, settled, settledUp, settledDown, dirKnown)
-					c.mu.Lock()
-					if p, exists := c.synthetic[presenceID]; exists {
-						p.upstreamClosed = true
-						p.settling = false
-						delete(c.synthetic, presenceID)
-					}
-					c.mu.Unlock()
-					return
-				}
-				if lease.ByteBudget == nil {
-					pres.unlimited = true
-				} else {
-					pres.upstreamGranted = *lease.ByteBudget
-				}
-				c.mu.Unlock()
-				continue
-			}
-			if step > granted {
-				step = granted
-			}
+		if !unlimited && step > granted {
+			step = granted
 		}
 
 		isFinalStep := targetFinal && step == targetBytes
 		stepReq := baseReq
-		stepReq.AdmittedBytes = step
+		stepReq.AdmittedBytes = step - baseSettled
+		var absStepUp, absStepDown uint64
 		if dirKnown {
-			stepUp, stepDown := splitDirectionalStep(settled, settledUp, settledDown, targetBytes, targetUp, targetDown, step)
+			absStepUp, absStepDown = splitDirectionalStep(settled, settledUp, settledDown, targetBytes, targetUp, targetDown, step)
 			stepReq.DirectionsKnown = true
-			stepReq.UploadBytes = stepUp
-			stepReq.DownloadBytes = stepDown
+			stepReq.UploadBytes = absStepUp - baseUp
+			stepReq.DownloadBytes = absStepDown - baseDown
 		} else {
 			stepReq.DirectionsKnown = false
 			stepReq.UploadBytes = 0
@@ -747,12 +802,11 @@ func (c *CachedAdmission) settlePresenceAsync(presenceID string, gen uint64) {
 			c.mu.Unlock()
 			return
 		}
-		// AcquireAdmission settles in.AdmittedBytes before checking post-settlement
-		// quota eligibility, so bytes in stepReq are committed whenever err == nil.
 		pres.upstreamSettled = step
+		pres.lastUpstreamSync = now
 		if stepReq.DirectionsKnown {
-			pres.settledUpload = stepReq.UploadBytes
-			pres.settledDownload = stepReq.DownloadBytes
+			pres.settledUpload = absStepUp
+			pres.settledDownload = absStepDown
 		}
 		if isFinalStep {
 			pres.upstreamClosed = true
@@ -762,14 +816,24 @@ func (c *CachedAdmission) settlePresenceAsync(presenceID string, gen uint64) {
 			return
 		}
 		if !lease.Allowed {
+			rotate, retryNow := isRotatableUpstreamPresenceDenial(lease.Reason)
 			c.recordAsyncDenialLocked(key, bKey, accountID, lease, gen, now)
 			c.mu.Unlock()
-			c.closeSettledUpstreamPresence(baseReq, step, stepReq.UploadBytes, stepReq.DownloadBytes, stepReq.DirectionsKnown)
+			c.closeSettledUpstreamPresence(baseReq, step-baseSettled, stepReq.UploadBytes, stepReq.DownloadBytes, stepReq.DirectionsKnown)
 			c.mu.Lock()
 			if p, exists := c.synthetic[presenceID]; exists {
-				p.upstreamClosed = true
-				p.settling = false
-				delete(c.synthetic, presenceID)
+				if rotate && !(p.targetFinal || p.releasePending) {
+					p.rotateUpstreamSubPresenceLocked()
+					if retryNow && p.targetBytes > p.baseSettled {
+						c.mu.Unlock()
+						continue
+					}
+					p.settling = false
+				} else {
+					p.upstreamClosed = true
+					p.settling = false
+					delete(c.synthetic, presenceID)
+				}
 			}
 			c.mu.Unlock()
 			return
@@ -778,7 +842,7 @@ func (c *CachedAdmission) settlePresenceAsync(presenceID string, gen uint64) {
 			pres.unlimited = true
 		} else {
 			pres.unlimited = false
-			pres.upstreamGranted = *lease.ByteBudget
+			pres.upstreamGranted = pres.baseSettled + *lease.ByteBudget
 		}
 		c.mu.Unlock()
 	}
@@ -833,7 +897,7 @@ func (c *CachedAdmission) recordAsyncDenialLocked(key admissionCacheKey, bKey ad
 	if isTransientAdmissionDenial(lease.Reason) || strings.EqualFold(strings.TrimSpace(lease.Reason), "presence-closed") {
 		return
 	}
-	if isAccountLevelAdmissionDenial(lease.Reason) || strings.EqualFold(strings.TrimSpace(lease.Reason), "quota-reserved") {
+	if isAccountLevelAdmissionDenial(lease.Reason) {
 		if accountID != "" {
 			c.revoked[accountID] = now.Add(admissionRevokedTTL)
 		} else if lease.AccountID != "" {
@@ -965,11 +1029,23 @@ func (c *CachedAdmission) closeRefreshProbeAsync(probe entrypolicy.AdmissionRequ
 
 func isTransientAdmissionDenial(reason string) bool {
 	switch strings.TrimSpace(strings.ToLower(reason)) {
-	case "ip-limit", "connection-limit", "presence-capacity", "quota-budget-pending", "accounting-pending":
+	case "ip-limit", "connection-limit", "presence-capacity", "quota-budget-pending", "accounting-pending", "quota-reserved", "policy-boundary-reconnect":
 		return true
 	default:
 		return false
 	}
+}
+
+func validUnicastClientIP(raw string) bool {
+	ip, err := netip.ParseAddr(strings.TrimSpace(raw))
+	if err != nil {
+		return false
+	}
+	ip = ip.Unmap()
+	if !ip.IsValid() || ip.Zone() != "" || ip.IsUnspecified() || ip.IsMulticast() || ip == netip.AddrFrom4([4]byte{255, 255, 255, 255}) {
+		return false
+	}
+	return true
 }
 
 func isAccountLevelAdmissionDenial(reason string) bool {

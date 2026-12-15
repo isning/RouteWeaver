@@ -154,7 +154,8 @@ func (r *Runtime) admitTCP(ctx context.Context, conn net.Conn, metadata adapter.
 		r.incRejected()
 		return nil, nil, metadata, errors.New("unmapped principal binding")
 	}
-	clientIP, err := extractPeerIP(conn, metadata)
+	requirePhysical := r.httpHeaderTransports[metadata.Inbound]
+	clientIP, physicalAddr, err := extractPeerIP(conn, metadata, requirePhysical)
 	if err != nil {
 		r.incRejected()
 		return nil, nil, metadata, err
@@ -164,6 +165,9 @@ func (r *Runtime) admitTCP(ctx context.Context, conn net.Conn, metadata adapter.
 	if err != nil {
 		r.incRejected()
 		return nil, nil, metadata, err
+	}
+	if requirePhysical && physicalAddr.IsValid() {
+		metadata.Source = M.SocksaddrFromNetIP(physicalAddr)
 	}
 	if origDomain != "" && metadata.Domain == "" {
 		metadata.Domain = origDomain
@@ -202,7 +206,11 @@ func (r *Runtime) admitUDP(ctx context.Context, conn N.PacketConn, metadata adap
 		r.incRejected()
 		return nil, nil, metadata, errors.New("unmapped principal binding")
 	}
-	clientIP, err := extractPacketPeerIP(metadata)
+	requirePhysical := r.httpHeaderTransports[metadata.Inbound]
+	clientIP, physicalAddr, err := extractPacketConnPeerIP(conn, metadata, requirePhysical)
+	if err == nil && requirePhysical && physicalAddr.IsValid() {
+		metadata.Source = M.SocksaddrFromNetIP(physicalAddr)
+	}
 	if err != nil {
 		r.incRejected()
 		return nil, nil, metadata, err
@@ -277,11 +285,21 @@ func extractBottomConn(conn net.Conn) net.Conn {
 	return bottom
 }
 
-func extractPeerIP(conn net.Conn, metadata adapter.InboundContext) (string, error) {
-	cur := any(conn)
-	for range 16 {
+type remoteAddrHolder interface {
+	RemoteAddr() net.Addr
+}
+
+func unwrapPhysicalRemoteAddr(raw any) (netip.AddrPort, netip.Addr, bool) {
+	cur := raw
+	var best net.Addr
+	for range 32 {
 		if cur == nil {
 			break
+		}
+		if ra, ok := cur.(remoteAddrHolder); ok && ra != nil {
+			if addr := ra.RemoteAddr(); addr != nil {
+				best = addr
+			}
 		}
 		u, ok := cur.(upstreamHolder)
 		if !ok {
@@ -293,21 +311,61 @@ func extractPeerIP(conn net.Conn, metadata adapter.InboundContext) (string, erro
 		}
 		cur = next
 	}
-	if bottom, ok := cur.(net.Conn); ok && bottom != nil && bottom.RemoteAddr() != nil {
-		if ip := addrToIP(bottom.RemoteAddr()); ip.IsValid() {
-			return ip.String(), nil
-		}
+	if best == nil {
+		return netip.AddrPort{}, netip.Addr{}, false
 	}
-	return extractPacketPeerIP(metadata)
+	ip := addrToIP(best)
+	if !ip.IsValid() || ip.IsUnspecified() {
+		return netip.AddrPort{}, netip.Addr{}, false
+	}
+	var ap netip.AddrPort
+	if parsed, err := netip.ParseAddrPort(best.String()); err == nil {
+		ap = netip.AddrPortFrom(ip, parsed.Port())
+	}
+	return ap, ip, true
+}
+
+func validateClientPeerAddr(ip netip.Addr) (string, error) {
+	ip = ip.Unmap()
+	if !ip.IsValid() {
+		return "", errors.New("physical peer IP unavailable")
+	}
+	if ip.Zone() != "" {
+		return "", errors.New("zoned client peer unsupported")
+	}
+	if ip.IsUnspecified() || ip.IsMulticast() || ip == netip.AddrFrom4([4]byte{255, 255, 255, 255}) {
+		return "", errors.New("non-unicast client peer IP unsupported")
+	}
+	return ip.String(), nil
+}
+
+func extractPeerIP(conn net.Conn, metadata adapter.InboundContext, requirePhysical bool) (string, netip.AddrPort, error) {
+	if ap, ip, ok := unwrapPhysicalRemoteAddr(conn); ok {
+		s, err := validateClientPeerAddr(ip)
+		return s, ap, err
+	}
+	if requirePhysical {
+		return "", netip.AddrPort{}, errors.New("physical peer IP unavailable")
+	}
+	s, err := extractPacketPeerIP(metadata)
+	return s, netip.AddrPort{}, err
+}
+
+func extractPacketConnPeerIP(conn N.PacketConn, metadata adapter.InboundContext, requirePhysical bool) (string, netip.AddrPort, error) {
+	if ap, ip, ok := unwrapPhysicalRemoteAddr(conn); ok {
+		s, err := validateClientPeerAddr(ip)
+		return s, ap, err
+	}
+	if requirePhysical {
+		return "", netip.AddrPort{}, errors.New("physical peer IP unavailable")
+	}
+	s, err := extractPacketPeerIP(metadata)
+	return s, netip.AddrPort{}, err
 }
 
 func extractPacketPeerIP(metadata adapter.InboundContext) (string, error) {
 	if metadata.Source.Addr.IsValid() {
-		ip := metadata.Source.Addr.Unmap()
-		if ip.Zone() != "" {
-			return "", errors.New("zoned client peer unsupported")
-		}
-		return ip.String(), nil
+		return validateClientPeerAddr(metadata.Source.Addr)
 	}
 	return "", errors.New("physical peer IP unavailable")
 }

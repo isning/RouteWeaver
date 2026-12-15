@@ -594,3 +594,140 @@ func TestCachedAdmissionSettlesMultiChunkFiniteQuotaAndNeverCapsAtOneMiB(t *test
 		t.Fatalf("directional settlement mismatch: up=%d down=%d", authority.settledUp["flow-long"], authority.settledDown["flow-long"])
 	}
 }
+
+type boundaryQuotaAuthority struct {
+	mu           sync.Mutex
+	rotateNext   bool
+	denialReason string
+	reqs         []entrypolicy.AdmissionRequest
+}
+
+func (a *boundaryQuotaAuthority) Acquire(_ context.Context, req entrypolicy.AdmissionRequest) (entrypolicy.Lease, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.reqs = append(a.reqs, req)
+	if a.denialReason != "" {
+		reason := a.denialReason
+		a.denialReason = ""
+		return entrypolicy.Lease{Allowed: false, Reason: reason, AccountID: "acct-b", RouteID: "route-b"}, nil
+	}
+	if a.rotateNext && !strings.Contains(req.PresenceID, "-r") && !strings.HasPrefix(req.PresenceID, "cache-refresh-") {
+		a.rotateNext = false
+		return entrypolicy.Lease{Allowed: false, Reason: "policy-boundary-reconnect", AccountID: "acct-b", RouteID: "route-b"}, nil
+	}
+	return entrypolicy.Lease{
+		Allowed:   true,
+		LeaseID:   "real-" + req.PresenceID,
+		AccountID: "acct-b",
+		RouteID:   "route-b",
+		ExpiresAt: time.Now().Add(entrypolicy.MaxLease),
+	}, nil
+}
+
+func (a *boundaryQuotaAuthority) Release(_ context.Context, _ string) error { return nil }
+
+func TestCachedAdmissionTransientDenialsBoundaryRotationAndIdleKeepalive(t *testing.T) {
+	authority := &boundaryQuotaAuthority{}
+	cache := NewCachedAdmission(authority, 10*time.Minute)
+	baseNow := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	var nowMu sync.Mutex
+	cache.now = func() time.Time {
+		nowMu.Lock()
+		defer nowMu.Unlock()
+		return baseNow
+	}
+
+	// Non-unicast ClientIP must be rejected immediately before cache lookup.
+	for _, badIP := range []string{"0.0.0.0", "224.0.0.1", "255.255.255.255", "::", "fe80::1%eth0"} {
+		denied, err := cache.Acquire(context.Background(), entrypolicy.AdmissionRequest{
+			EntryID: "entry-1", SubjectID: "sub-b", CredentialVersion: "v1", ClientIP: badIP, PresenceID: "bad-ip",
+		})
+		if err != nil || denied.Allowed {
+			t.Fatalf("expected non-unicast client IP %q to be denied, got lease=%+v err=%v", badIP, denied, err)
+		}
+	}
+
+	cache.SyncBindings([]entrypolicy.Binding{{
+		EntryID: "entry-1", SubjectID: "sub-b", AccountID: "acct-b", RouteID: "route-b", CredentialVersion: "v1",
+	}})
+
+	// Transient "quota-reserved" during refresh probe must NOT revoke the account locally.
+	authority.mu.Lock()
+	authority.denialReason = "quota-reserved"
+	authority.mu.Unlock()
+	baseReq := entrypolicy.AdmissionRequest{
+		EntryID: "entry-1", SubjectID: "sub-b", CredentialVersion: "v1", ClientIP: "198.51.100.10", PresenceID: "flow-cycle",
+		DirectionsKnown: true,
+	}
+	if l, err := cache.Acquire(context.Background(), baseReq); err != nil || !l.Allowed {
+		t.Fatalf("initial local acquire failed: %+v err=%v", l, err)
+	}
+	time.Sleep(30 * time.Millisecond)
+	if l, err := cache.Acquire(context.Background(), baseReq); err != nil || !l.Allowed {
+		t.Fatalf("transient quota-reserved wrongly revoked account locally: %+v err=%v", l, err)
+	}
+
+	// Settle initial 1024 bytes on flow-cycle so pres.openedUpstream == true.
+	step1 := baseReq
+	step1.AdmittedBytes = 1024
+	step1.UploadBytes = 256
+	step1.DownloadBytes = 768
+	if _, err := cache.Acquire(context.Background(), step1); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(30 * time.Millisecond)
+
+	// Idle keep-alive (> RenewInterval with zero new bytes) must trigger an upstream sync.
+	authority.mu.Lock()
+	beforeIdleCount := len(authority.reqs)
+	authority.mu.Unlock()
+	nowMu.Lock()
+	baseNow = baseNow.Add(entrypolicy.RenewInterval + time.Second)
+	nowMu.Unlock()
+	if _, err := cache.Acquire(context.Background(), step1); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(30 * time.Millisecond)
+	authority.mu.Lock()
+	afterIdleCount := len(authority.reqs)
+	authority.rotateNext = true
+	authority.mu.Unlock()
+	if afterIdleCount <= beforeIdleCount {
+		t.Fatalf("expected idle keep-alive to trigger upstream renewal, reqs stayed at %d", afterIdleCount)
+	}
+
+	// Cycle boundary ("policy-boundary-reconnect") on mid-stream renewal settles 1536 on flow-cycle,
+	// rotates sub-presence in-place (%s-r1) with watermark 1536 (384/1152), and settles subsequent delta 2048 (512/1536) without revoking.
+	step2 := baseReq
+	step2.AdmittedBytes = 1536
+	step2.UploadBytes = 384
+	step2.DownloadBytes = 1152
+	if l, err := cache.Acquire(context.Background(), step2); err != nil || !l.Allowed {
+		t.Fatalf("step2 acquire failed: %+v err=%v", l, err)
+	}
+	time.Sleep(30 * time.Millisecond)
+
+	finalReq := baseReq
+	finalReq.AdmittedBytes = 3584
+	finalReq.UploadBytes = 896
+	finalReq.DownloadBytes = 2688
+	finalReq.Final = true
+	if _, err := cache.Acquire(context.Background(), finalReq); err != nil {
+		t.Fatal(err)
+	}
+	if err := cache.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	authority.mu.Lock()
+	defer authority.mu.Unlock()
+	var sawRotated bool
+	for _, r := range authority.reqs {
+		if r.PresenceID == "flow-cycle-r1" && r.AdmittedBytes == 2048 && r.UploadBytes == 512 && r.DownloadBytes == 1536 {
+			sawRotated = true
+		}
+	}
+	if !sawRotated {
+		t.Fatalf("expected rotated sub-presence flow-cycle-r1 with delta 2048 (512/1536), got reqs=%+v", authority.reqs)
+	}
+}

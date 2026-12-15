@@ -6,6 +6,8 @@ import { TaskDialog } from "@/ui-patterns/task-overlays";
 import { Notice } from "@/ui-patterns/notice";
 import { ErrorNotice } from "./components";
 import { request } from "./api";
+import { useUnsavedChanges } from "./navigation";
+import { useDiscardConfirmation } from "./useDiscardConfirmation";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { Profile } from "./types";
 
@@ -33,6 +35,34 @@ export function NativeProfileImportDialog({
   const [error, setError] = useState<Error | null>(null);
   const [pending, setPending] = useState(false);
   const [resourceMap, setResourceMap] = useState<Record<string, string>>({});
+  const dirty = open && (Boolean(name.trim()) || Boolean(content.trim()) || result !== null);
+  const { confirm, confirming } = useDiscardConfirmation(`native-profile-import:${format}`);
+  useUnsavedChanges(dirty || pending);
+
+  const resetAndClose = () => {
+    setName("");
+    setContent("");
+    setResult(null);
+    setResourceMap({});
+    setError(null);
+    onOpenChange(false);
+  };
+  const requestClose = () => {
+    if (pending || confirming) return;
+    if (dirty) {
+      confirm(
+        {
+          title: "放弃导入内容？",
+          description: "关闭后将清除当前已填写的配置名称、内容与预检结果。",
+          confirmLabel: "放弃导入",
+          cancelLabel: "继续导入",
+        },
+        resetAndClose,
+      );
+      return;
+    }
+    resetAndClose();
+  };
 
   const updateContent = (next: string) => {
     setContent(next);
@@ -86,20 +116,33 @@ export function NativeProfileImportDialog({
     <TaskDialog
       open={open}
       onOpenChange={(next) => {
-        if (!next && !pending) onOpenChange(false);
+        if (!next) requestClose();
       }}
       title={`导入 ${format === "mihomo" ? "Mihomo" : format === "sing-box" ? "sing-box" : "Xray"} 配置`}
       description="包含无法识别规则的配置会被拦截，其他未转换的附加设置会在预检后列出。"
       size="xl"
       scrollMode="auto"
-      pending={pending}
+      pending={pending || confirming}
       footer={
         <div className="flex flex-wrap justify-end gap-2">
-          <ActionButton variant="outline" disabled={pending} onClick={() => onOpenChange(false)}>
+          <ActionButton variant="outline" disabled={pending || confirming} onClick={requestClose}>
             取消
           </ActionButton>
           {result?.profile ? (
-            <ActionButton pending={pending} onClick={() => result.profile && onImported(result.profile)}>
+            <ActionButton
+              pending={pending}
+              disabled={confirming}
+              onClick={() => {
+                if (!result.profile) return;
+                const imported = result.profile;
+                setName("");
+                setContent("");
+                setResult(null);
+                setResourceMap({});
+                setError(null);
+                onImported(imported);
+              }}
+            >
               在编辑器中查看
             </ActionButton>
           ) : (

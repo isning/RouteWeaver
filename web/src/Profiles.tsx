@@ -329,6 +329,7 @@ export function ProfileEditor({
   const [runtimeNumericErrors, setRuntimeNumericErrors] = useState<Record<string, boolean>>({});
   const runtimeNumericKeys = [
     "mixed-port",
+    ...(draft.ir.runtime.tun?.enabled ? ["tun-mtu"] : []),
     ...(readableRuntimeDNS(draft.ir.runtime.dns)
       ? draft.ir.runtime.dns!.servers.map((server) => `dns-${server.id}`)
       : []),
@@ -516,7 +517,13 @@ export function ProfileEditor({
     if (invalidRuntimeKey) {
       setTab("runtime");
       setRuntimeNumericFocus(invalidRuntimeKey);
-      setError(new Error("请填写有效端口号，范围 1–65535。"));
+      setError(
+        new Error(
+          invalidRuntimeKey === "tun-mtu"
+            ? "请填写有效 TUN MTU，范围 576–65535。"
+            : "请填写有效端口号，范围 1–65535。",
+        ),
+      );
       return false;
     }
     const result = toPersistableProfile(draft);
@@ -536,7 +543,12 @@ export function ProfileEditor({
   };
   const payload = (): Profile => {
     if (invalidGroup) throw new Error("测试间隔请填写大于 0 的整数（秒）。");
-    if (invalidRuntimeKey) throw new Error("端口请填写 1–65535 之间的整数。");
+    if (invalidRuntimeKey)
+      throw new Error(
+        invalidRuntimeKey === "tun-mtu"
+          ? "TUN MTU 请填写 576–65535 之间的整数。"
+          : "端口请填写 1–65535 之间的整数。",
+      );
     const result = toPersistableProfile(draft);
     if (!result.ok) throw new Error(result.issues[0].message);
     // Existing request normalization: the editable profile name owns ir.name.
@@ -1850,10 +1862,14 @@ export function ProfileEditor({
             numericIDPrefix={`${editorID}-runtime-`}
             numericErrors={runtimeNumericErrors}
             onNumericEdit={(key, raw, optional = false) => {
-              setRuntimeNumericErrors((previous) => ({
-                ...previous,
-                [key]: optional && raw.trim() === "" ? false : exactRuntimePort(raw) === undefined,
-              }));
+              setRuntimeNumericErrors((previous) => {
+                if (optional && raw.trim() === "") {
+                  return { ...previous, [key]: false };
+                }
+                const parsed = exactRuntimePort(raw);
+                const valid = parsed !== undefined && (key !== "tun-mtu" || parsed >= 576);
+                return { ...previous, [key]: !valid };
+              });
               update({});
             }}
             onRepairDNS={() => {

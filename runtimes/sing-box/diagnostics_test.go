@@ -348,3 +348,87 @@ func TestManagedDiagnosticsFailsClosedOnInvalidJobOrMismatch(t *testing.T) {
 		t.Fatalf("expected ErrNotStarted for connector mismatch in dialManagedRoute, got %v", err)
 	}
 }
+
+func TestManagedDiagnosticsDestinationPolicyPinningAndCompletedAttemptReplay(t *testing.T) {
+	var hits int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	cfg := map[string]any{
+		"inbounds": []any{map[string]any{
+			"type": "socks", "tag": "entry-1", "listen": "127.0.0.1", "listen_port": 0,
+			"users": []any{map[string]any{"username": "sub_alice", "password": "pw"}},
+		}},
+		"outbounds": []any{map[string]any{"type": "direct", "tag": "conn-direct"}},
+		"route": map[string]any{
+			"final": "conn-direct",
+			"rules": []any{map[string]any{"inbound": []string{"entry-1"}, "auth_user": []string{"sub_alice"}, "action": "route", "outbound": "conn-direct"}},
+		},
+	}
+	raw, _ := json.Marshal(cfg)
+	desc := baseDescriptor()
+	desc.DestinationPolicy = entrypolicy.DestinationPolicy{AllowCIDRs: []string{"127.0.0.1/32"}}
+
+	r, err := New(raw, desc, &testAdmission{}, Options{
+		DiagnosticLoopbackTargets: map[string]string{"target-1": srv.URL},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+
+	path := diagnostics.ManagedPath{
+		RouteID: "route_a", DeploymentID: "dep-1", Fingerprint: hex64("fp"),
+		EntryEndpointID: "entry-1", ExitEndpointID: "entry-1", ConnectorID: "conn-direct",
+		Hops: []diagnostics.PathHop{{
+			EndpointID: "entry-1",
+			Identity: domain.DeploymentIdentity{
+				NodeID: "node-1", InstanceID: "core-1", EnrollmentEpoch: "epoch-1",
+				RevisionID: "rev-1", Generation: 1, Digest: hex64("dep"),
+			},
+		}},
+	}
+
+	// 1. Target outside DestinationPolicy (127.0.0.2 vs allowed 127.0.0.1/32) must be blocked by dialManagedRoute.
+	if conn, err := r.dialManagedRoute(context.Background(), path, "tcp", "127.0.0.2:80"); err == nil {
+		_ = conn.Close()
+		t.Fatal("expected dialManagedRoute to block destination outside entry DestinationPolicy")
+	}
+
+	// 2. Completed (job.ID, job.AttemptID) replays cached result without re-executing target HTTP request,
+	//    while mutating job digest with the same AttemptID fails closed.
+	scope := domain.InstanceScope{NodeID: "node-1", InstanceID: "core-1", EnrollmentEpoch: "epoch-1"}
+	req := diagnostics.Request{
+		PathMode: "managed_route", PublishedRouteID: "route_a", ID: "job-replay",
+		TargetID: "target-1", InstanceID: "core-1", Kind: "connectivity", TimeoutSeconds: 5,
+	}
+	target := diagnostics.Target{ID: "target-1", Name: "loopback", NodeID: "node-1", URL: srv.URL, Methods: []string{"connectivity"}}
+	job, err := diagnostics.NewJob(req, target, scope, "admin", time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	job.Status = "running"
+	job.AttemptID = "att-replay-1"
+	job.ManagedPath = &path
+
+	res1, err := r.RunDiagnostic(context.Background(), job)
+	if err != nil || res1.Status != "succeeded" {
+		t.Fatalf("first RunDiagnostic failed: res=%+v err=%v", res1, err)
+	}
+	res2, err := r.RunDiagnostic(context.Background(), job)
+	if err != nil || res2.Status != "succeeded" || hits != 1 {
+		t.Fatalf("expected idempotent replay with 1 target hit, got hits=%d res=%+v err=%v", hits, res2, err)
+	}
+
+	tampered := job
+	tampered.TimeoutSeconds = 10
+	if _, err := r.RunDiagnostic(context.Background(), tampered); err == nil {
+		t.Fatal("expected digest mismatch on completed attempt replay to be rejected")
+	}
+}

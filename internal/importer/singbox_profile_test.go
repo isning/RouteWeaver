@@ -8,7 +8,7 @@ import (
 )
 
 func TestParseSingBoxProfileImportsOutboundsGroupsAndRules(t *testing.T) {
-	content := `{"outbounds":[{"type":"socks","tag":"west","server":"192.0.2.10","server_port":1080,"username":"alice","password":"secret"},{"type":"socks","tag":"east","server":"192.0.2.11","server_port":1080,"username":"bob","password":"secret"},{"type":"selector","tag":"manual","outbounds":["west","east"]},{"type":"urltest","tag":"automatic","outbounds":["west","east"],"url":"https://example.test/health","interval":"5m","tolerance":"50ms"}],"route":{"rules":[{"domain_suffix":["example.org","example.net"],"outbound":"manual"}],"final":"manual"}}`
+	content := `{"outbounds":[{"type":"socks","tag":"west","server":"192.0.2.10","server_port":1080,"username":"alice","password":"secret"},{"type":"socks","tag":"east","server":"192.0.2.11","server_port":1080,"username":"bob","password":"secret"},{"type":"selector","tag":"manual","outbounds":["west","east"]},{"type":"urltest","tag":"automatic","outbounds":["west","east"],"url":"https://example.test/health","interval":"5m","tolerance":50}],"route":{"rules":[{"domain_suffix":["example.org","example.net"],"outbound":"manual"}],"final":"manual"}}`
 	profile, warnings, err := ParseSingBoxProfile(ClientProfileImportRequest{
 		ProfileID: "imported", Name: "Imported", OwnerID: "alice", Revision: "r1", Content: []byte(content),
 	})

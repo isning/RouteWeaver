@@ -559,3 +559,50 @@ func TestReconcilerFailOpenAllNonAccessDeniedAndSelfHealNewGeneration(t *testing
 		t.Fatalf("newer generation did not self-heal RecoveryRequired: st=%+v err=%v", st, err)
 	}
 }
+
+func TestReconcilerPrunesSupersededRevisionsWhilePreservingActivePreviousAndCacheStages(t *testing.T) {
+	root := t.TempDir()
+	r := openTest(t, root, LocalFixture{})
+
+	// Write an owned-process.json pointing cacheStage to generation 1's stage after generation 1 commits.
+	d1 := testDesired(t, 1)
+	d1.RevisionID = "rev-1"
+	if _, err := r.Submit(context.Background(), d1); err != nil {
+		t.Fatal(err)
+	}
+	stage1, err := currentStage(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "owned-process.json"), []byte(`{"cacheStage":"`+stage1+`"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	for gen := uint64(2); gen <= 6; gen++ {
+		d := testDesired(t, gen)
+		d.RevisionID = "rev-" + string(rune('0'+gen))
+		d.Artifacts[0].Content = `{"gen":` + string(rune('0'+gen)) + `}`
+		d.Digest, _ = ArtifactDigest(d.Artifacts)
+		if _, err := r.Submit(context.Background(), d); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	entries, err := os.ReadDir(filepath.Join(root, "revisions"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) > 3 {
+		t.Fatalf("expected superseded revisions to be pruned (active + previous + cacheStage <= 3), got %d entries", len(entries))
+	}
+	if _, err := os.Stat(filepath.Join(root, stage1)); err != nil {
+		t.Fatalf("expected cacheStage %s referenced by owned-process.json to be preserved: %v", stage1, err)
+	}
+	active, err := currentStage(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, active)); err != nil {
+		t.Fatalf("expected active stage %s to be preserved: %v", active, err)
+	}
+}

@@ -21,7 +21,7 @@ type singBoxProfileGroup struct {
 	Default   string   `json:"default"`
 	URL       string   `json:"url"`
 	Interval  string   `json:"interval"`
-	Tolerance string   `json:"tolerance"`
+	Tolerance *int     `json:"tolerance"`
 }
 
 type SingBoxProfileRuleSet struct {
@@ -361,14 +361,13 @@ func ParseSingBoxProfile(req ClientProfileImportRequest) (domain.ClientProfileIR
 				return domain.ClientProfileIR{}, nil, fmt.Errorf("%w: urltest group %d has an invalid interval", ErrInput, i+1)
 			}
 			group.IntervalSeconds = int(interval / time.Second)
-			if imported.Tolerance != "" {
-				tolerance, err := time.ParseDuration(imported.Tolerance)
-				if err != nil || tolerance < 0 || tolerance%time.Millisecond != 0 {
+			if imported.Tolerance != nil {
+				if *imported.Tolerance < 0 || *imported.Tolerance > 65535 {
 					return domain.ClientProfileIR{}, nil, fmt.Errorf("%w: urltest group %d has an invalid tolerance", ErrInput, i+1)
 				}
-				group.ToleranceMS = int(tolerance / time.Millisecond)
+				group.ToleranceMS = *imported.Tolerance
 			}
-		} else if imported.URL != "" || imported.Interval != "" || imported.Tolerance != "" {
+		} else if imported.URL != "" || imported.Interval != "" || imported.Tolerance != nil {
 			return domain.ClientProfileIR{}, nil, fmt.Errorf("%w: selector group %d contains urltest settings", ErrInput, i+1)
 		}
 		for _, member := range imported.Outbounds {

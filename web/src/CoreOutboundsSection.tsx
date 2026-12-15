@@ -14,6 +14,7 @@ import { ArrowRight } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { request } from "./api";
+import { useUnsavedChanges } from "./navigation";
 import { ErrorNotice, Section } from "./components";
 import { newID } from "./model";
 import type {
@@ -290,6 +291,8 @@ export function CoreMaterializedOutboundsSection({
     },
     onError: (err) => setError(err as Error),
   });
+
+  useUnsavedChanges(policyDirty || saveCoreMutation.isPending);
 
   const saveDirectPolicy = async () => {
     setError(null);

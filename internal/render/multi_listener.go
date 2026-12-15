@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/netip"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -304,6 +305,10 @@ func (r *ServerRegistry) renderInstanceListeners(ir domain.ServerDeploymentIR) (
 		}
 		tags := sharedTags
 		var listenerOutbounds []map[string]any
+		var listenerOrigTags []string
+		if !singbox && len(config.Outbounds) > 999999 {
+			return nil, fmt.Errorf("multi-listener Xray outbound count exceeds limit")
+		}
 		for index, outbound := range config.Outbounds {
 			tag, ok := outbound["tag"].(string)
 			if !ok || tag == "" {
@@ -316,9 +321,10 @@ func (r *ServerRegistry) renderInstanceListeners(ir domain.ServerDeploymentIR) (
 				continue
 			}
 			listenerOutbounds = append(listenerOutbounds, outbound)
+			listenerOrigTags = append(listenerOrigTags, tag)
 			tags[tag] = prefix + tag
 			if !singbox {
-				tags[tag] = fmt.Sprintf("%s%d", prefix, index+1)
+				tags[tag] = fmt.Sprintf("%s%06d", prefix, index+1)
 			}
 		}
 		for _, outbound := range listenerOutbounds {
@@ -378,6 +384,44 @@ func (r *ServerRegistry) renderInstanceListeners(ir domain.ServerDeploymentIR) (
 						bal["fallbackTag"] = scoped
 					} else {
 						bal["fallbackTag"] = prefix + fb
+					}
+				}
+				if strat, ok := bal["strategy"].(map[string]any); ok {
+					if settings, ok := strat["settings"].(map[string]any); ok {
+						if rawCosts, ok := settings["costs"].([]any); ok && len(rawCosts) > 0 {
+							rewrittenCosts := make([]any, 0, len(rawCosts))
+							for _, item := range rawCosts {
+								costMap, ok := item.(map[string]any)
+								if !ok {
+									continue
+								}
+								match, _ := costMap["match"].(string)
+								isRe, _ := costMap["regexp"].(bool)
+								val := costMap["value"]
+								if !isRe {
+									if scoped, exact := tags[match]; exact {
+										rewrittenCosts = append(rewrittenCosts, map[string]any{"match": scoped, "regexp": false, "value": val})
+										continue
+									}
+									for _, origTag := range listenerOrigTags {
+										if strings.Contains(origTag, match) {
+											rewrittenCosts = append(rewrittenCosts, map[string]any{"match": tags[origTag], "regexp": false, "value": val})
+										}
+									}
+								} else if re, err := regexp.Compile(match); err == nil {
+									for _, origTag := range listenerOrigTags {
+										if re.MatchString(origTag) {
+											rewrittenCosts = append(rewrittenCosts, map[string]any{"match": tags[origTag], "regexp": false, "value": val})
+										}
+									}
+								}
+							}
+							if len(rewrittenCosts) > 0 {
+								settings["costs"] = rewrittenCosts
+							} else {
+								delete(settings, "costs")
+							}
+						}
 					}
 				}
 				xrayBalancers = append(xrayBalancers, bal)

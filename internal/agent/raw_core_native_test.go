@@ -71,6 +71,9 @@ func TestRawCoreLogsOwnedNativeProcessOutput(t *testing.T) {
 				t.Fatal(e)
 			}
 			root := t.TempDir()
+			if e := os.Chmod(root, 0700); e != nil {
+				t.Fatal(e)
+			}
 			broker, e := StartAdmissionBroker(root, brokerAuthority{})
 			if e != nil {
 				t.Fatal(e)

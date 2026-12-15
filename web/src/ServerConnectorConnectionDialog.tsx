@@ -89,7 +89,9 @@ export function ServerConnectorConnectionDialog({ program, schemaVersion, connec
   const editableTCP = (xray || singBox) && (!currentVia || !!original?.tcp);
   const editableSourceAddress = program.instance.adapterId === "routeweaver/managed-xray" && (!currentVia || !!original?.sourceAddress);
   const currentConnection = connectionDraft ?? initial.connection;
+  const siblingOutbounds = (program.connectors || []).filter((item) => item.id !== connectorId);
   const hasTrailingConnectorOptions =
+    (outboundMode && siblingOutbounds.length > 0) ||
     supportsNativeTLSOptions(currentConnection) ||
     !!tlsMin ||
     !!tlsMax ||
@@ -294,7 +296,7 @@ export function ServerConnectorConnectionDialog({ program, schemaVersion, connec
         setError("请填写私钥、接口地址和至少一个 Peer");
         return;
       }
-      const next = { ...program, connectors: program.connectors!.map(item => item.id === connectorId ? { ...item, name: outboundMode ? (outboundName.trim() || item.name) : item.name, wireGuard } : item) };
+      const next = { ...program, connectors: program.connectors!.map(item => item.id === connectorId ? { ...item, name: outboundMode ? (outboundName.trim() || undefined) : item.name, wireGuard } : item) };
       void applyProgram(next);
     }} />
     </fieldset>
@@ -314,7 +316,7 @@ export function ServerConnectorConnectionDialog({ program, schemaVersion, connec
       onChange={() => { setDirty(true); setError(""); }} onSubmit={(connection, tailscale, dial) => {
       if (!active.current || stale()) { setError("策略草稿已改变，请关闭后重新打开 endpoint 设置。"); return; }
       const next = { ...program, connectors: program.connectors!.map(item => item.id === connectorId ? {
-        ...item, name: outboundMode ? (outboundName.trim() || item.name) : item.name, connection, tailscale, ...dial,
+        ...item, name: outboundMode ? (outboundName.trim() || undefined) : item.name, connection, tailscale, ...dial,
       } : item) };
       const graphReason = connectorGraphError(next.connectors, program.instance.adapterId);
       if (graphReason) { setError(graphReason); return; }
@@ -339,7 +341,7 @@ export function ServerConnectorConnectionDialog({ program, schemaVersion, connec
         }
         if (!!openConnect.username !== !!openConnect.password) { setError("用户名和密码需要同时填写。"); return; }
         const next = { ...program, connectors: program.connectors!.map(item => item.id === connectorId ? {
-          ...item, name: outboundMode ? (outboundName.trim() || item.name) : item.name, connection, openConnect, ...dial,
+          ...item, name: outboundMode ? (outboundName.trim() || undefined) : item.name, connection, openConnect, ...dial,
         } : item) };
         const graphReason = connectorGraphError(next.connectors, program.instance.adapterId);
         if (graphReason) { setError(graphReason); return; }
@@ -361,13 +363,12 @@ export function ServerConnectorConnectionDialog({ program, schemaVersion, connec
         if (!connection.host || !Number.isInteger(connection.port) || connection.port < 1 || connection.port > 65535) {
           setError("请填写有效的服务器地址和端口。"); return;
         }
-        const next = { ...program, connectors: program.connectors!.map(item => item.id === connectorId ? { ...item, name: outboundMode ? (outboundName.trim() || item.name) : item.name, connection, openVpn, openVpnDns, tcp: undefined, sourceAddress: undefined, bindInterface: undefined, connectTimeoutSeconds: undefined, udpFragment: undefined, tlsSessionResumption: undefined, tlsCaPem: undefined, tlsHandshakeTimeoutSeconds: undefined, tlsMinVersion: undefined, tlsMaxVersion: undefined } : item) };
+        const next = { ...program, connectors: program.connectors!.map(item => item.id === connectorId ? { ...item, name: outboundMode ? (outboundName.trim() || undefined) : item.name, connection, openVpn, openVpnDns, tcp: undefined, sourceAddress: undefined, bindInterface: undefined, connectTimeoutSeconds: undefined, udpFragment: undefined, tlsSessionResumption: undefined, tlsCaPem: undefined, tlsHandshakeTimeoutSeconds: undefined, tlsMinVersion: undefined, tlsMaxVersion: undefined } : item) };
         const graphReason = connectorGraphError(next.connectors, program.instance.adapterId);
         if (graphReason) { setError(graphReason); return; }
         void applyProgram(next);
       }} />
   </TaskDialog>;
-  const siblingOutbounds = (program.connectors || []).filter((item) => item.id !== connectorId);
   const hasExistingAdvancedDial = Boolean(
     initial.via ||
     initial.tlsMinVersion ||

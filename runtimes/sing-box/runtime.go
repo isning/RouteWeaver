@@ -41,10 +41,11 @@ type Runtime struct {
 	admission entrypolicy.Admission
 	box       *box.Box
 
-	bindings       map[string]entrypolicy.Binding
-	detours        map[string]string
-	routeOutbounds map[string]string
-	routeConflicts map[string]bool
+	bindings             map[string]entrypolicy.Binding
+	detours              map[string]string
+	httpHeaderTransports map[string]bool
+	routeOutbounds       map[string]string
+	routeConflicts       map[string]bool
 
 	defaultPolicy compiledDestinationPolicy
 	entryPolicies map[string]compiledDestinationPolicy
@@ -64,9 +65,10 @@ type Runtime struct {
 	activeFlows   atomic.Int64
 	rejectedFlows atomic.Uint64
 
-	diagExec    *diagnosticexec.Executor
-	diagMu      sync.Mutex
-	diagCancels map[string]context.CancelFunc
+	diagExec      *diagnosticexec.Executor
+	diagMu        sync.Mutex
+	diagCancels   map[string]context.CancelFunc
+	diagCompleted map[string]diagnosticOutcome
 
 	pending     sync.WaitGroup
 	settlements sync.WaitGroup
@@ -105,23 +107,25 @@ func New(native []byte, d entrypolicy.Descriptor, a entrypolicy.Admission, opts 
 		opt = opts[0]
 	}
 	r := &Runtime{
-		ctx:            rctx,
-		cancel:         rcancel,
-		admission:      a,
-		bindings:       parsed.bindings,
-		detours:        parsed.detours,
-		routeOutbounds: parsed.routeOutbounds,
-		routeConflicts: parsed.routeConflicts,
-		defaultPolicy:  defPolicy,
-		entryPolicies:  entryPolicies,
-		resolver:       resolver,
-		resolveNet:     resolveNet,
-		epoch:          hex.EncodeToString(epochBytes),
-		revoked:        make(map[string]bool),
-		flows:          make(map[*flow]struct{}),
-		buckets:        make(map[string]*rateBucket),
-		counters:       make(map[string]*counter, len(parsed.bindings)),
-		diagCancels:    make(map[string]context.CancelFunc),
+		ctx:                  rctx,
+		cancel:               rcancel,
+		admission:            a,
+		bindings:             parsed.bindings,
+		detours:              parsed.detours,
+		httpHeaderTransports: parsed.httpHeaderTransports,
+		routeOutbounds:       parsed.routeOutbounds,
+		routeConflicts:       parsed.routeConflicts,
+		defaultPolicy:        defPolicy,
+		entryPolicies:        entryPolicies,
+		resolver:             resolver,
+		resolveNet:           resolveNet,
+		epoch:                hex.EncodeToString(epochBytes),
+		revoked:              make(map[string]bool),
+		flows:                make(map[*flow]struct{}),
+		buckets:              make(map[string]*rateBucket),
+		counters:             make(map[string]*counter, len(parsed.bindings)),
+		diagCancels:          make(map[string]context.CancelFunc),
+		diagCompleted:        make(map[string]diagnosticOutcome),
 	}
 	r.diagExec = r.newDiagnosticExecutor(opt.DiagnosticLoopbackTargets)
 	for _, b := range parsed.bindings {

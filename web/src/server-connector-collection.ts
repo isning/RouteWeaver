@@ -8,7 +8,7 @@ const targets: Record<string, string[]> = {
 };
 
 function collectionShapeReason(program: ServerProgram) {
-  for (const key of ["connectors", "rules", "resources", "principals", "egress"] as const) {
+  for (const key of ["connectors", "balancers", "rules", "resources", "principals", "egress"] as const) {
     const value = program[key];
     if (value !== undefined && value !== null && (!Array.isArray(value) || value.some((item) => !item || typeof item !== "object" || Array.isArray(item))))
       return "连接器或策略列表格式无效，请在完整 JSON 中修正后继续。";
@@ -35,9 +35,17 @@ export function connectorAddReason(program: ServerProgram, schemaVersion: string
   if (reason) return reason;
   const action = program.defaultAction;
   if (!action) return "添加命名连接器前，请明确选择默认去向。";
-  if (extraKeys(action, ["kind", "ref"]) || (action.ref !== undefined && typeof action.ref !== "string") || !["direct", "reject", "forward"].includes(action.kind) ||
-    (action.kind === "forward" ? !(program.connectors || []).some((item) => item.id === action.ref) : !!action.ref))
-    return "默认去向无效，请明确选择直连、拒绝或已有连接器。";
+  if (
+    extraKeys(action, ["kind", "ref"]) ||
+    (action.ref !== undefined && typeof action.ref !== "string") ||
+    !["direct", "reject", "forward", "balancer"].includes(action.kind) ||
+    (action.kind === "forward"
+      ? !(program.connectors || []).some((item) => item.id === action.ref)
+      : action.kind === "balancer"
+        ? !(program.balancers || []).some((item) => item.id === action.ref)
+        : !!action.ref)
+  )
+    return "默认去向无效，请明确选择直连、拒绝、健康检查组或已有连接器。";
   return undefined;
 }
 
@@ -62,10 +70,11 @@ export function serverConnectorReferences(program: ServerProgram, id: string): s
   const shapeReason = collectionShapeReason(program);
   if (shapeReason) return [shapeReason];
   const references: string[] = [];
-  if (program.defaultAction?.ref === id) references.push("默认去向");
-  for (const [index, rule] of (program.rules || []).entries()) if (rule?.action?.ref === id) references.push(`规则 ${index + 1}`);
-  for (const [index, principal] of (program.principals || []).entries()) if (principal.action?.ref === id) references.push(`用户入口 ${index + 1}`);
-  for (const [index, resource] of (program.resources || []).entries()) if (resource?.downloadVia?.ref === id) references.push(`规则资源 ${index + 1}`);
+  if (program.defaultAction?.kind !== "balancer" && program.defaultAction?.ref === id) references.push("默认去向");
+  for (const [index, rule] of (program.rules || []).entries()) if (rule?.action?.kind !== "balancer" && rule?.action?.ref === id) references.push(`规则 ${index + 1}`);
+  for (const [index, principal] of (program.principals || []).entries()) if (principal.action?.kind !== "balancer" && principal.action?.ref === id) references.push(`用户入口 ${index + 1}`);
+  for (const [index, resource] of (program.resources || []).entries()) if (resource?.downloadVia?.kind !== "balancer" && resource?.downloadVia?.ref === id) references.push(`规则资源 ${index + 1}`);
+  for (const [index, balancer] of (program.balancers || []).entries()) if (balancer?.connectorIds?.includes(id) || balancer?.fallbackId === id) references.push(`健康检查组 ${balancer.name || index + 1}`);
   for (const [index, connector] of (program.connectors || []).entries()) if (connector.via === id) references.push(`连接器 ${index + 1} 的上游`);
   return references;
 }
@@ -125,7 +134,7 @@ function unknownCondition(match: ServerProgram["rules"][number]["match"]) {
   return false;
 }
 function unknownReferences(program: ServerProgram) {
-  if (extraKeys(program, ["instance", "listener", "egress", "rules", "resources", "tls", "defaultAction", "connectors", "principals", "destinationPolicy", "xrayFreedom", "directOutbound"])) return true;
+  if (extraKeys(program, ["instance", "listener", "egress", "rules", "resources", "tls", "defaultAction", "connectors", "balancers", "principals", "destinationPolicy", "xrayFreedom", "directOutbound"])) return true;
   if (extraKeys(program.instance, [
     "id", "name", "hostId", "adapterId", "version", "ntp", "cache", "fakeIP",
     "dnsCacheCapacity", "dnsClientSubnet", "dnsCacheRefresh", "dnsCacheDisabled", "dnsCacheDisableExpire",
@@ -149,8 +158,9 @@ function unknownReferences(program: ServerProgram) {
     extraKeys(program.destinationPolicy, ["allowCidrs"]) ||
     extraKeys(program.xrayFreedom, ["redirectHost", "redirectPort", "proxyProtocol", "domainStrategy"]) ||
     extraKeys(program.directOutbound, ["bindInterface", "routingMark", "sourceAddress"])) return true;
-  if (extraKeys(program.defaultAction, ["kind", "ref"]) || (program.defaultAction && !["direct", "reject", "forward"].includes(program.defaultAction.kind))) return true;
-  for (const rule of program.rules || []) if (!rule?.action || extraKeys(rule, ["id", "match", "action"]) || extraKeys(rule.action, ["kind", "ref"]) || !["direct", "reject", "forward"].includes(rule.action.kind) || unknownCondition(rule.match)) return true;
+  if (extraKeys(program.defaultAction, ["kind", "ref"]) || (program.defaultAction && !["direct", "reject", "forward", "balancer"].includes(program.defaultAction.kind))) return true;
+  for (const rule of program.rules || []) if (!rule?.action || extraKeys(rule, ["id", "match", "action"]) || extraKeys(rule.action, ["kind", "ref"]) || !["direct", "reject", "forward", "balancer"].includes(rule.action.kind) || unknownCondition(rule.match)) return true;
+  for (const balancer of program.balancers || []) if (!balancer || extraKeys(balancer, ["id", "name", "kind", "strategy", "xrayLeastLoad", "connectorIds", "sources", "fallbackId", "probeUrl", "intervalSeconds", "toleranceMs"])) return true;
   for (const resource of program.resources || []) if (extraKeys(resource, ["revisionToken", "canRefresh", "acceptedAt", "refreshStatus", "lastRefreshError", "inspection", "id", "name", "ownerId", "visibility", "updatePolicy", "intervalSeconds", "downloadVia", "downloadHTTP", "formats"])) return true;
   for (const connector of program.connectors || []) if (extraKeys(connector, [
     "id", "name", "connection", "via", "wireGuard", "openVpn", "openVpnDns", "openConnect", "tailscale",

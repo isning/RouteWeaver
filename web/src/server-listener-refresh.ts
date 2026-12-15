@@ -53,7 +53,18 @@ export function planListenerRefresh(
   const owner = inventory.instances.find(
     (instance) => instance.id === program.instance.id,
   );
-  if (!sameSnapshot(program.instance, owner))
+  const comparableProgramInstance =
+    owner?.nativeOverride?.redacted && program.instance.nativeOverride
+      ? {
+          ...program.instance,
+          nativeOverride: {
+            ...program.instance.nativeOverride,
+            content: "",
+            redacted: true,
+          },
+        }
+      : program.instance;
+  if (!sameSnapshot(comparableProgramInstance, owner))
     return blocked(
       "核心实例设置已变化，不能仅更新监听。请先检查核心实例；此操作不会替换实例设置。",
     );

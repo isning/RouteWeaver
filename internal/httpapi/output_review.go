@@ -289,11 +289,7 @@ func writeProfilePreview(w http.ResponseWriter, result render.ClientResult, outp
 	}
 	resourceMetadata := append([]domain.RuleResource(nil), result.Resources...)
 	for i := range resourceMetadata {
-		fmts := append([]domain.RuleResourceFormat(nil), resourceMetadata[i].Formats...)
-		for j := range fmts {
-			fmts[j].URL = redactURL(fmts[j].URL)
-		}
-		resourceMetadata[i].Formats = fmts
+		resourceMetadata[i] = redactRuleResource(resourceMetadata[i])
 	}
 	response := map[string]any{"outputId": outputID, "previewScope": scope, "valid": true, "nativeChecked": false, "artifacts": artifacts, "resources": resourceMetadata, "names": result.Names, "nativeOverride": result.NativeOverride, "diagnostics": []string{}}
 	if routing != nil {
@@ -447,11 +443,73 @@ func (h *server) renderFeedLive(owner string, output Output, representation feed
 
 	switch representation {
 	case feedMetadata:
-		files, err := freezeOutputRuleFilesForTarget(owner, p.IR.Resources, output.Target, reader)
+		renderIR := p.IR
+		if output.Target.AdapterID == "xray" && output.Mode == render.FullConfig {
+			var err error
+			renderIR, err = inlineXrayRuleFiles(owner, renderIR, reader)
+			if err != nil {
+				return output, err
+			}
+		}
+		primary, err := render.DefaultClients().RenderBounded(renderIR, output.Target, output.Mode)
+		if err != nil {
+			return output, err
+		}
+		files, err := freezeOutputRuleFilesForTarget(owner, primary.Resources, output.Target, reader)
 		if err != nil {
 			return output, err
 		}
 		output.ResourceFiles = files
+		output.NameAllocations = primary.NameAllocations
+		output.Artifacts = primary.Artifacts
+		output.MihomoAlternative = ""
+		output.SingBoxAlternative = ""
+		output.ShareLinks = ""
+		output.ShadowrocketShareLinks = ""
+		output.XrayNodeConfigs = ""
+		output.XrayFullConfig = ""
+		if len(files) == 0 && p.IR.NativeOverride == nil {
+			alternate := p.IR
+			alternate.NameAllocations = primary.NameAllocations
+			clients := render.DefaultClients()
+			for _, cand := range []struct {
+				target  render.Target
+				content *string
+			}{
+				{render.Target{AdapterID: "mihomo", Version: render.MihomoVersion}, &output.MihomoAlternative},
+				{render.Target{AdapterID: "sing-box", Version: render.SingBoxVersion}, &output.SingBoxAlternative},
+			} {
+				if cand.target.AdapterID == output.Target.AdapterID {
+					continue
+				}
+				if compiled, cErr := clients.RenderBounded(alternate, cand.target, output.Mode); cErr == nil &&
+					len(compiled.Artifacts) == 1 && len(compiled.Resources) == 0 &&
+					mapsHaveSameStringKeys(compiled.Names, primary.Names) &&
+					len(compiled.Artifacts[0].Content) <= 1<<20 {
+					*cand.content = compiled.Artifacts[0].Content
+				}
+			}
+		}
+		if output.Mode == render.NodesOnly {
+			output.ShareLinks = render.ClientShareLinks(p.IR, primary.Names)
+			output.ShadowrocketShareLinks = render.ShadowrocketShareLinks(p.IR, primary.Names)
+			if output.Target.AdapterID == "xray" && len(primary.Artifacts) == 1 {
+				output.XrayNodeConfigs = primary.Artifacts[0].Content
+			} else {
+				output.XrayNodeConfigs = render.XrayNodeConfigs(p.IR, primary.Names)
+			}
+		} else if output.Target.AdapterID == "xray" && len(primary.Artifacts) == 1 {
+			output.XrayFullConfig = primary.Artifacts[0].Content
+		} else if p.IR.NativeOverride == nil && len(files) == 0 {
+			alternate := p.IR
+			alternate.NameAllocations = primary.NameAllocations
+			if compiled, cErr := render.DefaultClients().RenderBounded(alternate, render.Target{AdapterID: "xray", Version: render.ClientXrayVersion}, output.Mode); cErr == nil &&
+				len(compiled.Artifacts) == 1 && len(compiled.Resources) == 0 &&
+				mapsHaveSameStringKeys(compiled.Names, primary.Names) &&
+				len(compiled.Artifacts[0].Content) <= 1<<20 {
+				output.XrayFullConfig = compiled.Artifacts[0].Content
+			}
+		}
 		return output, nil
 
 	case feedMihomoAlternative, feedSingBoxAlternative:

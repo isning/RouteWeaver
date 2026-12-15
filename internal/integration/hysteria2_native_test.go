@@ -511,6 +511,9 @@ func openOwnedFixtureCoreAt(t *testing.T, id, adapter, version, binary, root str
 	if err := os.MkdirAll(root, 0700); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Chmod(root, 0700); err != nil {
+		t.Fatal(err)
+	}
 	checker, err := agent.NewNativeChecker(adapter, version, binary, 5*time.Second)
 	if err != nil {
 		t.Fatal(err)

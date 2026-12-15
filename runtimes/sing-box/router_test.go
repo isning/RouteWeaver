@@ -485,3 +485,81 @@ func TestMeteredWriteCommitsBeforePeerReceivesPayload(t *testing.T) {
 		t.Fatalf("expected Snapshot DownloadBytes=11 before raw.Write returns, got %#v", snap.Counters)
 	}
 }
+
+type addrOverrideConn struct {
+	net.Conn
+	remote   net.Addr
+	upstream any
+}
+
+func (c *addrOverrideConn) RemoteAddr() net.Addr { return c.remote }
+func (c *addrOverrideConn) Upstream() any        { return c.upstream }
+
+func TestAdmitTCPEnforcesPhysicalPeerAddrAndRejectsForwardedSpoofOnHTTPTransports(t *testing.T) {
+	rctx, rcancel := context.WithCancel(context.Background())
+	defer rcancel()
+	adm := &stubAdmission{}
+	rt := &Runtime{
+		ctx:       rctx,
+		cancel:    rcancel,
+		admission: adm,
+		bindings: map[string]entrypolicy.Binding{
+			"ws-in\x00user-1": {
+				EntryID:    "entry-ws",
+				AccountID:  "acct-1",
+				RouteID:    "route-1",
+				SubjectID:  "user-1",
+				InboundTag: "ws-in",
+			},
+		},
+		httpHeaderTransports: map[string]bool{"ws-in": true},
+		revoked:              make(map[string]bool),
+		flows:                make(map[*flow]struct{}),
+		buckets:              make(map[string]*rateBucket),
+		counters:             make(map[string]*counter),
+	}
+
+	c1, c2 := net.Pipe()
+	defer c1.Close()
+	defer c2.Close()
+
+	// 1. WS transport without physical IP on conn must NOT fall back to X-Forwarded-For tainted metadata.Source.
+	spoofMeta := adapter.InboundContext{
+		Inbound:     "ws-in",
+		User:        "user-1",
+		Source:      M.ParseSocksaddrHostPort("198.51.100.99", 54321),
+		Destination: M.ParseSocksaddrHostPort("1.1.1.1", 443),
+	}
+	if _, _, _, err := rt.admitTCP(context.Background(), &addrOverrideConn{Conn: c1, remote: nil}, spoofMeta, nil); err == nil {
+		t.Fatal("expected HTTP-header transport without physical RemoteAddr to reject X-Forwarded-For fallback")
+	}
+
+	// 2. Non-unicast physical peer addresses (unspecified, multicast, broadcast) must be rejected.
+	for _, badAddr := range []net.Addr{
+		&net.TCPAddr{IP: net.IPv4zero, Port: 12345},
+		&net.TCPAddr{IP: net.IPv4(224, 0, 0, 1), Port: 12345},
+		&net.TCPAddr{IP: net.IPv4(255, 255, 255, 255), Port: 12345},
+	} {
+		if _, _, _, err := rt.admitTCP(context.Background(), &addrOverrideConn{Conn: c1, remote: badAddr}, spoofMeta, nil); err == nil {
+			t.Fatalf("expected non-unicast peer %v to be rejected", badAddr)
+		}
+	}
+
+	// 3. Nested wrapper implementing Upstream() unwraps to physical socket IP and overwrites spoofed metadata.Source.
+	phys := &addrOverrideConn{Conn: c1, remote: &net.TCPAddr{IP: net.IPv4(203, 0, 113, 42), Port: 41000}}
+	outer := &addrOverrideConn{Conn: c1, remote: nil, upstream: phys}
+	f, _, updatedMeta, err := rt.admitTCP(context.Background(), outer, spoofMeta, nil)
+	if err != nil {
+		t.Fatalf("expected unwrapped physical peer to be admitted: %v", err)
+	}
+	defer f.finish()
+	if updatedMeta.Source.Addr.String() != "203.0.113.42" || updatedMeta.Source.Port != 41000 {
+		t.Fatalf("expected metadata.Source overwritten with physical peer 203.0.113.42:41000, got %v", updatedMeta.Source)
+	}
+	adm.mu.Lock()
+	lastClientIP := adm.requests[len(adm.requests)-1].ClientIP
+	adm.mu.Unlock()
+	if lastClientIP != "203.0.113.42" {
+		t.Fatalf("expected AdmissionRequest.ClientIP=203.0.113.42, got %q", lastClientIP)
+	}
+}

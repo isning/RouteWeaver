@@ -187,15 +187,8 @@ func (h *server) reconcileAppliedInstanceDeployment(desired controlprotocol.Desi
 			if prepErr != nil {
 				continue
 			}
-			refreshed := prepared.output
-			refreshed.Attribution = out.Attribution
-			refreshed.Token = out.Token
-			refreshed.TokenDigest = out.TokenDigest
-			refreshed.DeviceLimit = out.DeviceLimit
-			refreshed.CreationReviewDigest = ""
-			if stampPublishedOutput(&refreshed) != nil {
-				continue
-			}
+			refreshed := out
+			refreshed.PlatformDependencies = prepared.output.PlatformDependencies
 			_ = h.s.CompareInputsAndPutWithToken(
 				store.TenantKind(u.ID, "outputs"),
 				out.ID,
@@ -313,15 +306,8 @@ func (h *server) reconcileForwardingPathOutputIfEligible(owner string, out *Outp
 	if err != nil {
 		return false
 	}
-	refreshed := prepared.output
-	refreshed.Attribution = out.Attribution
-	refreshed.Token = out.Token
-	refreshed.TokenDigest = out.TokenDigest
-	refreshed.DeviceLimit = out.DeviceLimit
-	refreshed.CreationReviewDigest = ""
-	if stampPublishedOutput(&refreshed) != nil {
-		return false
-	}
+	refreshed := *out
+	refreshed.PlatformDependencies = prepared.output.PlatformDependencies
 	if h.s.CompareInputsAndPutWithToken(
 		store.TenantKind(owner, "outputs"),
 		out.ID,

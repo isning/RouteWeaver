@@ -27,7 +27,7 @@ func redactTree(tree any) {
 	case map[string]any:
 		for k, value := range v {
 			key := strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(k, "_", ""), "-", ""))
-			secret := key == "token" || key == "psk" || key == "userkey" || key == "obfspassword" || key == "password" || key == "pass" || key == "user" || key == "passwd" || key == "username" || key == "uuid" || key == "privatekey" || key == "secretkey" || key == "secret" || key == "presharedkey" || key == "authkey" || key == "authstr" || key == "privatekeypassphrase" || key == "sshprivatekey" || key == "sshprivatekeypassphrase" || key == "shortid" || key == "shortids" || key == "headers" || key == "extraheaders" || key == "naiveheaders" || key == "apitoken" || key == "origincakey" || key == "accountkey" || key == "mackey" || key == "accesskeysecret" || key == "securitytoken" || key == "zonetoken"
+			secret := key == "token" || key == "psk" || key == "userkey" || key == "obfspassword" || key == "password" || key == "pass" || key == "user" || key == "passwd" || key == "username" || key == "uuid" || key == "privatekey" || key == "secretkey" || key == "secret" || key == "presharedkey" || key == "authkey" || key == "authstr" || key == "privatekeypassphrase" || key == "sshprivatekey" || key == "sshprivatekeypassphrase" || key == "shortid" || key == "shortids" || key == "headers" || key == "extraheaders" || key == "naiveheaders" || key == "apitoken" || key == "origincakey" || key == "accountkey" || key == "mackey" || key == "accesskeysecret" || key == "securitytoken" || key == "zonetoken" || key == "clientkey" || key == "clientkeypassword" || key == "statickey" || key == "cookie" || key == "pin" || key == "headerprotectionkey" || key == "tlsechkeypem" || key == "privatekeypem" || key == "certificatepem" || key == "tcphttpresponseheaders" || key == "tcphttprequestheadervalues" || key == "tcphttpresponseheadervalues"
 			if key == "id" {
 				s, _ := value.(string)
 				secret = credentialUUID.MatchString(s)
@@ -109,6 +109,11 @@ func redactEndpoint(e domain.ClientEndpoint) domain.ClientEndpoint {
 			}
 		}
 	}
+	if out.Connection.Masque != nil {
+		out.Connection.Masque.Headers = nil
+		out.Connection.Masque.Path = redactURL(out.Connection.Masque.Path)
+		out.Connection.Masque.Authority = redactURL(out.Connection.Masque.Authority)
+	}
 	if out.Connection.TLS != nil && out.Connection.TLS.Reality != nil {
 		out.Connection.TLS.Reality.ShortID = ""
 	}
@@ -161,6 +166,81 @@ func redactTenantRecord(kind string, raw json.RawMessage) json.RawMessage {
 		return b
 	}
 	return raw
+}
+
+func redactRuleResource(r domain.RuleResource) domain.RuleResource {
+	b, err := json.Marshal(r)
+	if err != nil {
+		return r
+	}
+	var out domain.RuleResource
+	if json.Unmarshal(b, &out) != nil {
+		return r
+	}
+	for j := range out.Formats {
+		out.Formats[j].URL = redactURL(out.Formats[j].URL)
+	}
+	if out.DownloadHTTP != nil {
+		out.DownloadHTTP.Headers = nil
+		if out.DownloadHTTP.TLS != nil {
+			out.DownloadHTTP.TLS.ClientKey = ""
+		}
+	}
+	return out
+}
+
+func preserveRedactedURL(oldURL, incomingURL string) string {
+	if oldURL == "" {
+		return incomingURL
+	}
+	if incomingURL == "" || incomingURL == redactURL(oldURL) {
+		return oldURL
+	}
+	return incomingURL
+}
+
+func preserveRuleResourceSecrets(old, incoming domain.RuleResource) domain.RuleResource {
+	out := incoming
+	if len(out.Formats) > 0 && len(old.Formats) > 0 {
+		fmts := make([]domain.RuleResourceFormat, len(out.Formats))
+		copy(fmts, out.Formats)
+		for j := range fmts {
+			var oldURL string
+			for _, of := range old.Formats {
+				if of.Format == fmts[j].Format && of.Location == fmts[j].Location && of.URL != "" {
+					oldURL = of.URL
+					break
+				}
+			}
+			if oldURL == "" && j < len(old.Formats) {
+				oldURL = old.Formats[j].URL
+			}
+			fmts[j].URL = preserveRedactedURL(oldURL, fmts[j].URL)
+		}
+		out.Formats = fmts
+	}
+	if out.DownloadHTTP != nil && old.DownloadHTTP != nil {
+		dh := *out.DownloadHTTP
+		changed := false
+		if len(dh.Headers) == 0 && len(old.DownloadHTTP.Headers) > 0 {
+			m := make(map[string][]string, len(old.DownloadHTTP.Headers))
+			for k, v := range old.DownloadHTTP.Headers {
+				m[k] = append([]string(nil), v...)
+			}
+			dh.Headers = m
+			changed = true
+		}
+		if dh.TLS != nil && old.DownloadHTTP.TLS != nil && dh.TLS.ClientKey == "" && old.DownloadHTTP.TLS.ClientKey != "" {
+			tlsCopy := *dh.TLS
+			tlsCopy.ClientKey = old.DownloadHTTP.TLS.ClientKey
+			dh.TLS = &tlsCopy
+			changed = true
+		}
+		if changed {
+			out.DownloadHTTP = &dh
+		}
+	}
+	return out
 }
 
 // Native DNS/health-check URLs can carry credentials outside named secret keys.

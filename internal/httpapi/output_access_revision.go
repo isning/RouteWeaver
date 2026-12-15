@@ -11,7 +11,19 @@ import (
 // including its bearer credential and publication. It exposes neither. Unlike
 // publication Revision, it changes on rotation as well as revoke/republish.
 func (h *server) outputAccessRevision(owner string, output Output) string {
-	return h.recordRevision(store.TenantKind(owner, "outputs"), output.ID, output)
+	return h.recordRevision(store.TenantKind(owner, "outputs"), output.ID, struct {
+		ID          string `json:"id"`
+		Status      string `json:"status"`
+		Revision    string `json:"revision"`
+		TokenDigest string `json:"tokenDigest"`
+		DeviceLimit int    `json:"deviceLimit,omitempty"`
+	}{
+		ID:          output.ID,
+		Status:      output.Status,
+		Revision:    output.Revision,
+		TokenDigest: output.TokenDigest,
+		DeviceLimit: output.DeviceLimit,
+	})
 }
 
 // Omission deliberately preserves the legacy API's current-record mutation.

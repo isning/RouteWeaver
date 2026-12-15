@@ -934,14 +934,9 @@ func (h *server) reconcileOutputAttributionIfNeeded(owner string, out *Output) b
 		if err != nil {
 			return false
 		}
-		next := prepared.output
-		next.Token = expected.Token
-		next.TokenDigest = expected.TokenDigest
-		next.DeviceLimit = expected.DeviceLimit
-		next.PublishedAt = expected.PublishedAt
-		next.Revision = expected.Revision
-		next.Status = "published"
-		next.CreationReviewDigest = expected.CreationReviewDigest
+		next := expected
+		next.Attribution = prepared.output.Attribution
+		next.PlatformDependencies = prepared.output.PlatformDependencies
 		attrRev := ""
 		if next.Attribution != nil {
 			attrRev = next.Attribution.Revision
@@ -977,17 +972,26 @@ func (h *server) pushForwardingPathInstancesBestEffort(instanceIDs []string) {
 			if err != nil || compiled.Status == "error" || len(compiled.Diagnostics) > 0 || len(compiled.IR.Programs) == 0 || !compiled.Enrolled {
 				break
 			}
+			if compiled.Desired == nil ||
+				(compiled.Desired.Action != "configure" && compiled.Desired.Action != "start") ||
+				!compiled.Desired.Lease.AccessAllowed ||
+				!compiled.Desired.Lease.QuotaCertain {
+				break
+			}
 			ownerProof := &preparedFleet{}
 			ownership, err := h.prepareInstanceOwnership(ownerProof, id, compiled.DeploymentID, "configure")
 			if err != nil {
 				break
 			}
 			var prevService serviceIntent
-			hasPrevService := false
-			if err := h.s.Get("agent-service-intents", id, &prevService); err == nil && prevService.ID != "" {
-				hasPrevService = true
-			} else if err != nil && !errors.Is(err, store.ErrNotFound) {
+			if err := h.fleetRead(ownerProof, "agent-service-intents", id, &prevService, true); err != nil {
 				break
+			}
+			hasPrevService := prevService.ID != ""
+			if hasPrevService {
+				if !prevService.Running || h.checkServiceAuthority(ownerProof, prevService) != nil {
+					break
+				}
 			}
 			digest, err := controlprotocol.ArtifactDigest(compiled.Artifacts)
 			if err != nil {
@@ -1063,16 +1067,6 @@ func (h *server) pushForwardingPathInstancesBestEffort(instanceIDs []string) {
 				UpdatedAt:   now,
 			}
 
-			serviceActor := ""
-			serviceDigest := ""
-			if hasPrevService && prevService.ActorID != "" {
-				serviceActor = prevService.ActorID
-				serviceDigest = prevService.AuthorityDigest
-			} else if len(h.opts.AdminToken) >= 32 {
-				serviceActor = "operator"
-				serviceDigest = auth.Digest(h.opts.AdminToken)
-			}
-
 			compares, sets := mergeCompiledAndOwnerFences(compiled, ownerProof)
 			compares = append(compares, store.RecordCompare{Kind: "published-manifests", ID: desired.RevisionID})
 			_, err = h.s.CompareSetsAndGenerateRecords("agent-desired", []string{id}, compares, sets, func(generations map[string]uint64) ([]store.RecordWrite, error) {
@@ -1090,18 +1084,17 @@ func (h *server) pushForwardingPathInstancesBestEffort(instanceIDs []string) {
 					store.RecordWrite{Kind: "server-deployments", ID: compiled.DeploymentID, Value: compiledDep},
 					store.RecordWrite{Kind: "published-manifests", ID: desiredCopy.RevisionID, Value: manifestCopy},
 				)
-				if serviceActor != "" {
-					writes = append(writes, store.RecordWrite{Kind: "agent-service-intents", ID: id, Value: serviceIntent{
-						ID:              "service_" + desiredCopy.OperationID,
-						BatchID:         compiled.DeploymentID,
-						ActorID:         serviceActor,
-						AuthorityDigest: serviceDigest,
-						Current:         desiredCopy.Identity(),
-						Running:         true,
-						Status:          "awaiting_observation",
-						LeaseSeconds:    leaseSeconds,
-						Lease:           desiredCopy.Lease,
-					}})
+				if hasPrevService && prevService.ActorID != "" {
+					nextService := prevService
+					nextService.ID = "service_" + desiredCopy.OperationID
+					nextService.BatchID = compiled.DeploymentID
+					nextService.Current = desiredCopy.Identity()
+					nextService.Running = true
+					nextService.Status = "awaiting_observation"
+					nextService.LeaseSeconds = leaseSeconds
+					nextService.Lease = desiredCopy.Lease
+					nextService.PendingRefresh = nil
+					writes = append(writes, store.RecordWrite{Kind: "agent-service-intents", ID: id, Value: nextService})
 				}
 				return writes, nil
 			})

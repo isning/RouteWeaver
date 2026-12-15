@@ -564,13 +564,13 @@ func testPublishedRoutePrincipalsWithModeAndRetarget(t *testing.T, native bool, 
 					case "socks":
 						schemes = []string{"socks5"}
 					}
-					provePublishedProxyTraffic(t, schemes, address, aliceCredential, url.UserPassword(outbound.Username, bobPassword))
-					awaitPublishedBudgetsClosed(t, admin, srv.URL, instance.ID)
 					if len(schemes) > 1 {
 						parallelPlan := plan
 						parallelPlan.QuotaBytes = 16 << 20
 						post("services", parallelPlan)
 					}
+					provePublishedProxyTraffic(t, schemes, address, aliceCredential, url.UserPassword(outbound.Username, bobPassword))
+					awaitPublishedBudgetsClosed(t, admin, srv.URL, instance.ID)
 
 					verifyClosed := openPublishedProxyStreams(t, schemes, address, aliceCredential)
 
@@ -583,10 +583,11 @@ func testPublishedRoutePrincipalsWithModeAndRetarget(t *testing.T, native bool, 
 					}
 					verifyClosed()
 					awaitPublishedBudgetsClosed(t, admin, srv.URL, instance.ID)
+					provePublishedProxyTraffic(t, schemes, address, url.UserPassword(bobUsername, bobPassword), aliceCredential)
+					awaitPublishedBudgetsClosed(t, admin, srv.URL, instance.ID)
 					if len(schemes) > 1 {
 						post("services", plan)
 					}
-					provePublishedProxyTraffic(t, schemes, address, url.UserPassword(bobUsername, bobPassword), aliceCredential)
 				}
 			}
 			if !matched {

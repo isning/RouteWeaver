@@ -453,3 +453,88 @@ func TestNaiveShareLinkFailClosedOnUnprojectedFields(t *testing.T) {
 		t.Fatalf("expected best-effort naive share link to render with TLS Fragment")
 	}
 }
+
+func TestHysteria2ShareLinkRejectsCustomObfsPacketSizeAndRoundTripsPinAndMihomoHTTPFingerprint(t *testing.T) {
+	// 1. Hysteria2 custom salamander obfs packet sizes cannot be expressed in hy2:// URI and must return "".
+	hy2WithPacketBounds := domain.ClientProfileIR{
+		Endpoints: []domain.ClientEndpoint{{
+			ID:   "hy2-bounded",
+			Name: "HY2 Bounded",
+			Connection: domain.Connection{
+				Protocol: "hysteria2",
+				Host:     "edge.example",
+				Port:     443,
+				Password: "pw",
+				TLS:      &domain.TLSOptions{Enabled: true, ServerName: "edge.example"},
+				Hysteria2: &domain.Hysteria2Options{
+					Obfs: &domain.ObfuscationOptions{
+						Type:          "salamander",
+						Password:      "obfs-secret",
+						MinPacketSize: 120,
+						MaxPacketSize: 1200,
+					},
+				},
+			},
+		}},
+	}
+	if got := render.ClientShareLinks(hy2WithPacketBounds, map[string]string{"hy2-bounded": "HY2 Bounded"}); got != "" {
+		t.Fatalf("expected empty share link when Hysteria2 obfs packet size bounds are set, got %q", got)
+	}
+
+	// 2. Hysteria2 pinSHA256 with colon-separated uppercase hex imports normalized to 64-char lowercase hex and round-trips.
+	rawPinURI := "hysteria2://secret@edge.example:443/?sni=edge.example&pinSHA256=AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99#PinnedHY2"
+	parsedPin, err := importer.Parse(importer.Request{
+		Data: []byte(rawPinURI), Format: "uri-list", SourceID: "s-hy2", OwnerID: "o1", SnapshotID: "sn-hy2",
+	})
+	if err != nil || len(parsedPin.Snapshot.Endpoints) != 1 {
+		t.Fatalf("failed to import Hysteria2 pinSHA256 URI: %v", err)
+	}
+	wantPin := "aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899"
+	if gotPin := parsedPin.Snapshot.Endpoints[0].Connection.TLS.CertFingerprint; gotPin != wantPin {
+		t.Fatalf("CertFingerprint = %q, want %q", gotPin, wantPin)
+	}
+
+	// 3. Mihomo HTTPS proxy TLS CertFingerprint ("fingerprint") renders in full config + client-nodes and round-trips via importer.
+	httpTLSProfile := domain.ClientProfileIR{
+		SchemaVersion: "1.0",
+		ID:            "p-https",
+		Name:          "HTTPS",
+		OwnerID:       "u1",
+		Revision:      "1",
+		DefaultAction: domain.ActionRef{Kind: "endpoint", Ref: "https-proxy"},
+		Endpoints: []domain.ClientEndpoint{{
+			ID:      "https-proxy",
+			Name:    "HTTPS Proxy",
+			OwnerID: "u1",
+			Origin:  "imported",
+			Connection: domain.Connection{
+				Protocol: "http",
+				Host:     "proxy.example",
+				Port:     8443,
+				Username: "u1",
+				Password: "p1",
+				TLS: &domain.TLSOptions{
+					Enabled:         true,
+					ServerName:      "proxy.example",
+					CertFingerprint: wantPin,
+				},
+			},
+		}},
+	}
+	mihomoRes, err := render.DefaultClients().Render(httpTLSProfile, render.Target{AdapterID: "mihomo", Version: render.MihomoVersion}, render.NodesOnly)
+	if err != nil || len(mihomoRes.Artifacts) != 1 {
+		t.Fatalf("render Mihomo NodesOnly for HTTPS proxy with CertFingerprint failed: %v", err)
+	}
+	if !strings.Contains(mihomoRes.Artifacts[0].Content, wantPin) {
+		t.Fatalf("rendered Mihomo HTTPS proxy missing fingerprint: %s", mihomoRes.Artifacts[0].Content)
+	}
+	reimported, err := importer.Parse(importer.Request{
+		Data: []byte(mihomoRes.Artifacts[0].Content), Format: "mihomo", SourceID: "s-mihomo", OwnerID: "o1", SnapshotID: "sn-mihomo",
+	})
+	if err != nil || len(reimported.Snapshot.Endpoints) != 1 {
+		t.Fatalf("reimport Mihomo HTTPS proxy failed: %v", err)
+	}
+	if got := reimported.Snapshot.Endpoints[0].Connection.TLS.CertFingerprint; got != wantPin {
+		t.Fatalf("reimported Mihomo CertFingerprint = %q, want %q", got, wantPin)
+	}
+}

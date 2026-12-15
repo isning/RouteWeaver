@@ -56,6 +56,7 @@ type mihomoNode struct {
 	ServerName        string   `json:"servername"`
 	SNI               string   `json:"sni"`
 	ClientFingerprint string   `json:"client-fingerprint"`
+	Fingerprint       string   `json:"fingerprint"`
 	ALPN              []string `json:"alpn"`
 	Reality           *struct {
 		PublicKey string `json:"public-key"`
@@ -557,11 +558,23 @@ func fromMihomo(raw []byte) (candidate, error) {
 		return candidate{}, ErrInput
 	}
 	if n.TLS || n.Type == "trojan" || n.Type == "hysteria" || n.Type == "hysteria2" || n.Type == "anytls" || n.Type == "tuic" {
-		c.TLS = &domain.TLSOptions{Enabled: true, ServerName: n.ServerName, Fingerprint: n.ClientFingerprint, ALPN: n.ALPN}
+		if n.Reality != nil && n.Fingerprint != "" {
+			return candidate{}, ErrInput
+		}
+		c.TLS = &domain.TLSOptions{
+			Enabled:         true,
+			ServerName:      n.ServerName,
+			Fingerprint:     n.ClientFingerprint,
+			CertFingerprint: strings.ToLower(strings.ReplaceAll(strings.TrimSpace(n.Fingerprint), ":", "")),
+			ALPN:            n.ALPN,
+		}
+		if n.Fingerprint != "" && len(c.TLS.CertFingerprint) != 64 {
+			return candidate{}, ErrInput
+		}
 		if n.Reality != nil {
 			c.TLS.Reality = &domain.RealityOptions{PublicKey: n.Reality.PublicKey, ShortID: n.Reality.ShortID}
 		}
-	} else if n.Reality != nil || n.ServerName != "" || n.ClientFingerprint != "" || len(n.ALPN) > 0 {
+	} else if n.Reality != nil || n.ServerName != "" || n.ClientFingerprint != "" || n.Fingerprint != "" || len(n.ALPN) > 0 {
 		return candidate{}, ErrInput
 	}
 	if n.ECH != nil {

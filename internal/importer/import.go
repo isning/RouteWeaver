@@ -5,6 +5,7 @@ package importer
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -410,7 +411,7 @@ func parseURI(raw string) (candidate, error) {
 			return candidate{}, ErrInput
 		}
 		for key := range q {
-			if key != "sni" && key != "alpn" && key != "obfs" && key != "obfs-password" && key != "insecure" {
+			if key != "sni" && key != "alpn" && key != "obfs" && key != "obfs-password" && key != "insecure" && key != "pinSHA256" {
 				return candidate{}, ErrInput
 			}
 		}
@@ -429,6 +430,16 @@ func parseURI(raw string) (candidate, error) {
 			c.Password += ":" + password
 		}
 		c.TLS = &domain.TLSOptions{Enabled: true, ServerName: q.Get("sni")}
+		if q.Has("pinSHA256") {
+			pin := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(q.Get("pinSHA256")), ":", ""))
+			if len(pin) != 64 {
+				return candidate{}, ErrInput
+			}
+			if _, err := hex.DecodeString(pin); err != nil {
+				return candidate{}, ErrInput
+			}
+			c.TLS.CertFingerprint = pin
+		}
 		if value := q.Get("alpn"); value != "" {
 			c.TLS.ALPN = strings.Split(value, ",")
 		}

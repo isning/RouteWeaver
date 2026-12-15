@@ -54,6 +54,9 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 				if c.TLS.ServerName != "" {
 					proxy["sni"] = c.TLS.ServerName
 				}
+				if c.TLS.CertFingerprint != "" {
+					proxy["fingerprint"] = strings.ToLower(c.TLS.CertFingerprint)
+				}
 			}
 		case "vless", "trojan", "vmess", "hysteria", "hysteria2", "anytls", "tuic":
 			proxy["type"] = c.Protocol

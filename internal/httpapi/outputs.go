@@ -597,17 +597,28 @@ func (h *server) deliverFeed(w http.ResponseWriter, r *http.Request, representat
 		pageURL = subscriptionTemplateURL(origin.LinkTemplate, baseURL, token, "")
 		localTemplate = origin.LinkTemplate
 	}
+	capSource := storedOutput
+	var preRenderedMeta *Output
+	if representation == feedNegotiated {
+		if liveMeta, liveErr := h.renderFeedLive(parts[0], storedOutput, feedMetadata); liveErr == nil {
+			if len(liveMeta.PlatformDependencies) == 0 && len(storedOutput.PlatformDependencies) > 0 {
+				liveMeta.PlatformDependencies = storedOutput.PlatformDependencies
+			}
+			capSource = liveMeta
+			preRenderedMeta = &liveMeta
+		}
+	}
 	negotiatedXray := false
-	hasLinks := storedOutput.Mode == render.NodesOnly && storedOutput.ShareLinks != ""
-	if representation == feedNegotiated && len(storedOutput.ResourceFiles) == 0 && hasLinks {
+	hasLinks := capSource.Mode == render.NodesOnly && capSource.ShareLinks != ""
+	if representation == feedNegotiated && len(capSource.ResourceFiles) == 0 && hasLinks {
 		addVaryHeader(w.Header(), "User-Agent")
 	}
-	if representation == feedNegotiated && len(storedOutput.ResourceFiles) == 0 && hasLinks && subscriptionClientMatches(r.UserAgent(), "Happ") {
+	if representation == feedNegotiated && len(capSource.ResourceFiles) == 0 && hasLinks && subscriptionClientMatches(r.UserAgent(), "Happ") {
 		representation = feedHappLinks
-	} else if representation == feedNegotiated && delivery.DetectClientFormat && len(storedOutput.ResourceFiles) == 0 {
-		hasXray := storedOutput.hasXrayConfig() && delivery.XrayClientPattern != ""
-		hasMihomo := storedOutput.MihomoAlternative != ""
-		hasSingBox := storedOutput.SingBoxAlternative != ""
+	} else if representation == feedNegotiated && delivery.DetectClientFormat && len(capSource.ResourceFiles) == 0 {
+		hasXray := capSource.hasXrayConfig() && delivery.XrayClientPattern != ""
+		hasMihomo := capSource.MihomoAlternative != ""
+		hasSingBox := capSource.SingBoxAlternative != ""
 		if hasLinks || hasXray || hasMihomo || hasSingBox {
 			addVaryHeader(w.Header(), "User-Agent")
 		}
@@ -615,14 +626,14 @@ func (h *server) deliverFeed(w http.ResponseWriter, r *http.Request, representat
 		if hasXray && matchesSubscriptionClientPattern(delivery.XrayClientPattern, agent) {
 			representation = feedXrayConfig
 			negotiatedXray = true
-		} else if (storedOutput.Target.AdapterID == "mihomo" || hasMihomo) && matchesSubscriptionClientPattern(delivery.MihomoClientPattern, agent) {
+		} else if (capSource.Target.AdapterID == "mihomo" || hasMihomo) && matchesSubscriptionClientPattern(delivery.MihomoClientPattern, agent) {
 			representation = feedConfiguration
-			if storedOutput.Target.AdapterID != "mihomo" {
+			if capSource.Target.AdapterID != "mihomo" {
 				representation = feedMihomoAlternative
 			}
-		} else if (storedOutput.Target.AdapterID == "sing-box" || hasSingBox) && matchesSubscriptionClientPattern(delivery.SingBoxClientPattern, agent) {
+		} else if (capSource.Target.AdapterID == "sing-box" || hasSingBox) && matchesSubscriptionClientPattern(delivery.SingBoxClientPattern, agent) {
 			representation = feedConfiguration
-			if storedOutput.Target.AdapterID != "sing-box" {
+			if capSource.Target.AdapterID != "sing-box" {
 				representation = feedSingBoxAlternative
 			}
 		} else if hasLinks && matchesSubscriptionClientPattern(delivery.RawLinksClientPattern, agent) {
@@ -631,7 +642,7 @@ func (h *server) deliverFeed(w http.ResponseWriter, r *http.Request, representat
 			representation = feedBase64Links
 		} else if hasLinks && nekoBoxPreferredSubscriptionClient(agent, "(Prefer share links Format)") {
 			representation = feedShareLinks
-		} else if hasLinks && subscriptionClientMatches(agent, "Shadowrocket") && storedOutput.ShadowrocketShareLinks != "" {
+		} else if hasLinks && subscriptionClientMatches(agent, "Shadowrocket") && capSource.ShadowrocketShareLinks != "" {
 			representation = feedShadowrocketBase64Links
 		} else if hasSingBox && nekoBoxPreferredSubscriptionClient(agent, "(Prefer sing-box Format)") {
 			representation = feedSingBoxAlternative
@@ -650,14 +661,16 @@ func (h *server) deliverFeed(w http.ResponseWriter, r *http.Request, representat
 	}
 	servePage := negotiated && delivery.BuiltInProfilePage && acceptsSubscriptionPage(r.Header.Values("Accept"), configMediaType)
 	renderRep := representation
-	if servePage || r.Method == http.MethodHead {
+	if servePage {
 		renderRep = feedMetadata
 	}
 	// Dynamically render only the single negotiated format on GET requests,
 	// and refresh ResourceFiles and PlatformDependencies via feedMetadata on HEAD.
 	// Fall back smoothly to storedOutput on error.
 	rendered := storedOutput
-	if liveOut, liveErr := h.renderFeedLive(parts[0], storedOutput, renderRep); liveErr == nil {
+	if servePage && preRenderedMeta != nil {
+		rendered = *preRenderedMeta
+	} else if liveOut, liveErr := h.renderFeedLive(parts[0], storedOutput, renderRep); liveErr == nil {
 		if len(liveOut.PlatformDependencies) == 0 && len(storedOutput.PlatformDependencies) > 0 {
 			liveOut.PlatformDependencies = storedOutput.PlatformDependencies
 		}
@@ -704,10 +717,8 @@ func (h *server) deliverFeed(w http.ResponseWriter, r *http.Request, representat
 		(representation == feedSingBoxAlternative && rendered.SingBoxAlternative == "")) {
 		representation = feedConfiguration
 		negotiatedXray = false
-		if r.Method != http.MethodHead {
-			if liveOut, liveErr := h.renderFeedLive(parts[0], storedOutput, feedConfiguration); liveErr == nil && len(liveOut.Artifacts) == 1 {
-				rendered = liveOut
-			}
+		if liveOut, liveErr := h.renderFeedLive(parts[0], storedOutput, feedConfiguration); liveErr == nil && len(liveOut.Artifacts) == 1 {
+			rendered = liveOut
 		}
 	}
 	if representation == feedXrayConfig && !rendered.hasXrayConfig() {

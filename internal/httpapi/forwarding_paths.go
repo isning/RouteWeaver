@@ -243,13 +243,22 @@ func (h *server) buildForwardingPathView(
 
 	for i, hop := range fp.Hops {
 		hv := forwardingPathHopView{
-			Kind:              hop.Kind,
-			EndpointID:        hop.EndpointID,
-			IngressID:         hop.IngressID,
-			ConnectorID:       hop.ConnectorID,
-			DefaultAction:     hop.DefaultAction,
-			Rules:             hop.Rules,
-			Resources:         hop.Resources,
+			Kind:          hop.Kind,
+			EndpointID:    hop.EndpointID,
+			IngressID:     hop.IngressID,
+			ConnectorID:   hop.ConnectorID,
+			DefaultAction: hop.DefaultAction,
+			Rules:         hop.Rules,
+			Resources: func() []domain.RuleResource {
+				if len(hop.Resources) == 0 {
+					return nil
+				}
+				out := make([]domain.RuleResource, len(hop.Resources))
+				for j := range hop.Resources {
+					out[j] = redactRuleResource(hop.Resources[j])
+				}
+				return out
+			}(),
 			Balancers:         hop.Balancers,
 			DestinationPolicy: hop.DestinationPolicy,
 			XrayFreedom:       hop.XrayFreedom,
@@ -559,6 +568,7 @@ func managedHopTopologyChanged(a, b domain.ForwardingPath) bool {
 
 func mergePreservedHopSecrets(existing, incoming domain.ForwardingPath) domain.ForwardingPath {
 	existingByEndpoint := map[string]domain.ForwardingPathHop{}
+	existingConnectorByID := map[string]domain.ForwardingPathHop{}
 	existingNextManaged := map[string]string{}
 	for i, hop := range existing.Hops {
 		if hop.Kind == domain.PublishedHopManaged && hop.EndpointID != "" {
@@ -566,10 +576,34 @@ func mergePreservedHopSecrets(existing, incoming domain.ForwardingPath) domain.F
 			if i+1 < len(existing.Hops) && existing.Hops[i+1].Kind == domain.PublishedHopManaged {
 				existingNextManaged[hop.EndpointID] = existing.Hops[i+1].EndpointID
 			}
+		} else if hop.Kind == domain.PublishedHopConnector && hop.ConnectorID != "" {
+			existingConnectorByID[hop.ConnectorID] = hop
 		}
 	}
 	for i := range incoming.Hops {
 		hop := &incoming.Hops[i]
+		if hop.Kind == domain.PublishedHopConnector {
+			var priorConn domain.ForwardingPathHop
+			foundPrior := false
+			if hop.ConnectorID != "" {
+				priorConn, foundPrior = existingConnectorByID[hop.ConnectorID]
+			} else if i < len(existing.Hops) && existing.Hops[i].Kind == domain.PublishedHopConnector && existing.Hops[i].ConnectorID == "" {
+				priorConn, foundPrior = existing.Hops[i], true
+			}
+			if foundPrior && priorConn.Connection != nil {
+				if hop.Connection == nil {
+					connCopy := *priorConn.Connection
+					hop.Connection = &connCopy
+				} else {
+					preserved := preserveServerConnectorSecrets(
+						domain.ServerConnector{Connection: *priorConn.Connection},
+						domain.ServerConnector{Connection: *hop.Connection},
+					)
+					hop.Connection = &preserved.Connection
+				}
+			}
+			continue
+		}
 		if hop.Kind != domain.PublishedHopManaged {
 			continue
 		}
@@ -601,6 +635,16 @@ func mergePreservedHopSecrets(existing, incoming domain.ForwardingPath) domain.F
 		}
 		if len(hop.Resources) == 0 && len(prior.Resources) > 0 {
 			hop.Resources = prior.Resources
+		} else if len(hop.Resources) > 0 && len(prior.Resources) > 0 {
+			priorResByID := make(map[string]domain.RuleResource, len(prior.Resources))
+			for _, pr := range prior.Resources {
+				priorResByID[pr.ID] = pr
+			}
+			for j := range hop.Resources {
+				if oldRes, exists := priorResByID[hop.Resources[j].ID]; exists {
+					hop.Resources[j] = preserveRuleResourceSecrets(oldRes, hop.Resources[j])
+				}
+			}
 		}
 		if len(hop.Balancers) == 0 && len(prior.Balancers) > 0 {
 			hop.Balancers = prior.Balancers

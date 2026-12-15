@@ -280,6 +280,13 @@ func sourceLabelRedactor(snapshots ...*domain.SourceSnapshot) func(string) strin
 					secrets[secret] = true
 				}
 			}
+			if e.Connection.Masque != nil {
+				for _, secret := range e.Connection.Masque.Headers {
+					if secret != "" {
+						secrets[secret] = true
+					}
+				}
+			}
 			credentialValues := []string{e.Connection.Username, e.Connection.Password, e.Connection.UUID, e.Connection.SSHPrivateKey, e.Connection.SSHPrivateKeyPassphrase}
 			if shadow := e.Connection.ShadowTLS; shadow != nil {
 				credentialValues = append(credentialValues, shadow.Password)

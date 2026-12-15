@@ -240,14 +240,6 @@
       "seconds": 25,
       "source": "dff3f4f-3of4"
     },
-    "route-exit-backend.ui.spec.ts": {
-      "seconds": 4,
-      "source": "341a12b-4of4"
-    },
-    "route-exit-editor.ui.spec.ts": {
-      "seconds": 12,
-      "source": "341a12b-4of4"
-    },
     "route-visual-gaps.ui.spec.ts": {
       "seconds": 141,
       "source": "341a12b-4of4"

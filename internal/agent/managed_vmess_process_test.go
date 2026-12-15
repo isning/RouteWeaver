@@ -42,6 +42,9 @@ func TestManagedVMessAgentAppliesAndRevokesPerUser(t *testing.T) {
 		t.Skip("explicit managed and stock Xray executables required")
 	}
 	root := t.TempDir()
+	if err := os.Chmod(root, 0700); err != nil {
+		t.Fatal(err)
+	}
 	managedBytes, err := os.ReadFile(managedSource)
 	if err != nil {
 		t.Fatal(err)

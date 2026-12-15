@@ -310,7 +310,15 @@ for (const width of [1280, 390]) {
       await open("Enter");
       for (let step = 0; step < 5; step++) {
         if (await editItem.evaluate((el) => el === document.activeElement)) break;
+        const previousActive = await page.evaluate(
+          () => document.activeElement?.textContent ?? "",
+        );
         await page.keyboard.press("ArrowDown");
+        await expect
+          .poll(() =>
+            page.evaluate(() => document.activeElement?.textContent ?? ""),
+          )
+          .not.toBe(previousActive);
       }
       await expect(editItem).toBeFocused();
       await page.keyboard.press("Enter");

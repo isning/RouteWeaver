@@ -59,13 +59,14 @@ func usernameFieldForInbound(inboundType string) string {
 }
 
 type parsedConfig struct {
-	bindings       map[string]entrypolicy.Binding
-	detours        map[string]string // shadowtls inbound tag -> target authenticated inbound tag
-	routeOutbounds map[string]string // entryId + "\x00" + routeId -> unique outbound tag
-	routeConflicts map[string]bool
-	defaultPolicy  entrypolicy.DestinationPolicy
-	entryPolicies  map[string]entrypolicy.DestinationPolicy
-	dns            entrypolicy.DestinationDNS
+	bindings             map[string]entrypolicy.Binding
+	detours              map[string]string // shadowtls inbound tag -> target authenticated inbound tag
+	httpHeaderTransports map[string]bool   // inbound tags using ws/httpupgrade where metadata.Source trusts X-Forwarded-For
+	routeOutbounds       map[string]string // entryId + "\x00" + routeId -> unique outbound tag
+	routeConflicts       map[string]bool
+	defaultPolicy        entrypolicy.DestinationPolicy
+	entryPolicies        map[string]entrypolicy.DestinationPolicy
+	dns                  entrypolicy.DestinationDNS
 }
 
 func DecodeDescriptor(r io.Reader) (entrypolicy.Descriptor, error) {
@@ -149,7 +150,7 @@ func parseAndValidate(raw []byte, d entrypolicy.Descriptor) (*parsedConfig, erro
 		return nil, err
 	}
 
-	authUsers, detours, err := validateInbounds(doc)
+	authUsers, detours, httpHeaderTransports, err := validateInbounds(doc)
 	if err != nil {
 		return nil, err
 	}
@@ -188,13 +189,14 @@ func parseAndValidate(raw []byte, d entrypolicy.Descriptor) (*parsedConfig, erro
 	}
 
 	return &parsedConfig{
-		bindings:       bindings,
-		detours:        detours,
-		routeOutbounds: routeOutbounds,
-		routeConflicts: routeConflicts,
-		defaultPolicy:  d.DestinationPolicy,
-		entryPolicies:  d.EntryDestinationPolicies,
-		dns:            d.DestinationDNS,
+		bindings:             bindings,
+		detours:              detours,
+		httpHeaderTransports: httpHeaderTransports,
+		routeOutbounds:       routeOutbounds,
+		routeConflicts:       routeConflicts,
+		defaultPolicy:        d.DestinationPolicy,
+		entryPolicies:        d.EntryDestinationPolicies,
+		dns:                  d.DestinationDNS,
 	}, nil
 }
 
@@ -274,19 +276,20 @@ func forbidTreeMPTCP(v any) error {
 	return nil
 }
 
-func validateInbounds(doc map[string]any) (map[string]map[string]bool, map[string]string, error) {
+func validateInbounds(doc map[string]any) (map[string]map[string]bool, map[string]string, map[string]bool, error) {
 	inbounds, ok := doc["inbounds"].([]any)
 	if !ok || len(inbounds) == 0 {
-		return nil, nil, errors.New("managed sing-box requires explicit inbounds")
+		return nil, nil, nil, errors.New("managed sing-box requires explicit inbounds")
 	}
 	authUsers := make(map[string]map[string]bool)
 	shadowtlsDetours := make(map[string]string)
+	httpHeaderTransports := make(map[string]bool)
 	seenTags := make(map[string]bool)
 
 	for i, raw := range inbounds {
 		obj, ok := raw.(map[string]any)
 		if !ok {
-			return nil, nil, fmt.Errorf("inbound[%d] must be an object", i)
+			return nil, nil, nil, fmt.Errorf("inbound[%d] must be an object", i)
 		}
 		tag, _ := obj["tag"].(string)
 		kind, _ := obj["type"].(string)
@@ -295,49 +298,54 @@ func validateInbounds(doc map[string]any) (map[string]map[string]bool, map[strin
 			tagMatcher = shadowtlsTag
 		}
 		if tag == "" || !tagMatcher.MatchString(tag) || seenTags[tag] {
-			return nil, nil, fmt.Errorf("inbound[%d] requires unique valid tag", i)
+			return nil, nil, nil, fmt.Errorf("inbound[%d] requires unique valid tag", i)
 		}
 		seenTags[tag] = true
 
 		if err := validateInboundTransport(obj); err != nil {
-			return nil, nil, fmt.Errorf("inbound %s: %w", tag, err)
+			return nil, nil, nil, fmt.Errorf("inbound %s: %w", tag, err)
+		}
+		if tr, ok := obj["transport"].(map[string]any); ok {
+			if trType, _ := tr["type"].(string); trType == "ws" || trType == "httpupgrade" {
+				httpHeaderTransports[tag] = true
+			}
 		}
 
 		if kind == "shadowtls" {
 			target, _ := obj["detour"].(string)
 			if target == "" {
-				return nil, nil, fmt.Errorf("shadowtls inbound %s requires explicit detour target", tag)
+				return nil, nil, nil, fmt.Errorf("shadowtls inbound %s requires explicit detour target", tag)
 			}
 			shadowtlsDetours[tag] = target
 			continue
 		}
 
 		if !allowedMultiPrincipalInbounds[kind] {
-			return nil, nil, fmt.Errorf("inbound %s type %q is unsupported on managed sing-box", tag, kind)
+			return nil, nil, nil, fmt.Errorf("inbound %s type %q is unsupported on managed sing-box", tag, kind)
 		}
 		if detour, _ := obj["detour"].(string); detour != "" {
-			return nil, nil, fmt.Errorf("authenticated inbound %s must not set detour", tag)
+			return nil, nil, nil, fmt.Errorf("authenticated inbound %s must not set detour", tag)
 		}
 		if kind == "shadowsocks" && obj["destinations"] != nil {
 			if dests, ok := obj["destinations"].([]any); ok && len(dests) > 0 {
-				return nil, nil, fmt.Errorf("shadowsocks relay destinations are unsupported on managed sing-box")
+				return nil, nil, nil, fmt.Errorf("shadowsocks relay destinations are unsupported on managed sing-box")
 			}
 		}
 
 		usersRaw, ok := obj["users"].([]any)
 		if !ok || len(usersRaw) == 0 {
-			return nil, nil, fmt.Errorf("inbound %s requires per-principal users", tag)
+			return nil, nil, nil, fmt.Errorf("inbound %s requires per-principal users", tag)
 		}
 		userField := usernameFieldForInbound(kind)
 		users := make(map[string]bool, len(usersRaw))
 		for j, u := range usersRaw {
 			userObj, ok := u.(map[string]any)
 			if !ok {
-				return nil, nil, fmt.Errorf("inbound %s user[%d] must be an object", tag, j)
+				return nil, nil, nil, fmt.Errorf("inbound %s user[%d] must be an object", tag, j)
 			}
 			name, _ := userObj[userField].(string)
 			if name == "" || users[name] {
-				return nil, nil, fmt.Errorf("inbound %s user[%d] requires unique %s", tag, j, userField)
+				return nil, nil, nil, fmt.Errorf("inbound %s user[%d] requires unique %s", tag, j, userField)
 			}
 			users[name] = true
 		}
@@ -345,14 +353,17 @@ func validateInbounds(doc map[string]any) (map[string]map[string]bool, map[strin
 	}
 
 	if len(authUsers) == 0 {
-		return nil, nil, errors.New("at least one authenticated inbound is required")
+		return nil, nil, nil, errors.New("at least one authenticated inbound is required")
 	}
 	for stlsTag, target := range shadowtlsDetours {
 		if _, ok := authUsers[target]; !ok {
-			return nil, nil, fmt.Errorf("shadowtls inbound %s detour %q must target an authenticated inbound", stlsTag, target)
+			return nil, nil, nil, fmt.Errorf("shadowtls inbound %s detour %q must target an authenticated inbound", stlsTag, target)
+		}
+		if httpHeaderTransports[stlsTag] {
+			httpHeaderTransports[target] = true
 		}
 	}
-	return authUsers, shadowtlsDetours, nil
+	return authUsers, shadowtlsDetours, httpHeaderTransports, nil
 }
 
 func validateInboundTransport(obj map[string]any) error {
@@ -371,22 +382,35 @@ func validateInboundTransport(obj map[string]any) error {
 	return nil
 }
 
+type routeRuleShadowState struct {
+	global   bool
+	inbounds map[string]bool
+}
+
 func validateRouteRules(doc map[string]any, bindings map[string]entrypolicy.Binding) (map[string]string, map[string]bool, error) {
 	route, _ := doc["route"].(map[string]any)
 	rulesRaw, _ := route["rules"].([]any)
 	routeOutbounds := make(map[string]string)
 	routeConflicts := make(map[string]bool)
 	seenPrincipalRule := make(map[string]bool)
+	shadow := &routeRuleShadowState{inbounds: make(map[string]bool)}
 
 	for i, item := range rulesRaw {
-		if err := validateRuleObject(item, fmt.Sprintf("route.rules[%d]", i), bindings, routeOutbounds, routeConflicts, seenPrincipalRule, nil, true); err != nil {
+		if err := validateRuleObject(item, fmt.Sprintf("route.rules[%d]", i), bindings, routeOutbounds, routeConflicts, seenPrincipalRule, shadow, nil, true); err != nil {
 			return nil, nil, err
+		}
+	}
+	for key, b := range bindings {
+		routeKey := b.EntryID + "\x00" + b.RouteID
+		if !seenPrincipalRule[key] {
+			routeConflicts[routeKey] = true
+			delete(routeOutbounds, routeKey)
 		}
 	}
 	return routeOutbounds, routeConflicts, nil
 }
 
-func validateRuleObject(raw any, path string, bindings map[string]entrypolicy.Binding, routeOutbounds map[string]string, routeConflicts, seenPrincipalRule map[string]bool, inheritedInbounds []string, topLevel bool) error {
+func validateRuleObject(raw any, path string, bindings map[string]entrypolicy.Binding, routeOutbounds map[string]string, routeConflicts, seenPrincipalRule map[string]bool, shadow *routeRuleShadowState, inheritedInbounds []string, topLevel bool) error {
 	obj, ok := raw.(map[string]any)
 	if !ok {
 		return fmt.Errorf("%s must be an object", path)
@@ -423,7 +447,7 @@ func validateRuleObject(raw any, path string, bindings map[string]entrypolicy.Bi
 			}
 		}
 		for j, child := range nested {
-			if err := validateRuleObject(child, fmt.Sprintf("%s.rules[%d]", path, j), bindings, routeOutbounds, routeConflicts, seenPrincipalRule, childInherited, false); err != nil {
+			if err := validateRuleObject(child, fmt.Sprintf("%s.rules[%d]", path, j), bindings, routeOutbounds, routeConflicts, seenPrincipalRule, shadow, childInherited, false); err != nil {
 				return err
 			}
 		}
@@ -431,6 +455,15 @@ func validateRuleObject(raw any, path string, bindings map[string]entrypolicy.Bi
 
 	users := stringSlice(obj["auth_user"])
 	if len(users) == 0 {
+		if topLevel && action != "sniff" && !ruleSubtreeHasAuthUser(obj) {
+			if len(explicitInbounds) == 0 {
+				shadow.global = true
+			} else {
+				for _, in := range explicitInbounds {
+					shadow.inbounds[in] = true
+				}
+			}
+		}
 		return nil
 	}
 	if len(inbounds) != 1 || len(users) != 1 {
@@ -441,12 +474,14 @@ func validateRuleObject(raw any, path string, bindings map[string]entrypolicy.Bi
 	if !ok {
 		return fmt.Errorf("%s references unknown principal %s/%s", path, inbounds[0], users[0])
 	}
-	unconditional := isUnconditionalPrincipalRule(obj, topLevel)
-	if unconditional {
+	unconditional := isUnconditionalPrincipalRule(obj, topLevel) && !shadow.global && !shadow.inbounds[inbounds[0]]
+	if isUnconditionalPrincipalRule(obj, topLevel) {
 		if seenPrincipalRule[key] {
 			return fmt.Errorf("%s duplicates principal rule for %s/%s", path, inbounds[0], users[0])
 		}
-		seenPrincipalRule[key] = true
+		if unconditional {
+			seenPrincipalRule[key] = true
+		}
 	}
 
 	routeKey := b.EntryID + "\x00" + b.RouteID
@@ -463,6 +498,10 @@ func validateRuleObject(raw any, path string, bindings map[string]entrypolicy.Bi
 				} else if !routeConflicts[routeKey] {
 					routeOutbounds[routeKey] = out
 				}
+			} else if prev, exists := routeOutbounds[routeKey]; exists && prev != out {
+				routeConflicts[routeKey] = true
+			} else if !exists {
+				routeOutbounds[routeKey] = out
 			}
 		case "reject":
 			if unconditional {
@@ -473,6 +512,20 @@ func validateRuleObject(raw any, path string, bindings map[string]entrypolicy.Bi
 		}
 	}
 	return nil
+}
+
+func ruleSubtreeHasAuthUser(obj map[string]any) bool {
+	if len(stringSlice(obj["auth_user"])) > 0 {
+		return true
+	}
+	if nested, ok := obj["rules"].([]any); ok {
+		for _, child := range nested {
+			if childObj, ok := child.(map[string]any); ok && ruleSubtreeHasAuthUser(childObj) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func collectLogicalAndInbounds(nested []any) []string {

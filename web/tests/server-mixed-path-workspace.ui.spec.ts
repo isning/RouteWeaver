@@ -174,46 +174,50 @@ for (const width of [1440, 390, 320]) {
     expect(await read(page.request, "/admin/fleet-batches")).toEqual([]);
     expect(mutations).toEqual(["PUT /api/server-deployments/mixed-chain"]);
 
-    // Continue the user task: publish the whole saved mixed path as an
-    // independent-user offering, without flattening it to managed listeners.
+    // Continue the user task: compose a two-hop forwarding path on #published-routes
+    // using the current ForwardingPathsPage without triggering any fleet batch.
     await page.goto("/#published-routes");
-    await page.locator(".page-heading").getByRole("button", { name: "配置公开线路", exact: true }).click();
-    const line = page.getByRole("region", { name: "配置公开线路", exact: true });
+    await page.getByRole("button", { name: "新建线路", exact: true }).click();
+    const line = page.getByRole("region", { name: "新建线路", exact: true });
     await line.getByLabel("线路名称", { exact: true }).fill("完整混合线路");
-    await choose(page, line.getByRole("combobox", { name: "服务器转发路径", exact: true }), "混合代理链");
-    await expect(line.getByLabel("公开线路转发路径", { exact: true })).toContainText("a 监听 → 外部代理 proxy-x → 外部代理 proxy-y → b 监听 → 外部代理 proxy-z");
-    await expect(line.getByRole("button", { name: /调整公开范围/ })).toHaveCount(0);
-    await expect(line.getByLabel("对外域名或 IP", { exact: true })).toHaveValue("127.0.0.1");
-    const expectedHops = [
-      { kind: "managed", endpointId: "a" },
-      { kind: "connector", connectorId: "proxy-x" },
-      { kind: "connector", connectorId: "proxy-y" },
-      { kind: "managed", endpointId: "b" },
-      { kind: "connector", connectorId: "proxy-z" },
-    ];
-    const previewResponse = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/published-routes/preview" && response.request().method() === "POST");
-    await line.getByRole("button", { name: "检查公开线路", exact: true }).click();
-    const preview = await previewResponse;
-    expect(preview.status()).toBe(200);
-    expect(preview.request().postDataJSON()).toMatchObject({ deploymentId: "mixed-chain", endpointIds: ["a", "b"], hops: expectedHops });
-    const saveLine = line.getByRole("button", { name: "保存公开线路", exact: true });
-    await expect(saveLine).toBeEnabled();
-    expect(await read(page.request, "/published-routes")).toEqual([]);
-    const savedLineResponse = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/published-routes" && response.request().method() === "POST");
-    await saveLine.click();
+    await choose(page, line.getByRole("combobox", { name: "入口端点服务器", exact: true }), "a 服务器");
+    await choose(page, line.getByRole("combobox", { name: "入口端点端点", exact: true }), "a 监听");
+    await line.getByRole("button", { name: "添加中转跳", exact: true }).click();
+    await choose(page, line.getByRole("combobox", { name: "出口端点（第 2 跳）服务器", exact: true }), "b 服务器");
+    await choose(page, line.getByRole("combobox", { name: "出口端点（第 2 跳）端点", exact: true }), "b 监听");
+    expect(await read(page.request, "/forwarding-paths")).toEqual([]);
+    const savedLineResponse = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === "/api/forwarding-paths" &&
+        response.request().method() === "POST",
+    );
+    await line.getByRole("button", { name: "仅保存", exact: true }).click();
     const savedLine = await savedLineResponse;
-    expect(savedLine.status()).toBe(200);
-    expect(savedLine.request().postDataJSON()).toEqual(preview.request().postDataJSON());
+    expect([200, 201]).toContain(savedLine.status());
     await expect(line).toBeHidden();
-    const lines = await read(page.request, "/published-routes");
+    const lines = await read(page.request, "/forwarding-paths");
     expect(lines).toHaveLength(1);
-    expect(lines[0]).toMatchObject({ name: "完整混合线路", deploymentId: "mixed-chain", endpointIds: ["a", "b"], hops: expectedHops });
-    expect(lines[0].savedPath.hops.map((hop: { kind: string; endpointId?: string; connectorId?: string }) =>
-      hop.kind === "managed" ? { kind: hop.kind, endpointId: hop.endpointId } : { kind: hop.kind, connectorId: hop.connectorId })).toEqual(expectedHops);
+    expect(lines[0]).toMatchObject({
+      name: "完整混合线路",
+      enabled: true,
+      exposure: "public",
+      publicHost: "127.0.0.1",
+      publicPort: 23080,
+    });
+    expect(
+      lines[0].hops.map((hop: { kind: string; endpointId?: string }) => ({
+        kind: hop.kind,
+        endpointId: hop.endpointId,
+      })),
+    ).toEqual([
+      { kind: "managed", endpointId: "a" },
+      { kind: "managed", endpointId: "b" },
+    ]);
     expect(await read(page.request, "/admin/fleet-batches")).toEqual([]);
     expect(privateSourceReads).toEqual([]);
     expect(mutations).toEqual([
-      "PUT /api/server-deployments/mixed-chain", "POST /api/published-routes/preview", "POST /api/published-routes",
+      "PUT /api/server-deployments/mixed-chain",
+      "POST /api/forwarding-paths",
     ]);
   });
 }

@@ -156,7 +156,7 @@ export function OpenVPNConnectorFields({
         <AccordionTrigger>高级网络选项</AccordionTrigger>
         <AccordionContent className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-2">
-            <label className="grid gap-2 text-sm">网络策略<ChoiceSelect value={advanced.networkStrategy || ""} clearable placeholder="核心默认" options={["default", "fallback", "hybrid"].map(value => ({ value, label: value }))} onValueChange={value => patchOption("networkStrategy", value as OpenVPNClientOptions["networkStrategy"])} /></label>
+            <label className="grid gap-2 text-sm">网络策略<ChoiceSelect value={advanced.networkStrategy || undefined} clearable placeholder="核心默认" options={["default", "fallback", "hybrid"].map(value => ({ value, label: value }))} onValueChange={value => patchOption("networkStrategy", value as OpenVPNClientOptions["networkStrategy"])} /></label>
             <label className="grid gap-2 text-sm">回退延迟<Input value={advanced.fallbackDelay || ""} placeholder="300ms" onChange={event => patchOption("fallbackDelay", event.target.value || undefined)} /></label>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
@@ -172,7 +172,7 @@ export function OpenVPNConnectorFields({
           <label className="grid gap-2 text-sm">备用服务器<Textarea rows={3} value={remoteServers} placeholder="每行：地址 端口 [udp/tcp 等网络类型]" onChange={event => setRemoteServers(event.target.value)} /></label>
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="grid gap-2 text-sm">域名解析器标签<Input value={advanced.domainResolver?.server || ""} placeholder="rw-system-dns" onChange={event => setAdvanced(current => ({ ...current, domainResolver: event.target.value ? { ...current.domainResolver, server: event.target.value } : undefined }))} /></label>
-            <label className="grid gap-2 text-sm">解析策略<ChoiceSelect value={advanced.domainResolver?.strategy || ""} clearable placeholder="核心默认" options={["prefer_ipv4", "prefer_ipv6", "ipv4_only", "ipv6_only"].map(value => ({ value, label: value }))} onValueChange={value => { setAdvanced(current => ({ ...current, domainResolver: value ? { ...current.domainResolver, server: current.domainResolver?.server || "rw-system-dns", strategy: value } : current.domainResolver ? { ...current.domainResolver, strategy: undefined } : undefined })); onChange(); }} /></label>
+            <label className="grid gap-2 text-sm">解析策略<ChoiceSelect value={advanced.domainResolver?.strategy || undefined} clearable placeholder="核心默认" options={["prefer_ipv4", "prefer_ipv6", "ipv4_only", "ipv6_only"].map(value => ({ value, label: value }))} onValueChange={value => { setAdvanced(current => ({ ...current, domainResolver: value ? { ...current.domainResolver, server: current.domainResolver?.server || "rw-system-dns", strategy: value } : current.domainResolver ? { ...current.domainResolver, strategy: undefined } : undefined })); onChange(); }} /></label>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="grid gap-2 text-sm">解析超时<Input value={advanced.domainResolver?.timeout || ""} placeholder="1s" onChange={event => patchResolver("timeout", event.target.value || undefined)} /></label>
@@ -198,46 +198,46 @@ export function OpenVPNConnectorFields({
         <AccordionTrigger>TLS 与控制通道</AccordionTrigger>
         <AccordionContent className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-2">
-            <label className="grid gap-2 text-sm">服务器名称匹配方式<ChoiceSelect value={advanced.tls?.serverNameType || ""} clearable placeholder="name" options={["subject", "name", "name-prefix"].map(value => ({ value, label: value }))} onValueChange={value => patchTLS("serverNameType", value || undefined)} /></label>
-            <label className="grid gap-2 text-sm">证书配置<ChoiceSelect value={advanced.tls?.certificateProfile || ""} clearable placeholder="核心默认" options={["legacy", "preferred", "insecure", "suiteb"].map(value => ({ value, label: value }))} onValueChange={value => patchTLS("certificateProfile", value || undefined)} /></label>
+            <label className="grid gap-2 text-sm">服务器名称匹配方式<ChoiceSelect value={advanced.tls?.serverNameType || undefined} clearable placeholder="name" options={["subject", "name", "name-prefix"].map(value => ({ value, label: value }))} onValueChange={value => patchTLS("serverNameType", value || undefined)} /></label>
+            <label className="grid gap-2 text-sm">证书配置<ChoiceSelect value={advanced.tls?.certificateProfile || undefined} clearable placeholder="核心默认" options={["legacy", "preferred", "insecure", "suiteb"].map(value => ({ value, label: value }))} onValueChange={value => patchTLS("certificateProfile", value || undefined)} /></label>
           </div>
           <label className="grid gap-2 text-sm">客户端证书 PEM<Textarea value={(advanced.tls?.clientCertificate || []).join("\n")} rows={4} spellCheck={false} onChange={event => patchTLS("clientCertificate", event.target.value ? event.target.value.split(/\r?\n/) : undefined)} /></label>
           <label className="grid gap-2 text-sm">客户端私钥 PEM<Textarea value={(advanced.tls?.clientKey || []).join("\n")} rows={4} spellCheck={false} onChange={event => patchTLS("clientKey", event.target.value ? event.target.value.split(/\r?\n/) : undefined)} /></label>
           <div className="grid gap-3 sm:grid-cols-2">
-            <label className="grid gap-2 text-sm">最低 TLS 版本<ChoiceSelect value={advanced.tls?.versionMin || ""} clearable placeholder="核心默认" options={["1.0", "1.1", "1.2", "1.3"].map(value => ({ value, label: value }))} onValueChange={value => patchTLS("versionMin", value || undefined)} /></label>
-            <label className="grid gap-2 text-sm">最高 TLS 版本<ChoiceSelect value={advanced.tls?.versionMax || ""} clearable placeholder="核心默认" options={["1.0", "1.1", "1.2", "1.3"].map(value => ({ value, label: value }))} onValueChange={value => patchTLS("versionMax", value || undefined)} /></label>
+            <label className="grid gap-2 text-sm">最低 TLS 版本<ChoiceSelect value={advanced.tls?.versionMin || undefined} clearable placeholder="核心默认" options={["1.0", "1.1", "1.2", "1.3"].map(value => ({ value, label: value }))} onValueChange={value => patchTLS("versionMin", value || undefined)} /></label>
+            <label className="grid gap-2 text-sm">最高 TLS 版本<ChoiceSelect value={advanced.tls?.versionMax || undefined} clearable placeholder="核心默认" options={["1.0", "1.1", "1.2", "1.3"].map(value => ({ value, label: value }))} onValueChange={value => patchTLS("versionMax", value || undefined)} /></label>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="grid gap-2 text-sm">远端证书 KU<Input value={(advanced.tls?.remoteCertificateKu || []).join(", ")} onChange={event => patchTLS("remoteCertificateKu", list(event.target.value))} /></label>
             <label className="grid gap-2 text-sm">远端证书 EKU<Input value={advanced.tls?.remoteCertificateEku || ""} onChange={event => patchTLS("remoteCertificateEku", event.target.value || undefined)} /></label>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
-            <label className="grid gap-2 text-sm">远端证书用途<ChoiceSelect value={advanced.tls?.remoteCertificateTls || ""} clearable placeholder="核心默认" options={["server", "client", "none"].map(value => ({ value, label: value }))} onValueChange={value => patchTLS("remoteCertificateTls", value || undefined)} /></label>
-            <label className="grid gap-2 text-sm">Netscape 证书类型<ChoiceSelect value={advanced.tls?.nsCertificateType || ""} clearable placeholder="核心默认" options={["server", "client"].map(value => ({ value, label: value }))} onValueChange={value => patchTLS("nsCertificateType", value || undefined)} /></label>
+            <label className="grid gap-2 text-sm">远端证书用途<ChoiceSelect value={advanced.tls?.remoteCertificateTls || undefined} clearable placeholder="核心默认" options={["server", "client", "none"].map(value => ({ value, label: value }))} onValueChange={value => patchTLS("remoteCertificateTls", value || undefined)} /></label>
+            <label className="grid gap-2 text-sm">Netscape 证书类型<ChoiceSelect value={advanced.tls?.nsCertificateType || undefined} clearable placeholder="核心默认" options={["server", "client"].map(value => ({ value, label: value }))} onValueChange={value => patchTLS("nsCertificateType", value || undefined)} /></label>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="grid gap-2 text-sm">TLS 密码套件<Input value={advanced.tls?.cipher || ""} onChange={event => patchTLS("cipher", event.target.value || undefined)} /></label>
             <label className="grid gap-2 text-sm">TLS Groups<Input value={advanced.tls?.groups || ""} onChange={event => patchTLS("groups", event.target.value || undefined)} /></label>
           </div>
-          <label className="grid gap-2 text-sm">控制信道保护<ChoiceSelect value={advanced.tls?.controlWrap?.type || ""} clearable placeholder="不使用" options={["tls_auth", "tls_crypt", "tls_crypt_v2"].map(value => ({ value, label: value }))} onValueChange={value => patchWrap("type", value || undefined)} /></label>
+          <label className="grid gap-2 text-sm">控制信道保护<ChoiceSelect value={advanced.tls?.controlWrap?.type || undefined} clearable placeholder="不使用" options={["tls_auth", "tls_crypt", "tls_crypt_v2"].map(value => ({ value, label: value }))} onValueChange={value => patchWrap("type", value || undefined)} /></label>
           <label className="grid gap-2 text-sm">控制信道密钥<Textarea value={(advanced.tls?.controlWrap?.key || []).join("\n")} rows={4} spellCheck={false} onChange={event => patchWrap("key", event.target.value ? event.target.value.split(/\r?\n/) : undefined)} /></label>
-          <label className="grid gap-2 text-sm">控制信道密钥方向<ChoiceSelect value={advanced.tls?.controlWrap?.direction || ""} clearable placeholder="核心默认" options={["client", "server"].map(value => ({ value, label: value }))} onValueChange={value => patchWrap("direction", value || undefined)} /></label>
+          <label className="grid gap-2 text-sm">控制信道密钥方向<ChoiceSelect value={advanced.tls?.controlWrap?.direction || undefined} clearable placeholder="核心默认" options={["client", "server"].map(value => ({ value, label: value }))} onValueChange={value => patchWrap("direction", value || undefined)} /></label>
         </AccordionContent>
       </AccordionItem>}
       <AccordionItem value="openvpn-session" className="border-b-0">
         <AccordionTrigger>会话、认证与路由策略</AccordionTrigger>
         <AccordionContent className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-2">
-            <label className="grid gap-2 text-sm">认证重试<ChoiceSelect value={advanced.authRetry || ""} clearable placeholder="核心默认" options={["none", "nointeract", "interact"].map(value => ({ value, label: value }))} onValueChange={value => patchOption("authRetry", value as OpenVPNClientOptions["authRetry"] || undefined)} /></label>
+            <label className="grid gap-2 text-sm">认证重试<ChoiceSelect value={advanced.authRetry || undefined} clearable placeholder="核心默认" options={["none", "nointeract", "interact"].map(value => ({ value, label: value }))} onValueChange={value => patchOption("authRetry", value as OpenVPNClientOptions["authRetry"] || undefined)} /></label>
             <label className="grid gap-2 text-sm">静态挑战<Input value={advanced.staticChallenge || ""} onChange={event => patchOption("staticChallenge", event.target.value || undefined)} /></label>
           </div>
           <label className="flex items-center gap-3 text-sm"><Switch checked={!!advanced.staticChallengeEcho} onCheckedChange={value => patchOption("staticChallengeEcho", value)} />回显静态挑战</label>
           <div className="grid gap-3 sm:grid-cols-2">
-            <label className="grid gap-2 text-sm">压缩模式<ChoiceSelect value={advanced.compression || ""} clearable placeholder="不压缩" options={["none", "no", "lz4", "lz4-v2", "stub", "stub-v2", "disabled", "off"].map(value => ({ value, label: value }))} onValueChange={value => patchOption("compression", value || undefined)} /></label>
-            <label className="grid gap-2 text-sm">LZO 压缩<ChoiceSelect value={advanced.compressionLzo || ""} clearable placeholder="不使用" options={["none", "no", "yes", "adaptive", "asym", "disabled", "off"].map(value => ({ value, label: value }))} onValueChange={value => patchOption("compressionLzo", value || undefined)} /></label>
+            <label className="grid gap-2 text-sm">压缩模式<ChoiceSelect value={advanced.compression || undefined} clearable placeholder="不压缩" options={["none", "no", "lz4", "lz4-v2", "stub", "stub-v2", "disabled", "off"].map(value => ({ value, label: value }))} onValueChange={value => patchOption("compression", value || undefined)} /></label>
+            <label className="grid gap-2 text-sm">LZO 压缩<ChoiceSelect value={advanced.compressionLzo || undefined} clearable placeholder="不使用" options={["none", "no", "yes", "adaptive", "asym", "disabled", "off"].map(value => ({ value, label: value }))} onValueChange={value => patchOption("compressionLzo", value || undefined)} /></label>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
-            <label className="grid gap-2 text-sm">允许服务端压缩<ChoiceSelect value={advanced.allowCompression || ""} clearable placeholder="不允许" options={["no", "asym", "yes"].map(value => ({ value, label: value }))} onValueChange={value => patchOption("allowCompression", value || undefined)} /></label>
+            <label className="grid gap-2 text-sm">允许服务端压缩<ChoiceSelect value={advanced.allowCompression || undefined} clearable placeholder="不允许" options={["no", "asym", "yes"].map(value => ({ value, label: value }))} onValueChange={value => patchOption("allowCompression", value || undefined)} /></label>
             <label className="grid gap-2 text-sm">MSS Fix<Input type="number" min={0} value={numberField(advanced.mssFix)} onChange={event => patchOption("mssFix", parseNumber(event.target.value))} /></label>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">

@@ -77,6 +77,9 @@ func clientShareLinkForClient(connection domain.Connection, label string, shadow
 			if options := connection.Hysteria2; options != nil {
 				hysteria := domain.Hysteria2Options{Obfs: options.Obfs}
 				if options.Obfs != nil {
+					if options.Obfs.MinPacketSize != 0 || options.Obfs.MaxPacketSize != 0 {
+						return ""
+					}
 					setShareParameter(query, "obfs", options.Obfs.Type)
 					setShareParameter(query, "obfs-password", options.Obfs.Password)
 				}

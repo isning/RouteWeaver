@@ -65,9 +65,6 @@ func (h *server) deliverOutputBundle(w http.ResponseWriter, r *http.Request, own
 	head := r.Method == http.MethodHead
 	rendered := storedOutput
 	renderRep := feedConfiguration
-	if head {
-		renderRep = feedMetadata
-	}
 	if liveOut, liveErr := h.renderFeedLive(owner, storedOutput, renderRep); liveErr == nil && len(liveOut.Artifacts) == 1 {
 		if len(liveOut.PlatformDependencies) == 0 && len(storedOutput.PlatformDependencies) > 0 {
 			liveOut.PlatformDependencies = storedOutput.PlatformDependencies

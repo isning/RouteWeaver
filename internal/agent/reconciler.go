@@ -172,6 +172,9 @@ func (r *Reconciler) fail(phase, code string, err error) (State, error) {
 	if e := r.persist(); e != nil {
 		return r.out(e)
 	}
+	if !r.disk.State.RecoveryRequired {
+		pruneRevisions(r.root, r.disk.Stage, r.disk.PreviousStage)
+	}
 	return r.out(err)
 }
 
@@ -512,9 +515,14 @@ func (r *Reconciler) recoverLocked(ctx context.Context) (State, error) {
 			return r.restrictLocked(ctx)
 		}
 		if r.persistKeyLocked() == before {
+			pruneRevisions(r.root, r.disk.Stage, r.disk.PreviousStage)
 			return r.out(nil)
 		}
-		return r.out(r.persist())
+		pErr := r.persist()
+		if pErr == nil {
+			pruneRevisions(r.root, r.disk.Stage, r.disk.PreviousStage)
+		}
+		return r.out(pErr)
 	}
 	oldMatches := r.disk.LastValid != nil && obs.Identity == r.disk.LastValid.Identity()
 	absent := obs.Generation == 0
@@ -540,9 +548,14 @@ func (r *Reconciler) recoverLocked(ctx context.Context) (State, error) {
 			return r.restrictLocked(ctx)
 		}
 		if r.persistKeyLocked() == before {
+			pruneRevisions(r.root, r.disk.Stage, r.disk.PreviousStage)
 			return r.out(nil)
 		}
-		return r.out(r.persist())
+		pErr := r.persist()
+		if pErr == nil {
+			pruneRevisions(r.root, r.disk.Stage, r.disk.PreviousStage)
+		}
+		return r.out(pErr)
 	}
 	r.disk.State.RecoveryRequired = true
 	return r.fail(Unknown, "runtime_identity_mismatch", ErrUnknownRuntime)

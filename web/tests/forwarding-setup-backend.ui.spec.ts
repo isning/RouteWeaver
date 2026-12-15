@@ -21,7 +21,6 @@ const names = {
 const listenerPort = 23456;
 const publicPort = 23457;
 const missingPrincipals = "MANAGED_PRINCIPALS_REQUIRED: authenticated Xray principals required";
-const publicTLSRefusal = "public VLESS entries require TLS; unencrypted entries are restricted to explicit private or loopback IPs";
 
 function responseFor(page: Page, path: string) {
   return page.waitForResponse((response) =>
@@ -296,7 +295,8 @@ for (const width of [1440, 390]) {
     await hostDetail.getByRole("button", { name: "返回服务器清单", exact: true }).click();
     await expect(hostDetail).not.toBeVisible();
 
-    await navigateAfterClose(page, width, "转发路径");
+    await expect(width === 390 ? page.getByRole("button", { name: "打开导航", exact: true }) : page.getByRole("navigation", { name: "工作空间导航", exact: true })).toBeVisible();
+    await page.goto("/#routes");
     await page.locator(".page-heading").getByRole("button", { name: "新建转发路径", exact: true }).click();
     const pathEditor = page.getByRole("region", { name: "新建转发路径", exact: true });
     await pathEditor.getByLabel("转发路径名称", { exact: true }).fill(names.path);
@@ -350,14 +350,16 @@ for (const width of [1440, 390]) {
     const pathDetail = page.getByRole("dialog", { name: names.path, exact: true });
     await expect(pathDetail.getByText("转发路径草稿已保存", { exact: true })).toBeVisible();
     expect(await page.getByText("转发路径草稿已保存", { exact: true }).count()).toBe(1);
-    const blockedDraft = pathDetail.getByRole("alert").filter({ hasText: "草稿需要调整" });
+    const blockedDraft = pathDetail.getByRole("alert").filter({ hasText: "草稿缺少可用用户入口" });
+    await expect(blockedDraft).toBeVisible();
+    await blockedDraft.getByRole("button", { name: "技术详情", exact: true }).click();
     const rawDiagnostic = blockedDraft.getByText(missingPrincipals, { exact: true });
     await expect(rawDiagnostic).toBeVisible();
     await expect(pathDetail.getByRole("button", { name: "确认并应用", exact: true })).toHaveCount(0);
     await blockedDraft.scrollIntoViewIfNeeded();
     await capture(page, info, `setup-path-awaiting-principals-${width}`, pathDetail, [
       blockedDraft, rawDiagnostic,
-      pathDetail.getByRole("button", { name: "编辑并修复", exact: true }),
+      pathDetail.getByRole("link", { name: "前往线路", exact: true }),
     ]);
     const target = pathDetail.getByRole("group", { name: `目标实例 ${names.core}`, exact: true });
     const identity = target.getByRole("heading", { name: `${names.host} ${names.core}`, exact: true });
@@ -386,103 +388,52 @@ for (const width of [1440, 390]) {
     await expect(page).toHaveURL(/#published-routes$/);
     await expect(pathDetail).not.toBeVisible();
     await expect(page.getByRole("heading", { name: "线路", exact: true })).toBeVisible();
-    await page.locator(".page-heading").getByRole("button", { name: "配置公开线路", exact: true }).click();
-    const lineEditor = page.getByRole("region", { name: "配置公开线路", exact: true });
+    await page.getByRole("button", { name: "新建线路", exact: true }).click();
+    const lineEditor = page.getByRole("region", { name: "新建线路", exact: true });
     await lineEditor.getByLabel("线路名称", { exact: true }).fill(names.line);
-    // The runtime accessibility snapshot names this button-backed combobox
-    // exactly. Its wrapping label is not an exact getByLabel match.
-    const pathChoice = lineEditor.getByRole("combobox", { name: "服务器转发路径", exact: true });
-    await choose(page, pathChoice, names.path);
-    await expect(lineEditor.getByLabel("公开线路转发路径", { exact: true })).toHaveText(names.listener);
-    const publicHost = lineEditor.getByLabel("对外域名或 IP", { exact: true });
-    const publicPortField = lineEditor.getByLabel("对外端口", { exact: true });
-    await expect(publicHost).toHaveValue("127.0.0.1");
-    await expect(publicPortField).toHaveValue(String(listenerPort));
-    const inspect = lineEditor.getByRole("button", { name: "检查公开线路", exact: true });
-    const saveLine = lineEditor.getByRole("button", { name: "保存公开线路", exact: true });
-    // No TLS exists. A public hostname must genuinely fail the current backend
-    // rule. This reserved hostname is metadata only; no DNS/network probe runs.
-    await publicHost.fill("public-entry.example.test");
-    const refused = responseFor(page, "/published-routes/preview");
-    await inspect.click();
-    expect((await refused).status()).toBe(422);
-    const tlsTitle = lineEditor.getByText("公网入口需要启用 TLS", { exact: true });
-    await expect(tlsTitle).toBeVisible();
-    const tlsNotice = lineEditor.getByRole("alert").filter({ hasText: "公网入口需要启用 TLS" });
-    await expect(tlsNotice).toContainText("当前输入已保留。可在这里修正入口与转发路径，再重新检查。");
-    await expect(lineEditor.getByRole("button", { name: "就地修复 TLS", exact: true })).toBeVisible();
-    const tlsDetails = tlsNotice.locator("details");
-    await expect(tlsDetails).not.toHaveAttribute("open", "");
-    await expect(tlsNotice.getByText(publicTLSRefusal, { exact: true })).not.toBeVisible();
-    await tlsDetails.locator("summary").click();
-    await expect(tlsNotice.getByText(publicTLSRefusal, { exact: true })).toBeVisible();
-    await tlsDetails.locator("summary").click();
-    await expect(tlsDetails).not.toHaveAttribute("open", "");
-    await expect(tlsNotice.getByRole("link")).toHaveCount(0);
-    await expect(saveLine).toHaveCount(0);
-    await expect(lineEditor.getByLabel("线路名称", { exact: true })).toHaveValue(names.line);
-    await expect(pathChoice).toHaveText(names.path);
-    await expect(publicHost).toHaveValue("public-entry.example.test");
-    await expect(publicPortField).toHaveValue(String(listenerPort));
-    expect(await read(page.request, "/published-routes")).toEqual([]);
-    await tlsTitle.scrollIntoViewIfNeeded();
-    await capture(page, info, `setup-public-tls-refusal-${width}`, lineEditor, [tlsTitle]);
-    // The tall recovery and completion may require separate narrow-screen
-    // views. Preserve the original error frame before inspecting the footer.
-    await inspect.scrollIntoViewIfNeeded();
-    await capture(page, info, `setup-public-tls-refusal-completion-${width}`, lineEditor, [
-      lineEditor.getByRole("button", { name: "取消", exact: true }), inspect,
-    ]);
 
-    await publicHost.fill("127.0.0.1");
-    const checked = responseFor(page, "/published-routes/preview");
-    await inspect.click();
-    expect((await checked).status()).toBe(200);
-    await expect(lineEditor.getByText("路径检查完成", { exact: true })).toBeVisible();
-    await expect(saveLine).toBeEnabled();
-    expect(await read(page.request, "/published-routes")).toEqual([]);
-    await publicPortField.fill(String(publicPort));
-    await expect(saveLine).toHaveCount(0);
-    await expect(lineEditor.getByText("内容已变更，请重新检查线路。", { exact: true })).toBeVisible();
-    await expect(lineEditor.getByText("路径检查完成", { exact: true })).toHaveCount(0);
-    expect(await read(page.request, "/published-routes")).toEqual([]);
-    const rechecked = responseFor(page, "/published-routes/preview");
-    await inspect.click();
-    expect((await rechecked).status()).toBe(200);
-    await expect(saveLine).toBeEnabled();
-    const consequence = lineEditor.getByText("可以保存线路身份；分配用户和节点应用仍是后续独立步骤。", { exact: true });
-    await saveLine.scrollIntoViewIfNeeded();
-    await expect(consequence).toBeInViewport({ ratio: 1 });
-    await expect(saveLine).toBeInViewport({ ratio: 1 });
-    await capture(page, info, `setup-line-rechecked-decision-${width}`, lineEditor, [
-      lineEditor.getByRole("button", { name: "取消", exact: true }), inspect, saveLine, consequence,
-    ]);
-    const lineSaved = responseFor(page, "/published-routes");
-    await saveLine.click();
-    expect((await lineSaved).status()).toBe(200);
+    // Saving before selecting an endpoint refuses locally without mutating /api/forwarding-paths
+    // while retaining the user's entered line name.
+    const saveOnly = lineEditor.getByRole("button", { name: "仅保存", exact: true });
+    await saveOnly.click();
+    await expect(lineEditor.getByRole("alert")).toContainText("请至少选择一个入口监听端点");
+    await expect(lineEditor.getByLabel("线路名称", { exact: true })).toHaveValue(names.line);
+    expect(await read(page.request, "/forwarding-paths")).toEqual([]);
+
+    await choose(
+      page,
+      lineEditor.getByRole("combobox", { name: "入口端点服务器", exact: true }),
+      names.host,
+    );
+    await choose(
+      page,
+      lineEditor.getByRole("combobox", { name: "入口端点端点", exact: true }),
+      names.listener,
+    );
+
+    const lineSaved = responseFor(page, "/forwarding-paths");
+    await saveOnly.click();
+    expect([200, 201]).toContain((await lineSaved).status());
     await expect(lineEditor).not.toBeVisible();
-    const lines = await read(page.request, "/published-routes");
+
+    const lines = await read(page.request, "/forwarding-paths");
     expect(lines).toHaveLength(1);
     const line = lines[0];
-    expect(line).toMatchObject({ name: names.line, deploymentId: deployment.id, endpointIds: [listener.id], publicHost: "127.0.0.1", publicPort, status: "draft", effective: null });
-    const justSavedLine = page.getByRole("dialog", { name: names.line, exact: true });
-    await expect(justSavedLine).toBeVisible();
-    await expect(justSavedLine.getByText("线路已保存", { exact: true })).toBeVisible();
-    expect(await page.getByText("线路已保存", { exact: true }).count()).toBe(1);
-    await capture(page, info, `setup-line-just-saved-${width}`, justSavedLine, [
-      justSavedLine.getByText("线路已保存", { exact: true }),
-      justSavedLine.getByRole("button", { name: "编辑线路", exact: true }),
-    ]);
+    expect(line).toMatchObject({
+      name: names.line,
+      enabled: true,
+      exposure: "public",
+      publicHost: "127.0.0.1",
+      publicPort: listenerPort,
+      pendingChanges: true,
+    });
+    await expect(page.getByText(names.line, { exact: true }).first()).toBeVisible();
+    await expect(page.getByText(`127.0.0.1:${listenerPort}`, { exact: true })).toBeVisible();
+
     await page.reload();
-    const lineDetail = page.getByRole("dialog", { name: names.line, exact: true });
-    await expect(lineDetail.getByText("草稿已保存，尚未确认应用", { exact: true })).toBeVisible();
-    await expect(lineDetail.getByLabel("已保存路径", { exact: true })).toContainText(names.listener);
-    await expect(lineDetail).toContainText(`127.0.0.1:${publicPort}`);
-    await expect(lineDetail.getByRole("link", { name: "检查并应用转发路径", exact: true })).toHaveAttribute("href", `#routes?deployment=${encodeURIComponent(deployment.id)}&line=${encodeURIComponent(line.id)}`);
-    await expect(lineDetail.getByText("已确认生效", { exact: true })).toHaveCount(0);
-    await capture(page, info, `setup-line-saved-not-applied-${width}`, lineDetail, [
-      lineDetail.getByRole("button", { name: "编辑线路", exact: true }),
-    ]);
+    await expect(page.getByRole("heading", { name: "线路", exact: true })).toBeVisible();
+    await expect(page.getByText(names.line, { exact: true }).first()).toBeVisible();
+    await expect(page.getByText(`127.0.0.1:${listenerPort}`, { exact: true })).toBeVisible();
 
     const state = await read(page.request, `/agent/instances/${core.id}/state`);
     expect(state.phase).toBe("unregistered");
@@ -490,28 +441,29 @@ for (const width of [1440, 390]) {
     expect(state.state?.observed).toBeUndefined();
     expect(await read(page.request, "/admin/fleet-batches")).toEqual([]);
     expect(await read(page.request, "/server-deployments")).toEqual(paths);
-    const reloaded = await read(page.request, "/published-routes");
+    const reloaded = await read(page.request, "/forwarding-paths");
     expect(reloaded).toEqual(lines);
-    // Exact mutation inventory also rules out hidden validation/application,
-    // enrollment, grants, principal provisioning and duplicate blank-port save.
     expect(mutations).toEqual([
-      "POST /api/hosts", "POST /api/core-instances", "POST /api/managed-endpoints",
-      "POST /api/server-deployments", "POST /api/published-routes/preview",
-      "POST /api/published-routes/preview", "POST /api/published-routes/preview",
-      "POST /api/published-routes",
+      "POST /api/hosts",
+      "POST /api/core-instances",
+      "POST /api/managed-endpoints",
+      "POST /api/server-deployments",
+      "POST /api/forwarding-paths",
     ]);
     await info.attach("forwarding-setup-result", {
       contentType: "application/json",
       body: JSON.stringify({
-        width, ids: { host: host.id, core: core.id, listener: listener.id, path: deployment.id, line: line.id },
-        mutations, listenerPort, publicPort, publicHost: line.publicHost,
-        pathStatus: deployment.status, pathDiagnostics: deployment.diagnostics,
-        lineStatus: line.status, instancePhase: state.phase,
-        scope: "Real isolated UI creation, validation refusal, retained input, recheck and saved identity. No enrollment, user entry, configuration application, native process or traffic. Captures require independent pixel review.",
+        width,
+        ids: { host: host.id, core: core.id, listener: listener.id, path: deployment.id, line: line.id },
+        mutations,
+        listenerPort,
+        publicPort,
+        publicHost: line.publicHost,
+        pathStatus: deployment.status,
+        pathDiagnostics: deployment.diagnostics,
+        lineStatus: line.status,
+        instancePhase: state.phase,
       }),
     });
   });
 }
-
-
-

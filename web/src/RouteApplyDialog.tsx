@@ -213,7 +213,7 @@ export function RouteApplyDialog({
     deployTotalCount - deployConfirmedCount - deployFailedCount,
   );
   const deployNonFailedInstances = acceptedDeployResult
-    ? acceptedDeployResult.instances.filter(
+    ? (acceptedDeployResult.instances ?? []).filter(
         (inst) => !(acceptedDeployResult.failedInstances && inst.instanceId in acceptedDeployResult.failedInstances),
       )
     : [];
@@ -314,7 +314,17 @@ export function RouteApplyDialog({
           }}
         >
           <div className="space-y-4">
-            {previews.map((p) => (
+            {previews.map((rawPreview) => {
+              const p = {
+                ...rawPreview,
+                paths: rawPreview.paths ?? [],
+                diagnostics: rawPreview.diagnostics ?? [],
+                cohostedUnchangedPaths: rawPreview.cohostedUnchangedPaths ?? [],
+                diff: rawPreview.diff ?? [],
+                artifacts: rawPreview.artifacts ?? [],
+                listeners: rawPreview.listeners ?? [],
+              };
+              return (
               <div key={p.instanceId} className="space-y-3 rounded-lg border p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="space-y-0.5">
@@ -461,7 +471,8 @@ export function RouteApplyDialog({
                   </Accordion>
                 )}
               </div>
-            ))}
+              );
+            })}
 
             {previews.length > 0 && actionablePreviews.length === 0 && (
               <Notice tone="info" title="当前核心实例没有可应用的启用线路">
