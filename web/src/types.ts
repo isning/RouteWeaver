@@ -1218,7 +1218,6 @@ export interface EndpointBoundRoute {
   id: string;
   name: string;
   enabled: boolean;
-  exposure: string;
   hopCount: number;
   hopIndex: number;
   exitLabel: string;
@@ -1577,7 +1576,6 @@ export interface ForwardingPathRecord {
   id: string;
   name: string;
   enabled: boolean;
-  exposure: "public" | "internal";
   publicHost?: string;
   publicPort?: number;
   hops: ForwardingPathHopView[];
@@ -1593,7 +1591,6 @@ export interface ForwardingPathRecord {
 export interface CompiledPathChange {
   pathId: string;
   name: string;
-  exposure: string;
   change: "added" | "modified" | "unchanged" | "removed";
   listenerIds?: string[];
   revision?: string;

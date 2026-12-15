@@ -91,8 +91,7 @@ func TestR4CompileInstanceDeploymentFiltersInactivePrincipals(t *testing.T) {
 		Connection: domain.Connection{Protocol: "vless", Host: host.Address, Port: 443},
 	}
 	fp := domain.ForwardingPath{
-		ID: "r4-fp1", Name: "R4 Path", Enabled: true, Exposure: domain.ForwardingPathExposurePublic,
-		Hops: []domain.ForwardingPathHop{{
+		ID: "r4-fp1", Name: "R4 Path", Enabled: true, Hops: []domain.ForwardingPathHop{{
 			Kind:       domain.PublishedHopManaged,
 			EndpointID: ep.ID,
 			Principals: []domain.ServerPrincipal{
@@ -196,8 +195,7 @@ func TestR4ProvisionForwardingPathPrincipalsConnectorFilteringAndMissingPath(t *
 		Password: "super-secret-node-password",
 	}
 	fp := domain.ForwardingPath{
-		ID: "r4-fp-chain", Name: "Chain Path", Enabled: true, Exposure: domain.ForwardingPathExposurePublic,
-		Hops: []domain.ForwardingPathHop{
+		ID: "r4-fp-chain", Name: "Chain Path", Enabled: true, Hops: []domain.ForwardingPathHop{
 			{
 				Kind:       domain.PublishedHopManaged,
 				EndpointID: ep1.ID,

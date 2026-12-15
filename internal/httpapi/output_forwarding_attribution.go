@@ -145,9 +145,6 @@ func (h *server) planOutputAttribution(owner string, candidate Output, existing 
 			return nil, err
 		}
 		fp := resolveForwardingPathAddresses(st.fp, endpoints, instances, hosts)
-		if fp.Exposure != "" && fp.Exposure != domain.ForwardingPathExposurePublic {
-			continue
-		}
 		route := fp.ToPublishedRoute()
 		if len(route.EndpointIDs) == 0 {
 			continue
@@ -632,7 +629,7 @@ func (h *server) planOutputAttribution(owner string, candidate Output, existing 
 		st.fp.PublicHost = resolved.PublicHost
 		st.fp.PublicPort = resolved.PublicPort
 		plan.ExtraWrites = append(plan.ExtraWrites, store.RecordWrite{Kind: "forwarding-paths", ID: pid, Value: st.fp})
-		if st.fp.Enabled && (st.fp.Exposure == "" || st.fp.Exposure == domain.ForwardingPathExposurePublic) {
+		if st.fp.Enabled {
 			var existingRouteRaw json.RawMessage
 			var expectedRoute any
 			if err := h.s.Get("published-routes", pid, &existingRouteRaw); err == nil {
@@ -771,7 +768,7 @@ func (h *server) planOutputAttributionRevocation(owner string, out Output) ([]st
 		compares = append(compares, store.RecordCompare{Kind: "forwarding-paths", ID: pid, Expected: st.raw})
 		if st.changed {
 			writes = append(writes, store.RecordWrite{Kind: "forwarding-paths", ID: pid, Value: st.fp})
-			if st.fp.Enabled && (st.fp.Exposure == "" || st.fp.Exposure == domain.ForwardingPathExposurePublic) {
+			if st.fp.Enabled {
 				var existingRouteRaw json.RawMessage
 				if err := h.s.Get("published-routes", pid, &existingRouteRaw); err == nil {
 					compares = append(compares, store.RecordCompare{Kind: "published-routes", ID: pid, Expected: existingRouteRaw})

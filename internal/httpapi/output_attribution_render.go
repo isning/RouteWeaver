@@ -48,9 +48,6 @@ func (h *server) isDynamicForwardingPathBaseGrant(baseGrant PublicEntryGrant) bo
 	if err := h.s.Get("forwarding-paths", baseGrant.PublishedRouteID, &fp); err != nil {
 		return false
 	}
-	if fp.Exposure != "" && fp.Exposure != domain.ForwardingPathExposurePublic {
-		return false
-	}
 	route := fp.ToPublishedRoute()
 	if len(route.EndpointIDs) == 0 {
 		return false

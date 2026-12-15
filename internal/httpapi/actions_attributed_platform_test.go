@@ -90,7 +90,6 @@ func newActionsAttributedFixtureAtHosts(t *testing.T, splitHosts bool, extra ...
 		"id":         "rotation-line",
 		"name":       "Synthetic rotation line",
 		"enabled":    true,
-		"exposure":   "public",
 		"publicHost": "127.0.0.1",
 		"publicPort": 12345,
 		"hops": []map[string]any{
@@ -493,8 +492,7 @@ func TestUnifiedForwardingPathSubscriptionIndependentMeteringAndCascadeRevoke(t 
 		Connection: domain.Connection{Protocol: "vless", Host: "127.0.0.1", Port: 19443},
 	})
 	f.call(t, "POST", "forwarding-paths", map[string]any{
-		"id": "fp-unified", "name": "Unified FP", "enabled": true, "exposure": "public",
-		"publicHost": "127.0.0.1", "publicPort": 19443,
+		"id": "fp-unified", "name": "Unified FP", "enabled": true, "publicHost": "127.0.0.1", "publicPort": 19443,
 		"hops": []map[string]any{{"kind": "managed", "endpointId": "ep-fp-unified"}},
 	}, 200)
 
@@ -639,8 +637,7 @@ func TestUnifiedForwardingPathRotationReconcileAndAdminIsolationInvariants(t *te
 		Connection: domain.Connection{Protocol: "vless", Host: "127.0.0.1", Port: 19445},
 	})
 	f.call(t, "POST", "forwarding-paths", map[string]any{
-		"id": "fp-rot", "name": "Rotation FP", "enabled": true, "exposure": "public",
-		"publicHost": "127.0.0.1", "publicPort": 19444,
+		"id": "fp-rot", "name": "Rotation FP", "enabled": true, "publicHost": "127.0.0.1", "publicPort": 19444,
 		"hops": []map[string]any{{"kind": "managed", "endpointId": "ep-fp-rot-1"}},
 	}, 200)
 
@@ -716,8 +713,7 @@ func TestUnifiedForwardingPathRotationReconcileAndAdminIsolationInvariants(t *te
 	// 2. Admin PUT /api/forwarding-paths/fp-rot preserves Hop 0 principals without preserveExistingSecrets,
 	// while rejecting Hop 0 endpoint replacement or public -> internal downgrade when active grants exist.
 	f.call(t, "PUT", "forwarding-paths/fp-rot", map[string]any{
-		"id": "fp-rot", "name": "Rotation FP Renamed", "enabled": true, "exposure": "public",
-		"publicHost": "127.0.0.1", "publicPort": 19444,
+		"id": "fp-rot", "name": "Rotation FP Renamed", "enabled": true, "publicHost": "127.0.0.1", "publicPort": 19444,
 		"hops": []map[string]any{{"kind": "managed", "endpointId": "ep-fp-rot-1"}},
 	}, 200)
 	var fpStored domain.ForwardingPath
@@ -726,13 +722,11 @@ func TestUnifiedForwardingPathRotationReconcileAndAdminIsolationInvariants(t *te
 		t.Fatalf("expected PUT /api/forwarding-paths/fp-rot to preserve both active Hop 0 principals, got %d", len(fpStored.Hops[0].Principals))
 	}
 	f.call(t, "PUT", "forwarding-paths/fp-rot", map[string]any{
-		"id": "fp-rot", "name": "Rotation FP Renamed", "enabled": true, "exposure": "public",
-		"publicHost": "127.0.0.1", "publicPort": 19445,
+		"id": "fp-rot", "name": "Rotation FP Renamed", "enabled": true, "publicHost": "127.0.0.1", "publicPort": 19445,
 		"hops": []map[string]any{{"kind": "managed", "endpointId": "ep-fp-rot-2"}},
 	}, 409)
 	f.call(t, "PUT", "forwarding-paths/fp-rot", map[string]any{
-		"id": "fp-rot", "name": "Rotation FP Renamed", "enabled": true, "exposure": "internal",
-		"hops": []map[string]any{{"kind": "managed", "endpointId": "ep-fp-rot-1"}},
+		"id": "fp-rot", "name": "Rotation FP Renamed", "enabled": true, "hops": []map[string]any{{"kind": "managed", "endpointId": "ep-fp-rot-1"}},
 	}, 409)
 
 	// 3. Admin rotates base credential (v1 -> v2): read-only preview succeeds without mutating Output,

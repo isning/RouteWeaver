@@ -191,7 +191,6 @@ func TestRound5RedactionPreservationResourceFenceAndLeaseBounds(t *testing.T) {
 		"id":         "fp-r5",
 		"name":       "Path R5",
 		"enabled":    true,
-		"exposure":   "public",
 		"publicHost": "127.0.0.1",
 		"publicPort": 14801,
 		"hops":       []map[string]any{{"kind": "managed", "endpointId": ep.ID}},

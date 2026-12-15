@@ -9,8 +9,9 @@ func TestValidateForwardingPathConnectorHopForbidsPolicyFields(t *testing.T) {
 		return ForwardingPath{
 			ID:       "path-1",
 			Name:     "Path One",
-			Enabled:  true,
-			Exposure: ForwardingPathExposureInternal,
+			Enabled:    true,
+			PublicHost: "127.0.0.1",
+			PublicPort: 443,
 			Hops: []ForwardingPathHop{
 				{Kind: PublishedHopManaged, EndpointID: "ep-1"},
 				hop,

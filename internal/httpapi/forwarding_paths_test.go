@@ -161,16 +161,14 @@ func TestForwardingPathsSharedInstanceCompileAndDeploy(t *testing.T) {
 
 	// Create two independent forwarding paths sharing core-us.
 	p1 := f.call(t, "POST", "forwarding-paths", map[string]any{
-		"id": "path-us-vless", "name": "US 1 VLESS", "enabled": true, "exposure": "public",
-		"publicHost": "127.0.0.1", "publicPort": 11443,
+		"id": "path-us-vless", "name": "US 1 VLESS", "enabled": true, "publicHost": "127.0.0.1", "publicPort": 11443,
 		"hops": []map[string]any{{"kind": "managed", "endpointId": "ep-us-vless"}},
 	}, 200)
 	if p1["status"] != "pending" {
 		t.Fatalf("expected pending path status, got %v", p1["status"])
 	}
 	p2 := f.call(t, "POST", "forwarding-paths", map[string]any{
-		"id": "path-us-trojan", "name": "US 1 Trojan", "enabled": true, "exposure": "public",
-		"publicHost": "127.0.0.1", "publicPort": 14443,
+		"id": "path-us-trojan", "name": "US 1 Trojan", "enabled": true, "publicHost": "127.0.0.1", "publicPort": 14443,
 		"hops": []map[string]any{{"kind": "managed", "endpointId": "ep-us-trojan", "tls": serverTLS}},
 	}, 200)
 	if p2["status"] != "pending" {
@@ -227,8 +225,7 @@ func TestForwardingPathsSharedInstanceCompileAndDeploy(t *testing.T) {
 	// Modify ONLY path-us-trojan (change name & publicPort), preserving secrets/TLS/principals!
 	cur2 := f.call(t, "GET", "forwarding-paths/path-us-trojan", nil, 200)
 	f.callWithHeader(t, "PUT", "forwarding-paths/path-us-trojan", cur2["revisionToken"].(string), map[string]any{
-		"id": "path-us-trojan", "name": "US 1 Trojan Updated", "enabled": true, "exposure": "public",
-		"publicHost": "127.0.0.1", "publicPort": 24443,
+		"id": "path-us-trojan", "name": "US 1 Trojan Updated", "enabled": true, "publicHost": "127.0.0.1", "publicPort": 24443,
 		"hops":                    []map[string]any{{"kind": "managed", "endpointId": "ep-us-trojan"}},
 		"preserveExistingSecrets": true,
 	}, 200)
@@ -274,13 +271,11 @@ func TestForwardingPathCrossInstanceTransitIndependentDeployments(t *testing.T) 
 	})
 
 	f.call(t, "POST", "forwarding-paths", map[string]any{
-		"id": "path-us-direct", "name": "US 1 Direct", "enabled": true, "exposure": "public",
-		"publicHost": "127.0.0.1", "publicPort": 11443,
+		"id": "path-us-direct", "name": "US 1 Direct", "enabled": true, "publicHost": "127.0.0.1", "publicPort": 11443,
 		"hops": []map[string]any{{"kind": "managed", "endpointId": "ep-us-direct"}},
 	}, 200)
 	f.call(t, "POST", "forwarding-paths", map[string]any{
-		"id": "path-de-us", "name": "DE->US Transit", "enabled": true, "exposure": "public",
-		"publicHost": "127.0.0.2", "publicPort": 28443,
+		"id": "path-de-us", "name": "DE->US Transit", "enabled": true, "publicHost": "127.0.0.2", "publicPort": 28443,
 		"hops": []map[string]any{
 			{"kind": "managed", "endpointId": "ep-de-entry"},
 			{"kind": "managed", "endpointId": "ep-us-relay"},
@@ -342,24 +337,20 @@ func TestForwardingPathDisjointListenerOwnershipConflict(t *testing.T) {
 		Connection: domain.Connection{Protocol: "socks", Host: "127.0.0.1", Port: 11080},
 	})
 	f.call(t, "POST", "forwarding-paths", map[string]any{
-		"id": "path-a", "name": "Path A", "enabled": true, "exposure": "internal",
-		"hops": []map[string]any{{"kind": "managed", "endpointId": "ep-us-exclusive"}},
+		"id": "path-a", "name": "Path A", "enabled": true, "hops": []map[string]any{{"kind": "managed", "endpointId": "ep-us-exclusive"}},
 	}, 200)
 	// Second enabled path claiming a non-principals listener must be rejected with 409.
 	f.call(t, "POST", "forwarding-paths", map[string]any{
-		"id": "path-b", "name": "Path B", "enabled": true, "exposure": "internal",
-		"hops": []map[string]any{{"kind": "managed", "endpointId": "ep-us-exclusive"}},
+		"id": "path-b", "name": "Path B", "enabled": true, "hops": []map[string]any{{"kind": "managed", "endpointId": "ep-us-exclusive"}},
 	}, 409)
 
 	// Disabling path-a allows path-b to claim ep-us-exclusive.
 	curA := f.call(t, "GET", "forwarding-paths/path-a", nil, 200)
 	f.callWithHeader(t, "PUT", "forwarding-paths/path-a", curA["revisionToken"].(string), map[string]any{
-		"id": "path-a", "name": "Path A", "enabled": false, "exposure": "internal",
-		"hops": []map[string]any{{"kind": "managed", "endpointId": "ep-us-exclusive"}},
+		"id": "path-a", "name": "Path A", "enabled": false, "hops": []map[string]any{{"kind": "managed", "endpointId": "ep-us-exclusive"}},
 	}, 200)
 	f.call(t, "POST", "forwarding-paths", map[string]any{
-		"id": "path-b", "name": "Path B", "enabled": true, "exposure": "internal",
-		"hops": []map[string]any{{"kind": "managed", "endpointId": "ep-us-exclusive"}},
+		"id": "path-b", "name": "Path B", "enabled": true, "hops": []map[string]any{{"kind": "managed", "endpointId": "ep-us-exclusive"}},
 	}, 200)
 }
 
@@ -374,13 +365,11 @@ func TestForwardingPathRevocationUpdatesPathAndMarksInstancePending(t *testing.T
 		Connection: domain.Connection{Protocol: "vless", Host: "127.0.0.1", Port: 12443},
 	})
 	f.call(t, "POST", "forwarding-paths", map[string]any{
-		"id": "path-us-vless", "name": "US 1 VLESS", "enabled": true, "exposure": "public",
-		"publicHost": "127.0.0.1", "publicPort": 11443,
+		"id": "path-us-vless", "name": "US 1 VLESS", "enabled": true, "publicHost": "127.0.0.1", "publicPort": 11443,
 		"hops": []map[string]any{{"kind": "managed", "endpointId": "ep-us-vless"}},
 	}, 200)
 	f.call(t, "POST", "forwarding-paths", map[string]any{
-		"id": "path-us-vless-2", "name": "US 1 VLESS B", "enabled": true, "exposure": "public",
-		"publicHost": "127.0.0.1", "publicPort": 12443,
+		"id": "path-us-vless-2", "name": "US 1 VLESS B", "enabled": true, "publicHost": "127.0.0.1", "publicPort": 12443,
 		"hops": []map[string]any{{"kind": "managed", "endpointId": "ep-us-vless-2"}},
 	}, 200)
 	f.allowAliceRoutes(t, "path-us-vless", "path-us-vless-2")
@@ -476,8 +465,7 @@ func TestGlobalNodeOutboundsAndChainedRouteAutoTransit(t *testing.T) {
 		Connection: domain.Connection{Protocol: "vless", Host: "127.0.0.1", Port: 21443},
 	})
 	f.call(t, "POST", "forwarding-paths", map[string]any{
-		"id": "path-de-us-socks", "name": "DE->US Residential", "enabled": true, "exposure": "public",
-		"publicHost": "127.0.0.2", "publicPort": 28443,
+		"id": "path-de-us-socks", "name": "DE->US Residential", "enabled": true, "publicHost": "127.0.0.2", "publicPort": 28443,
 		"hops": []map[string]any{
 			{"kind": "managed", "endpointId": "ep-de-in"},
 			{"kind": "managed", "endpointId": "ep-us-relay", "defaultAction": map[string]any{"kind": "forward", "ref": "us-socks-exit"}},
@@ -605,13 +593,11 @@ func TestCoreDirectOutboundPolicyRendersOnSingBoxAndXray(t *testing.T) {
 		Connection: domain.Connection{Protocol: "vless", Host: "127.0.0.2", Port: 23443},
 	})
 	f.call(t, "POST", "forwarding-paths", map[string]any{
-		"id": "path-sb-direct", "name": "SB Direct Route", "enabled": true, "exposure": "public",
-		"publicHost": "127.0.0.1", "publicPort": 22443,
+		"id": "path-sb-direct", "name": "SB Direct Route", "enabled": true, "publicHost": "127.0.0.1", "publicPort": 22443,
 		"hops": []map[string]any{{"kind": "managed", "endpointId": "ep-sb-direct"}},
 	}, 200)
 	f.call(t, "POST", "forwarding-paths", map[string]any{
-		"id": "path-xr-direct", "name": "XR Direct Route", "enabled": true, "exposure": "public",
-		"publicHost": "127.0.0.2", "publicPort": 23443,
+		"id": "path-xr-direct", "name": "XR Direct Route", "enabled": true, "publicHost": "127.0.0.2", "publicPort": 23443,
 		"hops": []map[string]any{{"kind": "managed", "endpointId": "ep-xr-direct"}},
 	}, 200)
 	f.allowAliceRoutes(t, "path-sb-direct", "path-xr-direct")
@@ -689,8 +675,7 @@ func TestForwardingPathSharedPrincipalsListenerEndToEnd(t *testing.T) {
 
 	// Three enabled routes sharing ep-de-shared (two of them also sharing ep-us-shared with distinct exits and identical rule IDs!).
 	f.call(t, "POST", "forwarding-paths", map[string]any{
-		"id": "path-de-direct", "name": "DE Direct + Media Split", "enabled": true, "exposure": "public",
-		"publicHost": "127.0.0.2", "publicPort": 14443,
+		"id": "path-de-direct", "name": "DE Direct + Media Split", "enabled": true, "publicHost": "127.0.0.2", "publicPort": 14443,
 		"hops": []map[string]any{{
 			"kind": "managed", "endpointId": "ep-de-shared",
 			"defaultAction": map[string]any{"kind": "direct"},
@@ -702,16 +687,14 @@ func TestForwardingPathSharedPrincipalsListenerEndToEnd(t *testing.T) {
 		}},
 	}, 200)
 	f.call(t, "POST", "forwarding-paths", map[string]any{
-		"id": "path-de-us-direct", "name": "DE->US Direct", "enabled": true, "exposure": "public",
-		"publicHost": "127.0.0.2", "publicPort": 14443,
+		"id": "path-de-us-direct", "name": "DE->US Direct", "enabled": true, "publicHost": "127.0.0.2", "publicPort": 14443,
 		"hops": []map[string]any{
 			{"kind": "managed", "endpointId": "ep-de-shared"},
 			{"kind": "managed", "endpointId": "ep-us-shared", "defaultAction": map[string]any{"kind": "direct"}},
 		},
 	}, 200)
 	f.call(t, "POST", "forwarding-paths", map[string]any{
-		"id": "path-de-us-res", "name": "DE->US Residential", "enabled": true, "exposure": "public",
-		"publicHost": "127.0.0.2", "publicPort": 14443,
+		"id": "path-de-us-res", "name": "DE->US Residential", "enabled": true, "publicHost": "127.0.0.2", "publicPort": 14443,
 		"hops": []map[string]any{
 			{"kind": "managed", "endpointId": "ep-de-shared"},
 			{
@@ -728,8 +711,7 @@ func TestForwardingPathSharedPrincipalsListenerEndToEnd(t *testing.T) {
 
 	// Two enabled routes sharing ep-xray-shared on Managed Xray.
 	f.call(t, "POST", "forwarding-paths", map[string]any{
-		"id": "path-xray-direct", "name": "Xray Direct", "enabled": true, "exposure": "public",
-		"publicHost": "127.0.0.2", "publicPort": 15443,
+		"id": "path-xray-direct", "name": "Xray Direct", "enabled": true, "publicHost": "127.0.0.2", "publicPort": 15443,
 		"hops": []map[string]any{{
 			"kind": "managed", "endpointId": "ep-xray-shared",
 			"defaultAction": map[string]any{"kind": "direct"},
@@ -741,8 +723,7 @@ func TestForwardingPathSharedPrincipalsListenerEndToEnd(t *testing.T) {
 		}},
 	}, 200)
 	f.call(t, "POST", "forwarding-paths", map[string]any{
-		"id": "path-xray-res", "name": "Xray Residential", "enabled": true, "exposure": "public",
-		"publicHost": "127.0.0.2", "publicPort": 15443,
+		"id": "path-xray-res", "name": "Xray Residential", "enabled": true, "publicHost": "127.0.0.2", "publicPort": 15443,
 		"hops": []map[string]any{{
 			"kind": "managed", "endpointId": "ep-xray-shared",
 			"defaultAction": map[string]any{"kind": "forward", "ref": "node-us-res"},
@@ -993,7 +974,6 @@ func TestForwardingPathTwoTupleHopIngressesAndMigration(t *testing.T) {
 		"id":       "path-ambiguous",
 		"name":     "Ambiguous CDN Route",
 		"enabled":  true,
-		"exposure": "public",
 		"hops": []map[string]any{
 			{"kind": "managed", "endpointId": "ep-us-ws-origin"},
 		},
@@ -1004,7 +984,6 @@ func TestForwardingPathTwoTupleHopIngressesAndMigration(t *testing.T) {
 		"id":       "path-us-cdn-a",
 		"name":     "US CDN A Direct",
 		"enabled":  true,
-		"exposure": "public",
 		"hops": []map[string]any{
 			{"kind": "managed", "endpointId": "ep-us-ws-origin", "ingressId": "cf-cdn-a"},
 		},
@@ -1019,7 +998,6 @@ func TestForwardingPathTwoTupleHopIngressesAndMigration(t *testing.T) {
 		"id":       "path-de-to-cdn-a",
 		"name":     "DE -> US via CDN A",
 		"enabled":  true,
-		"exposure": "public",
 		"hops": []map[string]any{
 			{"kind": "managed", "endpointId": "ep-de-entry", "tls": serverTLS},
 			{"kind": "managed", "endpointId": "ep-us-ws-origin", "ingressId": "cf-cdn-a"},
@@ -1032,7 +1010,6 @@ func TestForwardingPathTwoTupleHopIngressesAndMigration(t *testing.T) {
 		"id":       "path-de-to-cdn-b",
 		"name":     "DE -> US via CDN B",
 		"enabled":  true,
-		"exposure": "public",
 		"hops": []map[string]any{
 			{"kind": "managed", "endpointId": "ep-de-entry", "tls": serverTLS},
 			{"kind": "managed", "endpointId": "ep-us-ws-origin", "ingressId": "cf-cdn-b"},
@@ -1109,7 +1086,6 @@ func TestForwardingPathTwoTupleHopIngressesAndMigration(t *testing.T) {
 		"id":       "path-de-to-cdn-a",
 		"name":     "DE -> US via CDN B Switched",
 		"enabled":  true,
-		"exposure": "public",
 		"hops": []map[string]any{
 			{"kind": "managed", "endpointId": "ep-de-entry"},
 			{"kind": "managed", "endpointId": "ep-us-ws-origin", "ingressId": "cf-cdn-b"},
@@ -1207,7 +1183,6 @@ func TestForwardingPathLifecycleInvariants(t *testing.T) {
 		"id":       "pub-us-main",
 		"name":     "US Main",
 		"enabled":  true,
-		"exposure": "public",
 		"hops": []map[string]any{
 			{"kind": "managed", "endpointId": "ep-us-main", "ingressId": "default", "tls": serverTLS},
 		},
@@ -1532,8 +1507,7 @@ func TestForwardingPathSaveNoLegacyRouteDuplicateAndExposureCleanup(t *testing.T
 		Connection: domain.Connection{Protocol: "vless", Host: "127.0.0.1", Port: 15443},
 	})
 	f.call(t, "POST", "forwarding-paths", map[string]any{
-		"id": "pub-clean", "name": "Clean Path", "enabled": true, "exposure": "public",
-		"publicHost": "127.0.0.1", "publicPort": 15443,
+		"id": "pub-clean", "name": "Clean Path", "enabled": true, "publicHost": "127.0.0.1", "publicPort": 15443,
 		"hops": []map[string]any{{"kind": "managed", "endpointId": "ep-us-vless"}},
 	}, 200)
 	var pub domain.PublishedRoute
@@ -1556,20 +1530,9 @@ func TestForwardingPathSaveNoLegacyRouteDuplicateAndExposureCleanup(t *testing.T
 		t.Fatalf("expected exactly 1 route in /api/me/overview (no legacy duplicate), got %d: %s", len(routes), raw)
 	}
 
-	// Switching exposure to internal must remove stale published-routes/pub-clean.
-	cur := f.call(t, "GET", "forwarding-paths/pub-clean", nil, 200)
-	f.callWithHeader(t, "PUT", "forwarding-paths/pub-clean", cur["revisionToken"].(string), map[string]any{
-		"id": "pub-clean", "name": "Clean Path Internal", "enabled": true, "exposure": "internal",
-		"hops": []map[string]any{{"kind": "managed", "endpointId": "ep-us-vless"}},
-	}, 200)
-	if err := f.s.Get("published-routes", "pub-clean", &pub); err != store.ErrNotFound {
-		t.Fatalf("expected stale published-routes/pub-clean to be removed on internal exposure, got err=%v", err)
-	}
-
 	// Deleting a public path atomically removes forwarding-paths and published-routes.
 	f.call(t, "POST", "forwarding-paths", map[string]any{
-		"id": "pub-del", "name": "Delete Me", "enabled": true, "exposure": "public",
-		"publicHost": "127.0.0.1", "publicPort": 15443,
+		"id": "pub-del", "name": "Delete Me", "enabled": true, "publicHost": "127.0.0.1", "publicPort": 15443,
 		"hops": []map[string]any{{"kind": "managed", "endpointId": "ep-us-vless"}},
 	}, 200)
 	f.call(t, "DELETE", "forwarding-paths/pub-del", nil, 200)
@@ -1593,8 +1556,7 @@ func TestForwardingPathPreserveHopRulesAndCustomConnectors(t *testing.T) {
 		Connection: domain.Connection{Protocol: "vless", Host: "127.0.0.2", Port: 16444},
 	})
 	initial := f.call(t, "POST", "forwarding-paths", map[string]any{
-		"id": "path-preserve", "name": "Original Name", "enabled": true, "exposure": "public",
-		"publicHost": "127.0.0.1", "publicPort": 16443,
+		"id": "path-preserve", "name": "Original Name", "enabled": true, "publicHost": "127.0.0.1", "publicPort": 16443,
 		"hops": []map[string]any{
 			{
 				"kind": "managed", "endpointId": "ep-hop0",
@@ -1610,8 +1572,7 @@ func TestForwardingPathPreserveHopRulesAndCustomConnectors(t *testing.T) {
 	}, 200)
 	// Rename the path using preserveExistingSecrets with empty hop rules & connectors.
 	f.callWithHeader(t, "PUT", "forwarding-paths/path-preserve", initial["revisionToken"].(string), map[string]any{
-		"id": "path-preserve", "name": "Renamed Path", "enabled": true, "exposure": "public",
-		"publicHost": "127.0.0.1", "publicPort": 16443,
+		"id": "path-preserve", "name": "Renamed Path", "enabled": true, "publicHost": "127.0.0.1", "publicPort": 16443,
 		"preserveExistingSecrets": true,
 		"hops": []map[string]any{
 			{"kind": "managed", "endpointId": "ep-hop0"},
@@ -1644,13 +1605,11 @@ func TestForwardingPathBatchValidationMixedRejectionAndDelegationGuards(t *testi
 		Connection: domain.Connection{Protocol: "vless", Host: "127.0.0.1", Port: 17443},
 	})
 	f.call(t, "POST", "forwarding-paths", map[string]any{
-		"id": "fp-a", "name": "Path A", "enabled": true, "exposure": "public",
-		"publicHost": "127.0.0.1", "publicPort": 17443,
+		"id": "fp-a", "name": "Path A", "enabled": true, "publicHost": "127.0.0.1", "publicPort": 17443,
 		"hops": []map[string]any{{"kind": "managed", "endpointId": "ep-us-batch"}},
 	}, 200)
 	f.call(t, "POST", "forwarding-paths", map[string]any{
-		"id": "fp-b", "name": "Path B", "enabled": true, "exposure": "public",
-		"publicHost": "127.0.0.1", "publicPort": 17443,
+		"id": "fp-b", "name": "Path B", "enabled": true, "publicHost": "127.0.0.1", "publicPort": 17443,
 		"hops": []map[string]any{{"kind": "managed", "endpointId": "ep-us-batch"}},
 	}, 200)
 	f.allowAliceRoutes(t, "fp-a", "fp-b")
@@ -1704,16 +1663,14 @@ func TestForwardingPathSharedListenerConflictDiagnostics(t *testing.T) {
 		Connection: domain.Connection{Protocol: "vless", Host: "127.0.0.1", Port: 18443},
 	})
 	f.call(t, "POST", "forwarding-paths", map[string]any{
-		"id": "fp-conf-1", "name": "Conflict 1", "enabled": true, "exposure": "public",
-		"publicHost": "127.0.0.1", "publicPort": 18443,
+		"id": "fp-conf-1", "name": "Conflict 1", "enabled": true, "publicHost": "127.0.0.1", "publicPort": 18443,
 		"hops": []map[string]any{{
 			"kind": "managed", "endpointId": "ep-shared-xray",
 			"xrayFreedom": map[string]any{"domainStrategy": "UseIPv4"},
 		}},
 	}, 200)
 	f.call(t, "POST", "forwarding-paths", map[string]any{
-		"id": "fp-conf-2", "name": "Conflict 2", "enabled": true, "exposure": "public",
-		"publicHost": "127.0.0.1", "publicPort": 18443,
+		"id": "fp-conf-2", "name": "Conflict 2", "enabled": true, "publicHost": "127.0.0.1", "publicPort": 18443,
 		"hops": []map[string]any{{
 			"kind": "managed", "endpointId": "ep-shared-xray",
 			"xrayFreedom": map[string]any{"domainStrategy": "UseIPv6"},
@@ -1737,8 +1694,7 @@ func TestMePlatformEntriesSkipsConflictingUnmanagedEntry(t *testing.T) {
 		Connection: domain.Connection{Protocol: "vless", Host: "127.0.0.1", Port: 19443},
 	})
 	f.call(t, "POST", "forwarding-paths", map[string]any{
-		"id": "pub-conf", "name": "Managed Route", "enabled": true, "exposure": "public",
-		"publicHost": "127.0.0.1", "publicPort": 19443,
+		"id": "pub-conf", "name": "Managed Route", "enabled": true, "publicHost": "127.0.0.1", "publicPort": 19443,
 		"hops": []map[string]any{{"kind": "managed", "endpointId": "ep-us-conf"}},
 	}, 200)
 	ids := []string{"pub-conf"}

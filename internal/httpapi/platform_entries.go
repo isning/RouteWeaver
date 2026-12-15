@@ -628,7 +628,7 @@ func (h *server) revokeEntries(targets []entryRevocation, actor string, compares
 		compares = append(compares, store.RecordCompare{Kind: "forwarding-paths", ID: id, Expected: pu.previous})
 		if pu.changed {
 			writes = append(writes, store.RecordWrite{Kind: "forwarding-paths", ID: id, Value: pu.ForwardingPath})
-			if pu.Enabled && (pu.Exposure == "" || pu.Exposure == domain.ForwardingPathExposurePublic) {
+			if pu.Enabled {
 				var existingRouteRaw json.RawMessage
 				if err := h.s.Get("published-routes", id, &existingRouteRaw); err == nil {
 					compares = append(compares, store.RecordCompare{Kind: "published-routes", ID: id, Expected: existingRouteRaw})

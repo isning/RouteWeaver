@@ -259,6 +259,9 @@ func (s *Store) grantAdmissionBudget(tx *sql.Tx, binding EntryAdmissionBinding, 
 	ceiling := budget.GrantedRaw
 	return &ceiling, "", nil
 }
+func (s *Store) HasUnresolvedBudgetHold(user string, now time.Time) (bool, error) {
+	return s.unresolvedBudgetHold(user, now)
+}
 func (s *Store) unresolvedBudgetHold(user string, now time.Time) (bool, error) {
 	if rtx, e := s.readDB().BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true}); e == nil {
 		w, ok, err := s.readAdmissionLiveWindowRO(rtx, budgetLive, user, now)

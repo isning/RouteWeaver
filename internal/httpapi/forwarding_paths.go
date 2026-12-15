@@ -67,7 +67,6 @@ type forwardingPathView struct {
 	ID             string                  `json:"id"`
 	Name           string                  `json:"name"`
 	Enabled        bool                    `json:"enabled"`
-	Exposure       string                  `json:"exposure"`
 	PublicHost     string                  `json:"publicHost,omitempty"`
 	PublicPort     int                     `json:"publicPort,omitempty"`
 	Hops           []forwardingPathHopView `json:"hops"`
@@ -177,11 +176,7 @@ func resolveForwardingPathAddresses(
 	instances map[string]domain.CoreInstance,
 	hosts map[string]domain.Host,
 ) domain.ForwardingPath {
-	exposure := fp.Exposure
-	if exposure == "" {
-		exposure = domain.ForwardingPathExposurePublic
-	}
-	if exposure != domain.ForwardingPathExposurePublic || len(fp.Hops) == 0 || fp.Hops[0].Kind != domain.PublishedHopManaged {
+	if len(fp.Hops) == 0 || fp.Hops[0].Kind != domain.PublishedHopManaged {
 		return fp
 	}
 	ep, ok := endpoints[fp.Hops[0].EndpointID]
@@ -216,10 +211,6 @@ func (h *server) buildForwardingPathView(
 	endpoints map[string]domain.ManagedEndpoint,
 ) forwardingPathView {
 	fp = resolveForwardingPathAddresses(fp, endpoints, instances, hosts)
-	exposure := fp.Exposure
-	if exposure == "" {
-		exposure = domain.ForwardingPathExposurePublic
-	}
 	hops := make([]forwardingPathHopView, 0, len(fp.Hops))
 	instanceIDs := []string{}
 	seenInstances := map[string]bool{}
@@ -299,7 +290,7 @@ func (h *server) buildForwardingPathView(
 						hv.ServerName = ho.Name
 						hv.ServerAddress = ho.Address
 					}
-					if i > 0 || exposure == domain.ForwardingPathExposurePublic || hop.IngressID != "" {
+					if true {
 						if _, resolvedIng, ingErr := domain.ResolveEndpointIngressConnection(ep, hv.ServerAddress, hop.IngressID); ingErr == nil {
 							hv.IngressID = resolvedIng.ID
 							hv.IngressName = resolvedIng.Name
@@ -402,7 +393,6 @@ func (h *server) buildForwardingPathView(
 		ID:             fp.ID,
 		Name:           fp.Name,
 		Enabled:        fp.Enabled,
-		Exposure:       exposure,
 		PublicHost:     fp.PublicHost,
 		PublicPort:     fp.PublicPort,
 		Hops:           hops,
@@ -670,15 +660,8 @@ func (h *server) saveForwardingPath(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "path id mismatch")
 		return
 	}
-	if fp.Exposure == "" {
-		fp.Exposure = domain.ForwardingPathExposurePublic
-	}
 	if !domain.ValidID(fp.ID) || strings.TrimSpace(fp.Name) == "" {
 		fail(w, 422, "valid path id and name required")
-		return
-	}
-	if fp.Exposure != domain.ForwardingPathExposurePublic && fp.Exposure != domain.ForwardingPathExposureInternal {
-		fail(w, 422, fmt.Sprintf("unsupported forwarding path exposure %q", fp.Exposure))
 		return
 	}
 	if len(fp.Hops) == 0 || len(fp.Hops) > 32 {
@@ -757,10 +740,6 @@ func (h *server) saveForwardingPath(w http.ResponseWriter, r *http.Request) {
 				fail(w, 409, "此转发路径存在未吊销的用户入口凭证，不能直接更换首跳监听端点")
 				return
 			}
-			if fp.Exposure == domain.ForwardingPathExposureInternal {
-				fail(w, 409, "此转发路径存在未吊销的用户入口凭证，不能切换为仅内部路径")
-				return
-			}
 		}
 	}
 
@@ -789,8 +768,8 @@ func (h *server) saveForwardingPath(w http.ResponseWriter, r *http.Request) {
 			fail(w, 422, err.Error())
 			return
 		}
-		if fp.Exposure == domain.ForwardingPathExposurePublic && ep.RequiresTLSClientCertificate() {
-			fail(w, 422, "对外转发路径不支持需要客户端证书认证的监听端点")
+		if ep.RequiresTLSClientCertificate() {
+			fail(w, 422, "转发路径不支持需要客户端证书认证的监听端点")
 			return
 		}
 		var ci domain.CoreInstance
@@ -821,17 +800,6 @@ func (h *server) saveForwardingPath(w http.ResponseWriter, r *http.Request) {
 		ho := hosts[ci.HostID]
 
 		if idx == 0 {
-			if fp.Exposure == domain.ForwardingPathExposureInternal {
-				fp.PublicHost = ""
-				fp.PublicPort = 0
-				if hop.IngressID != "" {
-					if _, err := domain.ResolveEndpointIngress(ep, ho.Address, hop.IngressID); err != nil {
-						fail(w, 422, err.Error())
-						return
-					}
-				}
-				continue
-			}
 			entryConn, resolvedIng, err := domain.ResolveEndpointIngressConnection(ep, ho.Address, hop.IngressID)
 			if err != nil {
 				fail(w, 422, err.Error())
@@ -1075,13 +1043,11 @@ func (h *server) saveForwardingPath(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Validate entry security for public forwarding paths against the resolved ingress connection.
-	if fp.Exposure == domain.ForwardingPathExposurePublic {
-		route := fp.ToPublishedRoute()
-		if err := domain.ValidatePublishedEntrySecurity(route, entryConnForSecurity); err != nil {
-			fail(w, 422, err.Error())
-			return
-		}
+	// Validate entry security against the resolved ingress connection.
+	route := fp.ToPublishedRoute()
+	if err := domain.ValidatePublishedEntrySecurity(route, entryConnForSecurity); err != nil {
+		fail(w, 422, err.Error())
+		return
 	}
 
 	// Enforce active listener exclusivity only for endpoints that do not use
@@ -1125,37 +1091,16 @@ func (h *server) saveForwardingPath(w http.ResponseWriter, r *http.Request) {
 
 	fp.UpdatedAt = time.Now().UTC()
 	writes := append([]store.RecordWrite{{Kind: "forwarding-paths", ID: fp.ID, Value: fp}}, transitRefreshWrites...)
-	var removals []store.RecordDelete
-
-	// Inspect and fence any existing published-routes and historical legacy routes
-	// projection before committing so writes and stale removals happen atomically.
-	if fp.Exposure == domain.ForwardingPathExposurePublic {
-		var existingPubRaw json.RawMessage
-		if err := h.fleetRead(proof, "published-routes", fp.ID, &existingPubRaw, true); err != nil {
-			storeError(w, err)
-			return
-		}
-		pubRoute := fp.ToPublishedRoute()
-		writes = append(writes, store.RecordWrite{Kind: "published-routes", ID: pubRoute.ID, Value: pubRoute})
-	} else {
-		var stalePubRaw json.RawMessage
-		if err := h.fleetRead(proof, "published-routes", fp.ID, &stalePubRaw, true); err != nil {
-			storeError(w, err)
-			return
-		}
-		if len(stalePubRaw) > 0 {
-			var pr domain.PublishedRoute
-			if err := json.Unmarshal(stalePubRaw, &pr); err != nil {
-				storeError(w, err)
-				return
-			}
-			if pr.DeploymentID == domain.PathDeploymentID(fp.ID) {
-				removals = append(removals, store.RecordDelete{Kind: "published-routes", ID: fp.ID})
-			}
-		}
+	// Inspect and fence any existing published-routes projection before committing.
+	var existingPubRaw json.RawMessage
+	if err := h.fleetRead(proof, "published-routes", fp.ID, &existingPubRaw, true); err != nil {
+		storeError(w, err)
+		return
 	}
+	pubRoute := fp.ToPublishedRoute()
+	writes = append(writes, store.RecordWrite{Kind: "published-routes", ID: pubRoute.ID, Value: pubRoute})
 
-	if err := h.s.CompareSetsAndMutateRecords(proof.Compares, proof.Sets, writes, removals); err != nil {
+	if err := h.s.CompareSetsAndMutateRecords(proof.Compares, proof.Sets, writes, nil); err != nil {
 		storeError(w, err)
 		return
 	}
@@ -1361,10 +1306,6 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 		var fp domain.ForwardingPath
 		if err := json.Unmarshal(raw, &fp); err != nil {
 			storeError(w, err)
-			return
-		}
-		if fp.Exposure != "" && fp.Exposure != domain.ForwardingPathExposurePublic {
-			fail(w, 422, "仅对外交付的转发路径支持配置用户入口")
 			return
 		}
 		compares = append(compares, store.RecordCompare{Kind: "forwarding-paths", ID: fp.ID, Expected: raw})
@@ -1863,7 +1804,7 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 		}
 		fp.UpdatedAt = now
 		writes = append(writes, store.RecordWrite{Kind: "forwarding-paths", ID: fp.ID, Value: fp})
-		if fp.Enabled && (fp.Exposure == "" || fp.Exposure == domain.ForwardingPathExposurePublic) {
+		if fp.Enabled {
 			var existingRouteRaw json.RawMessage
 			var expectedRoute any
 			if err := h.s.Get("published-routes", fp.ID, &existingRouteRaw); err == nil {

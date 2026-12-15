@@ -40,7 +40,6 @@ func TestProvisionForwardingPathPrincipalsUsernameIssuedKey(t *testing.T) {
 		ID:       "fp-socks",
 		Name:     "Socks Path",
 		Enabled:  true,
-		Exposure: domain.ForwardingPathExposurePublic,
 		Hops:     []domain.ForwardingPathHop{{Kind: domain.PublishedHopManaged, EndpointID: ep.ID}},
 	}
 	for _, rec := range []struct {
@@ -219,7 +218,6 @@ func TestDeployInstanceDeploymentsOwnershipWhenOwnerAbsent(t *testing.T) {
 		ID:       "fp-own",
 		Name:     "Path Own",
 		Enabled:  true,
-		Exposure: domain.ForwardingPathExposurePublic,
 		Hops: []domain.ForwardingPathHop{{
 			Kind:       domain.PublishedHopManaged,
 			EndpointID: ep.ID,

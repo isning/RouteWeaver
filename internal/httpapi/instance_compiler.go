@@ -31,7 +31,6 @@ type compiledLogicalProgram struct {
 type compiledPathChange struct {
 	PathID       string   `json:"pathId"`
 	Name         string   `json:"name"`
-	Exposure     string   `json:"exposure"`
 	Change       string   `json:"change" enum:"added,modified,unchanged,removed"`
 	ListenerIDs  []string `json:"listenerIds"`
 	Revision     string   `json:"revision,omitempty"`
@@ -1023,9 +1022,7 @@ func (h *server) compileInstanceDeploymentWithInventory(instanceID string, inv *
 				principalCount += len(prog.Principals)
 			}
 		}
-		if fp.Exposure == "" || fp.Exposure == domain.ForwardingPathExposurePublic {
-			res.Routes = append(res.Routes, fp.ToPublishedRoute())
-		}
+		res.Routes = append(res.Routes, fp.ToPublishedRoute())
 		appliedRev := ""
 		if res.ObservedManifest != nil {
 			appliedRev = res.ObservedManifest.PathRevisions[fp.ID]
@@ -1041,7 +1038,6 @@ func (h *server) compileInstanceDeploymentWithInventory(instanceID string, inv *
 		info := &compiledPathChange{
 			PathID:       fp.ID,
 			Name:         fp.Name,
-			Exposure:     fp.Exposure,
 			Change:       change,
 			ListenerIDs:  listenerIDs,
 			Revision:     rev,
@@ -1072,7 +1068,6 @@ func (h *server) compileInstanceDeploymentWithInventory(instanceID string, inv *
 			res.Paths = append(res.Paths, compiledPathChange{
 				PathID:     pid,
 				Name:       name,
-				Exposure:   domain.ForwardingPathExposurePublic,
 				Change:     "removed",
 				AppliedRev: res.ObservedManifest.PathRevisions[pid],
 			})

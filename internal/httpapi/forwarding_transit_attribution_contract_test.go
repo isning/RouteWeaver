@@ -79,7 +79,6 @@ func TestUsernameTransitReprovisionAndRelayAttributionClaimRefresh(t *testing.T)
 		"id":         "fp-socks-multi",
 		"name":       "Socks Multihop",
 		"enabled":    true,
-		"exposure":   "public",
 		"publicHost": "127.0.0.1",
 		"publicPort": 10801,
 		"hops": []map[string]any{
@@ -183,7 +182,6 @@ func TestUsernameTransitReprovisionAndRelayAttributionClaimRefresh(t *testing.T)
 		"id":         "fp-socks-multi",
 		"name":       "Socks Multihop",
 		"enabled":    true,
-		"exposure":   "public",
 		"publicHost": "127.0.0.1",
 		"publicPort": 10801,
 		"hops": []map[string]any{
@@ -262,7 +260,6 @@ func TestOutputPublishSucceedsWhenTransitPathEntryDefaultActionIsReject(t *testi
 		"id":         "fp-rj-transit",
 		"name":       "DE->US Transit",
 		"enabled":    true,
-		"exposure":   "public",
 		"publicHost": "127.0.0.1",
 		"publicPort": 29101,
 		"hops": []map[string]any{

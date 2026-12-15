@@ -352,7 +352,10 @@ func (h *server) processInstanceDeploymentServiceHeartbeat(
 			}
 			checkedUsers[principal.AccountID] = true
 			ov, err := h.overview(principal.AccountID, now)
-			if err != nil || ov.Status != "active" {
+			if err != nil || ov.Status != "active" || ov.AccountingPending || (ov.QuotaBytes > 0 && ov.RemainingBytes != nil && *ov.RemainingBytes <= 0) {
+				continue
+			}
+			if hold, err := h.s.HasUnresolvedBudgetHold(principal.AccountID, now); err != nil || hold {
 				continue
 			}
 			prepared.Policies[principal.AccountID] = ov.EffectivePolicy

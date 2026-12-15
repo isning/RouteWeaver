@@ -120,7 +120,6 @@ interface PathDraft {
   isNew: boolean;
   name: string;
   enabled: boolean;
-  exposure: "public" | "internal";
   hops: DraftHop[];
   exitActionValue: string; // "direct" | "reject" | "forward:<outboundId>" | "__preserved__"
   preservedDefaultAction?: Rule["action"];
@@ -133,7 +132,6 @@ function draftComparableSnapshot(d: PathDraft): string {
   return JSON.stringify({
     name: d.name,
     enabled: d.enabled,
-    exposure: d.exposure,
     hops: d.hops,
     exitActionValue: d.exitActionValue,
     exitRules: d.exitRules,
@@ -146,7 +144,6 @@ function emptyPathDraft(): PathDraft {
     isNew: true,
     name: "",
     enabled: true,
-    exposure: "public",
     hops: [{ kind: "managed", endpointId: "", ingressId: "" }],
     exitActionValue: "direct",
     exitRules: [],
@@ -223,7 +220,6 @@ function draftFromRecord(record: ForwardingPathRecord): PathDraft {
     isNew: false,
     name: record.name,
     enabled: record.enabled,
-    exposure: record.exposure || "public",
     hops: record.hops.map((h) => ({
       kind: h.kind,
       endpointId: h.endpointId,
@@ -998,7 +994,7 @@ export function ForwardingPathsPage() {
   const qc = useQueryClient();
   const confirm = useConfirm();
   const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState<"all" | "public" | "internal" | "pending">("all");
+  const [filter, setFilter] = useState<"all" | "pending">("all");
   const [draft, setDraft] = useState<PathDraft | null>(null);
   const [draftBaseline, setDraftBaseline] = useState("");
   const [saveError, setSaveError] = useState<Error | null>(null);
@@ -1111,7 +1107,6 @@ export function ForwardingPathsPage() {
       isNew: true,
       name: ep.name,
       enabled: true,
-      exposure: "public",
       hops: [{ kind: "managed", endpointId: ep.id, ingressId: defaultIngressId }],
       exitActionValue: "direct",
       exitRules: [],
@@ -1292,7 +1287,6 @@ export function ForwardingPathsPage() {
         id: current.id,
         name: current.name.trim(),
         enabled: current.enabled,
-        exposure: current.exposure,
         hops: resolvedHops.map((h, idx) => ({
           ...h,
           rules:
@@ -1389,8 +1383,6 @@ export function ForwardingPathsPage() {
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return paths.filter((p) => {
-      if (filter === "public" && p.exposure !== "public") return false;
-      if (filter === "internal" && p.exposure !== "internal") return false;
       if (filter === "pending" && !p.pendingChanges) return false;
       if (!q) return true;
       const hay = [
@@ -1537,24 +1529,7 @@ export function ForwardingPathsPage() {
                   placeholder="例如 DE→US 1 VLESS Reality"
                 />
               </div>
-              <div className="space-y-1.5">
-                <label className="text-sm font-medium" htmlFor="fp-exposure">
-                  开放范围
-                </label>
-                <ChoiceSelect
-                  id="fp-exposure"
-                  aria-label="开放范围"
-                  disabled={saveMutation.isPending}
-                  value={draft.exposure}
-                  onValueChange={(v) =>
-                    setDraft({ ...draft, exposure: (v || "public") as "public" | "internal" })
-                  }
-                  options={[
-                    { value: "public", label: "对外开放给终端用户（纳入订阅与线路）" },
-                    { value: "internal", label: "仅服务端内部转发（不对用户开放）" },
-                  ]}
-                />
-              </div>
+
             </div>
 
             <div className="flex items-center gap-2 pt-1">
@@ -1738,9 +1713,7 @@ export function ForwardingPathsPage() {
                     )}
                     {ep && effectiveIngresses.length === 1 && (
                       <p className="text-xs text-muted-foreground">
-                        {idx === 0 && draft.exposure === "public"
-                          ? "对外接入入口"
-                          : "本跳接入入口"}
+                        {idx === 0 ? "对外接入入口" : "本跳接入入口"}
                         ：{formatEffectiveIngressLabel(effectiveIngresses[0])}
                       </p>
                     )}
@@ -2181,14 +2154,6 @@ export function ForwardingPathsPage() {
                   options={[
                     { value: "all", label: `全部 (${paths.length})` },
                     {
-                      value: "public",
-                      label: `对外开放 (${paths.filter((p) => p.exposure === "public").length})`,
-                    },
-                    {
-                      value: "internal",
-                      label: `仅内部 (${paths.filter((p) => p.exposure === "internal").length})`,
-                    },
-                    {
                       value: "pending",
                       label: `待应用 (${paths.filter((p) => p.pendingChanges).length})`,
                     },
@@ -2219,9 +2184,6 @@ export function ForwardingPathsPage() {
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-medium">{r.name}</span>
-                      <Badge variant="outline" className="text-[11px]">
-                        {r.exposure === "public" ? "对外开放" : "仅内部"}
-                      </Badge>
                     </div>
                     {r.diagnostics.length > 0 && (
                       <p className="text-xs text-destructive">{r.diagnostics[0]}</p>
@@ -2236,32 +2198,29 @@ export function ForwardingPathsPage() {
               {
                 title: "对外地址",
                 render: (_, r) =>
-                  r.exposure === "public" && r.publicHost ? (
+                  r.publicHost ? (
                     <span className="font-mono text-xs">
                       {r.publicHost}:{r.publicPort}
                     </span>
                   ) : (
-                    <span className="text-xs text-muted-foreground">仅服务端内部</span>
+                    <span className="text-xs text-muted-foreground">—</span>
                   ),
               },
               {
                 title: "用户入口",
-                render: (_, r) =>
-                  r.exposure === "public" ? (
-                    <ActionButton
-                      variant="ghost"
-                      size="sm"
-                      leadingIcon={<Users className="size-3.5" aria-hidden="true" />}
-                      onClick={() => {
-                        setPrincipalsInitialAccountId("");
-                        setPrincipalsTargetId(r.id);
-                      }}
-                    >
-                      {r.principalCount} 个账号
-                    </ActionButton>
-                  ) : (
-                    <span className="text-xs text-muted-foreground">—</span>
-                  ),
+                render: (_, r) => (
+                  <ActionButton
+                    variant="ghost"
+                    size="sm"
+                    leadingIcon={<Users className="size-3.5" aria-hidden="true" />}
+                    onClick={() => {
+                      setPrincipalsInitialAccountId("");
+                      setPrincipalsTargetId(r.id);
+                    }}
+                  >
+                    {r.principalCount} 个账号
+                  </ActionButton>
+                ),
               },
               {
                 title: "状态",

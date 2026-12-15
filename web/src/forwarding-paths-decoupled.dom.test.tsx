@@ -72,7 +72,6 @@ it("renders shared-core routes, hides debug details by default, and confirms app
       revisionToken: "rev-1",
       name: "US 1 VLESS Reality",
       enabled: true,
-      exposure: "public",
       publicHost: "us1.example.com",
       publicPort: 11443,
       hops: [
@@ -104,7 +103,6 @@ it("renders shared-core routes, hides debug details by default, and confirms app
       revisionToken: "rev-2",
       name: "DE→US 1 Hysteria2",
       enabled: true,
-      exposure: "public",
       publicHost: "de1.example.com",
       publicPort: 18443,
       hops: [
@@ -163,14 +161,12 @@ it("renders shared-core routes, hides debug details by default, and confirms app
       {
         pathId: "path-us-vless",
         name: "US 1 VLESS Reality",
-        exposure: "public",
         change: "unchanged",
         principalCount: 5,
       },
       {
         pathId: "path-de-us",
         name: "DE→US 1 Hysteria2",
-        exposure: "public",
         change: "added",
         principalCount: 3,
       },
@@ -425,7 +421,6 @@ it("allows selecting principals listeners already used by other routes while blo
       revisionToken: "rev-1",
       name: "US Direct A",
       enabled: true,
-      exposure: "public",
       publicHost: "us1.example.com",
       publicPort: 11443,
       hops: [
@@ -457,7 +452,6 @@ it("allows selecting principals listeners already used by other routes while blo
       revisionToken: "rev-2",
       name: "US Internal Exclusive",
       enabled: true,
-      exposure: "internal",
       hops: [
         {
           kind: "managed",
@@ -558,7 +552,6 @@ it("selects (endpointId, ingressId) 2-tuples on both entry and transit hops with
           id: body.id,
           name: body.name,
           enabled: true,
-          exposure: "public",
           publicHost: "de-cdn.example.com",
           publicPort: 443,
           hops: [],
@@ -762,7 +755,6 @@ it("preserves complex exit rules and non-standard defaultAction across edits whi
     id: "path-complex",
     name: "Complex Exit Route",
     enabled: true,
-    exposure: "public",
     hops: [
       {
         kind: "managed",

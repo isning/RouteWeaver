@@ -10,10 +10,8 @@ import (
 )
 
 const (
-	ForwardingPathExposurePublic   = "public"
-	ForwardingPathExposureInternal = "internal"
-	PublishedHopManaged            = "managed"
-	PublishedHopConnector          = "connector"
+	PublishedHopManaged   = "managed"
+	PublishedHopConnector = "connector"
 )
 
 // ForwardingPath is a high-level, user-consumable (or internal) forwarding route
@@ -24,7 +22,6 @@ type ForwardingPath struct {
 	ID         string              `json:"id"`
 	Name       string              `json:"name"`
 	Enabled    bool                `json:"enabled"`
-	Exposure   string              `json:"exposure"`
 	PublicHost string              `json:"publicHost,omitempty"`
 	PublicPort int                 `json:"publicPort,omitempty"`
 	Hops       []ForwardingPathHop `json:"hops"`
@@ -141,13 +138,6 @@ func ValidateForwardingPath(p ForwardingPath) error {
 	if !ValidID(p.ID) || strings.TrimSpace(p.Name) == "" {
 		return fmt.Errorf("valid path id and name required")
 	}
-	exposure := p.Exposure
-	if exposure == "" {
-		exposure = ForwardingPathExposurePublic
-	}
-	if exposure != ForwardingPathExposurePublic && exposure != ForwardingPathExposureInternal {
-		return fmt.Errorf("unsupported forwarding path exposure %q", p.Exposure)
-	}
 	if len(p.Hops) == 0 || len(p.Hops) > 32 {
 		return fmt.Errorf("forwarding path requires between 1 and 32 hops")
 	}
@@ -196,13 +186,11 @@ func ValidateForwardingPath(p ForwardingPath) error {
 			return fmt.Errorf("hops[%d]: unsupported hop kind %q", i, hop.Kind)
 		}
 	}
-	if exposure == ForwardingPathExposurePublic {
-		if strings.TrimSpace(p.PublicHost) == "" || p.PublicPort < 1 || p.PublicPort > 65535 {
-			return fmt.Errorf("public forwarding path requires a valid publicHost and publicPort")
-		}
-		if err := ValidateConnection(Connection{Protocol: "socks", Host: p.PublicHost, Port: p.PublicPort}); err != nil {
-			return fmt.Errorf("invalid public address: %w", err)
-		}
+	if strings.TrimSpace(p.PublicHost) == "" || p.PublicPort < 1 || p.PublicPort > 65535 {
+		return fmt.Errorf("forwarding path requires a valid publicHost and publicPort")
+	}
+	if err := ValidateConnection(Connection{Protocol: "socks", Host: p.PublicHost, Port: p.PublicPort}); err != nil {
+		return fmt.Errorf("invalid public address: %w", err)
 	}
 	return nil
 }
@@ -221,7 +209,6 @@ func ForwardingPathRevision(p ForwardingPath, endpoints map[string]ManagedEndpoi
 		ID         string        `json:"id"`
 		Name       string        `json:"name"`
 		Enabled    bool          `json:"enabled"`
-		Exposure   string        `json:"exposure"`
 		PublicHost string        `json:"publicHost,omitempty"`
 		PublicPort int           `json:"publicPort,omitempty"`
 		Hops       []resolvedHop `json:"hops"`
@@ -229,7 +216,6 @@ func ForwardingPathRevision(p ForwardingPath, endpoints map[string]ManagedEndpoi
 		ID:         p.ID,
 		Name:       p.Name,
 		Enabled:    p.Enabled,
-		Exposure:   p.Exposure,
 		PublicHost: p.PublicHost,
 		PublicPort: p.PublicPort,
 		Hops:       make([]resolvedHop, 0, len(p.Hops)),

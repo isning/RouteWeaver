@@ -62,7 +62,6 @@ func TestEndpointIngressResolutionAndEdgeTLSProjection(t *testing.T) {
 		ID:         "path-ws-cdn",
 		Name:       "US WS CDN",
 		Enabled:    true,
-		Exposure:   domain.ForwardingPathExposurePublic,
 		PublicHost: conn.Host,
 		PublicPort: conn.Port,
 		Hops: []domain.ForwardingPathHop{{

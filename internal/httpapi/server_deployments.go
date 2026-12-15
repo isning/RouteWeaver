@@ -202,7 +202,6 @@ type endpointBoundRouteView struct {
 	ID        string `json:"id"`
 	Name      string `json:"name"`
 	Enabled   bool   `json:"enabled"`
-	Exposure  string `json:"exposure"`
 	HopCount  int    `json:"hopCount"`
 	HopIndex  int    `json:"hopIndex"`
 	ExitLabel string `json:"exitLabel"`
@@ -231,10 +230,6 @@ func (h *server) computeEndpointBoundRoutes(endpointNames map[string]string) map
 		var fp domain.ForwardingPath
 		if json.Unmarshal(raw, &fp) != nil || fp.ID == "" || len(fp.Hops) == 0 {
 			continue
-		}
-		exposure := fp.Exposure
-		if exposure == "" {
-			exposure = domain.ForwardingPathExposurePublic
 		}
 		pathName := fp.Name
 		if pathName == "" {
@@ -286,7 +281,6 @@ func (h *server) computeEndpointBoundRoutes(endpointNames map[string]string) map
 				ID:        fp.ID,
 				Name:      pathName,
 				Enabled:   fp.Enabled,
-				Exposure:  exposure,
 				HopCount:  len(fp.Hops),
 				HopIndex:  idx,
 				ExitLabel: exitLabel,

@@ -97,13 +97,11 @@ func TestMePlatformEntriesPreservesEntitledEntriesWithAccurateStatus(t *testing.
 		Connection: domain.Connection{Protocol: "vless", Host: "127.0.0.1", Port: 12444},
 	})
 	f.call(t, "POST", "forwarding-paths", map[string]any{
-		"id": "pub-live", "name": "Live Route", "enabled": true, "exposure": "public",
-		"publicHost": "127.0.0.1", "publicPort": 12443,
+		"id": "pub-live", "name": "Live Route", "enabled": true, "publicHost": "127.0.0.1", "publicPort": 12443,
 		"hops": []map[string]any{{"kind": "managed", "endpointId": "ep-live"}},
 	}, 200)
 	f.call(t, "POST", "forwarding-paths", map[string]any{
-		"id": "pub-pending", "name": "Pending Route", "enabled": true, "exposure": "public",
-		"publicHost": "127.0.0.1", "publicPort": 12444,
+		"id": "pub-pending", "name": "Pending Route", "enabled": true, "publicHost": "127.0.0.1", "publicPort": 12444,
 		"hops": []map[string]any{{"kind": "managed", "endpointId": "ep-pending"}},
 	}, 200)
 	for _, r := range []domain.Route{

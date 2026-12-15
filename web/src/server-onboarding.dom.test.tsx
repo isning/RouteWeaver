@@ -72,7 +72,6 @@ function mount({ listeners = [], phase = "unregistered", relatedPath = false, no
                     id: "path/setup",
                     name: "Saved setup path",
                     enabled: true,
-                    exposure: "public",
                     hopCount: 1,
                     hopIndex: 0,
                     exitLabel: "直连",

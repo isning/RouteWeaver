@@ -708,7 +708,6 @@ func (h *server) deployInstanceDeployments(w http.ResponseWriter, r *http.Reques
 					routeSyncWrites = append(routeSyncWrites, store.RecordWrite{Kind: "published-routes", ID: route.ID, Value: route})
 				}
 				if fp, ok := compiledByID[id].PathSnapshots[route.ID]; ok && fp.Enabled &&
-					(fp.Exposure == "" || fp.Exposure == domain.ForwardingPathExposurePublic) &&
 					(fp.PublicHost != route.PublicHost || fp.PublicPort != route.PublicPort) {
 					fp.PublicHost = route.PublicHost
 					fp.PublicPort = route.PublicPort

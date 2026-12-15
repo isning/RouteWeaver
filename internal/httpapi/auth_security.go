@@ -350,7 +350,7 @@ func (h *server) prepareUserTopologyStrip(targetID string, now time.Time) ([]sto
 		}
 		fp.UpdatedAt = now
 		writes = append(writes, store.RecordWrite{Kind: "forwarding-paths", ID: fp.ID, Value: fp})
-		if fp.Enabled && (fp.Exposure == "" || fp.Exposure == domain.ForwardingPathExposurePublic) {
+		if fp.Enabled {
 			var existingRouteRaw json.RawMessage
 			if err := h.s.Get("published-routes", fp.ID, &existingRouteRaw); err == nil {
 				compares = append(compares, store.RecordCompare{Kind: "published-routes", ID: fp.ID, Expected: existingRouteRaw})

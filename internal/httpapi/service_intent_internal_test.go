@@ -40,7 +40,6 @@ func TestInstanceDeploymentHeartbeatWriterFenceConflictNeverReturnsPolicyRefresh
 	if err := s.Put("forwarding-paths", routeID, domain.ForwardingPath{
 		ID:       routeID,
 		Name:     "Fence Path",
-		Exposure: domain.ForwardingPathExposurePublic,
 		Enabled:  true,
 	}); err != nil {
 		t.Fatal(err)
@@ -244,14 +243,12 @@ func TestPreparePublishedManifestExcludesDisabledForwardingPaths(t *testing.T) {
 	enabledPath := domain.ForwardingPath{
 		ID:       "fp-enabled",
 		Name:     "Enabled Path",
-		Exposure: domain.ForwardingPathExposurePublic,
 		Enabled:  true,
 		Hops:     []domain.ForwardingPathHop{{Kind: domain.PublishedHopManaged, EndpointID: ep.ID}},
 	}
 	disabledPath := domain.ForwardingPath{
 		ID:       "fp-disabled",
 		Name:     "Disabled Path",
-		Exposure: domain.ForwardingPathExposurePublic,
 		Enabled:  false,
 		Hops:     []domain.ForwardingPathHop{{Kind: domain.PublishedHopManaged, EndpointID: ep.ID}},
 	}

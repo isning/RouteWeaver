@@ -267,7 +267,6 @@ func TestAdminAccountCreateDisableResetAndCompleteDeletionHTTP(t *testing.T) {
 		ID:       "fp-purge-test",
 		Name:     "Purge Test Route",
 		Enabled:  true,
-		Exposure: domain.ForwardingPathExposurePublic,
 		Hops: []domain.ForwardingPathHop{
 			{
 				Kind:       domain.PublishedHopManaged,

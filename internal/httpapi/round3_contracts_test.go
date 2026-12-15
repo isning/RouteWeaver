@@ -56,7 +56,6 @@ func TestRound3StoppedServiceIntentPreservedAndCheckpointFrozenAndLiveHeadFeed(t
 		"id":         "fp-r3",
 		"name":       "Path R3",
 		"enabled":    true,
-		"exposure":   "public",
 		"publicHost": "127.0.0.1",
 		"publicPort": 11801,
 		"hops": []map[string]any{
@@ -381,7 +380,6 @@ func TestRound3MasqueAndForwardingPathInlineSecretsRedactedAndPreserved(t *testi
 		"id":         "fp-inline-sec",
 		"name":       "Inline Secret Path",
 		"enabled":    true,
-		"exposure":   "public",
 		"publicHost": "127.0.0.1",
 		"publicPort": 12801,
 		"hops": []map[string]any{
@@ -436,7 +434,6 @@ func TestRound3MasqueAndForwardingPathInlineSecretsRedactedAndPreserved(t *testi
 		"id":                      "fp-inline-sec",
 		"name":                    "Inline Secret Path Renamed",
 		"enabled":                 true,
-		"exposure":                "public",
 		"publicHost":              "127.0.0.1",
 		"publicPort":              12801,
 		"hops": []map[string]any{
@@ -535,7 +532,6 @@ func TestRound3SourceRefreshSynchronizesForwardingPathBalancersAndSkipsSynthetic
 		"id":         "fp-followed",
 		"name":       "Followed Path",
 		"enabled":    true,
-		"exposure":   "public",
 		"publicHost": "127.0.0.1",
 		"publicPort": 13801,
 		"hops": []map[string]any{{
