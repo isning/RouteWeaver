@@ -47,6 +47,15 @@ type Store struct {
 	liveAEAD             map[admissionLiveDomain]cipher.AEAD
 	liveLookupKey        map[admissionLiveDomain][]byte
 	mu                   sync.Mutex
+	supersededMu         sync.Mutex
+	supersededCache      map[string]supersededSweepEntry
+}
+
+type supersededSweepEntry struct {
+	activatedAt time.Time
+	budgetGen   int64
+	leaseGen    int64
+	nextExpiry  time.Time
 }
 
 func Open(path string, key []byte) (*Store, error) {

@@ -44,9 +44,7 @@ func budgetDigest(b admissionBudget) string {
 	return hex.EncodeToString(sum[:])
 }
 func (s *Store) AdmissionBudgetReviews(instance string, now time.Time) ([]AdmissionBudgetReview, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	tx, e := s.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+	tx, e := s.readDB().BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
 	if e != nil {
 		return nil, e
 	}
@@ -54,6 +52,18 @@ func (s *Store) AdmissionBudgetReviews(instance string, now time.Time) ([]Admiss
 	raw, e := s.listTx(tx, "entry-admission-leases")
 	if e != nil {
 		return nil, e
+	}
+	budgetRaws, e := s.listTx(tx, "admission-budgets")
+	if e != nil {
+		return nil, e
+	}
+	budgetsByID := make(map[string]admissionBudget, len(budgetRaws))
+	for _, br := range budgetRaws {
+		var b admissionBudget
+		if e = json.Unmarshal(br, &b); e != nil {
+			return nil, e
+		}
+		budgetsByID[b.LeaseID] = b
 	}
 	out := []AdmissionBudgetReview{}
 	for _, r := range raw {
@@ -64,11 +74,9 @@ func (s *Store) AdmissionBudgetReviews(instance string, now time.Time) ([]Admiss
 		if lease.Scope.InstanceID != instance {
 			continue
 		}
-		var b admissionBudget
-		if e = s.getTx(tx, "admission-budgets", lease.ID, &b); e == ErrNotFound {
+		b, ok := budgetsByID[lease.ID]
+		if !ok {
 			continue
-		} else if e != nil {
-			return nil, e
 		}
 		out = append(out, AdmissionBudgetReview{LeaseID: b.LeaseID, AccountID: b.AccountID, RouteID: b.RouteID, EntryID: lease.Binding.EntryID, SubjectID: lease.Binding.SubjectID, Scope: lease.Scope, Digest: budgetDigest(b), GrantedRaw: b.GrantedRaw, SettledRaw: b.SettledRaw, Finite: b.Finite, Closed: b.Closed, Unresolved: !b.Closed && !now.Before(b.ExpiresAt) && (!b.Finite || b.GrantedRaw > b.SettledRaw), ExpiresAt: b.ExpiresAt})
 	}
@@ -130,9 +138,31 @@ func (s *Store) ResolveAdmissionBudget(instance string, in AdmissionBudgetResolu
 // admission budgets on instance that were issued strictly before activatedAt
 // (the confirmed activation timestamp of the current ObservedConformant
 // runtime operation, proving the prior runtime process has terminated).
+func (s *Store) readAdmissionGenerationsRO() (budgetGen, leaseGen int64, ok bool) {
+	tx, err := s.readDB().BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return 0, 0, false
+	}
+	defer tx.Rollback()
+	bg, bClean, bErr := s.admissionLiveGenerationTx(tx, budgetLive)
+	lg, lClean, lErr := s.admissionLiveGenerationTx(tx, leaseLive)
+	if bErr != nil || lErr != nil || !bClean || !lClean {
+		return 0, 0, false
+	}
+	return bg, lg, true
+}
+
 func (s *Store) CloseSupersededInstanceBudgets(instance string, activatedAt, now time.Time) error {
 	if instance == "" || activatedAt.IsZero() || now.Before(activatedAt) {
 		return nil
+	}
+	if bg, lg, ok := s.readAdmissionGenerationsRO(); ok {
+		s.supersededMu.Lock()
+		cached, exists := s.supersededCache[instance]
+		s.supersededMu.Unlock()
+		if exists && cached.activatedAt.Equal(activatedAt) && cached.budgetGen == bg && cached.leaseGen == lg && (cached.nextExpiry.IsZero() || now.Before(cached.nextExpiry)) {
+			return nil
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -148,7 +178,19 @@ func (s *Store) CloseSupersededInstanceBudgets(instance string, activatedAt, now
 	if e != nil {
 		return e
 	}
+	rawBudgets, e := s.listTx(tx, "admission-budgets")
+	if e != nil {
+		return e
+	}
+	budgetsByID := make(map[string]admissionBudget, len(rawBudgets))
+	for _, br := range rawBudgets {
+		var b admissionBudget
+		if json.Unmarshal(br, &b) == nil {
+			budgetsByID[b.LeaseID] = b
+		}
+	}
 	changed := false
+	var nextExpiry time.Time
 	for _, r := range rawLeases {
 		var lease admissionLease
 		if json.Unmarshal(r, &lease) != nil {
@@ -157,17 +199,17 @@ func (s *Store) CloseSupersededInstanceBudgets(instance string, activatedAt, now
 		if lease.Scope.InstanceID != instance {
 			continue
 		}
-		var b admissionBudget
-		if err := s.getTx(tx, "admission-budgets", lease.ID, &b); err != nil {
-			if errors.Is(err, ErrNotFound) {
-				continue
-			}
-			return err
-		}
-		if b.Closed {
+		b, ok := budgetsByID[lease.ID]
+		if !ok || b.Closed {
 			continue
 		}
-		if !b.IssuedAt.Before(activatedAt) || now.Before(b.ExpiresAt) {
+		if !b.IssuedAt.Before(activatedAt) {
+			continue
+		}
+		if now.Before(b.ExpiresAt) {
+			if nextExpiry.IsZero() || b.ExpiresAt.Before(nextExpiry) {
+				nextExpiry = b.ExpiresAt
+			}
 			continue
 		}
 		req := AdmissionRequest{
@@ -193,8 +235,25 @@ func (s *Store) CloseSupersededInstanceBudgets(instance string, activatedAt, now
 		}
 		changed = true
 	}
-	if !changed {
-		return nil
+	bg, bClean, _ := s.admissionLiveGenerationTx(tx, budgetLive)
+	lg, lClean, _ := s.admissionLiveGenerationTx(tx, leaseLive)
+	if changed {
+		if err := tx.Commit(); err != nil {
+			return err
+		}
 	}
-	return tx.Commit()
+	if bClean && lClean {
+		s.supersededMu.Lock()
+		if s.supersededCache == nil {
+			s.supersededCache = map[string]supersededSweepEntry{}
+		}
+		s.supersededCache[instance] = supersededSweepEntry{
+			activatedAt: activatedAt,
+			budgetGen:   bg,
+			leaseGen:    lg,
+			nextExpiry:  nextExpiry,
+		}
+		s.supersededMu.Unlock()
+	}
+	return nil
 }

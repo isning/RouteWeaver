@@ -193,6 +193,45 @@ func (s *Store) listAdmissionCanonicalTx(tx *sql.Tx, d admissionLiveDomain) ([]s
 	}
 	return ids, values, rows.Err()
 }
+func (s *Store) readAdmissionLiveWindowRO(tx *sql.Tx, d admissionLiveDomain, account string, now time.Time) (*admissionLiveWindow, bool, error) {
+	_, clean, err := s.admissionLiveGenerationTx(tx, d)
+	if err != nil {
+		return nil, false, err
+	}
+	if !clean {
+		return nil, false, nil
+	}
+	marker, err := s.readAdmissionLiveRowTx(tx, d, "", true)
+	if err != nil {
+		return nil, false, err
+	}
+	if marker == nil || marker.Exceptional {
+		return nil, false, nil
+	}
+	w, err := s.readAdmissionLiveRowTx(tx, d, account, false)
+	if err != nil {
+		return nil, false, err
+	}
+	if w == nil || now.Before(w.Watermark) {
+		return nil, false, nil
+	}
+	for id, v := range w.Leases {
+		if !now.Before(v.ExpiresAt) {
+			delete(w.Leases, id)
+		}
+	}
+	for id, v := range w.Budgets {
+		if !now.Before(v.ExpiresAt) {
+			if w.Expired == math.MaxUint64 {
+				return nil, false, nil
+			}
+			w.Expired++
+			delete(w.Budgets, id)
+		}
+	}
+	w.Watermark = now
+	return w, true, nil
+}
 func (s *Store) admissionLiveWindowTx(tx *sql.Tx, d admissionLiveDomain, account string, now time.Time) (*admissionLiveWindow, error) {
 	_, clean, err := s.admissionLiveGenerationTx(tx, d)
 	if err != nil {

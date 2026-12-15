@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -259,16 +260,35 @@ func (s *Store) grantAdmissionBudget(tx *sql.Tx, binding EntryAdmissionBinding, 
 	return &ceiling, "", nil
 }
 func (s *Store) unresolvedBudgetHold(user string, now time.Time) (bool, error) {
+	if rtx, e := s.readDB().BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true}); e == nil {
+		w, ok, err := s.readAdmissionLiveWindowRO(rtx, budgetLive, user, now)
+		_ = rtx.Rollback()
+		if err == nil && ok {
+			return w.Expired > 0, nil
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	tx, e := s.db.Begin()
+	tx, e := s.beginWriteTx()
 	if e != nil {
 		return false, e
 	}
 	defer tx.Rollback()
-	return s.unresolvedBudgetHoldTx(tx, user, now)
+	hold, e := s.unresolvedBudgetHoldTx(tx, user, now)
+	if e != nil {
+		return false, e
+	}
+	if ce := tx.Commit(); ce != nil {
+		return false, ce
+	}
+	return hold, nil
 }
 func (s *Store) unresolvedBudgetHoldTx(tx *sql.Tx, user string, now time.Time) (bool, error) {
+	if w, e := s.admissionLiveWindowTx(tx, budgetLive, user, now); e == nil && w != nil {
+		return w.Expired > 0, nil
+	} else if e != nil {
+		return false, e
+	}
 	raw, e := s.listTx(tx, "admission-budgets")
 	if e != nil {
 		return false, e
