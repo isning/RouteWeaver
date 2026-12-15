@@ -976,7 +976,12 @@ func (h *server) saveForwardingPath(w http.ResponseWriter, r *http.Request) {
 			var bindings []TransitCredentialBinding
 			var issued []issuedTransitCredential
 			if len(epList) >= 2 {
-				act, b, recs, pErr := h.provisionPublishedTransit(&tempIR, route, epList, pr, defaultAction)
+				entryAction, entryErr := resolveForwardingPathTransitEntryAction(tempIR, epList, pr.SubjectID, defaultAction)
+				if entryErr != nil {
+					fail(w, 422, entryErr.Error())
+					return
+				}
+				act, b, recs, pErr := h.provisionPublishedTransit(&tempIR, route, epList, pr, entryAction)
 				if pErr != nil {
 					fail(w, 422, pErr.Error())
 					return
@@ -1679,7 +1684,12 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 			var transitRecords []issuedTransitCredential
 			if len(epList) >= 2 {
 				removeTransitBindings(&tempIR, previous.SubjectID, previous.TransitCredentials)
-				action, bindings, issued, err := h.provisionPublishedTransit(&tempIR, route, epList, principal, defaultAction)
+				entryAction, err := resolveForwardingPathTransitEntryAction(tempIR, epList, subjectID, defaultAction)
+				if err != nil {
+					fail(w, 422, err.Error())
+					return
+				}
+				action, bindings, issued, err := h.provisionPublishedTransit(&tempIR, route, epList, principal, entryAction)
 				if err != nil {
 					fail(w, 422, err.Error())
 					return

@@ -158,7 +158,7 @@ func routeActionAtEndpoint(ir domain.ServerDeploymentIR, endpoints []domain.Mana
 	if index == 0 && domain.IsManagedServerAdapter(program.Instance.AdapterID) || program.Listener.Authentication == "principals" && domain.IsManagedServerAdapter(program.Instance.AdapterID) {
 		shared, isolated := []domain.ServerConnector{}, []domain.ServerConnector{}
 		for _, connector := range connectors {
-			if !sameTransitEndpointOrIngress(connector.Connection, endpoints[index+1]) {
+			if !sameTransitEndpointOrIngress(connector.Connection, endpoints[index+1]) && !isHopConnectorForEndpoint(connector.ID, endpoints[index+1].ID) {
 				continue
 			}
 			if transitConnector(connector.ID) {
@@ -190,6 +190,13 @@ func routeActionAtEndpoint(ir domain.ServerDeploymentIR, endpoints []domain.Mana
 		return domain.ActionRef{}, fmt.Errorf("route hop has connectors but no selected next action")
 	}
 	return action, nil
+}
+
+func resolveForwardingPathTransitEntryAction(ir domain.ServerDeploymentIR, endpoints []domain.ManagedEndpoint, subjectID string, defaultAction domain.ActionRef) (domain.ActionRef, error) {
+	if defaultAction.Kind == "forward" && defaultAction.Ref != "" {
+		return defaultAction, nil
+	}
+	return routeActionAtEndpoint(ir, endpoints, 0, subjectID)
 }
 
 func transitConnectorID(subjectID, endpointID string) string {
@@ -337,7 +344,7 @@ func provisionTransitBinding(ir *domain.ServerDeploymentIR, route domain.Publish
 	if transitConnector(entry.Connectors[connectorIndex].ID) {
 		sharedIndex := -1
 		for i := range entry.Connectors {
-			if !transitConnector(entry.Connectors[i].ID) && sameTransitEndpointOrIngress(entry.Connectors[i].Connection, target) {
+			if !transitConnector(entry.Connectors[i].ID) && (sameTransitEndpointOrIngress(entry.Connectors[i].Connection, target) || isHopConnectorForEndpoint(entry.Connectors[i].ID, target.ID)) {
 				if sharedIndex >= 0 {
 					return entryAction, nil, nil, fmt.Errorf("transit path has ambiguous shared connector templates")
 				}

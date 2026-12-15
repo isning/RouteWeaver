@@ -415,7 +415,11 @@ func (h *server) planOutputAttribution(owner string, candidate Output, existing 
 			var transitBindings []TransitCredentialBinding
 			var transitRecords []issuedTransitCredential
 			if len(target.epList) >= 2 {
-				action, bindings, issued, err := h.provisionPublishedTransit(&tempIR, target.route, target.epList, principal, defaultAction)
+				entryAction, err := resolveForwardingPathTransitEntryAction(tempIR, target.epList, subjectID, defaultAction)
+				if err != nil {
+					return nil, err
+				}
+				action, bindings, issued, err := h.provisionPublishedTransit(&tempIR, target.route, target.epList, principal, entryAction)
 				if err != nil {
 					return nil, err
 				}

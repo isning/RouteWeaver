@@ -212,3 +212,155 @@ func TestUsernameTransitReprovisionAndRelayAttributionClaimRefresh(t *testing.T)
 		t.Fatalf("expected output-attribution-claims record for transit relay hop %s after PUT /api/forwarding-paths/fp-socks-multi", epRelay2.ID)
 	}
 }
+
+func TestOutputPublishSucceedsWhenTransitPathEntryDefaultActionIsReject(t *testing.T) {
+	s, srv := makeServer(t)
+	admin := operatorClient()
+	user := inviteClient(t, s, srv, "user-transit-reject")
+
+	mustPostAdmin := func(path string, body any) {
+		t.Helper()
+		c, _, r := req(t, admin, "POST", srv.URL+"/api/"+path, "", body)
+		if c != 200 && c != 201 {
+			t.Fatalf("POST /api/%s failed: %d %s", path, c, r)
+		}
+	}
+
+	host := domain.Host{ID: "host-rj-entry", Name: "Entry Host", Address: "127.0.0.1"}
+	instEntry := domain.CoreInstance{ID: "core-rj-entry", Name: "Entry Core", HostID: host.ID, AdapterID: render.ServerAdapterManagedSingBox, Version: render.ManagedSingBoxVersion}
+	instRelay := domain.CoreInstance{ID: "core-rj-relay", Name: "Relay Core", HostID: host.ID, AdapterID: render.ServerAdapterManagedSingBox, Version: render.ManagedSingBoxVersion}
+	mustPostAdmin("hosts", host)
+	for _, inst := range []domain.CoreInstance{instEntry, instRelay} {
+		mustPostAdmin("core-instances", inst)
+		mustPostAdmin("agent/enrollments", map[string]any{
+			"nodeId":     host.ID,
+			"instanceId": inst.ID,
+			"expiresAt":  time.Now().UTC().Add(24 * time.Hour),
+		})
+	}
+
+	ssKey := "AAAAAAAAAAAAAAAAAAAAAA=="
+	epEntry := domain.ManagedEndpoint{
+		ID:             "ep-rj-entry",
+		Name:           "Entry VLESS",
+		InstanceID:     instEntry.ID,
+		Authentication: "principals",
+		Connection:     domain.Connection{Protocol: "vless", Host: "0.0.0.0", Port: 29101},
+	}
+	epRelay := domain.ManagedEndpoint{
+		ID:             "ep-rj-relay",
+		Name:           "Relay SS2022",
+		InstanceID:     instRelay.ID,
+		Authentication: "principals",
+		Connection:     domain.Connection{Protocol: "shadowsocks", Host: "0.0.0.0", Port: 29102, Method: "2022-blake3-aes-128-gcm", Password: ssKey},
+	}
+	for _, ep := range []domain.ManagedEndpoint{epEntry, epRelay} {
+		mustPostAdmin("managed-endpoints", ep)
+	}
+
+	mustPostAdmin("forwarding-paths", map[string]any{
+		"id":         "fp-rj-transit",
+		"name":       "DE->US Transit",
+		"enabled":    true,
+		"exposure":   "public",
+		"publicHost": "127.0.0.1",
+		"publicPort": 29101,
+		"hops": []map[string]any{
+			{"kind": "managed", "endpointId": epEntry.ID, "defaultAction": map[string]any{"kind": "reject"}},
+			{"kind": "managed", "endpointId": epRelay.ID},
+		},
+	})
+
+	plan := service.Plan{
+		ID:         "rj-service",
+		Name:       "Reject Transit Service",
+		QuotaBytes: 1 << 20,
+		RouteIDs:   []string{"fp-rj-transit"},
+		Cycle:      service.CyclePolicy{Mode: "none", Timezone: "UTC+8"},
+	}
+	mustPostAdmin("services", plan)
+	if code, _, raw := req(t, admin, "PUT", srv.URL+"/api/users/"+user.id+"/entitlement", "", service.Entitlement{ServiceID: plan.ID, Cycle: plan.Cycle}); code != 200 {
+		t.Fatalf("PUT entitlement failed: %d %s", code, raw)
+	}
+
+	deployAndObserve := func(opID string) {
+		t.Helper()
+		fps := map[string]string{}
+		for _, id := range []string{instEntry.ID, instRelay.ID} {
+			c, prev, r := req(t, admin, "GET", srv.URL+"/api/instance-deployments/"+id+"/preview", "", nil)
+			if c != 200 {
+				t.Fatalf("preview %s failed: %d %s", id, c, r)
+			}
+			fps[id], _ = prev["fingerprint"].(string)
+		}
+		if c, _, r := req(t, admin, "POST", srv.URL+"/api/instance-deployments/deploy", "", map[string]any{
+			"operationId":          opID,
+			"leaseSeconds":         300,
+			"accessAllowed":        true,
+			"quotaCertain":         true,
+			"expectedFingerprints": fps,
+		}); c != 200 {
+			t.Fatalf("deploy %s failed: %d %s", opID, c, r)
+		}
+		for _, id := range []string{instEntry.ID, instRelay.ID} {
+			var d controlprotocol.Desired
+			if err := s.Get("agent-desired", id, &d); err != nil {
+				t.Fatal(err)
+			}
+			identity := d.Identity()
+			if err := s.Put("agent-observations", id, controlprotocol.State{
+				HighestAccepted: d.Generation,
+				Desired:         &identity,
+				Phase:           controlprotocol.ObservedConformant,
+				NativeChecked:   true,
+				Observed: &controlprotocol.Observation{
+					Identity:   identity,
+					Known:      true,
+					Quiescent:  true,
+					ObservedAt: time.Now().UTC(),
+				},
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	mustPostAdmin("forwarding-paths/fp-rj-transit/principals", map[string]any{
+		"accountId":         user.id,
+		"entryId":           "grant-rj-base",
+		"credentialVersion": "v1",
+	})
+	deployAndObserve("deploy-rj-1")
+
+	prof := httpapi.Profile{
+		ID:               "prof-rj",
+		Name:             "Transit Reject Profile",
+		Target:           render.Target{AdapterID: "mihomo", Version: render.MihomoVersion},
+		Mode:             render.FullConfig,
+		PlatformEntryIDs: []string{"grant-rj-base"},
+		IR:               domain.ClientProfileIR{SchemaVersion: "1.0", DefaultAction: domain.ActionRef{Kind: "endpoint", Ref: "grant-rj-base"}},
+	}
+	if code, _, raw := req(t, user.c, "POST", srv.URL+"/api/me/profiles", user.csrf, prof); code != 200 {
+		t.Fatalf("create profile failed: %d %s", code, raw)
+	}
+	if code, _, raw := req(t, user.c, "POST", srv.URL+"/api/me/outputs", user.csrf, map[string]string{
+		"id":        "out-rj",
+		"name":      "Transit Sub",
+		"profileId": "prof-rj",
+	}); code != 201 {
+		t.Fatalf("create output failed: %d %s", code, raw)
+	}
+	deployAndObserve("deploy-rj-2")
+
+	prof.Name = "Transit Reject Profile Updated"
+	if code, _, raw := req(t, user.c, "PUT", srv.URL+"/api/me/profiles/prof-rj", user.csrf, prof); code != 200 {
+		t.Fatalf("update profile failed: %d %s", code, raw)
+	}
+	code, preview, raw := req(t, user.c, "POST", srv.URL+"/api/me/profiles/prof-rj/preview", user.csrf, map[string]any{"outputId": "out-rj"})
+	if code != 200 {
+		t.Fatalf("preview output failed: %d %s", code, raw)
+	}
+	if code, _, raw = req(t, user.c, "POST", srv.URL+"/api/me/outputs/out-rj/publish", user.csrf, map[string]any{"previewDigest": preview["previewDigest"]}); code != 200 {
+		t.Fatalf("explicit /publish on reject-default transit path failed: %d %s", code, raw)
+	}
+}

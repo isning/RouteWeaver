@@ -107,9 +107,11 @@ func TestGlobalMihomoTemplateSubStoreRoutingAndNoResolveInvariants(t *testing.T)
 		"DOMAIN-SUFFIX,copilot.microsoft.com,Microsoft Copilot",
 		"DOMAIN,edgeservices.bing.com,Microsoft Copilot",
 		"DOMAIN-SUFFIX,truthsocial.com,Truth Social",
-		"地区 · US",
-		"地区 · UK",
-		"地区 · DE",
+		"🇺🇸 美国",
+		"🇬🇧 英国",
+		"🇩🇪 德国",
+		"https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/",
+		"\"respect-rules\": true",
 	} {
 		if !strings.Contains(content, expected) {
 			t.Fatalf("expected %q in rendered Mihomo config", expected)
@@ -118,6 +120,8 @@ func TestGlobalMihomoTemplateSubStoreRoutingAndNoResolveInvariants(t *testing.T)
 	for _, forbidden := range []string{
 		"rs-openai,OpenAI,no-resolve",
 		"rs-cn-ip,DIRECT,no-resolve",
+		"🇭🇰 香港",
+		"🇯🇵 日本",
 	} {
 		if strings.Contains(content, forbidden) {
 			t.Fatalf("unexpected %q in rendered Mihomo config", forbidden)

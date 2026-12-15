@@ -7,27 +7,27 @@
     "resourceSlots": [
       {
         "id": "openai",
-        "name": "OpenAI (openai.mrs)"
+        "name": "OpenAI (openai)"
       },
       {
         "id": "gemini",
-        "name": "Google Gemini (google-gemini.mrs)"
+        "name": "Google Gemini (google-gemini)"
       },
       {
         "id": "claude",
-        "name": "Anthropic Claude (anthropic.mrs)"
+        "name": "Anthropic Claude (anthropic)"
       },
       {
         "id": "copilot",
-        "name": "GitHub Copilot (github-copilot.mrs)"
+        "name": "GitHub Copilot (github-copilot)"
       },
       {
         "id": "perplexity",
-        "name": "Perplexity (perplexity.mrs)"
+        "name": "Perplexity (perplexity)"
       },
       {
         "id": "grok",
-        "name": "xAI Grok (xai.mrs)"
+        "name": "xAI Grok (xai)"
       },
       {
         "id": "private-ip",
@@ -43,7 +43,7 @@
       },
       {
         "id": "static",
-        "name": "静态资源 / CDN (StaticResources)"
+        "name": "静态资源 / CDN (jsdelivr)"
       },
       {
         "id": "crypto",
@@ -111,15 +111,15 @@
       },
       {
         "id": "weibo",
-        "name": "新浪微博 (Weibo)"
+        "name": "新浪微博 (sina)"
       },
       {
         "id": "ehentai",
-        "name": "E-Hentai (EHentai)"
+        "name": "E-Hentai (ehentai)"
       },
       {
         "id": "tiktok",
-        "name": "TikTok (TikTok)"
+        "name": "TikTok (tiktok)"
       },
       {
         "id": "apple",
@@ -144,27 +144,6 @@
     ],
     "groups": [
       {
-        "id": "auto",
-        "name": "自动选择",
-        "kind": "url-test",
-        "intervalSeconds": 300,
-        "toleranceMs": 50,
-        "members": []
-      },
-      {
-        "id": "fallback",
-        "name": "故障转移",
-        "kind": "fallback",
-        "intervalSeconds": 300,
-        "members": []
-      },
-      {
-        "id": "manual",
-        "name": "手动选择",
-        "kind": "manual",
-        "members": []
-      },
-      {
         "id": "proxy",
         "name": "选择代理",
         "kind": "manual",
@@ -183,8 +162,487 @@
           },
           {
             "kind": "direct"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-hk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tw"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-jp"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-sg"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-us"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-uk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-de"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-kr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ca"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-fr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-nl"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-au"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-in"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ru"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ar"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-br"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ch"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-se"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-it"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-es"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-my"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-th"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-vn"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ph"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-id"
           }
-        ]
+        ],
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Proxy.png"
+      },
+      {
+        "id": "auto",
+        "name": "自动选择",
+        "kind": "url-test",
+        "members": [],
+        "dynamic": {
+          "namePattern": ".*"
+        },
+        "emptyFallback": "direct",
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Auto.png",
+        "intervalSeconds": 300,
+        "toleranceMs": 50
+      },
+      {
+        "id": "fallback",
+        "name": "故障转移",
+        "kind": "fallback",
+        "members": [],
+        "dynamic": {
+          "namePattern": ".*"
+        },
+        "emptyFallback": "direct",
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Available.png",
+        "intervalSeconds": 300
+      },
+      {
+        "id": "manual",
+        "name": "手动选择",
+        "kind": "manual",
+        "members": [],
+        "dynamic": {
+          "namePattern": ".*"
+        },
+        "emptyFallback": "direct",
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Global.png"
+      },
+      {
+        "id": "reg-hk",
+        "name": "🇭🇰 香港",
+        "kind": "url-test",
+        "members": [],
+        "dynamic": {
+          "namePattern": "(?i)(?:^|->\\s*)(?:🇭🇰|HK(?:\\s|$)|Hong\\s*Kong|香港)"
+        },
+        "emptyFallback": "omit",
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Hong_Kong.png",
+        "intervalSeconds": 300,
+        "toleranceMs": 50
+      },
+      {
+        "id": "reg-tw",
+        "name": "🇹🇼 台湾",
+        "kind": "url-test",
+        "members": [],
+        "dynamic": {
+          "namePattern": "(?i)(?:^|->\\s*)(?:🇹🇼|TW(?:\\s|$)|Taiwan|台湾|台北)"
+        },
+        "emptyFallback": "omit",
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Taiwan.png",
+        "intervalSeconds": 300,
+        "toleranceMs": 50
+      },
+      {
+        "id": "reg-jp",
+        "name": "🇯🇵 日本",
+        "kind": "url-test",
+        "members": [],
+        "dynamic": {
+          "namePattern": "(?i)(?:^|->\\s*)(?:🇯🇵|JP(?:\\s|$)|Japan|Tokyo|Osaka|日本|东京|大阪)"
+        },
+        "emptyFallback": "omit",
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Japan.png",
+        "intervalSeconds": 300,
+        "toleranceMs": 50
+      },
+      {
+        "id": "reg-sg",
+        "name": "🇸🇬 新加坡",
+        "kind": "url-test",
+        "members": [],
+        "dynamic": {
+          "namePattern": "(?i)(?:^|->\\s*)(?:🇸🇬|SG(?:\\s|$)|Singapore|新加坡|狮城)"
+        },
+        "emptyFallback": "omit",
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Singapore.png",
+        "intervalSeconds": 300,
+        "toleranceMs": 50
+      },
+      {
+        "id": "reg-us",
+        "name": "🇺🇸 美国",
+        "kind": "url-test",
+        "members": [],
+        "dynamic": {
+          "namePattern": "(?i)(?:^|->\\s*)(?:🇺🇸|US(?:\\s|$)|United\\s*States|America|美国)"
+        },
+        "emptyFallback": "omit",
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/United_States.png",
+        "intervalSeconds": 300,
+        "toleranceMs": 50
+      },
+      {
+        "id": "reg-uk",
+        "name": "🇬🇧 英国",
+        "kind": "url-test",
+        "members": [],
+        "dynamic": {
+          "namePattern": "(?i)(?:^|->\\s*)(?:🇬🇧|UK(?:\\s|$)|United\\s*Kingdom|Britain|London|英国)"
+        },
+        "emptyFallback": "omit",
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/United_Kingdom.png",
+        "intervalSeconds": 300,
+        "toleranceMs": 50
+      },
+      {
+        "id": "reg-de",
+        "name": "🇩🇪 德国",
+        "kind": "url-test",
+        "members": [],
+        "dynamic": {
+          "namePattern": "(?i)(?:^|->\\s*)(?:🇩🇪|DE\\s+[A-Z0-9]|Germany|Frankfurt|德国)"
+        },
+        "emptyFallback": "omit",
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Germany.png",
+        "intervalSeconds": 300,
+        "toleranceMs": 50
+      },
+      {
+        "id": "reg-kr",
+        "name": "🇰🇷 韩国",
+        "kind": "url-test",
+        "members": [],
+        "dynamic": {
+          "namePattern": "(?i)(?:^|->\\s*)(?:🇰🇷|KR(?:\\s|$)|Korea|Seoul|韩国|首尔)"
+        },
+        "emptyFallback": "omit",
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Korea.png",
+        "intervalSeconds": 300,
+        "toleranceMs": 50
+      },
+      {
+        "id": "reg-ca",
+        "name": "🇨🇦 加拿大",
+        "kind": "url-test",
+        "members": [],
+        "dynamic": {
+          "namePattern": "(?i)(?:^|->\\s*)(?:🇨🇦|CA(?:\\s|$)|Canada|加拿大)"
+        },
+        "emptyFallback": "omit",
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Canada.png",
+        "intervalSeconds": 300,
+        "toleranceMs": 50
+      },
+      {
+        "id": "reg-fr",
+        "name": "🇫🇷 法国",
+        "kind": "url-test",
+        "members": [],
+        "dynamic": {
+          "namePattern": "(?i)(?:^|->\\s*)(?:🇫🇷|FR(?:\\s|$)|France|Paris|法国)"
+        },
+        "emptyFallback": "omit",
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/France.png",
+        "intervalSeconds": 300,
+        "toleranceMs": 50
+      },
+      {
+        "id": "reg-nl",
+        "name": "🇳🇱 荷兰",
+        "kind": "url-test",
+        "members": [],
+        "dynamic": {
+          "namePattern": "(?i)(?:^|->\\s*)(?:🇳🇱|NL(?:\\s|$)|Netherlands|Amsterdam|荷兰)"
+        },
+        "emptyFallback": "omit",
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Netherlands.png",
+        "intervalSeconds": 300,
+        "toleranceMs": 50
+      },
+      {
+        "id": "reg-au",
+        "name": "🇦🇺 澳大利亚",
+        "kind": "url-test",
+        "members": [],
+        "dynamic": {
+          "namePattern": "(?i)(?:^|->\\s*)(?:🇦🇺|AU(?:\\s|$)|Australia|Sydney|澳大利亚|澳洲)"
+        },
+        "emptyFallback": "omit",
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Australia.png",
+        "intervalSeconds": 300,
+        "toleranceMs": 50
+      },
+      {
+        "id": "reg-in",
+        "name": "🇮🇳 印度",
+        "kind": "url-test",
+        "members": [],
+        "dynamic": {
+          "namePattern": "(?i)(?:^|->\\s*)(?:🇮🇳|IN(?:\\s|$)|India|印度)"
+        },
+        "emptyFallback": "omit",
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/India.png",
+        "intervalSeconds": 300,
+        "toleranceMs": 50
+      },
+      {
+        "id": "reg-ru",
+        "name": "🇷🇺 俄罗斯",
+        "kind": "url-test",
+        "members": [],
+        "dynamic": {
+          "namePattern": "(?i)(?:^|->\\s*)(?:🇷🇺|RU(?:\\s|$)|Russia|俄罗斯)"
+        },
+        "emptyFallback": "omit",
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Russia.png",
+        "intervalSeconds": 300,
+        "toleranceMs": 50
+      },
+      {
+        "id": "reg-tr",
+        "name": "🇹🇷 土耳其",
+        "kind": "url-test",
+        "members": [],
+        "dynamic": {
+          "namePattern": "(?i)(?:^|->\\s*)(?:🇹🇷|TR(?:\\s|$)|Turkey|Türkiye|土耳其)"
+        },
+        "emptyFallback": "omit",
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Turkey.png",
+        "intervalSeconds": 300,
+        "toleranceMs": 50
+      },
+      {
+        "id": "reg-ar",
+        "name": "🇦🇷 阿根廷",
+        "kind": "url-test",
+        "members": [],
+        "dynamic": {
+          "namePattern": "(?i)(?:^|->\\s*)(?:🇦🇷|AR(?:\\s|$)|Argentina|阿根廷)"
+        },
+        "emptyFallback": "omit",
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Argentina.png",
+        "intervalSeconds": 300,
+        "toleranceMs": 50
+      },
+      {
+        "id": "reg-br",
+        "name": "🇧🇷 巴西",
+        "kind": "url-test",
+        "members": [],
+        "dynamic": {
+          "namePattern": "(?i)(?:^|->\\s*)(?:🇧🇷|BR(?:\\s|$)|Brazil|巴西)"
+        },
+        "emptyFallback": "omit",
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Brazil.png",
+        "intervalSeconds": 300,
+        "toleranceMs": 50
+      },
+      {
+        "id": "reg-ch",
+        "name": "🇨🇭 瑞士",
+        "kind": "url-test",
+        "members": [],
+        "dynamic": {
+          "namePattern": "(?i)(?:^|->\\s*)(?:🇨🇭|CH(?:\\s|$)|Switzerland|Zurich|瑞士)"
+        },
+        "emptyFallback": "omit",
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Switzerland.png",
+        "intervalSeconds": 300,
+        "toleranceMs": 50
+      },
+      {
+        "id": "reg-se",
+        "name": "🇸🇪 瑞典",
+        "kind": "url-test",
+        "members": [],
+        "dynamic": {
+          "namePattern": "(?i)(?:^|->\\s*)(?:🇸🇪|SE(?:\\s|$)|Sweden|瑞典)"
+        },
+        "emptyFallback": "omit",
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Sweden.png",
+        "intervalSeconds": 300,
+        "toleranceMs": 50
+      },
+      {
+        "id": "reg-it",
+        "name": "🇮🇹 意大利",
+        "kind": "url-test",
+        "members": [],
+        "dynamic": {
+          "namePattern": "(?i)(?:^|->\\s*)(?:🇮🇹|IT(?:\\s|$)|Italy|意大利)"
+        },
+        "emptyFallback": "omit",
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Italy.png",
+        "intervalSeconds": 300,
+        "toleranceMs": 50
+      },
+      {
+        "id": "reg-es",
+        "name": "🇪🇸 西班牙",
+        "kind": "url-test",
+        "members": [],
+        "dynamic": {
+          "namePattern": "(?i)(?:^|->\\s*)(?:🇪🇸|ES(?:\\s|$)|Spain|西班牙)"
+        },
+        "emptyFallback": "omit",
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Spain.png",
+        "intervalSeconds": 300,
+        "toleranceMs": 50
+      },
+      {
+        "id": "reg-my",
+        "name": "🇲🇾 马来西亚",
+        "kind": "url-test",
+        "members": [],
+        "dynamic": {
+          "namePattern": "(?i)(?:^|->\\s*)(?:🇲🇾|MY(?:\\s|$)|Malaysia|马来西亚)"
+        },
+        "emptyFallback": "omit",
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Malaysia.png",
+        "intervalSeconds": 300,
+        "toleranceMs": 50
+      },
+      {
+        "id": "reg-th",
+        "name": "🇹🇭 泰国",
+        "kind": "url-test",
+        "members": [],
+        "dynamic": {
+          "namePattern": "(?i)(?:^|->\\s*)(?:🇹🇭|TH(?:\\s|$)|Thailand|泰国)"
+        },
+        "emptyFallback": "omit",
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Thailand.png",
+        "intervalSeconds": 300,
+        "toleranceMs": 50
+      },
+      {
+        "id": "reg-vn",
+        "name": "🇻🇳 越南",
+        "kind": "url-test",
+        "members": [],
+        "dynamic": {
+          "namePattern": "(?i)(?:^|->\\s*)(?:🇻🇳|VN(?:\\s|$)|Vietnam|越南)"
+        },
+        "emptyFallback": "omit",
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Vietnam.png",
+        "intervalSeconds": 300,
+        "toleranceMs": 50
+      },
+      {
+        "id": "reg-ph",
+        "name": "🇵🇭 菲律宾",
+        "kind": "url-test",
+        "members": [],
+        "dynamic": {
+          "namePattern": "(?i)(?:^|->\\s*)(?:🇵🇭|PH(?:\\s|$)|Philippines|菲律宾)"
+        },
+        "emptyFallback": "omit",
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Philippines.png",
+        "intervalSeconds": 300,
+        "toleranceMs": 50
+      },
+      {
+        "id": "reg-id",
+        "name": "🇮🇩 印度尼西亚",
+        "kind": "url-test",
+        "members": [],
+        "dynamic": {
+          "namePattern": "(?i)(?:^|->\\s*)(?:🇮🇩|ID(?:\\s|$)|Indonesia|印度尼西亚|印尼)"
+        },
+        "emptyFallback": "omit",
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Indonesia.png",
+        "intervalSeconds": 300,
+        "toleranceMs": 50
       },
       {
         "id": "static",
@@ -201,8 +659,113 @@
           },
           {
             "kind": "direct"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-hk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tw"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-jp"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-sg"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-us"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-uk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-de"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-kr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ca"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-fr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-nl"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-au"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-in"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ru"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ar"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-br"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ch"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-se"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-it"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-es"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-my"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-th"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-vn"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ph"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-id"
           }
-        ]
+        ],
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Static.png"
       },
       {
         "id": "ai",
@@ -219,368 +782,113 @@
           },
           {
             "kind": "direct"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-hk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tw"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-jp"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-sg"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-us"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-uk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-de"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-kr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ca"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-fr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-nl"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-au"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-in"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ru"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ar"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-br"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ch"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-se"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-it"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-es"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-my"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-th"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-vn"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ph"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-id"
           }
-        ]
-      },
-      {
-        "id": "crypto",
-        "name": "加密货币",
-        "kind": "manual",
-        "members": [
-          {
-            "kind": "group",
-            "ref": "proxy"
-          },
-          {
-            "kind": "group",
-            "ref": "manual"
-          },
-          {
-            "kind": "direct"
-          }
-        ]
-      },
-      {
-        "id": "finance",
-        "name": "金融服务",
-        "kind": "manual",
-        "members": [
-          {
-            "kind": "direct"
-          },
-          {
-            "kind": "group",
-            "ref": "proxy"
-          },
-          {
-            "kind": "group",
-            "ref": "manual"
-          }
-        ]
-      },
-      {
-        "id": "apple",
-        "name": "苹果服务",
-        "kind": "manual",
-        "members": [
-          {
-            "kind": "group",
-            "ref": "proxy"
-          },
-          {
-            "kind": "group",
-            "ref": "manual"
-          },
-          {
-            "kind": "direct"
-          }
-        ]
-      },
-      {
-        "id": "google",
-        "name": "谷歌服务",
-        "kind": "manual",
-        "members": [
-          {
-            "kind": "group",
-            "ref": "proxy"
-          },
-          {
-            "kind": "group",
-            "ref": "manual"
-          },
-          {
-            "kind": "direct"
-          }
-        ]
-      },
-      {
-        "id": "microsoft",
-        "name": "微软服务",
-        "kind": "manual",
-        "members": [
-          {
-            "kind": "group",
-            "ref": "proxy"
-          },
-          {
-            "kind": "group",
-            "ref": "manual"
-          },
-          {
-            "kind": "direct"
-          }
-        ]
-      },
-      {
-        "id": "xbox",
-        "name": "Xbox",
-        "kind": "manual",
-        "members": [
-          {
-            "kind": "group",
-            "ref": "proxy"
-          },
-          {
-            "kind": "group",
-            "ref": "manual"
-          },
-          {
-            "kind": "direct"
-          }
-        ]
-      },
-      {
-        "id": "github",
-        "name": "Github",
-        "kind": "manual",
-        "members": [
-          {
-            "kind": "group",
-            "ref": "proxy"
-          },
-          {
-            "kind": "group",
-            "ref": "manual"
-          },
-          {
-            "kind": "direct"
-          }
-        ]
-      },
-      {
-        "id": "bilibili",
-        "name": "哔哩哔哩",
-        "kind": "manual",
-        "members": [
-          {
-            "kind": "direct"
-          },
-          {
-            "kind": "group",
-            "ref": "proxy"
-          },
-          {
-            "kind": "group",
-            "ref": "manual"
-          }
-        ]
-      },
-      {
-        "id": "bahamut",
-        "name": "巴哈姆特",
-        "kind": "manual",
-        "members": [
-          {
-            "kind": "group",
-            "ref": "proxy"
-          },
-          {
-            "kind": "group",
-            "ref": "manual"
-          },
-          {
-            "kind": "direct"
-          }
-        ]
-      },
-      {
-        "id": "youtube",
-        "name": "Youtube",
-        "kind": "manual",
-        "members": [
-          {
-            "kind": "group",
-            "ref": "proxy"
-          },
-          {
-            "kind": "group",
-            "ref": "manual"
-          },
-          {
-            "kind": "direct"
-          }
-        ]
-      },
-      {
-        "id": "twitch",
-        "name": "Twitch",
-        "kind": "manual",
-        "members": [
-          {
-            "kind": "group",
-            "ref": "proxy"
-          },
-          {
-            "kind": "group",
-            "ref": "manual"
-          },
-          {
-            "kind": "direct"
-          }
-        ]
-      },
-      {
-        "id": "netflix",
-        "name": "Netflix",
-        "kind": "manual",
-        "members": [
-          {
-            "kind": "group",
-            "ref": "proxy"
-          },
-          {
-            "kind": "group",
-            "ref": "manual"
-          },
-          {
-            "kind": "direct"
-          }
-        ]
-      },
-      {
-        "id": "tiktok",
-        "name": "TikTok",
-        "kind": "manual",
-        "members": [
-          {
-            "kind": "group",
-            "ref": "proxy"
-          },
-          {
-            "kind": "group",
-            "ref": "manual"
-          },
-          {
-            "kind": "direct"
-          }
-        ]
-      },
-      {
-        "id": "spotify",
-        "name": "Spotify",
-        "kind": "manual",
-        "members": [
-          {
-            "kind": "group",
-            "ref": "proxy"
-          },
-          {
-            "kind": "group",
-            "ref": "manual"
-          },
-          {
-            "kind": "direct"
-          }
-        ]
-      },
-      {
-        "id": "telegram",
-        "name": "Telegram",
-        "kind": "manual",
-        "members": [
-          {
-            "kind": "group",
-            "ref": "proxy"
-          },
-          {
-            "kind": "group",
-            "ref": "manual"
-          },
-          {
-            "kind": "direct"
-          }
-        ]
-      },
-      {
-        "id": "twitter",
-        "name": "Twitter",
-        "kind": "manual",
-        "members": [
-          {
-            "kind": "group",
-            "ref": "proxy"
-          },
-          {
-            "kind": "group",
-            "ref": "manual"
-          },
-          {
-            "kind": "direct"
-          }
-        ]
-      },
-      {
-        "id": "weibo",
-        "name": "新浪微博",
-        "kind": "manual",
-        "members": [
-          {
-            "kind": "direct"
-          },
-          {
-            "kind": "group",
-            "ref": "proxy"
-          },
-          {
-            "kind": "group",
-            "ref": "manual"
-          }
-        ]
-      },
-      {
-        "id": "truth",
-        "name": "Truth Social",
-        "kind": "manual",
-        "members": [
-          {
-            "kind": "group",
-            "ref": "proxy"
-          },
-          {
-            "kind": "group",
-            "ref": "manual"
-          },
-          {
-            "kind": "direct"
-          }
-        ]
-      },
-      {
-        "id": "ehentai",
-        "name": "E-Hentai",
-        "kind": "manual",
-        "members": [
-          {
-            "kind": "group",
-            "ref": "proxy"
-          },
-          {
-            "kind": "group",
-            "ref": "manual"
-          },
-          {
-            "kind": "direct"
-          }
-        ]
-      },
-      {
-        "id": "pikpak",
-        "name": "PikPak网盘",
-        "kind": "manual",
-        "members": [
-          {
-            "kind": "group",
-            "ref": "proxy"
-          },
-          {
-            "kind": "group",
-            "ref": "manual"
-          },
-          {
-            "kind": "direct"
-          }
-        ]
+        ],
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/AI.png"
       },
       {
         "id": "openai",
@@ -601,8 +909,113 @@
           },
           {
             "kind": "direct"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-hk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tw"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-jp"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-sg"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-us"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-uk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-de"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-kr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ca"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-fr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-nl"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-au"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-in"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ru"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ar"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-br"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ch"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-se"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-it"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-es"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-my"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-th"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-vn"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ph"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-id"
           }
-        ]
+        ],
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/ChatGPT.png"
       },
       {
         "id": "gemini",
@@ -623,8 +1036,113 @@
           },
           {
             "kind": "direct"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-hk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tw"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-jp"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-sg"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-us"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-uk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-de"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-kr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ca"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-fr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-nl"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-au"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-in"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ru"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ar"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-br"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ch"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-se"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-it"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-es"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-my"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-th"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-vn"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ph"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-id"
           }
-        ]
+        ],
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Google_Search.png"
       },
       {
         "id": "claude",
@@ -645,8 +1163,113 @@
           },
           {
             "kind": "direct"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-hk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tw"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-jp"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-sg"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-us"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-uk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-de"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-kr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ca"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-fr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-nl"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-au"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-in"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ru"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ar"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-br"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ch"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-se"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-it"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-es"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-my"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-th"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-vn"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ph"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-id"
           }
-        ]
+        ],
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Bot.png"
       },
       {
         "id": "copilot",
@@ -667,8 +1290,113 @@
           },
           {
             "kind": "direct"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-hk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tw"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-jp"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-sg"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-us"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-uk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-de"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-kr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ca"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-fr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-nl"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-au"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-in"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ru"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ar"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-br"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ch"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-se"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-it"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-es"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-my"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-th"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-vn"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ph"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-id"
           }
-        ]
+        ],
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/GitHub.png"
       },
       {
         "id": "perplexity",
@@ -689,8 +1417,113 @@
           },
           {
             "kind": "direct"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-hk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tw"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-jp"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-sg"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-us"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-uk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-de"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-kr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ca"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-fr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-nl"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-au"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-in"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ru"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ar"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-br"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ch"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-se"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-it"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-es"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-my"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-th"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-vn"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ph"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-id"
           }
-        ]
+        ],
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/AI.png"
       },
       {
         "id": "grok",
@@ -711,8 +1544,113 @@
           },
           {
             "kind": "direct"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-hk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tw"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-jp"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-sg"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-us"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-uk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-de"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-kr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ca"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-fr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-nl"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-au"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-in"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ru"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ar"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-br"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ch"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-se"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-it"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-es"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-my"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-th"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-vn"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ph"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-id"
           }
-        ]
+        ],
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Twitter.png"
       },
       {
         "id": "ms-copilot",
@@ -733,8 +1671,2573 @@
           },
           {
             "kind": "direct"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-hk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tw"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-jp"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-sg"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-us"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-uk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-de"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-kr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ca"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-fr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-nl"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-au"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-in"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ru"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ar"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-br"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ch"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-se"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-it"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-es"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-my"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-th"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-vn"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ph"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-id"
           }
-        ]
+        ],
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Microsoft.png"
+      },
+      {
+        "id": "crypto",
+        "name": "加密货币",
+        "kind": "manual",
+        "members": [
+          {
+            "kind": "group",
+            "ref": "proxy"
+          },
+          {
+            "kind": "group",
+            "ref": "manual"
+          },
+          {
+            "kind": "direct"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-hk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tw"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-jp"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-sg"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-us"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-uk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-de"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-kr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ca"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-fr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-nl"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-au"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-in"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ru"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ar"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-br"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ch"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-se"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-it"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-es"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-my"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-th"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-vn"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ph"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-id"
+          }
+        ],
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Cryptocurrency_3.png"
+      },
+      {
+        "id": "finance",
+        "name": "金融服务",
+        "kind": "manual",
+        "members": [
+          {
+            "kind": "direct"
+          },
+          {
+            "kind": "group",
+            "ref": "proxy"
+          },
+          {
+            "kind": "group",
+            "ref": "manual"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-hk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tw"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-jp"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-sg"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-us"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-uk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-de"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-kr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ca"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-fr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-nl"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-au"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-in"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ru"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ar"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-br"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ch"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-se"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-it"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-es"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-my"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-th"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-vn"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ph"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-id"
+          }
+        ],
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Global.png"
+      },
+      {
+        "id": "apple",
+        "name": "苹果服务",
+        "kind": "manual",
+        "members": [
+          {
+            "kind": "group",
+            "ref": "proxy"
+          },
+          {
+            "kind": "group",
+            "ref": "manual"
+          },
+          {
+            "kind": "direct"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-hk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tw"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-jp"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-sg"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-us"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-uk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-de"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-kr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ca"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-fr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-nl"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-au"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-in"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ru"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ar"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-br"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ch"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-se"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-it"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-es"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-my"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-th"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-vn"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ph"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-id"
+          }
+        ],
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Apple.png"
+      },
+      {
+        "id": "google",
+        "name": "谷歌服务",
+        "kind": "manual",
+        "members": [
+          {
+            "kind": "group",
+            "ref": "proxy"
+          },
+          {
+            "kind": "group",
+            "ref": "manual"
+          },
+          {
+            "kind": "direct"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-hk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tw"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-jp"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-sg"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-us"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-uk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-de"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-kr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ca"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-fr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-nl"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-au"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-in"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ru"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ar"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-br"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ch"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-se"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-it"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-es"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-my"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-th"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-vn"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ph"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-id"
+          }
+        ],
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Google_Search.png"
+      },
+      {
+        "id": "microsoft",
+        "name": "微软服务",
+        "kind": "manual",
+        "members": [
+          {
+            "kind": "group",
+            "ref": "proxy"
+          },
+          {
+            "kind": "group",
+            "ref": "manual"
+          },
+          {
+            "kind": "direct"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-hk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tw"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-jp"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-sg"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-us"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-uk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-de"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-kr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ca"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-fr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-nl"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-au"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-in"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ru"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ar"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-br"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ch"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-se"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-it"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-es"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-my"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-th"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-vn"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ph"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-id"
+          }
+        ],
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Microsoft.png"
+      },
+      {
+        "id": "xbox",
+        "name": "Xbox",
+        "kind": "manual",
+        "members": [
+          {
+            "kind": "group",
+            "ref": "proxy"
+          },
+          {
+            "kind": "group",
+            "ref": "manual"
+          },
+          {
+            "kind": "direct"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-hk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tw"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-jp"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-sg"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-us"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-uk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-de"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-kr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ca"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-fr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-nl"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-au"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-in"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ru"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ar"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-br"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ch"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-se"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-it"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-es"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-my"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-th"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-vn"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ph"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-id"
+          }
+        ],
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Xbox.png"
+      },
+      {
+        "id": "github",
+        "name": "Github",
+        "kind": "manual",
+        "members": [
+          {
+            "kind": "group",
+            "ref": "proxy"
+          },
+          {
+            "kind": "group",
+            "ref": "manual"
+          },
+          {
+            "kind": "direct"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-hk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tw"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-jp"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-sg"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-us"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-uk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-de"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-kr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ca"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-fr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-nl"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-au"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-in"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ru"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ar"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-br"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ch"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-se"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-it"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-es"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-my"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-th"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-vn"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ph"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-id"
+          }
+        ],
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/GitHub.png"
+      },
+      {
+        "id": "bilibili",
+        "name": "哔哩哔哩",
+        "kind": "manual",
+        "members": [
+          {
+            "kind": "direct"
+          },
+          {
+            "kind": "group",
+            "ref": "proxy"
+          },
+          {
+            "kind": "group",
+            "ref": "manual"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-hk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tw"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-jp"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-sg"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-us"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-uk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-de"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-kr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ca"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-fr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-nl"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-au"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-in"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ru"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ar"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-br"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ch"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-se"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-it"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-es"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-my"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-th"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-vn"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ph"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-id"
+          }
+        ],
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/bilibili.png"
+      },
+      {
+        "id": "bahamut",
+        "name": "巴哈姆特",
+        "kind": "manual",
+        "members": [
+          {
+            "kind": "group",
+            "ref": "proxy"
+          },
+          {
+            "kind": "group",
+            "ref": "manual"
+          },
+          {
+            "kind": "direct"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-hk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tw"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-jp"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-sg"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-us"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-uk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-de"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-kr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ca"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-fr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-nl"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-au"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-in"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ru"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ar"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-br"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ch"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-se"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-it"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-es"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-my"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-th"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-vn"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ph"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-id"
+          }
+        ],
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Bahamut.png"
+      },
+      {
+        "id": "youtube",
+        "name": "Youtube",
+        "kind": "manual",
+        "members": [
+          {
+            "kind": "group",
+            "ref": "proxy"
+          },
+          {
+            "kind": "group",
+            "ref": "manual"
+          },
+          {
+            "kind": "direct"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-hk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tw"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-jp"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-sg"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-us"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-uk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-de"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-kr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ca"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-fr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-nl"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-au"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-in"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ru"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ar"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-br"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ch"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-se"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-it"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-es"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-my"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-th"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-vn"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ph"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-id"
+          }
+        ],
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/YouTube.png"
+      },
+      {
+        "id": "twitch",
+        "name": "Twitch",
+        "kind": "manual",
+        "members": [
+          {
+            "kind": "group",
+            "ref": "proxy"
+          },
+          {
+            "kind": "group",
+            "ref": "manual"
+          },
+          {
+            "kind": "direct"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-hk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tw"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-jp"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-sg"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-us"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-uk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-de"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-kr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ca"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-fr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-nl"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-au"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-in"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ru"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ar"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-br"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ch"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-se"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-it"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-es"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-my"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-th"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-vn"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ph"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-id"
+          }
+        ],
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Twitch.png"
+      },
+      {
+        "id": "netflix",
+        "name": "Netflix",
+        "kind": "manual",
+        "members": [
+          {
+            "kind": "group",
+            "ref": "proxy"
+          },
+          {
+            "kind": "group",
+            "ref": "manual"
+          },
+          {
+            "kind": "direct"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-hk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tw"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-jp"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-sg"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-us"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-uk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-de"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-kr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ca"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-fr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-nl"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-au"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-in"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ru"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ar"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-br"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ch"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-se"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-it"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-es"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-my"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-th"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-vn"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ph"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-id"
+          }
+        ],
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Netflix.png"
+      },
+      {
+        "id": "tiktok",
+        "name": "TikTok",
+        "kind": "manual",
+        "members": [
+          {
+            "kind": "group",
+            "ref": "proxy"
+          },
+          {
+            "kind": "group",
+            "ref": "manual"
+          },
+          {
+            "kind": "direct"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-hk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tw"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-jp"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-sg"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-us"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-uk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-de"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-kr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ca"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-fr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-nl"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-au"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-in"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ru"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ar"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-br"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ch"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-se"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-it"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-es"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-my"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-th"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-vn"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ph"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-id"
+          }
+        ],
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/TikTok.png"
+      },
+      {
+        "id": "spotify",
+        "name": "Spotify",
+        "kind": "manual",
+        "members": [
+          {
+            "kind": "group",
+            "ref": "proxy"
+          },
+          {
+            "kind": "group",
+            "ref": "manual"
+          },
+          {
+            "kind": "direct"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-hk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tw"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-jp"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-sg"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-us"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-uk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-de"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-kr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ca"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-fr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-nl"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-au"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-in"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ru"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ar"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-br"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ch"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-se"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-it"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-es"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-my"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-th"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-vn"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ph"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-id"
+          }
+        ],
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Spotify.png"
+      },
+      {
+        "id": "telegram",
+        "name": "Telegram",
+        "kind": "manual",
+        "members": [
+          {
+            "kind": "group",
+            "ref": "proxy"
+          },
+          {
+            "kind": "group",
+            "ref": "manual"
+          },
+          {
+            "kind": "direct"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-hk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tw"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-jp"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-sg"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-us"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-uk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-de"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-kr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ca"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-fr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-nl"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-au"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-in"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ru"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ar"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-br"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ch"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-se"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-it"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-es"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-my"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-th"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-vn"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ph"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-id"
+          }
+        ],
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Telegram.png"
+      },
+      {
+        "id": "twitter",
+        "name": "Twitter",
+        "kind": "manual",
+        "members": [
+          {
+            "kind": "group",
+            "ref": "proxy"
+          },
+          {
+            "kind": "group",
+            "ref": "manual"
+          },
+          {
+            "kind": "direct"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-hk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tw"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-jp"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-sg"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-us"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-uk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-de"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-kr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ca"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-fr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-nl"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-au"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-in"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ru"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ar"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-br"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ch"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-se"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-it"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-es"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-my"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-th"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-vn"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ph"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-id"
+          }
+        ],
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Twitter.png"
+      },
+      {
+        "id": "weibo",
+        "name": "新浪微博",
+        "kind": "manual",
+        "members": [
+          {
+            "kind": "direct"
+          },
+          {
+            "kind": "group",
+            "ref": "proxy"
+          },
+          {
+            "kind": "group",
+            "ref": "manual"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-hk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tw"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-jp"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-sg"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-us"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-uk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-de"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-kr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ca"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-fr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-nl"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-au"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-in"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ru"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ar"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-br"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ch"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-se"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-it"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-es"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-my"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-th"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-vn"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ph"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-id"
+          }
+        ],
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Weibo.png"
+      },
+      {
+        "id": "truth",
+        "name": "Truth Social",
+        "kind": "manual",
+        "members": [
+          {
+            "kind": "group",
+            "ref": "proxy"
+          },
+          {
+            "kind": "group",
+            "ref": "manual"
+          },
+          {
+            "kind": "direct"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-hk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tw"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-jp"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-sg"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-us"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-uk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-de"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-kr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ca"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-fr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-nl"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-au"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-in"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ru"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ar"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-br"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ch"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-se"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-it"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-es"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-my"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-th"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-vn"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ph"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-id"
+          }
+        ],
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/ForeignMedia.png"
+      },
+      {
+        "id": "ehentai",
+        "name": "E-Hentai",
+        "kind": "manual",
+        "members": [
+          {
+            "kind": "group",
+            "ref": "proxy"
+          },
+          {
+            "kind": "group",
+            "ref": "manual"
+          },
+          {
+            "kind": "direct"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-hk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tw"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-jp"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-sg"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-us"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-uk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-de"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-kr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ca"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-fr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-nl"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-au"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-in"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ru"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ar"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-br"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ch"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-se"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-it"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-es"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-my"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-th"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-vn"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ph"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-id"
+          }
+        ],
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/ForeignMedia.png"
+      },
+      {
+        "id": "pikpak",
+        "name": "PikPak网盘",
+        "kind": "manual",
+        "members": [
+          {
+            "kind": "group",
+            "ref": "proxy"
+          },
+          {
+            "kind": "group",
+            "ref": "manual"
+          },
+          {
+            "kind": "direct"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-hk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tw"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-jp"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-sg"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-us"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-uk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-de"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-kr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ca"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-fr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-nl"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-au"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-in"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ru"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ar"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-br"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ch"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-se"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-it"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-es"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-my"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-th"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-vn"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ph"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-id"
+          }
+        ],
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/OneDrive.png"
       },
       {
         "id": "final",
@@ -748,50 +4251,10 @@
           {
             "kind": "direct"
           }
-        ]
+        ],
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Final.png"
       }
     ],
-    "automaticGroups": {
-      "includeIn": [
-        "proxy",
-        "static",
-        "ai",
-        "crypto",
-        "finance",
-        "apple",
-        "google",
-        "microsoft",
-        "xbox",
-        "github",
-        "bilibili",
-        "bahamut",
-        "youtube",
-        "twitch",
-        "netflix",
-        "tiktok",
-        "spotify",
-        "telegram",
-        "twitter",
-        "weibo",
-        "truth",
-        "ehentai",
-        "pikpak",
-        "openai",
-        "gemini",
-        "claude",
-        "copilot",
-        "perplexity",
-        "grok",
-        "ms-copilot"
-      ],
-      "regionIncludeIn": [
-        "auto",
-        "fallback"
-      ],
-      "allEndpointsIn": [
-        "manual"
-      ]
-    },
     "rules": [
       {
         "id": "rule-openai",
@@ -1206,24 +4669,42 @@
     },
     "runtime": {
       "mixedPort": 7890,
+      "mode": "rule",
       "sniff": true,
+      "sniffOptions": {
+        "forceDNSMapping": true,
+        "parsePureIP": true
+      },
+      "storeFakeIP": true,
+      "storeSelected": true,
+      "tcpConcurrent": true,
+      "unifiedDelay": true,
       "dns": {
         "servers": [
           {
-            "id": "dns-local",
+            "id": "dns-cn",
             "type": "udp",
-            "address": "223.5.5.5",
-            "port": 53
+            "address": "223.5.5.5"
           },
           {
-            "id": "dns-remote",
+            "id": "dns-main",
             "type": "https",
-            "address": "1.1.1.1",
-            "port": 443,
-            "path": "/dns-query"
+            "address": "1.1.1.1"
           }
         ],
-        "final": "dns-local"
+        "bootstrap": "dns-cn",
+        "direct": "dns-cn",
+        "final": "dns-main",
+        "respectRules": true,
+        "mode": "fake-ip",
+        "fakeIPRange": "198.18.0.1/16",
+        "fakeIPFilter": [
+          "+.lan",
+          "+.local",
+          "+.msftconnecttest.com",
+          "+.msftncsi.com",
+          "localhost.ptlogin2.qq.com"
+        ]
       }
     }
   }
