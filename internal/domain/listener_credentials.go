@@ -319,9 +319,12 @@ func validateACMEDomainList(domains []string) error {
 	seen := map[string]bool{}
 	for _, domainName := range domains {
 		lower := strings.TrimSuffix(strings.ToLower(domainName), ".")
+		isWildcard := strings.HasPrefix(lower, "*.")
+		candidate := strings.TrimPrefix(lower, "*.")
 		if domainName == "" || len(lower) > 253 || strings.TrimSpace(domainName) != domainName ||
-			strings.ContainsAny(domainName, " /\t\r\n\x00:?#[]@") || net.ParseIP(lower) != nil ||
-			!dnsKeywordPattern.MatchString(lower) || seen[lower] {
+			strings.ContainsAny(domainName, " /\t\r\n\x00:?#[]@") || net.ParseIP(candidate) != nil ||
+			(isWildcard && !strings.Contains(candidate, ".")) ||
+			!dnsKeywordPattern.MatchString(candidate) || seen[lower] {
 			return fmt.Errorf("certificate provider domain %q must be a unique valid DNS hostname", domainName)
 		}
 		seen[lower] = true

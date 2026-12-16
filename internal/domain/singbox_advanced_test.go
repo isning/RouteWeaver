@@ -312,3 +312,14 @@ func TestHysteria2ListenerValidation(t *testing.T) {
 		t.Fatalf("expected IPv4/IPv6 realm conflict, got: %v", err)
 	}
 }
+
+func TestValidateACMEDomainListAllowsWildcardHostnames(t *testing.T) {
+	if err := validateACMEDomainList([]string{"*.p.isning.moe"}); err != nil {
+		t.Fatalf("expected wildcard domain to be accepted, got %v", err)
+	}
+	for _, bad := range []string{"*.moe", "*.*.p.isning.moe", "p.*.isning.moe", "1.2.3.4"} {
+		if err := validateACMEDomainList([]string{bad}); err == nil {
+			t.Fatalf("expected %q to be rejected", bad)
+		}
+	}
+}
