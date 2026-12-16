@@ -94,7 +94,7 @@ export function Section({
       </section>
     );
   return (
-    <Card className={cn("surface min-w-0 gap-0 py-0 shadow-none", className)}>
+    <Card className={cn("surface min-w-0 gap-0 py-0 shadow-[0_1px_2px_0_rgb(0_0_0/0.03)]", className)}>
       {(title || description || extra) && (
         <CardHeader className="flex min-w-0 flex-wrap items-start justify-between gap-3 px-5 py-5 sm:px-6 [overflow-wrap:anywhere]">
           <div className="min-w-0 flex-1 basis-48 space-y-1">

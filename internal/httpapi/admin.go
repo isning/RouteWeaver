@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"errors"
 	"github.com/go-chi/chi/v5"
 	"net/http"
@@ -105,6 +106,17 @@ func (h *server) registerAdmin(r chi.Router) {
 			fail(w, 400, "invite expiry must be 1–168 hours")
 			return
 		}
+		in.Name = strings.TrimSpace(in.Name)
+		if in.Name == "" {
+			fail(w, 400, "invite name is required")
+			return
+		}
+		normEmail, err := store.NormalizeInviteEmail(in.Email)
+		if err != nil {
+			fail(w, 400, "valid invite email is required")
+			return
+		}
+		in.Email = normEmail
 		in.GroupID = strings.TrimSpace(in.GroupID)
 		if in.GroupID != "" {
 			var ug service.Group
@@ -234,6 +246,53 @@ func (h *server) registerAdmin(r chi.Router) {
 	}
 	r.Post("/services", savePlan)
 	r.Put("/services/{id}", savePlan)
+	r.Delete("/services/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id := chi.URLParam(r, "id")
+		if !domain.ValidID(id) {
+			fail(w, 400, "invalid service plan id")
+			return
+		}
+		var existing service.Plan
+		if err := h.s.Get("services", id, &existing); err != nil {
+			storeError(w, err)
+			return
+		}
+		groupCount := 0
+		if groupRaws, err := h.s.List("user-groups"); err == nil {
+			for _, raw := range groupRaws {
+				var g service.Group
+				if json.Unmarshal(raw, &g) == nil && g.ServiceID == id {
+					groupCount++
+				}
+			}
+		}
+		userCount := 0
+		if entRaws, err := h.s.List("entitlements"); err == nil {
+			for _, raw := range entRaws {
+				var ent service.Entitlement
+				if json.Unmarshal(raw, &ent) == nil && ent.ServiceID == id {
+					userCount++
+				}
+			}
+		}
+		if groupCount > 0 || userCount > 0 {
+			var refs []string
+			if groupCount > 0 {
+				refs = append(refs, fmt.Sprintf("%d 个用户组", groupCount))
+			}
+			if userCount > 0 {
+				refs = append(refs, fmt.Sprintf("%d 位用户", userCount))
+			}
+			fail(w, http.StatusConflict, fmt.Sprintf("该服务方案仍被 %s 引用，请先解除关联后再删除", strings.Join(refs, "、")))
+			return
+		}
+		if err := h.s.Remove("services", id); err != nil {
+			storeError(w, err)
+			return
+		}
+		_ = h.s.Audit(current(r).Account.ID, "service.deleted", id)
+		writeJSON(w, 200, map[string]any{"deleted": true, "id": id})
+	})
 	r.Get("/settings", func(w http.ResponseWriter, r *http.Request) {
 		v := Settings{Name: "RouteWeaver", Timezone: "UTC+8", Registration: "invite"}
 		if e := h.s.Get("settings", "platform", &v); e != nil && e != store.ErrNotFound {

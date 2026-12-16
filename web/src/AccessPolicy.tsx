@@ -713,7 +713,8 @@ export function UserGroups({ users, services, routes, }: {
                     </ActionButton>
                     <ActionButton
                       aria-label={`删除 ${g.name}`}
-                      variant="destructive"
+                      variant="ghost"
+                      className="text-destructive hover:bg-destructive/10 hover:text-destructive"
                       disabled={deleteGroup.isPending}
                       onClick={() =>
                         confirm({

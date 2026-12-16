@@ -48,10 +48,57 @@ type HTTPTransport struct {
 type TransportError struct {
 	Status int
 	Code   string
+	Method string
+	Path   string
+	Detail string
 }
 
 func (e *TransportError) Error() string {
-	return fmt.Sprintf("agent transport: %s (HTTP %d)", e.Code, e.Status)
+	base := fmt.Sprintf("agent transport: %s (HTTP %d)", e.Code, e.Status)
+	var parts []string
+	if e.Method != "" || e.Path != "" {
+		parts = append(parts, strings.TrimSpace(e.Method+" "+e.Path))
+	}
+	if e.Detail != "" {
+		parts = append(parts, e.Detail)
+	}
+	if len(parts) == 0 {
+		return base
+	}
+	return fmt.Sprintf("agent transport: %s (HTTP %d %s)", e.Code, e.Status, strings.Join(parts, ": "))
+}
+
+func transportErrorPath(rawPath string) string {
+	if idx := strings.IndexByte(rawPath, '?'); idx >= 0 {
+		return rawPath[:idx]
+	}
+	return rawPath
+}
+
+func extractTransportErrorDetail(body []byte) string {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 {
+		return ""
+	}
+	var parsed struct {
+		Error  string `json:"error"`
+		Detail string `json:"detail"`
+	}
+	msg := ""
+	if json.Unmarshal(trimmed, &parsed) == nil {
+		msg = strings.TrimSpace(parsed.Error)
+		if msg == "" {
+			msg = strings.TrimSpace(parsed.Detail)
+		}
+	}
+	if msg == "" {
+		return ""
+	}
+	msg = strings.Join(strings.Fields(msg), " ")
+	if len(msg) > 200 {
+		msg = msg[:200] + "..."
+	}
+	return msg
 }
 
 func NewHTTPTransport(o HTTPTransportOptions) (*HTTPTransport, error) {
@@ -156,7 +203,13 @@ func (t *HTTPTransport) requestWithOptions(ctx context.Context, method, path str
 				return result, status, nil
 			} else {
 				// Redirects are never followed with this agent's scoped bearer credential.
-				err = &TransportError{Status: status, Code: "request_rejected"}
+				err = &TransportError{
+					Status: status,
+					Code:   "request_rejected",
+					Method: method,
+					Path:   transportErrorPath(path),
+					Detail: extractTransportErrorDetail(result),
+				}
 			}
 		}
 		if !retry || attempt == maxAttempts-1 {

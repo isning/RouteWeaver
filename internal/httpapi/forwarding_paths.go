@@ -2036,6 +2036,26 @@ func (h *server) repairForwardingPathPrincipals(w http.ResponseWriter, r *http.R
 		storeError(w, err)
 		return
 	}
+	// Index existing meter-bindings by (subjectId, routeId) so repaired principals
+	// inherit a verified PolicyRevision and CycleID whenever available.
+	type meterIdentity struct {
+		policyRevision string
+		cycleID        string
+		effectiveAt    time.Time
+	}
+	meterBySubRoute := map[string]meterIdentity{}
+	if meterRaws, err := h.s.List("meter-bindings"); err == nil {
+		for _, mRaw := range meterRaws {
+			var mb store.MeterBinding
+			if json.Unmarshal(mRaw, &mb) != nil || mb.SubjectID == "" || mb.RouteID == "" || mb.PolicyRevision == "" || mb.CycleID == "" {
+				continue
+			}
+			key := mb.SubjectID + "\x00" + mb.RouteID
+			if cur, ok := meterBySubRoute[key]; !ok || mb.EffectiveAt.After(cur.effectiveAt) {
+				meterBySubRoute[key] = meterIdentity{policyRevision: mb.PolicyRevision, cycleID: mb.CycleID, effectiveAt: mb.EffectiveAt}
+			}
+		}
+	}
 	repairedPaths := 0
 	restoredPrincipals := 0
 	now := time.Now().UTC()
@@ -2071,6 +2091,16 @@ func (h *server) repairForwardingPathPrincipals(w http.ResponseWriter, r *http.R
 						changed = true
 						restoredPrincipals++
 					}
+					if mi, ok := meterBySubRoute[g.SubjectID+"\x00"+g.RouteID]; ok {
+						if pr.PolicyRevision == "" {
+							pr.PolicyRevision = mi.policyRevision
+							changed = true
+						}
+						if pr.CycleID == "" {
+							pr.CycleID = mi.cycleID
+							changed = true
+						}
+					}
 					break
 				}
 			}
@@ -2082,6 +2112,7 @@ func (h *server) repairForwardingPathPrincipals(w http.ResponseWriter, r *http.R
 						act = domain.ActionRef{Kind: "direct"}
 					}
 				}
+				mi := meterBySubRoute[g.SubjectID+"\x00"+g.RouteID]
 				fp.Hops[0].Principals = append(fp.Hops[0].Principals, domain.ServerPrincipal{
 					SubjectID:         g.SubjectID,
 					AccountID:         g.UserID,
@@ -2089,6 +2120,8 @@ func (h *server) repairForwardingPathPrincipals(w http.ResponseWriter, r *http.R
 					CredentialVersion: g.CredentialVersion,
 					Credential:        entryCred,
 					Action:            act,
+					PolicyRevision:    mi.policyRevision,
+					CycleID:           mi.cycleID,
 				})
 				changed = true
 				restoredPrincipals++

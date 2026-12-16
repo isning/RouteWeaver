@@ -5,6 +5,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"net/http"
 	"routeweaver/internal/diagnostics"
+	"routeweaver/internal/domain"
 	"routeweaver/internal/resources"
 	"time"
 )
@@ -42,6 +43,24 @@ func (h *server) registerDiagnosticAdmin(r chi.Router) {
 			return
 		}
 		writeJSON(w, 201, target)
+	})
+	r.Delete("/admin/diagnostic-targets/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id := chi.URLParam(r, "id")
+		if !domain.ValidID(id) {
+			fail(w, 400, "invalid diagnostic target id")
+			return
+		}
+		var existing diagnostics.Target
+		if err := h.s.Get("diagnostic-targets", id, &existing); err != nil {
+			storeError(w, err)
+			return
+		}
+		if err := h.s.Remove("diagnostic-targets", id); err != nil {
+			storeError(w, err)
+			return
+		}
+		_ = h.s.Audit(current(r).Account.ID, "diagnostic-target.deleted", id)
+		writeJSON(w, 200, map[string]any{"deleted": true, "id": id})
 	})
 	r.Get("/admin/diagnostic-jobs", func(w http.ResponseWriter, r *http.Request) {
 		jobs, e := h.s.DiagnosticJobs(time.Now().UTC())

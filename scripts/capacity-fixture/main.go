@@ -17,7 +17,7 @@ func main() {
 	must(err)
 	defer s.Close()
 	for i := 0; i < 25; i++ {
-		_, token, err := s.CreateInvite(fmt.Sprintf("Capacity %02d", i), "user", time.Now().Add(time.Hour))
+		_, token, err := s.CreateInvite(fmt.Sprintf("Capacity %02d", i), fmt.Sprintf("capacity-%02d@example.com", i), "user", time.Now().Add(time.Hour))
 		must(err)
 		_, err = s.AcceptInvite(token, fmt.Sprintf("capacity-%02d", i), os.Getenv("CAPACITY_PASSWORD"))
 		must(err)

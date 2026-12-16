@@ -69,6 +69,18 @@ func (s *Service) SaveAnnouncement(a Announcement) error {
 	}
 	return s.update(Scope{}, func(st *State) error { st.Announcements[a.ID] = a; return nil })
 }
+func (s *Service) DeleteAnnouncement(id string) error {
+	if strings.TrimSpace(id) == "" {
+		return ErrNotFound
+	}
+	return s.update(Scope{Announcements: true}, func(st *State) error {
+		if _, ok := st.Announcements[id]; !ok {
+			return ErrNotFound
+		}
+		delete(st.Announcements, id)
+		return nil
+	})
+}
 func (s *Service) Announcements() ([]Announcement, error) {
 	st, e := s.read(Scope{Announcements: true})
 	if e != nil {

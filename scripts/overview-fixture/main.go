@@ -20,7 +20,7 @@ func main() {
 	defer s.Close()
 	if os.Args[2] == "accounts" {
 		for i := 0; i < 26; i++ {
-			_, token, err := s.CreateInvite(fmt.Sprintf("Overview %02d", i), "user", time.Now().Add(time.Hour))
+			_, token, err := s.CreateInvite(fmt.Sprintf("Overview %02d", i), fmt.Sprintf("overview-%02d@example.com", i), "user", time.Now().Add(time.Hour))
 			must(err)
 			_, err = s.AcceptInvite(token, fmt.Sprintf("capacity-%02d", i), os.Getenv("CAPACITY_PASSWORD"))
 			must(err)

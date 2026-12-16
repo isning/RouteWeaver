@@ -251,7 +251,7 @@ function AdminContentPage({ page: selectedPage }: { page: Page }) {
   const displayedValidation = validation || validationPresentation.current;
   const meta = pageMeta[page];
   const remove = useMutation({
-    mutationFn: ({ kind, id }: { kind: "nodes" | "routes"; id: string }) =>
+    mutationFn: ({ kind, id }: { kind: "nodes" | "routes" | "services"; id: string }) =>
       deleteRecord(kind, id),
     onSuccess: (_result, { kind, id }) => {
       // Projecting an acknowledged write is not a successful inventory read.
@@ -269,7 +269,11 @@ function AdminContentPage({ page: selectedPage }: { page: Page }) {
       if (kind === "nodes") {
         void client.invalidateQueries({ queryKey: ["nodes"] });
       }
-      message.success("已删除");
+      if (kind === "services") {
+        void client.invalidateQueries({ queryKey: ["services"] });
+        void client.invalidateQueries({ queryKey: ["user-groups"] });
+      }
+      message.success(kind === "services" ? "已删除服务方案" : "已删除");
     },
     onError: setError,
   });
@@ -978,12 +982,19 @@ function AdminContentPage({ page: selectedPage }: { page: Page }) {
                           },
                           {
                             title: "额度",
-                            render: (_, s) =>
-                              s.quotaBytes ? bytesLabel(s.quotaBytes) : "不限额",
+                            render: (_, s) => (
+                              <span className="font-medium tabular-nums">
+                                {s.quotaBytes ? bytesLabel(s.quotaBytes) : "不限额"}
+                              </span>
+                            ),
                           },
                           {
                             title: "授权线路",
-                            render: (_, s) => s.routeIds?.length || 0,
+                            render: (_, s) => (
+                              <Badge variant="secondary" className="tabular-nums font-normal">
+                                {s.routeIds?.length || 0} 条线路
+                              </Badge>
+                            ),
                           },
                           {
                             title: "接入限制",
@@ -1029,6 +1040,29 @@ function AdminContentPage({ page: selectedPage }: { page: Page }) {
                                   variant="ghost"
                                 >
                                   编辑
+                                </ActionButton>
+                                <ActionButton
+                                  variant="ghost"
+                                  className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                                  aria-label={`删除 ${s.name}`}
+                                  disabled={remove.isPending}
+                                  onClick={() =>
+                                    confirmRemoval({
+                                      title: `删除服务方案「${s.name}」？`,
+                                      description:
+                                        "删除后无法恢复。若仍有用户组或用户引用该方案，系统将拒绝删除并提示先解除关联。",
+                                      confirmLabel: "删除方案",
+                                      cancelLabel: "取消",
+                                      destructive: true,
+                                      returnFocusOnSuccess: completedRemovalDestination(),
+                                      onConfirm: async () => {
+                                        setError(null);
+                                        await remove.mutateAsync({ kind: "services", id: s.id });
+                                      },
+                                    })
+                                  }
+                                >
+                                  删除
                                 </ActionButton>
                               </TableRowActions>
                             ),
@@ -3713,6 +3747,12 @@ function AuditLog({
     "account.mfa_reset": "重置两步验证",
     "service.saved": "保存服务方案",
     "service.deleted": "删除服务方案",
+    "announcement.deleted": "删除站内公告",
+    "diagnostic-target.deleted": "删除诊断目标",
+    "hosts.deleted": "删除服务器",
+    "core-instances.deleted": "删除核心实例",
+    "managed-endpoints.deleted": "删除监听端点",
+    "links.deleted": "删除节点链路",
     "user-group.saved": "保存用户组",
     "user-group.deleted": "删除用户组",
     "group.saved": "保存用户组",

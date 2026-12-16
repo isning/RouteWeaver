@@ -40,7 +40,7 @@ import { useDiscardConfirmation } from "./useDiscardConfirmation";
 import { wrapPublicationModalTab as wrapAnnouncementModalTab } from "./publication-modal-focus";
 import { revealFocusedPolicyModalControl as revealFocusedModalAction } from "./drawer-control-visibility";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { APIError, list, loadState, post, request, saveRecord } from "./api";
+import { APIError, deleteRecord, list, loadState, post, request, saveRecord } from "./api";
 import {
   EmptyState,
   ErrorNotice,
@@ -609,6 +609,18 @@ function Announcements() {
       message.success("公告安排已保存");
     },
   });
+  const confirmDelete = useConfirm();
+  const [deleteError, setDeleteError] = useState<Error | null>(null);
+  const removeAnnouncement = useMutation({
+    mutationFn: (id: string) => deleteRecord("admin/announcements", id),
+    onSuccess: () => {
+      setDeleteError(null);
+      client.invalidateQueries({ queryKey: ["announcements"] });
+      client.invalidateQueries({ queryKey: ["inbox"] });
+      message.success("公告已删除");
+    },
+    onError: (err) => setDeleteError(err instanceof Error ? err : new Error("删除公告失败")),
+  });
   useUnsavedChanges(!!editing && (dirty || save.isPending));
   const close = () => {
     if (!editing || submitting.current || save.isPending || confirming) return;
@@ -689,6 +701,7 @@ function Announcements() {
           : query.isFetching
             ? <p role="status">正在刷新公告，仍显示上次读取结果。刷新成功后可编辑。</p>
             : query.error && <Notice tone="error" title="公告刷新失败，仍显示上次读取结果。请刷新后再编辑。">{query.error.message}</Notice>)}
+        <ErrorNotice error={deleteError} />
         <QueryState
           loading={query.isPending} paused={query.isPaused} loadingLayout="table"
           error={query.data === undefined ? query.error : null}
@@ -759,6 +772,26 @@ function Announcements() {
                     <TableRowActions name={a.title}>
                       <ActionButton leadingIcon={<Pencil aria-hidden="true" />} disabled={!listReady} onClick={() => edit(a)} variant="outline">
                         编辑
+                      </ActionButton>
+                      <ActionButton
+                        variant="ghost"
+                        className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                        aria-label={`删除 ${a.title}`}
+                        disabled={!listReady || removeAnnouncement.isPending}
+                        onClick={() =>
+                          confirmDelete({
+                            title: `删除公告「${a.title}」？`,
+                            description: "删除后该公告将从列表移除且无法恢复。",
+                            confirmLabel: "删除公告",
+                            cancelLabel: "取消",
+                            destructive: true,
+                            onConfirm: async () => {
+                              await removeAnnouncement.mutateAsync(a.id);
+                            },
+                          })
+                        }
+                      >
+                        删除
                       </ActionButton>
                     </TableRowActions>
                   ),

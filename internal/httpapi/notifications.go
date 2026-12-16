@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"routeweaver/internal/backup"
+	"routeweaver/internal/domain"
 	"routeweaver/internal/notifications"
 	"routeweaver/internal/store"
 	"strings"
@@ -161,6 +162,19 @@ func (h *server) registerNotificationAdmin(r chi.Router) {
 	}
 	r.Post("/admin/announcements", save)
 	r.Put("/admin/announcements/{id}", save)
+	r.Delete("/admin/announcements/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id := chi.URLParam(r, "id")
+		if !domain.ValidID(id) {
+			fail(w, 400, "invalid announcement id")
+			return
+		}
+		if e := h.notificationService().DeleteAnnouncement(id); e != nil {
+			notificationError(w, e)
+			return
+		}
+		_ = h.s.Audit(current(r).Account.ID, "announcement.deleted", id)
+		writeJSON(w, 200, map[string]any{"deleted": true, "id": id})
+	})
 	r.Get(notificationSettingsPath, func(w http.ResponseWriter, r *http.Request) {
 		v, e := h.notificationService().Settings()
 		if e != nil {

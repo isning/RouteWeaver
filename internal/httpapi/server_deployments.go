@@ -2,10 +2,12 @@ package httpapi
 
 import (
 	"encoding/json"
+	"fmt"
 	"errors"
 	"github.com/go-chi/chi/v5"
 	"net/http"
 	"reflect"
+	"strings"
 	"routeweaver/internal/domain"
 	"routeweaver/internal/render"
 	"routeweaver/internal/store"
@@ -55,6 +57,7 @@ func (h *server) registerServerAdmin(r chi.Router) {
 		save := func(w http.ResponseWriter, r *http.Request) { h.saveInventory(w, r, kind) }
 		r.Post("/"+kind, save)
 		r.Put("/"+kind+"/{id}", save)
+		r.Delete("/"+kind+"/{id}", func(w http.ResponseWriter, r *http.Request) { h.deleteInventory(w, r, kind) })
 	}
 	r.Get("/core-instances/{id}/reveal", func(w http.ResponseWriter, r *http.Request) {
 		var instance domain.CoreInstance
@@ -366,4 +369,88 @@ func (h *server) registerManagedEndpointRead(r chi.Router) {
 		}
 		writeJSON(w, 200, h.revisionView("managed-endpoints", id, record, true))
 	})
+}
+
+func (h *server) deleteInventory(w http.ResponseWriter, r *http.Request, kind string) {
+	id := chi.URLParam(r, "id")
+	if !domain.ValidID(id) {
+		fail(w, 400, "invalid "+kind+" id")
+		return
+	}
+	var existing json.RawMessage
+	if err := h.s.Get(kind, id, &existing); err != nil {
+		storeError(w, err)
+		return
+	}
+	switch kind {
+	case "hosts":
+		coreCount := 0
+		if raws, err := h.s.List("core-instances"); err == nil {
+			for _, raw := range raws {
+				var ci domain.CoreInstance
+				if json.Unmarshal(raw, &ci) == nil && ci.HostID == id {
+					coreCount++
+				}
+			}
+		}
+		if coreCount > 0 {
+			fail(w, http.StatusConflict, fmt.Sprintf("该服务器下仍有 %d 个核心实例，请先删除关联的核心实例", coreCount))
+			return
+		}
+	case "core-instances":
+		epCount := 0
+		if raws, err := h.s.List("managed-endpoints"); err == nil {
+			for _, raw := range raws {
+				var ep domain.ManagedEndpoint
+				if json.Unmarshal(raw, &ep) == nil && ep.InstanceID == id {
+					epCount++
+				}
+			}
+		}
+		if epCount > 0 {
+			fail(w, http.StatusConflict, fmt.Sprintf("该核心实例下仍有 %d 个监听端点，请先删除关联的监听端点", epCount))
+			return
+		}
+	case "managed-endpoints":
+		pathCount := 0
+		if raws, err := h.s.List("forwarding-paths"); err == nil {
+			for _, raw := range raws {
+				var fp domain.ForwardingPath
+				if json.Unmarshal(raw, &fp) == nil {
+					for _, hop := range fp.Hops {
+						if hop.EndpointID == id {
+							pathCount++
+							break
+						}
+					}
+				}
+			}
+		}
+		linkCount := 0
+		if raws, err := h.s.List("links"); err == nil {
+			for _, raw := range raws {
+				var lk domain.Link
+				if json.Unmarshal(raw, &lk) == nil && (lk.From == id || lk.To == id) {
+					linkCount++
+				}
+			}
+		}
+		if pathCount > 0 || linkCount > 0 {
+			var refs []string
+			if pathCount > 0 {
+				refs = append(refs, fmt.Sprintf("%d 条转发路径", pathCount))
+			}
+			if linkCount > 0 {
+				refs = append(refs, fmt.Sprintf("%d 条链路", linkCount))
+			}
+			fail(w, http.StatusConflict, fmt.Sprintf("该监听端点仍被 %s 引用，请先解除关联后再删除", strings.Join(refs, "、")))
+			return
+		}
+	}
+	if err := h.s.Remove(kind, id); err != nil {
+		storeError(w, err)
+		return
+	}
+	_ = h.s.Audit(current(r).Account.ID, kind+".deleted", id)
+	writeJSON(w, 200, map[string]any{"deleted": true, "id": id})
 }

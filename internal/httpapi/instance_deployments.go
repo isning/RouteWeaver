@@ -11,6 +11,7 @@ import (
 	"routeweaver/internal/auth"
 	"routeweaver/internal/controlprotocol"
 	"routeweaver/internal/domain"
+	"routeweaver/internal/entrypolicy"
 	"routeweaver/internal/fleet"
 	"routeweaver/internal/store"
 	"sort"
@@ -678,7 +679,69 @@ func (h *server) deployInstanceDeployments(w http.ResponseWriter, r *http.Reques
 	// upon ObservedConformant in reconcileAppliedInstanceDeployment so in-flight
 	// admission is never broken during reload.
 	var routeSyncWrites []store.RecordWrite
+	var meterBindingWrites []store.RecordWrite
 	if action != "stop" {
+		rates, err := h.s.Rates()
+		if err != nil {
+			storeError(w, err)
+			return
+		}
+		seenMeterBindings := map[string]bool{}
+		for _, id := range instanceIDs {
+			compiled := compiledByID[id]
+			if compiled == nil {
+				continue
+			}
+			for _, prog := range compiled.IR.Programs {
+				for _, pr := range prog.Principals {
+					if pr.TransitRelay || pr.SubjectID == "" || pr.AccountID == "" || pr.RouteID == "" || pr.PolicyRevision == "" || pr.CycleID == "" {
+						continue
+					}
+					rateID := ""
+					rateAt := time.Time{}
+					for _, rate := range rates {
+						if rate.RouteID == pr.RouteID && !rate.EffectiveAt.After(now) && rate.EffectiveAt.After(rateAt) {
+							rateID = rate.ID
+							rateAt = rate.EffectiveAt
+						}
+					}
+					meter := store.MeterBinding{
+						ID:               pr.SubjectID,
+						InstanceID:       id,
+						SubjectID:        pr.SubjectID,
+						UserID:           pr.AccountID,
+						RouteID:          pr.RouteID,
+						PolicyRevision:   pr.PolicyRevision,
+						CycleID:          pr.CycleID,
+						MeasurementLayer: entrypolicy.MeasurementLayer,
+						LedgerMode:       "admission-budget",
+						RateID:           rateID,
+						EffectiveAt:      now,
+					}
+					meterRecord, err := store.MeterBindingRecord(meter)
+					if err != nil {
+						continue
+					}
+					if seenMeterBindings[meterRecord.ID] {
+						continue
+					}
+					seenMeterBindings[meterRecord.ID] = true
+					var existingMeter json.RawMessage
+					err = h.s.Get("meter-bindings", meterRecord.ID, &existingMeter)
+					if errors.Is(err, store.ErrNotFound) {
+						k := meterRecord.Kind + "\x00" + meterRecord.ID
+						if _, exists := seenCompareKeys[k]; !exists {
+							seenCompareKeys[k] = len(allCompares)
+							allCompares = append(allCompares, store.RecordCompare{Kind: meterRecord.Kind, ID: meterRecord.ID, Expected: nil})
+						}
+						meterBindingWrites = append(meterBindingWrites, meterRecord)
+					} else if err != nil {
+						storeError(w, err)
+						return
+					}
+				}
+			}
+		}
 		syncedRoutes := map[string]bool{}
 		for _, id := range instanceIDs {
 			for _, route := range manifests[id].Routes {
@@ -775,6 +838,7 @@ func (h *server) deployInstanceDeployments(w http.ResponseWriter, r *http.Reques
 			})
 		}
 		writes = append(writes, routeSyncWrites...)
+		writes = append(writes, meterBindingWrites...)
 		writes = append(writes, store.RecordWrite{Kind: "publication-receipts", ID: receiptID, Value: instanceDeployReceipt{
 			RequestDigest: reqDigest,
 			Response:      result,

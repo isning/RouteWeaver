@@ -24,6 +24,8 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs";
 import { ActionButton } from "@/ui-patterns/actions";
+import { useConfirm } from "@/ui-patterns/confirmations";
+import { toast } from "sonner";
 import { AppField, AppForm, useForm } from "@/ui-patterns/form";
 import { Notice } from "@/ui-patterns/notice";
 import { TaskDialog } from "@/ui-patterns/task-overlays";
@@ -33,6 +35,7 @@ import {
   ArrowRight,
   Cpu,
   Server as CloudServerOutlined,
+  Trash2 as DeleteOutlined,
   Pencil as EditOutlined,
   KeyRound as KeyOutlined,
   Plus as PlusOutlined,
@@ -41,7 +44,7 @@ import {
 } from "lucide-react";
 import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { PolicyDateInput } from "./PolicyDateInput";
-import { post, request } from "./api";
+import { deleteRecord, post, request } from "./api";
 import {
   CodePreview,
   EmptyState,
@@ -282,6 +285,20 @@ export function ServersPage() {
   // the editor task, never to the inventory query cache or URL.
   const [savedListeners, setSavedListeners] = useState<ManagedEndpoint[]>([]);
   const [editError, setEditError] = useState<Error | null>(null);
+  const confirmDelete = useConfirm();
+  const removeInventory = useMutation({
+    mutationFn: ({ kind, id }: { kind: "hosts" | "core-instances" | "managed-endpoints"; id: string; label: string }) =>
+      deleteRecord(kind, id),
+    onSuccess: (_res, { kind, label }) => {
+      setEditError(null);
+      void client.invalidateQueries({ queryKey: ["infrastructure"] });
+      void client.invalidateQueries({ queryKey: ["forwarding-paths"] });
+      void client.invalidateQueries({ queryKey: ["instance-deployments"] });
+      const kindLabel = kind === "hosts" ? "服务器" : kind === "core-instances" ? "核心实例" : "监听端点";
+      toast.success(`已删除${kindLabel}「${label}」`);
+    },
+    onError: (err) => setEditError(err instanceof Error ? err : new Error("删除失败")),
+  });
   const [ownershipIssue, setOwnershipIssue] = useState<{ hostId: string; instanceId: string | null; message: string } | null>(null);
   const scopeIssue = ownershipIssue?.hostId === host?.id && ownershipIssue?.instanceId === (instance?.id || null) ? ownershipIssue.message : null;
   const [editorOwnershipIssue, setEditorOwnershipIssue] = useState<{ task: InventoryEditTask; message: string } | null>(null);
@@ -927,7 +944,7 @@ export function ServersPage() {
                             : `${listeners[0].connection.protocol}:${listeners[0].connection.port}`
                         : "";
                       return (
-                      <Card className="server-card flex min-w-0 flex-col justify-between gap-0 overflow-hidden rounded-lg border bg-card py-0 shadow-none transition-colors hover:border-foreground/20" key={value.id}>
+                      <Card className="server-card flex min-w-0 flex-col justify-between gap-0 overflow-hidden rounded-lg border bg-card py-0 shadow-[0_1px_2px_0_rgb(0_0_0/0.03)] transition-colors hover:border-foreground/20" key={value.id}>
                         <div className="flex items-start justify-between gap-3 px-5 pt-4 pb-3.5">
                           <div className="min-w-0 space-y-1">
                             <button
@@ -949,14 +966,38 @@ export function ServersPage() {
                               )}
                             </div>
                           </div>
-                          <ActionButton
-                            className="shrink-0"
-                            leadingIcon={<EditOutlined aria-hidden="true" />}
-                            aria-label={`编辑服务器 ${value.name}`}
-                            onClick={() => edit(value)}
-                            variant="ghost"
-                            size="icon-sm"
-                          />
+                          <div className="flex shrink-0 items-center gap-0.5">
+                            <ActionButton
+                              className="shrink-0"
+                              leadingIcon={<EditOutlined aria-hidden="true" />}
+                              aria-label={`编辑服务器 ${value.name}`}
+                              onClick={() => edit(value)}
+                              variant="ghost"
+                              size="icon-sm"
+                            />
+                            <ActionButton
+                              className="shrink-0 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                              leadingIcon={<DeleteOutlined aria-hidden="true" />}
+                              aria-label={`删除服务器 ${value.name}`}
+                              disabled={removeInventory.isPending}
+                              onClick={() =>
+                                confirmDelete({
+                                  title: `删除服务器「${value.name}」？`,
+                                  description: cores.length
+                                    ? `该服务器下仍有 ${cores.length} 个核心实例，请先删除关联的核心实例后再删除服务器。`
+                                    : "删除后将无法恢复该服务器记录。",
+                                  confirmLabel: "删除服务器",
+                                  cancelLabel: "取消",
+                                  destructive: true,
+                                  onConfirm: async () => {
+                                    await removeInventory.mutateAsync({ kind: "hosts", id: value.id, label: value.name });
+                                  },
+                                })
+                              }
+                              variant="ghost"
+                              size="icon-sm"
+                            />
+                          </div>
                         </div>
                         <div className="divide-y border-t px-5 text-xs">
                           <div className="flex items-center justify-between gap-3 py-2.5">
@@ -1085,6 +1126,26 @@ export function ServersPage() {
                               leadingIcon={<EditOutlined aria-hidden="true" />}
                               variant="ghost"
                             />
+                            <ActionButton
+                              aria-label={`删除 ${coreName(i)}`}
+                              className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                              disabled={removeInventory.isPending}
+                              onClick={() =>
+                                confirmDelete({
+                                  title: `删除核心实例「${coreName(i)}」？`,
+                                  description: "若该核心下仍有监听端点，系统将拒绝删除并提示先清理端点。",
+                                  confirmLabel: "删除核心",
+                                  cancelLabel: "取消",
+                                  destructive: true,
+                                  onConfirm: async () => {
+                                    await removeInventory.mutateAsync({ kind: "core-instances", id: i.id, label: coreName(i) });
+                                  },
+                                })
+                              }
+                              variant="ghost"
+                            >
+                              删除
+                            </ActionButton>
                           </TableRowActions>
                         ),
                       },
@@ -1253,6 +1314,26 @@ export function ServersPage() {
                                   复制
                                 </ActionButton>
                               )}
+                              <ActionButton
+                                variant="ghost"
+                                className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                                aria-label={`删除监听端点 ${e.name}`}
+                                disabled={removeInventory.isPending}
+                                onClick={() =>
+                                  confirmDelete({
+                                    title: `删除监听端点「${e.name}」？`,
+                                    description: "若该端点仍被转发路径或链路引用，系统将拒绝删除并提示先解除关联。",
+                                    confirmLabel: "删除端点",
+                                    cancelLabel: "取消",
+                                    destructive: true,
+                                    onConfirm: async () => {
+                                      await removeInventory.mutateAsync({ kind: "managed-endpoints", id: e.id, label: e.name });
+                                    },
+                                  })
+                                }
+                              >
+                                删除
+                              </ActionButton>
                             </TableRowActions>
                           );
                         },

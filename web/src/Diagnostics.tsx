@@ -9,6 +9,7 @@ import {
   AccordionTrigger,
 } from "@/components/ui/accordion";
 import { Badge } from "@/components/ui/badge";
+import { toast } from "sonner";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { ActionButton } from "@/ui-patterns/actions";
@@ -21,7 +22,7 @@ import { TaskDialog, TaskSheet } from "@/ui-patterns/task-overlays";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Activity, Globe } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
-import { list, post } from "./api";
+import { deleteRecord, list, post } from "./api";
 import { EmptyState, ErrorNotice, InlineEmpty, QueryState, Section } from "./components";
 import { DataTable } from "./DataTable";
 import {
@@ -84,6 +85,17 @@ export function DiagnosticsPanel({
   const [creating, setCreating] = useState(false),
     [adding, setAdding] = useState(false),
     [selected, setSelected] = useState<string | null>(null);
+  const confirmTargetDelete = useConfirm();
+  const [targetDeleteError, setTargetDeleteError] = useState<Error | null>(null);
+  const removeTarget = useMutation({
+    mutationFn: (id: string) => deleteRecord("admin/diagnostic-targets", id),
+    onSuccess: () => {
+      setTargetDeleteError(null);
+      client.invalidateQueries({ queryKey: ["diagnostic-targets"] });
+      toast.success("测试目标已删除");
+    },
+    onError: (err) => setTargetDeleteError(err instanceof Error ? err : new Error("删除测试目标失败")),
+  });
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<string>();
   const [page, setPage] = useState(1);
@@ -292,20 +304,49 @@ export function DiagnosticsPanel({
                 ),
                 children: (
                   <>
-                    <ul className="simple-list space-y-2 text-sm">
+                    <ErrorNotice error={targetDeleteError} />
+                    <ul className="simple-list space-y-2.5 text-sm">
                       {availableTargets.map((t) => (
-                        <li key={t.id}>
-                          <strong>{t.name}</strong>
-                          <p className="muted text-sm text-muted-foreground">
-                            {t.url}
-                          </p>
-                          <small>
-                            <span className="flex flex-wrap gap-x-3 gap-y-1">
-                              {t.methods.map((m) => (
-                                <span key={m}>{diagnosticKindLabel[m]}</span>
-                              ))}
-                            </span>
-                          </small>
+                        <li
+                          key={t.id}
+                          className="flex flex-wrap items-start justify-between gap-3 rounded-lg border bg-card/60 px-3.5 py-2.5 transition-colors hover:border-foreground/15"
+                        >
+                          <div className="min-w-0 space-y-1">
+                            <strong className="block font-medium text-foreground">{t.name}</strong>
+                            <p className="muted break-all font-mono text-xs text-muted-foreground">
+                              {t.url}
+                            </p>
+                            <small className="block">
+                              <span className="flex flex-wrap gap-1.5 pt-0.5">
+                                {t.methods.map((m) => (
+                                  <Badge key={m} variant="secondary" className="h-5 px-1.5 text-[11px] font-normal">
+                                    {diagnosticKindLabel[m]}
+                                  </Badge>
+                                ))}
+                              </span>
+                            </small>
+                          </div>
+                          <ActionButton
+                            variant="ghost"
+                            size="sm"
+                            className="shrink-0 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                            aria-label={`删除测试目标 ${t.name}`}
+                            disabled={removeTarget.isPending}
+                            onClick={() =>
+                              confirmTargetDelete({
+                                title: `删除测试目标「${t.name}」？`,
+                                description: "删除后将无法再选用此目标发起新测试，既有历史测试记录仍会保留。",
+                                confirmLabel: "删除目标",
+                                cancelLabel: "取消",
+                                destructive: true,
+                                onConfirm: async () => {
+                                  await removeTarget.mutateAsync(t.id);
+                                },
+                              })
+                            }
+                          >
+                            删除
+                          </ActionButton>
                         </li>
                       ))}
                     </ul>
