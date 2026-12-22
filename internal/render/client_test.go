@@ -352,8 +352,25 @@ func TestMihomoPreservesFourStrategiesAndResourceFile(t *testing.T) {
 	if len(got.Resources) != 1 {
 		t.Fatal("file manifest missing")
 	}
-	if _, err = render.DefaultClients().Render(p, render.Target{AdapterID: "sing-box", Version: render.SingBoxVersion}, render.FullConfig); err == nil || !strings.Contains(err.Error(), "GROUP_STRATEGY_UNSUPPORTED") {
-		t.Fatalf("silently changed strategy: %v", err)
+	if _, err = render.DefaultClients().Render(p, render.Target{AdapterID: "sing-box", Version: render.SingBoxVersion}, render.FullConfig); err == nil || !strings.Contains(err.Error(), "RULE_FORMAT_UNSUPPORTED") {
+		t.Fatalf("expected Mihomo-only resource format to be rejected on sing-box: %v", err)
+	}
+	sbProfile := p
+	sbProfile.Resources = []domain.RuleResource{{
+		ID: "work", UpdatePolicy: "pinned",
+		Formats: []domain.RuleResourceFormat{{
+			Revision: "1", Digest: "sha256:" + strings.Repeat("0", 64),
+			Format: "sing-box-source", FormatVersion: 3, Location: "local", Path: "rules/work.json",
+		}},
+	}}
+	sbGot, err := render.DefaultClients().Render(sbProfile, render.Target{AdapterID: "sing-box", Version: render.SingBoxVersion}, render.FullConfig)
+	if err != nil {
+		t.Fatalf("sing-box failed to compile health-probed fallback/load-balance groups: %v", err)
+	}
+	for _, required := range []string{`"type": "selector"`, `"type": "urltest"`, `"tolerance": 5000`} {
+		if !strings.Contains(sbGot.Artifacts[0].Content, required) {
+			t.Fatalf("sing-box output missing %s: %s", required, sbGot.Artifacts[0].Content)
+		}
 	}
 	if _, err = render.DefaultClients().Render(p, render.Target{AdapterID: "sing-box", Version: render.SingBoxVersion}, render.NodesOnly); err != nil {
 		t.Fatalf("node-only export should not compile group policy: %v", err)

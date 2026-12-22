@@ -89,6 +89,10 @@ export function ProfilePublicationDialog({
     query.isFetchedAfterMount &&
     query.isSuccess &&
     query.fetchStatus === "idle";
+  const preferredUnavailable =
+    preferredOutput &&
+    targetsReady &&
+    !links.some((output) => output.id === preferredOutput.id);
   const enterFirstCreation =
     !review &&
     !chooserClosing &&
@@ -97,17 +101,19 @@ export function ProfilePublicationDialog({
     links.length === 0 &&
     !preferredOutput &&
     !target;
-  useEffect(() => {
-    // Render the confirmed first form immediately; retain its session so a
-    // later list refresh cannot replace it or erase the user's choices.
-    if (enterFirstCreation && closeClaim.current?.owner !== owner)
-      setReview("new");
-  }, [enterFirstCreation, owner]);
-  const selectedOutput = links.find((output) => output.id === target);
-  const preferredUnavailable =
-    preferredOutput &&
+  const enterSoleUpdate =
+    !review &&
+    !chooserClosing &&
+    !suspended &&
     targetsReady &&
-    !links.some((output) => output.id === preferredOutput.id);
+    links.length === 1 &&
+    !preferredUnavailable;
+  useEffect(() => {
+    if (closeClaim.current?.owner === owner) return;
+    if (enterFirstCreation) setReview("new");
+    else if (enterSoleUpdate) setReview(links[0]);
+  }, [enterFirstCreation, enterSoleUpdate, links, owner]);
+  const selectedOutput = links.find((output) => output.id === target);
   if (review === "new" || enterFirstCreation)
     return (
       <PublishOutput
@@ -118,10 +124,11 @@ export function ProfilePublicationDialog({
         suspended={suspended}
       />
     );
-  if (review)
+  const soleOrReviewedOutput = review ?? (enterSoleUpdate ? links[0] : null);
+  if (soleOrReviewedOutput)
     return (
       <UpdateOutput
-        output={review}
+        output={soleOrReviewedOutput}
         profileName={profile.name}
         usesAcceptedSources={
           !!(profile.sourceIds?.length || profile.collectionId)

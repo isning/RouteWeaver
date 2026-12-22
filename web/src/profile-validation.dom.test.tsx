@@ -640,12 +640,7 @@ it("preserves new-subscription choices across repair and requires a fresh check 
   fireEvent.change(within(dialog).getByRole("textbox", { name: "订阅名称" }), {
     target: { value: "Custom laptop" },
   });
-  await user.click(
-    within(dialog).getByRole("combobox", { name: "目标客户端" }),
-  );
-  await user.click(
-    await screen.findByRole("option", { name: "sing-box 1.14.3" }),
-  );
+  expect(within(dialog).queryByRole("combobox", { name: "目标客户端" })).toBeNull();
   await user.click(within(dialog).getByRole("combobox", { name: "输出内容" }));
   await user.click(await screen.findByRole("option", { name: "纯节点输出" }));
   await user.click(
@@ -669,7 +664,6 @@ it("preserves new-subscription choices across repair and requires a fresh check 
       }) as HTMLInputElement
     ).value,
   ).toBe("Custom laptop");
-  expect(within(dialog).getByText("sing-box 1.14.3")).toBeTruthy();
   expect(within(dialog).getByText("纯节点输出")).toBeTruthy();
   expect(
     (

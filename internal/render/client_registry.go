@@ -15,6 +15,10 @@ const (
 	SingBoxVersion              = "1.14.3"
 	ClientSingBoxVersion        = "1.14.4"
 	ClientXrayVersion           = "26.10.31"
+	SurgeVersion                = "5.0"
+	LoonVersion                 = "3.2"
+	QuanXVersion                = "1.5.5"
+	ShadowrocketVersion         = "2.2"
 )
 
 type OutputMode string
@@ -105,6 +109,23 @@ func (r *ClientRegistry) render(p domain.ClientProfileIR, target Target, mode Ou
 		}
 		if err := validateNativeEnvelope(p.NativeOverride, target, mode); err != nil {
 			return ClientResult{}, err
+		}
+	}
+	if len(p.NativeOverrides) > 0 {
+		if len(p.NativeOverrides) > 8 {
+			return ClientResult{}, nativeError("ENVELOPE", "/nativeOverrides", "too many per-client overrides")
+		}
+		for adapterKey, ov := range p.NativeOverrides {
+			if ov == nil {
+				continue
+			}
+			candAdapter, exists := r.adapters[adapterKey]
+			if !exists || candAdapter.ClientCapability().NativeOverride == nil {
+				return ClientResult{}, nativeError("UNSUPPORTED", "/nativeOverrides/"+safeField(adapterKey), "adapter does not support client overrides")
+			}
+			if ov.RuleMode != "" && ov.RuleMode != "prepend" && ov.RuleMode != "append" && ov.RuleMode != "replace" {
+				return ClientResult{}, nativeError("RULE_MODE", "/nativeOverrides/"+safeField(adapterKey)+"/ruleMode", "select prepend, append or replace")
+			}
 		}
 	}
 	// Nodes-only exports intentionally omit policy and runtime. Invalid endpoint
@@ -231,7 +252,7 @@ func (r *ClientRegistry) render(p domain.ClientProfileIR, target Target, mode Ou
 		if !matchSupported(rule.Match, c.MatchOps) {
 			return ClientResult{}, fmt.Errorf("RULE_SEMANTICS_UNSUPPORTED: rules[%d]", i)
 		}
-		if !p.Runtime.Sniff && (matchUsesOperator(rule.Match, "application-protocol") || matchUsesOperator(rule.Match, "http-header")) {
+		if !domain.RuntimeHasAnySniff(p.Runtime) && (matchUsesOperator(rule.Match, "application-protocol") || matchUsesOperator(rule.Match, "http-header")) {
 			return ClientResult{}, fmt.Errorf("RULE_SNIFF_REQUIRED: rules[%d] requires protocol sniffing", i)
 		}
 	}
@@ -247,7 +268,7 @@ func (r *ClientRegistry) render(p domain.ClientProfileIR, target Target, mode Ou
 		resolvedResources[i] = selected
 	}
 	p.Resources = resolvedResources
-	for name, required := range map[string]bool{"dns": p.Runtime.DNS != nil, "sniff": p.Runtime.Sniff, "tun": p.Runtime.TUN != nil && p.Runtime.TUN.Enabled} {
+	for name, required := range map[string]bool{"dns": p.Runtime.DNS != nil, "sniff": domain.RuntimeHasAnySniff(p.Runtime), "tun": domain.RuntimeHasEnabledTUN(p.Runtime)} {
 		if required && !has(c.Runtime, name) {
 			return ClientResult{}, fmt.Errorf("RUNTIME_OPTION_UNSUPPORTED: runtime.%s", name)
 		}
@@ -278,6 +299,14 @@ func (r *ClientRegistry) render(p domain.ClientProfileIR, target Target, mode Ou
 		case SingBoxClient:
 			result, errRender = adapter.renderClient(p, target, mode, names, budget)
 		case XrayClient:
+			result, errRender = adapter.renderClient(p, target, mode, names, budget)
+		case SurgeClient:
+			result, errRender = adapter.renderClient(p, target, mode, names, budget)
+		case LoonClient:
+			result, errRender = adapter.renderClient(p, target, mode, names, budget)
+		case QuanXClient:
+			result, errRender = adapter.renderClient(p, target, mode, names, budget)
+		case ShadowrocketClient:
 			result, errRender = adapter.renderClient(p, target, mode, names, budget)
 		default:
 			return ClientResult{}, &RenderBudgetError{Stage: "adapter"}
@@ -319,7 +348,7 @@ func validateEndpointForClientTarget(e domain.ClientEndpoint, target Target, c C
 }
 
 func DefaultClients() *ClientRegistry {
-	return NewClients(MihomoClient{}, SingBoxClient{}, XrayClient{})
+	return NewClients(MihomoClient{}, SingBoxClient{}, XrayClient{}, SurgeClient{}, LoonClient{}, QuanXClient{}, ShadowrocketClient{})
 }
 func validAdapterID(s string) bool {
 	parts := strings.Split(s, "/")

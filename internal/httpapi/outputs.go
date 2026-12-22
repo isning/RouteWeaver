@@ -30,8 +30,12 @@ type EntryDependency struct {
 	ConnectionDigest  string `json:"connectionDigest"`
 }
 type Output struct {
-	SingBoxAlternative     string                           `json:"singBoxAlternative,omitempty"`
-	MihomoAlternative      string                           `json:"mihomoAlternative,omitempty"`
+	SingBoxAlternative      string                           `json:"singBoxAlternative,omitempty"`
+	MihomoAlternative       string                           `json:"mihomoAlternative,omitempty"`
+	SurgeAlternative        string                           `json:"surgeAlternative,omitempty"`
+	LoonAlternative         string                           `json:"loonAlternative,omitempty"`
+	QuanXAlternative        string                           `json:"quanxAlternative,omitempty"`
+	ShadowrocketAlternative string                           `json:"shadowrocketAlternative,omitempty"`
 	XrayFullConfig         string                           `json:"xrayFullConfig,omitempty"`
 	XrayNodeConfigs        string                           `json:"xrayNodeConfigs,omitempty"`
 	ShareLinks             string                           `json:"shareLinks,omitempty"`
@@ -174,7 +178,7 @@ func (h *server) registerOutputs(r chi.Router) {
 			}
 			return
 		}
-		h.writeOutputAccess(w, v)
+		h.writeOutputAccess(w, current(r).Account.ID, v)
 	})
 	r.Post("/outputs", func(w http.ResponseWriter, r *http.Request) {
 		var in outputCreationRequest
@@ -240,7 +244,7 @@ func (h *server) registerOutputs(r chi.Router) {
 			storeError(w, e)
 			return
 		}
-		h.pushForwardingPathInstancesBestEffort(attrPlan.AffectedInstances)
+		h.applyOutputAttributionRollout(owner, v.ID, attrPlan)
 		out := h.outputView(current(r).Account.ID, v)
 		out["feedPath"] = "/feed/" + v.Token
 		out["bundlePath"] = "/feed/" + v.Token + "/bundle"
@@ -249,7 +253,8 @@ func (h *server) registerOutputs(r chi.Router) {
 	r.Post("/outputs/{id}/publish", func(w http.ResponseWriter, r *http.Request) {
 		owner := current(r).Account.ID
 		var in struct {
-			PreviewDigest *string `json:"previewDigest,omitempty"`
+			PreviewDigest *string           `json:"previewDigest,omitempty"`
+			Mode          render.OutputMode `json:"mode,omitempty"`
 		}
 		if _, ok := decodeOptional(w, r, &in); !ok {
 			return
@@ -267,6 +272,19 @@ func (h *server) registerOutputs(r chi.Router) {
 		}
 		candidate := expected
 		candidate.Attribution = attrPlan.Attribution
+		if h.isSoleProfileOutput(owner, expected.ProfileID, expected.ID, inputs) {
+			var owningProfile Profile
+			if inputs.TenantGet(owner, "profiles", expected.ProfileID, &owningProfile) == nil {
+				if strings.TrimSpace(owningProfile.Name) != "" {
+					candidate.Name = owningProfile.Name
+				}
+				if in.Mode == render.FullConfig || in.Mode == render.NodesOnly {
+					candidate.Mode = in.Mode
+				} else if candidate.Mode == "" && (owningProfile.Mode == render.FullConfig || owningProfile.Mode == render.NodesOnly) {
+					candidate.Mode = owningProfile.Mode
+				}
+			}
+		}
 		prepared, e := h.prepareOutputWithAttribution(owner, candidate, inputs, attrPlan.Overlay, attrPlan.BestEffortUnapplied)
 		if e != nil {
 			fail(w, 422, e.Error())
@@ -300,7 +318,7 @@ func (h *server) registerOutputs(r chi.Router) {
 			storeError(w, e)
 			return
 		}
-		h.pushForwardingPathInstancesBestEffort(attrPlan.AffectedInstances)
+		h.applyOutputAttributionRollout(owner, v.ID, attrPlan)
 		writeJSON(w, 200, h.outputView(current(r).Account.ID, v))
 	})
 	r.Post("/outputs/{id}/rotate", func(w http.ResponseWriter, r *http.Request) {
@@ -352,7 +370,7 @@ func (h *server) registerOutputs(r chi.Router) {
 			outputAccessMutationError(w, e)
 			return
 		}
-		h.pushForwardingPathInstancesBestEffort(affectedInstances)
+		h.enqueueForwardingPathInstances(affectedInstances)
 		writeJSON(w, 200, h.outputView(current(r).Account.ID, v))
 	})
 	r.Delete("/outputs/{id}", func(w http.ResponseWriter, r *http.Request) {
@@ -391,7 +409,7 @@ func (h *server) registerOutputs(r chi.Router) {
 			outputAccessMutationError(w, e)
 			return
 		}
-		h.pushForwardingPathInstancesBestEffort(affectedInstances)
+		h.enqueueForwardingPathInstances(affectedInstances)
 		writeJSON(w, 200, map[string]any{"ok": true, "id": v.ID})
 	})
 }
@@ -434,6 +452,10 @@ const (
 	feedMihomoAlternative
 	feedSingBoxAlternative
 	feedHappLinks
+	feedSurgeAlternative
+	feedLoonAlternative
+	feedQuanXAlternative
+	feedShadowrocketAlternative
 )
 
 func (h *server) feed(w http.ResponseWriter, r *http.Request) {
@@ -472,6 +494,61 @@ func (h *server) feedHapp(w http.ResponseWriter, r *http.Request) {
 	h.deliverFeed(w, r, feedHappLinks)
 }
 
+func (h *server) feedSurge(w http.ResponseWriter, r *http.Request) {
+	h.deliverFeed(w, r, feedSurgeAlternative)
+}
+
+func (h *server) feedLoon(w http.ResponseWriter, r *http.Request) {
+	h.deliverFeed(w, r, feedLoonAlternative)
+}
+
+func (h *server) feedQuanX(w http.ResponseWriter, r *http.Request) {
+	h.deliverFeed(w, r, feedQuanXAlternative)
+}
+
+func (h *server) feedShadowrocket(w http.ResponseWriter, r *http.Request) {
+	h.deliverFeed(w, r, feedShadowrocketAlternative)
+}
+
+func (h *server) feedShadowrocketLinks(w http.ResponseWriter, r *http.Request) {
+	h.deliverFeed(w, r, feedShadowrocketBase64Links)
+}
+
+func (h *server) surgeManagedFeedURL(token string, negotiated bool, r *http.Request) string {
+	origin, _, err := h.readSubscriptionOrigin()
+	if err != nil {
+		return ""
+	}
+	baseURL := origin.EffectiveOrigin
+	if baseURL == "" {
+		baseURL = h.defaultSubscriptionOrigin()
+	}
+	if baseURL == "" && origin.LinkTemplate == "" && r != nil && r.Host != "" {
+		scheme := "http"
+		if r.TLS != nil {
+			scheme = "https"
+		}
+		if canonical, cErr := canonicalFallbackSubscriptionOrigin(scheme + "://" + r.Host); cErr == nil {
+			baseURL = canonical
+		}
+	}
+	if baseURL == "" && origin.LinkTemplate == "" {
+		return ""
+	}
+	if negotiated {
+		return subscriptionTemplateURL(origin.LinkTemplate, baseURL, token, "")
+	}
+	if r != nil && r.URL != nil && r.URL.Query().Get("format") != "" {
+		u := subscriptionTemplateURL(origin.LinkTemplate, baseURL, token, "")
+		sep := "?"
+		if strings.Contains(u, "?") {
+			sep = "&"
+		}
+		return u + sep + "format=" + url.QueryEscape(r.URL.Query().Get("format"))
+	}
+	return subscriptionTemplateURL(origin.LinkTemplate, baseURL, token, "surge")
+}
+
 func subscriptionUserinfo(overview Overview, upload, download int64, directionsKnown bool) string {
 	expires := int64(0)
 	if overview.Entitlement.ExpiresAt != nil {
@@ -504,12 +581,22 @@ func (h *server) deliverFeed(w http.ResponseWriter, r *http.Request, representat
 				representation = feedBase64Links
 			case "happ":
 				representation = feedHappLinks
-			case "json", "sing-box":
+			case "json", "sing-box", "hiddify":
 				representation = feedSingBoxAlternative
-			case "clash", "mihomo":
+			case "clash", "mihomo", "stash":
 				representation = feedMihomoAlternative
 			case "xray":
 				representation = feedXrayConfig
+			case "surge":
+				representation = feedSurgeAlternative
+			case "loon":
+				representation = feedLoonAlternative
+			case "quanx", "quantumultx":
+				representation = feedQuanXAlternative
+			case "shadowrocket":
+				representation = feedShadowrocketAlternative
+			case "shadowrocket-links":
+				representation = feedShadowrocketBase64Links
 			default:
 				fail(w, http.StatusBadRequest, "unsupported subscription format")
 				return
@@ -544,7 +631,11 @@ func (h *server) deliverFeed(w http.ResponseWriter, r *http.Request, representat
 	}
 	_ = h.reconcileOutputAttributionIfNeeded(parts[0], &storedOutput)
 	if (representation == feedMihomoAlternative && storedOutput.Target.AdapterID == "mihomo") ||
-		(representation == feedSingBoxAlternative && storedOutput.Target.AdapterID == "sing-box") {
+		(representation == feedSingBoxAlternative && storedOutput.Target.AdapterID == "sing-box") ||
+		(representation == feedSurgeAlternative && storedOutput.Target.AdapterID == "surge") ||
+		(representation == feedLoonAlternative && storedOutput.Target.AdapterID == "loon") ||
+		(representation == feedQuanXAlternative && storedOutput.Target.AdapterID == "quanx") ||
+		(representation == feedShadowrocketAlternative && storedOutput.Target.AdapterID == "shadowrocket") {
 		representation = feedConfiguration
 	}
 	if representation == feedMetadata {
@@ -619,7 +710,11 @@ func (h *server) deliverFeed(w http.ResponseWriter, r *http.Request, representat
 		hasXray := capSource.hasXrayConfig() && delivery.XrayClientPattern != ""
 		hasMihomo := capSource.MihomoAlternative != ""
 		hasSingBox := capSource.SingBoxAlternative != ""
-		if hasLinks || hasXray || hasMihomo || hasSingBox {
+		hasSurge := capSource.SurgeAlternative != ""
+		hasLoon := capSource.LoonAlternative != ""
+		hasQuanX := capSource.QuanXAlternative != ""
+		hasShadowrocket := capSource.Mode == render.FullConfig && capSource.ShadowrocketAlternative != ""
+		if hasLinks || hasXray || hasMihomo || hasSingBox || hasSurge || hasLoon || hasQuanX || hasShadowrocket {
 			addVaryHeader(w.Header(), "User-Agent")
 		}
 		agent := r.UserAgent()
@@ -644,6 +739,26 @@ func (h *server) deliverFeed(w http.ResponseWriter, r *http.Request, representat
 			representation = feedShareLinks
 		} else if hasLinks && subscriptionClientMatches(agent, "Shadowrocket") && capSource.ShadowrocketShareLinks != "" {
 			representation = feedShadowrocketBase64Links
+		} else if (capSource.Mode == render.FullConfig && (capSource.Target.AdapterID == "shadowrocket" || hasShadowrocket)) && subscriptionClientMatches(agent, "Shadowrocket") {
+			representation = feedConfiguration
+			if capSource.Target.AdapterID != "shadowrocket" {
+				representation = feedShadowrocketAlternative
+			}
+		} else if (capSource.Target.AdapterID == "surge" || hasSurge) && surgeSubscriptionClient(agent) {
+			representation = feedConfiguration
+			if capSource.Target.AdapterID != "surge" {
+				representation = feedSurgeAlternative
+			}
+		} else if (capSource.Target.AdapterID == "loon" || hasLoon) && loonSubscriptionClient(agent) {
+			representation = feedConfiguration
+			if capSource.Target.AdapterID != "loon" {
+				representation = feedLoonAlternative
+			}
+		} else if (capSource.Target.AdapterID == "quanx" || hasQuanX) && quanxSubscriptionClient(agent) {
+			representation = feedConfiguration
+			if capSource.Target.AdapterID != "quanx" {
+				representation = feedQuanXAlternative
+			}
 		} else if hasSingBox && nekoBoxPreferredSubscriptionClient(agent, "(Prefer sing-box Format)") {
 			representation = feedSingBoxAlternative
 		} else if hasMihomo && mihomoSubscriptionClient(agent) {
@@ -654,9 +769,67 @@ func (h *server) deliverFeed(w http.ResponseWriter, r *http.Request, representat
 			representation = feedBase64Links
 		}
 	}
+	if representation == feedNegotiated && len(capSource.ResourceFiles) == 0 && delivery.DefaultClientFormat != "" {
+		switch delivery.DefaultClientFormat {
+		case "mihomo":
+			if capSource.Target.AdapterID == "mihomo" {
+				representation = feedConfiguration
+			} else if capSource.MihomoAlternative != "" {
+				representation = feedMihomoAlternative
+			}
+		case "sing-box":
+			if capSource.Target.AdapterID == "sing-box" {
+				representation = feedConfiguration
+			} else if capSource.SingBoxAlternative != "" {
+				representation = feedSingBoxAlternative
+			}
+		case "surge":
+			if capSource.Target.AdapterID == "surge" {
+				representation = feedConfiguration
+			} else if capSource.SurgeAlternative != "" {
+				representation = feedSurgeAlternative
+			}
+		case "loon":
+			if capSource.Target.AdapterID == "loon" {
+				representation = feedConfiguration
+			} else if capSource.LoonAlternative != "" {
+				representation = feedLoonAlternative
+			}
+		case "quanx":
+			if capSource.Target.AdapterID == "quanx" {
+				representation = feedConfiguration
+			} else if capSource.QuanXAlternative != "" {
+				representation = feedQuanXAlternative
+			}
+		case "shadowrocket":
+			if capSource.Target.AdapterID == "shadowrocket" {
+				representation = feedConfiguration
+			} else if capSource.Mode == render.FullConfig && capSource.ShadowrocketAlternative != "" {
+				representation = feedShadowrocketAlternative
+			}
+		case "xray":
+			if capSource.hasXrayConfig() {
+				representation = feedXrayConfig
+				negotiatedXray = true
+			}
+		case "links-base64":
+			if hasLinks {
+				representation = feedBase64Links
+			}
+		case "links":
+			if hasLinks {
+				representation = feedShareLinks
+			}
+		}
+	}
 	share := representation == feedShareLinks || representation == feedBase64Links || representation == feedShadowrocketBase64Links || representation == feedHappLinks
+	plainConfig := representation == feedSurgeAlternative || representation == feedLoonAlternative ||
+		representation == feedQuanXAlternative || representation == feedShadowrocketAlternative ||
+		((representation == feedConfiguration || representation == feedNegotiated) &&
+			(storedOutput.Target.AdapterID == "surge" || storedOutput.Target.AdapterID == "loon" ||
+				storedOutput.Target.AdapterID == "quanx" || storedOutput.Target.AdapterID == "shadowrocket"))
 	configMediaType := "application/json"
-	if share {
+	if share || plainConfig {
 		configMediaType = "text/plain"
 	}
 	servePage := negotiated && delivery.BuiltInProfilePage && acceptsSubscriptionPage(r.Header.Values("Accept"), configMediaType)
@@ -714,7 +887,11 @@ func (h *server) deliverFeed(w http.ResponseWriter, r *http.Request, representat
 	}
 	if negotiated && ((representation == feedXrayConfig && !rendered.hasXrayConfig()) ||
 		(representation == feedMihomoAlternative && rendered.MihomoAlternative == "") ||
-		(representation == feedSingBoxAlternative && rendered.SingBoxAlternative == "")) {
+		(representation == feedSingBoxAlternative && rendered.SingBoxAlternative == "") ||
+		(representation == feedSurgeAlternative && rendered.SurgeAlternative == "") ||
+		(representation == feedLoonAlternative && rendered.LoonAlternative == "") ||
+		(representation == feedQuanXAlternative && rendered.QuanXAlternative == "") ||
+		(representation == feedShadowrocketAlternative && rendered.ShadowrocketAlternative == "")) {
 		representation = feedConfiguration
 		negotiatedXray = false
 		if liveOut, liveErr := h.renderFeedLive(parts[0], storedOutput, feedConfiguration); liveErr == nil && len(liveOut.Artifacts) == 1 {
@@ -725,8 +902,12 @@ func (h *server) deliverFeed(w http.ResponseWriter, r *http.Request, representat
 		fail(w, 404, "subscription Xray JSON unavailable")
 		return
 	}
-	if representation == feedMihomoAlternative && rendered.MihomoAlternative == "" ||
-		representation == feedSingBoxAlternative && rendered.SingBoxAlternative == "" {
+	if (representation == feedMihomoAlternative && rendered.MihomoAlternative == "") ||
+		(representation == feedSingBoxAlternative && rendered.SingBoxAlternative == "") ||
+		(representation == feedSurgeAlternative && rendered.SurgeAlternative == "") ||
+		(representation == feedLoonAlternative && rendered.LoonAlternative == "") ||
+		(representation == feedQuanXAlternative && rendered.QuanXAlternative == "") ||
+		(representation == feedShadowrocketAlternative && rendered.ShadowrocketAlternative == "") {
 		fail(w, 404, "alternate subscription format unavailable")
 		return
 	}
@@ -782,6 +963,37 @@ func (h *server) deliverFeed(w http.ResponseWriter, r *http.Request, representat
 		if v.Mode == render.NodesOnly {
 			filename = "sing-box-nodes.json"
 		}
+	} else if representation == feedSurgeAlternative {
+		filename, content = "surge.conf", v.SurgeAlternative
+		if v.Mode == render.NodesOnly {
+			filename = "surge-nodes.list"
+		} else if managedURL := h.surgeManagedFeedURL(token, negotiated, r); managedURL != "" && !strings.HasPrefix(content, "#!MANAGED-CONFIG") {
+			intervalSec := int(delivery.RefreshHours) * 3600
+			if intervalSec <= 0 {
+				intervalSec = 21600
+			}
+			content = fmt.Sprintf("#!MANAGED-CONFIG %s interval=%d strict=false\n%s", managedURL, intervalSec, content)
+		}
+	} else if representation == feedLoonAlternative {
+		filename, content = "loon.conf", v.LoonAlternative
+		if v.Mode == render.NodesOnly {
+			filename = "loon-nodes.txt"
+		}
+	} else if representation == feedQuanXAlternative {
+		filename, content = "quanx.conf", v.QuanXAlternative
+		if v.Mode == render.NodesOnly {
+			filename = "quanx-nodes.txt"
+		}
+	} else if representation == feedShadowrocketAlternative {
+		filename, content = "shadowrocket.conf", v.ShadowrocketAlternative
+		if v.Mode == render.NodesOnly {
+			filename = "routeweaver-shadowrocket-links-base64.txt"
+			if r.Method == http.MethodHead {
+				content = ""
+			} else {
+				content = base64.StdEncoding.EncodeToString([]byte(content))
+			}
+		}
 	} else if representation == feedXrayConfig {
 		content = v.xrayConfig()
 		if v.Mode == render.NodesOnly {
@@ -794,8 +1006,25 @@ func (h *server) deliverFeed(w http.ResponseWriter, r *http.Request, representat
 		}
 	} else {
 		switch v.Artifacts[0].Path {
-		case "mihomo.json", "mihomo-nodes.json", "sing-box.json", "sing-box-nodes.json", "xray-nodes.json", "xray.json":
+		case "mihomo.json", "mihomo-nodes.json", "sing-box.json", "sing-box-nodes.json", "xray-nodes.json", "xray.json",
+			"surge.conf", "surge-nodes.list", "loon.conf", "loon-nodes.txt", "quanx.conf", "quanx-nodes.txt", "shadowrocket.conf":
 			filename = v.Artifacts[0].Path
+			if v.Artifacts[0].Path == "surge.conf" && !strings.HasPrefix(content, "#!MANAGED-CONFIG") {
+				if managedURL := h.surgeManagedFeedURL(token, negotiated, r); managedURL != "" {
+					intervalSec := int(delivery.RefreshHours) * 3600
+					if intervalSec <= 0 {
+						intervalSec = 21600
+					}
+					content = fmt.Sprintf("#!MANAGED-CONFIG %s interval=%d strict=false\n%s", managedURL, intervalSec, content)
+				}
+			}
+		case "shadowrocket-nodes.txt":
+			filename = "routeweaver-shadowrocket-links-base64.txt"
+			if r.Method == http.MethodHead {
+				content = ""
+			} else {
+				content = base64.StdEncoding.EncodeToString([]byte(content))
+			}
 		}
 	}
 	var userinfoHeader string
@@ -965,10 +1194,31 @@ func mihomoSubscriptionClient(agent string) bool {
 		strings.EqualFold(strings.TrimSpace(agent), "clash.meta") ||
 		subscriptionClientMatches(agent, "clash.meta") ||
 		subscriptionClientMatches(agent, "clash-verge") ||
+		subscriptionClientMatches(agent, "clash-verge-rev") ||
 		strings.EqualFold(strings.TrimSpace(agent), "stash") ||
 		subscriptionClientMatches(agent, "stash") ||
 		subscriptionClientMatches(agent, "mihomo") ||
+		subscriptionClientMatches(agent, "mihomo-party") ||
+		subscriptionClientMatches(agent, "clash-party") ||
+		subscriptionClientMatches(agent, "Sparkle") ||
 		subscriptionClientMatches(agent, "FlClash")
+}
+
+func surgeSubscriptionClient(agent string) bool {
+	return subscriptionClientMatches(agent, "Surge") ||
+		subscriptionClientMatches(agent, "Surge iOS") ||
+		subscriptionClientMatches(agent, "Surge Mac") ||
+		subscriptionClientMatches(agent, "Surge-iOS") ||
+		subscriptionClientMatches(agent, "Surge-Mac")
+}
+
+func loonSubscriptionClient(agent string) bool {
+	return subscriptionClientMatches(agent, "Loon")
+}
+
+func quanxSubscriptionClient(agent string) bool {
+	return subscriptionClientMatches(agent, "Quantumult X") ||
+		subscriptionClientMatches(agent, "Quantumult%20X")
 }
 
 func shareLinkSubscriptionClient(agent string) bool {
@@ -1006,7 +1256,8 @@ func nekoBoxPreferredSubscriptionClient(agent, expectedPreference string) bool {
 
 func singBoxSubscriptionClient(agent string) bool {
 	agent = strings.TrimSpace(agent)
-	if strings.EqualFold(agent, "HiddifyNext") || subscriptionClientMatches(agent, "HiddifyNext") ||
+	if strings.EqualFold(agent, "Hiddify") || subscriptionClientMatches(agent, "Hiddify") ||
+		strings.EqualFold(agent, "HiddifyNext") || subscriptionClientMatches(agent, "HiddifyNext") ||
 		subscriptionClientMatches(agent, "sing-box") || subscriptionClientMatches(agent, "SFA") ||
 		subscriptionClientMatches(agent, "SFI") || subscriptionClientMatches(agent, "SFM") ||
 		subscriptionClientMatches(agent, "SFT") {

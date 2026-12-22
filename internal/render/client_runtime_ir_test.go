@@ -2,6 +2,7 @@ package render
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"routeweaver/internal/domain"
@@ -210,5 +211,155 @@ func TestClientRuntimeIR_ExplicitFieldsRendered(t *testing.T) {
 	routeDoc, ok := sDoc["route"].(map[string]any)
 	if !ok || routeDoc["auto_detect_interface"] != true || routeDoc["default_domain_resolver"] != "boot" {
 		t.Fatalf("sing-box route mismatch: %#v", sDoc["route"])
+	}
+}
+
+func TestClientRuntimeIR_ZeroInboundsOmittedAndCustomInboundsAndNativeInboundOverrides(t *testing.T) {
+	// 1. Zero-inbound / zero-DNS contract: omit inbounds, mixed-port, listeners, tun, dns cleanly
+	zeroIR := minimalTestIR(domain.ClientRuntime{MixedPort: 0})
+	if err := domain.ValidateClientProfile(zeroIR); err != nil {
+		t.Fatalf("zero-inbound profile rejected: %v", err)
+	}
+	sZero, err := DefaultClients().Render(zeroIR, Target{AdapterID: "sing-box", Version: ClientSingBoxVersion}, FullConfig)
+	if err != nil {
+		t.Fatalf("sing-box zero-inbound render: %v", err)
+	}
+	var sZeroDoc map[string]any
+	if err := json.Unmarshal([]byte(sZero.Artifacts[0].Content), &sZeroDoc); err != nil {
+		t.Fatal(err)
+	}
+	if _, hasInb := sZeroDoc["inbounds"]; hasInb {
+		t.Fatalf("sing-box emitted inbounds when 0 inbounds configured: %s", sZero.Artifacts[0].Content)
+	}
+	if _, err := InspectFullConfigSecrets(Target{AdapterID: "sing-box", Version: ClientSingBoxVersion}, sZero.Artifacts, sZero.NameAllocations); err != nil {
+		t.Fatalf("InspectFullConfigSecrets failed on sing-box zero-inbound config: %v", err)
+	}
+
+	mZero, err := DefaultClients().Render(zeroIR, Target{AdapterID: "mihomo", Version: MihomoVersion}, FullConfig)
+	if err != nil {
+		t.Fatalf("mihomo zero-inbound render: %v", err)
+	}
+	var mZeroDoc map[string]any
+	if err := yaml.Unmarshal([]byte(mZero.Artifacts[0].Content), &mZeroDoc); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"mixed-port", "listeners", "tun", "dns"} {
+		if _, exists := mZeroDoc[k]; exists {
+			t.Fatalf("mihomo emitted %q when 0 inbounds/DNS configured: %s", k, mZero.Artifacts[0].Content)
+		}
+	}
+	if _, err := InspectFullConfigSecrets(Target{AdapterID: "mihomo", Version: MihomoVersion}, mZero.Artifacts, mZero.NameAllocations); err != nil {
+		t.Fatalf("InspectFullConfigSecrets failed on mihomo zero-inbound config: %v", err)
+	}
+
+	// Phantom rw-mixed reference must be rejected in sing-box native override when MixedPort == 0
+	phantomPatch := zeroIR
+	phantomPatch.NativeOverrides = map[string]*domain.NativeClientOverride{
+		"sing-box": {
+			Format:   "json",
+			RuleMode: "prepend",
+			Content:  `{"route":{"rules":[{"inbound":["rw-mixed"],"outbound":"Proxy"}]}}`,
+		},
+	}
+	if _, err := DefaultClients().Render(phantomPatch, Target{AdapterID: "sing-box", Version: ClientSingBoxVersion}, FullConfig); err == nil || !strings.Contains(err.Error(), "NATIVE_REFERENCE") {
+		t.Fatalf("expected phantom rw-mixed reference to fail when MixedPort == 0, got: %v", err)
+	}
+
+	// 2. Composable multi-client custom Inbounds (mixed/http/socks/tun + per-inbound sniff + platform.http_proxy + custom tag route rule)
+	customIR := minimalTestIR(domain.ClientRuntime{
+		MixedPort: 0,
+		Inbounds: []domain.ClientInbound{
+			{
+				ID:             "lanhttp",
+				Type:           "http",
+				Tag:            "lan-http",
+				Listen:         "*",
+				Port:           8088,
+				Sniff:          boolPtr(true),
+				SetSystemProxy: boolPtr(true),
+			},
+			{
+				ID:     "localsocks",
+				Type:   "socks",
+				Tag:    "local-socks",
+				Listen: "127.0.0.1",
+				Port:   1088,
+			},
+			{
+				ID:        "customtun",
+				Type:      "tun",
+				Tag:       "custom-tun",
+				HTTPProxy: boolPtr(true),
+				TUN: &domain.TUNIntent{
+					Enabled:   true,
+					Addresses: []string{"172.19.0.5/30"},
+					AutoRoute: true,
+					Stack:     "mixed",
+				},
+			},
+		},
+	})
+	customIR.Rules = []domain.PolicyRule{
+		{
+			ID:     "socks-direct",
+			Match:  domain.MatchExpression{Op: "inbound", Value: "local-socks"},
+			Action: domain.ActionRef{Kind: "direct"},
+		},
+	}
+	if err := domain.ValidateClientProfile(customIR); err != nil {
+		t.Fatalf("custom inbounds profile failed validation: %v", err)
+	}
+
+	// Render sing-box & verify upstream schema via native empty override pass
+	customIRWithNativeInb := customIR
+	customIRWithNativeInb.NativeOverrides = map[string]*domain.NativeClientOverride{
+		"sing-box": {
+			Format:   "json",
+			RuleMode: "prepend",
+			Content:  `{"inbounds":[{"type":"mixed","tag":"extra-native-in","listen":"127.0.0.1","listen_port":17899}],"route":{"rules":[{"inbound":["extra-native-in"],"outbound":"Proxy"}]}}`,
+		},
+		"mihomo": {
+			Format:   "json",
+			RuleMode: "prepend",
+			Content:  `{"socks-port":7891,"tproxy-port":7893,"listeners":[{"name":"extra-tproxy","type":"tproxy","port":7894,"udp":true,"proxy":"Proxy"}],"rules":["IN-NAME,extra-tproxy,Proxy"]}`,
+		},
+	}
+	sbOut, err := DefaultClients().Render(customIRWithNativeInb, Target{AdapterID: "sing-box", Version: ClientSingBoxVersion}, FullConfig)
+	if err != nil {
+		t.Fatalf("sing-box custom + native inbounds render failed: %v", err)
+	}
+	if sbOut.NativeOverride == nil || len(sbOut.NativeOverride.ReplacedPaths) != 0 {
+		t.Fatalf("expected additive /inbounds not to appear in ReplacedPaths, got: %+v", sbOut.NativeOverride)
+	}
+	sbBody := sbOut.Artifacts[0].Content
+	for _, needle := range []string{`"lan-http"`, `"set_system_proxy": true`, `"server_port": 8088`, `"local-socks"`, `"custom-tun"`, `"extra-native-in"`, `"action": "sniff"`} {
+		if !strings.Contains(sbBody, needle) {
+			t.Fatalf("sing-box output missing %s:\n%s", needle, sbBody)
+		}
+	}
+
+	mhIR := customIRWithNativeInb
+	mhIR.Rules = nil
+	mhOut, err := DefaultClients().Render(mhIR, Target{AdapterID: "mihomo", Version: MihomoVersion}, FullConfig)
+	if err != nil {
+		t.Fatalf("mihomo custom + native listeners render failed: %v", err)
+	}
+	mhBody := mhOut.Artifacts[0].Content
+	for _, needle := range []string{`"lan-http"`, `"local-socks"`, `"extra-tproxy"`, `"socks-port": 7891`, `"tproxy-port": 7893`, `"IN-NAME,extra-tproxy,Proxy"`, `"172.19.0.5/30"`} {
+		if !strings.Contains(mhBody, needle) {
+			t.Fatalf("mihomo output missing %s:\n%s", needle, mhBody)
+		}
+	}
+
+	// Render Surge (without sing-box-only inbound rule) & verify http-listen and socks5-listen in [General]
+	surgeIR := customIR
+	surgeIR.Rules = nil
+	sgOut, err := DefaultClients().Render(surgeIR, Target{AdapterID: "surge", Version: SurgeVersion}, FullConfig)
+	if err != nil {
+		t.Fatalf("surge custom inbounds render failed: %v", err)
+	}
+	sgBody := sgOut.Artifacts[0].Content
+	if !strings.Contains(sgBody, "http-listen = 0.0.0.0:8088") || !strings.Contains(sgBody, "socks5-listen = 127.0.0.1:1088") {
+		t.Fatalf("surge [General] missing http-listen / socks5-listen:\n%s", sgBody)
 	}
 }

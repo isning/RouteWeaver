@@ -26,6 +26,31 @@ type NativeOverrideReport struct {
 
 func applyNativeOverride(p domain.ClientProfileIR, target Target, mode OutputMode, result ClientResult, budget *renderBudget) (ClientResult, error) {
 	o := p.NativeOverride
+	if o == nil && mode == FullConfig && len(p.NativeOverrides) > 0 {
+		if entry := p.NativeOverrides[target.AdapterID]; entry != nil && strings.TrimSpace(entry.Content) != "" {
+			norm := *entry
+			if norm.Namespace == "" {
+				norm.Namespace = "routeweaver/native-client"
+			}
+			if norm.SchemaVersion == "" {
+				norm.SchemaVersion = "1"
+			}
+			if norm.RuleMode == "" {
+				norm.RuleMode = "prepend"
+			}
+			norm.Target = domain.NativeClientTarget{AdapterID: target.AdapterID, Version: target.Version}
+			if target.AdapterID == "surge" || target.AdapterID == "shadowrocket" || target.AdapterID == "loon" || target.AdapterID == "quanx" {
+				if norm.Format == "" {
+					norm.Format = "text"
+				}
+				return applyTextClientOverride(&norm, target, result, budget)
+			}
+			if norm.Format == "" {
+				norm.Format = "json"
+			}
+			o = &norm
+		}
+	}
 	if o == nil {
 		return result, nil
 	}
@@ -136,7 +161,7 @@ func applyNativeOverride(p domain.ClientProfileIR, target Target, mode OutputMod
 	result.Artifacts[0].Content = content
 	kept := report.ReplacedPaths[:0]
 	for _, path := range report.ReplacedPaths {
-		if path == "/proxy-groups" || path == "/outbounds" || (target.AdapterID == "sing-box" && (path == "/dns/servers" || (singBoxFullV2 && has([]string{"/certificate_providers", "/endpoints", "/http_clients", "/inbounds", "/network_namespaces", "/services", "/route/rule_set", "/dns/rules"}, path)))) {
+		if path == "/proxy-groups" || path == "/outbounds" || path == "/inbounds" || path == "/listeners" || (target.AdapterID == "sing-box" && (path == "/dns/servers" || (singBoxFullV2 && has([]string{"/certificate_providers", "/endpoints", "/http_clients", "/inbounds", "/network_namespaces", "/services", "/route/rule_set", "/dns/rules"}, path)))) {
 			continue
 		}
 		if (path == "/rules" || path == "/route/rules") && o.RuleMode != "replace" {
@@ -237,9 +262,9 @@ func validateNativeScope(target Target, patch map[string]any) error {
 	var allowed []string
 	switch target.AdapterID {
 	case "mihomo":
-		allowed = []string{"mixed-port", "bind-address", "allow-lan", "mode", "dns", "sniffer", "tun", "profile", "ipv6", "unified-delay", "tcp-concurrent", "keep-alive-interval", "keep-alive-idle", "find-process-mode", "log-level", "rules", "proxy-groups"}
+		allowed = []string{"mixed-port", "port", "socks-port", "redir-port", "tproxy-port", "listeners", "bind-address", "allow-lan", "mode", "dns", "sniffer", "tun", "profile", "ipv6", "unified-delay", "tcp-concurrent", "keep-alive-interval", "keep-alive-idle", "find-process-mode", "log-level", "rules", "proxy-groups"}
 	case "sing-box":
-		allowed = []string{"log", "dns", "route", "experimental", "outbounds"}
+		allowed = []string{"log", "dns", "inbounds", "route", "experimental", "outbounds"}
 	default:
 		return nativeError("UNSUPPORTED", "/nativeOverride/target", "adapter does not declare native editing")
 	}
@@ -332,4 +357,260 @@ type NativeCapability struct {
 
 func nativeCapability(validation string) *NativeCapability {
 	return &NativeCapability{SchemaVersion: "1", Namespace: "routeweaver/native-client", Formats: []string{"json", "yaml"}, RuleModes: []string{"prepend", "append", "replace"}, Scope: "full", Validation: validation}
+}
+
+
+func applyTextClientOverride(o *domain.NativeClientOverride, target Target, result ClientResult, budget *renderBudget) (ClientResult, error) {
+	if o.Namespace != "routeweaver/native-client" || o.SchemaVersion != "1" {
+		return ClientResult{}, nativeError("ENVELOPE", "/nativeOverrides/"+target.AdapterID, "unsupported namespace or schema version")
+	}
+	if o.Format != "text" {
+		return ClientResult{}, nativeError("FORMAT", "/nativeOverrides/"+target.AdapterID+"/format", "select text format for INI/rule override")
+	}
+	if o.RuleMode != "prepend" && o.RuleMode != "append" && o.RuleMode != "replace" {
+		return ClientResult{}, nativeError("RULE_MODE", "/nativeOverrides/"+target.AdapterID+"/ruleMode", "select prepend, append or replace")
+	}
+	if len(o.Content) > 64*1024 {
+		return ClientResult{}, nativeError("SIZE", "/nativeOverrides/"+target.AdapterID+"/content", "maximum size is 64 KiB")
+	}
+	if err := budget.native(o); err != nil {
+		return ClientResult{}, err
+	}
+	for _, r := range o.Content {
+		if r == 0 || (r < 0x20 && r != '\n' && r != '\r' && r != '\t') || r == 0x7f {
+			return ClientResult{}, nativeError("SYNTAX", "/nativeOverrides/"+target.AdapterID+"/content", "contains unsupported control characters")
+		}
+	}
+	if len(result.Artifacts) != 1 {
+		return ClientResult{}, nativeError("UNSUPPORTED", "/nativeOverrides/"+target.AdapterID, "adapter must produce one configuration")
+	}
+	baseText := result.Artifacts[0].Content
+	if err := budget.artifact(baseText, "generated-base"); err != nil {
+		return ClientResult{}, err
+	}
+
+	defaultRuleSec := "Rule"
+	if target.AdapterID == "quanx" {
+		defaultRuleSec = "filter_local"
+	}
+
+	type patchSection struct {
+		name  string
+		lines []string
+	}
+	var patchSections []patchSection
+	secIdx := map[string]int{}
+	ensurePatchSec := func(name string) int {
+		key := strings.ToLower(strings.TrimSpace(name))
+		if idx, ok := secIdx[key]; ok {
+			return idx
+		}
+		idx := len(patchSections)
+		secIdx[key] = idx
+		patchSections = append(patchSections, patchSection{name: strings.TrimSpace(name)})
+		return idx
+	}
+
+	curIdx := -1
+	for _, rawLine := range strings.Split(strings.ReplaceAll(o.Content, "\r\n", "\n"), "\n") {
+		trimmed := strings.TrimSpace(rawLine)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, ";") || strings.HasPrefix(trimmed, "//") {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") && len(trimmed) > 2 {
+			secName := strings.TrimSpace(trimmed[1 : len(trimmed)-1])
+			lower := strings.ToLower(secName)
+			if lower == "proxy" || lower == "proxy group" || lower == "server_local" || lower == "server_remote" || lower == "policy" {
+				return ClientResult{}, nativeError("PROTECTED_FIELD", "/nativeOverrides/"+target.AdapterID+"/"+safeField(lower), "managed proxy and policy group definitions cannot be overridden directly")
+			}
+			curIdx = ensurePatchSec(secName)
+			continue
+		}
+		if curIdx < 0 {
+			curIdx = ensurePatchSec(defaultRuleSec)
+		}
+		patchSections[curIdx].lines = append(patchSections[curIdx].lines, trimmed)
+	}
+
+	if len(patchSections) == 0 {
+		return result, nil
+	}
+
+	// Parse base INI text preserving header lines (such as #!MANAGED-CONFIG) and section order.
+	type baseBlock struct {
+		header string // "" for preamble before first [Section]
+		name   string
+		lines  []string
+	}
+	var blocks []baseBlock
+	curBlock := baseBlock{}
+	for _, line := range strings.Split(strings.ReplaceAll(baseText, "\r\n", "\n"), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") && len(trimmed) > 2 {
+			if curBlock.header != "" || len(curBlock.lines) > 0 {
+				blocks = append(blocks, curBlock)
+			}
+			secName := strings.TrimSpace(trimmed[1 : len(trimmed)-1])
+			curBlock = baseBlock{header: trimmed, name: secName}
+			continue
+		}
+		curBlock.lines = append(curBlock.lines, line)
+	}
+	if curBlock.header != "" || len(curBlock.lines) > 0 {
+		blocks = append(blocks, curBlock)
+	}
+
+	findBlock := func(name string) int {
+		lower := strings.ToLower(name)
+		for i := range blocks {
+			if blocks[i].header != "" && strings.ToLower(blocks[i].name) == lower {
+				return i
+			}
+		}
+		return -1
+	}
+
+	isRuleSection := func(name string) bool {
+		switch strings.ToLower(name) {
+		case "rule", "remote rule", "filter_local", "filter_remote":
+			return true
+		default:
+			return false
+		}
+	}
+
+	isFinalRule := func(line string) bool {
+		upper := strings.ToUpper(strings.TrimSpace(line))
+		return strings.HasPrefix(upper, "FINAL,") || strings.HasPrefix(upper, "FINAL=") || strings.HasPrefix(upper, "FINAL ")
+	}
+
+	report := &NativeOverrideReport{
+		Target:        target,
+		RuleMode:      o.RuleMode,
+		Nonportable:   true,
+		ChangedPaths:  []string{},
+		ReplacedPaths: []string{},
+		Validation:    "section-and-rule-envelope",
+	}
+
+	for _, ps := range patchSections {
+		if len(ps.lines) == 0 {
+			continue
+		}
+		bIdx := findBlock(ps.name)
+		secPath := "/" + ps.name
+		if isRuleSection(ps.name) {
+			if bIdx < 0 {
+				blocks = append(blocks, baseBlock{
+					header: "[" + ps.name + "]",
+					name:   ps.name,
+					lines:  append([]string{}, ps.lines...),
+				})
+				report.ChangedPaths = append(report.ChangedPaths, secPath)
+				continue
+			}
+			var existingRules, finals []string
+			for _, l := range blocks[bIdx].lines {
+				t := strings.TrimSpace(l)
+				if t == "" {
+					continue
+				}
+				if isFinalRule(t) {
+					finals = append(finals, l)
+				} else {
+					existingRules = append(existingRules, l)
+				}
+			}
+			var merged []string
+			switch o.RuleMode {
+			case "prepend":
+				merged = append(merged, ps.lines...)
+				merged = append(merged, existingRules...)
+			case "append":
+				merged = append(merged, existingRules...)
+				merged = append(merged, ps.lines...)
+			case "replace":
+				merged = append(merged, ps.lines...)
+				report.ReplacedPaths = append(report.ReplacedPaths, secPath)
+			}
+			merged = append(merged, finals...)
+			merged = append(merged, "")
+			blocks[bIdx].lines = merged
+			report.ChangedPaths = append(report.ChangedPaths, secPath)
+			continue
+		}
+
+		// Key-value or line section (e.g. [General], [MITM], [Rewrite], [Script], [Host])
+		if bIdx < 0 {
+			newLines := append([]string{}, ps.lines...)
+			newLines = append(newLines, "")
+			blocks = append(blocks, baseBlock{
+				header: "[" + ps.name + "]",
+				name:   ps.name,
+				lines:  newLines,
+			})
+			report.ChangedPaths = append(report.ChangedPaths, secPath)
+			continue
+		}
+
+		// Trim trailing blank lines before merging into existing block
+		lines := blocks[bIdx].lines
+		for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
+			lines = lines[:len(lines)-1]
+		}
+		for _, pl := range ps.lines {
+			if eq := strings.Index(pl, "="); eq > 0 {
+				k := strings.TrimSpace(pl[:eq])
+				kLower := strings.ToLower(k)
+				replaced := false
+				for idx, el := range lines {
+					if eEq := strings.Index(el, "="); eEq > 0 && strings.ToLower(strings.TrimSpace(el[:eEq])) == kLower {
+						lines[idx] = pl
+						replaced = true
+						report.ChangedPaths = append(report.ChangedPaths, secPath+"/"+k)
+						report.ReplacedPaths = append(report.ReplacedPaths, secPath+"/"+k)
+						break
+					}
+				}
+				if !replaced {
+					lines = append(lines, pl)
+					report.ChangedPaths = append(report.ChangedPaths, secPath+"/"+k)
+				}
+			} else {
+				lines = append(lines, pl)
+				report.ChangedPaths = append(report.ChangedPaths, secPath)
+			}
+		}
+		lines = append(lines, "")
+		blocks[bIdx].lines = lines
+	}
+
+	var outBuilder strings.Builder
+	for i, blk := range blocks {
+		if blk.header != "" {
+			if outBuilder.Len() > 0 && !strings.HasSuffix(outBuilder.String(), "\n\n") {
+				if !strings.HasSuffix(outBuilder.String(), "\n") {
+					outBuilder.WriteByte('\n')
+				}
+			}
+			outBuilder.WriteString(blk.header)
+			outBuilder.WriteByte('\n')
+		}
+		for j, l := range blk.lines {
+			outBuilder.WriteString(l)
+			if i < len(blocks)-1 || j < len(blk.lines)-1 {
+				outBuilder.WriteByte('\n')
+			}
+		}
+	}
+	composed := strings.TrimRight(outBuilder.String(), "\n") + "\n"
+	if err := budget.artifact(composed, "native-composed"); err != nil {
+		return ClientResult{}, err
+	}
+	sort.Strings(report.ChangedPaths)
+	sort.Strings(report.ReplacedPaths)
+	result.Artifacts[0].Content = composed
+	result.NativeOverride = report
+	result.Semantics = nil
+	return result, nil
 }

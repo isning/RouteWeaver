@@ -23,7 +23,7 @@ func XrayFullConfig(p domain.ClientProfileIR, names map[string]string) string {
 }
 
 func compileXrayFullConfig(p domain.ClientProfileIR, names map[string]string) (string, error) {
-	if p.NativeOverride != nil || len(p.Resources) != 0 || p.Runtime.TUN != nil && p.Runtime.TUN.Enabled {
+	if p.NativeOverride != nil || len(p.Resources) != 0 || domain.RuntimeHasEnabledTUN(p.Runtime) {
 		return "", fmt.Errorf("XRAY_RUNTIME_UNSUPPORTED: remove native overrides, rule resources or TUN before exporting Xray")
 	}
 	if len(p.Groups) > 256 || len(p.Endpoints) > 256 || len(p.Rules) > 256 {
@@ -97,22 +97,53 @@ func compileXrayFullConfig(p domain.ClientProfileIR, names map[string]string) (s
 	if !ok {
 		return "", fmt.Errorf("XRAY_RULE_COMBINATION_UNSUPPORTED: simplify the rule conditions while preserving their order")
 	}
+	defaultXrayListen := p.Runtime.BindAddress
+	if defaultXrayListen == "" {
+		if p.Runtime.AllowLan != nil && *p.Runtime.AllowLan {
+			defaultXrayListen = "0.0.0.0"
+		} else {
+			defaultXrayListen = "127.0.0.1"
+		}
+	} else if defaultXrayListen == "*" {
+		defaultXrayListen = "0.0.0.0"
+	}
 	inbounds := []any{}
 	if p.Runtime.MixedPort > 0 {
-		listen := p.Runtime.BindAddress
-		if listen == "" {
-			listen = "127.0.0.1"
-		} else if listen == "*" {
-			listen = "0.0.0.0"
-		}
 		inbound := map[string]any{
-			"listen": listen, "port": p.Runtime.MixedPort, "tag": inboundTag, "protocol": "socks",
+			"listen": defaultXrayListen, "port": p.Runtime.MixedPort, "tag": inboundTag, "protocol": "socks",
 			"settings": map[string]any{"auth": "noauth", "udp": true},
 		}
 		if p.Runtime.Sniff {
 			inbound["sniffing"] = map[string]any{"enabled": true, "routeOnly": true, "destOverride": []string{"http", "tls", "quic"}}
 		}
 		inbounds = append(inbounds, inbound)
+	}
+	for _, inb := range p.Runtime.Inbounds {
+		if inb.Type != "mixed" && inb.Type != "socks" && inb.Type != "http" {
+			continue
+		}
+		l := inb.Listen
+		if l == "" {
+			l = defaultXrayListen
+		} else if l == "*" {
+			l = "0.0.0.0"
+		}
+		proto := "socks"
+		settings := map[string]any{"auth": "noauth", "udp": true}
+		if inb.Type == "http" {
+			proto = "http"
+			settings = map[string]any{}
+		}
+		entry := map[string]any{
+			"listen": l, "port": inb.Port, "tag": inb.EffectiveTag(), "protocol": proto,
+		}
+		if len(settings) > 0 {
+			entry["settings"] = settings
+		}
+		if p.Runtime.Sniff || (inb.Sniff != nil && *inb.Sniff) {
+			entry["sniffing"] = map[string]any{"enabled": true, "routeOnly": true, "destOverride": []string{"http", "tls", "quic"}}
+		}
+		inbounds = append(inbounds, entry)
 	}
 	strategy := "AsIs"
 	if resolveIP {

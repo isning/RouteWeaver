@@ -139,7 +139,6 @@ it("preserves user input when the opening animation finishes late and publishes 
   fireEvent.change(await screen.findByLabelText("订阅名称"), {
     target: { value: "Personal phone" },
   });
-  await select("目标客户端", "sing-box 1.14.3");
   await select("输出内容", "纯节点输出");
   fireEvent.animationEnd(
     screen.getByRole("dialog", { name: "新增客户端订阅" }),
@@ -153,7 +152,7 @@ it("preserves user input when the opening animation finishes late and publishes 
     id: expect.stringMatching(/^output_/),
     name: "Personal phone",
     profileId: "saved-profile",
-    target: { adapterId: "sing-box", version: "1.14.3" },
+    target: { adapterId: "mihomo", version: "1.19.32" },
     mode: "nodes-only",
   });
   // External owner change, not an interaction with modal-inert background.
@@ -240,8 +239,7 @@ it.each(["reviewed", "pending"])(
     fireEvent.change(await screen.findByLabelText("订阅名称"), {
       target: { value: "Saved repair choices" },
     });
-    await select("目标客户端", "sing-box 1.14.3");
-    await select("输出内容", "纯节点输出");
+      await select("输出内容", "纯节点输出");
     await userEvent.click(screen.getByRole("button", { name: "检查发布内容" }));
     await waitFor(() => expect(reviews()).toHaveLength(1));
     if (state === "reviewed") await screen.findByText("兼容检查通过。");
@@ -254,9 +252,7 @@ it.each(["reviewed", "pending"])(
     expect((screen.getByLabelText("订阅名称") as HTMLInputElement).value).toBe(
       "Saved repair choices",
     );
-    expect(
-      screen.getByRole("combobox", { name: "目标客户端" })?.textContent,
-    ).toContain("sing-box 1.14.3");
+    expect(screen.queryByRole("combobox", { name: "目标客户端" })).toBeNull();
     expect(
       screen.getByRole("combobox", { name: "输出内容" })?.textContent,
     ).toContain("纯节点输出");

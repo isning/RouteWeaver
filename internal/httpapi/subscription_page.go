@@ -193,6 +193,14 @@ func serveSubscriptionPage(w http.ResponseWriter, output Output, info subscripti
 			page.ConfigURL, page.ConfigLabel, page.ConfigFormat = link("mihomo"), "下载 Mihomo 配置", "Mihomo"
 		case "sing-box":
 			page.ConfigURL, page.ConfigLabel, page.ConfigFormat = link("sing-box"), "下载 sing-box 配置", "sing-box"
+		case "surge":
+			page.ConfigURL, page.ConfigLabel, page.ConfigFormat = link("surge"), "下载 Surge 配置", "Surge"
+		case "loon":
+			page.ConfigURL, page.ConfigLabel, page.ConfigFormat = link("loon"), "下载 Loon 配置", "Loon"
+		case "quanx":
+			page.ConfigURL, page.ConfigLabel, page.ConfigFormat = link("quanx"), "下载 Quantumult X 配置", "Quantumult X"
+		case "shadowrocket":
+			page.ConfigURL, page.ConfigLabel, page.ConfigFormat = link("shadowrocket"), "下载 Shadowrocket 配置", "Shadowrocket"
 		case "xray":
 			if output.hasXrayConfig() {
 				page.ConfigURL, page.ConfigLabel, page.ConfigFormat = link("xray"), "下载 Xray 配置", "Xray"
@@ -203,6 +211,18 @@ func serveSubscriptionPage(w http.ResponseWriter, output Output, info subscripti
 		}
 		if output.Target.AdapterID != "sing-box" && output.SingBoxAlternative != "" {
 			page.Alternates = append(page.Alternates, subscriptionPageDownload{"下载 sing-box 配置", link("sing-box"), "sing-box"})
+		}
+		if output.Target.AdapterID != "surge" && output.SurgeAlternative != "" {
+			page.Alternates = append(page.Alternates, subscriptionPageDownload{"下载 Surge 配置", link("surge"), "Surge"})
+		}
+		if output.Target.AdapterID != "loon" && output.LoonAlternative != "" {
+			page.Alternates = append(page.Alternates, subscriptionPageDownload{"下载 Loon 配置", link("loon"), "Loon"})
+		}
+		if output.Target.AdapterID != "quanx" && output.QuanXAlternative != "" {
+			page.Alternates = append(page.Alternates, subscriptionPageDownload{"下载 Quantumult X 配置", link("quanx"), "Quantumult X"})
+		}
+		if output.Target.AdapterID != "shadowrocket" && output.ShadowrocketAlternative != "" {
+			page.Alternates = append(page.Alternates, subscriptionPageDownload{"下载 Shadowrocket 配置", link("shadowrocket"), "Shadowrocket"})
 		}
 		if output.Target.AdapterID != "xray" && output.hasXrayConfig() {
 			page.Alternates = append(page.Alternates, subscriptionPageDownload{"下载 Xray 配置", link("xray"), "Xray"})

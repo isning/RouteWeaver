@@ -545,7 +545,7 @@
     },
     "mixed-port": {
       "type": "integer",
-      "minimum": 1,
+      "minimum": 0,
       "maximum": 65535
     },
     "bind-address": {
@@ -562,6 +562,84 @@
         "global",
         "direct"
       ]
+    },
+    "port": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 65535
+    },
+    "socks-port": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 65535
+    },
+    "redir-port": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 65535
+    },
+    "tproxy-port": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 65535
+    },
+    "listeners": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "type",
+          "port"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "type": {
+            "enum": [
+              "http",
+              "socks",
+              "mixed",
+              "redir",
+              "tproxy",
+              "tunnel"
+            ]
+          },
+          "port": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          },
+          "listen": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "udp": {
+            "type": "boolean"
+          },
+          "proxy": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "rule": {
+            "type": "string",
+            "minLength": 0,
+            "maxLength": 4096
+          },
+          "target": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          }
+        }
+      }
     }
   },
   "additionalProperties": false,

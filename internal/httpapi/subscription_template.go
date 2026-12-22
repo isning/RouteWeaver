@@ -133,6 +133,11 @@ var subscriptionTemplateHandlers = []struct {
 	{"mihomo", (*server).feedMihomo},
 	{"sing-box", (*server).feedSingBox},
 	{"happ", (*server).feedHapp},
+	{"surge", (*server).feedSurge},
+	{"loon", (*server).feedLoon},
+	{"quanx", (*server).feedQuanX},
+	{"shadowrocket", (*server).feedShadowrocket},
+	{"shadowrocket-links", (*server).feedShadowrocketLinks},
 }
 
 func (c *subscriptionTemplateRegexCache) get(revision uint64, linkTemplate string) []compiledSubscriptionTemplateVariant {

@@ -19,6 +19,7 @@ export function MatchEditor({
   onEnableSniff,
   targetAdapterID,
   tunEnabled,
+  customInboundOptions,
 }: {
   value: MatchExpression;
   onChange: (m: MatchExpression, selectedResource?: RuleResource) => void;
@@ -29,6 +30,7 @@ export function MatchEditor({
   onEnableSniff?: () => void;
   targetAdapterID: string;
   tunEnabled: boolean;
+  customInboundOptions?: Array<{ value: string; label: string }>;
 }) {
   const confirm = useConfirm();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -474,7 +476,11 @@ export function MatchEditor({
               options={scalar.op === "ip-version"
                 ? [{ value: "4", label: "IPv4" }, { value: "6", label: "IPv6" }]
                 : scalar.op === "inbound"
-                  ? [{ value: "mixed", label: "本地代理端口" }, { value: "tun", label: "TUN 接管", disabled: !tunEnabled, description: tunEnabled ? undefined : "启用 TUN 后可选" }]
+                  ? [
+                      { value: "mixed", label: "本地代理端口" },
+                      { value: "tun", label: "TUN 接管", disabled: !tunEnabled, description: tunEnabled ? undefined : "启用 TUN 后可选" },
+                      ...(customInboundOptions || []),
+                    ]
                   : (scalar.op === "network" ? ["tcp", "udp"] : ["http", "tls", "quic"]).map(value => ({ value, label: value.toUpperCase() }))}
               onValueChange={(protocol) => {
                 if (protocol) updateScalar({ ...scalar, value: protocol });
@@ -575,6 +581,7 @@ export function MatchEditor({
                 onEnableSniff={onEnableSniff}
                 targetAdapterID={targetAdapterID}
                 tunEnabled={tunEnabled}
+                customInboundOptions={customInboundOptions}
                 nested
                 depth={depth + 1}
                 onChange={(next, selectedResource) =>

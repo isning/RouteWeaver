@@ -76,7 +76,7 @@ export interface AdminAccount {
   role: string;
   mfaEnabled?: boolean;
   disabled: boolean;
-  retired: boolean;
+  retired?: boolean;
   passwordChangeRequired?: boolean;
 }
 export interface Session {
@@ -671,7 +671,19 @@ export interface SniffOptions {
   skipDomain?: string[];
   forceDomain?: string[];
 }
+export interface ClientInbound {
+  id: string;
+  type: "mixed" | "http" | "socks" | "tun";
+  tag?: string;
+  listen?: string;
+  port?: number;
+  sniff?: boolean;
+  setSystemProxy?: boolean;
+  httpProxy?: boolean;
+  tun?: Runtime["tun"];
+}
 export interface Runtime {
+  inbounds?: ClientInbound[];
   mixedPort?: number;
   bindAddress?: string;
   allowLan?: boolean;
@@ -717,8 +729,8 @@ export interface Runtime {
 export interface NativeClientOverride {
   schemaVersion: "1" | "2";
   namespace: "routeweaver/native-client";
-  target: { adapterId: string; version: string };
-  format: "json" | "yaml";
+  target?: { adapterId: string; version: string };
+  format: "json" | "yaml" | "text";
   ruleMode: "prepend" | "append" | "replace";
   content: string;
 }
@@ -735,7 +747,10 @@ export interface NativeOverrideReview {
   replacedPaths: string[];
   nonportable: true;
   validation:
-    "bounded-schema-and-references" | "upstream-json-schema-and-references";
+    | "bounded-schema-and-references"
+    | "upstream-json-schema-and-references"
+    | "text-sections-and-rules"
+    | (string & {});
 }
 export interface ProfileIR {
   schemaVersion: string;
@@ -750,6 +765,7 @@ export interface ProfileIR {
   defaultAction: ActionRef;
   runtime: Runtime;
   nativeOverride?: NativeClientOverride;
+  nativeOverrides?: Record<string, NativeClientOverride>;
 }
 export interface Profile {
   revisionToken?: string;

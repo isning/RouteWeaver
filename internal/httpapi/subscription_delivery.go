@@ -9,6 +9,7 @@ import (
 	"unicode"
 
 	"github.com/go-chi/chi/v5"
+	"routeweaver/internal/render"
 	"routeweaver/internal/store"
 )
 
@@ -25,6 +26,7 @@ type subscriptionDeliverySettings struct {
 	SingBoxClientPattern  string            `json:"singBoxClientPattern,omitempty"`
 	XrayClientPattern     string            `json:"xrayClientPattern,omitempty"`
 	DetectClientFormat    bool              `json:"detectClientFormat,omitempty"`
+	DefaultClientFormat   string            `json:"defaultClientFormat,omitempty"`
 	ProfileTitle          string            `json:"profileTitle,omitempty"`
 	Announcement          string            `json:"announcement,omitempty"`
 	RefreshHours          int32             `json:"refreshHours"`
@@ -43,6 +45,7 @@ type subscriptionDeliveryUpdate struct {
 	SingBoxClientPattern  *string            `json:"singBoxClientPattern,omitempty"`
 	XrayClientPattern     *string            `json:"xrayClientPattern,omitempty"`
 	DetectClientFormat    *bool              `json:"detectClientFormat,omitempty"`
+	DefaultClientFormat   *string            `json:"defaultClientFormat,omitempty"`
 	ProfileTitle          *string            `json:"profileTitle,omitempty"`
 	Announcement          *string            `json:"announcement,omitempty"`
 	RefreshHours          *int32             `json:"refreshHours,omitempty" minimum:"1"`
@@ -230,6 +233,16 @@ func (h *server) registerSubscriptionDeliveryAdmin(r chi.Router) {
 		if in.DetectClientFormat != nil {
 			settings.DetectClientFormat = *in.DetectClientFormat
 		}
+		if in.DefaultClientFormat != nil {
+			df := strings.TrimSpace(*in.DefaultClientFormat)
+			switch df {
+			case "", "mihomo", "sing-box", "surge", "loon", "quanx", "shadowrocket", "xray", "links-base64", "links":
+				settings.DefaultClientFormat = df
+			default:
+				fail(w, 400, "unsupported default client format")
+				return
+			}
+		}
 		for _, field := range []struct {
 			input, value *string
 			label        string
@@ -270,4 +283,23 @@ func (h *server) registerSubscriptionDeliveryAdmin(r chi.Router) {
 		}
 		writeJSON(w, 200, settings)
 	})
+}
+
+func (s subscriptionDeliverySettings) defaultClientTarget() render.Target {
+	switch s.DefaultClientFormat {
+	case "sing-box":
+		return render.Target{AdapterID: "sing-box", Version: render.SingBoxVersion}
+	case "surge":
+		return render.Target{AdapterID: "surge", Version: render.SurgeVersion}
+	case "loon":
+		return render.Target{AdapterID: "loon", Version: render.LoonVersion}
+	case "quanx":
+		return render.Target{AdapterID: "quanx", Version: render.QuanXVersion}
+	case "shadowrocket":
+		return render.Target{AdapterID: "shadowrocket", Version: render.ShadowrocketVersion}
+	case "xray":
+		return render.Target{AdapterID: "xray", Version: render.ClientXrayVersion}
+	default:
+		return render.Target{AdapterID: "mihomo", Version: render.MihomoVersion}
+	}
 }

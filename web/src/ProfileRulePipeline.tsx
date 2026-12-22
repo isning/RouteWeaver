@@ -334,6 +334,7 @@ export interface ProfileRulePipelineProps {
   targetAdapterID: string;
   tunEnabled: boolean;
   sniffEnabled: boolean;
+  customInboundOptions?: Array<{ value: string; label: string }>;
   ruleActionOptions: Choice[];
   actionValue: (action: ActionRef) => string;
   parseAction: (value: string) => ActionRef;
@@ -358,6 +359,7 @@ export function ProfileRulePipeline({
   targetAdapterID,
   tunEnabled,
   sniffEnabled,
+  customInboundOptions,
   ruleActionOptions,
   actionValue,
   parseAction,
@@ -964,6 +966,7 @@ export function ProfileRulePipeline({
                         value={rule.match}
                         targetAdapterID={targetAdapterID}
                         tunEnabled={tunEnabled}
+                        customInboundOptions={customInboundOptions}
                         onEnableSniff={sniffEnabled ? undefined : onEnableSniff}
                         resources={resources}
                         onChange={(match, selectedResource) => {

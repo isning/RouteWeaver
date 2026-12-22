@@ -221,6 +221,7 @@ function OutputAccessTask({
   const [readGeneration, setReadGeneration] = useState(0);
   const [review, setReview] = useState(false);
   const [accessTab, setAccessTab] = useState<"access" | "devices">("access");
+  const [selectedClient, setSelectedClient] = useState<string>("auto");
   const recoveryButton = useRef<HTMLButtonElement>(null);
   // A nested review hides/reopens this surface. rc-dialog would recapture the
   // detached review button as its trigger; keep this task's original trigger.
@@ -282,6 +283,11 @@ function OutputAccessTask({
         xrayURL?: string;
         mihomoURL?: string;
         singBoxURL?: string;
+        surgeURL?: string;
+        loonURL?: string;
+        quanxURL?: string;
+        shadowrocketURL?: string;
+        shadowrocketLinksURL?: string;
         bundleURL?: string;
         bundlePath?: string;
         downloadPath?: string;
@@ -400,7 +406,7 @@ function OutputAccessTask({
     const ownsFeedback = () =>
       active.current && copyGeneration.current === generation;
     try {
-      await navigator.clipboard.writeText(url);
+      await navigator.clipboard.writeText(copyLink.current?.value || url);
       if (ownsFeedback()) message.success("订阅链接已复制");
     } catch {
       if (!ownsFeedback()) return;
@@ -590,93 +596,279 @@ function OutputAccessTask({
                     />
                     <div className="min-w-0 flex-1 space-y-1">
                       <h3 className="font-semibold wrap-anywhere">
-                        {output?.target?.adapterId}
+                        {output?.name || "在线订阅"}
                       </h3>
-                      <p className="text-sm text-muted-foreground">
-                        {output?.mode === "nodes-only"
-                          ? "纯节点输出"
-                          : "完整客户端配置"}
-                      </p>
+                      <Metadata className="text-sm text-muted-foreground">
+                        <MetadataItem>
+                          {output?.mode === "nodes-only"
+                            ? "纯节点输出"
+                            : "完整客户端配置"}
+                        </MetadataItem>
+                        <MetadataItem>多客户端自适应</MetadataItem>
+                      </Metadata>
                     </div>
                     <Badge className="shrink-0" variant="secondary">
                       已发布
                     </Badge>
                   </div>
-                  <div className="grid items-start gap-5 sm:grid-cols-[minmax(0,1fr)_auto]">
-                    <div className="min-w-0 space-y-4">
-                      <label className="standalone-label grid min-w-0 gap-2 text-sm font-medium">
-                        订阅链接
-                        <Input
-                          ref={copyLink}
-                          value={url}
-                          readOnly
-                          aria-label="订阅链接"
-                          onFocus={(e) => e.target.select()}
-                          onClick={(e) => e.currentTarget.select()}
-                        />
-                      </label>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <ActionButton
-                          leadingIcon={<Copy aria-hidden="true" />}
-                          onClick={copy}
-                          variant="default"
-                        >
-                          复制订阅链接
-                        </ActionButton>
-                        <ActionButton variant="outline" asChild={true}>
-                          <a
-                            href={query.data?.configURL || url}
-                            download={`${output?.name || "config"}.${output?.target.adapterId === "mihomo" ? "yaml" : "json"}`}
-                          >
-                            <Download aria-hidden="true" />
-                            下载配置
-                          </a>
-                        </ActionButton>
-                        {(() => {
-                          const extraFormats = [
-                            { href: query.data?.shareLinksURL, label: "分享链接 (.txt)" },
-                            { href: query.data?.encodedLinksURL, label: "Base64 节点列表" },
-                            { href: query.data?.happURL, label: "Happ 订阅" },
-                            { href: query.data?.xrayURL, label: "Xray JSON" },
-                            { href: query.data?.mihomoURL, label: "Mihomo 配置" },
-                            { href: query.data?.singBoxURL, label: "sing-box 配置" },
-                          ].filter((item): item is { href: string; label: string } => !!item.href);
-                          if (!extraFormats.length) return null;
-                          return (
-                            <DropdownMenu>
-                              <DropdownMenuTrigger asChild>
-                                <ActionButton variant="outline">
-                                  其他格式下载
-                                  <ChevronDown aria-hidden="true" className="size-4" />
+                  {(() => {
+                    const toAbs = (raw?: string) => (raw ? new URL(raw, location.origin).href : undefined);
+                    const primaryConfigAbs = toAbs(query.data?.configURL) || url;
+                    const adapter = output?.target?.adapterId;
+                    const isNodes = output?.mode === "nodes-only";
+                    const title = output?.name || "RouteWeaver";
+                    const mihomoHref = adapter === "mihomo" ? primaryConfigAbs : toAbs(query.data?.mihomoURL);
+                    const singBoxHref = adapter === "sing-box" ? primaryConfigAbs : toAbs(query.data?.singBoxURL);
+                    const surgeHref = adapter === "surge" ? primaryConfigAbs : toAbs(query.data?.surgeURL);
+                    const loonHref = adapter === "loon" ? primaryConfigAbs : toAbs(query.data?.loonURL);
+                    const quanxHref = adapter === "quanx" ? primaryConfigAbs : toAbs(query.data?.quanxURL);
+                    const srHref = isNodes
+                      ? toAbs(query.data?.shadowrocketLinksURL) || toAbs(query.data?.shadowrocketURL)
+                      : adapter === "shadowrocket"
+                        ? primaryConfigAbs
+                        : toAbs(query.data?.shadowrocketURL);
+                    const base64Href = toAbs(query.data?.encodedLinksURL);
+                    const happHref = toAbs(query.data?.happURL);
+                    const xrayHref = adapter === "xray" ? primaryConfigAbs : toAbs(query.data?.xrayURL);
+                    const rawLinksHref = toAbs(query.data?.shareLinksURL);
+
+                    const b64Utf8 = (val: string) => {
+                      try {
+                        return btoa(Array.from(new TextEncoder().encode(val), (b) => String.fromCharCode(b)).join(""));
+                      } catch {
+                        return "";
+                      }
+                    };
+
+                    const clientOptions: {
+                      id: string;
+                      label: string;
+                      subUrl: string;
+                      importHref?: string;
+                      importLabel?: string;
+                      hint?: string;
+                    }[] = [
+                      {
+                        id: "auto",
+                        label: "通用自适应",
+                        subUrl: url,
+                        hint: "支持按客户端 User-Agent 自动下发 Mihomo / Stash / sing-box / Hiddify / Surge / Loon / QX / Shadowrocket 对应格式。",
+                      },
+                      ...(mihomoHref
+                        ? [
+                            {
+                              id: "mihomo",
+                              label: "Clash / Mihomo",
+                              subUrl: mihomoHref,
+                              importHref: `clash://install-config?url=${encodeURIComponent(mihomoHref)}&name=${encodeURIComponent(title)}`,
+                              importLabel: "导入到 Clash / Mihomo",
+                            },
+                            {
+                              id: "stash",
+                              label: "Stash",
+                              subUrl: mihomoHref,
+                              importHref: `stash://install-config?url=${encodeURIComponent(mihomoHref)}&name=${encodeURIComponent(title)}`,
+                              importLabel: "导入到 Stash",
+                            },
+                          ]
+                        : []),
+                      ...(singBoxHref
+                        ? [
+                            {
+                              id: "sing-box",
+                              label: "sing-box",
+                              subUrl: singBoxHref,
+                              importHref: `sing-box://import-remote-profile?url=${encodeURIComponent(singBoxHref)}#${encodeURIComponent(title)}`,
+                              importLabel: "导入到 sing-box",
+                            },
+                            {
+                              id: "hiddify",
+                              label: "Hiddify",
+                              subUrl: singBoxHref,
+                              importHref: `hiddify://import/${singBoxHref}#${encodeURIComponent(title)}`,
+                              importLabel: "导入到 Hiddify",
+                            },
+                          ]
+                        : []),
+                      ...(srHref
+                        ? [
+                            {
+                              id: "shadowrocket",
+                              label: "Shadowrocket",
+                              subUrl: srHref,
+                              importHref: isNodes
+                                ? `shadowrocket://add/sub://${b64Utf8(srHref)}?remark=${encodeURIComponent(title)}`
+                                : `shadowrocket://config/add/${srHref}`,
+                              importLabel: isNodes ? "导入节点到 Shadowrocket" : "导入分流配置到 Shadowrocket",
+                            },
+                          ]
+                        : []),
+                      ...(surgeHref
+                        ? [
+                            {
+                              id: "surge",
+                              label: "Surge 5",
+                              subUrl: surgeHref,
+                              importHref: isNodes ? undefined : `surge:///install-config?url=${encodeURIComponent(surgeHref)}`,
+                              importLabel: isNodes ? undefined : "导入到 Surge",
+                            },
+                          ]
+                        : []),
+                      ...(loonHref
+                        ? [
+                            {
+                              id: "loon",
+                              label: "Loon",
+                              subUrl: loonHref,
+                              importHref: isNodes
+                                ? `loon://import?nodelist=${encodeURIComponent(loonHref)}`
+                                : `loon://import?sub=${encodeURIComponent(loonHref)}`,
+                              importLabel: "导入到 Loon",
+                            },
+                          ]
+                        : []),
+                      ...(quanxHref
+                        ? [
+                            {
+                              id: "quanx",
+                              label: "Quantumult X",
+                              subUrl: quanxHref,
+                              importHref: isNodes
+                                ? `quantumult-x:///update-configuration?remote-resource=${encodeURIComponent(JSON.stringify({ server_remote: [`${quanxHref}, tag=${title}`] }))}`
+                                : `quantumult-x:///add-resource?remote-resource=${encodeURIComponent(JSON.stringify({ config_url: quanxHref }))}`,
+                              importLabel: "导入到 Quantumult X",
+                            },
+                          ]
+                        : []),
+                      ...(base64Href
+                        ? [
+                            {
+                              id: "base64",
+                              label: "v2rayNG / Base64",
+                              subUrl: base64Href,
+                              importHref: `v2rayng://install-sub?url=${encodeURIComponent(base64Href)}&name=${encodeURIComponent(title)}`,
+                              importLabel: "导入到 v2rayNG",
+                            },
+                          ]
+                        : []),
+                      ...(happHref
+                        ? [
+                            {
+                              id: "happ",
+                              label: "Happ",
+                              subUrl: happHref,
+                              importHref: `happ://add/${happHref}`,
+                              importLabel: "导入到 Happ",
+                            },
+                          ]
+                        : []),
+                      ...(xrayHref
+                        ? [
+                            {
+                              id: "xray",
+                              label: "Xray JSON",
+                              subUrl: xrayHref,
+                            },
+                          ]
+                        : []),
+                      ...(rawLinksHref
+                        ? [
+                            {
+                              id: "links",
+                              label: "节点分享链接",
+                              subUrl: rawLinksHref,
+                            },
+                          ]
+                        : []),
+                    ];
+
+                    const activeOption =
+                      clientOptions.find((item) => item.id === selectedClient) ?? clientOptions[0];
+                    const activeSubUrl = activeOption.subUrl;
+
+                    return (
+                      <div className="space-y-4">
+                        {clientOptions.length > 1 && (
+                          <div className="space-y-2">
+                            <span className="text-xs font-medium text-muted-foreground">
+                              选择客户端格式
+                            </span>
+                            <div
+                              role="group"
+                              aria-label="选择客户端格式"
+                              className="flex flex-wrap gap-1.5"
+                            >
+                              {clientOptions.map((item) => {
+                                const isCurrent = item.id === activeOption.id;
+                                return (
+                                  <button
+                                    key={item.id}
+                                    type="button"
+                                    aria-pressed={isCurrent}
+                                    onClick={() => setSelectedClient(item.id)}
+                                    className={`rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring ${
+                                      isCurrent
+                                        ? "border-primary bg-primary/10 text-primary"
+                                        : "border-border/80 bg-background text-muted-foreground hover:bg-muted/50 hover:text-foreground"
+                                    }`}
+                                  >
+                                    {item.label}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+                        <div className="grid items-start gap-5 sm:grid-cols-[minmax(0,1fr)_auto]">
+                          <div className="min-w-0 space-y-4">
+                            <label className="standalone-label grid min-w-0 gap-2 text-sm font-medium">
+                              订阅链接
+                              <Input
+                                ref={copyLink}
+                                value={activeSubUrl}
+                                readOnly
+                                aria-label="订阅链接"
+                                onFocus={(e) => e.target.select()}
+                                onClick={(e) => e.currentTarget.select()}
+                              />
+                            </label>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <ActionButton
+                                leadingIcon={<Copy aria-hidden="true" />}
+                                onClick={copy}
+                                variant="default"
+                              >
+                                复制订阅链接
+                              </ActionButton>
+                              {activeOption.importHref && (
+                                <ActionButton variant="outline" asChild={true}>
+                                  <a href={activeOption.importHref}>
+                                    {activeOption.importLabel}
+                                  </a>
                                 </ActionButton>
-                              </DropdownMenuTrigger>
-                              <DropdownMenuContent align="start">
-                                {extraFormats.map((item) => (
-                                  <DropdownMenuItem key={item.label} asChild>
-                                    <a href={item.href} download>
-                                      <Download aria-hidden="true" className="mr-2 size-4" />
-                                      {item.label}
-                                    </a>
-                                  </DropdownMenuItem>
-                                ))}
-                              </DropdownMenuContent>
-                            </DropdownMenu>
-                          );
-                        })()}
+                              )}
+                            </div>
+                            {activeOption.hint && (
+                              <p className="text-xs leading-relaxed text-muted-foreground">
+                                {activeOption.hint}
+                              </p>
+                            )}
+                            <p className="access-note text-sm leading-relaxed text-muted-foreground">
+                              链接包含访问凭据，请仅添加到你信任的客户端。
+                            </p>
+                          </div>
+                          <figure className="mx-auto space-y-2 sm:mx-0">
+                            <figcaption className="text-center text-sm text-muted-foreground">
+                              用另一台设备扫码
+                            </figcaption>
+                            <div className="qr-container flex justify-center rounded-lg border bg-white p-4">
+                              <SubscriptionQRCode value={activeSubUrl} />
+                            </div>
+                          </figure>
+                        </div>
                       </div>
-                      <p className="access-note text-sm leading-relaxed text-muted-foreground">
-                        链接包含访问凭据，请仅添加到你信任的客户端。
-                      </p>
-                    </div>
-                    <figure className="mx-auto space-y-2 sm:mx-0">
-                      <figcaption className="text-center text-sm text-muted-foreground">
-                        用另一台设备扫码
-                      </figcaption>
-                      <div className="qr-container flex justify-center rounded-lg border bg-white p-4">
-                        <SubscriptionQRCode value={url} />
-                      </div>
-                    </figure>
-                  </div>
+                    );
+                  })()}
                 </div>
               )}
                   </TabsContent>
@@ -844,7 +1036,7 @@ export function UpdateOutput({
       ),
     onSuccess: (result, approved) => {
       if (!current(approved)) return;
-      message.success(`「${approved.name}」已更新，其他客户端订阅保留原版本`);
+      message.success(`「${approved.name}」已更新`);
       active.current = false;
       generation.current++;
       onPublished?.(result, approved.link === "replace");
@@ -1055,7 +1247,7 @@ export function UpdateOutput({
         {profileName && <p>分流配置：{profileName}</p>}
         <p>
           <Metadata>
-            <MetadataItem>{output.target.adapterId} {output.target.version}</MetadataItem>
+            <MetadataItem>多客户端自动识别</MetadataItem>
             <MetadataItem>{output.mode === "nodes-only" ? "纯节点" : "完整配置"}</MetadataItem>
           </Metadata>
         </p>

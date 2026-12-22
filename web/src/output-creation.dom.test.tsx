@@ -200,10 +200,7 @@ it("invalidates a creation review when the name, client or output mode changes, 
       .disabled,
   ).toBe(false);
   expect(screen.queryByText("reviewed-config")).toBeNull();
-  await userEvent.click(screen.getByRole("combobox", { name: "目标客户端" }));
-  await userEvent.click(
-    await screen.findByRole("option", { name: "sing-box 1.14.3" }),
-  );
+  expect(screen.queryByRole("combobox", { name: "目标客户端" })).toBeNull();
   await userEvent.click(screen.getByRole("combobox", { name: "输出内容" }));
   await userEvent.click(
     await screen.findByRole("option", { name: "纯节点输出" }),
@@ -214,7 +211,6 @@ it("invalidates a creation review when the name, client or output mode changes, 
   expect(requests[1].body).toEqual({
     ...first,
     name: "Work",
-    target: { adapterId: "sing-box", version: "1.14.3" },
     mode: "nodes-only",
   });
   await userEvent.click(screen.getByRole("button", { name: /^创建并发布「/ }));
@@ -267,9 +263,7 @@ it("retains publication choices after stale creation rejection and requires a fr
   expect((screen.getByLabelText("订阅名称") as HTMLInputElement).value).toBe(
     "Work",
   );
-  expect(
-    screen.getByRole("combobox", { name: "目标客户端" })?.textContent,
-  ).toContain("Mihomo 1.19.32");
+  expect(screen.queryByRole("combobox", { name: "目标客户端" })).toBeNull();
   expect(
     screen.getByRole("combobox", { name: "输出内容" })?.textContent,
   ).toContain("完整客户端配置");
@@ -808,7 +802,7 @@ it.each([
     mount();
     await ready();
     await userEvent.click(screen.getByRole("button", { name: "检查发布内容" }));
-    await screen.findByText("这份订阅未通过检查，请检查配置和客户端选择。");
+    await screen.findByText("这份订阅未通过检查，请检查分流配置与输出内容。");
     expect(screen.getByRole("button", { name: /^创建并发布「/ })).toBeTruthy();
     expect(
       (
@@ -823,7 +817,7 @@ it.each([
   },
 );
 
-it.each(["name", "client", "mode"])(
+it.each(["name", "mode"])(
   "returns to checking when only the reviewed %s changes",
   async (field) => {
     mount();
@@ -837,12 +831,12 @@ it.each(["name", "client", "mode"])(
     else {
       await userEvent.click(
         screen.getByRole("combobox", {
-          name: field === "client" ? "目标客户端" : "输出内容",
+          name: "输出内容",
         }),
       );
       await userEvent.click(
         await screen.findByRole("option", {
-          name: field === "client" ? "sing-box 1.14.3" : "纯节点输出",
+          name: "纯节点输出",
         }),
       );
     }

@@ -85,7 +85,7 @@ import {
   ProfileValidationNotice,
   type MissingActionReference,
 } from "./profile-validation";
-import { clientTarget, publicationClientTargets, clientTargetValue } from "./client-targets";
+import { configuredOverrideAdapters, inferSubscriptionTarget, overrideClientTargets } from "./client-targets";
 import {
   Suspense,
   type ComponentRef,
@@ -244,6 +244,7 @@ function OutputUpdateButton({
       disabled={disabled}
       onClick={onClick}
       variant="outline"
+      size="sm"
       pending={!!(busy && { icon: <LoaderCircle aria-hidden="true" /> })}
     >
       {label}
@@ -673,6 +674,7 @@ export function SubscriptionsPage({
       client.invalidateQueries({ queryKey: ["outputs"], exact: true });
       if (operation === "delete") {
         client.removeQueries({ queryKey: ["outputs", id] });
+        client.invalidateQueries({ queryKey: ["profiles"] });
       } else {
         client.invalidateQueries({ queryKey: ["outputs", id, "status"], exact: true });
       }
@@ -693,9 +695,20 @@ export function SubscriptionsPage({
       if (!own())
         throw new Error("已离开当前订阅，请重新打开后再试。");
       if (operation === "delete") {
+        const soleProfile =
+          !!output.profileId &&
+          !allOutputs.some(
+            (other) => other.id !== id && other.profileId === output.profileId,
+          );
         await request(`/me/outputs/${encodeURIComponent(id)}`, {
           method: "DELETE",
         });
+        if (soleProfile) {
+          await request(
+            `/me/profiles/${encodeURIComponent(output.profileId)}`,
+            { method: "DELETE" },
+          ).catch(() => undefined);
+        }
         return accessMetadata(output);
       }
       const init = { method: "POST" };
@@ -807,7 +820,7 @@ export function SubscriptionsPage({
             : `更换「${output.name}」的订阅链接？`,
       description:
         operation === "delete"
-          ? "此订阅及其客户端链接将立即删除，客户端无法再获取更新。关联的分流配置不会被删除。"
+          ? "此订阅及其订阅链接将立即删除，客户端无法再获取更新。已下载到本地的配置不受影响。"
           : operation === "revoke"
             ? "此链接将立即失效，客户端无法再获取更新。已下载的配置无法收回，其他订阅不受影响。"
             : output.delivery === "bundle"
@@ -985,9 +998,33 @@ export function SubscriptionsPage({
     status,
     { filter: checkFilter, kinds: comparisonKinds },
   );
-  const pageCount = Math.max(1, Math.ceil(groups.length / 10));
+  const flatItems = groups.flatMap((group) => {
+    if (group.links.length > 0) {
+      return group.links.map((output) => ({
+        key: `output:${output.id}`,
+        id: group.id,
+        profile: group.profile,
+        output: output as Output | undefined,
+        sharedCount: group.totalLinks,
+      }));
+    }
+    if (group.totalLinks > 0) return [];
+    return [
+      {
+        key: `profile:${group.id}`,
+        id: group.id,
+        profile: group.profile,
+        output: undefined as Output | undefined,
+        sharedCount: 0,
+      },
+    ];
+  });
+  const pageCount = Math.max(1, Math.ceil(flatItems.length / 10));
   const currentPage = Math.min(page, pageCount);
-  const visibleGroups = groups.slice((currentPage - 1) * 10, currentPage * 10);
+  const visibleItems = flatItems.slice((currentPage - 1) * 10, currentPage * 10);
+  const checkableVisibleOutputs = visibleItems.flatMap((item) =>
+    item.output && item.output.status === "published" ? [item.output] : [],
+  );
   useEffect(() => {
     // A partial/failed inventory is not evidence that a remembered page vanished.
     if (!profiles.isSuccess || !outputs.isSuccess) return;
@@ -1079,14 +1116,21 @@ export function SubscriptionsPage({
   const outputMenu = (output: Output, profile?: Profile) => [
     {
       key: "view",
-      label: "查看已发布内容",
+      label: "查看订阅详情",
       onClick: () => updateScope("output", output.id),
     },
     {
       key: "edit",
-      label: "编辑关联分流配置",
+      label: "编辑分流与覆盖",
       disabled: !profile,
-      onClick: () => edit(output),
+      onClick: () => edit(output, profile),
+    },
+    {
+      key: "copy",
+      label: "复制为新订阅",
+      icon: <Copy aria-hidden="true" />,
+      disabled: !profile,
+      onClick: () => edit(undefined, profile, true),
     },
     {
       key: "rotate",
@@ -1306,7 +1350,7 @@ export function SubscriptionsPage({
               variant="outline"
               pending={!!opening}
             >
-              新建分流配置
+              高级新建
             </ActionButton>
             <ActionButton
               variant={onStartProxySubscription && !groups.length ? "outline" : "default"}
@@ -1451,483 +1495,543 @@ export function SubscriptionsPage({
         </div>
       )}
       {hasInventory && (
-        <ResourceToolbar className="subscription-inventory-tools" label="查找配置与订阅" search={
-          <SearchField
-            ref={inventorySearch}
-            data-return-focus="search"
-            aria-label="搜索配置或客户端订阅"
-            placeholder="搜索配置或客户端订阅"
-            value={search}
-            onValueChange={setSearch}
-          />
-          } filters={<><ToolbarFilter label="发布状态" controlId={statusFilterId}>
-            <ChoiceSelect<SubscriptionStatusFilter>
-              id={statusFilterId}
-              aria-label="订阅状态"
-              searchable={false}
-              value={status}
-              onValueChange={(value) => setStatus(value ?? "all")}
-              options={[
-                { value: "all", label: "全部状态" },
-                { value: "published", label: "已发布" },
-                { value: "revoked", label: "已撤销" },
-              ]}
+        <ResourceToolbar
+          className="subscription-inventory-tools"
+          label="查找订阅"
+          search={
+            <SearchField
+              ref={inventorySearch}
+              data-return-focus="search"
+              aria-label="搜索订阅"
+              placeholder="搜索订阅名称或模式"
+              value={search}
+              onValueChange={setSearch}
             />
-          </ToolbarFilter>
-          <ToolbarFilter label="检查结果" controlId={checkFilterId}>
-            <ChoiceSelect<SubscriptionCheckFilter>
-              id={checkFilterId}
-              aria-label="订阅检查结果"
-              searchable={false}
-              value={checkFilter}
-              onValueChange={(value) => setCheckFilter(value ?? "all")}
-              options={[
-                { value: "all", label: "全部" },
-                { value: "changed", label: "有改动" },
-                { value: "repair", label: "引用失效" },
-                { value: "unchecked", label: "待检查" },
-                { value: "unavailable", label: "无法比较" },
-              ]}
-            />
-          </ToolbarFilter></>} summary={<span role="status">
-            <Metadata>
-              <MetadataItem>{groups.length} 组配置</MetadataItem>
-              <MetadataItem>{outputs.isPending || outputs.isError
-                ? "订阅待检查"
-                : `${groups.reduce((total, group) => total + group.links.length, 0)} 个客户端订阅`}</MetadataItem>
-            </Metadata>
-          </span>} />
+          }
+          filters={
+            <>
+              <ToolbarFilter label="发布状态" controlId={statusFilterId}>
+                <ChoiceSelect<SubscriptionStatusFilter>
+                  id={statusFilterId}
+                  aria-label="订阅状态"
+                  searchable={false}
+                  value={status}
+                  onValueChange={(value) => setStatus(value ?? "all")}
+                  options={[
+                    { value: "all", label: "全部状态" },
+                    { value: "published", label: "已发布" },
+                    { value: "revoked", label: "已撤销" },
+                  ]}
+                />
+              </ToolbarFilter>
+              <ToolbarFilter label="检查结果" controlId={checkFilterId}>
+                <ChoiceSelect<SubscriptionCheckFilter>
+                  id={checkFilterId}
+                  aria-label="订阅检查结果"
+                  searchable={false}
+                  value={checkFilter}
+                  onValueChange={(value) => setCheckFilter(value ?? "all")}
+                  options={[
+                    { value: "all", label: "全部" },
+                    { value: "changed", label: "有改动" },
+                    { value: "repair", label: "引用失效" },
+                    { value: "unchecked", label: "待检查" },
+                    { value: "unavailable", label: "无法比较" },
+                  ]}
+                />
+              </ToolbarFilter>
+              {checkableVisibleOutputs.length > 1 && (
+                <ActionButton
+                  size="sm"
+                  variant="outline"
+                  disabled={
+                    comparisons.running ||
+                    outputs.isError ||
+                    !!checkingID ||
+                    opening
+                  }
+                  aria-busy={checkableVisibleOutputs.some((output) =>
+                    comparisons.pendingIds.has(output.id),
+                  )}
+                  onClick={() =>
+                    void checkVisibleOutputs(checkableVisibleOutputs)
+                  }
+                >
+                  批量检查更新
+                </ActionButton>
+              )}
+            </>
+          }
+          summary={
+            <span role="status">
+              <Metadata>
+                <MetadataItem>{flatItems.length} 个订阅</MetadataItem>
+              </Metadata>
+            </span>
+          }
+        />
       )}
       {hasInventory && (
-        <div className="min-h-5 text-sm text-muted-foreground" role="status" aria-live="polite">
+        <div
+          className="min-h-5 text-sm text-muted-foreground"
+          role="status"
+          aria-live="polite"
+        >
           {profiles.isPaused || outputs.isPaused
-            ? "等待网络连接，恢复后将继续检查配置与客户端订阅。"
+            ? "等待网络连接，恢复后将继续检查订阅状态。"
             : profiles.isFetching || outputs.isFetching
-              ? "正在刷新配置与客户端订阅…"
+              ? "正在刷新订阅列表…"
               : null}
         </div>
       )}
-      {!hasInventory && (profiles.isPending || outputs.isPending || profiles.isPaused || outputs.isPaused) && (
-        profiles.isPaused || outputs.isPaused ? (
-          <Notice tone="info" title="等待网络连接">连接恢复后将继续检查配置与客户端订阅。</Notice>
+      {!hasInventory &&
+        (profiles.isPending ||
+          outputs.isPending ||
+          profiles.isPaused ||
+          outputs.isPaused) &&
+        (profiles.isPaused || outputs.isPaused ? (
+          <Notice tone="info" title="等待网络连接">
+            连接恢复后将继续加载订阅列表。
+          </Notice>
         ) : (
-          <LoadingState layout="subscriptions" label="正在加载配置与客户端订阅" />
-        )
-      )}
+          <LoadingState layout="subscriptions" label="正在加载订阅列表" />
+        ))}
       <div className="@container/subscription-tasks min-w-0">
-      <div className={cn("grid min-w-0 items-start gap-6", view === "overview" && availableRoutes && "@min-[62rem]/subscription-tasks:grid-cols-[minmax(0,1fr)_16rem]")}>
-      <div className="subscription-task-main min-w-0 space-y-6">
-      <section
-        aria-label={
-          view === "outputs" ? "客户端订阅清单" : "分流配置与客户端订阅"
-        }
-        className="subscription-inventory space-y-4"
-      >
-        {visibleGroups.map((group) => {
-          const { profile, links, id } = group;
-          const linkPage = Math.min(
-            linkPages[id] || 1,
-            Math.max(1, Math.ceil(links.length / 5)),
-          );
-          const visibleLinks = links.slice((linkPage - 1) * 5, linkPage * 5);
-          const checkableLinks = visibleLinks.filter(
-            (output) => output.status === "published",
-          );
-          return (
-            <article
-              className="surface subscription-configuration @container/configuration overflow-hidden rounded-lg border bg-card"
-              key={id}
-              aria-label={
-                profile ? `分流配置 ${profile.name}` : `关联配置不可用 ${id}`
-              }
+        <div
+          className={cn(
+            "grid min-w-0 items-start gap-6",
+            view === "overview" &&
+              availableRoutes &&
+              "@min-[62rem]/subscription-tasks:grid-cols-[minmax(0,1fr)_16rem]",
+          )}
+        >
+          <div className="subscription-task-main min-w-0 space-y-6">
+            <section
+              aria-label="订阅列表"
+              className="subscription-inventory space-y-4"
             >
-              <header className="subscription-configuration-heading grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 p-4">
-                <div className="subscription-info min-w-0 space-y-1">
-                  <h2 className="text-base font-medium tracking-tight text-foreground wrap-anywhere">
-                    {profile?.name ||
-                      (profiles.isPending
-                        ? "正在刷新关联配置…"
-                        : "关联配置不可用")}
-                  </h2>
-                  <p className="text-xs text-muted-foreground">
-                    <Metadata>
-                      {!profile && (
-                        <MetadataItem>
-                          关联配置暂不可编辑，仍可获取和管理下方订阅
-                        </MetadataItem>
-                      )}
-                      <MetadataItem>
-                        {outputs.isPending || outputs.isError
-                          ? "关联订阅待检查"
-                          : `${group.totalLinks} 个客户端订阅`}
-                      </MetadataItem>
-                    </Metadata>
-                  </p>
-                </div>
-                {profile && (
-                  <div className={"flex flex-wrap items-center gap-2"}>
-                    <ActionButton
-                      onClick={() => edit(undefined, profile)}
-                      variant="outline"
-                      pending={!!opening}
-                    >
-                      {!outputs.isPending &&
-                      !outputs.isError &&
-                      group.totalLinks === 0
-                        ? "继续配置"
-                        : "编辑配置"}
-                    </ActionButton>
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <ActionButton
-                          aria-label={`管理配置 ${profile.name}`}
-                          leadingIcon={<Ellipsis aria-hidden="true" />}
-                          variant="ghost"
-                        />
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent
-                        align="end"
-                        onCloseAutoFocus={(event) => {
-                          if (
-                            document.activeElement?.closest(
-                              '[role="dialog"],[role="alertdialog"]',
-                            )
-                          )
-                            event.preventDefault();
-                        }}
-                      >
-                        {checkableLinks.length === 1 && (
-                          <DropdownMenuItem
-                            disabled={
-                              comparisons.running ||
-                              outputs.isError ||
-                              !!checkingID ||
-                              !!opening
-                            }
-                            aria-label={`检查 ${profile.name} 的 1 个订阅更新`}
-                            onSelect={() =>
-                              void checkVisibleOutputs(checkableLinks)
-                            }
-                          >
-                            后台检查订阅更新
-                          </DropdownMenuItem>
-                        )}
-                        {[
-                          {
-                            key: "copy",
-                            label: "\u590D\u5236\u4E3A\u72EC\u7ACB\u914D\u7F6E",
-                            icon: <Copy aria-hidden="true" />,
-                            onClick: () => edit(undefined, profile, true),
-                          },
-                          {
-                            key: "scope",
-                            label: "\u4EC5\u67E5\u770B\u6B64\u914D\u7F6E",
-                            onClick: () => updateScope("profile", id),
-                          },
-                          {
-                            key: "delete-profile",
-                            label: "删除配置",
-                            icon: <Trash2 aria-hidden="true" />,
-                            danger: true,
-                            disabled:
-                              outputs.isPending ||
-                              outputs.isError ||
-                              !!opening ||
-                              !!checkingID ||
-                              deleteProfileMutation.isPending,
-                            onClick: () => confirmDeleteProfile(profile),
-                          },
-                        ].map((item) => (
-                          <DropdownMenuItem
-                            key={item.key}
-                            disabled={"disabled" in item && !!item.disabled}
-                            variant={
-                              "danger" in item && item.danger
-                                ? "destructive"
-                                : "default"
-                            }
-                            onSelect={() => {
-                              item.onClick?.();
-                            }}
-                          >
-                            {"icon" in item ? (item.icon as ReactNode) : null}
-                            {item.label}
-                          </DropdownMenuItem>
-                        ))}
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  </div>
-                )}
-              </header>
-              <div className="subscription-owned-links divide-y border-t">
-                {visibleLinks.length > 0 && (
-                  <Table
-                    aria-label={`${profile?.name || "关联配置不可用"}的客户端订阅`}
-                    role="table"
-                    className="block min-w-0 table-fixed @min-[36rem]/configuration:table"
-                  >
-                    <TableHeader role="rowgroup" className="sr-only @min-[36rem]/configuration:not-sr-only @min-[36rem]/configuration:table-header-group">
-                      <TableRow role="row">
-                        <TableHead role="columnheader" scope="col" className="px-4">订阅</TableHead>
-                        <TableHead role="columnheader" scope="col" className="w-44 px-4 text-right @min-[36rem]/configuration:w-64">
-                          操作
+              {visibleItems.length > 0 && (
+                <div className="surface overflow-hidden rounded-lg border bg-card">
+                  <Table aria-label="我的订阅列表" className="min-w-0">
+                    <TableHeader className="bg-muted/30">
+                      <TableRow>
+                        <TableHead className="px-4">订阅</TableHead>
+                        <TableHead className="hidden px-4 md:table-cell">
+                          模式与多端适配
                         </TableHead>
+                        <TableHead className="hidden px-4 lg:table-cell">
+                          最近发布
+                        </TableHead>
+                        <TableHead className="px-4 text-right">操作</TableHead>
                       </TableRow>
                     </TableHeader>
-                    <TableBody role="rowgroup" className="block @min-[36rem]/configuration:table-row-group">
-                      {visibleLinks.map((output) => (
-                        <TableRow
-                          role="row"
-                          className="subscription-client-row grid min-w-0 @min-[36rem]/configuration:table-row"
-                          key={output.id}
-                          aria-label={`客户端订阅 ${output.name}`}
-                        >
-                          <TableCell role="cell" className="block min-w-0 @min-[36rem]/configuration:table-cell subscription-info px-4 py-3 whitespace-normal text-muted-foreground">
-                            <ActionButton
-                              className="subscription-name-button h-auto max-w-[min(100%,calc(100cqi-2rem))] justify-start whitespace-normal wrap-anywhere p-0 text-left text-sm font-medium text-foreground underline-offset-4 hover:underline focus-visible:outline-ring"
-                              data-return-focus={`output:${output.id}`}
-                              aria-label={`查看订阅 ${output.name}`}
-                              onClick={() => updateScope("output", output.id)}
-                              variant="link"
-                            >
-                              {output.name}
-                            </ActionButton>
-                            <div className="subscription-client-meta mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-                              {output.status === "published" ? (
-                                <span className="subscription-publication-state inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-                                  <span aria-hidden="true" className="size-1.5 rounded-full bg-success" />
-                                  已发布
-                                </span>
-                              ) : (
-                                <Status value={output.status} />
-                              )}
-                              <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
-                                {output.target.adapterId}
-                              </span>
-                              <span>
-                                {output.mode === "nodes-only"
-                                  ? "纯节点"
-                                  : "完整配置"}
-                              </span>
-                              <span className="wrap-anywhere">
-                                {output.publishedAt
-                                  ? `最近发布 ${dateLabel(output.publishedAt)}`
-                                  : "尚未发布"}
-                              </span>
-                            </div>
-                            <OutputComparisonLine
-                              output={output}
-                              pending={comparisons.pendingIds.has(output.id)}
-                            />
-                          </TableCell>
-                          <TableCell role="cell" className="block min-w-0 px-4 pb-3 pt-0 @min-[36rem]/configuration:table-cell @min-[36rem]/configuration:py-3">
-                            <div className="flex flex-wrap items-center justify-start gap-2 @min-[36rem]/configuration:justify-end">
-                              <ActionButton
-                                disabled={
-                                  output.status === "revoked" ||
-                                  outputs.isError ||
-                                  !!checkingID
-                                }
-                                onClick={() => setAccessID(output.id)}
-                                variant="outline"
-                              >
-                                获取订阅
-                              </ActionButton>
-                              <OutputUpdateButton
-                                output={output}
-                                pending={comparisons.pendingIds.has(output.id)}
-                                disabled={
-                                  !profilesReady ||
-                                  !profile ||
-                                  outputs.isError ||
-                                  !!checkingID
-                                }
-                                busy={checkingID === output.id}
-                                onClick={() => inspectOutput(output)}
-                              />
-                              <DropdownMenu>
-                                <DropdownMenuTrigger asChild>
+                    <TableBody>
+                      {visibleItems.map((item) => {
+                        const { profile, output, sharedCount } = item;
+                        const displayName =
+                          output?.name ||
+                          profile?.name ||
+                          (profiles.isPending ? "正在刷新…" : "未命名订阅");
+                        const effectiveMode =
+                          (output?.mode || profile?.mode) === "nodes-only"
+                            ? "纯节点"
+                            : "完整配置";
+                        const deliveryLabel =
+                          output?.delivery === "bundle"
+                            ? "离线配置包"
+                            : "多客户端自动识别";
+                        const overrideIds = configuredOverrideAdapters(
+                          profile?.ir,
+                        );
+                        return (
+                          <TableRow
+                            key={item.key}
+                            className="subscription-flat-row align-top"
+                          >
+                            <TableCell className="min-w-0 px-4 py-3.5 whitespace-normal">
+                              <div className="flex flex-wrap items-center gap-2">
+                                {output ? (
                                   <ActionButton
-                                    aria-label={`管理 ${output.name}`}
-                                    leadingIcon={
-                                      <Ellipsis aria-hidden="true" />
+                                    className="subscription-name-button h-auto justify-start whitespace-normal wrap-anywhere p-0 text-left text-sm font-semibold text-foreground underline-offset-4 hover:underline focus-visible:outline-ring"
+                                    data-return-focus={`output:${output.id}`}
+                                    aria-label={`查看订阅 ${displayName}`}
+                                    onClick={() =>
+                                      updateScope("output", output.id)
                                     }
-                                    variant="ghost"
-                                  />
-                                </DropdownMenuTrigger>
-                                <DropdownMenuContent
-                                  align="end"
-                                  onCloseAutoFocus={(event) => {
-                                    if (
-                                      document.activeElement?.closest(
-                                        '[role="dialog"],[role="alertdialog"]',
-                                      )
-                                    )
-                                      event.preventDefault();
-                                  }}
-                                >
-                                  {outputMenu(output, profile).map((item) => (
-                                    <DropdownMenuItem
-                                      key={item.key}
-                                      disabled={
-                                        "disabled" in item && !!item.disabled
-                                      }
-                                      variant={
-                                        "danger" in item && item.danger
-                                          ? "destructive"
-                                          : "default"
-                                      }
-                                      onSelect={() => {
-                                        item.onClick?.();
-                                      }}
+                                    variant="link"
+                                  >
+                                    {displayName}
+                                  </ActionButton>
+                                ) : profile ? (
+                                  <ActionButton
+                                    className="subscription-name-button h-auto justify-start whitespace-normal wrap-anywhere p-0 text-left text-sm font-semibold text-foreground underline-offset-4 hover:underline focus-visible:outline-ring"
+                                    aria-label={`编辑草稿 ${displayName}`}
+                                    onClick={() => edit(undefined, profile)}
+                                    variant="link"
+                                  >
+                                    {displayName}
+                                  </ActionButton>
+                                ) : (
+                                  <span className="text-sm font-semibold text-foreground">
+                                    {displayName}
+                                  </span>
+                                )}
+                                {output ? (
+                                  output.status === "published" ? (
+                                    <span className="subscription-publication-state inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
+                                      <span
+                                        aria-hidden="true"
+                                        className="size-1.5 rounded-full bg-emerald-500"
+                                      />
+                                      已发布
+                                    </span>
+                                  ) : (
+                                    <Status value={output.status} />
+                                  )
+                                ) : (
+                                  <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-400">
+                                    <span
+                                      aria-hidden="true"
+                                      className="size-1.5 rounded-full bg-amber-500"
+                                    />
+                                    未发布草稿
+                                  </span>
+                                )}
+                                {profile &&
+                                  output &&
+                                  sharedCount > 1 &&
+                                  profile.name !== output.name && (
+                                    <Badge
+                                      variant="outline"
+                                      className="font-normal text-muted-foreground"
                                     >
-                                      {"icon" in item
-                                        ? (item.icon as ReactNode)
-                                        : null}
-                                      {item.label}
-                                    </DropdownMenuItem>
-                                  ))}
-                                </DropdownMenuContent>
-                              </DropdownMenu>
-                            </div>
-                          </TableCell>
-                        </TableRow>
-                      ))}
+                                      {profile.name}
+                                    </Badge>
+                                  )}
+                              </div>
+                              <div className="mt-1.5 md:hidden">
+                                <Metadata className="text-xs text-muted-foreground">
+                                  <MetadataItem>{effectiveMode}</MetadataItem>
+                                  <MetadataItem>{deliveryLabel}</MetadataItem>
+                                  {output?.publishedAt && (
+                                    <MetadataItem>
+                                      {dateLabel(output.publishedAt)}
+                                    </MetadataItem>
+                                  )}
+                                </Metadata>
+                              </div>
+                              {output ? (
+                                <OutputComparisonLine
+                                  output={output}
+                                  pending={comparisons.pendingIds.has(
+                                    output.id,
+                                  )}
+                                />
+                              ) : (
+                                <p className="mt-1 text-xs text-muted-foreground">
+                                  发布后生成统一订阅链接，支持各主流客户端自动识别格式
+                                </p>
+                              )}
+                            </TableCell>
+                            <TableCell className="hidden px-4 py-3.5 whitespace-normal md:table-cell">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <Badge
+                                  variant="secondary"
+                                  className="font-normal"
+                                >
+                                  {effectiveMode}
+                                </Badge>
+                                <Badge
+                                  variant="outline"
+                                  className="font-normal text-muted-foreground"
+                                >
+                                  {deliveryLabel}
+                                </Badge>
+                                {overrideIds.map((adapterId) => {
+                                  const shortLabel =
+                                    overrideClientTargets.find(
+                                      (t) => t.adapterId === adapterId,
+                                    )?.shortLabel || adapterId;
+                                  return (
+                                    <Badge
+                                      key={adapterId}
+                                      variant="outline"
+                                      className="border-primary/30 bg-primary/5 text-[11px] font-normal text-foreground"
+                                    >
+                                      {shortLabel} 覆盖
+                                    </Badge>
+                                  );
+                                })}
+                              </div>
+                            </TableCell>
+                            <TableCell className="hidden px-4 py-3.5 text-xs tabular-nums text-muted-foreground lg:table-cell">
+                              {output?.publishedAt
+                                ? dateLabel(output.publishedAt)
+                                : "尚未发布"}
+                            </TableCell>
+                            <TableCell className="px-4 py-3.5 text-right whitespace-nowrap">
+                              <div className="flex flex-wrap items-center justify-end gap-1.5">
+                                {output ? (
+                                  <>
+                                    <ActionButton
+                                      size="sm"
+                                      variant="default"
+                                      disabled={
+                                        output.status === "revoked" ||
+                                        outputs.isError ||
+                                        !!checkingID
+                                      }
+                                      onClick={() => setAccessID(output.id)}
+                                    >
+                                      获取订阅
+                                    </ActionButton>
+                                    {profile && (
+                                      <ActionButton
+                                        size="sm"
+                                        variant="outline"
+                                        disabled={!!opening}
+                                        onClick={() => edit(output, profile)}
+                                      >
+                                        编辑
+                                      </ActionButton>
+                                    )}
+                                    <OutputUpdateButton
+                                      output={output}
+                                      pending={comparisons.pendingIds.has(
+                                        output.id,
+                                      )}
+                                      disabled={
+                                        !profilesReady ||
+                                        !profile ||
+                                        outputs.isError ||
+                                        !!checkingID
+                                      }
+                                      busy={checkingID === output.id}
+                                      onClick={() => inspectOutput(output)}
+                                    />
+                                    <DropdownMenu>
+                                      <DropdownMenuTrigger asChild>
+                                        <ActionButton
+                                          size="sm"
+                                          aria-label={`管理 ${displayName}`}
+                                          leadingIcon={
+                                            <Ellipsis aria-hidden="true" />
+                                          }
+                                          variant="ghost"
+                                        />
+                                      </DropdownMenuTrigger>
+                                      <DropdownMenuContent
+                                        align="end"
+                                        onCloseAutoFocus={(event) => {
+                                          if (
+                                            document.activeElement?.closest(
+                                              '[role="dialog"],[role="alertdialog"]',
+                                            )
+                                          )
+                                            event.preventDefault();
+                                        }}
+                                      >
+                                        {outputMenu(output, profile).map(
+                                          (menuItem) => (
+                                            <DropdownMenuItem
+                                              key={menuItem.key}
+                                              disabled={
+                                                "disabled" in menuItem &&
+                                                !!menuItem.disabled
+                                              }
+                                              variant={
+                                                "danger" in menuItem &&
+                                                menuItem.danger
+                                                  ? "destructive"
+                                                  : "default"
+                                              }
+                                              onSelect={() => {
+                                                menuItem.onClick?.();
+                                              }}
+                                            >
+                                              {"icon" in menuItem
+                                                ? (menuItem.icon as ReactNode)
+                                                : null}
+                                              {menuItem.label}
+                                            </DropdownMenuItem>
+                                          ),
+                                        )}
+                                      </DropdownMenuContent>
+                                    </DropdownMenu>
+                                  </>
+                                ) : (
+                                  profile && (
+                                    <>
+                                      <ActionButton
+                                        size="sm"
+                                        variant="default"
+                                        disabled={
+                                          !profilesReady || !!checkingID
+                                        }
+                                        onClick={() =>
+                                          setPublication({
+                                            id: newID("publication"),
+                                            profile,
+                                          })
+                                        }
+                                      >
+                                        发布订阅
+                                      </ActionButton>
+                                      <ActionButton
+                                        size="sm"
+                                        variant="outline"
+                                        disabled={!!opening}
+                                        onClick={() => edit(undefined, profile)}
+                                      >
+                                        编辑
+                                      </ActionButton>
+                                      <DropdownMenu>
+                                        <DropdownMenuTrigger asChild>
+                                          <ActionButton
+                                            size="sm"
+                                            aria-label={`管理 ${displayName}`}
+                                            leadingIcon={
+                                              <Ellipsis aria-hidden="true" />
+                                            }
+                                            variant="ghost"
+                                          />
+                                        </DropdownMenuTrigger>
+                                        <DropdownMenuContent align="end">
+                                          <DropdownMenuItem
+                                            onSelect={() =>
+                                              edit(undefined, profile, true)
+                                            }
+                                          >
+                                            <Copy aria-hidden="true" />
+                                            复制为新订阅
+                                          </DropdownMenuItem>
+                                          <DropdownMenuItem
+                                            variant="destructive"
+                                            disabled={
+                                              outputs.isPending ||
+                                              outputs.isError ||
+                                              !!opening ||
+                                              !!checkingID ||
+                                              deleteProfileMutation.isPending
+                                            }
+                                            onSelect={() =>
+                                              confirmDeleteProfile(profile)
+                                            }
+                                          >
+                                            <Trash2 aria-hidden="true" />
+                                            删除草稿
+                                          </DropdownMenuItem>
+                                        </DropdownMenuContent>
+                                      </DropdownMenu>
+                                    </>
+                                  )
+                                )}
+                              </div>
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
                     </TableBody>
                   </Table>
-                )}
-                {!links.length && !outputs.isPending && !outputs.isError && (
-                  <p className="subscription-no-links p-4 text-sm text-muted-foreground">
-                    {group.totalLinks
-                      ? "没有匹配的客户端订阅。"
-                      : "尚未关联客户端订阅。"}
-                  </p>
-                )}
-                {links.length > 5 && (
-                  <nav
-                    aria-label={`${profile?.name || "关联配置不可用"}的客户端订阅分页`}
-                    data-return-focus={`links:${id}`}
-                    className="subscription-link-pagination"
+                </div>
+              )}
+              {!flatItems.length &&
+                !profiles.isPending &&
+                !outputs.isPending &&
+                !profiles.isError &&
+                !outputs.isError &&
+                (!needle && !hasFilter && !profileScope && !hasInventory ? (
+                  <SubscriptionStart
+                    onQuickCreate={() => setQuickSubSeed({})}
+                    onImport={onStartProxySubscription}
+                    onConfigure={() => void edit()}
+                  />
+                ) : (
+                  <Section
+                    variant="plain"
+                    className={
+                      !needle &&
+                      !hasFilter &&
+                      !profileScope &&
+                      onStartProxySubscription
+                        ? "[&_[data-slot=empty-content]]:max-w-2xl"
+                        : undefined
+                    }
                   >
-                    <PageNavigation
-                      page={linkPage}
-                      total={links.length}
-                      pageSize={5}
-                      onPageChange={(next) =>
-                        setLinkPages((pages) => ({ ...pages, [id]: next }))
+                    <EmptyState
+                      title={
+                        needle || hasFilter
+                          ? "没有匹配的订阅"
+                          : profileScope
+                            ? "当前范围内没有可访问的订阅"
+                            : "暂无订阅"
+                      }
+                      description={
+                        !needle && !hasFilter && profileScope
+                          ? "未自动切换到其他订阅。"
+                          : undefined
+                      }
+                      action={
+                        needle || hasFilter ? (
+                          <ActionButton
+                            onClick={() => {
+                              updateListContext({
+                                search: "",
+                                status: "all",
+                                checkFilter: "all",
+                                page: 1,
+                                linkPages: {},
+                              });
+                              inventorySearch.current?.focus();
+                            }}
+                            variant="outline"
+                          >
+                            {hasFilter ? "清除筛选" : "清除搜索"}
+                          </ActionButton>
+                        ) : profileScope ? (
+                          <ActionButton
+                            onClick={() => updateScope("profile", undefined)}
+                            variant="outline"
+                          >
+                            查看全部订阅
+                          </ActionButton>
+                        ) : !profileScope && onStartProxySubscription ? (
+                          <div className="mx-auto w-full max-w-md min-w-0 text-left">
+                            <div className="space-y-3 rounded-lg border bg-muted/30 p-4">
+                              <h3 className="font-medium">
+                                我已有代理连接或订阅链接
+                              </h3>
+                              <p className="text-sm text-muted-foreground">
+                                导入来源并选择流量分流模板，即刻生成多端兼容订阅。
+                              </p>
+                              <ActionButton
+                                onClick={onStartProxySubscription}
+                                variant="default"
+                              >
+                                用已有代理生成订阅
+                              </ActionButton>
+                            </div>
+                          </div>
+                        ) : undefined
                       }
                     />
-                  </nav>
-                )}
-              </div>
-              {profile && (
-                <footer className="subscription-configuration-footer flex flex-wrap items-center justify-between gap-2 border-t bg-muted/20 px-4 py-2">
-                  {checkableLinks.length > 1 && (
-                    <ActionButton
-                      disabled={
-                        comparisons.running ||
-                        outputs.isError ||
-                        !!checkingID ||
-                        opening
-                      }
-                      aria-label={`检查 ${profile.name} 的 ${checkableLinks.length} 个订阅更新`}
-                      aria-busy={checkableLinks.some((output) =>
-                        comparisons.pendingIds.has(output.id),
-                      )}
-                      onClick={() => void checkVisibleOutputs(checkableLinks)}
-                      variant="outline"
-                    >
-                      检查 {checkableLinks.length} 个订阅的更新
-                    </ActionButton>
-                  )}
-                  <ActionButton
-                    leadingIcon={<Plus aria-hidden="true" />}
-                    aria-label={`为 ${profile.name} 新增客户端订阅`}
-                    disabled={!profilesReady || !!checkingID}
-                    onClick={() =>
-                      setPublication({ id: newID("publication"), profile })
-                    }
-                    variant="outline"
-                    size="sm"
-                  >
-                    新增客户端订阅
-                  </ActionButton>
-                </footer>
-              )}
-            </article>
-          );
-        })}
-        {!groups.length &&
-          !profiles.isPending &&
-          !outputs.isPending &&
-          !profiles.isError &&
-          !outputs.isError && (
-            !needle && !hasFilter && !profileScope && !hasInventory ? (
-              <SubscriptionStart
-                onQuickCreate={() => setQuickSubSeed({})}
-                onImport={onStartProxySubscription}
-                onConfigure={() => void edit()}
-              />
-            ) : <Section variant="plain" className={!needle && !hasFilter && !profileScope && onStartProxySubscription ? "[&_[data-slot=empty-content]]:max-w-2xl" : undefined}>
-              <EmptyState
-                title={
-                  needle || hasFilter
-                    ? "没有匹配的配置或客户端订阅"
-                    : profileScope
-                      ? "当前范围内没有可访问的配置或订阅"
-                      : "暂无订阅"
-                }
-                description={
-                  !needle && !hasFilter && profileScope
-                    ? "未自动切换到其他配置。"
-                    : undefined
-                }
-                action={
-                  needle || hasFilter ? (
-                    <ActionButton
-                      onClick={() => {
-                        updateListContext({ search: "", status: "all", checkFilter: "all", page: 1, linkPages: {} });
-                        inventorySearch.current?.focus();
-                      }}
-                      variant="outline"
-                    >
-                      {hasFilter ? "清除筛选" : "清除搜索"}
-                    </ActionButton>
-                  ) : profileScope ? (
-                    <ActionButton
-                      onClick={() => updateScope("profile", undefined)}
-                      variant="outline"
-                    >
-                      查看全部配置
-                    </ActionButton>
-                  ) : !profileScope && onStartProxySubscription ? (
-                    <div className="mx-auto w-full max-w-md min-w-0 text-left">
-                      <div className="space-y-3 rounded-lg border bg-muted/30 p-4">
-                        <h3 className="font-medium">我已有代理连接或订阅链接</h3>
-                        <p className="text-sm text-muted-foreground">导入来源，再选择流量去向和客户端。</p>
-                        <ActionButton onClick={onStartProxySubscription} variant="default">用已有代理生成订阅</ActionButton>
-                      </div>
-                    </div>
-                  ) : undefined
-                }
-              />
-            </Section>
-          )}
-      </section>
-      {groups.length > 10 && (
-        <nav
-          data-return-focus="profile-pages"
-          aria-label="配置清单分页"
-          className="subscription-inventory-pagination"
-        >
-          <PageNavigation
-            page={currentPage}
-            total={groups.length}
-            pageSize={10}
-            onPageChange={setPage}
-          />
-        </nav>
-      )}
+                  </Section>
+                ))}
+            </section>
+            {flatItems.length > 10 && (
+              <nav
+                data-return-focus="profile-pages"
+                aria-label="订阅列表分页"
+                className="subscription-inventory-pagination"
+              >
+                <PageNavigation
+                  page={currentPage}
+                  total={flatItems.length}
+                  pageSize={10}
+                  onPageChange={setPage}
+                />
+              </nav>
+            )}
       {detailOutput && !updating && !access && !completedAccess && (
         <TaskDialog
           title={`${detailOutput.name} 的订阅详情`}
@@ -1969,7 +2073,7 @@ export function SubscriptionsPage({
             <div className="subscription-detail-meta flex flex-wrap gap-2 text-sm text-muted-foreground">
               <span>
                 <Metadata>
-                  <MetadataItem>{detailOutput.target.adapterId}</MetadataItem>
+                  <MetadataItem>{detailOutput.delivery === "bundle" ? "离线配置包" : "多客户端自动识别"}</MetadataItem>
                   <MetadataItem>{detailOutput.mode === "nodes-only" ? "纯节点" : "完整配置"}</MetadataItem>
                 </Metadata>
               </span>
@@ -2320,7 +2424,7 @@ export function PublishOutput({
     id: outputID.current,
     name: form.getFieldValue("name"),
     profileId: profile!.id,
-    target: clientTarget(form.getFieldValue("adapterId")),
+    target: inferSubscriptionTarget(profile!),
     mode: form.getFieldValue("mode"),
   });
   const inspect = useMutation({
@@ -2340,7 +2444,7 @@ export function PublishOutput({
         value.previewScope !== "new-output" ||
         value.outputId !== creation.id
       )
-        throw new Error("这份订阅未通过检查，请检查配置和客户端选择。");
+        throw new Error("这份订阅未通过检查，请检查分流配置与输出内容。");
       return { value, creation, version };
     },
     onSettled: () => {
@@ -2587,7 +2691,6 @@ export function PublishOutput({
     form.setFieldsValue({
       name: profile.name,
       mode: "full",
-      adapterId: clientTargetValue(profile.target),
     });
   }, [profile?.id, sessionId, form]);
   useLayoutEffect(() => {
@@ -2648,7 +2751,7 @@ export function PublishOutput({
   return (
     <>
       <TaskDialog
-        title="新增客户端订阅"
+        title="发布订阅"
         open={!!profile && !suspended}
         footer={
           <div className="w-full space-y-3">
@@ -2656,7 +2759,7 @@ export function PublishOutput({
               {pendingCreation
                 ? "检查或重试均沿用上次发布请求。"
                 : !preview
-                  ? "创建新的客户端订阅，其他订阅保留原版本。"
+                  ? "校验通过后生成统一订阅链接，支持各主流客户端自动识别格式。"
                   : bundlePreview
                     ? "新建订阅，其他订阅保留原版本。"
                     : "新建独立链接，其他订阅保留原版本。"}
@@ -2838,14 +2941,6 @@ export function PublishOutput({
             ]}
           >
             <Input disabled={locked} />
-          </AppField>
-          <AppField
-            name="adapterId"
-            label="目标客户端"
-            rules={[{ required: true }]}
-            trigger="onValueChange"
-          >
-            <ChoiceSelect disabled={locked} options={publicationClientTargets} />
           </AppField>
           <AppField
             name="mode"

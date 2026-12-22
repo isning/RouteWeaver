@@ -89,7 +89,7 @@ func (h *server) prepareOutputWithAttributionOpts(owner string, output Output, i
 	if err := h.materializeProfileWithReader(owner, &p, reader); err != nil {
 		return candidate, err
 	}
-	boundedRender := inputs.platform != nil || (inputs.readBudget != nil && p.IR.NativeOverride != nil)
+	boundedRender := inputs.platform != nil || (inputs.readBudget != nil && p.IR.HasAnyNativeOverride())
 	if !boundedRender {
 		if err := domain.ValidateClientProfile(p.IR); err != nil {
 			return candidate, err
@@ -97,6 +97,9 @@ func (h *server) prepareOutputWithAttributionOpts(owner string, output Output, i
 	}
 	if output.Target.AdapterID == "" {
 		output.Target = p.Target
+	}
+	if output.Target.AdapterID == "" {
+		output.Target = h.defaultTargetForProfile(p)
 	}
 	if output.Mode == "" {
 		output.Mode = p.Mode
@@ -159,7 +162,11 @@ func (h *server) prepareOutputWithAttributionOpts(owner string, output Output, i
 	output.Artifacts = result.Artifacts
 	output.MihomoAlternative = ""
 	output.SingBoxAlternative = ""
-	if p.IR.NativeOverride == nil && len(result.Resources) == 0 {
+	output.SurgeAlternative = ""
+	output.LoonAlternative = ""
+	output.QuanXAlternative = ""
+	output.ShadowrocketAlternative = ""
+	if p.IR.NativeOverride == nil && len(files) == 0 {
 		alternate := p.IR
 		alternate.NameAllocations = result.NameAllocations
 		clients := render.DefaultClients()
@@ -169,15 +176,27 @@ func (h *server) prepareOutputWithAttributionOpts(owner string, output Output, i
 		}{
 			{render.Target{AdapterID: "mihomo", Version: render.MihomoVersion}, &output.MihomoAlternative},
 			{render.Target{AdapterID: "sing-box", Version: render.SingBoxVersion}, &output.SingBoxAlternative},
+			{render.Target{AdapterID: "surge", Version: render.SurgeVersion}, &output.SurgeAlternative},
+			{render.Target{AdapterID: "loon", Version: render.LoonVersion}, &output.LoonAlternative},
+			{render.Target{AdapterID: "quanx", Version: render.QuanXVersion}, &output.QuanXAlternative},
+			{render.Target{AdapterID: "shadowrocket", Version: render.ShadowrocketVersion}, &output.ShadowrocketAlternative},
 		} {
 			if candidate.target.AdapterID == output.Target.AdapterID {
 				continue
 			}
-			compiled, err := clients.RenderBounded(alternate, candidate.target, output.Mode)
-			if err == nil && len(compiled.Artifacts) == 1 && len(compiled.Resources) == 0 &&
+			var compiled render.ClientResult
+			var cErr error
+			if boundedRender {
+				compiled, cErr = clients.RenderBounded(alternate, candidate.target, output.Mode)
+			} else {
+				compiled, cErr = clients.Render(alternate, candidate.target, output.Mode)
+			}
+			if cErr == nil && len(compiled.Artifacts) == 1 &&
 				mapsHaveSameStringKeys(compiled.Names, result.Names) &&
 				len(compiled.Artifacts[0].Content) <= 1<<20 {
-				*candidate.content = compiled.Artifacts[0].Content
+				if candFiles, fErr := freezeOutputRuleFilesForTarget(owner, compiled.Resources, candidate.target, inputs); fErr == nil && len(candFiles) == 0 {
+					*candidate.content = compiled.Artifacts[0].Content
+				}
 			}
 		}
 	}
@@ -408,6 +427,9 @@ func (h *server) renderFeedLive(owner string, output Output, representation feed
 	if output.Target.AdapterID == "" {
 		output.Target = p.Target
 	}
+	if output.Target.AdapterID == "" {
+		output.Target = h.defaultTargetForProfile(p)
+	}
 	if output.Mode == "" {
 		output.Mode = p.Mode
 	}
@@ -437,7 +459,11 @@ func (h *server) renderFeedLive(owner string, output Output, representation feed
 
 	if (representation == feedMihomoAlternative && output.Target.AdapterID == "mihomo") ||
 		(representation == feedSingBoxAlternative && output.Target.AdapterID == "sing-box") ||
-		(representation == feedXrayConfig && output.Target.AdapterID == "xray") {
+		(representation == feedXrayConfig && output.Target.AdapterID == "xray") ||
+		(representation == feedSurgeAlternative && output.Target.AdapterID == "surge") ||
+		(representation == feedLoonAlternative && output.Target.AdapterID == "loon") ||
+		(representation == feedQuanXAlternative && output.Target.AdapterID == "quanx") ||
+		(representation == feedShadowrocketAlternative && output.Target.AdapterID == "shadowrocket") {
 		representation = feedConfiguration
 	}
 
@@ -451,7 +477,7 @@ func (h *server) renderFeedLive(owner string, output Output, representation feed
 				return output, err
 			}
 		}
-		primary, err := render.DefaultClients().RenderBounded(renderIR, output.Target, output.Mode)
+		primary, err := render.DefaultClients().Render(renderIR, output.Target, output.Mode)
 		if err != nil {
 			return output, err
 		}
@@ -464,6 +490,10 @@ func (h *server) renderFeedLive(owner string, output Output, representation feed
 		output.Artifacts = primary.Artifacts
 		output.MihomoAlternative = ""
 		output.SingBoxAlternative = ""
+		output.SurgeAlternative = ""
+		output.LoonAlternative = ""
+		output.QuanXAlternative = ""
+		output.ShadowrocketAlternative = ""
 		output.ShareLinks = ""
 		output.ShadowrocketShareLinks = ""
 		output.XrayNodeConfigs = ""
@@ -478,15 +508,21 @@ func (h *server) renderFeedLive(owner string, output Output, representation feed
 			}{
 				{render.Target{AdapterID: "mihomo", Version: render.MihomoVersion}, &output.MihomoAlternative},
 				{render.Target{AdapterID: "sing-box", Version: render.SingBoxVersion}, &output.SingBoxAlternative},
+				{render.Target{AdapterID: "surge", Version: render.SurgeVersion}, &output.SurgeAlternative},
+				{render.Target{AdapterID: "loon", Version: render.LoonVersion}, &output.LoonAlternative},
+				{render.Target{AdapterID: "quanx", Version: render.QuanXVersion}, &output.QuanXAlternative},
+				{render.Target{AdapterID: "shadowrocket", Version: render.ShadowrocketVersion}, &output.ShadowrocketAlternative},
 			} {
 				if cand.target.AdapterID == output.Target.AdapterID {
 					continue
 				}
-				if compiled, cErr := clients.RenderBounded(alternate, cand.target, output.Mode); cErr == nil &&
-					len(compiled.Artifacts) == 1 && len(compiled.Resources) == 0 &&
+				if compiled, cErr := clients.Render(alternate, cand.target, output.Mode); cErr == nil &&
+					len(compiled.Artifacts) == 1 &&
 					mapsHaveSameStringKeys(compiled.Names, primary.Names) &&
 					len(compiled.Artifacts[0].Content) <= 1<<20 {
-					*cand.content = compiled.Artifacts[0].Content
+					if candFiles, fErr := freezeOutputRuleFilesForTarget(owner, compiled.Resources, cand.target, reader); fErr == nil && len(candFiles) == 0 {
+						*cand.content = compiled.Artifacts[0].Content
+					}
 				}
 			}
 		}
@@ -512,27 +548,38 @@ func (h *server) renderFeedLive(owner string, output Output, representation feed
 		}
 		return output, nil
 
-	case feedMihomoAlternative, feedSingBoxAlternative:
+	case feedMihomoAlternative, feedSingBoxAlternative, feedSurgeAlternative, feedLoonAlternative, feedQuanXAlternative, feedShadowrocketAlternative:
+		target := render.Target{AdapterID: "mihomo", Version: render.MihomoVersion}
+		dest := &output.MihomoAlternative
+		switch representation {
+		case feedSingBoxAlternative:
+			target, dest = render.Target{AdapterID: "sing-box", Version: render.SingBoxVersion}, &output.SingBoxAlternative
+		case feedSurgeAlternative:
+			target, dest = render.Target{AdapterID: "surge", Version: render.SurgeVersion}, &output.SurgeAlternative
+		case feedLoonAlternative:
+			target, dest = render.Target{AdapterID: "loon", Version: render.LoonVersion}, &output.LoonAlternative
+		case feedQuanXAlternative:
+			target, dest = render.Target{AdapterID: "quanx", Version: render.QuanXVersion}, &output.QuanXAlternative
+		case feedShadowrocketAlternative:
+			target, dest = render.Target{AdapterID: "shadowrocket", Version: render.ShadowrocketVersion}, &output.ShadowrocketAlternative
+		}
 		if p.IR.NativeOverride != nil {
-			if representation == feedMihomoAlternative {
-				output.MihomoAlternative = ""
-			} else {
-				output.SingBoxAlternative = ""
-			}
+			*dest = ""
 			return output, nil
 		}
-		target := render.Target{AdapterID: "mihomo", Version: render.MihomoVersion}
-		if representation == feedSingBoxAlternative {
-			target = render.Target{AdapterID: "sing-box", Version: render.SingBoxVersion}
-		}
-		primary, pErr := render.DefaultClients().RenderBounded(p.IR, output.Target, output.Mode)
-		compiled, err := render.DefaultClients().RenderBounded(p.IR, target, output.Mode)
-		if err != nil || pErr != nil || !mapsHaveSameStringKeys(compiled.Names, primary.Names) {
-			if representation == feedMihomoAlternative {
-				output.MihomoAlternative = ""
-			} else {
-				output.SingBoxAlternative = ""
+		renderIR := p.IR
+		if output.Target.AdapterID == "xray" && output.Mode == render.FullConfig {
+			var xErr error
+			renderIR, xErr = inlineXrayRuleFiles(owner, renderIR, reader)
+			if xErr != nil {
+				*dest = ""
+				return output, nil
 			}
+		}
+		primary, pErr := render.DefaultClients().Render(renderIR, output.Target, output.Mode)
+		compiled, err := render.DefaultClients().Render(p.IR, target, output.Mode)
+		if err != nil || pErr != nil || !mapsHaveSameStringKeys(compiled.Names, primary.Names) {
+			*dest = ""
 			return output, nil
 		}
 		files, err := freezeOutputRuleFilesForTarget(owner, compiled.Resources, target, reader)
@@ -541,14 +588,10 @@ func (h *server) renderFeedLive(owner string, output Output, representation feed
 		}
 		output.ResourceFiles = files
 		content := ""
-		if len(compiled.Artifacts) == 1 && len(compiled.Resources) == 0 && len(compiled.Artifacts[0].Content) <= 1<<20 {
+		if len(files) == 0 && len(compiled.Artifacts) == 1 && len(compiled.Artifacts[0].Content) <= 1<<20 {
 			content = compiled.Artifacts[0].Content
 		}
-		if representation == feedMihomoAlternative {
-			output.MihomoAlternative = content
-		} else {
-			output.SingBoxAlternative = content
-		}
+		*dest = content
 		return output, nil
 
 	case feedShareLinks, feedBase64Links, feedHappLinks, feedShadowrocketBase64Links:

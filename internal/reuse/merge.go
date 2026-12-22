@@ -51,6 +51,11 @@ func MergeProfile(base, local, next domain.ClientProfileIR) (domain.ClientProfil
 	} else {
 		kept = append(kept, "runtime.tun")
 	}
+	if reflect.DeepEqual(base.Runtime.Inbounds, local.Runtime.Inbounds) {
+		out.Runtime.Inbounds = clone(next.Runtime.Inbounds)
+	} else {
+		kept = append(kept, "runtime.inbounds")
+	}
 	mergeRuntimeScalar := func(equal bool, apply func()) {
 		if equal {
 			apply()
@@ -79,7 +84,7 @@ func AdoptProfile(local, template domain.ClientProfileIR) (domain.ClientProfileI
 	out.DefaultAction = template.DefaultAction
 	filtered := kept[:0]
 	for _, k := range kept {
-		if k != "defaultAction" && k != "runtime.mixedPort" && k != "runtime.sniff" && k != "runtime.dns" && k != "runtime.tun" {
+		if k != "defaultAction" && k != "runtime.mixedPort" && k != "runtime.sniff" && k != "runtime.dns" && k != "runtime.tun" && k != "runtime.inbounds" {
 			filtered = append(filtered, k)
 		}
 	}

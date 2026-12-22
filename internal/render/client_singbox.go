@@ -15,7 +15,7 @@ type SingBoxClient struct{}
 func (SingBoxClient) NormalizeName(name string) string { return name }
 
 func (SingBoxClient) ClientCapability() ClientCapability {
-	return ClientCapability{NativeOverride: nativeCapability("upstream-json-schema-and-references"), AdapterID: "sing-box", Versions: []string{SingBoxVersion, ClientSingBoxVersion}, Protocols: []string{"socks", "socks4", "socks4a", "ssh", "snell", "naive", "http", "shadowsocks", "vless", "trojan", "vmess", "hysteria", "hysteria2", "anytls", "tuic", "openvpn", "wireguard"}, Groups: []string{"manual", "url-test"}, MatchOps: []string{"domain", "domain-suffix", "domain-keyword", "domain-regex", "ip-cidr", "source-ip-cidr", "source-ip-private", "destination-ip-private", "interface-address", "inbound", "ip-version", "destination-port", "source-port", "network", "network-icmp", "application-protocol", "resource", "and", "or", "not"}, RuleActions: []string{"hijack-dns"}, ResourceFormats: []string{"sing-box-source", "srs"}, Runtime: []string{"dns", "sniff", "tun"}, TLSFingerprints: []string{"chrome", "firefox", "safari", "ios", "android", "edge", "360", "qq", "random", "randomized"}, ReservedNames: []string{"rw-direct"}}
+	return ClientCapability{NativeOverride: nativeCapability("upstream-json-schema-and-references"), AdapterID: "sing-box", Versions: []string{SingBoxVersion, ClientSingBoxVersion}, Protocols: []string{"socks", "socks4", "socks4a", "ssh", "snell", "naive", "http", "shadowsocks", "vless", "trojan", "vmess", "hysteria", "hysteria2", "anytls", "tuic", "openvpn", "wireguard"}, Groups: []string{"manual", "url-test", "fallback", "load-balance"}, MatchOps: []string{"domain", "domain-suffix", "domain-keyword", "domain-regex", "ip-cidr", "source-ip-cidr", "source-ip-private", "destination-ip-private", "interface-address", "inbound", "ip-version", "destination-port", "source-port", "network", "network-icmp", "application-protocol", "resource", "and", "or", "not"}, RuleActions: []string{"hijack-dns"}, ResourceFormats: []string{"sing-box-source", "srs"}, Runtime: []string{"dns", "sniff", "tun"}, TLSFingerprints: []string{"chrome", "firefox", "safari", "ios", "android", "edge", "360", "qq", "random", "randomized"}, ReservedNames: []string{"rw-direct"}}
 }
 func (a SingBoxClient) RenderClient(p domain.ClientProfileIR, target Target, mode OutputMode, names map[string]string) (ClientResult, error) {
 	return a.renderClient(p, target, mode, names, nil)
@@ -118,8 +118,11 @@ func (SingBoxClient) renderClient(p domain.ClientProfileIR, target Target, mode 
 		if g.XrayLeastLoad != nil {
 			return ClientResult{}, fmt.Errorf("GROUP_STRATEGY_SETTINGS_UNSUPPORTED: sing-box cannot preserve Xray least-load settings")
 		}
+		if g.Kind == "load-balance" && g.Strategy == "least-load" {
+			return ClientResult{}, fmt.Errorf("GROUP_STRATEGY_UNSUPPORTED: sing-box does not support Xray least-load balancing")
+		}
 		kind := "selector"
-		if g.Kind == "url-test" {
+		if g.Kind == "url-test" || g.Kind == "fallback" || g.Kind == "load-balance" {
 			kind = "urltest"
 		}
 		members := []string{}
@@ -128,17 +131,83 @@ func (SingBoxClient) renderClient(p domain.ClientProfileIR, target Target, mode 
 			members = append(members, actionName(m, names, "rw-direct", ""))
 		}
 		group := map[string]any{"type": kind, "tag": names[g.ID], "outbounds": members}
-		if g.Kind == "url-test" {
-			group["url"] = g.TestURL
-			group["interval"] = fmt.Sprintf("%ds", g.IntervalSeconds)
-			group["tolerance"] = g.ToleranceMS
+		if kind == "urltest" {
+			testURL := g.TestURL
+			if testURL == "" {
+				testURL = "https://www.gstatic.com/generate_204"
+			}
+			interval := g.IntervalSeconds
+			if interval <= 0 {
+				interval = 300
+			}
+			tolerance := g.ToleranceMS
+			if g.Kind == "fallback" && tolerance <= 0 {
+				tolerance = 5000
+			}
+			group["url"] = testURL
+			group["interval"] = fmt.Sprintf("%ds", interval)
+			group["tolerance"] = tolerance
 		}
 		semantics.group("sing-box", g.ID, g.Kind, resolved, group)
 		outbounds = append(outbounds, group)
 	}
+	defaultListen := p.Runtime.BindAddress
+	if defaultListen == "" {
+		if p.Runtime.AllowLan != nil && *p.Runtime.AllowLan {
+			defaultListen = "0.0.0.0"
+		} else {
+			defaultListen = "127.0.0.1"
+		}
+	} else if defaultListen == "*" {
+		defaultListen = "0.0.0.0"
+	}
+	proxyInboundTags := []string{}
+	tunInboundTags := []string{}
+	perInboundSniffTags := []string{}
+	firstHTTPProxyServer := ""
+	firstHTTPProxyPort := 0
+	recordLocalHTTPProxy := func(listen string, port int) {
+		if firstHTTPProxyPort != 0 || port <= 0 {
+			return
+		}
+		host := listen
+		if host == "" || host == "*" || host == "0.0.0.0" || host == "::" {
+			host = "127.0.0.1"
+		}
+		firstHTTPProxyServer = host
+		firstHTTPProxyPort = port
+	}
+	if p.Runtime.MixedPort > 0 {
+		proxyInboundTags = append(proxyInboundTags, "rw-mixed")
+		recordLocalHTTPProxy(defaultListen, p.Runtime.MixedPort)
+	}
+	if t := p.Runtime.TUN; t != nil && t.Enabled {
+		tunInboundTags = append(tunInboundTags, "rw-tun")
+	}
+	for _, inb := range p.Runtime.Inbounds {
+		tag := inb.EffectiveTag()
+		if !p.Runtime.Sniff && inb.Sniff != nil && *inb.Sniff {
+			perInboundSniffTags = append(perInboundSniffTags, tag)
+		}
+		switch inb.Type {
+		case "mixed", "http":
+			proxyInboundTags = append(proxyInboundTags, tag)
+			l := inb.Listen
+			if l == "" {
+				l = defaultListen
+			}
+			recordLocalHTTPProxy(l, inb.Port)
+		case "socks":
+			proxyInboundTags = append(proxyInboundTags, tag)
+		case "tun":
+			tunInboundTags = append(tunInboundTags, tag)
+		}
+	}
 	rules := []any{}
 	if p.Runtime.Sniff {
 		rules = append(rules, map[string]any{"action": "sniff"})
+	} else if len(perInboundSniffTags) > 0 {
+		rules = append(rules, map[string]any{"inbound": perInboundSniffTags, "action": "sniff"})
 	}
 	if p.Runtime.DNS != nil {
 		for _, dnsRule := range domain.OrderedDNSRules(p.Runtime.DNS.Rules) {
@@ -158,7 +227,7 @@ func (SingBoxClient) renderClient(p domain.ClientProfileIR, target Target, mode 
 		}
 	}
 	for _, r := range p.Rules {
-		rule := singboxMatch(r.Match)
+		rule := singboxMatchWithInbounds(r.Match, proxyInboundTags, tunInboundTags)
 		singboxAction(rule, r.Action, names)
 		rules = append(rules, rule)
 	}
@@ -354,18 +423,12 @@ func (SingBoxClient) renderClient(p domain.ClientProfileIR, target Target, mode 
 	if len(sets) > 0 {
 		route["rule_set"] = sets
 	}
-	inbounds := []any{}
-	if p.Runtime.MixedPort > 0 {
-		listen := p.Runtime.BindAddress
-		if listen == "" {
-			listen = "127.0.0.1"
-		} else if listen == "*" {
-			listen = "0.0.0.0"
+	buildTUNInbound := func(tag string, t domain.TUNIntent, httpProxy *bool) map[string]any {
+		addrs := t.Addresses
+		if len(addrs) == 0 {
+			addrs = []string{"172.19.0.1/30"}
 		}
-		inbounds = append(inbounds, map[string]any{"type": "mixed", "tag": "rw-mixed", "listen": listen, "listen_port": p.Runtime.MixedPort})
-	}
-	if t := p.Runtime.TUN; t != nil && t.Enabled {
-		tunInb := map[string]any{"type": "tun", "tag": "rw-tun", "address": t.Addresses, "auto_route": t.AutoRoute}
+		tunInb := map[string]any{"type": "tun", "tag": tag, "address": addrs, "auto_route": t.AutoRoute}
 		if t.Stack != "" {
 			tunInb["stack"] = t.Stack
 		}
@@ -381,7 +444,47 @@ func (SingBoxClient) renderClient(p domain.ClientProfileIR, target Target, mode 
 		if t.AutoDetectInterface != nil {
 			route["auto_detect_interface"] = *t.AutoDetectInterface
 		}
-		inbounds = append(inbounds, tunInb)
+		if httpProxy != nil && *httpProxy && firstHTTPProxyPort > 0 {
+			tunInb["platform"] = map[string]any{
+				"http_proxy": map[string]any{
+					"enabled":     true,
+					"server":      firstHTTPProxyServer,
+					"server_port": firstHTTPProxyPort,
+				},
+			}
+		}
+		return tunInb
+	}
+	inbounds := []any{}
+	if p.Runtime.MixedPort > 0 {
+		inbounds = append(inbounds, map[string]any{"type": "mixed", "tag": "rw-mixed", "listen": defaultListen, "listen_port": p.Runtime.MixedPort})
+	}
+	if t := p.Runtime.TUN; t != nil && t.Enabled {
+		inbounds = append(inbounds, buildTUNInbound("rw-tun", *t, nil))
+	}
+	for _, inb := range p.Runtime.Inbounds {
+		tag := inb.EffectiveTag()
+		switch inb.Type {
+		case "mixed", "http", "socks":
+			listen := inb.Listen
+			if listen == "" {
+				listen = defaultListen
+			} else if listen == "*" {
+				listen = "0.0.0.0"
+			}
+			item := map[string]any{"type": inb.Type, "tag": tag, "listen": listen, "listen_port": inb.Port}
+			if (inb.Type == "mixed" || inb.Type == "http") && inb.SetSystemProxy != nil {
+				item["set_system_proxy"] = *inb.SetSystemProxy
+			}
+			inbounds = append(inbounds, item)
+		case "tun":
+			tunCfg := domain.TUNIntent{Enabled: true, Addresses: []string{"172.19.0.1/30"}, AutoRoute: true}
+			if inb.TUN != nil {
+				tunCfg = *inb.TUN
+				tunCfg.Enabled = true
+			}
+			inbounds = append(inbounds, buildTUNInbound(tag, tunCfg, inb.HTTPProxy))
+		}
 	}
 	config := map[string]any{"outbounds": outbounds, "route": route}
 	if p.Runtime.LogLevel != "" {
@@ -866,15 +969,19 @@ func singboxConnection(c domain.Connection, tag string) map[string]any {
 	return o
 }
 func singboxMatch(m domain.MatchExpression) map[string]any {
+	return singboxMatchWithInbounds(m, nil, nil)
+}
+
+func singboxMatchWithInbounds(m domain.MatchExpression, proxyTags, tunTags []string) map[string]any {
 	switch m.Op {
 	case "and", "or":
 		children := []any{}
 		for _, c := range m.Children {
-			children = append(children, singboxMatch(c))
+			children = append(children, singboxMatchWithInbounds(c, proxyTags, tunTags))
 		}
 		return map[string]any{"type": "logical", "mode": m.Op, "rules": children}
 	case "not":
-		r := singboxMatch(m.Children[0])
+		r := singboxMatchWithInbounds(m.Children[0], proxyTags, tunTags)
 		r["invert"] = r["invert"] != true
 		return r
 	case "resource":
@@ -945,11 +1052,20 @@ func singboxMatch(m domain.MatchExpression) map[string]any {
 		name, prefix, _ := strings.Cut(m.Value, "=")
 		return map[string]any{"interface_address": map[string][]string{name: {prefix}}}
 	case "inbound":
-		tag := "rw-mixed"
-		if m.Value == "tun" {
-			tag = "rw-tun"
+		switch m.Value {
+		case "mixed":
+			if len(proxyTags) > 0 {
+				return map[string]any{"inbound": append([]string{}, proxyTags...)}
+			}
+			return map[string]any{"inbound": []string{"rw-mixed"}}
+		case "tun":
+			if len(tunTags) > 0 {
+				return map[string]any{"inbound": append([]string{}, tunTags...)}
+			}
+			return map[string]any{"inbound": []string{"rw-tun"}}
+		default:
+			return map[string]any{"inbound": []string{m.Value}}
 		}
-		return map[string]any{"inbound": []string{tag}}
 	default:
 		return map[string]any{"ip_cidr": []string{m.Value}}
 	}

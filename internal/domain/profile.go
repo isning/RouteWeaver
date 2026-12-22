@@ -240,7 +240,7 @@ type PolicyRule struct {
 // logical RuleResource (for example, Mihomo .mrs and sing-box .srs as equal
 // first-class peers).
 type RuleResourceFormat struct {
-	Format          string `json:"format"` // sing-box-source, srs, mihomo-yaml, mihomo-text, mrs
+	Format          string `json:"format"` // sing-box-source, srs, mihomo-yaml, mihomo-text, mrs, surge-list
 	FormatVersion   int    `json:"formatVersion,omitempty"`
 	Behavior        string `json:"behavior,omitempty"` // domain, ipcidr, classical for Mihomo
 	Location        string `json:"location"`           // local or remote
@@ -487,7 +487,51 @@ type TUNIntent struct {
 	DNSHijack              []string `json:"dnsHijack,omitempty"`
 	EndpointIndependentNat *bool    `json:"endpointIndependentNat,omitempty"`
 }
+type ClientInbound struct {
+	ID             string     `json:"id"`
+	Type           string     `json:"type"` // mixed, http, socks, tun
+	Tag            string     `json:"tag,omitempty"`
+	Listen         string     `json:"listen,omitempty"`
+	Port           int        `json:"port,omitempty"`
+	Sniff          *bool      `json:"sniff,omitempty"`
+	SetSystemProxy *bool      `json:"setSystemProxy,omitempty"`
+	HTTPProxy      *bool      `json:"httpProxy,omitempty"`
+	TUN            *TUNIntent `json:"tun,omitempty"`
+}
+
+func (inb ClientInbound) EffectiveTag() string {
+	if t := strings.TrimSpace(inb.Tag); t != "" {
+		return t
+	}
+	return "rw-in-" + inb.ID
+}
+
+func RuntimeHasEnabledTUN(r ClientRuntime) bool {
+	if r.TUN != nil && r.TUN.Enabled {
+		return true
+	}
+	for _, inb := range r.Inbounds {
+		if inb.Type == "tun" && (inb.TUN == nil || inb.TUN.Enabled) {
+			return true
+		}
+	}
+	return false
+}
+
+func RuntimeHasAnySniff(r ClientRuntime) bool {
+	if r.Sniff {
+		return true
+	}
+	for _, inb := range r.Inbounds {
+		if inb.Sniff != nil && *inb.Sniff {
+			return true
+		}
+	}
+	return false
+}
+
 type ClientRuntime struct {
+	Inbounds                []ClientInbound `json:"inbounds,omitempty"`
 	MixedPort               int           `json:"mixedPort,omitempty"`
 	BindAddress             string        `json:"bindAddress,omitempty"`
 	AllowLan                *bool         `json:"allowLan,omitempty"`
@@ -506,7 +550,8 @@ type ClientRuntime struct {
 	TUN                     *TUNIntent    `json:"tun,omitempty"`
 }
 type ClientProfileIR struct {
-	NativeOverride  *NativeClientOverride     `json:"nativeOverride,omitempty"`
+	NativeOverride  *NativeClientOverride            `json:"nativeOverride,omitempty"`
+	NativeOverrides map[string]*NativeClientOverride `json:"nativeOverrides,omitempty"`
 	SchemaVersion   string                    `json:"schemaVersion"`
 	ID              string                    `json:"id"`
 	Name            string                    `json:"name"`
@@ -690,4 +735,8 @@ type TUICOptions struct {
 	UDPOverStream           bool   `json:"udpOverStream,omitempty"`
 	ZeroRTTHandshake        bool   `json:"zeroRttHandshake,omitempty"`
 	Heartbeat               string `json:"heartbeat,omitempty"`
+}
+
+func (p ClientProfileIR) HasAnyNativeOverride() bool {
+	return p.NativeOverride != nil || len(p.NativeOverrides) > 0
 }

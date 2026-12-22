@@ -312,7 +312,7 @@ func (h *server) activateSubscriptionOrigin(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, 200, h.subscriptionOriginView(v))
 }
 
-func (h *server) writeOutputAccess(w http.ResponseWriter, v Output) {
+func (h *server) writeOutputAccess(w http.ResponseWriter, owner string, v Output) {
 	record, _, err := h.readSubscriptionOrigin()
 	if err != nil {
 		fail(w, 500, "cannot read subscription link settings")
@@ -347,6 +347,13 @@ func (h *server) writeOutputAccess(w http.ResponseWriter, v Output) {
 	parsed, _ := url.Parse(feedURL)
 	bundleParsed, _ := url.Parse(bundleURL)
 	path := parsed.RequestURI()
+	if len(v.ResourceFiles) == 0 && v.ProfileID != "" {
+		token := v.Token
+		if liveOut, liveErr := h.renderFeedLive(owner, v, feedMetadata); liveErr == nil && len(liveOut.ResourceFiles) == 0 {
+			v = liveOut
+			v.Token = token
+		}
+	}
 	delivery := "feed"
 	if len(v.ResourceFiles) > 0 {
 		delivery = "bundle"
@@ -360,6 +367,9 @@ func (h *server) writeOutputAccess(w http.ResponseWriter, v Output) {
 		access["encodedLinksURL"] = subscriptionTemplateURL(record.LinkTemplate, origin, v.Token, "links-base64")
 		access["happURL"] = subscriptionTemplateURL(record.LinkTemplate, origin, v.Token, "happ")
 	}
+	if v.Mode == render.NodesOnly && v.ShadowrocketShareLinks != "" {
+		access["shadowrocketLinksURL"] = subscriptionTemplateURL(record.LinkTemplate, origin, v.Token, "shadowrocket-links")
+	}
 	if v.hasXrayConfig() {
 		access["xrayURL"] = subscriptionTemplateURL(record.LinkTemplate, origin, v.Token, "xray")
 	}
@@ -368,6 +378,18 @@ func (h *server) writeOutputAccess(w http.ResponseWriter, v Output) {
 	}
 	if delivery == "feed" && v.SingBoxAlternative != "" {
 		access["singBoxURL"] = subscriptionTemplateURL(record.LinkTemplate, origin, v.Token, "sing-box")
+	}
+	if delivery == "feed" && v.SurgeAlternative != "" {
+		access["surgeURL"] = subscriptionTemplateURL(record.LinkTemplate, origin, v.Token, "surge")
+	}
+	if delivery == "feed" && v.LoonAlternative != "" {
+		access["loonURL"] = subscriptionTemplateURL(record.LinkTemplate, origin, v.Token, "loon")
+	}
+	if delivery == "feed" && v.QuanXAlternative != "" {
+		access["quanxURL"] = subscriptionTemplateURL(record.LinkTemplate, origin, v.Token, "quanx")
+	}
+	if delivery == "feed" && v.ShadowrocketAlternative != "" {
+		access["shadowrocketURL"] = subscriptionTemplateURL(record.LinkTemplate, origin, v.Token, "shadowrocket")
 	}
 	writeJSON(w, 200, access)
 }

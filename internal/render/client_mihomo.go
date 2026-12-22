@@ -483,7 +483,7 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 		}
 		config["dns"] = dnsConfig
 	}
-	if p.Runtime.Sniff {
+	if domain.RuntimeHasAnySniff(p.Runtime) {
 		sniffer := map[string]any{"enable": true, "sniff": map[string]any{"HTTP": map[string]any{"ports": []int{80, 8080}}, "TLS": map[string]any{"ports": []int{443}}, "QUIC": map[string]any{"ports": []int{443}}}}
 		if o := p.Runtime.SniffOptions; o != nil {
 			if o.ForceDNSMapping != nil {
@@ -501,7 +501,7 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 		}
 		config["sniffer"] = sniffer
 	}
-	if t := p.Runtime.TUN; t != nil && t.Enabled {
+	buildMihomoTUN := func(t domain.TUNIntent) map[string]any {
 		tunCfg := map[string]any{"enable": true, "auto-route": t.AutoRoute}
 		if len(t.Addresses) > 0 {
 			var v4, v6 []string
@@ -537,7 +537,46 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 		if t.EndpointIndependentNat != nil {
 			tunCfg["endpoint-independent-nat"] = *t.EndpointIndependentNat
 		}
-		config["tun"] = tunCfg
+		return tunCfg
+	}
+	if t := p.Runtime.TUN; t != nil && t.Enabled {
+		config["tun"] = buildMihomoTUN(*t)
+	}
+	if len(p.Runtime.Inbounds) > 0 {
+		listeners := []any{}
+		for _, inb := range p.Runtime.Inbounds {
+			switch inb.Type {
+			case "mixed", "http", "socks":
+				entry := map[string]any{
+					"name": inb.EffectiveTag(),
+					"type": inb.Type,
+					"port": inb.Port,
+				}
+				if inb.Listen != "" {
+					listen := inb.Listen
+					if listen == "*" {
+						listen = "0.0.0.0"
+					}
+					entry["listen"] = listen
+				}
+				if inb.Type != "http" {
+					entry["udp"] = true
+				}
+				listeners = append(listeners, entry)
+			case "tun":
+				if config["tun"] == nil {
+					tunCfg := domain.TUNIntent{Enabled: true, Addresses: []string{"172.19.0.1/30"}, AutoRoute: true}
+					if inb.TUN != nil {
+						tunCfg = *inb.TUN
+						tunCfg.Enabled = true
+					}
+					config["tun"] = buildMihomoTUN(tunCfg)
+				}
+			}
+		}
+		if len(listeners) > 0 {
+			config["listeners"] = listeners
+		}
 	}
 	result, err := clientResult("mihomo.json", config, p, names, budget)
 	result.Semantics = semantics.snapshot()

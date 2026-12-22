@@ -23,6 +23,7 @@ func TestProcessingPresetRejectsAllClientRuntimeFieldsAndInstantiateInitializesS
 		{"globalClientFingerprint", domain.ClientRuntime{GlobalClientFingerprint: "chrome"}},
 		{"findProcessMode", domain.ClientRuntime{FindProcessMode: "strict"}},
 		{"sniffOptions", domain.ClientRuntime{SniffOptions: &domain.SniffOptions{ForceDomain: []string{"example.com"}}}},
+		{"inbounds", domain.ClientRuntime{Inbounds: []domain.ClientInbound{{ID: "in1", Type: "mixed", Port: 7890}}}},
 	}
 
 	for _, tc := range runtimes {
@@ -65,5 +66,41 @@ func TestProcessingPresetRejectsAllClientRuntimeFieldsAndInstantiateInitializesS
 	}
 	if strings.Contains(string(raw), `"rules":null`) || strings.Contains(string(raw), `"members":null`) {
 		t.Fatalf("expected JSON empty arrays instead of null slices: %s", string(raw))
+	}
+}
+
+func TestMergeProfilePreservesExplicitlyClearedInboundsAndDNS(t *testing.T) {
+	base := domain.ClientProfileIR{
+		DefaultAction: domain.ActionRef{Kind: "direct"},
+		Runtime: domain.ClientRuntime{
+			MixedPort: 7890,
+			DNS: &domain.DNSIntent{
+				Final:   "main",
+				Servers: []domain.DNSResolver{{ID: "main", Type: "https", Address: "1.1.1.1"}},
+			},
+		},
+	}
+	// User explicitly turned off template's default port & DNS and added a custom SOCKS inbound
+	local := base
+	local.Runtime.MixedPort = 0
+	local.Runtime.DNS = nil
+	local.Runtime.Inbounds = []domain.ClientInbound{{ID: "s1", Type: "socks", Tag: "my-socks", Port: 1080}}
+
+	// Upstream template bumps revision with new DNS server and still has MixedPort 7890
+	next := base
+	next.Runtime.DNS = &domain.DNSIntent{
+		Final:   "cf",
+		Servers: []domain.DNSResolver{{ID: "cf", Type: "https", Address: "1.0.0.1"}},
+	}
+
+	merged, kept := reuse.MergeProfile(base, local, next)
+	if merged.Runtime.MixedPort != 0 {
+		t.Fatalf("expected cleared MixedPort=0 to survive template merge, got %d", merged.Runtime.MixedPort)
+	}
+	if merged.Runtime.DNS != nil {
+		t.Fatalf("expected cleared DNS=nil to survive template merge, got %+v", merged.Runtime.DNS)
+	}
+	if len(merged.Runtime.Inbounds) != 1 || merged.Runtime.Inbounds[0].Tag != "my-socks" {
+		t.Fatalf("expected custom runtime.inbounds to survive template merge, got %+v (kept=%v)", merged.Runtime.Inbounds, kept)
 	}
 }

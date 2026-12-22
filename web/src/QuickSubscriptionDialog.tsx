@@ -5,6 +5,7 @@ import { CheckCircle2, Eye, SlidersHorizontal } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Switch } from "@/components/ui/switch";
 import { ActionButton } from "@/ui-patterns/actions";
 import { ChoiceSelect, MultiChoice } from "@/ui-patterns/choice-select";
 import { Metadata, MetadataItem } from "@/ui-patterns/metadata";
@@ -12,7 +13,7 @@ import { Notice } from "@/ui-patterns/notice";
 import { TaskDialog } from "@/ui-patterns/task-overlays";
 import { list, post, request, saveRecord } from "./api";
 import { useOptionalSessionAccess } from "./SessionBoundary";
-import { clientTarget, clientTargets } from "./client-targets";
+import { inferSubscriptionTarget } from "./client-targets";
 import { ErrorNotice, QueryState } from "./components";
 import { emptyProfile, newID } from "./model";
 import { invalidateOutputInputs } from "./output-comparison";
@@ -27,6 +28,7 @@ import type {
   Preview,
   Profile,
   Rule,
+  RuleResource,
   Runtime,
   Source,
 } from "./types";
@@ -61,12 +63,14 @@ function isUsableSource(source: Source): boolean {
   );
 }
 
-function isDirectlyApplicableTemplate(template: QuickTemplate): boolean {
-  return (
-    template.kind === "client-profile" &&
-    !(template.spec?.endpointSlots?.length) &&
-    !(template.spec?.resourceSlots?.length)
-  );
+function isDirectlyApplicableTemplate(
+  template: QuickTemplate,
+  sharedResources: Map<string, RuleResource>,
+): boolean {
+  if (template.kind !== "client-profile") return false;
+  if (template.spec?.endpointSlots?.length) return false;
+  const resourceSlots = template.spec?.resourceSlots ?? [];
+  return resourceSlots.every((slot) => sharedResources.has(slot.id));
 }
 
 export function QuickSubscriptionDialog({
@@ -109,13 +113,21 @@ export function QuickSubscriptionDialog({
     queryFn: () => list<QuickTemplate>("/templates"),
     enabled: open,
   });
+  const sharedResources = useQuery({
+    queryKey: ["shared-resources"],
+    queryFn: () => list<RuleResource>("/shared-resources"),
+    enabled: open,
+  });
+  const sharedResourceMap = new Map(
+    (sharedResources.data || []).map((item) => [item.id, item]),
+  );
 
   const [externalKind, setExternalKind] = useState<ExternalOriginKind>("source");
   const [selectedEntries, setSelectedEntries] = useState<string[]>([]);
   const [selectedSources, setSelectedSources] = useState<string[]>([]);
   const [selectedCollectionId, setSelectedCollectionId] = useState<string>("");
-  const [targetAdapter, setTargetAdapter] = useState("mihomo");
   const [mode, setMode] = useState<"full" | "nodes-only">("full");
+  const [includeRuntime, setIncludeRuntime] = useState<boolean>(true);
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>("blank");
   const [name, setName] = useState("日常订阅");
   const [nameEdited, setNameEdited] = useState(false);
@@ -130,7 +142,14 @@ export function QuickSubscriptionDialog({
   const [preview, setPreview] = useState<Preview | null>(null);
   const [reviewedCreation, setReviewedCreation] = useState<OutputCreation | null>(null);
 
-  const availableTemplates = (templates.data || []).filter(isDirectlyApplicableTemplate);
+  const availableTemplates = (templates.data || []).filter((item) =>
+    isDirectlyApplicableTemplate(item, sharedResourceMap),
+  );
+  const slotRequiredTemplates = (templates.data || []).filter(
+    (item) =>
+      item.kind === "client-profile" &&
+      !isDirectlyApplicableTemplate(item, sharedResourceMap),
+  );
   const chosenTemplate =
     selectedTemplateId !== "blank"
       ? availableTemplates.find((item) => item.id === selectedTemplateId)
@@ -175,8 +194,8 @@ export function QuickSubscriptionDialog({
     setSavedProfile(null);
     setPreview(null);
     setReviewedCreation(null);
-    setTargetAdapter("mihomo");
     setMode("full");
+    setIncludeRuntime(true);
     setSelectedTemplateId("blank");
     autoSelectedTemplate.current = false;
     setNameEdited(false);
@@ -236,12 +255,18 @@ export function QuickSubscriptionDialog({
 
   // Auto-select the first available client-profile template if one exists.
   useEffect(() => {
-    if (!open || autoSelectedTemplate.current || templates.isPending) return;
+    if (
+      !open ||
+      autoSelectedTemplate.current ||
+      templates.isPending ||
+      sharedResources.isPending
+    )
+      return;
     autoSelectedTemplate.current = true;
     if (availableTemplates.length > 0) {
       setSelectedTemplateId(availableTemplates[0].id);
     }
-  }, [open, templates.isPending, availableTemplates]);
+  }, [open, templates.isPending, sharedResources.isPending, availableTemplates]);
 
   // Keep suggested default name synced with selected source/collection until user edits it.
   useEffect(() => {
@@ -286,7 +311,6 @@ export function QuickSubscriptionDialog({
   const buildDraftProfile = (): Profile => {
     const base = emptyProfile();
     const id = savedProfile?.id || profileIdRef.current;
-    const target = clientTarget(targetAdapter);
     const trimmedName = name.trim() || "日常订阅";
     const groupId = "quick_proxy_select";
     const isFull = mode === "full";
@@ -295,7 +319,16 @@ export function QuickSubscriptionDialog({
     const groups: Group[] = !isFull
       ? []
       : templateSpec?.groups?.length
-        ? structuredClone(templateSpec.groups)
+        ? structuredClone(templateSpec.groups).map((g) => ({
+            ...g,
+            members: g.members ?? [],
+            ...(g.kind !== "manual"
+              ? {
+                  testUrl: g.testUrl || "https://www.gstatic.com/generate_204",
+                  intervalSeconds: g.intervalSeconds || 300,
+                }
+              : {}),
+          }))
         : [
             {
               id: groupId,
@@ -306,6 +339,18 @@ export function QuickSubscriptionDialog({
             },
           ];
 
+    const resources: RuleResource[] =
+      isFull && templateSpec?.resourceSlots?.length
+        ? templateSpec.resourceSlots
+            .map((slot) => sharedResourceMap.get(slot.id))
+            .filter((item): item is RuleResource => !!item)
+            .map((item) => {
+              const copy = structuredClone(item);
+              delete copy.ownerId;
+              return copy;
+            })
+        : [];
+
     const rules: Rule[] =
       isFull && templateSpec?.rules?.length ? structuredClone(templateSpec.rules) : [];
 
@@ -315,10 +360,25 @@ export function QuickSubscriptionDialog({
         ? structuredClone(templateSpec.defaultAction)
         : { kind: "group", ref: groupId };
 
-    const runtime: Runtime =
-      isFull && templateSpec?.runtime
+    const runtime: Runtime = !isFull || !includeRuntime
+      ? { mixedPort: 0 }
+      : templateSpec?.runtime
         ? { ...base.ir.runtime, ...structuredClone(templateSpec.runtime) }
         : base.ir.runtime;
+
+    const activeSourceIds = new Set(
+      externalKind === "collection"
+        ? (collections.data?.find((c) => c.id === selectedCollectionId)?.sources ?? []).map(
+            (item) => item.sourceId,
+          )
+        : selectedSources,
+    );
+    const selectedExternalEndpoints = (sources.data ?? [])
+      .filter((s) => activeSourceIds.has(s.id))
+      .flatMap((s) => s.snapshot?.endpoints ?? []);
+    const target = inferSubscriptionTarget({
+      ir: { endpoints: selectedExternalEndpoints, groups },
+    });
 
     return {
       ...base,
@@ -335,7 +395,7 @@ export function QuickSubscriptionDialog({
         id,
         name: trimmedName,
         endpoints: [],
-        resources: [],
+        resources,
         groups,
         rules,
         defaultAction,
@@ -649,90 +709,97 @@ export function QuickSubscriptionDialog({
               )}
             </div>
 
-            <div className="grid gap-4 sm:grid-cols-2">
-              <label htmlFor={nameId} className="grid gap-2 text-sm font-medium">
-                订阅名称
-                <Input
-                  id={nameId}
-                  value={name}
-                  placeholder="例如：日常订阅"
-                  onChange={(event) => {
-                    setName(event.target.value);
-                    setNameEdited(true);
-                    invalidateReview();
-                  }}
-                />
-              </label>
-              <label className="grid gap-2 text-sm font-medium">
-                目标客户端
-                <ChoiceSelect
-                  aria-label="快速订阅目标客户端"
-                  options={clientTargets.map((item) => ({
-                    value: item.value,
-                    label: item.label,
-                  }))}
-                  value={targetAdapter}
-                  onValueChange={(value) => {
-                    if (!value) return;
-                    setTargetAdapter(value);
-                    invalidateReview();
-                  }}
-                />
-              </label>
-            </div>
-
-            <div className="space-y-3">
-              <span id={modeId} className="text-sm font-medium">配置模式</span>
-              <RadioGroup
-                aria-labelledby={modeId}
-                value={mode}
-                onValueChange={(value) => {
-                  setMode(value as "full" | "nodes-only");
+            <label htmlFor={nameId} className="grid gap-2 text-sm font-medium">
+              订阅名称
+              <Input
+                id={nameId}
+                value={name}
+                placeholder="例如：日常订阅"
+                onChange={(event) => {
+                  setName(event.target.value);
+                  setNameEdited(true);
                   invalidateReview();
                 }}
-                className="grid gap-2 sm:grid-cols-2"
-              >
-                <Label className="flex cursor-pointer items-start gap-3 rounded-lg border p-3 has-[[data-state=checked]]:border-primary has-[[data-state=checked]]:bg-primary/5">
-                  <RadioGroupItem value="full" className="mt-0.5" />
-                  <span className="grid gap-0.5 text-sm font-normal">
-                    <span className="font-medium text-foreground">完整配置（推荐）</span>
-                    <span className="text-xs leading-relaxed text-muted-foreground">
-                      {chosenTemplate
-                        ? `套用「${chosenTemplate.name}」分流模板，包含预置策略组与规则。`
-                        : "空白 / 全局代理模式：创建「节点选择」策略组，默认流量全部走代理。"}
-                    </span>
+              />
+            </label>
+
+            <div className="space-y-3 rounded-lg border bg-card p-3.5">
+              <div className="flex items-start justify-between gap-4">
+                <div className="min-w-0 space-y-1">
+                  <span id={modeId} className="text-sm font-medium">
+                    下发客户端分流与运行配置
                   </span>
-                </Label>
-                <Label className="flex cursor-pointer items-start gap-3 rounded-lg border p-3 has-[[data-state=checked]]:border-primary has-[[data-state=checked]]:bg-primary/5">
-                  <RadioGroupItem value="nodes-only" className="mt-0.5" />
-                  <span className="grid gap-0.5 text-sm font-normal">
-                    <span className="font-medium text-foreground">纯节点列表</span>
-                    <span className="text-xs leading-relaxed text-muted-foreground">
-                      仅导出代理连接，由客户端自行决定分流策略。
-                    </span>
-                  </span>
-                </Label>
-              </RadioGroup>
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    {mode === "full"
+                      ? chosenTemplate
+                        ? `按请求客户端下发「${chosenTemplate.name}」的策略组、分流规则及已选运行项。`
+                        : "按请求客户端下发「节点选择」策略组与已选运行项；关闭后仅下发代理节点（支持 Base64 / 通用分享链接）。"
+                      : "当前已关闭客户端分流与运行配置，订阅仅导出代理连接，由客户端自行决定分流与本地入站。"}
+                  </p>
+                </div>
+                <Switch
+                  aria-label="下发客户端分流与运行配置"
+                  checked={mode === "full"}
+                  onCheckedChange={(checked) => {
+                    setMode(checked ? "full" : "nodes-only");
+                    invalidateReview();
+                  }}
+                />
+              </div>
 
               {mode === "full" && (
-                <label className="grid gap-2 text-sm font-medium">
-                  分流模板
-                  <ChoiceSelect
-                    aria-label="选择分流模板"
-                    value={selectedTemplateId}
-                    options={templateOptions}
-                    onValueChange={(value) => {
-                      if (!value) return;
-                      setSelectedTemplateId(value);
-                      invalidateReview();
-                    }}
-                  />
-                  <span className="text-xs font-normal text-muted-foreground">
-                    {chosenTemplate
-                      ? `已选模板含 ${chosenTemplate.spec?.groups?.length ?? 0} 个策略组、${chosenTemplate.spec?.rules?.length ?? 0} 条规则。`
-                      : "选择「空白 / 全局代理」将不含分流规则，后续可在分流编辑器中随时补充。"}
-                  </span>
-                </label>
+                <div className="space-y-3 border-t pt-3">
+                  <label className="grid gap-2 text-sm font-medium">
+                    分流模板
+                    <ChoiceSelect
+                      aria-label="选择分流模板"
+                      value={selectedTemplateId}
+                      options={templateOptions}
+                      onValueChange={(value) => {
+                        if (!value) return;
+                        setSelectedTemplateId(value);
+                        invalidateReview();
+                      }}
+                    />
+                    <span className="text-xs font-normal text-muted-foreground">
+                      {chosenTemplate
+                        ? `已选模板含 ${chosenTemplate.spec?.groups?.length ?? 0} 个策略组、${chosenTemplate.spec?.rules?.length ?? 0} 条规则。`
+                        : "选择「空白 / 全局代理」将不含分流规则，后续可在分流编辑器中随时补充。"}
+                    </span>
+                    {slotRequiredTemplates.length > 0 && (
+                      <span className="text-xs font-normal text-muted-foreground">
+                        另有 {slotRequiredTemplates.length} 个平台模板（如「{slotRequiredTemplates[0].name}」）包含规则资源或节点绑定槽位，无法在此一键套用；请前往{" "}
+                        <a
+                          href="#templates"
+                          onClick={handleClose}
+                          className="font-medium text-primary underline-offset-4 hover:underline"
+                        >
+                          模板与预设
+                        </a>{" "}
+                        绑定后创建。
+                      </span>
+                    )}
+                  </label>
+
+                  <div className="flex items-start justify-between gap-4 rounded-md bg-muted/30 p-2.5">
+                    <div className="min-w-0 space-y-0.5">
+                      <span className="text-xs font-medium text-foreground">
+                        下发默认本地端口与 DNS
+                      </span>
+                      <p className="text-xs leading-relaxed text-muted-foreground">
+                        关闭后仅下发策略组与分流规则，不接管客户端本地入站端口与 DNS。
+                      </p>
+                    </div>
+                    <Switch
+                      aria-label="下发默认本地端口与 DNS"
+                      checked={includeRuntime}
+                      onCheckedChange={(checked) => {
+                        setIncludeRuntime(checked);
+                        invalidateReview();
+                      }}
+                    />
+                  </div>
+                </div>
               )}
             </div>
 
@@ -762,9 +829,7 @@ export function QuickSubscriptionDialog({
                   <span>兼容检查通过</span>
                 </div>
                 <Metadata className="text-muted-foreground">
-                  <MetadataItem>
-                    {clientTargets.find((item) => item.value === targetAdapter)?.label || targetAdapter}
-                  </MetadataItem>
+                  <MetadataItem>多客户端自适应</MetadataItem>
                   <MetadataItem>
                     {mode === "full"
                       ? chosenTemplate

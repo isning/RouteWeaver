@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"reflect"
+	"strings"
 	"testing"
 
 	"routeweaver/internal/domain"
@@ -111,11 +112,17 @@ func TestNestedDynamicSourceUpdateRequiresExplicitScopedPublication(t *testing.T
 				}
 				assertPolicy(feed(id), []any{"DIRECT", "One", "Two"})
 			}
-			if kind == "fallback" || kind == "load-balance" {
-				unsupported := call("POST", "/profiles/nested/preview", map[string]any{"target": render.Target{AdapterID: "sing-box", Version: render.SingBoxVersion}, "mode": "full"}, 422)
-				if unsupported["detail"] != "GROUP_STRATEGY_UNSUPPORTED: groups[0] target cannot preserve "+kind || unsupported["artifacts"] != nil {
-					t.Fatal("adapter must reject the exact unpreservable strategy without a substitute artifact")
-				}
+			sbReview := call("POST", "/profiles/nested/preview", map[string]any{"target": render.Target{AdapterID: "sing-box", Version: render.SingBoxVersion}, "mode": "full"}, 200)
+			if sbReview["valid"] != true || len(sbReview["artifacts"].([]any)) != 1 {
+				t.Fatalf("sing-box preview failed for %s: %#v", kind, sbReview)
+			}
+			sbContent := sbReview["artifacts"].([]any)[0].(map[string]any)["content"].(string)
+			wantSBType := `"type": "urltest"`
+			if kind == "manual" {
+				wantSBType = `"type": "selector"`
+			}
+			if !strings.Contains(sbContent, wantSBType) {
+				t.Fatalf("sing-box preview for %s missing %s: %s", kind, wantSBType, sbContent)
 			}
 			published := call("POST", "/outputs/chosen/publish", map[string]any{"previewDigest": review["previewDigest"]}, 200)
 			if published["revision"] == outputs["chosen"]["revision"] || feed("chosen") != previewContent+"\n" {

@@ -16,7 +16,7 @@ export function SubscriptionStart({ onImport, onConfigure, onQuickCreate }: {
   );
   const choices = [
     ...(onImport ? [{ value: "import", title: "导入已有代理", description: "导入外部订阅链接或代理节点配置。", icon: Link, action: onImport }] : []),
-    ...(onQuickCreate ? [{ value: "quick", title: "快速生成订阅", description: "选择可用节点与客户端类型，自动创建「节点选择」分流组并生成订阅链接。", icon: Zap, action: onQuickCreate }] : []),
+    ...(onQuickCreate ? [{ value: "quick", title: "快速生成订阅", description: "选择可用节点与分流模板，一键生成自适应多客户端订阅链接。", icon: Zap, action: onQuickCreate }] : []),
     { value: "configure", title: "选择可用连接", description: "基于已有订阅来源或平台线路，自定义完整分流规则。", icon: Route, action: onConfigure },
   ];
   const activeSelected = choices.some((c) => c.value === selected)

@@ -156,7 +156,7 @@ export function useEffectiveProfileInputs(
     retry,
   });
   if (mode === "manual") {
-    const manualEndpoints = profile.ir.endpoints ?? [];
+    const manualEndpoints = (profile.ir.endpoints ?? []).filter((endpoint) => endpoint.origin !== "platform-entry");
     return {
       mode,
       status: manualEndpoints.length ? "success" : "empty",

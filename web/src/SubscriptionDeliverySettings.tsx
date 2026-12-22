@@ -11,6 +11,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Input } from "@/components/ui/input";
 import { ActionButton } from "@/ui-patterns/actions";
+import { ChoiceSelect } from "@/ui-patterns/choice-select";
+import { defaultFallbackClientOptions } from "./client-targets";
 import { SettingsGroup } from "@/ui-patterns/settings-group";
 import { APIError, put, request } from "./api";
 import { ErrorNotice, QueryState } from "./components";
@@ -22,6 +24,7 @@ type DeliverySettings = {
   profilePageURL?: string;
   builtInProfilePage?: boolean;
   detectClientFormat?: boolean;
+  defaultClientFormat?: string;
   xrayClientPattern?: string;
   mihomoClientPattern?: string;
   singBoxClientPattern?: string;
@@ -40,6 +43,7 @@ type DeliveryDraft = {
   profilePageURL: string;
   builtInProfilePage: boolean;
   detectClientFormat: boolean;
+  defaultClientFormat: string;
   xrayClientPattern: string;
   mihomoClientPattern: string;
   singBoxClientPattern: string;
@@ -90,6 +94,7 @@ function draftFromSettings(settings: DeliverySettings): DeliveryDraft {
     profilePageURL: settings.profilePageURL ?? "",
     builtInProfilePage: Boolean(settings.builtInProfilePage),
     detectClientFormat: Boolean(settings.detectClientFormat),
+    defaultClientFormat: settings.defaultClientFormat || "mihomo",
     xrayClientPattern: settings.xrayClientPattern ?? "",
     mihomoClientPattern: settings.mihomoClientPattern ?? "",
     singBoxClientPattern: settings.singBoxClientPattern ?? "",
@@ -210,6 +215,11 @@ function UnifiedDeliveryForm({
       if (trimmed !== baseVal) {
         payload[field] = trimmed;
       }
+    }
+    const baseDefaultFormat = (settings.defaultClientFormat || "mihomo").trim();
+    const nextDefaultFormat = (current.defaultClientFormat || "mihomo").trim();
+    if (nextDefaultFormat !== baseDefaultFormat) {
+      payload.defaultClientFormat = nextDefaultFormat;
     }
     const boolFields = [
       "gzipCompression",
@@ -404,7 +414,7 @@ function UnifiedDeliveryForm({
           <SettingRowField
             id={`${baseId}-detectClientFormat`}
             label="自动识别客户端格式"
-            description="为 Mihomo、sing-box 和 v2rayN 提供兼容的订阅格式"
+            description="按请求 User-Agent 自动分发 Mihomo、Stash、sing-box、Hiddify、Surge、Shadowrocket、Loon、Quantumult X 或通用节点订阅"
             control={
               <div className="flex min-h-9 items-center sm:justify-end">
                 <Switch
@@ -414,6 +424,27 @@ function UnifiedDeliveryForm({
                   onCheckedChange={(checked) =>
                     patchDraft({ detectClientFormat: checked })
                   }
+                />
+              </div>
+            }
+          />
+          <SettingRowField
+            id={`${baseId}-defaultClientFormat`}
+            label="默认兜底格式"
+            description="当请求未匹配到已知客户端标识（例如浏览器或命令行拉取）时返回的默认配置格式"
+            control={
+              <div className="sm:ml-auto sm:max-w-xs">
+                <ChoiceSelect
+                  id={`${baseId}-defaultClientFormat`}
+                  aria-label="默认兜底格式"
+                  searchable={false}
+                  disabled={disabled}
+                  value={current.defaultClientFormat}
+                  options={defaultFallbackClientOptions}
+                  onValueChange={(value) => {
+                    if (!value) return;
+                    patchDraft({ defaultClientFormat: value });
+                  }}
                 />
               </div>
             }

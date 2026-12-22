@@ -132,7 +132,7 @@ func buildOutputBundle(output Output, validateOnly bool) ([]byte, error) {
 		return nil, fmt.Errorf("invalid bundle artifact count")
 	}
 	artifact := output.Artifacts[0]
-	allowed := map[string]bool{"mihomo.json": true, "sing-box.json": true, "mihomo-nodes.json": true, "sing-box-nodes.json": true, "xray-nodes.json": true, "xray.json": true}
+	allowed := map[string]bool{"mihomo.json": true, "sing-box.json": true, "mihomo-nodes.json": true, "sing-box-nodes.json": true, "xray-nodes.json": true, "xray.json": true, "surge.conf": true, "surge-nodes.list": true, "loon.conf": true, "loon-nodes.txt": true, "quanx.conf": true, "quanx-nodes.txt": true, "shadowrocket.conf": true, "shadowrocket-nodes.txt": true}
 	if !allowed[artifact.Path] || len(artifact.Content) > 4<<20 {
 		return nil, fmt.Errorf("invalid bundle configuration")
 	}
@@ -197,11 +197,13 @@ func buildOutputBundle(output Output, validateOnly bool) ([]byte, error) {
 func targetAcceptedFormats(target render.Target) []string {
 	switch target.AdapterID {
 	case "mihomo":
-		return []string{"mihomo-yaml", "mihomo-text", "mihomo-mrs"}
+		return []string{"mihomo-yaml", "mihomo-text", "mrs", "mihomo-mrs"}
 	case "sing-box":
-		return []string{"sing-box-source", "sing-box-srs"}
+		return []string{"sing-box-source", "srs", "sing-box-srs"}
 	case "xray":
-		return []string{"mihomo-yaml", "mihomo-text", "sing-box-source"}
+		return []string{"mihomo-yaml", "mihomo-text", "surge-list", "sing-box-source"}
+	case "surge", "loon", "quanx", "shadowrocket":
+		return []string{"surge-list", "mihomo-text"}
 	default:
 		return nil
 	}

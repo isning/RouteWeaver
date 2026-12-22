@@ -80,9 +80,56 @@ func composeNativePolicy(p domain.ClientProfileIR, target Target, base, patch ma
 		base[groupKey] = append(generated, groups...)
 		delete(patch, groupKey)
 	}
-	inbounds := map[string]bool{"rw-mixed": true}
-	if p.Runtime.TUN != nil && p.Runtime.TUN.Enabled {
-		inbounds["rw-tun"] = true
+	if target.AdapterID == "sing-box" {
+		if err := composeSingBoxTaggedArray(base, patch, "inbounds", "inbounds", nil, false, nativeError); err != nil {
+			return err
+		}
+	} else if target.AdapterID == "mihomo" {
+		if rawListeners, exists := patch["listeners"]; exists {
+			items, ok := rawListeners.([]any)
+			if !ok {
+				return nativeError("SCHEMA", "/listeners", "expected an array of listener objects")
+			}
+			seenListeners := map[string]bool{}
+			existingListeners, _ := base["listeners"].([]any)
+			for _, item := range existingListeners {
+				if m, ok := item.(map[string]any); ok {
+					if n, ok := m["name"].(string); ok && n != "" {
+						seenListeners[n] = true
+					}
+				}
+			}
+			for i, item := range items {
+				lPath := fmt.Sprintf("/listeners/%d", i)
+				m, ok := item.(map[string]any)
+				if !ok {
+					return nativeError("SCHEMA", lPath, "expected a listener object")
+				}
+				n, ok := m["name"].(string)
+				if !ok || strings.TrimSpace(n) == "" || len(n) > 200 || strings.ContainsAny(n, "\r\n,") {
+					return nativeError("IDENTITY_CONFLICT", lPath+"/name", "listener requires a nonempty unique name without commas or newlines")
+				}
+				if seenListeners[n] {
+					return nativeError("IDENTITY_CONFLICT", lPath+"/name", "native listener name collides with a generated or existing listener")
+				}
+				seenListeners[n] = true
+				if proxyRef, ok := m["proxy"].(string); ok && proxyRef != "" && !names[proxyRef] {
+					return nativeError("REFERENCE", lPath+"/proxy", "listener proxy must reference a generated or native group, endpoint, or builtin")
+				}
+			}
+			base["listeners"] = append(append([]any{}, existingListeners...), items...)
+			delete(patch, "listeners")
+		}
+	}
+	inbounds := map[string]bool{}
+	if existingInbounds, ok := base["inbounds"].([]any); ok {
+		for _, item := range existingInbounds {
+			if m, ok := item.(map[string]any); ok {
+				if tag, ok := m["tag"].(string); ok && tag != "" {
+					inbounds[tag] = true
+				}
+			}
+		}
 	}
 	resources := map[string]bool{}
 	for _, resource := range p.Resources {
@@ -132,9 +179,11 @@ func composeNativePolicy(p domain.ClientProfileIR, target Target, base, patch ma
 				generated = generated[:len(generated)-1]
 			}
 		} else {
-			if p.Runtime.Sniff && len(generated) > 0 {
-				before = generated[:1]
-				generated = generated[1:]
+			if len(generated) > 0 {
+				if firstRule, ok := generated[0].(map[string]any); ok && firstRule["action"] == "sniff" {
+					before = generated[:1]
+					generated = generated[1:]
+				}
 			}
 			if p.DefaultAction.Kind == "reject" && len(generated) > 0 {
 				after = generated[len(generated)-1:]
@@ -224,7 +273,7 @@ func validateMihomoNativeRule(value any, path string, names, resources map[strin
 		return nativeError("REFERENCE", path, "action must reference a generated/native group, endpoint or builtin")
 	}
 	switch kind {
-	case "DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "DOMAIN-WILDCARD", "PROCESS-NAME", "PROCESS-PATH", "PROCESS-NAME-WILDCARD", "PROCESS-PATH-WILDCARD":
+	case "DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "DOMAIN-WILDCARD", "PROCESS-NAME", "PROCESS-PATH", "PROCESS-NAME-WILDCARD", "PROCESS-PATH-WILDCARD", "IN-NAME", "IN-TYPE":
 	case "DOMAIN-REGEX", "PROCESS-NAME-REGEX", "PROCESS-PATH-REGEX":
 		if _, err := regexp.Compile(payload); err != nil {
 			return nativeError("RULE_SYNTAX", path, "invalid regular expression")

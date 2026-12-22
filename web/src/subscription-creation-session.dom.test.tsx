@@ -124,7 +124,6 @@ it("keeps the same uncertain creation and customized choices through a failed pr
     target: { value: "Personal phone" },
   });
   for (const [label, option] of [
-    ["目标客户端", "sing-box 1.14.3"],
     ["输出内容", "纯节点输出"],
   ]) {
     await userEvent.click(screen.getByRole("combobox", { name: label }));
@@ -145,7 +144,7 @@ it("keeps the same uncertain creation and customized choices through a failed pr
   expect(creates[0]).toMatchObject({
     name: "Personal phone",
     profileId: profile.id,
-    target: { adapterId: "sing-box", version: "1.14.3" },
+    target: { adapterId: "mihomo", version: "1.19.32" },
     mode: "nodes-only",
     previewDigest: "phone-review",
   });
@@ -183,9 +182,7 @@ it("keeps the same uncertain creation and customized choices through a failed pr
   expect(
     within(task).getByRole("textbox", { name: "订阅名称" }),
   ).toHaveProperty("value", "Personal phone");
-  expect(
-    within(task).getByRole("combobox", { name: "目标客户端" })?.textContent,
-  ).toContain("sing-box 1.14.3");
+  expect(within(task).queryByRole("combobox", { name: "目标客户端" })).toBeNull();
   expect(
     within(task).getByRole("combobox", { name: "输出内容" })?.textContent,
   ).toContain("纯节点输出");

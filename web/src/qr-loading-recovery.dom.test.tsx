@@ -84,16 +84,12 @@ it("keeps copying and dismissal available while QR is held, closed, reopened and
   await user.click(screen.getByRole("button", { name: "Open access" }));
   let dialog = await screen.findByRole("dialog", { name: "获取「Phone」" });
   await within(dialog).findByRole("status", { name: "正在加载二维码" });
-  expect(within(dialog).getByRole("link", { name: "下载配置" }).getAttribute("href"))
-    .toBe("/feed/nonfunctional-loading-test/config");
-  expect(within(dialog).getByRole("link", { name: "下载分享链接" }).getAttribute("href"))
-    .toBe("/feed/nonfunctional-loading-test/links");
-  expect(within(dialog).getByRole("link", { name: "下载 Base64 节点列表" }).getAttribute("href"))
-    .toBe("/feed/nonfunctional-loading-test/links-base64");
-  expect(within(dialog).getByRole("link", { name: "下载 Xray JSON" }).getAttribute("href"))
-    .toBe("/feed/nonfunctional-loading-test/xray");
-  expect(within(dialog).getByRole("link", { name: "下载 sing-box 配置" }).getAttribute("href"))
-    .toBe("/feed/nonfunctional-loading-test/sing-box");
+  expect(within(dialog).queryByRole("link", { name: /下载/ })).toBeNull();
+  expect(within(dialog).getByRole("button", { name: "sing-box" })).toBeTruthy();
+  expect(within(dialog).getByRole("button", { name: "Hiddify" })).toBeTruthy();
+  expect(within(dialog).getByRole("button", { name: "v2rayNG / Base64" })).toBeTruthy();
+  expect(within(dialog).getByRole("button", { name: "Xray JSON" })).toBeTruthy();
+  expect(within(dialog).getByRole("button", { name: "节点分享链接" })).toBeTruthy();
   await user.click(
     within(dialog).getByRole("button", { name: "复制订阅链接" }),
   );

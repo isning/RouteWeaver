@@ -65,6 +65,7 @@ type Options struct {
 	AdminToken                string
 	UIDir                     string
 	SecureCookies             bool
+	AsyncRollout              bool
 }
 type server struct {
 	trustedProxies           []netip.Prefix
@@ -77,6 +78,9 @@ type server struct {
 	subscriptionVerification *subscriptionVerification
 	subscriptionTemplates    subscriptionTemplateRegexCache
 	wakeup                   *agentWakeupHub
+	rolloutMu                sync.Mutex
+	rolloutPending           map[string]struct{}
+	rolloutCh                chan struct{}
 }
 type attempt struct {
 	Count int
@@ -132,7 +136,13 @@ func newRouter(s *store.Store, registry *render.Registry, opts Options, verifica
 	if verification == nil {
 		verification = newSubscriptionVerification()
 	}
-	h := &server{trustedProxies: trusted, s: s, registry: registry, opts: opts, agentArtifacts: newAgentArtifactStore(), attempts: map[string]attempt{}, subscriptionVerification: verification, wakeup: newAgentWakeupHub()}
+	h := &server{trustedProxies: trusted, s: s, registry: registry, opts: opts, agentArtifacts: newAgentArtifactStore(), attempts: map[string]attempt{}, subscriptionVerification: verification, wakeup: newAgentWakeupHub(), rolloutPending: map[string]struct{}{}, rolloutCh: make(chan struct{}, 1)}
+	if !subscriptionOnly {
+		h.flattenLegacyMultiOutputProfiles()
+	}
+	if opts.AsyncRollout && !subscriptionOnly {
+		go h.runAsyncRolloutWorker()
+	}
 	root := chi.NewRouter()
 	root.Use(h.headers)
 	serveFeeds := subscriptionOnly || !opts.SubscriptionOnlyDedicated
@@ -184,6 +194,7 @@ func newRouter(s *store.Store, registry *render.Registry, opts Options, verifica
 			r.Post("/auth/mfa/enable", h.enableMFA)
 			h.registerTenant(r)
 			h.registerTemplates(r)
+			h.registerSharedResources(r)
 			h.registerNotifications(r)
 			r.Group(func(r chi.Router) {
 				r.Use(requireAdmin)
@@ -310,6 +321,11 @@ func (h *server) registerPublicFeeds(r chi.Router) {
 		{"/feed/{token}/mihomo", h.withCustomSubscriptionFeed(h.feedMihomo)},
 		{"/feed/{token}/sing-box", h.withCustomSubscriptionFeed(h.feedSingBox)},
 		{"/feed/{token}/happ", h.withCustomSubscriptionFeed(h.feedHapp)},
+		{"/feed/{token}/surge", h.withCustomSubscriptionFeed(h.feedSurge)},
+		{"/feed/{token}/loon", h.withCustomSubscriptionFeed(h.feedLoon)},
+		{"/feed/{token}/quanx", h.withCustomSubscriptionFeed(h.feedQuanX)},
+		{"/feed/{token}/shadowrocket", h.withCustomSubscriptionFeed(h.feedShadowrocket)},
+		{"/feed/{token}/shadowrocket-links", h.withCustomSubscriptionFeed(h.feedShadowrocketLinks)},
 	} {
 		r.Get(feed.path, feed.handler)
 		r.Head(feed.path, feed.handler)

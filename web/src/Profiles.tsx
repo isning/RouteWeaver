@@ -1,5 +1,5 @@
 import { ProfilePublicationDialog } from "./SubscriptionPublicationChooser";
-import { publicationClientTargets as targets, clientTarget, clientTargetValue } from "./client-targets";
+import { publicationClientTargets as targets, clientTarget, clientTargetValue, configuredOverrideAdapters, hasAnyClientOverride } from "./client-targets";
 import { NativeConfigPreview } from "./ui-patterns/native-config-preview";
 import { ScrollableTabsList } from "@/ui-patterns/scrollable-tabs-list";
 import { DraftIntegerInput, exactDraftInteger } from "./draft-integer";
@@ -133,7 +133,7 @@ import {
 } from "./SourceSelectionIssues";
 import { FilterFields } from "./Pipeline";
 import { AccessSubscription } from "./SubscriptionAccess";
-import { NativeOverrideEditor, NativeOverrideResult } from "./NativeOverride";
+import { ClientOverridesEditor, NativeOverrideResult } from "./NativeOverride";
 import { RuntimeEditor, exactRuntimePort, readableRuntimeDNS } from "./ProfileRuntimeEditor";
 import { ActionReferenceDetails, filterActionOption, renderActionOption, type ActionOption } from "./ProfileActionReferences";
 import { GroupEditor, hasDynamicConditions } from "./ProfileGroupEditor";
@@ -332,7 +332,12 @@ export function ProfileEditor({
   const [runtimeNumericLifetime, setRuntimeNumericLifetime] = useState(0);
   const [runtimeNumericErrors, setRuntimeNumericErrors] = useState<Record<string, boolean>>({});
   const runtimeNumericKeys = [
-    "mixed-port",
+    ...((draft.ir.runtime.mixedPort ?? 0) > 0 || runtimeNumericErrors["mixed-port"]
+      ? ["mixed-port"]
+      : []),
+    ...(draft.ir.runtime.inbounds || [])
+      .filter((inb) => inb.type !== "tun")
+      .map((inb) => `inbound-port-${inb.id}`),
     ...(draft.ir.runtime.tun?.enabled ? ["tun-mtu"] : []),
     ...(readableRuntimeDNS(draft.ir.runtime.dns)
       ? draft.ir.runtime.dns!.servers.map((server) => `dns-${server.id}`)
@@ -876,11 +881,9 @@ export function ProfileEditor({
       ) === index,
   );
   const errors = groupErrors(draft.ir.groups);
-  const nativeOverride = draft.ir.nativeOverride;
-  const nativeTargetMismatch =
-    nativeOverride &&
-    (nativeOverride.target.adapterId !== draft.target.adapterId ||
-      nativeOverride.target.version !== draft.target.version);
+  const configuredOverrides = configuredOverrideAdapters(draft.ir);
+  const hasOverrides = hasAnyClientOverride(draft.ir);
+  const nativeTargetMismatch = false;
   const sourceCatalogChecked =
     sources.isSuccess && !sources.isFetching && !sources.isPaused;
   const selectedCollection = collections.data?.find(
@@ -997,7 +1000,7 @@ export function ProfileEditor({
     (draft.platformEntryIds?.length ?? 0) > 0 ||
     draft.ir.endpoints.length > 0;
   const unusedConnectionsWithDirectDefault =
-    !nativeOverride &&
+    !hasOverrides &&
     draft.mode !== "nodes-only" &&
     boundOutput?.mode !== "nodes-only" &&
     !draft.ir.rules.length &&
@@ -1055,8 +1058,23 @@ export function ProfileEditor({
               resources={resources.data || []}
               profileResources={draft.ir.resources}
               targetAdapterID={draft.target.adapterId}
-              tunEnabled={!!draft.ir.runtime.tun?.enabled}
-              sniffEnabled={!!draft.ir.runtime.sniff}
+              tunEnabled={
+                !!draft.ir.runtime.tun?.enabled ||
+                (draft.ir.runtime.inbounds || []).some(
+                  (inb) => inb.type === "tun" && (inb.tun?.enabled ?? true),
+                )
+              }
+              sniffEnabled={
+                !!draft.ir.runtime.sniff ||
+                (draft.ir.runtime.inbounds || []).some((inb) => !!inb.sniff)
+              }
+              customInboundOptions={(draft.ir.runtime.inbounds || []).map((inb) => {
+                const tag = (inb.tag || "").trim() || `rw-in-${inb.id}`;
+                return {
+                  value: tag,
+                  label: `自定义入站 ${tag}（${inb.type.toUpperCase()}）`,
+                };
+              })}
               ruleActionOptions={ruleActions.map((option) => ({
                 ...option,
                 description: option.referenceID || option.detail,
@@ -1493,7 +1511,7 @@ export function ProfileEditor({
       children: (
         <Section
           title="检查配置草稿"
-          description="仅预览当前草稿生成的配置，不会自动保存或发布；正式发布时将按各订阅所选的客户端再次校验。"
+          description="选择任一客户端预览当前草稿生成的原生配置与专属覆盖效果，不会自动保存或发布。"
         >
           <div className="flex min-w-0 flex-wrap items-end gap-3">
           <label className="standalone-label profile-diagnostic-target grid min-w-0 max-w-sm flex-1 basis-64 gap-2 text-sm font-medium">
@@ -1525,7 +1543,7 @@ export function ProfileEditor({
           </ActionButton>
           </div>
           <p className="text-xs text-muted-foreground">
-            用于此处预览、原生覆盖绑定及新建订阅时的默认客户端；已有订阅保留各自的客户端与配置模式。
+            同一订阅链接会按客户端自动识别并下发对应原生格式；此处仅用于切换预览目标客户端。
           </p>
         </Section>
       ),
@@ -1553,6 +1571,14 @@ export function ProfileEditor({
               });
               update({});
             }}
+            onClearNumericError={(key) => {
+              setRuntimeNumericErrors((previous) => {
+                if (!key) return {};
+                const next = { ...previous };
+                delete next[key];
+                return next;
+              });
+            }}
             onRepairDNS={() => {
               const text = JSON.stringify(draft.ir, null, 2);
               setCode(text);
@@ -1564,41 +1590,38 @@ export function ProfileEditor({
             {[
               {
                 key: "native",
-                label: "高级：目标原生覆盖",
+                label:
+                  configuredOverrides.length > 0
+                    ? `高级：客户端专属覆盖（已配置 ${configuredOverrides.length} 项）`
+                    : "高级：客户端专属覆盖",
                 children: (
-                  <NativeOverrideEditor
-                    value={draft.ir.nativeOverride}
-                    target={draft.target}
+                  <ClientOverridesEditor
+                    overrides={draft.ir.nativeOverrides}
+                    legacyOverride={draft.ir.nativeOverride}
                     mode={draft.mode}
-                    onChange={(nativeOverride) => updateIR({ nativeOverride })}
+                    onChange={({ nativeOverrides, nativeOverride }) =>
+                      updateIR({ nativeOverrides, nativeOverride })
+                    }
                     useFullMode={() => update({ mode: "full" })}
                   />
                 ),
               },
               {
                 key: "advanced",
-                label: "高级：配置意图与目标版本",
+                label: "高级：配置意图 JSON",
                 children: (
-                  <>
-                    <div className="key-value grid gap-2 text-sm">
-                      <span>目标版本</span>
-                      <strong>
-                        {draft.target.adapterId} {draft.target.version}
-                      </strong>
-                    </div>
-                    <ActionButton
-                      leadingIcon={<Code aria-hidden="true" />}
-                      onClick={() => {
-                        const text = JSON.stringify(draft.ir, null, 2);
-                        setCode(text);
-                        setCodeBaseline(text);
-                        setCodeOpen(true);
-                      }}
-                      variant="outline"
-                    >
-                      编辑配置意图 JSON
-                    </ActionButton>
-                  </>
+                  <ActionButton
+                    leadingIcon={<Code aria-hidden="true" />}
+                    onClick={() => {
+                      const text = JSON.stringify(draft.ir, null, 2);
+                      setCode(text);
+                      setCodeBaseline(text);
+                      setCodeOpen(true);
+                    }}
+                    variant="outline"
+                  >
+                    编辑配置意图 JSON
+                  </ActionButton>
                 ),
               },
             ].map((section) => (
@@ -1678,58 +1701,38 @@ export function ProfileEditor({
               </div>
             )}
           </div>
-          <div hidden={isNew} className="profile-state relative shrink-0">
-            <details className="profile-linked-details group text-sm">
-              <summary className="inline-flex h-9 cursor-pointer list-none items-center gap-1.5 rounded-md border bg-card px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
-                <Link2 aria-hidden="true" className="size-3.5 shrink-0" />
-                <span>
-                  {outputs.isPending
-                    ? outputs.isPaused
-                      ? "等待确认关联订阅…"
-                      : "正在刷新此配置的订阅…"
-                    : outputs.isError
-                      ? "关联订阅暂无法检查"
-                      : `关联订阅（${linkedOutputs.length}）`}
-                </span>
-                <ChevronDown
-                  aria-hidden="true"
-                  className="size-3.5 shrink-0 transition-transform group-open:rotate-180"
-                />
-              </summary>
-              <div className="absolute right-0 z-20 mt-2 hidden w-[min(18rem,calc(100vw-2rem))] rounded-lg border bg-popover p-3 text-popover-foreground shadow-md group-open:block">
-                {!outputs.isPending &&
-                  !outputs.isError &&
-                  (linkedOutputs.length ? (
-                    <ul className="space-y-2">
-                      {linkedOutputs.map((item) => (
-                        <li
-                          key={item.id}
-                          className="flex items-center justify-between gap-2 rounded-lg border bg-muted/30 px-2.5 py-2"
-                        >
-                          <span className="min-w-0 truncate text-xs font-medium text-foreground">
-                            {item.name}
-                          </span>
-                          <span className="flex shrink-0 items-center gap-1">
-                            <Badge variant="outline" className="h-5 px-1.5 py-0 font-mono text-[10px]">
-                              {item.target.adapterId}
-                            </Badge>
-                            <Badge variant="secondary" className="h-5 px-1.5 py-0 text-[10px] font-normal">
-                              {item.mode === "nodes-only" ? "纯节点" : "完整配置"}
-                            </Badge>
-                            {item.status === "revoked" && (
-                              <Badge variant="destructive" className="h-5 px-1.5 py-0 text-[10px]">
-                                已撤销
-                              </Badge>
-                            )}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <p className="text-xs text-muted-foreground">暂无关联订阅</p>
-                  ))}
-              </div>
-            </details>
+          <div hidden={isNew} className="profile-state flex shrink-0 flex-wrap items-center gap-2">
+            {outputs.isPending ? (
+              <Badge variant="outline" className="font-normal text-muted-foreground">
+                {outputs.isPaused ? "等待确认订阅状态…" : "正在同步状态…"}
+              </Badge>
+            ) : publishedOutputs[0] ? (
+              <>
+                <Badge variant="secondary" className="gap-1.5 font-normal">
+                  <span aria-hidden="true" className="size-1.5 rounded-full bg-success" />
+                  已发布
+                </Badge>
+                <Badge variant="outline" className="font-normal text-muted-foreground">
+                  {publishedOutputs[0].mode === "nodes-only" ? "纯节点" : "完整配置"}
+                </Badge>
+                <ActionButton
+                  size="sm"
+                  variant="outline"
+                  leadingIcon={<Link2 aria-hidden="true" />}
+                  onClick={() => setPublishedAccess({ output: publishedOutputs[0] })}
+                >
+                  获取订阅
+                </ActionButton>
+              </>
+            ) : linkedOutputs[0]?.status === "revoked" ? (
+              <Badge variant="destructive" className="font-normal">
+                已撤销
+              </Badge>
+            ) : (
+              <Badge variant="outline" className="font-normal text-muted-foreground">
+                草稿（未发布）
+              </Badge>
+            )}
           </div>
         </div>
         <div
@@ -1858,12 +1861,12 @@ export function ProfileEditor({
                 try {
                   if (!persisted || changed) await save.mutateAsync();
                   for (const output of publishedOutputs) {
-                    await post<Output>(`/me/outputs/${output.id}/publish`, {});
+                    await post<Output>(`/me/outputs/${output.id}/publish`, { mode: draft.mode });
                     publishedAny = true;
                     invalidateOutputPublication(client, output.id);
                   }
                   message.success(
-                    `已保存并同步 ${publishedOutputs.length} 份订阅`,
+                    publishedOutputs.length === 1 ? "已保存并更新订阅" : `已保存并更新 ${publishedOutputs.length} 份订阅`,
                   );
                 } catch (err) {
                   setError(err instanceof Error ? err : new Error(String(err)));
@@ -1953,6 +1956,41 @@ export function ProfileEditor({
       )}
       <div className="profile-editor-layout space-y-6" inert={editorBusy}>
         <div className="profile-editor space-y-6">
+          <div className="flex flex-wrap items-start justify-between gap-4 rounded-lg border bg-card px-4 py-3">
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <div className="text-sm font-medium text-foreground">
+                下发客户端分流与运行配置
+              </div>
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                {draft.mode === "nodes-only"
+                  ? "已关闭客户端配置，订阅仅下发代理节点（支持 Base64 与通用分享链接）；下方策略组、规则、自定义入站与客户端覆盖均保留在草稿中，重新开启即可恢复。"
+                  : "按请求客户端自动编译并下发策略组、分流规则及已启用的入站 / DNS 能力；未启用的运行项将自动省略。"}
+              </p>
+            </div>
+            <Switch
+              aria-label="下发客户端分流与运行配置"
+              checked={draft.mode !== "nodes-only"}
+              onCheckedChange={(enabled) => {
+                if (!enabled && draft.ir.nativeOverride) {
+                  const legacy = draft.ir.nativeOverride;
+                  const adapter = legacy.target?.adapterId || draft.target.adapterId;
+                  update({
+                    mode: "nodes-only",
+                    ir: {
+                      ...draft.ir,
+                      nativeOverride: undefined,
+                      nativeOverrides: {
+                        ...(draft.ir.nativeOverrides || {}),
+                        [adapter]: legacy,
+                      },
+                    },
+                  });
+                  return;
+                }
+                update({ mode: enabled ? "full" : "nodes-only" });
+              }}
+            />
+          </div>
           <section
             hidden={isNew && setupStep === 3}
             className="surface profile-intent-task @container/profile-task scroll-mt-32 rounded-lg border bg-card p-4 outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -2023,7 +2061,7 @@ export function ProfileEditor({
                   className="profile-traffic-outcome space-y-2 rounded-lg bg-muted p-4 text-sm empty:sr-only"
                   aria-live="polite"
                 >
-                  {!nativeOverride &&
+                  {!hasOverrides &&
                     !draft.ir.rules.length &&
                     draft.ir.defaultAction.kind === "direct" &&
                     (endpoints.length > 0 || selectedEntries.length > 0) && (
@@ -2042,7 +2080,7 @@ export function ProfileEditor({
                         )}
                       </>
                     )}
-                  {nativeOverride && (
+                  {hasOverrides && (
                     <p>
                       上方保留结构化默认行为；原生规则或设置可能改变最终行为，请按具体客户端检查。
                     </p>
@@ -2544,7 +2582,7 @@ export function ProfileEditor({
                 }
               </Notice>
             )}
-            {nativeOverride && draft.mode === "nodes-only" && (
+            {hasOverrides && draft.mode === "nodes-only" && (
               <Notice tone="warning" title="纯节点模式不支持原生覆盖">
                 {"原文仍保留。请在运行设置中选择完整配置，或明确移除覆盖。"}
               </Notice>

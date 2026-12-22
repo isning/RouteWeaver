@@ -176,7 +176,6 @@ async function openReviewed(
     target: { value: name },
   });
   for (const [label, option] of [
-    ["目标客户端", "sing-box 1.14.3"],
     ["输出内容", "纯节点输出"],
   ]) {
     owner?.assertActive();
@@ -197,9 +196,7 @@ function retained(name = "My phone", historical = false) {
   expect(
     within(task).getByRole("textbox", { name: "订阅名称" }),
   ).toHaveProperty("value", name);
-  expect(
-    within(task).getByRole("combobox", { name: "目标客户端" })?.textContent,
-  ).toContain("sing-box 1.14.3");
+  expect(within(task).queryByRole("combobox", { name: "目标客户端" })).toBeNull();
   expect(
     within(task).getByRole("combobox", { name: "输出内容" })?.textContent,
   ).toContain("纯节点输出");

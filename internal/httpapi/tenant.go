@@ -490,6 +490,12 @@ func (h *server) saveProfile(w http.ResponseWriter, r *http.Request) {
 		storeError(w, e)
 		return
 	}
+	if p.Target.AdapterID == "" {
+		p.Target = h.defaultTargetForProfile(p)
+	}
+	if p.Mode == "" {
+		p.Mode = render.FullConfig
+	}
 	p.Status = "draft"
 	p.Diagnostics = []string{}
 	if _, e := renderProfileDraft(owner, p, inputs); e != nil {
@@ -533,11 +539,25 @@ func (h *server) previewProfile(w http.ResponseWriter, r *http.Request) {
 					fail(w, 409, "output belongs to a different profile; preview its own profile")
 					return
 				}
-				if (in.Target != nil && *in.Target != output.Target) || (in.Mode != "" && in.Mode != output.Mode) {
+				sole := h.isSoleProfileOutput(owner, p.ID, output.ID, inputs)
+				if !sole && ((in.Target != nil && *in.Target != output.Target) || (in.Mode != "" && in.Mode != output.Mode)) {
 					fail(w, 409, "requested target or mode does not match the selected output")
 					return
 				}
-				prepared, err := h.prepareOutput(owner, output, inputs)
+				if sole && in.Target != nil && *in.Target != output.Target {
+					fail(w, 409, "requested target or mode does not match the selected output")
+					return
+				}
+				candOutput := output
+				if sole {
+					if strings.TrimSpace(p.Name) != "" {
+						candOutput.Name = p.Name
+					}
+					if in.Mode != "" {
+						candOutput.Mode = in.Mode
+					}
+				}
+				prepared, err := h.prepareOutput(owner, candOutput, inputs)
 				if err != nil {
 					failProfileValidation(w, 422, err)
 					return
@@ -555,6 +575,12 @@ func (h *server) previewProfile(w http.ResponseWriter, r *http.Request) {
 		}
 	} else if !decode(w, r, &p) {
 		return
+	}
+	if p.Target.AdapterID == "" {
+		p.Target = h.defaultTargetForProfile(p)
+	}
+	if p.Mode == "" {
+		p.Mode = render.FullConfig
 	}
 	if e := h.resolveProfile(owner, &p, inputs); e != nil {
 		var missing *domain.MissingActionReferenceError

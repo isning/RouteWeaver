@@ -10,7 +10,7 @@ import { Notice } from "@/ui-patterns/notice";
 import { CommaSeparatedInput } from "@/ui-patterns/comma-separated-input";
 import { NumericInput } from "@/ui-patterns/numeric-input";
 import { newID } from "./model";
-import type { ProfileIR, Runtime, SniffOptions } from "./types";
+import type { ClientInbound, ProfileIR, Runtime, SniffOptions } from "./types";
 
 function TriStateSelect({
   ariaLabel,
@@ -148,6 +148,7 @@ export function RuntimeEditor({
   numericResetKey,
   numericErrors,
   onNumericEdit,
+  onClearNumericError,
 }: {
   value: Pick<ProfileIR, "runtime">;
   targetAdapterID: string;
@@ -157,6 +158,7 @@ export function RuntimeEditor({
   numericResetKey: number;
   numericErrors: Record<string, boolean>;
   onNumericEdit: (key: string, raw: string, optional?: boolean) => void;
+  onClearNumericError?: (key?: string) => void;
 }) {
   const runtime = value.runtime;
   const defaultDNS = useRef<HTMLButtonElement>(null);
@@ -179,8 +181,76 @@ export function RuntimeEditor({
     label: s.address ? `${s.type}://${s.address}${s.port ? `:${s.port}` : ""}` : "未填写地址",
   }));
 
+  const hasMixedPort =
+    (runtime.mixedPort ?? 0) > 0 || Boolean(numericErrors["mixed-port"]);
+  const inbounds = runtime.inbounds || [];
+  const hasAnyInbound =
+    hasMixedPort || Boolean(runtime.tun?.enabled) || inbounds.length > 0;
+  const hasAnyRuntimeSetting =
+    hasAnyInbound ||
+    runtime.dns !== undefined ||
+    Boolean(runtime.sniff) ||
+    Boolean(runtime.bindAddress) ||
+    runtime.allowLan !== undefined ||
+    runtime.mode !== undefined ||
+    runtime.logLevel !== undefined ||
+    runtime.ipv6 !== undefined ||
+    runtime.unifiedDelay !== undefined ||
+    runtime.tcpConcurrent !== undefined ||
+    runtime.globalClientFingerprint !== undefined ||
+    runtime.findProcessMode !== undefined ||
+    runtime.storeSelected !== undefined ||
+    runtime.storeFakeIP !== undefined;
+
+  const updateInbound = (index: number, next: ClientInbound) => {
+    const copy = inbounds.map((item, i) => (i === index ? next : item));
+    update({ inbounds: copy.length > 0 ? copy : undefined });
+  };
+
+  const removeInbound = (index: number) => {
+    const removed = inbounds[index];
+    if (removed) onClearNumericError?.(`inbound-port-${removed.id}`);
+    const copy = inbounds.filter((_, i) => i !== index);
+    update({ inbounds: copy.length > 0 ? copy : undefined });
+  };
+
+  const addInbound = () => {
+    const id = newID("inb");
+    const nextPort = 7891 + inbounds.filter((item) => item.type !== "tun").length;
+    const entry: ClientInbound = {
+      id,
+      type: "mixed",
+      tag: `in-${inbounds.length + 1}`,
+      listen: "127.0.0.1",
+      port: nextPort <= 65535 ? nextPort : 7891,
+    };
+    update({ inbounds: [...inbounds, entry] });
+  };
+
   return (
     <>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/20 px-4 py-2.5 text-xs text-muted-foreground">
+        <span>
+          {!hasAnyInbound && runtime.dns === undefined
+            ? "当前未配置任何入站监听与 DNS，下发配置时将省略入站与 DNS 字段，由客户端自身接管。"
+            : !hasAnyInbound
+              ? "当前未配置任何入站监听，下发配置时将省略入站字段，由客户端自身接管。"
+              : "各项入站与运行能力彼此正交；关闭或留空的项在编译时自动省略。"}
+        </span>
+        {hasAnyRuntimeSetting && (
+          <ActionButton
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              onClearNumericError?.();
+              onChange({ runtime: { mixedPort: 0 } });
+            }}
+          >
+            清空全部运行与入站配置
+          </ActionButton>
+        )}
+      </div>
       <div
         role="group"
         aria-label="客户端网络能力"
@@ -188,30 +258,325 @@ export function RuntimeEditor({
       >
         <div className="runtime-port-row flex min-w-0 flex-wrap items-center justify-between gap-x-6 gap-y-3 p-4">
           <div className="min-w-0 space-y-1">
-            <label
-              htmlFor={`${numericIDPrefix}mixed-port`}
-              className="text-sm font-medium leading-6"
-            >
-              本地混合代理端口
-            </label>
+            {hasMixedPort ? (
+              <label
+                htmlFor={`${numericIDPrefix}mixed-port`}
+                className="text-sm font-medium leading-6"
+              >
+                本地混合代理端口
+              </label>
+            ) : (
+              <h3 className="text-sm font-medium leading-6">本地混合代理端口</h3>
+            )}
             <p className="text-sm leading-relaxed text-muted-foreground">
-              客户端在本机提供的 HTTP 与 SOCKS 代理端口。
+              {hasMixedPort
+                ? "客户端在本机提供的默认 HTTP 与 SOCKS 混合监听端口。"
+                : "已关闭默认混合代理端口，不下发默认端口字段。"}
             </p>
           </div>
-          <NumericInput
-            className="w-32 font-mono tabular-nums"
-            value={runtime.mixedPort}
-            min={1}
-            max={65535}
-            resetKey={numericResetKey}
-            id={`${numericIDPrefix}mixed-port`}
-            aria-invalid={numericErrors["mixed-port"] || undefined}
-            onInputText={(raw) => {
-              onNumericEdit("mixed-port", raw);
-              const mixedPort = exactRuntimePort(raw);
-              if (mixedPort !== undefined) update({ mixedPort });
-            }}
-          />
+          <div className="flex items-center gap-3">
+            {hasMixedPort && (
+              <NumericInput
+                className="w-32 font-mono tabular-nums"
+                value={runtime.mixedPort}
+                min={1}
+                max={65535}
+                resetKey={numericResetKey}
+                id={`${numericIDPrefix}mixed-port`}
+                aria-invalid={numericErrors["mixed-port"] || undefined}
+                onInputText={(raw) => {
+                  onNumericEdit("mixed-port", raw);
+                  const mixedPort = exactRuntimePort(raw);
+                  if (mixedPort !== undefined) update({ mixedPort });
+                }}
+              />
+            )}
+            <Switch
+              aria-label="启用本地混合代理端口"
+              checked={hasMixedPort}
+              onCheckedChange={(enabled) => {
+                if (!enabled) {
+                  onClearNumericError?.("mixed-port");
+                  update({ mixedPort: 0 });
+                } else {
+                  update({ mixedPort: 7890 });
+                }
+              }}
+            />
+          </div>
+        </div>
+        <div className="runtime-setting-row min-w-0 space-y-4 p-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 space-y-1">
+              <h3 className="text-sm font-medium leading-6">
+                自定义入站监听（{inbounds.length}）
+              </h3>
+              <p className="text-sm leading-relaxed text-muted-foreground">
+                按需组合多个 Mixed / HTTP / SOCKS5 / TUN 入站（0 项即不下发额外入站）。自动映射至 sing-box inbounds、Mihomo listeners / tun 与 Surge 监听设置。
+              </p>
+            </div>
+            <ActionButton
+              type="button"
+              variant="outline"
+              size="sm"
+              leadingIcon={<Plus aria-hidden="true" />}
+              disabled={inbounds.length >= 16}
+              onClick={addInbound}
+            >
+              添加入站
+            </ActionButton>
+          </div>
+          {inbounds.length > 0 && (
+            <div className="space-y-3">
+              {inbounds.map((inbound, index) => {
+                const isTun = inbound.type === "tun";
+                return (
+                  <div
+                    key={inbound.id}
+                    className="relative space-y-3 rounded-md border bg-muted/30 p-3.5 pr-12"
+                  >
+                    <ActionButton
+                      type="button"
+                      className="absolute right-2 top-2"
+                      size="icon-sm"
+                      variant="ghost"
+                      aria-label={`删除入站 ${index + 1}`}
+                      leadingIcon={<Trash2 aria-hidden="true" />}
+                      onClick={() => removeInbound(index)}
+                    />
+                    <div className="grid min-w-0 gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
+                      <label className="grid min-w-0 gap-1.5 text-sm font-medium">
+                        入站类型
+                        <ChoiceSelect
+                          aria-label={`入站类型 ${index + 1}`}
+                          searchable={false}
+                          value={inbound.type}
+                          options={[
+                            { value: "mixed", label: "Mixed（HTTP + SOCKS5）" },
+                            { value: "http", label: "HTTP" },
+                            { value: "socks", label: "SOCKS5" },
+                            { value: "tun", label: "TUN 虚拟网卡" },
+                          ]}
+                          onValueChange={(nextType) => {
+                            if (!nextType) return;
+                            const typed = nextType as ClientInbound["type"];
+                            if (typed === "tun") {
+                              onClearNumericError?.(`inbound-port-${inbound.id}`);
+                              updateInbound(index, {
+                                id: inbound.id,
+                                type: "tun",
+                                tag: inbound.tag,
+                                sniff: inbound.sniff,
+                                httpProxy: inbound.httpProxy,
+                                tun: inbound.tun || {
+                                  enabled: true,
+                                  addresses: ["172.19.0.1/30"],
+                                  autoRoute: true,
+                                },
+                              });
+                            } else {
+                              updateInbound(index, {
+                                id: inbound.id,
+                                type: typed,
+                                tag: inbound.tag,
+                                listen: inbound.listen || "127.0.0.1",
+                                port: inbound.port || 7891 + index,
+                                sniff: inbound.sniff,
+                                ...(typed === "socks"
+                                  ? {}
+                                  : { setSystemProxy: inbound.setSystemProxy }),
+                              });
+                            }
+                          }}
+                        />
+                      </label>
+                      <label className="grid min-w-0 gap-1.5 text-sm font-medium">
+                        标识（tag / name）
+                        <Input
+                          aria-label={`入站标识 ${index + 1}`}
+                          value={inbound.tag || ""}
+                          placeholder={`rw-in-${inbound.id}`}
+                          onChange={(e) =>
+                            updateInbound(index, {
+                              ...inbound,
+                              tag: e.target.value.trim() || undefined,
+                            })
+                          }
+                        />
+                      </label>
+                      {!isTun ? (
+                        <>
+                          <label className="grid min-w-0 gap-1.5 text-sm font-medium">
+                            监听地址
+                            <Input
+                              aria-label={`入站监听地址 ${index + 1}`}
+                              value={inbound.listen || ""}
+                              placeholder="127.0.0.1 或 *"
+                              onChange={(e) =>
+                                updateInbound(index, {
+                                  ...inbound,
+                                  listen: e.target.value.trim() || undefined,
+                                })
+                              }
+                            />
+                          </label>
+                          <label className="grid min-w-0 gap-1.5 text-sm font-medium">
+                            监听端口
+                            <NumericInput
+                              aria-label={`入站端口 ${index + 1}`}
+                              className="font-mono tabular-nums"
+                              value={inbound.port}
+                              min={1}
+                              max={65535}
+                              resetKey={numericResetKey}
+                              id={`${numericIDPrefix}inbound-port-${inbound.id}`}
+                              aria-invalid={
+                                numericErrors[`inbound-port-${inbound.id}`] ||
+                                undefined
+                              }
+                              onInputText={(raw) => {
+                                onNumericEdit(`inbound-port-${inbound.id}`, raw);
+                                const port = exactRuntimePort(raw);
+                                if (port !== undefined) {
+                                  updateInbound(index, { ...inbound, port });
+                                }
+                              }}
+                            />
+                          </label>
+                        </>
+                      ) : (
+                        <>
+                          <label className="grid min-w-0 gap-1.5 text-sm font-medium">
+                            TUN 网卡地址（CIDR）
+                            <CommaSeparatedInput
+                              aria-label={`入站 TUN 地址 ${index + 1}`}
+                              value={inbound.tun?.addresses || ["172.19.0.1/30"]}
+                              placeholder="172.19.0.1/30"
+                              parse={(raw) =>
+                                raw
+                                  .split(/[,\s]+/)
+                                  .map((s) => s.trim())
+                                  .filter(Boolean)
+                              }
+                              onValuesChange={(addresses) =>
+                                updateInbound(index, {
+                                  ...inbound,
+                                  tun: {
+                                    enabled: true,
+                                    autoRoute: inbound.tun?.autoRoute ?? true,
+                                    ...inbound.tun,
+                                    addresses,
+                                  },
+                                })
+                              }
+                            />
+                          </label>
+                          <label className="grid min-w-0 gap-1.5 text-sm font-medium">
+                            协议栈（stack）
+                            <ChoiceSelect
+                              aria-label={`入站 TUN 协议栈 ${index + 1}`}
+                              searchable={false}
+                              clearable
+                              placeholder="默认（system）"
+                              value={inbound.tun?.stack}
+                              options={[
+                                { value: "system", label: "system" },
+                                { value: "gvisor", label: "gvisor" },
+                                { value: "mixed", label: "mixed" },
+                              ]}
+                              onValueChange={(stack) =>
+                                updateInbound(index, {
+                                  ...inbound,
+                                  tun: {
+                                    enabled: true,
+                                    addresses: inbound.tun?.addresses || [
+                                      "172.19.0.1/30",
+                                    ],
+                                    autoRoute: inbound.tun?.autoRoute ?? true,
+                                    ...inbound.tun,
+                                    stack:
+                                      stack as NonNullable<Runtime["tun"]>["stack"],
+                                  },
+                                })
+                              }
+                            />
+                          </label>
+                        </>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
+                      <Label className="inline-flex items-center gap-2 text-xs font-normal">
+                        <Checkbox
+                          aria-label={`入站嗅探 ${index + 1}`}
+                          checked={!!inbound.sniff}
+                          onCheckedChange={(checked) =>
+                            updateInbound(index, {
+                              ...inbound,
+                              sniff: checked === true ? true : undefined,
+                            })
+                          }
+                        />
+                        启用协议嗅探（sniff）
+                      </Label>
+                      {!isTun && inbound.type !== "socks" && (
+                        <Label className="inline-flex items-center gap-2 text-xs font-normal">
+                          <Checkbox
+                            aria-label={`入站系统代理 ${index + 1}`}
+                            checked={!!inbound.setSystemProxy}
+                            onCheckedChange={(checked) =>
+                              updateInbound(index, {
+                                ...inbound,
+                                setSystemProxy:
+                                  checked === true ? true : undefined,
+                              })
+                            }
+                          />
+                          自动设为系统代理（sing-box）
+                        </Label>
+                      )}
+                      {isTun && (
+                        <>
+                          <Label className="inline-flex items-center gap-2 text-xs font-normal">
+                            <Checkbox
+                              aria-label={`入站自动路由 ${index + 1}`}
+                              checked={inbound.tun?.autoRoute ?? true}
+                              onCheckedChange={(checked) =>
+                                updateInbound(index, {
+                                  ...inbound,
+                                  tun: {
+                                    enabled: true,
+                                    addresses: inbound.tun?.addresses || [
+                                      "172.19.0.1/30",
+                                    ],
+                                    ...inbound.tun,
+                                    autoRoute: checked === true,
+                                  },
+                                })
+                              }
+                            />
+                            自动路由（auto-route）
+                          </Label>
+                          <Label className="inline-flex items-center gap-2 text-xs font-normal">
+                            <Checkbox
+                              aria-label={`入站平台代理 ${index + 1}`}
+                              checked={!!inbound.httpProxy}
+                              onCheckedChange={(checked) =>
+                                updateInbound(index, {
+                                  ...inbound,
+                                  httpProxy: checked === true ? true : undefined,
+                                })
+                              }
+                            />
+                            附带平台本地 HTTP 代理（sing-box）
+                          </Label>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
         <div className="runtime-setting-row min-w-0 space-y-4 p-4">
           <div className="space-y-1">

@@ -1420,6 +1420,13 @@ func ValidateClientProfile(p ClientProfileIR) error {
 	if err := validateAction(p.DefaultAction, ProfileActionLocation{Kind: "default"}); err != nil {
 		return fmt.Errorf("defaultAction: %w", err)
 	}
+	if err := validateRuntime(p.Runtime); err != nil {
+		return err
+	}
+	customInboundTags := map[string]bool{}
+	for _, inb := range p.Runtime.Inbounds {
+		customInboundTags[inb.EffectiveTag()] = true
+	}
 	ruleIDs := map[string]bool{}
 	for i, r := range p.Rules {
 		if !ValidID(r.ID) || ruleIDs[r.ID] {
@@ -1429,7 +1436,7 @@ func ValidateClientProfile(p ClientProfileIR) error {
 		if err := validateAction(r.Action, ProfileActionLocation{Kind: "rule", ID: r.ID}); err != nil {
 			return fmt.Errorf("rules[%d].action: %w", i, err)
 		}
-		if err := validateMatch(r.Match, resources, 0); err != nil {
+		if err := validateMatchWithInbounds(r.Match, resources, customInboundTags, 0); err != nil {
 			return fmt.Errorf("rules[%d].match: %w", i, err)
 		}
 		if r.NoResolve && r.Match.Op != "ip-cidr" && r.Match.Op != "source-ip-cidr" && r.Match.Op != "geoip" && r.Match.Op != "resource" {
@@ -1438,11 +1445,11 @@ func ValidateClientProfile(p ClientProfileIR) error {
 		if matchUsesServerPrincipal(r.Match) {
 			return fmt.Errorf("rules[%d].match: server principal conditions are only valid in server policies", i)
 		}
-		if matchUsesTUNInbound(r.Match) && (p.Runtime.TUN == nil || !p.Runtime.TUN.Enabled) {
+		if matchUsesTUNInbound(r.Match) && !RuntimeHasEnabledTUN(p.Runtime) {
 			return fmt.Errorf("rules[%d].match: TUN inbound condition requires an enabled TUN", i)
 		}
 	}
-	return validateRuntime(p.Runtime)
+	return nil
 }
 
 // ValidateXrayLeastLoadSettings checks fields shared by client and server
@@ -1667,6 +1674,10 @@ func PruneOmittedGroups(p ClientProfileIR) ClientProfileIR {
 }
 
 func validateMatch(m MatchExpression, resources map[string]bool, depth int) error {
+	return validateMatchWithInbounds(m, resources, nil, depth)
+}
+
+func validateMatchWithInbounds(m MatchExpression, resources map[string]bool, customInboundTags map[string]bool, depth int) error {
 	if depth > 128 {
 		return fmt.Errorf("expression exceeds safety depth limit")
 	}
@@ -1679,7 +1690,7 @@ func validateMatch(m MatchExpression, resources map[string]bool, depth int) erro
 			return fmt.Errorf("invalid boolean expression")
 		}
 		for _, child := range m.Children {
-			if err := validateMatch(child, resources, depth+1); err != nil {
+			if err := validateMatchWithInbounds(child, resources, customInboundTags, depth+1); err != nil {
 				return err
 			}
 		}
@@ -1729,8 +1740,8 @@ func validateMatch(m MatchExpression, resources map[string]bool, depth int) erro
 			return fmt.Errorf("interface address match requires an IP prefix")
 		}
 	case "inbound":
-		if len(m.Children) != 0 || (m.Value != "mixed" && m.Value != "tun") {
-			return fmt.Errorf("inbound match must select mixed or tun")
+		if len(m.Children) != 0 || (m.Value != "mixed" && m.Value != "tun" && !customInboundTags[m.Value]) {
+			return fmt.Errorf("inbound match must select mixed, tun, or a configured custom inbound tag")
 		}
 	case "ip-version":
 		if len(m.Children) != 0 || (m.Value != "4" && m.Value != "6") {
@@ -1855,7 +1866,7 @@ func ValidateRuleResource(r RuleResource) error {
 			if f.Behavior != "" && f.Behavior != "domain" && f.Behavior != "ipcidr" && f.Behavior != "classical" {
 				return fmt.Errorf("resource formats[%d] has unsupported behavior %q", i, f.Behavior)
 			}
-		case "mihomo-yaml", "mihomo-text":
+		case "mihomo-yaml", "mihomo-text", "surge-list":
 			if f.Behavior != "" && f.Behavior != "domain" && f.Behavior != "ipcidr" && f.Behavior != "classical" {
 				return fmt.Errorf("resource formats[%d] mihomo format has unsupported behavior %q", i, f.Behavior)
 			}
@@ -2340,22 +2351,89 @@ func validateRuntime(r ClientRuntime) error {
 		}
 	}
 	if r.TUN != nil && r.TUN.Enabled {
-		if len(r.TUN.Addresses) == 0 {
-			return fmt.Errorf("runtime.tun: explicit interface addresses required")
+		if err := validateTUNIntent("runtime.tun", *r.TUN); err != nil {
+			return err
 		}
-		for _, address := range r.TUN.Addresses {
-			if _, err := netip.ParsePrefix(address); err != nil {
-				return fmt.Errorf("runtime.tun: invalid interface address")
+	}
+	if len(r.Inbounds) > 16 {
+		return fmt.Errorf("runtime.inbounds: at most 16 custom inbounds are supported")
+	}
+	seenInboundIDs := map[string]bool{}
+	seenInboundTags := map[string]bool{}
+	if r.MixedPort > 0 {
+		seenInboundTags["rw-mixed"] = true
+	}
+	if r.TUN != nil && r.TUN.Enabled {
+		seenInboundTags["rw-tun"] = true
+	}
+	for i, inb := range r.Inbounds {
+		prefix := fmt.Sprintf("runtime.inbounds[%d]", i)
+		if !ValidID(inb.ID) || seenInboundIDs[inb.ID] {
+			return fmt.Errorf("%s: invalid or duplicate inbound identity", prefix)
+		}
+		seenInboundIDs[inb.ID] = true
+		tag := strings.TrimSpace(inb.Tag)
+		if tag == "" {
+			tag = "rw-in-" + inb.ID
+		}
+		if len(tag) > 128 || strings.ContainsAny(tag, ",\r\n\t") {
+			return fmt.Errorf("%s.tag: invalid inbound tag", prefix)
+		}
+		if seenInboundTags[tag] {
+			return fmt.Errorf("%s.tag: duplicate inbound tag %q", prefix, tag)
+		}
+		seenInboundTags[tag] = true
+		switch inb.Type {
+		case "mixed", "http", "socks":
+			if inb.Port < 1 || inb.Port > 65535 {
+				return fmt.Errorf("%s.port: must be between 1 and 65535", prefix)
 			}
-		}
-		switch r.TUN.Stack {
-		case "", "system", "gvisor", "mixed":
+			if inb.Listen != "" && inb.Listen != "*" && net.ParseIP(inb.Listen) == nil {
+				return fmt.Errorf("%s.listen: must be an IP address or *", prefix)
+			}
+			if inb.TUN != nil {
+				return fmt.Errorf("%s.tun: TUN options apply only to tun inbounds", prefix)
+			}
+			if inb.SetSystemProxy != nil && inb.Type == "socks" {
+				return fmt.Errorf("%s.setSystemProxy: system proxy applies only to mixed or http inbounds", prefix)
+			}
+		case "tun":
+			if inb.Port != 0 || inb.Listen != "" {
+				return fmt.Errorf("%s: tun inbound cannot specify listen address or port", prefix)
+			}
+			tunCfg := TUNIntent{Enabled: true, Addresses: []string{"172.19.0.1/30"}, AutoRoute: true}
+			if inb.TUN != nil {
+				tunCfg = *inb.TUN
+				tunCfg.Enabled = true
+			}
+			if err := validateTUNIntent(prefix+".tun", tunCfg); err != nil {
+				return err
+			}
 		default:
-			return fmt.Errorf("runtime.tun: unsupported stack")
+			return fmt.Errorf("%s.type: unsupported inbound type %q", prefix, inb.Type)
 		}
-		if r.TUN.MTU != 0 && (r.TUN.MTU < 576 || r.TUN.MTU > 65535) {
-			return fmt.Errorf("runtime.tun: mtu must be between 576 and 65535")
+	}
+	return nil
+}
+
+
+
+func validateTUNIntent(prefix string, t TUNIntent) error {
+	if len(t.Addresses) == 0 {
+		return fmt.Errorf("%s: explicit interface addresses required", prefix)
+	}
+	for _, address := range t.Addresses {
+		if _, err := netip.ParsePrefix(address); err != nil {
+			return fmt.Errorf("%s: invalid interface address", prefix)
 		}
+	}
+	switch t.Stack {
+	case "", "system", "gvisor", "mixed":
+	default:
+		return fmt.Errorf("%s: unsupported stack", prefix)
+	}
+	if t.MTU != 0 && (t.MTU < 576 || t.MTU > 65535) {
+		return fmt.Errorf("%s: mtu must be between 576 and 65535", prefix)
 	}
 	return nil
 }

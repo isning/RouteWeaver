@@ -177,12 +177,15 @@ describe("Streamlined UX workflows", () => {
       },
     );
 
-    const dialog = await screen.findByRole("dialog", { name: "快速生成订阅" });
+    const dialog = await screen.findByRole("dialog", { name: "新建订阅" });
+    expect(within(dialog).queryByLabelText("快速订阅目标客户端")).toBeNull();
+    expect(within(dialog).queryByText("目标客户端")).toBeNull();
     const nameInput = await within(dialog).findByLabelText("订阅名称");
     await waitFor(() => expect((nameInput as HTMLInputElement).value).toBe("东京机场 订阅"));
 
-    await user.click(within(dialog).getByRole("button", { name: "检查订阅内容" }));
+    await user.click(within(dialog).getByRole("button", { name: "预览检查" }));
     await within(dialog).findByText("兼容检查通过");
+    expect(within(dialog).getByText("多客户端自适应")).toBeTruthy();
     // Previewing never persists orphan profiles before explicit publication confirmation.
     expect(savedProfiles).toHaveLength(0);
     expect(createdOutputs).toHaveLength(0);

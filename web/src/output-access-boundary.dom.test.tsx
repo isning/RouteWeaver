@@ -134,15 +134,21 @@ it.each(["feed", "bundle"] as const)(
     const onClose = vi.fn();
     mount(<AccessSubscription output={output} onClose={onClose} />);
     const dialog = await screen.findByRole("dialog", { name: "获取「Phone」" });
-    const download = await within(dialog).findByRole("link", {
-      name: delivery === "bundle" ? "下载配置与规则文件" : "下载配置",
-    });
+    if (delivery === "feed") {
+      expect(within(dialog).queryByRole("link", { name: /下载/ })).toBeNull();
+    }
+    const primaryAction = await within(dialog).findByRole(
+      delivery === "bundle" ? "link" : "button",
+      {
+        name: delivery === "bundle" ? "下载配置与规则文件" : "复制订阅链接",
+      },
+    );
     const activate = vi.fn();
-    download.addEventListener("click", activate);
+    primaryAction.addEventListener("click", activate);
     const close = within(dialog).getByRole("button", { name: "关闭" });
     expect(close).toBeTruthy();
-    download.focus();
-    fireEvent.keyDown(download, { key: "Tab" });
+    primaryAction.focus();
+    fireEvent.keyDown(primaryAction, { key: "Tab" });
     fireEvent.keyDown(close, { key: "Tab", shiftKey: true });
     expect(activate).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
