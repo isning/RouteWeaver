@@ -53,6 +53,16 @@ func (r *ClientRegistry) RenderBounded(p domain.ClientProfileIR, target Target, 
 			return ClientResult{}, err
 		}
 	}
+	if len(p.NativeOverrides) > 8 {
+		return ClientResult{}, &RenderBudgetError{Stage: "native"}
+	}
+	for _, ov := range p.NativeOverrides {
+		if ov != nil {
+			if err := b.native(ov); err != nil {
+				return ClientResult{}, err
+			}
+		}
+	}
 	return r.render(p, target, mode, b)
 }
 

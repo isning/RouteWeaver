@@ -18,12 +18,42 @@ import (
 	"routeweaver/internal/store"
 )
 
-const templateKind = "template-library"
+const (
+	templateKind              = "template-library"
+	templateVisibilityPublic  = "public"
+	templateVisibilityPrivate = "private"
+)
+
+func normalizeTemplateVisibility(raw string) (string, bool) {
+	switch raw {
+	case "", templateVisibilityPublic:
+		return templateVisibilityPublic, true
+	case templateVisibilityPrivate:
+		return templateVisibilityPrivate, true
+	default:
+		return "", false
+	}
+}
+
+func effectiveTemplateVisibility(lib templateLibrary) string {
+	if lib.Visibility == templateVisibilityPrivate {
+		return templateVisibilityPrivate
+	}
+	return templateVisibilityPublic
+}
+
+func canReadTemplate(r *http.Request, lib templateLibrary) bool {
+	if effectiveTemplateVisibility(lib) == templateVisibilityPublic {
+		return true
+	}
+	return current(r).Account.Role == "admin"
+}
 
 type TemplateVersion struct {
 	ID          string     `json:"id"`
 	Name        string     `json:"name"`
 	Kind        string     `json:"kind"`
+	Visibility  string     `json:"visibility,omitempty"`
 	Version     int        `json:"version"`
 	Digest      string     `json:"digest"`
 	Spec        reuse.Spec `json:"spec"`
@@ -31,9 +61,10 @@ type TemplateVersion struct {
 	PublishedBy string     `json:"publishedBy"`
 }
 type templateLibrary struct {
-	ID       string            `json:"id"`
-	Kind     string            `json:"kind"`
-	Versions []TemplateVersion `json:"versions"`
+	ID         string            `json:"id"`
+	Kind       string            `json:"kind"`
+	Visibility string            `json:"visibility,omitempty"`
+	Versions   []TemplateVersion `json:"versions"`
 }
 type templateBinding struct {
 	ID             string                  `json:"id"`
@@ -90,6 +121,8 @@ func (h *server) registerTemplates(r chi.Router) {
 	r.Get("/templates", h.listTemplates)
 	r.Get("/templates/{id}/versions", h.templateVersions)
 	r.With(requireAdmin).Post("/admin/templates", h.publishTemplate)
+	r.With(requireAdmin).Put("/admin/templates/{id}", h.updateTemplateMetadata)
+	r.With(requireAdmin).Delete("/admin/templates/{id}", h.deleteTemplate)
 	r.With(requireAdmin).Post("/admin/templates/sanitize", h.sanitizeTemplate)
 	r.Post("/me/templates/{id}/select", h.selectTemplate)
 	r.Get("/me/template-bindings", h.listTemplateBindings)
@@ -109,7 +142,12 @@ func (h *server) listTemplates(w http.ResponseWriter, r *http.Request) {
 			fail(w, 500, "cannot read template library")
 			return
 		}
-		out = append(out, v.Versions[len(v.Versions)-1])
+		if !canReadTemplate(r, v) {
+			continue
+		}
+		latest := v.Versions[len(v.Versions)-1]
+		latest.Visibility = effectiveTemplateVisibility(v)
+		out = append(out, latest)
 	}
 	writeJSON(w, 200, out)
 }
@@ -119,13 +157,24 @@ func (h *server) templateVersions(w http.ResponseWriter, r *http.Request) {
 		storeError(w, e)
 		return
 	}
-	writeJSON(w, 200, v.Versions)
+	if !canReadTemplate(r, v) {
+		storeError(w, store.ErrNotFound)
+		return
+	}
+	vis := effectiveTemplateVisibility(v)
+	versions := make([]TemplateVersion, len(v.Versions))
+	for i, item := range v.Versions {
+		item.Visibility = vis
+		versions[i] = item
+	}
+	writeJSON(w, 200, versions)
 }
 func (h *server) publishTemplate(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		ID              string     `json:"id"`
 		Name            string     `json:"name"`
 		Kind            string     `json:"kind"`
+		Visibility      string     `json:"visibility,omitempty"`
 		ExpectedVersion int        `json:"expectedVersion"`
 		Spec            reuse.Spec `json:"spec"`
 	}
@@ -136,16 +185,26 @@ func (h *server) publishTemplate(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "template identity, name and expectedVersion required")
 		return
 	}
+	vis, ok := normalizeTemplateVisibility(in.Visibility)
+	if !ok {
+		fail(w, 400, "template visibility must be public or private")
+		return
+	}
 	if e := reuse.Validate(in.Kind, in.Spec); e != nil {
 		fail(w, 422, e.Error())
 		return
 	}
 	var published TemplateVersion
 	e := h.s.UpdateRecords(templateKind, in.ID, func(raw json.RawMessage) ([]store.RecordWrite, error) {
-		lib := templateLibrary{ID: in.ID, Kind: in.Kind, Versions: []TemplateVersion{}}
+		lib := templateLibrary{ID: in.ID, Kind: in.Kind, Visibility: vis, Versions: []TemplateVersion{}}
 		if len(raw) > 0 {
 			if e := json.Unmarshal(raw, &lib); e != nil {
 				return nil, e
+			}
+			if in.Visibility != "" {
+				lib.Visibility = vis
+			} else if lib.Visibility == "" {
+				lib.Visibility = templateVisibilityPublic
 			}
 		}
 		if lib.Kind != in.Kind {
@@ -154,7 +213,8 @@ func (h *server) publishTemplate(w http.ResponseWriter, r *http.Request) {
 		if len(lib.Versions) != in.ExpectedVersion {
 			return nil, store.ErrConflict
 		}
-		published = TemplateVersion{ID: in.ID, Name: in.Name, Kind: in.Kind, Version: len(lib.Versions) + 1, Spec: in.Spec, PublishedAt: time.Now().UTC(), PublishedBy: current(r).Account.ID}
+		effectiveVis := effectiveTemplateVisibility(lib)
+		published = TemplateVersion{ID: in.ID, Name: in.Name, Kind: in.Kind, Visibility: effectiveVis, Version: len(lib.Versions) + 1, Spec: in.Spec, PublishedAt: time.Now().UTC(), PublishedBy: current(r).Account.ID}
 		published.Digest = templateDigest(struct {
 			Kind string
 			Spec reuse.Spec
@@ -167,6 +227,77 @@ func (h *server) publishTemplate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 201, published)
+}
+func (h *server) updateTemplateMetadata(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	var in struct {
+		Name       *string `json:"name,omitempty"`
+		Visibility *string `json:"visibility,omitempty"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if in.Name == nil && in.Visibility == nil {
+		fail(w, 400, "name or visibility required")
+		return
+	}
+	if in.Name != nil && !reuse.ValidName(*in.Name) {
+		fail(w, 400, "valid template name required")
+		return
+	}
+	var nextVis string
+	if in.Visibility != nil {
+		vis, ok := normalizeTemplateVisibility(*in.Visibility)
+		if !ok || *in.Visibility == "" {
+			fail(w, 400, "template visibility must be public or private")
+			return
+		}
+		nextVis = vis
+	}
+	var updated TemplateVersion
+	e := h.s.UpdateRecords(templateKind, id, func(raw json.RawMessage) ([]store.RecordWrite, error) {
+		if len(raw) == 0 {
+			return nil, store.ErrNotFound
+		}
+		var lib templateLibrary
+		if e := json.Unmarshal(raw, &lib); e != nil {
+			return nil, e
+		}
+		if len(lib.Versions) == 0 {
+			return nil, store.ErrNotFound
+		}
+		if nextVis != "" {
+			lib.Visibility = nextVis
+		} else if lib.Visibility == "" {
+			lib.Visibility = templateVisibilityPublic
+		}
+		effectiveVis := effectiveTemplateVisibility(lib)
+		lastIdx := len(lib.Versions) - 1
+		if in.Name != nil {
+			lib.Versions[lastIdx].Name = *in.Name
+		}
+		lib.Versions[lastIdx].Visibility = effectiveVis
+		updated = lib.Versions[lastIdx]
+		return []store.RecordWrite{{Kind: templateKind, ID: id, Value: lib}}, nil
+	})
+	if e != nil {
+		storeError(w, e)
+		return
+	}
+	writeJSON(w, 200, updated)
+}
+func (h *server) deleteTemplate(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	var raw json.RawMessage
+	if e := h.s.Get(templateKind, id, &raw); e != nil {
+		storeError(w, e)
+		return
+	}
+	if e := h.s.CompareSetsAndRemoveRecord(templateKind, id, []store.RecordCompare{{Kind: templateKind, ID: id, Expected: raw}}, nil); e != nil {
+		storeError(w, e)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"deleted": true, "id": id})
 }
 func (h *server) sanitizeTemplate(w http.ResponseWriter, r *http.Request) {
 	var in struct {
@@ -211,7 +342,27 @@ func (h *server) templateVersion(id string, version int) (TemplateVersion, error
 	if version < 1 || version > len(lib.Versions) {
 		return TemplateVersion{}, store.ErrNotFound
 	}
-	return lib.Versions[version-1], nil
+	tv := lib.Versions[version-1]
+	tv.Visibility = effectiveTemplateVisibility(lib)
+	return tv, nil
+}
+func (h *server) templateVersionForRequest(r *http.Request, id string, version int) (TemplateVersion, error) {
+	var lib templateLibrary
+	if e := h.s.Get(templateKind, id, &lib); e != nil {
+		return TemplateVersion{}, e
+	}
+	if !canReadTemplate(r, lib) {
+		return TemplateVersion{}, store.ErrNotFound
+	}
+	if version == 0 {
+		version = len(lib.Versions)
+	}
+	if version < 1 || version > len(lib.Versions) {
+		return TemplateVersion{}, store.ErrNotFound
+	}
+	tv := lib.Versions[version-1]
+	tv.Visibility = effectiveTemplateVisibility(lib)
+	return tv, nil
 }
 func bindingView(v templateBinding) map[string]any {
 	return map[string]any{"id": v.ID, "templateId": v.TemplateID, "targetKind": v.TargetKind, "targetId": v.TargetID, "mode": v.Mode, "appliedVersion": v.AppliedVersion, "versionDigest": v.VersionDigest, "bindings": v.Bindings, "target": v.Target, "updatedAt": v.UpdatedAt}
@@ -248,7 +399,7 @@ func (h *server) selectTemplate(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "targetId and copy, pinned or follow mode required")
 		return
 	}
-	v, e := h.templateVersion(chi.URLParam(r, "id"), in.Version)
+	v, e := h.templateVersionForRequest(r, chi.URLParam(r, "id"), in.Version)
 	if e != nil {
 		storeError(w, e)
 		return
@@ -466,6 +617,31 @@ func (h *server) buildTemplateCandidate(owner string, b templateBinding, v Templ
 		next := currentProfile
 		if e == nil && next.Mode != render.FullConfig {
 			e = fmt.Errorf("client profile templates require full configuration output; nodes-only cannot preserve routing intent")
+		}
+		if e == nil && len(v.Spec.ResourceSlots) > 0 {
+			if b.Bindings.Resources == nil {
+				b.Bindings.Resources = map[string]string{}
+			}
+			existingRes := map[string]bool{}
+			for _, res := range next.IR.Resources {
+				existingRes[res.ID] = true
+			}
+			for _, slot := range v.Spec.ResourceSlots {
+				resID := b.Bindings.Resources[slot.ID]
+				if resID == "" {
+					if _, resolveErr := h.resolveOwnedResource(owner, domain.RuleResource{ID: slot.ID}, c.inputs); resolveErr == nil {
+						resID = slot.ID
+						b.Bindings.Resources[slot.ID] = resID
+					}
+				}
+				if resID != "" && !existingRes[resID] {
+					if resolved, resolveErr := h.resolveOwnedResource(owner, domain.RuleResource{ID: resID}, c.inputs); resolveErr == nil {
+						next.IR.Resources = append(next.IR.Resources, resolved)
+						existingRes[resID] = true
+					}
+				}
+			}
+			c.binding.Bindings = b.Bindings
 		}
 		var baseline domain.ClientProfileIR
 		if e == nil {

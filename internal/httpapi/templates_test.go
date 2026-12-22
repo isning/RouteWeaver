@@ -240,7 +240,7 @@ func TestProfileTemplatePreservesPersonalOverridesAndPublishedFallback(t *testin
 	if status != 200 {
 		t.Fatal(before)
 	}
-	spec.Groups = append(spec.Groups, reuse.Group{ID: "fallback", Name: "Unsupported fallback", Kind: "fallback", Members: []domain.ActionRef{{Kind: "direct"}}, IntervalSeconds: 300})
+	spec.Groups = append(spec.Groups, reuse.Group{ID: "least-load", Name: "Unsupported least-load", Kind: "load-balance", Strategy: "least-load", Members: []domain.ActionRef{{Kind: "direct"}}, IntervalSeconds: 300})
 	status, _, raw = adminTemplateRequest(t, srv, profileTemplate(2, spec))
 	if status != 201 {
 		t.Fatal(raw)
@@ -609,5 +609,99 @@ func TestTemplateUpdateReviewDescribesActualDraftAndMergedCandidate(t *testing.T
 	}
 	if len(applied.IR.Rules) != 2 || applied.IR.Rules[0].ID != "work" || applied.IR.Rules[0].Action != (domain.ActionRef{Kind: "endpoint", Ref: "london"}) || applied.IR.DefaultAction != (domain.ActionRef{Kind: "direct"}) {
 		t.Fatal("applied draft differs from reviewed candidate")
+	}
+}
+
+func TestTemplateMetadataUpdateVisibilityAndDelete(t *testing.T) {
+	s, srv := makeServer(t)
+	user := inviteClient(t, s, srv, "tpl-vis-member")
+	adminReq := func(t *testing.T, srv *httptest.Server, method, path string, body any) (int, map[string]any, string) {
+		t.Helper()
+		var reader io.Reader
+		if body != nil {
+			b, _ := json.Marshal(body)
+			reader = bytes.NewReader(b)
+		}
+		r, _ := http.NewRequest(method, srv.URL+path, reader)
+		r.Header.Set("Authorization", "Bearer 012345678901234567890123456789012345")
+		if body != nil {
+			r.Header.Set("Content-Type", "application/json")
+		}
+		res, e := http.DefaultClient.Do(r)
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer res.Body.Close()
+		raw, _ := io.ReadAll(res.Body)
+		var out map[string]any
+		json.Unmarshal(raw, &out)
+		return res.StatusCode, out, string(raw)
+	}
+
+	// Publish a private template as admin.
+	tpl := processingTemplate(0, "Prefix {name}")
+	tpl["visibility"] = "private"
+	status, _, raw := adminTemplateRequest(t, srv, tpl)
+	if status != 201 {
+		t.Fatalf("publish private template: status %d %s", status, raw)
+	}
+	var created httpapi.TemplateVersion
+	if err := json.Unmarshal([]byte(raw), &created); err != nil {
+		t.Fatal(err)
+	}
+	if created.Visibility != "private" || created.Version != 1 {
+		t.Fatalf("unexpected created template: %+v", created)
+	}
+
+	// Non-admin cannot see or select private template.
+	status, _, raw = req(t, user.c, "GET", srv.URL+"/api/templates", "", nil)
+	if status != 200 || strings.Contains(raw, `"names"`) {
+		t.Fatalf("private template leaked to member: status %d %s", status, raw)
+	}
+	status, _, _ = req(t, user.c, "GET", srv.URL+"/api/templates/names/versions", "", nil)
+	if status != 404 {
+		t.Fatalf("expected 404 for private template versions as member, got %d", status)
+	}
+
+	// Admin can see private template, rename it, and make it public without bumping version.
+	status, _, raw = adminReq(t, srv, "PUT", "/api/admin/templates/names", map[string]any{
+		"name":       "Renamed Public Preset",
+		"visibility": "public",
+	})
+	if status != 200 {
+		t.Fatalf("update template metadata: status %d %s", status, raw)
+	}
+	var updated httpapi.TemplateVersion
+	if err := json.Unmarshal([]byte(raw), &updated); err != nil {
+		t.Fatal(err)
+	}
+	if updated.Name != "Renamed Public Preset" || updated.Visibility != "public" || updated.Version != 1 {
+		t.Fatalf("unexpected updated template: %+v", updated)
+	}
+
+	// Now non-admin sees the renamed public template.
+	status, _, raw = req(t, user.c, "GET", srv.URL+"/api/templates", "", nil)
+	if status != 200 || !strings.Contains(raw, "Renamed Public Preset") {
+		t.Fatalf("public template not visible to member: status %d %s", status, raw)
+	}
+
+	// Non-admin cannot update or delete.
+	status, _, _ = req(t, user.c, "PUT", srv.URL+"/api/admin/templates/names", user.csrf, map[string]any{"name": "Hack"})
+	if status != 403 {
+		t.Fatalf("expected 403 for member metadata update, got %d", status)
+	}
+	status, _, _ = req(t, user.c, "DELETE", srv.URL+"/api/admin/templates/names", user.csrf, nil)
+	if status != 403 {
+		t.Fatalf("expected 403 for member delete, got %d", status)
+	}
+
+	// Admin deletes the template.
+	status, _, raw = adminReq(t, srv, "DELETE", "/api/admin/templates/names", nil)
+	if status != 200 {
+		t.Fatalf("delete template: status %d %s", status, raw)
+	}
+	status, _, raw = req(t, user.c, "GET", srv.URL+"/api/templates", "", nil)
+	if status != 200 || strings.Contains(raw, `"names"`) {
+		t.Fatalf("deleted template still listed: status %d %s", status, raw)
 	}
 }

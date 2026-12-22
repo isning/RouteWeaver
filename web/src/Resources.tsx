@@ -26,6 +26,7 @@ import { revealFocusedPolicyModalControl as revealFocusedModalAction } from "./d
 import { useId, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { APIError, list, post, request, saveRecord } from "./api";
+import { useOptionalSessionAccess } from "./SessionBoundary";
 import type { RuleResource, RuleResourceFormat } from "./types";
 import { bytesLabel, newID } from "./model";
 import {
@@ -48,9 +49,10 @@ interface Inspection {
 
 const FORMAT_OPTIONS = [
   { value: "mrs", label: "Mihomo MRS (.mrs)" },
+  { value: "srs", label: "sing-box SRS (.srs)" },
+  { value: "surge-list", label: "Surge / Loon / QX 规则集 (.list)" },
   { value: "mihomo-yaml", label: "Mihomo YAML" },
   { value: "mihomo-text", label: "Mihomo 文本" },
-  { value: "srs", label: "sing-box SRS (.srs)" },
   { value: "sing-box-source", label: "sing-box JSON" },
 ] as const;
 
@@ -62,7 +64,7 @@ function isSingBoxFormat(format: string): boolean {
 }
 
 function isMihomoFormat(format: string): boolean {
-  return format === "mrs" || format === "mihomo-yaml" || format === "mihomo-text";
+  return format === "mrs" || format === "mihomo-yaml" || format === "mihomo-text" || format === "surge-list";
 }
 
 function isInspectableFormat(format: string): boolean {
@@ -113,13 +115,13 @@ function defaultFormatEntry(format = "mihomo-yaml"): FormatDraft {
     url: "",
     revision: "1",
     digest: "",
-    ...(isSingBoxFormat(format) ? { formatVersion: 3 } : { behavior: "domain" }),
+    ...(isSingBoxFormat(format) ? { formatVersion: 3 } : { behavior: format === "surge-list" ? "classical" : "domain" }),
   };
 }
 
 function nextUnusedFormat(existing: FormatDraft[]): string {
   const used = new Set(existing.map((f) => f.format));
-  const preferred = ["srs", "mrs", "mihomo-yaml", "sing-box-source", "mihomo-text"];
+  const preferred = ["srs", "surge-list", "mrs", "mihomo-yaml", "sing-box-source", "mihomo-text"];
   return preferred.find((fmt) => !used.has(fmt)) ?? "srs";
 }
 
@@ -158,7 +160,8 @@ function inferFormatFromUrl(url: string): string | undefined {
   if (clean.endsWith(".srs")) return "srs";
   if (clean.endsWith(".yaml") || clean.endsWith(".yml")) return "mihomo-yaml";
   if (clean.endsWith(".json")) return "sing-box-source";
-  if (clean.endsWith(".txt") || clean.endsWith(".list")) return "mihomo-text";
+  if (clean.endsWith(".list")) return "surge-list";
+  if (clean.endsWith(".txt")) return "mihomo-text";
   return undefined;
 }
 
@@ -268,28 +271,68 @@ export function ResourcesPage() {
   const [refreshDecisionOpen, setRefreshDecisionOpen] = useState(false);
   const client = useQueryClient();
   const message = toast;
+  const session = useOptionalSessionAccess()?.snapshot.session;
+  const hasSession = Boolean(session);
+  const isAdmin = session?.user.role === "admin";
+  const [editorTargetScope, setEditorTargetScope] = useState<"personal" | "shared">("personal");
   const query = useQuery({
     queryKey: ["resources"],
     queryFn: () => list<RuleResource>("/me/resources"),
     refetchOnMount: "always",
   });
-  const [resourceFilter, setResourceFilter] = useState<"all" | "failed">("all");
-  const failedResources = (query.data ?? []).filter(
+  const sharedQuery = useQuery({
+    queryKey: ["shared-resources"],
+    queryFn: () => list<RuleResource>("/shared-resources"),
+    enabled: hasSession,
+    refetchOnMount: "always",
+  });
+  const deleteShared = useMutation({
+    onMutate: () => invalidateOutputInputs(client),
+    mutationFn: (id: string) =>
+      request(`/admin/shared-resources/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      }),
+    onSettled: () => {
+      invalidateOutputInputs(client);
+      client.invalidateQueries({ queryKey: ["shared-resources"] });
+    },
+    onSuccess: () => message.success("已删除平台共享规则资源"),
+  });
+  const [resourceFilter, setResourceFilter] = useState<"all" | "personal" | "shared" | "failed">("all");
+  const personalIds = new Set((query.data ?? []).map((r) => r.id));
+  type UnifiedResource = RuleResource & { _scope: "personal" | "shared"; _overridesShared?: boolean };
+  const sharedIds = new Set((sharedQuery.data ?? []).map((r) => r.id));
+  const personalItems: UnifiedResource[] = (query.data ?? []).map((r) => ({
+    ...r,
+    _scope: "personal",
+    _overridesShared: sharedIds.has(r.id),
+  }));
+  const sharedItems: UnifiedResource[] = (sharedQuery.data ?? [])
+    .filter((r) => !personalIds.has(r.id))
+    .map((r) => ({ ...r, _scope: "shared" }));
+  const allUnifiedResources: UnifiedResource[] = [...personalItems, ...sharedItems];
+  const failedResources = personalItems.filter(
     (resource) => resource.refreshStatus === "failed",
   );
   const [search, setSearch] = useState("");
   const searchInput = useRef<HTMLInputElement>(null);
   const [page, setPage] = useState(1);
   const searchTerm = search.trim().toLocaleLowerCase();
-  const visibleResources = (
-    resourceFilter === "failed" ? failedResources : (query.data ?? [])
-  ).filter(
+  const scopedResources =
+    resourceFilter === "failed"
+      ? failedResources
+      : resourceFilter === "personal"
+        ? personalItems
+        : resourceFilter === "shared"
+          ? sharedItems
+          : allUnifiedResources;
+  const visibleResources = scopedResources.filter(
     (resource) =>
       !searchTerm ||
       [
         resource.name,
         resource.id,
-        ...(resource.formats || []).map((f) => f.format),
+        ...(resource.formats || []).flatMap((f) => [f.format, f.url]),
       ].some((value) => value?.toLocaleLowerCase().includes(searchTerm)),
   );
   useLayoutEffect(() => {
@@ -319,6 +362,7 @@ export function ResourcesPage() {
     onSettled: () => {
       invalidateOutputInputs(client);
       client.invalidateQueries({ queryKey: ["resources"] });
+      client.invalidateQueries({ queryKey: ["shared-resources"] });
     },
     onSuccess: () => message.success("已重新拉取并保存规则文件"),
   });
@@ -384,11 +428,16 @@ export function ResourcesPage() {
     mutationFn: ({
       value,
       isNew,
+      scope,
     }: {
       value: RuleResource;
       isNew: boolean;
+      scope: "personal" | "shared";
       task: object;
-    }) => saveRecord("me/resources", value, isNew),
+    }) =>
+      scope === "shared"
+        ? saveRecord("admin/shared-resources", value, isNew)
+        : saveRecord("me/resources", value, isNew),
     onError: (error, { task }) => {
       if (active.current && editorTask.current === task)
         failureFocus.current = { error, task, focusOwner: submitButton.current };
@@ -497,18 +546,27 @@ export function ResourcesPage() {
     }
   };
 
-  const edit = (resource?: RuleResource) => {
-    if (resource && !inventoryReady) return;
-    if (hasAcceptedRuleVersion(resource) || hasRuleLocation(resource, "local")) {
+  const edit = (
+    resource?: RuleResource,
+    opts?: { scope?: "personal" | "shared"; asOverride?: boolean },
+  ) => {
+    const scope = opts?.scope ?? "personal";
+    if (resource && scope === "personal" && !opts?.asOverride && !inventoryReady) return;
+    if (
+      scope === "personal" &&
+      !opts?.asOverride &&
+      (hasAcceptedRuleVersion(resource) || hasRuleLocation(resource, "local"))
+    ) {
       startImport(resource);
       return;
     }
     editorTask.current = {};
+    setEditorTargetScope(scope);
     setEditorIdentity(newID("resource-task"));
     cancelInspection();
     setFormatValidationError(null);
-    setCurrent(resource || null);
-    const freshFallbackId = newID("resource");
+    setCurrent(opts?.asOverride ? null : resource || null);
+    const freshFallbackId = resource?.id || newID("resource");
     fallbackSlugId.current = freshFallbackId;
     setIdManuallyEdited(!!resource);
     setIntervalPreset(
@@ -578,11 +636,20 @@ export function ResourcesPage() {
     <>
       <PageHeader
         title="规则资源"
+        description="统一管理可在多条分流策略中复用的远程规则集（.mrs / .srs / .list）与离线规则文件。"
         action={
           <div className="flex flex-wrap items-center gap-2">
             <ActionButton onClick={() => startImport()} variant="outline">
               导入规则文件
             </ActionButton>
+            {isAdmin && (
+              <ActionButton
+                onClick={() => edit(undefined, { scope: "shared" })}
+                variant="outline"
+              >
+                添加共享规则
+              </ActionButton>
+            )}
             <ActionButton
               leadingIcon={<Plus aria-hidden="true" />}
               onClick={() => edit()}
@@ -626,7 +693,7 @@ export function ResourcesPage() {
         retry={() => query.refetch()}
       >
         <Section variant="plain">
-          {!!query.data?.length && (
+          {allUnifiedResources.length > 0 && (
             <ResourceToolbar
               label="规则资源列表工具栏"
               search={
@@ -634,7 +701,7 @@ export function ResourcesPage() {
                   ref={searchInput}
                   type="search"
                   aria-label="搜索规则资源"
-                  placeholder="搜索名称、ID 或格式"
+                  placeholder="搜索名称、ID、格式或 URL"
                   value={search}
                   onValueChange={(value) => {
                     setSearch(value);
@@ -651,14 +718,22 @@ export function ResourcesPage() {
                     setPage(1);
                   }}
                   options={[
-                    { value: "all", label: "全部", count: query.data.length },
+                    { value: "all", label: "全部", count: allUnifiedResources.length },
+                    ...(sharedItems.length > 0 || personalItems.length > 0
+                      ? sharedItems.length > 0
+                        ? [
+                            { value: "personal" as const, label: "个人规则", count: personalItems.length },
+                            { value: "shared" as const, label: "平台共享", count: sharedItems.length },
+                          ]
+                        : []
+                      : []),
                     { value: "failed", label: "刷新失败", count: failedResources.length },
                   ]}
                 />
               }
             />
           )}
-          {!query.data?.length ? (
+          {!allUnifiedResources.length ? (
             inventoryReady ? (
               <EmptyState
                 icon={<FileText aria-hidden="true" />}
@@ -674,7 +749,11 @@ export function ResourcesPage() {
             inventoryReady ? (
               <EmptyState
                 title={
-                  searchTerm ? "没有符合条件的规则资源" : "没有刷新失败的规则资源"
+                  searchTerm
+                    ? "没有符合条件的规则资源"
+                    : resourceFilter === "personal"
+                      ? "暂无个人自定义规则资源"
+                      : "没有刷新失败的规则资源"
                 }
                 action={
                   <ActionButton
@@ -696,28 +775,61 @@ export function ResourcesPage() {
               page={page}
               onPageChange={setPage}
               count={{
-                total: query.data.length,
+                total: allUnifiedResources.length,
                 unit: "项规则资源",
                 filtered: !!searchTerm || resourceFilter !== "all",
               }}
-              rowKey="id"
+              rowKey={(r) => `${r._scope}:${r.id}`}
               rows={visibleResources}
               className="[&_tbody_td]:align-top"
               columns={[
                 {
                   title: "资源",
-                  render: (_, r) => (
-                    <button
-                      className="table-name inline-flex min-w-0 items-center gap-2 rounded-sm text-left text-sm font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      disabled={!inventoryReady}
-                      onClick={() => edit(r)}
-                    >
-                      {r.name || r.id}
-                    </button>
-                  ),
+                  render: (_, r) => {
+                    const primaryUrl = r.formats?.find((f) => f.url)?.url;
+                    const canOpen = r._scope === "personal" ? inventoryReady : isAdmin;
+                    return (
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          {canOpen ? (
+                            <button
+                              type="button"
+                              className="table-name inline-flex min-w-0 items-center gap-2 rounded-sm text-left text-sm font-medium text-foreground outline-none hover:text-primary focus-visible:ring-2 focus-visible:ring-ring"
+                              onClick={() =>
+                                edit(r, { scope: r._scope })
+                              }
+                            >
+                              {r.name || r.id}
+                            </button>
+                          ) : (
+                            <span className="text-sm font-medium text-foreground">
+                              {r.name || r.id}
+                            </span>
+                          )}
+                          <span className="font-mono text-xs text-muted-foreground">
+                            {r.id}
+                          </span>
+                          {r._scope === "shared" ? (
+                            <Badge variant="secondary" className="text-[11px] font-normal">
+                              平台共享
+                            </Badge>
+                          ) : r._overridesShared ? (
+                            <Badge variant="outline" className="border-primary/30 bg-primary/5 text-[11px] font-normal text-primary">
+                              个人覆盖
+                            </Badge>
+                          ) : null}
+                        </div>
+                        {primaryUrl && (
+                          <p className="max-w-md truncate font-mono text-xs text-muted-foreground" title={primaryUrl}>
+                            {primaryUrl}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  },
                 },
                 {
-                  title: "格式",
+                  title: "支持格式",
                   render: (_, r) => (
                     <div className="flex flex-wrap items-center gap-1.5">
                       {(r.formats || []).map((f) => (
@@ -725,6 +837,7 @@ export function ResourcesPage() {
                           key={f.format}
                           variant="outline"
                           className="font-mono text-[11px] uppercase"
+                          title={f.url || f.path || f.format}
                         >
                           {f.format}
                         </Badge>
@@ -733,13 +846,14 @@ export function ResourcesPage() {
                   ),
                 },
                 {
-                  title: "更新",
+                  title: "更新策略",
+                  className: "hidden sm:table-cell",
                   render: (_, r) =>
                     r.updatePolicy === "pinned" ? "固定版本" : "跟随更新",
                 },
                 {
                   title: "加载方式",
-                  className: "min-w-56",
+                  className: "hidden md:table-cell min-w-48",
                   render: (_, r) =>
                     hasAcceptedRuleVersion(r) ? (
                       <div className="max-w-80 whitespace-normal wrap-anywhere">
@@ -764,58 +878,98 @@ export function ResourcesPage() {
                 {
                   title: "操作",
                   align: "right",
-                  render: (_, r) => (
-                    <TableRowActions name={r.name || r.id}>
-                      {refreshFailureId(r) && (
-                        <span
-                          aria-hidden="true"
-                          className="hidden basis-full text-right text-xs font-medium text-destructive group-data-[overflow=true]/table:block"
+                  render: (_, r) =>
+                    r._scope === "shared" ? (
+                      <TableRowActions name={r.name || r.id}>
+                        <ActionButton
+                          variant="ghost"
+                          size="sm"
+                          onClick={() =>
+                            edit(r, { scope: "personal", asOverride: true })
+                          }
                         >
-                          刷新失败
-                        </span>
-                      )}
-                      <ActionButton
-                        onClick={() => edit(r)}
-                        disabled={!inventoryReady}
-                        variant="ghost"
-                        leadingIcon={<Pencil aria-hidden="true" />}
-                        aria-describedby={refreshFailureId(r)}
-                      >
-                        {hasAcceptedRuleVersion(r) ? "替换文件" : "编辑"}
-                      </ActionButton>
-                      {r.canRefresh && (
-                        <RowActionMenu
-                          name={r.name || r.id}
-                          disabled={!inventoryReady}
-                          actions={[
-                            {
-                              label: "刷新文件",
-                              icon: <RefreshCw aria-hidden="true" />,
-                              describedBy: refreshFailureId(r),
-                              disabled:
-                                refresh.isPending && refresh.variables === r.id,
-                              run: () => {
-                                if (!inventoryReady) return;
-                                setRefreshDecisionOpen(true);
-                                confirmRefresh({
-                                  title: `重新拉取并保存「${r.name || r.id}」的远程规则文件？`,
-                                  description:
-                                    "固定版本会检查原校验值；失败保留原文件，并阻止基于失败刷新状态的新发布。已发布配置包不改变。",
-                                  confirmLabel: "拉取并保存",
-                                  cancelLabel: "取消",
-                                  onConfirm: () => refresh.mutateAsync(r.id),
-                                  onClosed: () => setRefreshDecisionOpen(false),
-                                });
+                          自定义覆盖
+                        </ActionButton>
+                        {isAdmin && (
+                          <RowActionMenu
+                            name={r.name || r.id}
+                            disabled={deleteShared.isPending}
+                            actions={[
+                              {
+                                label: "编辑共享规则",
+                                icon: <Pencil aria-hidden="true" />,
+                                run: () => edit(r, { scope: "shared" }),
                               },
-                            },
-                          ]}
-                        />
-                      )}
-                    </TableRowActions>
-                  ),
+                              {
+                                label: "删除共享规则",
+                                icon: <Trash2 aria-hidden="true" />,
+                                disabled: deleteShared.isPending,
+                                run: () =>
+                                  confirmRefresh({
+                                    title: `删除平台共享规则资源「${r.name || r.id}」？`,
+                                    description:
+                                      "删除后，依赖此槽位的分流模板将无法自动绑定该共享规则。",
+                                    confirmLabel: "删除",
+                                    cancelLabel: "取消",
+                                    onConfirm: () => deleteShared.mutateAsync(r.id),
+                                  }),
+                              },
+                            ]}
+                          />
+                        )}
+                      </TableRowActions>
+                    ) : (
+                      <TableRowActions name={r.name || r.id}>
+                        {refreshFailureId(r) && (
+                          <span
+                            aria-hidden="true"
+                            className="hidden basis-full text-right text-xs font-medium text-destructive group-data-[overflow=true]/table:block"
+                          >
+                            刷新失败
+                          </span>
+                        )}
+                        <ActionButton
+                          onClick={() => edit(r)}
+                          disabled={!inventoryReady}
+                          variant="ghost"
+                          leadingIcon={<Pencil aria-hidden="true" />}
+                          aria-describedby={refreshFailureId(r)}
+                        >
+                          {hasAcceptedRuleVersion(r) ? "替换文件" : "编辑"}
+                        </ActionButton>
+                        {r.canRefresh && (
+                          <RowActionMenu
+                            name={r.name || r.id}
+                            disabled={!inventoryReady}
+                            actions={[
+                              {
+                                label: "刷新文件",
+                                icon: <RefreshCw aria-hidden="true" />,
+                                describedBy: refreshFailureId(r),
+                                disabled:
+                                  refresh.isPending && refresh.variables === r.id,
+                                run: () => {
+                                  if (!inventoryReady) return;
+                                  setRefreshDecisionOpen(true);
+                                  confirmRefresh({
+                                    title: `重新拉取并保存「${r.name || r.id}」的远程规则文件？`,
+                                    description:
+                                      "固定版本会检查原校验值；失败保留原文件，并阻止基于失败刷新状态的新发布。已发布配置包不改变。",
+                                    confirmLabel: "拉取并保存",
+                                    cancelLabel: "取消",
+                                    onConfirm: () => refresh.mutateAsync(r.id),
+                                    onClosed: () => setRefreshDecisionOpen(false),
+                                  });
+                                },
+                              },
+                            ]}
+                          />
+                        )}
+                      </TableRowActions>
+                    ),
                 },
               ]}
-              minWidth={{ x: 650 }.x}
+              minWidth={560}
             />
           )}
         </Section>
@@ -830,7 +984,7 @@ export function ResourcesPage() {
         />
       )}
       <TaskDialog
-        title={current ? "编辑公开规则引用" : "添加公开规则引用"}
+        title={editorTargetScope === "shared" ? (current ? "编辑平台共享规则" : "添加平台共享规则") : current ? "编辑公开规则引用" : "添加公开规则引用"}
         open={open}
         footer={
           <div className="space-y-3">
@@ -995,6 +1149,7 @@ export function ResourcesPage() {
             mutation.mutate({
               value: structuredClone(value),
               isNew: !current,
+              scope: editorTargetScope,
               task,
             });
           }}
@@ -1065,40 +1220,45 @@ export function ResourcesPage() {
                 }}
               />
             </AppField>
-            <label className="grid gap-2 text-sm font-medium">
-              客户端更新间隔
+            <AppField
+              name="updatePolicy"
+              label="更新策略"
+              trigger="onValueChange"
+            >
               <ChoiceSelect
-                aria-label="客户端更新间隔"
-                value={intervalPreset}
-                options={INTERVAL_PRESETS.map((opt) => ({
-                  value: opt.value,
-                  label: opt.label,
-                }))}
-                onValueChange={(value) => {
-                  if (!value) return;
-                  const preset = value as IntervalPreset;
-                  setIntervalPreset(preset);
-                  if (preset !== "custom") {
-                    form.setFieldValue("intervalSeconds", Number(preset));
-                  }
-                }}
+                options={[
+                  { value: "follow", label: "跟随远程更新" },
+                  { value: "pinned", label: "固定版本" },
+                ]}
               />
-            </label>
-            {intervalPreset === "custom" ? (
+            </AppField>
+            <div className="grid gap-2">
               <AppField
                 name="intervalSeconds"
-                label="自定义间隔（秒）"
+                label="客户端更新间隔（秒）"
+                description="单位为秒（60–2592000），也可点击下方快捷周期填入"
                 required
                 rules={[integerRule(60, 2592000)]}
                 trigger="onValueChange"
               >
                 <ResourceIntegerInput min={60} max={2592000} />
               </AppField>
-            ) : (
-              <AppField name="intervalSeconds" hidden rules={[integerRule(60, 2592000)]}>
-                <Input />
-              </AppField>
-            )}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {INTERVAL_PRESETS.filter((p) => p.value !== "custom").map((preset) => (
+                  <button
+                    key={preset.value}
+                    type="button"
+                    onClick={() => {
+                      setIntervalPreset(preset.value);
+                      form.setFieldValue("intervalSeconds", Number(preset.value));
+                    }}
+                    className={`rounded-md border px-2.5 py-1 text-xs transition-colors ${String(form.getFieldValue("intervalSeconds") ?? "") === preset.value || intervalPreset === preset.value ? "border-primary/40 bg-primary/10 font-medium text-primary" : "bg-background text-muted-foreground hover:bg-muted/50"}`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
 
           <div className="space-y-3">

@@ -59,7 +59,7 @@ func AcceptRuleFile(r domain.RuleResource, body []byte) (RuleFile, error) {
 		fmtEntry.FormatVersion = version
 	}
 	switch fmtEntry.Format {
-	case "mihomo-yaml", "mihomo-text", "mrs":
+	case "mihomo-yaml", "mihomo-text", "mrs", "surge-list":
 		if fmtEntry.Behavior != "domain" && fmtEntry.Behavior != "ipcidr" && fmtEntry.Behavior != "classical" {
 			return RuleFile{}, fmt.Errorf("Mihomo rule behavior required")
 		}
@@ -93,7 +93,7 @@ func RuleFilePath(r domain.RuleResource) string {
 }
 
 func RuleFilePathForFormat(f domain.RuleResourceFormat) string {
-	ext := map[string]string{"sing-box-source": "json", "srs": "srs", "mihomo-yaml": "yaml", "mihomo-text": "txt", "mrs": "mrs"}[f.Format]
+	ext := map[string]string{"sing-box-source": "json", "srs": "srs", "mihomo-yaml": "yaml", "mihomo-text": "txt", "mrs": "mrs", "surge-list": "list"}[f.Format]
 	if ext == "" || !strings.HasPrefix(f.Digest, "sha256:") || len(f.Digest) != 71 {
 		return ""
 	}
@@ -158,7 +158,7 @@ func InspectRuleFile(format string, body []byte) (int, string, error) {
 			return bad()
 		}
 		return 0, "bounded-yaml-envelope", nil
-	case "mihomo-text":
+	case "mihomo-text", "surge-list":
 		if !utf8.Valid(body) || bytes.IndexByte(body, 0) >= 0 || bytes.Count(body, []byte("\n")) > maxRuleEntries {
 			return bad()
 		}

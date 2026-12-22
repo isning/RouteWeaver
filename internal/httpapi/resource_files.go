@@ -232,6 +232,17 @@ func resolveAcceptedRuleFile(owner string, r domain.RuleResource, reader tenantR
 func (h *server) resolveOwnedResource(owner string, ref domain.RuleResource, reader tenantRecordReader) (domain.RuleResource, error) {
 	var current ownedRuleResource
 	if err := reader.TenantGet(owner, "resources", ref.ID, &current); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			var shared domain.RuleResource
+			if sharedErr := h.s.Get(sharedResourceKind, ref.ID, &shared); sharedErr == nil {
+				resolved := shared
+				resolved.OwnerID = owner
+				resolved.Visibility = "public"
+				resolved.DownloadVia = ref.DownloadVia
+				resolved.DownloadHTTP = ref.DownloadHTTP
+				return resolved, nil
+			}
+		}
 		return ref, fmt.Errorf("rule resource is missing or not owned; save the resource before referencing it")
 	}
 	if current.OwnerID != owner {
@@ -292,7 +303,7 @@ func inlineXrayRuleFiles(owner string, ir domain.ClientProfileIR, reader tenantR
 	size := int64(0)
 	for _, ref := range ir.Resources {
 		selected := ref
-		if candidate, ok := ref.ResolveForFormats([]string{"mihomo-yaml", "mihomo-text", "sing-box-source"}); ok {
+		if candidate, ok := ref.ResolveForFormats([]string{"mihomo-yaml", "mihomo-text", "surge-list", "sing-box-source"}); ok {
 			selected = candidate
 		}
 		refFmt := selected.PrimaryFormat()

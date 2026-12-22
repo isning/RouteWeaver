@@ -49,6 +49,8 @@ func newGeodataLowering(formats []string, existing []domain.RuleResource) (*geod
 		l.format, l.branch, l.extension = "mrs", "meta", "mrs"
 	case has(formats, "srs"):
 		l.format, l.branch, l.extension, l.formatVersion = "srs", "sing", "srs", geodataSRSFormatVersion
+	case has(formats, "surge-list"):
+		l.format, l.branch, l.extension = "surge-list", "meta", "list"
 	default:
 		return nil, false
 	}
@@ -131,9 +133,14 @@ func (l *geodataLowering) resource(kind, category, behavior string) (string, err
 			Revision:      geodataRuleSetRevision,
 			Format:        l.format,
 			FormatVersion: l.formatVersion,
-			Behavior:      behavior,
+			Behavior:      func() string { if l.format == "surge-list" { return "classical" }; return behavior }(),
 			Location:      "remote",
-			URL:           geodataRuleSetBaseURL + l.branch + "/geo/" + kind + "/" + category + "." + l.extension,
+			URL: func() string {
+				if l.format == "surge-list" {
+					return geodataRuleSetBaseURL + l.branch + "/geo/" + kind + "/classical/" + category + "." + l.extension
+				}
+				return geodataRuleSetBaseURL + l.branch + "/geo/" + kind + "/" + category + "." + l.extension
+			}(),
 		}},
 	})
 	return id, nil

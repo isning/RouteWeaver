@@ -19,7 +19,7 @@ func (h *server) inspectResource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch in.Format {
-	case "sing-box-source", "mihomo-yaml", "mihomo-text", "srs", "mrs":
+	case "sing-box-source", "mihomo-yaml", "mihomo-text", "surge-list", "srs", "mrs":
 	default:
 		fail(w, 400, "select a supported rule resource format")
 		return

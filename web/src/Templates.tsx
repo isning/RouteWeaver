@@ -22,7 +22,7 @@ import { ChoiceSelect } from "@/ui-patterns/choice-select";
 import { Badge } from "@/components/ui/badge";
 import { ActionButton } from "@/ui-patterns/actions";
 import { toast } from "sonner";
-import { BookOpen, Plus, RotateCw } from "lucide-react";
+import { BookOpen, Pencil, Plus, RotateCw, Trash2 } from "lucide-react";
 import { revealFocusedPolicyModalControl as revealFocusedModalAction } from "./drawer-control-visibility";
 import { DataTable, TableRowActions } from "./DataTable";
 import { useUnsavedChanges } from "./navigation";
@@ -35,7 +35,7 @@ import {
   useQueryClient,
   type UseQueryResult,
 } from "@tanstack/react-query";
-import { APIError, list, post, saveRecord } from "./api";
+import { APIError, deleteRecord, list, post, put, saveRecord } from "./api";
 import type {
   ActionRef,
   Artifact,
@@ -43,6 +43,7 @@ import type {
   Group,
   Rule,
   Profile,
+  RuleResource,
   Runtime,
   PlatformEntry,
   TemplateRoutingReview,
@@ -77,10 +78,12 @@ interface Spec {
   defaultAction?: ActionRef;
   runtime?: Runtime;
 }
+type TemplateVisibility = "public" | "private";
 interface Template {
   id: string;
   name: string;
   kind: Kind;
+  visibility?: TemplateVisibility;
   version: number;
   spec: Spec;
   publishedAt?: string;
@@ -374,6 +377,17 @@ export function TemplatesPage({ admin = false }: { admin?: boolean }) {
   const [activeTab, setActiveTab] = useState("library");
   const [selected, setSelected] = useState<Template | null>(null);
   const [publishing, setPublishing] = useState(false);
+  const [editingTemplate, setEditingTemplate] = useState<Template | null>(null);
+  const [deletingTemplate, setDeletingTemplate] = useState<Template | null>(null);
+  const deleteTemplateMutation = useMutation({
+    mutationFn: (id: string) => deleteRecord("admin/templates", id),
+    onSuccess: () => {
+      client.invalidateQueries({ queryKey: ["templates"] });
+      client.invalidateQueries({ queryKey: ["template-versions"] });
+      message.success("模板已删除");
+      setDeletingTemplate(null);
+    },
+  });
   const [checking, setChecking] = useState<Binding | null>(null);
   const [preview, setPreview] = useState<UpdatePreview | null>(null);
   const [updateVersion, setUpdateVersion] = useState<number>();
@@ -650,9 +664,49 @@ export function TemplatesPage({ admin = false }: { admin?: boolean }) {
                   },
                   {title:"类型",render:(_,t)=>kindLabel(t.kind)},
                   {title:"内容",render:(_,t)=>t.kind==="processing-preset" ? `${t.spec.steps?.length || 0} 个步骤` : <span className="flex flex-wrap gap-x-3 gap-y-1"><span>{t.spec.groups?.length || 0} 个策略组</span><span>{t.spec.rules?.length || 0} 条规则</span></span>},
+                  ...(admin ? [{
+                    title: "可见性",
+                    render: (_: unknown, t: Template) => (
+                      <Badge variant={t.visibility === "private" ? "outline" : "secondary"}>
+                        {t.visibility === "private" ? "仅管理员" : "平台公开"}
+                      </Badge>
+                    ),
+                  }] : []),
                   {title:"版本",render:(_,t)=><Badge variant="secondary">v{t.version}</Badge>},
                   {title:"发布时间",render:(_,t)=>dateLabel(t.publishedAt)},
-                  {title:"操作",align:"right",render:(_,t)=><TableRowActions name={t.name}><ActionButton variant="ghost" onClick={()=>setSelected(t)}>查看并使用</ActionButton></TableRowActions>},
+                  {
+                    title: "操作",
+                    align: "right",
+                    render: (_, t) => (
+                      <TableRowActions name={t.name}>
+                        <ActionButton variant="ghost" onClick={() => setSelected(t)}>查看并使用</ActionButton>
+                        {admin && (
+                          <ActionButton
+                            variant="ghost"
+                            leadingIcon={<Pencil aria-hidden="true" />}
+                            onClick={() => {
+                              setEditingTemplate(t);
+                              setPublishing(true);
+                            }}
+                          >
+                            编辑
+                          </ActionButton>
+                        )}
+                        {admin && (
+                          <ActionButton
+                            variant="ghost"
+                            leadingIcon={<Trash2 aria-hidden="true" />}
+                            onClick={() => {
+                              deleteTemplateMutation.reset();
+                              setDeletingTemplate(t);
+                            }}
+                          >
+                            删除
+                          </ActionButton>
+                        )}
+                      </TableRowActions>
+                    ),
+                  },
                 ]}
               />
             </div>
@@ -798,7 +852,7 @@ export function TemplatesPage({ admin = false }: { admin?: boolean }) {
           admin ? (
             <ActionButton
               leadingIcon={<Plus aria-hidden="true" />}
-              onClick={() => setPublishing(true)}
+              onClick={() => { setEditingTemplate(null); setPublishing(true); }}
               variant="default"
             >
               发布模板
@@ -842,12 +896,52 @@ export function TemplatesPage({ admin = false }: { admin?: boolean }) {
       </div>
       {publishing && (
         <PublishTemplate
+          key={editingTemplate?.id ?? "new-template"}
+          initialTemplate={editingTemplate ?? undefined}
           templates={query}
           profiles={profiles}
           collections={collections}
-          onClose={() => setPublishing(false)}
+          onClose={() => {
+            setPublishing(false);
+            setEditingTemplate(null);
+          }}
         />
       )}
+      <TaskDialog
+        open={!!deletingTemplate}
+        title="删除模板"
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen && !deleteTemplateMutation.isPending) {
+            setDeletingTemplate(null);
+          }
+        }}
+        pending={deleteTemplateMutation.isPending}
+        footer={
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <ActionButton
+              variant="outline"
+              disabled={deleteTemplateMutation.isPending}
+              onClick={() => setDeletingTemplate(null)}
+            >
+              取消
+            </ActionButton>
+            <ActionButton
+              variant="destructive"
+              pending={deleteTemplateMutation.isPending}
+              onClick={() => {
+                if (deletingTemplate) deleteTemplateMutation.mutate(deletingTemplate.id);
+              }}
+            >
+              确认删除
+            </ActionButton>
+          </div>
+        }
+      >
+        <ErrorNotice error={deleteTemplateMutation.error} />
+        <p className="text-sm text-muted-foreground">
+          确认删除模板「{deletingTemplate?.name}」？删除后无法恢复；用户已基于该模板创建的配置草稿不受影响。
+        </p>
+      </TaskDialog>
       <TaskSheet
         returnFocusFallback={() => bindingInput.current}
         title={checking ? `模板更新 ${targetName(checking)}` : "模板更新"}
@@ -1373,6 +1467,13 @@ function SelectTemplate({
     queryFn: () => list<Template>(`/templates/${template!.id}/versions`),
     enabled: !!template,
   });
+  const sharedResources = useQuery({
+    queryKey: ["shared-resources"],
+    queryFn: () => list<RuleResource>("/shared-resources"),
+    enabled: open && template?.kind === "client-profile",
+  });
+  const sharedResourceList = sharedResources.data || [];
+  const sharedResourceMap = new Map(sharedResourceList.map((r) => [r.id, r]));
   const chosen = versions.data?.find(
     (t) => t.version === (version ?? template?.version),
   );
@@ -1398,7 +1499,12 @@ function SelectTemplate({
     catalogReady(targets) &&
     !targets.data?.some((t) => t.id === targetId);
   const missingVersion = catalogReady(versions) && !chosen;
-  const resources = target?.ir.resources || [];
+  const personalResources = target?.ir.resources || [];
+  const personalResourceIds = new Set(personalResources.map((r) => r.id));
+  const resources = [
+    ...personalResources,
+    ...sharedResourceList.filter((r) => !personalResourceIds.has(r.id)),
+  ];
   const unavailableOptions = (
     value: string | undefined,
     available: {
@@ -1485,9 +1591,12 @@ function SelectTemplate({
       );
     },
   });
+  const allResourceSlotsCoveredByShared = (chosen?.spec.resourceSlots || []).every(
+    (slot) => sharedResourceMap.has(slot.id),
+  );
   const requiresSlots =
     !!(chosen?.spec.endpointSlots?.length) ||
-    !!(chosen?.spec.resourceSlots?.length);
+    (!!(chosen?.spec.resourceSlots?.length) && !allResourceSlotsCoveredByShared);
   const complete =
     catalogReady(versions) &&
     !!chosen &&
@@ -1496,11 +1605,13 @@ function SelectTemplate({
       : !!targetId &&
         catalogReady(targets) &&
         !missingTarget &&
-        (chosen.spec.endpointSlots || []).every((s) =>
-          endpoints.some((e) => e.id === endpointBindings[s.id]),
+        (chosen.spec.endpointSlots || []).every((slot) =>
+          endpoints.some((e) => e.id === endpointBindings[slot.id]),
         ) &&
-        (chosen.spec.resourceSlots || []).every((s) =>
-          resources.some((r) => r.id === resourceBindings[s.id]),
+        (chosen.spec.resourceSlots || []).every(
+          (slot) =>
+            resources.some((r) => r.id === resourceBindings[slot.id]) ||
+            sharedResourceMap.has(slot.id),
         ));
   const dirty =
     (targetMode === "existing" && !!targetId) ||
@@ -1802,11 +1913,17 @@ function SelectTemplate({
               <ChoiceSelect
                 aria-label={slot.name}
                 value={resourceBindings[slot.id]}
-                placeholder="绑定配置中引用的规则文件"
+                placeholder={
+                  sharedResourceMap.has(slot.id)
+                    ? "默认使用平台共享规则（可覆盖）"
+                    : "绑定配置中引用的规则文件"
+                }
                 options={[
                   ...resources.map((r) => ({
                     value: r.id,
-                    label: r.name || r.id,
+                    label: personalResourceIds.has(r.id)
+                      ? r.name || r.id
+                      : `${r.name || r.id}（平台共享）`,
                   })),
                   ...unavailableOptions(
                     resourceBindings[slot.id],
@@ -1895,23 +2012,31 @@ function SelectTemplate({
   );
 }
 function PublishTemplate({
+  initialTemplate,
   templates,
   profiles,
   collections,
   onClose,
 }: {
+  initialTemplate?: Template;
   templates: TemplateCatalog<Template>;
   profiles: TemplateCatalog<Profile>;
   collections: TemplateCatalog<Collection>;
   onClose: () => void;
 }) {
-  const [kind, setKind] = useState<Kind>("processing-preset");
-  const [existing, setExisting] = useState<string>();
-  const [selectedIdentity, setSelectedIdentity] = useState<Pick<Template, "name" | "version">>();
+  const initialSpecJson = initialTemplate
+    ? JSON.stringify(initialTemplate.spec, null, 2)
+    : null;
+  const initialVisibility: TemplateVisibility =
+    initialTemplate?.visibility === "private" ? "private" : "public";
+  const [kind, setKind] = useState<Kind>(initialTemplate?.kind ?? "processing-preset");
+  const [existing, setExisting] = useState<string | undefined>(initialTemplate?.id);
+  const [selectedIdentity, setSelectedIdentity] = useState<Pick<Template, "name" | "version"> | undefined>(initialTemplate);
+  const [visibility, setVisibility] = useState<TemplateVisibility>(initialVisibility);
   const [targetId, setTargetId] = useState<string>();
   const [selectedSourceName, setSelectedSourceName] = useState<string>();
-  const [name, setName] = useState("");
-  const [spec, setSpec] = useState<string | null>(null);
+  const [name, setName] = useState(initialTemplate?.name ?? "");
+  const [spec, setSpec] = useState<string | null>(initialSpecJson);
   const [reviewed, setReviewed] = useState(false);
   const [specError, setSpecError] = useState<string | null>(null);
   const specEditor = useRef<HTMLTextAreaElement>(null);
@@ -1984,6 +2109,7 @@ function PublishTemplate({
       id: string;
       name: string;
       kind: Kind;
+      visibility?: TemplateVisibility;
       expectedVersion: number;
       spec: unknown;
     }) => {
@@ -1997,15 +2123,49 @@ function PublishTemplate({
       setOpen(false);
     },
   });
-  const dirty =
-    !!existing ||
-    !!targetId ||
-    name !== "" ||
-    spec !== null ||
-    kind !== "processing-preset";
-  useUnsavedChanges(open && (dirty || publish.isPending));
+  const updateMetadata = useMutation({
+    onSettled: () => {
+      submitting.current = false;
+    },
+    mutationFn: (submission: {
+      id: string;
+      name: string;
+      visibility: TemplateVisibility;
+    }) => {
+      return put(`/admin/templates/${encodeURIComponent(submission.id)}`, {
+        name: submission.name,
+        visibility: submission.visibility,
+      });
+    },
+    onSuccess: () => {
+      client.invalidateQueries({ queryKey: ["templates"] });
+      client.invalidateQueries({ queryKey: ["template-versions"] });
+      if (!active.current) return;
+      message.success("模板信息已更新");
+      setOpen(false);
+    },
+  });
+  const isEditingInitial = !!initialTemplate && existing === initialTemplate.id;
+  const metadataChanged =
+    isEditingInitial &&
+    (name.trim() !== initialTemplate.name || visibility !== initialVisibility);
+  const specChanged = !isEditingInitial || spec !== initialSpecJson;
+  const metadataOnlySave = isEditingInitial && !specChanged;
+  const busy = publish.isPending || updateMetadata.isPending;
+  const dirty = isEditingInitial
+    ? name !== initialTemplate.name ||
+      visibility !== initialVisibility ||
+      spec !== initialSpecJson ||
+      !!targetId
+    : !!existing ||
+      !!targetId ||
+      name !== "" ||
+      spec !== null ||
+      kind !== "processing-preset" ||
+      visibility !== "public";
+  useUnsavedChanges(open && (dirty || busy));
   const close = () => {
-    if (!open || submitting.current || publish.isPending || confirming) return;
+    if (!open || submitting.current || busy || confirming) return;
     if (!dirty) return setOpen(false);
     confirm(
       {
@@ -2020,19 +2180,19 @@ function PublishTemplate({
   };
   return (
     <TaskPage
-      title="发布共享模板"
+      title={isEditingInitial ? "编辑模板" : "发布共享模板"}
       open={open}
       footer={null}
       onOpenChange={(nextOpen) => {
         if (!nextOpen) close();
       }}
-      pending={publish.isPending}
+      pending={busy}
       onClosed={() => {
         if (active.current) onClose();
       }}
       size="lg"
     >
-      <ErrorNotice error={extractionError || publish.error} />
+      <ErrorNotice error={extractionError || publish.error || updateMetadata.error} />
       <>
         <div className="space-y-5">
           <label className="standalone-label grid min-w-0 gap-2 text-sm font-medium">
@@ -2076,6 +2236,7 @@ function PublishTemplate({
                 setSelectedIdentity(t);
                 setKind(t?.kind || "processing-preset");
                 setName(t?.name || "");
+                setVisibility(t?.visibility === "private" ? "private" : "public");
                 setTargetId(undefined);
                 setSelectedSourceName(undefined);
                 setSpecError(null);
@@ -2131,6 +2292,22 @@ function PublishTemplate({
             </label>
           </div>
           <label className="standalone-label grid min-w-0 gap-2 text-sm font-medium">
+            可见性
+            <ChoiceSelect
+              aria-label="模板可见性"
+              value={visibility}
+              options={[
+                { value: "public", label: "平台公开（所有成员可见并使用）" },
+                { value: "private", label: "仅管理员可见" },
+              ]}
+              onValueChange={(value) => {
+                if (!value || submitting.current) return;
+                setVisibility(value as TemplateVisibility);
+              }}
+              disabled={busy || !open}
+            />
+          </label>
+          <label className="standalone-label grid min-w-0 gap-2 text-sm font-medium">
             从自己的已保存配置提取
             <ChoiceSelect
               aria-label="从自己的已保存配置提取"
@@ -2185,21 +2362,36 @@ function PublishTemplate({
               </ActionButton>
             </Notice>
           )}
-          <ActionButton
-            disabled={!sourceReady || publish.isPending || !open}
-            onClick={() => {
-              if (!active.current || !open || submitting.current || extracting.current !== null || !targetId || !sourceReady) return;
-              const version = ++revision.current;
-              extracting.current = version;
-              setExtractionError(null);
-              setReviewed(false);
-              sanitize.mutate({ version, kind, targetId });
-            }}
-            variant="outline"
-            pending={!!sanitize.isPending}
-          >
-            提取可共享结构
-          </ActionButton>
+          <div className="flex flex-wrap items-center gap-2">
+            <ActionButton
+              disabled={!sourceReady || busy || !open}
+              onClick={() => {
+                if (!active.current || !open || submitting.current || extracting.current !== null || !targetId || !sourceReady) return;
+                const version = ++revision.current;
+                extracting.current = version;
+                setExtractionError(null);
+                setReviewed(false);
+                sanitize.mutate({ version, kind, targetId });
+              }}
+              variant="outline"
+              pending={!!sanitize.isPending}
+            >
+              提取可共享结构
+            </ActionButton>
+            {selected && spec === null && (
+              <ActionButton
+                disabled={busy || !open}
+                variant="outline"
+                onClick={() => {
+                  setSpecError(null);
+                  setSpec(JSON.stringify(selected.spec, null, 2));
+                  setReviewed(false);
+                }}
+              >
+                载入当前版本结构
+              </ActionButton>
+            )}
+          </div>
           {spec !== null && (
             <>
               <p className="muted text-sm text-muted-foreground">
@@ -2231,24 +2423,26 @@ function PublishTemplate({
                   {specError}
                 </p>
               )}
-              <Label className="flex items-start gap-3 rounded-lg border bg-muted/30 p-4 text-sm leading-relaxed">
-                <Checkbox
-                  checked={reviewed}
-                  onCheckedChange={(checked) => {
-                    if (submitting.current || extracting.current !== null) return;
-                    setReviewed(checked === true);
-                  }}
-                  disabled={publish.isPending || sanitize.isPending || !open}
-                />
-                我已检查内容，确认可以供工作空间用户使用
-              </Label>
+              {!metadataOnlySave && (
+                <Label className="flex items-start gap-3 rounded-lg border bg-muted/30 p-4 text-sm leading-relaxed">
+                  <Checkbox
+                    checked={reviewed}
+                    onCheckedChange={(checked) => {
+                      if (submitting.current || extracting.current !== null) return;
+                      setReviewed(checked === true);
+                    }}
+                    disabled={busy || sanitize.isPending || !open}
+                  />
+                  我已检查内容，确认可以供工作空间用户使用
+                </Label>
+              )}
             </>
           )}
         </div>
       </>
       <div className="form-footer mt-6 flex flex-wrap items-center justify-end gap-2">
         <ActionButton
-          disabled={publish.isPending || !open}
+          disabled={busy || !open}
           onClick={close}
           variant="outline"
         >
@@ -2256,11 +2450,16 @@ function PublishTemplate({
         </ActionButton>
         <ActionButton
           ref={submitButton}
-          aria-label={`发布 v${nextVersion}`}
-          aria-busy={publish.isPending}
+          aria-label={metadataOnlySave ? "保存修改" : `发布 v${nextVersion}`}
+          aria-busy={busy}
           disabled={
-            !open || !publicationTargetReady || sanitize.isPending ||
-            (!publish.isPending && (!reviewed || !name.trim() || !spec))
+            !open ||
+            !publicationTargetReady ||
+            sanitize.isPending ||
+            (!busy &&
+              (metadataOnlySave
+                ? !name.trim() || !metadataChanged
+                : !reviewed || !name.trim() || !spec))
           }
           onClick={() => {
             if (
@@ -2268,14 +2467,23 @@ function PublishTemplate({
               !open ||
               submitting.current ||
               extracting.current !== null ||
-              publish.isPending ||
+              busy ||
               confirming ||
               !publicationTargetReady ||
-              !reviewed ||
-              !name.trim() ||
-              !spec
+              !name.trim()
             )
               return;
+            if (metadataOnlySave) {
+              if (!metadataChanged || !existing) return;
+              submitting.current = true;
+              updateMetadata.mutate({
+                id: existing,
+                name: name.trim(),
+                visibility,
+              });
+              return;
+            }
+            if (!reviewed || !spec) return;
             let parsed: unknown;
             try {
               parsed = JSON.parse(spec);
@@ -2292,16 +2500,19 @@ function PublishTemplate({
               submit.focus();
             publish.mutate({
               id: existing ?? newID("template"),
-              name,
+              name: name.trim(),
               kind,
+              ...(visibility !== "public" || initialVisibility !== "public"
+                ? { visibility }
+                : {}),
               expectedVersion: selected?.version || 0,
               spec: parsed,
             });
           }}
           variant="default"
-          pending={!!publish.isPending}
+          pending={!!busy}
         >
-          发布 v{nextVersion}
+          {metadataOnlySave ? "保存修改" : `发布 v${nextVersion}`}
         </ActionButton>
       </div>
     </TaskPage>

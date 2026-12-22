@@ -45,6 +45,14 @@ func validateOutboundTarget(c domain.Connection, target string) error {
 		return validateClientConnection(c, (SingBoxClient{}).ClientCapability())
 	case "mihomo":
 		return validateClientConnection(c, (MihomoClient{}).ClientCapability())
+	case "surge":
+		return validateClientConnection(c, (SurgeClient{}).ClientCapability())
+	case "loon":
+		return validateClientConnection(c, (LoonClient{}).ClientCapability())
+	case "quanx":
+		return validateClientConnection(c, (QuanXClient{}).ClientCapability())
+	case "shadowrocket":
+		return validateClientConnection(c, (ShadowrocketClient{}).ClientCapability())
 	}
 	return fmt.Errorf("TARGET_UNSUPPORTED: outbound target not registered")
 }

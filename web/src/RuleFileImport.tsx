@@ -303,7 +303,7 @@ export function RuleFileImport({
           });
         }}
       >
-        <Notice tone="warning" title="私有规则文件仅支持离线配置包下载">
+        <Notice role="note" tone="warning" title="私有规则文件仅支持离线配置包下载">
           引用私有规则文件的订阅需以离线 <code>.zip</code> 配置包形式下载并手动导入客户端，不支持在线订阅链接自动更新。如需使用在线 URL 订阅，请改用「添加公开引用」。
         </Notice>
         {envelopeFailure ? (
