@@ -124,6 +124,14 @@ func (h *server) registerAccessPolicyAdmin(r chi.Router) {
 			fail(w, 500, "policy applied; audit could not be recorded")
 			return
 		}
+		switch {
+		case in.Change.Group != nil:
+			h.ensureEntitledForwardingPathGrantsForUsers(current(r).Account.ID, in.Change.Group.MemberIDs)
+		case in.Change.Entitlement != nil:
+			h.ensureEntitledForwardingPathGrantsForUsers(current(r).Account.ID, []string{in.Change.Entitlement.UserID})
+		case in.Change.Service != nil:
+			h.ensureEntitledForwardingPathGrantsForUsers(current(r).Account.ID, nil)
+		}
 		writeJSON(w, 200, result)
 	})
 }

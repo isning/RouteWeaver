@@ -89,7 +89,7 @@ func (h *server) myActions(w http.ResponseWriter, r *http.Request) {
 		} else {
 			// Large graphs remain available in selected review, not a dashboard
 			// compile. Failed admitted preflights count toward the shared work cap.
-			if output.Attribution != nil || (profile.IR.NativeOverride != nil && (profile.IR.NativeOverride.Format != "json" || len(profile.IR.NativeOverride.Content) > 4096)) || len(profile.SourceIDs) > 16 || len(profile.IR.Endpoints) > 256 || len(profile.IR.Rules) > 256 || len(profile.IR.Groups) > 64 || len(profile.IR.Resources) > 8 {
+			if output.Attribution != nil || (profile.IR.NativeOverride != nil && (profile.IR.NativeOverride.Format != "json" || len(profile.IR.NativeOverride.Content) > 4096)) || len(profile.IR.NativeOverrides) > 0 || len(profile.SourceIDs) > 16 || len(profile.IR.Endpoints) > 256 || len(profile.IR.Rules) > 256 || len(profile.IR.Groups) > 64 || len(profile.IR.Resources) > 8 {
 				deferCheck()
 				continue
 			}

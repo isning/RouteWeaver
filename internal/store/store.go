@@ -3,6 +3,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"crypto/cipher"
 	"crypto/rand"
@@ -203,16 +204,49 @@ func (s *Store) seal(kind, id string, v any) ([]byte, error) {
 	}
 	return s.aead.Seal(nonce, nonce, b, []byte(kind+"/"+id)), nil
 }
-func (s *Store) open(kind, id string, b []byte, v any) error {
+func (s *Store) openPlain(kind, id string, b []byte) ([]byte, error) {
 	n := s.aead.NonceSize()
 	if len(b) < n {
-		return fmt.Errorf("corrupt encrypted record")
+		return nil, fmt.Errorf("corrupt encrypted record")
 	}
-	p, e := s.aead.Open(nil, b[:n], b[n:], []byte(kind+"/"+id))
+	return s.aead.Open(nil, b[:n], b[n:], []byte(kind+"/"+id))
+}
+func (s *Store) open(kind, id string, b []byte, v any) error {
+	p, e := s.openPlain(kind, id, b)
 	if e != nil {
 		return e
 	}
 	return json.Unmarshal(p, v)
+}
+
+// scanPlainTx streams decrypted raw JSON bytes for a single kind inside tx
+// without buffering all rows in memory or running json.Unmarshal on skipped rows.
+// Callers must not issue nested queries on tx inside fn; collect small matches first.
+func (s *Store) scanPlainTx(tx *sql.Tx, kind string, fn func(id string, plain []byte) (stop bool, err error)) error {
+	rows, err := tx.Query(`SELECT id, data FROM records WHERE kind=? ORDER BY id`, kind)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var b []byte
+		if err := rows.Scan(&id, &b); err != nil {
+			return err
+		}
+		plain, err := s.openPlain(kind, id, b)
+		if err != nil {
+			return err
+		}
+		stop, err := fn(id, plain)
+		if err != nil {
+			return err
+		}
+		if stop {
+			return nil
+		}
+	}
+	return rows.Err()
 }
 func (s *Store) State() (State, error) { return s.state() }
 func (s *Store) state() (State, error) {
@@ -554,60 +588,79 @@ func (s *Store) guardUserDeleteTx(tx *sql.Tx, id string) error {
 			}
 		}
 	}
-	budgets, err := s.listTx(tx, "admission-budgets")
-	if err != nil {
-		return err
-	}
-	for _, raw := range budgets {
+	idBytes := []byte(id)
+	if err := s.scanPlainTx(tx, "admission-budgets", func(_ string, raw []byte) (bool, error) {
+		if !bytes.Contains(raw, idBytes) {
+			return false, nil
+		}
 		var b admissionBudget
 		if err := json.Unmarshal(raw, &b); err != nil {
-			return err
+			return false, err
 		}
 		if b.AccountID == id {
-			return fmt.Errorf("user has dependent admission budget: %w", ErrConflict)
+			return true, fmt.Errorf("user has dependent admission budget: %w", ErrConflict)
 		}
-	}
-	leases, err := s.listTx(tx, "entry-admission-leases")
-	if err != nil {
+		return false, nil
+	}); err != nil {
 		return err
 	}
-	for _, raw := range leases {
+	if err := s.scanPlainTx(tx, "entry-admission-leases", func(_ string, raw []byte) (bool, error) {
+		if !bytes.Contains(raw, idBytes) {
+			return false, nil
+		}
 		var l admissionLease
 		if err := json.Unmarshal(raw, &l); err != nil {
-			return err
+			return false, err
 		}
 		if l.Binding.UserID == id {
-			return fmt.Errorf("user has dependent admission lease: %w", ErrConflict)
+			return true, fmt.Errorf("user has dependent admission lease: %w", ErrConflict)
 		}
-	}
-	bindings, err := s.listTx(tx, "entry-admission-bindings")
-	if err != nil {
+		return false, nil
+	}); err != nil {
 		return err
 	}
-	for _, raw := range bindings {
+	if err := s.scanPlainTx(tx, "entry-admission-bindings", func(_ string, raw []byte) (bool, error) {
+		if !bytes.Contains(raw, idBytes) {
+			return false, nil
+		}
 		var b EntryAdmissionBinding
 		if err := json.Unmarshal(raw, &b); err != nil {
-			return err
+			return false, err
 		}
 		if b.UserID == id {
-			return fmt.Errorf("user has dependent admission binding: %w", ErrConflict)
+			return true, fmt.Errorf("user has dependent admission binding: %w", ErrConflict)
 		}
+		return false, nil
+	}); err != nil {
+		return err
 	}
 	for _, depKind := range []string{"meter-bindings", "accounting-holds", "resets", "ledger"} {
-		raws, err := s.listTx(tx, depKind)
-		if err != nil {
-			return err
+		if depKind == "ledger" {
+			if ids, ok, err := s.usageHistoryLedgerIDsTx(tx, id); err != nil {
+				return err
+			} else if ok {
+				if len(ids) > 0 {
+					return fmt.Errorf("user has dependent ledger record: %w", ErrConflict)
+				}
+				continue
+			}
 		}
-		for _, raw := range raws {
+		if err := s.scanPlainTx(tx, depKind, func(_ string, raw []byte) (bool, error) {
+			if !bytes.Contains(raw, idBytes) {
+				return false, nil
+			}
 			var ref struct {
 				UserID string `json:"userId"`
 			}
 			if err := json.Unmarshal(raw, &ref); err != nil {
-				return err
+				return false, err
 			}
 			if ref.UserID == id {
-				return fmt.Errorf("user has dependent %s record: %w", depKind, ErrConflict)
+				return true, fmt.Errorf("user has dependent %s record: %w", depKind, ErrConflict)
 			}
+			return false, nil
+		}); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -668,31 +721,36 @@ func (s *Store) guardRouteDeleteTx(tx *sql.Tx, id string) error {
 			return fmt.Errorf("route is referenced by rate %s: %w", r.ID, ErrConflict)
 		}
 	}
-	budgets, err := s.listTx(tx, "admission-budgets")
-	if err != nil {
-		return err
-	}
-	for _, raw := range budgets {
+	routeBytes := []byte(id)
+	if err := s.scanPlainTx(tx, "admission-budgets", func(_ string, raw []byte) (bool, error) {
+		if !bytes.Contains(raw, routeBytes) {
+			return false, nil
+		}
 		var b admissionBudget
 		if err := json.Unmarshal(raw, &b); err != nil {
-			return err
+			return false, err
 		}
 		if b.RouteID == id {
-			return fmt.Errorf("route has dependent admission budget: %w", ErrConflict)
+			return true, fmt.Errorf("route has dependent admission budget: %w", ErrConflict)
 		}
-	}
-	leases, err := s.listTx(tx, "entry-admission-leases")
-	if err != nil {
+		return false, nil
+	}); err != nil {
 		return err
 	}
-	for _, raw := range leases {
+	if err := s.scanPlainTx(tx, "entry-admission-leases", func(_ string, raw []byte) (bool, error) {
+		if !bytes.Contains(raw, routeBytes) {
+			return false, nil
+		}
 		var l admissionLease
 		if err := json.Unmarshal(raw, &l); err != nil {
-			return err
+			return false, err
 		}
 		if l.Binding.RouteID == id {
-			return fmt.Errorf("route has dependent admission lease: %w", ErrConflict)
+			return true, fmt.Errorf("route has dependent admission lease: %w", ErrConflict)
 		}
+		return false, nil
+	}); err != nil {
+		return err
 	}
 	bindings, err := s.listTx(tx, "entry-admission-bindings")
 	if err != nil {

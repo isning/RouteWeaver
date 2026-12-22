@@ -2,6 +2,7 @@ package store
 
 import (
 	"crypto/rand"
+	"bytes"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -252,8 +253,30 @@ func (s *Store) guardBudgetPolicyUpdateAt(tx *sql.Tx, kind, id string, value any
 	if e != nil {
 		return e
 	}
-	budgets, e := s.listTx(tx, "admission-budgets")
-	if e != nil {
+	type openBudgetRef struct {
+		accountID string
+		routeID   string
+	}
+	seenOpen := map[string]bool{}
+	openRefs := []openBudgetRef{}
+	closedMarker := []byte(`"closed":true`)
+	if e = s.scanPlainTx(tx, "admission-budgets", func(_ string, raw []byte) (bool, error) {
+		if bytes.Contains(raw, closedMarker) {
+			return false, nil
+		}
+		var b admissionBudget
+		if err := json.Unmarshal(raw, &b); err != nil {
+			return false, err
+		}
+		if b.Closed || b.Finite && b.GrantedRaw == b.SettledRaw {
+			return false, nil
+		}
+		if !seenOpen[b.AccountID] {
+			seenOpen[b.AccountID] = true
+			openRefs = append(openRefs, openBudgetRef{accountID: b.AccountID, routeID: b.RouteID})
+		}
+		return false, nil
+	}); e != nil {
 		return e
 	}
 	type priorPolicy struct {
@@ -262,29 +285,17 @@ func (s *Store) guardBudgetPolicyUpdateAt(tx *sql.Tx, kind, id string, value any
 		route   string
 		rateBPS int64
 	}
-	prior := map[string]priorPolicy{}
-	for _, raw := range budgets {
-		var b admissionBudget
-		if e = json.Unmarshal(raw, &b); e != nil {
-			return e
-		}
-		if b.Closed || b.Finite && b.GrantedRaw == b.SettledRaw {
-			continue
-		}
-		// Limits and calendar are account-wide; evaluate once per affected
-		// account even when it has many outstanding logical-stream budgets.
-		if _, seen := prior[b.AccountID]; seen {
-			continue
-		}
-		effective, e := s.effectivePolicyTx(tx, b.AccountID, now)
+	prior := make(map[string]priorPolicy, len(openRefs))
+	for _, ref := range openRefs {
+		effective, e := s.effectivePolicyTx(tx, ref.accountID, now)
 		if e != nil {
 			return e
 		}
-		p, e := s.admissionBudgetPolicy(tx, EntryAdmissionBinding{UserID: b.AccountID, RouteID: b.RouteID}, now)
+		p, e := s.admissionBudgetPolicy(tx, EntryAdmissionBinding{UserID: ref.accountID, RouteID: ref.routeID}, now)
 		if e != nil {
 			return e
 		}
-		prior[b.AccountID] = priorPolicy{p, effective.Entitlement.Cycle, b.RouteID, effective.EntryRateBPS}
+		prior[ref.accountID] = priorPolicy{p, effective.Entitlement.Cycle, ref.routeID, effective.EntryRateBPS}
 	}
 	if e = s.putTx(tx, kind, id, value); e != nil {
 		return e

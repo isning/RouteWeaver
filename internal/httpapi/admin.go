@@ -242,6 +242,7 @@ func (h *server) registerAdmin(r chi.Router) {
 			return
 		}
 		h.s.Audit(current(r).Account.ID, "service.saved", v.ID)
+		h.ensureEntitledForwardingPathGrantsForUsers(current(r).Account.ID, nil)
 		writeJSON(w, 200, v)
 	}
 	r.Post("/services", savePlan)
@@ -257,41 +258,95 @@ func (h *server) registerAdmin(r chi.Router) {
 			storeError(w, err)
 			return
 		}
-		groupCount := 0
+		var refGroups []service.Group
 		if groupRaws, err := h.s.List("user-groups"); err == nil {
 			for _, raw := range groupRaws {
 				var g service.Group
 				if json.Unmarshal(raw, &g) == nil && g.ServiceID == id {
-					groupCount++
+					refGroups = append(refGroups, g)
 				}
 			}
 		}
-		userCount := 0
+		var refEntitlements []service.Entitlement
 		if entRaws, err := h.s.List("entitlements"); err == nil {
 			for _, raw := range entRaws {
 				var ent service.Entitlement
 				if json.Unmarshal(raw, &ent) == nil && ent.ServiceID == id {
-					userCount++
+					refEntitlements = append(refEntitlements, ent)
 				}
 			}
 		}
+		groupCount := len(refGroups)
+		userCount := len(refEntitlements)
+		reassignTo := strings.TrimSpace(r.URL.Query().Get("reassignTo"))
+		detachUsers := r.URL.Query().Get("detachUsers") == "true"
 		if groupCount > 0 || userCount > 0 {
-			var refs []string
-			if groupCount > 0 {
-				refs = append(refs, fmt.Sprintf("%d 个用户组", groupCount))
+			if reassignTo != "" {
+				if !domain.ValidID(reassignTo) || reassignTo == id {
+					fail(w, http.StatusBadRequest, "目标服务方案无效")
+					return
+				}
+				var target service.Plan
+				if err := h.s.Get("services", reassignTo, &target); err != nil {
+					if errors.Is(err, store.ErrNotFound) {
+						fail(w, http.StatusBadRequest, "目标服务方案不存在")
+						return
+					}
+					storeError(w, err)
+					return
+				}
+				for _, g := range refGroups {
+					g.ServiceID = reassignTo
+					if err := h.s.Put("user-groups", g.ID, g); err != nil {
+						storeError(w, err)
+						return
+					}
+				}
+				for _, ent := range refEntitlements {
+					ent.ServiceID = reassignTo
+					if err := h.s.Put("entitlements", ent.UserID, ent); err != nil {
+						storeError(w, err)
+						return
+					}
+				}
+			} else if detachUsers && groupCount == 0 {
+				for _, ent := range refEntitlements {
+					ent.ServiceID = ""
+					if err := h.s.Put("entitlements", ent.UserID, ent); err != nil {
+						storeError(w, err)
+						return
+					}
+				}
+			} else {
+				var refs []string
+				if groupCount > 0 {
+					refs = append(refs, fmt.Sprintf("%d 个用户组", groupCount))
+				}
+				if userCount > 0 {
+					refs = append(refs, fmt.Sprintf("%d 位用户", userCount))
+				}
+				writeJSON(w, http.StatusConflict, map[string]any{
+					"detail":     fmt.Sprintf("该服务方案仍被 %s 引用，请先解除关联后再删除", strings.Join(refs, "、")),
+					"code":       "SERVICE_IN_USE",
+					"groupCount": groupCount,
+					"userCount":  userCount,
+				})
+				return
 			}
-			if userCount > 0 {
-				refs = append(refs, fmt.Sprintf("%d 位用户", userCount))
-			}
-			fail(w, http.StatusConflict, fmt.Sprintf("该服务方案仍被 %s 引用，请先解除关联后再删除", strings.Join(refs, "、")))
-			return
 		}
 		if err := h.s.Remove("services", id); err != nil {
 			storeError(w, err)
 			return
 		}
 		_ = h.s.Audit(current(r).Account.ID, "service.deleted", id)
-		writeJSON(w, 200, map[string]any{"deleted": true, "id": id})
+		writeJSON(w, 200, map[string]any{
+			"deleted":       true,
+			"id":            id,
+			"reassignedTo":  reassignTo,
+			"detachedUsers": detachUsers && groupCount == 0 && userCount > 0,
+			"updatedGroups": groupCount,
+			"updatedUsers":  userCount,
+		})
 	})
 	r.Get("/settings", func(w http.ResponseWriter, r *http.Request) {
 		v := Settings{Name: "RouteWeaver", Timezone: "UTC+8", Registration: "invite"}
@@ -441,6 +496,7 @@ func (h *server) registerAdmin(r chi.Router) {
 			storeError(w, err)
 			return
 		}
+		h.ensureEntitledForwardingPathGrantsForUsers(current(r).Account.ID, input.UserIDs)
 		writeJSON(w, http.StatusOK, batchUserUpdateResponse{Users: len(input.UserIDs)})
 	})
 	r.Post("/users/batch-limit-override", func(w http.ResponseWriter, r *http.Request) {
@@ -528,6 +584,7 @@ func (h *server) registerAdmin(r chi.Router) {
 			return
 		}
 		h.s.Audit(current(r).Account.ID, "entitlement.saved", id)
+		h.ensureEntitledForwardingPathGrantsForUsers(current(r).Account.ID, []string{id})
 		writeJSON(w, 200, v)
 	})
 	r.Post("/users/batch-reset", func(w http.ResponseWriter, r *http.Request) {

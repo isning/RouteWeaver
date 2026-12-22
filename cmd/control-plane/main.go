@@ -339,7 +339,7 @@ func run() error {
 	} else {
 		resolvedAgentDistDir = discoverAgentDistDir()
 	}
-	apiOptions := httpapi.Options{XrayGeoData: geoData, SubscriptionOnlyDedicated: *subscriptionOnlyDedicated, SubscriptionPublicOrigin: feedOrigin, IPMetadata: ipMetadata, OIDC: oidcProvider, TrustedProxyCIDRs: proxyCIDRs, PublicOrigin: publicOrigin, AdminToken: adminToken, UIDir: *uiDir, AgentDistDir: resolvedAgentDistDir, SecureCookies: panelOptions.cert != "", BackupRestoreDir: restoreDir, BackupRestoreKey: key, BackupLimits: backupLimits, BackupScheduleDir: *backupScheduleDir}
+	apiOptions := httpapi.Options{XrayGeoData: geoData, SubscriptionOnlyDedicated: *subscriptionOnlyDedicated, SubscriptionPublicOrigin: feedOrigin, IPMetadata: ipMetadata, OIDC: oidcProvider, TrustedProxyCIDRs: proxyCIDRs, PublicOrigin: publicOrigin, AdminToken: adminToken, UIDir: *uiDir, AgentDistDir: resolvedAgentDistDir, SecureCookies: panelOptions.cert != "", BackupRestoreDir: restoreDir, BackupRestoreKey: key, BackupLimits: backupLimits, BackupScheduleDir: *backupScheduleDir, AsyncRollout: true}
 	if ipUpdater != nil {
 		apiOptions.IPMetadata = ipUpdater
 		apiOptions.RequestIPMetadataRefresh = ipUpdater.RequestRefresh
@@ -415,6 +415,7 @@ func run() error {
 		defer close(coreCleanupDone)
 		ticker := time.NewTicker(time.Minute)
 		defer ticker.Stop()
+		opPruneTick := 0
 		for {
 			cleanupCtx, cleanupCancel := context.WithTimeout(coreCleanupCtx, 5*time.Second)
 			if err := s.PruneNodeResourceHistories(cleanupCtx, time.Now().UTC()); err != nil && coreCleanupCtx.Err() == nil {
@@ -427,6 +428,18 @@ func run() error {
 			if err := s.PruneCoreDiagnostics(time.Now().UTC()); err != nil {
 				log.Print("Core diagnostic retention cleanup failed")
 			}
+			if opPruneTick%10 == 0 {
+				opCtx, opCancel := context.WithTimeout(coreCleanupCtx, 60*time.Second)
+				stats, err := s.PruneOperationalHistory(opCtx, time.Now().UTC(), 2*time.Hour, 500)
+				opCancel()
+				if err != nil && coreCleanupCtx.Err() == nil {
+					log.Printf("Operational history retention cleanup warning: %v (pruned so far: leases=%d budgets=%d inbox=%d)", err, stats.LeasesDeleted, stats.BudgetsDeleted, stats.InboxDeleted)
+					opPruneTick = -1 // continue draining on next minute tick
+				} else if stats.Total() > 0 {
+					log.Printf("Operational history pruned: leases=%d budgets=%d inbox=%d", stats.LeasesDeleted, stats.BudgetsDeleted, stats.InboxDeleted)
+				}
+			}
+			opPruneTick++
 			select {
 			case <-coreCleanupCtx.Done():
 				return

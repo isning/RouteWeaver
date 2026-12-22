@@ -53,7 +53,7 @@ func (s *Store) visitInsightLedgerWindowTx(ctx context.Context, tx *sql.Tx, user
 			return e
 		}
 		count++
-		if count > insightsRowLimit {
+		if count > int64(insightsRowLimit) {
 			rows.Close()
 			return ErrInsightsUnavailable
 		}
@@ -66,7 +66,7 @@ func (s *Store) visitInsightLedgerWindowTx(ctx context.Context, tx *sql.Tx, user
 			return e
 		}
 		readBytes += len(raw)
-		if readBytes > 8*1024*1024 {
+		if readBytes > insightsReadBytesLimit {
 			rows.Close()
 			return ErrInsightsUnavailable
 		}

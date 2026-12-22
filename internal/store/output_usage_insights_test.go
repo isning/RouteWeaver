@@ -100,6 +100,9 @@ func TestOutputUsageInsightsMalformedAttributionAndOverflowAreUnavailable(t *tes
 	}
 }
 func TestOutputUsageInsightsRejectsOverCapacityWithoutPartialTotals(t *testing.T) {
+	oldRowLimit, oldByteLimit := insightsRowLimit, insightsReadBytesLimit
+	insightsRowLimit, insightsReadBytesLimit = 10000, 8*1024*1024
+	defer func() { insightsRowLimit, insightsReadBytesLimit = oldRowLimit, oldByteLimit }()
 	s, _, now := attributionFixture(t)
 	tx, e := s.beginWriteTx()
 	if e != nil {
@@ -125,6 +128,9 @@ func TestOutputUsageInsightsRejectsOverCapacityWithoutPartialTotals(t *testing.T
 }
 
 func TestOutputUsageInsightsRejectsRecordAndTotalByteCaps(t *testing.T) {
+	oldRowLimit, oldByteLimit := insightsRowLimit, insightsReadBytesLimit
+	insightsRowLimit, insightsReadBytesLimit = 10000, 8*1024*1024
+	defer func() { insightsRowLimit, insightsReadBytesLimit = oldRowLimit, oldByteLimit }()
 	for _, scenario := range []string{"record", "total"} {
 		t.Run(scenario, func(t *testing.T) {
 			s, _, now := attributionFixture(t)

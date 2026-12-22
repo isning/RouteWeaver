@@ -508,22 +508,22 @@ export function DataTable<T extends object>({
           正在加载…
         </p>
       )}
+      {hasSummary && (
+        <div
+          id={summaryId}
+          className="px-0.5 text-xs text-muted-foreground"
+        >
+          {tableSummary}
+        </div>
+      )}
       <div
-        className="overflow-hidden rounded-lg border bg-card shadow-[0_1px_2px_0_rgb(0_0_0/0.03)] [&>[data-slot=table-container]]:max-h-[var(--table-max-height)] [&>[data-slot=table-container]]:focus-visible:outline-2 [&>[data-slot=table-container]]:focus-visible:-outline-offset-2 [&>[data-slot=table-container]]:focus-visible:outline-ring"
+        className="overflow-hidden rounded-lg border border-border/80 bg-card [&>[data-slot=table-container]]:max-h-[var(--table-max-height)] [&>[data-slot=table-container]]:focus-visible:outline-2 [&>[data-slot=table-container]]:focus-visible:-outline-offset-2 [&>[data-slot=table-container]]:focus-visible:outline-ring"
         style={
           maxHeight
             ? ({ "--table-max-height": `${maxHeight}px` } as CSSProperties)
             : undefined
         }
       >
-        {hasSummary && (
-          <div
-            id={summaryId}
-            className="border-b px-4 py-2.5 text-sm text-muted-foreground"
-          >
-            {tableSummary}
-          </div>
-        )}
         <Table
           style={minWidth ? { minWidth } : undefined}
           aria-describedby={hasSummary ? summaryId : undefined}
@@ -536,7 +536,7 @@ export function DataTable<T extends object>({
         >
           <TableHeader
             className={
-              sticky || maxHeight ? "sticky top-0 z-20 bg-muted" : "bg-muted"
+              sticky || maxHeight ? "sticky top-0 z-20 border-b bg-muted/90 backdrop-blur-xs" : "border-b bg-muted/35"
             }
           >
             {table.getHeaderGroups().map((group) => (

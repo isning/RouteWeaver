@@ -54,7 +54,7 @@ func (h *server) resolveComparisonEntry(owner, id string, reader *platformCompar
 }
 
 func smallPlatformComparison(output Output, p Profile) bool {
-	return smallAttributionShape(output, p) && len(p.PlatformEntryIDs) > 0 && len(p.PlatformEntryIDs) <= 8 && len(p.SourceIDs) <= 16 && len(p.IR.Resources) <= 4 && len(p.IR.Endpoints) <= 32 && len(p.IR.Groups) <= 8 && len(p.IR.Rules) <= 32 && (p.IR.NativeOverride == nil || (p.IR.NativeOverride.Format == "json" && len(p.IR.NativeOverride.Content) <= 4096))
+	return smallAttributionShape(output, p) && len(p.PlatformEntryIDs) > 0 && len(p.PlatformEntryIDs) <= 8 && len(p.SourceIDs) <= 16 && len(p.IR.Resources) <= 4 && len(p.IR.Endpoints) <= 32 && len(p.IR.Groups) <= 8 && len(p.IR.Rules) <= 32 && (p.IR.NativeOverride == nil || (p.IR.NativeOverride.Format == "json" && len(p.IR.NativeOverride.Content) <= 4096)) && len(p.IR.NativeOverrides) == 0
 }
 
 func (h *server) compareSmallPlatformDraft(ctx context.Context, owner string, output Output, budget *int) map[string]string {

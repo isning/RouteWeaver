@@ -434,8 +434,13 @@ func registerSubscriptionManagementSpecs(spec *huma.OpenAPI, content func(any) m
 		EncodedLinksURL string `json:"encodedLinksURL,omitempty"`
 		HappURL         string `json:"happURL,omitempty"`
 		XrayURL         string `json:"xrayURL,omitempty"`
-		MihomoURL       string `json:"mihomoURL,omitempty"`
-		SingBoxURL      string `json:"singBoxURL,omitempty"`
+		MihomoURL            string `json:"mihomoURL,omitempty"`
+		SingBoxURL           string `json:"singBoxURL,omitempty"`
+		SurgeURL             string `json:"surgeURL,omitempty"`
+		LoonURL              string `json:"loonURL,omitempty"`
+		QuanXURL             string `json:"quanxURL,omitempty"`
+		ShadowrocketURL      string `json:"shadowrocketURL,omitempty"`
+		ShadowrocketLinksURL string `json:"shadowrocketLinksURL,omitempty"`
 	}
 	type outputCreationRequest struct {
 		ID            string             `json:"id"`

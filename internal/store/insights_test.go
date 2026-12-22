@@ -110,6 +110,9 @@ func TestInsightsTimeIndexAndAdmissionAvailability(t *testing.T) {
 }
 
 func TestInsightsLargeHistoricalWindowAndLeaseProjection(t *testing.T) {
+	oldRowLimit, oldByteLimit := insightsRowLimit, insightsReadBytesLimit
+	insightsRowLimit, insightsReadBytesLimit = 10000, 8*1024*1024
+	defer func() { insightsRowLimit, insightsReadBytesLimit = oldRowLimit, oldByteLimit }()
 	s, now := rebuildFixture(t)
 	tx, e := s.db.Begin()
 	if e != nil {

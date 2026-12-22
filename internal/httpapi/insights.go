@@ -47,7 +47,7 @@ func (h *server) myInsights(w http.ResponseWriter, r *http.Request) {
 	}
 	user := current(r).Account.ID
 	now := time.Now().UTC()
-	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	usage, policy, cycle, e := h.s.UserInsightsContext(ctx, user, now, days)
 	if e != nil {

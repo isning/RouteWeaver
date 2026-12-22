@@ -206,7 +206,7 @@ it("shows current-account overview and navigates to an unpublished configuration
   fireEvent.click(screen.getByRole("button", { name: "管理全部订阅" }));
   expect(location.hash).toBe("#subscriptions");
   expect(screen.getByText("用量暂不可用，以下不按用量排序。")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "重试订阅用量" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "重试加载订阅用量" })).toBeTruthy();
 });
 it("does not invent zero online IPs or daily usage when the bounded query fails", async () => {
   mount(true);

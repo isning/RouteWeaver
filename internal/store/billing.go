@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"database/sql"
@@ -81,18 +82,21 @@ func (s *Store) SetRate(v service.Rate) error {
 			return fmt.Errorf("duplicate effective boundary")
 		}
 	}
-	budgets, e := s.listTx(tx, "admission-budgets")
-	if e != nil {
-		return e
-	}
-	for _, raw := range budgets {
+	closedMarker := []byte(`"closed":true`)
+	if e = s.scanPlainTx(tx, "admission-budgets", func(_ string, raw []byte) (bool, error) {
+		if bytes.Contains(raw, closedMarker) {
+			return false, nil
+		}
 		var budget admissionBudget
-		if e = json.Unmarshal(raw, &budget); e != nil {
-			return e
+		if err := json.Unmarshal(raw, &budget); err != nil {
+			return false, err
 		}
 		if !budget.Closed && budget.RouteID == v.RouteID && v.EffectiveAt.Before(budget.ExpiresAt) {
-			return fmt.Errorf("rate boundary overlaps an issued byte budget; schedule after its expiry or settle active presences first")
+			return true, fmt.Errorf("rate boundary overlaps an issued byte budget; schedule after its expiry or settle active presences first")
 		}
+		return false, nil
+	}); e != nil {
+		return e
 	}
 	if e = s.putTx(tx, "rates", v.ID, v); e != nil {
 		return e
@@ -509,18 +513,21 @@ func (s *Store) resetUsageTx(tx *sql.Tx, ids []string, reason string, at time.Ti
 		}
 		selected[id] = true
 	}
-	budgets, err := s.listTx(tx, "admission-budgets")
-	if err != nil {
-		return err
-	}
-	for _, raw := range budgets {
+	closedMarker := []byte(`"closed":true`)
+	if err := s.scanPlainTx(tx, "admission-budgets", func(_ string, raw []byte) (bool, error) {
+		if bytes.Contains(raw, closedMarker) {
+			return false, nil
+		}
 		var budget admissionBudget
 		if err := json.Unmarshal(raw, &budget); err != nil {
-			return err
+			return false, err
 		}
 		if !budget.Closed && selected[budget.AccountID] && (!budget.Finite || budget.GrantedRaw > budget.SettledRaw) {
-			return fmt.Errorf("settle active or unresolved byte budgets before a manual reset")
+			return true, fmt.Errorf("settle active or unresolved byte budgets before a manual reset")
 		}
+		return false, nil
+	}); err != nil {
+		return err
 	}
 	resetID := fmt.Sprint(at.UnixNano())
 	for _, id := range ids {

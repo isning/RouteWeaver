@@ -3,7 +3,9 @@ package httpapi
 import (
 	"crypto/rand"
 	"encoding/base64"
+	"bytes"
 	"encoding/json"
+	"log"
 	"errors"
 	"fmt"
 	"net/http"
@@ -1299,17 +1301,45 @@ func (h *server) saveForwardingPathPrincipalBatch(w http.ResponseWriter, r *http
 // provisionForwardingPathPrincipals provisions per-user credentials and multi-hop
 // transit bindings directly onto standalone ForwardingPath record(s) and tenant
 // platform-entries without coupling them to a monolithic ServerDeployment.
+type captureResponseWriter struct {
+	header http.Header
+	status int
+	body   bytes.Buffer
+}
+
+func (c *captureResponseWriter) Header() http.Header {
+	if c.header == nil {
+		c.header = http.Header{}
+	}
+	return c.header
+}
+
+func (c *captureResponseWriter) Write(p []byte) (int, error) {
+	if c.status == 0 {
+		c.status = http.StatusOK
+	}
+	return c.body.Write(p)
+}
+
+func (c *captureResponseWriter) WriteHeader(code int) {
+	c.status = code
+}
+
 func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *http.Request, pathIDs []string, inputs []publishedPrincipalInput, batch bool) {
+	h.provisionForwardingPathPrincipalsWithActor(w, current(r).Account.ID, pathIDs, inputs, batch)
+}
+
+func (h *server) provisionForwardingPathPrincipalsWithActor(w http.ResponseWriter, actorID string, pathIDs []string, inputs []publishedPrincipalInput, batch bool) []string {
 	for _, in := range inputs {
 		if !domain.ValidID(in.AccountID) || !domain.ValidID(in.CredentialVersion) {
 			fail(w, 400, "account and new credential version required")
-			return
+			return nil
 		}
 	}
 	hosts, instances, endpoints, hostRaws, instanceRaws, endpointRaws, err := h.loadPathInventoryMapsWithRaws()
 	if err != nil {
 		storeError(w, err)
-		return
+		return nil
 	}
 	// Index existing principal credential keys per endpoint across all saved
 	// forwarding paths so shared-listener paths never issue or accept colliding
@@ -1317,7 +1347,7 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 	existingPathRaws, err := h.s.List("forwarding-paths")
 	if err != nil {
 		storeError(w, err)
-		return
+		return nil
 	}
 	usedCredOwners := map[string]map[string]string{} // endpointId -> credKey -> "pathId\x00subjectId"
 	siblingRawByID := map[string]json.RawMessage{}
@@ -1335,7 +1365,7 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 		var other domain.ForwardingPath
 		if err := json.Unmarshal(pRaw, &other); err != nil {
 			storeError(w, err)
-			return
+			return nil
 		}
 		if other.ID == "" {
 			continue
@@ -1360,12 +1390,12 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 	nodes, err := h.loadNodeMap()
 	if err != nil {
 		storeError(w, err)
-		return
+		return nil
 	}
 	rates, err := h.s.Rates()
 	if err != nil {
 		storeError(w, err)
-		return
+		return nil
 	}
 
 	var compares []store.RecordCompare
@@ -1380,12 +1410,12 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 		raw, ok := siblingRawByID[pathID]
 		if !ok {
 			storeError(w, store.ErrNotFound)
-			return
+			return nil
 		}
 		var fp domain.ForwardingPath
 		if err := json.Unmarshal(raw, &fp); err != nil {
 			storeError(w, err)
-			return
+			return nil
 		}
 		compares = append(compares, store.RecordCompare{Kind: "forwarding-paths", ID: fp.ID, Expected: raw})
 
@@ -1396,25 +1426,25 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 			ep, ok := endpoints[eid]
 			if !ok {
 				fail(w, 422, fmt.Sprintf("监听端点 %s 不存在", eid))
-				return
+				return nil
 			}
 			epList = append(epList, ep)
 		}
 		if len(epList) == 0 {
 			fail(w, 422, "转发路径缺少入口监听端点")
-			return
+			return nil
 		}
 		entryEP := epList[0]
 		entryInst, ok := instances[entryEP.InstanceID]
 		if !ok {
 			fail(w, 422, "入口核心实例不存在")
-			return
+			return nil
 		}
 		managedXray := entryInst.AdapterID == render.ServerAdapterManagedXray && entryInst.Version == render.ManagedXrayVersion
 		managedSingBox := entryInst.AdapterID == render.ServerAdapterManagedSingBox && entryInst.Version == render.ManagedSingBoxVersion
 		if !managedXray && !managedSingBox {
 			fail(w, 422, "此核心不支持平台用户凭据")
-			return
+			return nil
 		}
 		proto := entryEP.Connection.Protocol
 		needsUUID, needsPassword := domain.PrincipalCredentialFields(proto)
@@ -1426,7 +1456,7 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 		}
 		if entryEP.Authentication != "principals" || !slices.Contains(supported, proto) || (!needsUUID && !needsPassword) {
 			fail(w, 422, "请先为入口监听启用受支持的按用户分配凭据协议")
-			return
+			return nil
 		}
 
 		// Record originally persisted hop-owned connector IDs so global Node
@@ -1454,7 +1484,7 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 		synthesized, err := synthesizePathPrograms(fp, instances, endpoints, hosts, nodes)
 		if err != nil {
 			fail(w, 422, err.Error())
-			return
+			return nil
 		}
 		tempIR := domain.ServerDeploymentIR{
 			SchemaVersion:    "1.0",
@@ -1474,11 +1504,11 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 			overview, err := h.overview(in.AccountID, now)
 			if err != nil {
 				storeError(w, err)
-				return
+				return nil
 			}
 			if overview.Status != "active" {
 				fail(w, 403, "account service is not active")
-				return
+				return nil
 			}
 			allowed := false
 			for _, v := range overview.Routes {
@@ -1486,7 +1516,7 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 			}
 			if !allowed {
 				fail(w, 403, "forwarding path is not assigned to this account")
-				return
+				return nil
 			}
 			if !batch && in.EntryID == "" {
 				if existingEntries, lErr := h.s.TenantList(in.AccountID, "platform-entries"); lErr == nil {
@@ -1507,7 +1537,7 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 			}
 			if err := ensureID(&in.EntryID); err != nil {
 				storeError(w, err)
-				return
+				return nil
 			}
 			tenantKind := store.TenantKind(in.AccountID, "platform-entries")
 			var previousRaw json.RawMessage
@@ -1516,38 +1546,38 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 			if err := h.s.Get(tenantKind, in.EntryID, &previousRaw); err == nil {
 				if batch {
 					fail(w, 409, "batch request has already been used")
-					return
+					return nil
 				}
 				expected = previousRaw
 				if err := json.Unmarshal(previousRaw, &previous); err != nil {
 					storeError(w, err)
-					return
+					return nil
 				}
 				if previous.OutputID != "" {
 					fail(w, 409, "independently metered credentials must be managed through their output lifecycle")
-					return
+					return nil
 				}
 				if previous.PublishedRouteID == "" || previous.RouteID != route.ID {
 					fail(w, 409, "entry identity belongs to a different route or authentication workflow")
-					return
+					return nil
 				}
 				if previous.CredentialVersion == in.CredentialVersion {
 					fail(w, 409, "credential version must change when rotating credentials")
-					return
+					return nil
 				}
 			} else if !errors.Is(err, store.ErrNotFound) {
 				storeError(w, err)
-				return
+				return nil
 			}
 			versionKind := store.TenantKind(in.AccountID, "entry-versions")
 			versionID := in.EntryID + ":" + in.CredentialVersion
 			var versionMarker string
 			if err := h.s.Get(versionKind, versionID, &versionMarker); err == nil {
 				fail(w, 409, "credential version has already been used")
-				return
+				return nil
 			} else if !errors.Is(err, store.ErrNotFound) {
 				storeError(w, err)
-				return
+				return nil
 			}
 
 			cred := in.Credential
@@ -1555,7 +1585,7 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 				b := make([]byte, 16)
 				if _, err := rand.Read(b); err != nil {
 					fail(w, 500, "cannot generate credential")
-					return
+					return nil
 				}
 				b[6] = (b[6] & 0x0f) | 0x40
 				b[8] = (b[8] & 0x3f) | 0x80
@@ -1566,14 +1596,14 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 					key := make([]byte, size)
 					if _, err := rand.Read(key); err != nil {
 						fail(w, 500, "cannot generate credential")
-						return
+						return nil
 					}
 					cred.Password = base64.StdEncoding.EncodeToString(key)
 				} else {
 					token, err := auth.Token()
 					if err != nil {
 						fail(w, 500, "cannot generate credential")
-						return
+						return nil
 					}
 					cred.Password = token
 				}
@@ -1581,7 +1611,7 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 			tok, err := auth.Token()
 			if err != nil {
 				fail(w, 500, "cannot generate subject id")
-				return
+				return nil
 			}
 			subjectID := "sub_" + tok
 			if domain.PrincipalUsesUsername(proto) && cred.Username == "" {
@@ -1591,20 +1621,20 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 			var issuedSubject string
 			if issuedCredSeen[issuedCredentialID] != "" {
 				fail(w, 409, "此监听端点上已存在相同的用户凭据，请更换凭据或留空由系统自动生成")
-				return
+				return nil
 			}
 			if err := h.s.Get("issued-principal-credentials", issuedCredentialID, &issuedSubject); err == nil {
 				fail(w, 409, "credential has already been used; generate a fresh credential instead of reviving it")
-				return
+				return nil
 			} else if !errors.Is(err, store.ErrNotFound) {
 				storeError(w, err)
-				return
+				return nil
 			}
 			selfOwnerKey := fp.ID + "\x00" + subjectID
 			if entryCredKey := principalCredentialIdentityKey(proto, cred); entryCredKey != "" {
 				if priorOwner, taken := usedCredOwners[entryEP.ID][entryCredKey]; taken && priorOwner != selfOwnerKey {
 					fail(w, 409, "此监听端点上已存在相同的用户凭据，请更换凭据或留空由系统自动生成")
-					return
+					return nil
 				}
 				recordCredOwner(entryEP.ID, entryCredKey, selfOwnerKey)
 			}
@@ -1624,7 +1654,7 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 			clientConn, err := domain.PublicPrincipalConnectionForPrograms(route, entryEP, tempIR.Programs, principal)
 			if err != nil {
 				fail(w, 422, err.Error())
-				return
+				return nil
 			}
 
 			// Provision per-user transit credentials when this is a multi-hop path.
@@ -1635,12 +1665,12 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 				entryAction, err := resolveForwardingPathTransitEntryAction(tempIR, epList, subjectID, defaultAction)
 				if err != nil {
 					fail(w, 422, err.Error())
-					return
+					return nil
 				}
 				action, bindings, issued, err := h.provisionPublishedTransit(&tempIR, route, epList, principal, entryAction)
 				if err != nil {
 					fail(w, 422, err.Error())
-					return
+					return nil
 				}
 				// Ensure the final managed hop's transit principal follows that hop's
 				// own DefaultAction (e.g., direct or external outbound node).
@@ -1662,7 +1692,7 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 						if tKey := principalCredentialIdentityKey(tEP.Connection.Protocol, rec.Credential); tKey != "" {
 							if priorOwner, taken := usedCredOwners[tEP.ID][tKey]; taken && priorOwner != selfOwnerKey {
 								fail(w, 409, "中转监听端点上生成的用户凭据发生冲突，请重试")
-								return
+								return nil
 							}
 							recordCredOwner(tEP.ID, tKey, selfOwnerKey)
 						}
@@ -1678,13 +1708,13 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 				childRaws, err := h.s.List(tenantKind)
 				if err != nil {
 					storeError(w, err)
-					return
+					return nil
 				}
 				for _, childRaw := range childRaws {
 					var child PublicEntryGrant
 					if err := json.Unmarshal(childRaw, &child); err != nil {
 						storeError(w, err)
-						return
+						return nil
 					}
 					if child.OutputID == "" || child.Revoked || child.ParentGrantID != in.EntryID || child.RouteID != route.ID {
 						continue
@@ -1738,7 +1768,7 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 			bindingRecord, err := store.EntryAdmissionBindingRecord(binding)
 			if err != nil {
 				storeError(w, err)
-				return
+				return nil
 			}
 			rateID := ""
 			rateAt := time.Time{}
@@ -1764,7 +1794,7 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 			meterRecord, err := store.MeterBindingRecord(meter)
 			if err != nil {
 				storeError(w, err)
-				return
+				return nil
 			}
 			compares = append(compares,
 				store.RecordCompare{Kind: tenantKind, ID: grant.ID, Expected: expected},
@@ -1794,17 +1824,17 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 					if seenSub := issuedCredSeen[transitID]; seenSub != "" {
 						if seenSub != principal.SubjectID {
 							fail(w, 409, "中转监听端点上生成的用户凭据发生冲突，请重试")
-							return
+							return nil
 						}
 						continue
 					}
 					var previousTransitSubject string
 					if err := h.s.Get("issued-principal-credentials", transitID, &previousTransitSubject); err == nil {
 						fail(w, 409, "generated transit credential was already used; issue a new route credential")
-						return
+						return nil
 					} else if !errors.Is(err, store.ErrNotFound) {
 						storeError(w, err)
-						return
+						return nil
 					}
 					issuedCredSeen[transitID] = principal.SubjectID
 					compares = append(compares, store.RecordCompare{Kind: "issued-principal-credentials", ID: transitID, Expected: nil})
@@ -1827,7 +1857,7 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 				transitBindingRecord, err := store.EntryAdmissionBindingRecord(transitBinding)
 				if err != nil {
 					storeError(w, err)
-					return
+					return nil
 				}
 				compares = append(compares, store.RecordCompare{Kind: transitBindingRecord.Kind, ID: transitBindingRecord.ID, Expected: nil})
 				writes = append(writes, transitBindingRecord)
@@ -1890,7 +1920,7 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 				expectedRoute = existingRouteRaw
 			} else if !errors.Is(err, store.ErrNotFound) {
 				storeError(w, err)
-				return
+				return nil
 			}
 			compares = append(compares, store.RecordCompare{Kind: "published-routes", ID: fp.ID, Expected: expectedRoute})
 			writes = append(writes, store.RecordWrite{Kind: "published-routes", ID: fp.ID, Value: fp.ToPublishedRoute()})
@@ -1917,7 +1947,7 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 			epRaw, ok := endpointRaws[epID]
 			if !ok {
 				storeError(w, store.ErrNotFound)
-				return
+				return nil
 			}
 			fencedCompare[k] = true
 			compares = append(compares, store.RecordCompare{Kind: "managed-endpoints", ID: epID, Expected: epRaw})
@@ -1932,7 +1962,7 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 				instRaw, ok := instanceRaws[ep.InstanceID]
 				if !ok {
 					storeError(w, store.ErrNotFound)
-					return
+					return nil
 				}
 				fencedCompare[ik] = true
 				compares = append(compares, store.RecordCompare{Kind: "core-instances", ID: ep.InstanceID, Expected: instRaw})
@@ -1943,7 +1973,7 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 					hostRaw, ok := hostRaws[inst.HostID]
 					if !ok {
 						storeError(w, store.ErrNotFound)
-						return
+						return nil
 					}
 					fencedCompare[hk] = true
 					compares = append(compares, store.RecordCompare{Kind: "hosts", ID: inst.HostID, Expected: hostRaw})
@@ -1985,25 +2015,159 @@ func (h *server) provisionForwardingPathPrincipals(w http.ResponseWriter, r *htt
 	auditID, err := auth.Token()
 	if err != nil {
 		fail(w, http.StatusServiceUnavailable, "required audit unavailable")
-		return
+		return nil
 	}
 	compares = append(compares, store.RecordCompare{Kind: "audit", ID: auditID, Expected: nil})
 	writes = append(writes, store.RecordWrite{Kind: "audit", ID: auditID, Value: store.AuditEvent{
 		ID:       auditID,
-		ActorID:  current(r).Account.ID,
+		ActorID:  actorID,
 		Action:   "forwarding-path.principals.provisioned",
 		TargetID: strings.Join(pathIDs, ","),
 		At:       now,
 	}})
 	if err := h.s.CompareServicePolicyAndPutRecords(fence, compares, sets, writes); err != nil {
 		storeError(w, err)
-		return
+		return nil
+	}
+	affectedInstances := make([]string, 0, len(affectedEndpointSet))
+	seenInst := map[string]bool{}
+	for epID := range affectedEndpointSet {
+		if ep, ok := endpoints[epID]; ok && ep.InstanceID != "" && !seenInst[ep.InstanceID] {
+			seenInst[ep.InstanceID] = true
+			affectedInstances = append(affectedInstances, ep.InstanceID)
+		}
 	}
 	if batch {
 		writeJSON(w, 201, publishedPrincipalBatchResponse{Entries: results})
-		return
+		return affectedInstances
 	}
 	writeJSON(w, 201, results[0])
+	return affectedInstances
+}
+
+// ensureEntitledForwardingPathGrantsForUsers best-effort provisions base
+// PublicEntryGrant records for enabled forwarding paths that each active user
+// is entitled to via their effective policy (service plan / user group / custom
+// routes) but does not yet have a base grant for.
+func (h *server) ensureEntitledForwardingPathGrantsForUsers(actorID string, userIDs []string) {
+	pathRaws, err := h.s.List("forwarding-paths")
+	if err != nil || len(pathRaws) == 0 {
+		return
+	}
+	endpoints := map[string]domain.ManagedEndpoint{}
+	if epRaws, epErr := h.s.List("managed-endpoints"); epErr == nil {
+		for _, raw := range epRaws {
+			var ep domain.ManagedEndpoint
+			if json.Unmarshal(raw, &ep) == nil && ep.ID != "" {
+				endpoints[ep.ID] = ep
+			}
+		}
+	}
+	enabledPaths := map[string]bool{}
+	allEnabledInstances := map[string]bool{}
+	for _, raw := range pathRaws {
+		var fp domain.ForwardingPath
+		if json.Unmarshal(raw, &fp) == nil && fp.ID != "" && fp.Enabled {
+			enabledPaths[fp.ID] = true
+			for _, hop := range fp.Hops {
+				if hop.Kind == domain.PublishedHopManaged && hop.EndpointID != "" {
+					if ep, ok := endpoints[hop.EndpointID]; ok && ep.InstanceID != "" {
+						allEnabledInstances[ep.InstanceID] = true
+					}
+				}
+			}
+		}
+	}
+	if len(enabledPaths) == 0 {
+		return
+	}
+	if len(userIDs) == 0 {
+		userRaws, err := h.s.List("users")
+		if err != nil {
+			return
+		}
+		for _, raw := range userRaws {
+			var u domain.User
+			if json.Unmarshal(raw, &u) == nil && u.ID != "" && u.Enabled {
+				userIDs = append(userIDs, u.ID)
+			}
+		}
+	}
+	now := time.Now().UTC()
+	seenUser := map[string]bool{}
+	affectedInstances := map[string]bool{}
+	for _, uid := range userIDs {
+		if !domain.ValidID(uid) || seenUser[uid] {
+			continue
+		}
+		seenUser[uid] = true
+		var u domain.User
+		if err := h.s.Get("users", uid, &u); err != nil || !u.Enabled {
+			continue
+		}
+		policy, err := h.s.EffectivePolicy(uid, now)
+		if err != nil || len(policy.RouteIDs) == 0 {
+			continue
+		}
+		existingRaws, err := h.s.TenantList(uid, "platform-entries")
+		if err != nil {
+			continue
+		}
+		hasBase := map[string]bool{}
+		for _, raw := range existingRaws {
+			var g PublicEntryGrant
+			if json.Unmarshal(raw, &g) == nil && !g.Revoked && g.OutputID == "" && g.ParentGrantID == "" && g.PublishedRouteID != "" {
+				hasBase[g.RouteID] = true
+			}
+		}
+		missing := []string{}
+		for _, rid := range policy.RouteIDs {
+			if enabledPaths[rid] && !hasBase[rid] {
+				missing = append(missing, rid)
+			}
+		}
+		if len(missing) > 0 {
+			sort.Strings(missing)
+			verTok, err := auth.Token()
+			if err == nil {
+				if len(verTok) > 12 {
+					verTok = verTok[:12]
+				}
+				credVer := "auto-" + verTok
+				var rec captureResponseWriter
+				insts := h.provisionForwardingPathPrincipalsWithActor(&rec, actorID, missing, []publishedPrincipalInput{{
+					AccountID:         uid,
+					CredentialVersion: credVer,
+				}}, false)
+				if rec.status != http.StatusCreated {
+					log.Printf("auto-provision forwarding paths failed user=%s paths=%d status=%d body=%s", uid, len(missing), rec.status, strings.TrimSpace(rec.body.String()))
+				} else {
+					for _, instID := range insts {
+						affectedInstances[instID] = true
+					}
+				}
+			}
+		}
+		if outRaws, outErr := h.s.TenantList(uid, "outputs"); outErr == nil {
+			for _, raw := range outRaws {
+				var out Output
+				if json.Unmarshal(raw, &out) == nil && out.Status == "published" && out.Token != "" {
+					h.reconcileOutputAttributionIfNeeded(uid, &out)
+				}
+			}
+		}
+	}
+	for instID := range allEnabledInstances {
+		affectedInstances[instID] = true
+	}
+	if len(affectedInstances) > 0 {
+		instList := make([]string, 0, len(affectedInstances))
+		for instID := range affectedInstances {
+			instList = append(instList, instID)
+		}
+		sort.Strings(instList)
+		h.enqueueForwardingPathInstances(instList)
+	}
 }
 
 func (h *server) repairForwardingPathPrincipals(w http.ResponseWriter, r *http.Request) {

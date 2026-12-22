@@ -496,10 +496,17 @@ func (s *ProcessSupervisor) Activate(ctx context.Context, st Staged) error {
 	if err := writeJSON(processFile(st.Root), p); err != nil {
 		return err
 	}
+	xdgDataDir := filepath.Join(st.Root, "xdg-data")
+	_ = os.MkdirAll(xdgDataDir, 0o700)
+	if previous.CacheStage != "" && validStage(previous.CacheStage) {
+		migrateCertmagicDir(filepath.Join(st.Root, previous.CacheStage, ".local", "share", "certmagic"), filepath.Join(xdgDataDir, "certmagic"))
+	}
 	args := s.checker.commands.RunArgs(st)
 	cmd := exec.Command(s.checker.binary, args...)
 	cmd.Dir = st.Directory
-	cmd.Env = nativeProcessEnvironment(st.Directory, s.checker.stagedEnvironment(st))
+	stagedEnv := append([]string(nil), s.checker.stagedEnvironment(st)...)
+	stagedEnv = append(stagedEnv, "XDG_DATA_HOME="+xdgDataDir)
+	cmd.Env = nativeProcessEnvironment(st.Directory, stagedEnv)
 	cmd.Stdout = io.Discard
 	startupStderr := &tailBuffer{max: 2048}
 	cmd.Stderr = startupStderr
@@ -724,4 +731,38 @@ func (b *tailBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return strings.TrimSpace(string(b.buf))
+}
+
+// migrateCertmagicDir copies an existing per-revision certmagic directory into
+// the persistent instance-scoped XDG_DATA_HOME directory on first upgrade so
+// ACME accounts and issued certificates survive revision rollouts.
+func migrateCertmagicDir(src, dst string) {
+	if _, err := os.Stat(dst); err == nil {
+		return
+	}
+	info, err := os.Lstat(src)
+	if err != nil || !info.IsDir() {
+		return
+	}
+	_ = filepath.Walk(src, func(path string, fi os.FileInfo, walkErr error) error {
+		if walkErr != nil {
+			return nil
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return nil
+		}
+		target := filepath.Join(dst, rel)
+		if fi.IsDir() {
+			return os.MkdirAll(target, 0o700)
+		}
+		if !fi.Mode().IsRegular() || fi.Size() > 4<<20 {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil
+		}
+		return os.WriteFile(target, data, 0o600)
+	})
 }

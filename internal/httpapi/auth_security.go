@@ -222,7 +222,7 @@ func (h *server) registerAccountSecurity(r chi.Router) {
 					securityError(w, err)
 					return
 				}
-				h.pushForwardingPathInstancesBestEffort(affected)
+				h.enqueueForwardingPathInstances(affected)
 				writeJSON(w, 200, map[string]any{"id": targetID, "deleted": true})
 				return
 			}
@@ -255,7 +255,7 @@ func (h *server) registerAccountSecurity(r chi.Router) {
 				securityError(w, err)
 				return
 			}
-			h.pushForwardingPathInstancesBestEffort(affected)
+			h.enqueueForwardingPathInstances(affected)
 			writeJSON(w, 200, map[string]any{"id": targetID, "deleted": true})
 		})
 	})

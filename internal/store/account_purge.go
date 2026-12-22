@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -263,7 +264,11 @@ func (s *Store) purgeUserAndAccountTx(tx *sql.Tx, target string, forbidLoginAcco
 	if _, err := s.deleteTx(tx, "entitlements", target); err != nil {
 		return err
 	}
+	targetBytes := []byte(target)
 	leaseIDs, err := s.matchingRecordIDsTx(tx, "entry-admission-leases", func(_ string, raw json.RawMessage) (bool, error) {
+		if !bytes.Contains(raw, targetBytes) {
+			return false, nil
+		}
 		var l admissionLease
 		if err := json.Unmarshal(raw, &l); err != nil {
 			return false, err
@@ -285,6 +290,9 @@ func (s *Store) purgeUserAndAccountTx(tx *sql.Tx, target string, forbidLoginAcco
 		}
 	}
 	budgetIDs, err := s.matchingRecordIDsTx(tx, "admission-budgets", func(_ string, raw json.RawMessage) (bool, error) {
+		if !bytes.Contains(raw, targetBytes) {
+			return false, nil
+		}
 		var b admissionBudget
 		if err := json.Unmarshal(raw, &b); err != nil {
 			return false, err
@@ -331,9 +339,24 @@ func (s *Store) purgeUserAndAccountTx(tx *sql.Tx, target string, forbidLoginAcco
 		"principals",
 		"api-credentials",
 	} {
+		if depKind == "ledger" {
+			if indexedIDs, ok, err := s.usageHistoryLedgerIDsTx(tx, target); err != nil {
+				return err
+			} else if ok {
+				for _, id := range indexedIDs {
+					if _, err := s.deleteTx(tx, depKind, id); err != nil {
+						return err
+					}
+				}
+				continue
+			}
+		}
 		ids, err := s.matchingRecordIDsTx(tx, depKind, func(id string, raw json.RawMessage) (bool, error) {
 			if (depKind == "usage" || depKind == "output-attribution-queue") && (id == target || strings.HasPrefix(id, target+"/") || strings.HasPrefix(id, target+":")) {
 				return true, nil
+			}
+			if !bytes.Contains(raw, targetBytes) {
+				return false, nil
 			}
 			var ref struct {
 				UserID    string `json:"userId"`
@@ -550,19 +573,19 @@ func (s *Store) listWithIDsTx(tx *sql.Tx, kind string) ([]string, []json.RawMess
 }
 
 func (s *Store) matchingRecordIDsTx(tx *sql.Tx, kind string, match func(id string, raw json.RawMessage) (bool, error)) ([]string, error) {
-	ids, raws, err := s.listWithIDsTx(tx, kind)
-	if err != nil {
-		return nil, err
-	}
 	matched := []string{}
-	for i, raw := range raws {
-		ok, err := match(ids[i], raw)
+	err := s.scanPlainTx(tx, kind, func(id string, plain []byte) (bool, error) {
+		ok, err := match(id, json.RawMessage(plain))
 		if err != nil {
-			return nil, err
+			return false, err
 		}
 		if ok {
-			matched = append(matched, ids[i])
+			matched = append(matched, id)
 		}
+		return false, nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return matched, nil
 }

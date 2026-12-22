@@ -67,6 +67,7 @@ func (h *server) acceptInvite(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, e.Error())
 		return
 	}
+	h.ensureEntitledForwardingPathGrantsForUsers(a.ID, []string{a.ID})
 	h.establish(w, a)
 }
 func (h *server) me(w http.ResponseWriter, r *http.Request) {

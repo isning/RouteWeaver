@@ -233,6 +233,52 @@ func (s *Store) writeUsageHistoryCountTx(tx *sql.Tx, token string, count int64) 
 	return err
 }
 
+// usageHistoryLedgerIDsTx returns all canonical ledger record IDs for user via
+// the verified usage_history index. Returns ok=false if the index is not ready
+// or fails authenticity checks, signaling callers to fall back to canonical scan.
+func (s *Store) usageHistoryLedgerIDsTx(tx *sql.Tx, user string) ([]string, bool, error) {
+	ctx := context.Background()
+	generation, clean, err := s.usageGenerationTx(tx)
+	if err != nil || !clean {
+		return nil, false, err
+	}
+	valid, err := s.usageHistoryValidTx(ctx, tx, generation)
+	if err != nil || !valid {
+		return nil, false, err
+	}
+	token := s.usageHistoryToken(user)
+	expected, found, countValid, err := s.readUsageHistoryCountTx(ctx, tx, token)
+	if err != nil {
+		return nil, false, err
+	}
+	if (!countValid && found) || expected < 0 {
+		return nil, false, nil
+	}
+	if !found || expected == 0 {
+		return nil, true, nil
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM usage_history WHERE account=? ORDER BY id`, token)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	ids := make([]string, 0, expected)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, false, err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, err
+	}
+	if int64(len(ids)) != expected {
+		return nil, false, nil
+	}
+	return ids, true, nil
+}
+
 // Called after one canonical mutation, before acknowledging its existing cycle
 // projection generation. A dirty history fence is never repaired by ordinary
 // writes or cycle projection invalidation; only startup reconstructs it.

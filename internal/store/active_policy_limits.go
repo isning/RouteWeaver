@@ -15,31 +15,38 @@ type activePolicyLimits struct {
 }
 
 func (s *Store) activePolicyLimitsTx(tx *sql.Tx, now time.Time) (map[string]activePolicyLimits, error) {
-	records, e := s.listTx(tx, "entry-admission-leases")
-	if e != nil {
-		return nil, e
+	type activeAgg struct {
+		streams int
+		ips     map[string]bool
 	}
-	out := map[string]activePolicyLimits{}
-	for _, raw := range records {
+	agg := map[string]*activeAgg{}
+	if err := s.scanPlainTx(tx, "entry-admission-leases", func(_ string, raw []byte) (bool, error) {
 		var lease admissionLease
-		if e = json.Unmarshal(raw, &lease); e != nil {
-			return nil, e
+		if err := json.Unmarshal(raw, &lease); err != nil {
+			return false, err
 		}
 		if !now.Before(lease.ExpiresAt) {
-			continue
+			return false, nil
 		}
 		id := lease.Binding.UserID
-		entry, ok := out[id]
+		entry, ok := agg[id]
 		if !ok {
-			policy, e := s.effectivePolicyTx(tx, id, now)
-			if e != nil {
-				return nil, e
-			}
-			entry = activePolicyLimits{Policy: policy, IPs: map[string]bool{}}
+			entry = &activeAgg{ips: map[string]bool{}}
+			agg[id] = entry
 		}
-		entry.Streams++
-		entry.IPs[lease.ClientIP] = true
-		out[id] = entry
+		entry.streams++
+		entry.ips[lease.ClientIP] = true
+		return false, nil
+	}); err != nil {
+		return nil, err
+	}
+	out := make(map[string]activePolicyLimits, len(agg))
+	for id, entry := range agg {
+		policy, e := s.effectivePolicyTx(tx, id, now)
+		if e != nil {
+			return nil, e
+		}
+		out[id] = activePolicyLimits{Policy: policy, Streams: entry.streams, IPs: entry.ips}
 	}
 	return out, nil
 }

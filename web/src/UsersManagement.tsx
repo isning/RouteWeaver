@@ -300,7 +300,6 @@ export function UsersPage() {
       if (
         roleFilter === "restricted" &&
         !row.account?.disabled &&
-        !row.account?.retired &&
         !row.account?.passwordChangeRequired &&
         (row.user ? row.user.enabled : true)
       )
@@ -774,13 +773,6 @@ export function UsersPage() {
                           title: "状态",
                           render: (_, row) => {
                             const badges: React.ReactNode[] = [];
-                            if (row.account?.retired) {
-                              badges.push(
-                                <StatusBadge key="retired" tone="warning">
-                                  待清理记录
-                                </StatusBadge>,
-                              );
-                            }
                             if (row.account?.disabled) {
                               badges.push(
                                 <StatusBadge key="login-disabled" tone="warning">
@@ -944,39 +936,37 @@ export function UsersPage() {
                                     ),
                                 });
                               }
-                              if (!acct.retired) {
-                                menuActions.push(
-                                  {
-                                    label: acct.disabled
-                                      ? "恢复账号登录"
-                                      : "停用账号登录",
-                                    run: () =>
-                                      setSecurityModal({
-                                        target: acct,
-                                        initialAction: acct.disabled
-                                          ? "enable"
-                                          : "disable",
-                                      }),
-                                  },
-                                  {
-                                    label: "重置账号密码",
-                                    run: () =>
-                                      setSecurityModal({
-                                        target: acct,
-                                        initialAction: "reset-password",
-                                      }),
-                                  },
-                                );
-                                if (acct.mfaEnabled) {
-                                  menuActions.push({
-                                    label: "重置两步验证",
-                                    run: () =>
-                                      setSecurityModal({
-                                        target: acct,
-                                        initialAction: "reset-mfa",
-                                      }),
-                                  });
-                                }
+                              menuActions.push(
+                                {
+                                  label: acct.disabled
+                                    ? "恢复账号登录"
+                                    : "停用账号登录",
+                                  run: () =>
+                                    setSecurityModal({
+                                      target: acct,
+                                      initialAction: acct.disabled
+                                        ? "enable"
+                                        : "disable",
+                                    }),
+                                },
+                                {
+                                  label: "重置账号密码",
+                                  run: () =>
+                                    setSecurityModal({
+                                      target: acct,
+                                      initialAction: "reset-password",
+                                    }),
+                                },
+                              );
+                              if (acct.mfaEnabled) {
+                                menuActions.push({
+                                  label: "重置两步验证",
+                                  run: () =>
+                                    setSecurityModal({
+                                      target: acct,
+                                      initialAction: "reset-mfa",
+                                    }),
+                                });
                               }
                               menuActions.push({
                                 label: "删除账号",

@@ -1059,9 +1059,8 @@ export function AccountSecurityDialog({
   const completed = useRef(false);
   const completedAction = useRef<AdminSecurityActionKind | null>(null);
   const opener = useTaskReturnFocus();
-  const defaultAction: AdminSecurityActionKind = target.retired
-    ? "delete"
-    : initialAction || (target.disabled ? "enable" : "disable");
+  const defaultAction: AdminSecurityActionKind =
+    initialAction || (target.disabled ? "enable" : "disable");
   const action: AdminSecurityActionKind =
     useWatch("action", form) || defaultAction;
   const [dirty, setDirty] = useState(false);
@@ -1171,14 +1170,12 @@ export function AccountSecurityDialog({
       },
     );
   };
-  const options: AdminSecurityActionKind[] = target.retired
-    ? ["delete"]
-    : [
-        target.disabled ? "enable" : "disable",
-        "reset-password",
-        ...(target.mfaEnabled ? (["reset-mfa"] as const) : []),
-        "delete",
-      ];
+  const options: AdminSecurityActionKind[] = [
+    target.disabled ? "enable" : "disable",
+    "reset-password",
+    ...(target.mfaEnabled ? (["reset-mfa"] as const) : []),
+    "delete",
+  ];
   return (
     <TaskDialog
       scrollMode="auto"

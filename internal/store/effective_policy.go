@@ -2,6 +2,7 @@ package store
 
 import (
 	"crypto/sha256"
+	"bytes"
 	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
@@ -480,22 +481,42 @@ func (s *Store) hasAccountPolicyHistoryTx(tx *sql.Tx, user string) (bool, error)
 	} else if err != ErrNotFound {
 		return false, err
 	}
-	for _, kind := range []string{"ledger", "admission-budgets", "resets"} {
-		records, e := s.listTx(tx, kind)
-		if e != nil {
-			return false, e
+	ledgerChecked := false
+	if ids, ok, err := s.usageHistoryLedgerIDsTx(tx, user); err != nil {
+		return false, err
+	} else if ok {
+		if len(ids) > 0 {
+			return true, nil
 		}
-		for _, raw := range records {
+		ledgerChecked = true
+	}
+	userBytes := []byte(user)
+	for _, kind := range []string{"resets", "admission-budgets", "ledger"} {
+		if kind == "ledger" && ledgerChecked {
+			continue
+		}
+		found := false
+		if err := s.scanPlainTx(tx, kind, func(_ string, raw []byte) (bool, error) {
+			if !bytes.Contains(raw, userBytes) {
+				return false, nil
+			}
 			var owner struct {
 				UserID    string `json:"userId"`
 				AccountID string `json:"accountId"`
 			}
-			if e = json.Unmarshal(raw, &owner); e != nil {
-				return false, e
+			if err := json.Unmarshal(raw, &owner); err != nil {
+				return false, err
 			}
 			if owner.UserID == user || owner.AccountID == user {
+				found = true
 				return true, nil
 			}
+			return false, nil
+		}); err != nil {
+			return false, err
+		}
+		if found {
+			return true, nil
 		}
 	}
 	return false, nil

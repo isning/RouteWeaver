@@ -260,7 +260,6 @@ class SecurityOperationOwner {
         const entries = await request<
           Array<{
             id: string;
-            retired: boolean;
             disabled: boolean;
             mfaEnabled: boolean;
             passwordChangeRequired: boolean;
@@ -275,7 +274,6 @@ class SecurityOperationOwner {
         if (
           account &&
           ![
-            account.retired,
             account.disabled,
             account.mfaEnabled,
             account.passwordChangeRequired,

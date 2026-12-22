@@ -45,7 +45,7 @@ func (s *Store) outputUsageInsightsContext(ctx context.Context, owner string, no
 	if !domain.ValidID(owner) || now.IsZero() {
 		return OutputUsageInsights{}, ErrInsightsUnavailable
 	}
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	local := now.In(service.DefaultLocation)
 	start := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, service.DefaultLocation).AddDate(0, 0, -13)

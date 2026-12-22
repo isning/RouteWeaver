@@ -332,7 +332,7 @@ export function OverviewActions({
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-5 py-3 text-sm">
           <div className="flex items-center gap-2.5 text-muted-foreground">
             <FilePenLine aria-hidden="true" className="size-4 shrink-0" />
-            <span>有 {drafts.length} 份尚未发布的分流配置草稿</span>
+            <span>{drafts.length} 份草稿</span>
           </div>
           <ActionButton
             size="sm"

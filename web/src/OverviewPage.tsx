@@ -13,8 +13,9 @@ import {
   TableCell,
 } from "@/components/ui/table";
 import { useContext, useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { ArrowRight, RefreshCw } from "lucide-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { ArrowRight, ChevronRight, Database, FileSpreadsheet, Layers, Link2, RefreshCw } from "lucide-react";
+import type { RuleResource, Source } from "./types";
 import { request, list } from "./api";
 import { policyStatus, policyStatusLabel } from "./access-policy-model";
 import { quotaForecastText } from "./quota-forecast";
@@ -79,6 +80,7 @@ export function OverviewPage() {
     const timer = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(timer);
   }, []);
+  const queryClient = useQueryClient();
   const history = useContext(WorkspaceHistoryContext);
   const go = (hash: string) =>
     history?.current ? history.current.navigate(hash) : (location.hash = hash);
@@ -200,6 +202,65 @@ export function OverviewPage() {
         }
       />
       <OverviewActions go={go} overview={overview.isSuccess && !overview.isFetching && !overview.isPaused ? data : undefined} now={now} />
+      {(() => {
+        const cachedSources = queryClient.getQueryData<Source[]>(["sources"]);
+        const cachedResources = queryClient.getQueryData<RuleResource[]>(["resources"]);
+        const quickLinks = [
+          {
+            label: "我的订阅",
+            href: "#subscriptions",
+            icon: Link2,
+            count: outputs.isSuccess ? outputs.data.length : undefined,
+          },
+          {
+            label: "订阅来源",
+            href: "#sources",
+            icon: Database,
+            count: cachedSources ? cachedSources.length : undefined,
+          },
+          {
+            label: "规则资源",
+            href: "#resources",
+            icon: FileSpreadsheet,
+            count: cachedResources ? cachedResources.length : undefined,
+          },
+          {
+            label: "模板与预设",
+            href: "#templates",
+            icon: Layers,
+            count: undefined,
+          },
+        ];
+        return (
+          <nav
+            aria-label="常用资源快捷入口"
+            className="grid overflow-hidden rounded-lg border border-border/80 bg-card divide-y sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-4 lg:divide-x"
+          >
+            {quickLinks.map((item, idx) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.href}
+                  type="button"
+                  onClick={() => go(item.href)}
+                  className={`flex min-h-12 items-center justify-between gap-3 px-4 py-3 text-left text-sm transition-colors hover:bg-muted/45 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${idx >= 2 ? "sm:border-t lg:border-t-0" : ""} ${idx % 2 === 1 ? "sm:border-l lg:border-l-0" : ""}`}
+                >
+                  <span className="flex min-w-0 items-center gap-2.5">
+                    <Icon aria-hidden="true" className="size-4 shrink-0 text-primary" />
+                    <span className="truncate font-medium text-foreground">{item.label}</span>
+                    {item.count !== undefined && (
+                      <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-normal tabular-nums text-muted-foreground">
+                        {item.count}
+                      </span>
+                    )}
+                  </span>
+                  <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+                </button>
+              );
+            })}
+          </nav>
+        );
+      })()}
       <div
         className="grid gap-6 @min-[52rem]/overview:grid-cols-3"
         data-testid="overview-primary-grid"
@@ -554,8 +615,19 @@ export function OverviewPage() {
               用量最多的订阅
             </CardTitle>
             {!usageReady && outputRows.length > 0 && (
-              <CardDescription className="col-span-2 col-start-1 row-start-2 sm:col-span-1">
-                用量暂不可用，以下不按用量排序。
+              <CardDescription className="col-span-2 col-start-1 row-start-2 flex flex-wrap items-center gap-2 sm:col-span-1">
+                <span>用量暂不可用，以下不按用量排序。</span>
+                {usage.isError && (
+                  <ActionButton
+                    size="sm"
+                    variant="link"
+                    className="h-auto p-0 text-xs"
+                    aria-label="重试加载订阅用量"
+                    onClick={() => usage.refetch()}
+                  >
+                    重试
+                  </ActionButton>
+                )}
               </CardDescription>
             )}
             <CardAction className="row-span-1 self-center sm:row-span-2 sm:self-start">
@@ -618,7 +690,7 @@ export function OverviewPage() {
                       <TableHead className="h-auto w-[28%] py-2 text-xs text-muted-foreground">
                         本周期用量
                       </TableHead>
-                      <TableHead className="h-auto py-2 text-xs text-muted-foreground">
+                      <TableHead className="hidden h-auto py-2 text-xs text-muted-foreground sm:table-cell">
                         最近拉取
                       </TableHead>
                       <TableHead className="h-auto w-[10.5rem] py-2 pr-4 text-right">
@@ -662,17 +734,22 @@ export function OverviewPage() {
                               <p className="text-xs text-muted-foreground">{!usageReady ? "暂不可用" : "未单独计量"}</p>
                             )}
                           </TableCell>
-                          <TableCell className="py-3 whitespace-normal">
+                          <TableCell className="hidden py-3 whitespace-normal sm:table-cell">
                             {fetches.isPaused ? (
                               <p className="text-xs text-muted-foreground">等待网络恢复后读取</p>
                             ) : fetches.isError ? (
-                              <ActionButton
-                                size="sm"
-                                variant="link"
-                                onClick={() => fetches.refetch()}
-                              >
-                                重试拉取记录
-                              </ActionButton>
+                              <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                                暂不可用
+                                <ActionButton
+                                  size="sm"
+                                  variant="link"
+                                  className="h-auto p-0 text-xs"
+                                  aria-label="重试加载拉取记录"
+                                  onClick={() => fetches.refetch()}
+                                >
+                                  重试
+                                </ActionButton>
+                              </span>
                             ) : last ? (
                               <>
                                 <p className="flex flex-wrap items-center gap-1.5 text-xs" title={dateLabel(last.at)}>
@@ -730,16 +807,7 @@ export function OverviewPage() {
                   未关联到具体订阅的流量。
                 </p>
               )}
-              {usage.isError && (
-                <ActionButton
-                  className="mx-4 mt-3"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => usage.refetch()}
-                >
-                  重试订阅用量
-                </ActionButton>
-              )}
+
             </QueryState>
           </CardContent>
         </Card>

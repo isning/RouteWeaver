@@ -234,6 +234,14 @@ function AdminContentPage({ page: selectedPage }: { page: Page }) {
   const [serviceEditor, setServiceEditor] = useState<{
     value: Service | null;
   } | null>(null);
+  const [serviceDeletion, setServiceDeletion] = useState<{
+    service: Service;
+    groupCount?: number;
+    userCount?: number;
+    detail?: string;
+    reassignTo: string;
+    pending: boolean;
+  } | null>(null);
   const [servicesTab, setServicesTab] = useState<"plans" | "rates">("plans");
   const [activityTab, setActivityTab] = useState<"audit" | "revisions">("audit");
   const [error, setError] = useState<Error | null>(null);
@@ -1046,21 +1054,15 @@ function AdminContentPage({ page: selectedPage }: { page: Page }) {
                                   className="text-destructive hover:bg-destructive/10 hover:text-destructive"
                                   aria-label={`删除 ${s.name}`}
                                   disabled={remove.isPending}
-                                  onClick={() =>
-                                    confirmRemoval({
-                                      title: `删除服务方案「${s.name}」？`,
-                                      description:
-                                        "删除后无法恢复。若仍有用户组或用户引用该方案，系统将拒绝删除并提示先解除关联。",
-                                      confirmLabel: "删除方案",
-                                      cancelLabel: "取消",
-                                      destructive: true,
-                                      returnFocusOnSuccess: completedRemovalDestination(),
-                                      onConfirm: async () => {
-                                        setError(null);
-                                        await remove.mutateAsync({ kind: "services", id: s.id });
-                                      },
-                                    })
-                                  }
+                                  onClick={() => {
+                                    setError(null);
+                                    const others = (data?.services || []).filter((item) => item.id !== s.id);
+                                    setServiceDeletion({
+                                      service: s,
+                                      reassignTo: others[0]?.id || "",
+                                      pending: false,
+                                    });
+                                  }}
                                 >
                                   删除
                                 </ActionButton>
@@ -1213,6 +1215,134 @@ function AdminContentPage({ page: selectedPage }: { page: Page }) {
         state={data}
         onClose={() => setEntity(null)}
       />
+      {serviceDeletion && (() => {
+        const targetService = serviceDeletion.service;
+        const otherServices = (data?.services || []).filter((item) => item.id !== targetService.id);
+        const hasRefs = (serviceDeletion.groupCount || 0) > 0 || (serviceDeletion.userCount || 0) > 0;
+        const runDelete = async (mode: "plain" | "reassign" | "detach") => {
+          setServiceDeletion((cur) => cur && ({ ...cur, pending: true }));
+          try {
+            const params = new URLSearchParams();
+            if (mode === "reassign" && serviceDeletion.reassignTo) {
+              params.set("reassignTo", serviceDeletion.reassignTo);
+            } else if (mode === "detach") {
+              params.set("detachUsers", "true");
+            }
+            const qs = params.toString();
+            await request(`/services/${encodeURIComponent(targetService.id)}${qs ? `?${qs}` : ""}`, {
+              method: "DELETE",
+            });
+            void client.cancelQueries({ queryKey: ["admin-state"], exact: true });
+            client.setQueryData<NonNullable<typeof query.data>>(["admin-state"], (current) => current && ({
+              ...current,
+              services: current.services.filter((record) => record.id !== targetService.id),
+            }));
+            void client.invalidateQueries({ queryKey: ["admin-state"], exact: true });
+            void client.invalidateQueries({ queryKey: ["services"] });
+            void client.invalidateQueries({ queryKey: ["user-groups"] });
+            void client.invalidateQueries({ queryKey: ["users"] });
+            setServiceDeletion(null);
+            message.success(
+              mode === "reassign"
+                ? "已迁移引用并删除服务方案"
+                : mode === "detach"
+                  ? "已解除用户关联并删除服务方案"
+                  : "已删除服务方案",
+            );
+          } catch (err) {
+            if (err instanceof APIError && err.status === 409) {
+              const details = err.details as { code?: string; groupCount?: number; userCount?: number; detail?: string } | undefined;
+              if (details?.code === "SERVICE_IN_USE") {
+                setServiceDeletion((cur) => cur && ({
+                  ...cur,
+                  pending: false,
+                  groupCount: details.groupCount || 0,
+                  userCount: details.userCount || 0,
+                  detail: details.detail || err.message,
+                }));
+                return;
+              }
+            }
+            setServiceDeletion((cur) => cur && ({ ...cur, pending: false }));
+            setError(err instanceof Error ? err : new Error(String(err)));
+          }
+        };
+        return (
+          <TaskDialog
+            title={`删除服务方案「${targetService.name}」？`}
+            open
+            pending={serviceDeletion.pending}
+            onOpenChange={(open) => {
+              if (!open && !serviceDeletion.pending) setServiceDeletion(null);
+            }}
+            footer={
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <ActionButton
+                  variant="outline"
+                  disabled={serviceDeletion.pending}
+                  onClick={() => setServiceDeletion(null)}
+                >
+                  取消
+                </ActionButton>
+                {!hasRefs ? (
+                  <ActionButton
+                    variant="destructive"
+                    pending={serviceDeletion.pending}
+                    onClick={() => void runDelete("plain")}
+                  >
+                    删除方案
+                  </ActionButton>
+                ) : (
+                  <>
+                    {(serviceDeletion.groupCount || 0) === 0 && (
+                      <ActionButton
+                        variant="outline"
+                        disabled={serviceDeletion.pending}
+                        onClick={() => void runDelete("detach")}
+                      >
+                        解除关联并删除
+                      </ActionButton>
+                    )}
+                    {otherServices.length > 0 && (
+                      <ActionButton
+                        variant="destructive"
+                        disabled={!serviceDeletion.reassignTo || serviceDeletion.pending}
+                        pending={serviceDeletion.pending}
+                        onClick={() => void runDelete("reassign")}
+                      >
+                        迁移并删除
+                      </ActionButton>
+                    )}
+                  </>
+                )}
+              </div>
+            }
+          >
+            <div className="space-y-4">
+              <p className="text-sm text-muted-foreground">
+                删除后无法恢复。{!hasRefs && "若仍有用户组或用户引用该方案，可在此一键迁移或解除关联后删除。"}
+              </p>
+              {hasRefs && (
+                <Notice tone="warning" title="该服务方案仍被引用">
+                  <p>{serviceDeletion.detail}</p>
+                  <p className="mt-1">你可以直接将受影响对象迁移到其他服务方案{(serviceDeletion.groupCount || 0) === 0 ? "，或一键解除用户关联" : ""}并删除。</p>
+                </Notice>
+              )}
+              {hasRefs && otherServices.length > 0 && (
+                <div className="space-y-1.5">
+                  <label className="text-sm font-medium">迁移目标服务方案</label>
+                  <ChoiceSelect
+                    aria-label="迁移目标服务方案"
+                    value={serviceDeletion.reassignTo}
+                    onValueChange={(value) => setServiceDeletion((cur) => cur && ({ ...cur, reassignTo: value || "" }))}
+                    options={otherServices.map((item) => ({ value: item.id, label: item.name }))}
+                  />
+                </div>
+              )}
+            </div>
+          </TaskDialog>
+        );
+      })()}
       {serviceEditor && data && (
         <ServicePolicyEditor
           initial={serviceEditor.value}

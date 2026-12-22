@@ -13,7 +13,8 @@ import (
 
 // Insights is an observation, not an admission decision. It never attributes
 // shared account/route accounting to a subscription or interpolates intervals.
-const insightsRowLimit = 10000
+var insightsRowLimit = 200000
+var insightsReadBytesLimit = 128 * 1024 * 1024
 const insightsRecordBytes = 65536
 
 var ErrInsightsUnavailable = errors.New("usage insights temporarily unavailable")
@@ -211,7 +212,7 @@ func (s *Store) insightsPolicyTx(ctx context.Context, tx *sql.Tx, user string, n
 				}
 				count++
 				size += n
-				if count > insightsRowLimit || n > insightsRecordBytes || size > 8*1024*1024 {
+				if count > insightsRowLimit || n > insightsRecordBytes || size > insightsReadBytesLimit {
 					rows.Close()
 					return ErrInsightsUnavailable
 				}

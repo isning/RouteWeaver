@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/go-chi/chi/v5"
+	"log"
 	"math"
 	"net/http"
 	"routeweaver/internal/auth"
@@ -105,6 +106,7 @@ func (h *server) registerServiceHeartbeat(r chi.Router) {
 		}
 		result, e := h.processServiceHeartbeat(enrollment, fact, now)
 		if e != nil {
+			log.Printf("service-heartbeat rejected instance=%s: %v", enrollment.Scope.InstanceID, e)
 			fail(w, 409, "continuous service requires current authority and observation")
 			return
 		}
@@ -356,6 +358,24 @@ func (h *server) processInstanceDeploymentServiceHeartbeat(
 				continue
 			}
 			if hold, err := h.s.HasUnresolvedBudgetHold(principal.AccountID, now); err != nil || hold {
+				continue
+			}
+			routesAllowed := true
+			for _, p2 := range programs {
+				if p2.Instance.ID != desired.InstanceID {
+					continue
+				}
+				for _, pr2 := range p2.Principals {
+					if pr2.AccountID == principal.AccountID && !ov.EffectivePolicy.AllowsRoute(pr2.RouteID) {
+						routesAllowed = false
+						break
+					}
+				}
+				if !routesAllowed {
+					break
+				}
+			}
+			if !routesAllowed {
 				continue
 			}
 			prepared.Policies[principal.AccountID] = ov.EffectivePolicy

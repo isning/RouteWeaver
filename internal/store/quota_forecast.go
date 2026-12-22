@@ -127,7 +127,7 @@ func quotaForecastBoundTx(ctx context.Context, tx *sql.Tx, kind string) error {
 		}
 		count++
 		total += n
-		if count > insightsRowLimit || n > insightsRecordBytes || total > 8*1024*1024 {
+		if count > insightsRowLimit || n > insightsRecordBytes || total > insightsReadBytesLimit {
 			return ErrInsightsUnavailable
 		}
 	}

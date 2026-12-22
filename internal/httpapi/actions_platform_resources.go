@@ -44,7 +44,7 @@ func withinPlatformResourceBudget(owner string, p Profile, inputs tenantRecordRe
 			return false
 		}
 		switch fileFmt.Format {
-		case "mihomo-text", "srs", "mrs":
+		case "mihomo-text", "surge-list", "srs", "mrs":
 		case "sing-box-source":
 			if !smallRuleJSON(file.Body) {
 				return false

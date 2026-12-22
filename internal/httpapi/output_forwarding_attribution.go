@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"slices"
 	"sort"
 	"strings"
@@ -21,14 +22,15 @@ import (
 )
 
 type plannedOutputAttribution struct {
-	Attribution         *outputAttribution
-	Overlay             map[string]PublicEntryGrant
-	BestEffortUnapplied bool
-	ExpectedPolicy      *service.EffectivePolicy
-	NewBindings         []store.EntryAdmissionBinding
-	ExtraCompares       []store.RecordCompare
-	ExtraWrites         []store.RecordWrite
-	AffectedInstances   []string
+	Attribution           *outputAttribution
+	Overlay               map[string]PublicEntryGrant
+	BestEffortUnapplied   bool
+	ExpectedPolicy        *service.EffectivePolicy
+	NewBindings           []store.EntryAdmissionBinding
+	ExtraCompares         []store.RecordCompare
+	ExtraWrites           []store.RecordWrite
+	AffectedInstances     []string
+	SupersededSubGrantIDs []string
 }
 
 type eligibleAttributionTarget struct {
@@ -182,40 +184,53 @@ func (h *server) planOutputAttribution(owner string, candidate Output, existing 
 		})
 	}
 
-	// Check if existing per-subscription sub-grants can be reused without churn.
-	if existing != nil && domain.ValidID(existing.Revision) && len(existing.Grants) > 0 && len(existing.Grants) == len(eligible) {
-		reusable := true
+	// Reuse valid per-route sub-grants individually so changing one route never
+	// rotates or disrupts untouched routes.
+	reusedTargets := map[string]PublicEntryGrant{}
+	reusedSubIDs := map[string]bool{}
+	if existing != nil && domain.ValidID(existing.Revision) && len(existing.Grants) > 0 {
 		seenSub := map[string]bool{}
 		for _, target := range eligible {
 			subID, ok := existing.Grants[target.baseID]
 			if !ok || !domain.ValidID(subID) || seenSub[subID] {
-				reusable = false
-				break
+				continue
 			}
-			seenSub[subID] = true
 			var subGrant PublicEntryGrant
 			if err := inputs.TenantGet(owner, "platform-entries", subID, &subGrant); err != nil {
-				reusable = false
-				break
+				continue
 			}
 			if subGrant.Revoked || subGrant.ID != subID || subGrant.UserID != owner ||
 				subGrant.OutputID != candidate.ID || subGrant.OutputRevision != existing.Revision ||
 				subGrant.RouteID != target.baseGrant.RouteID || subGrant.PublishedRouteID != target.baseGrant.PublishedRouteID ||
 				(subGrant.ParentGrantID != "" && subGrant.ParentGrantID != target.baseID) {
-				reusable = false
-				break
+				continue
 			}
 			st, err := loadPath(target.pathID)
 			if err != nil || len(st.fp.Hops) == 0 || !principalExists(st.fp.Hops[0].Principals, subGrant.SubjectID, subGrant.RouteID) {
-				reusable = false
-				break
+				continue
+			}
+			seenSub[subID] = true
+			reusedSubIDs[subID] = true
+			reusedTargets[target.baseID] = subGrant
+		}
+	}
+
+	supersededSubIDs := []string{}
+	if existing != nil && len(existing.Grants) > 0 {
+		seenOld := map[string]bool{}
+		for _, subID := range existing.Grants {
+			if domain.ValidID(subID) && !reusedSubIDs[subID] && !seenOld[subID] {
+				seenOld[subID] = true
+				supersededSubIDs = append(supersededSubIDs, subID)
 			}
 		}
-		if reusable {
-			plan.Attribution = existing
-			plan.BestEffortUnapplied = true
-			return plan, nil
-		}
+		sort.Strings(supersededSubIDs)
+	}
+
+	if len(eligible) > 0 && len(reusedTargets) == len(eligible) && len(supersededSubIDs) == 0 {
+		plan.Attribution = existing
+		plan.BestEffortUnapplied = true
+		return plan, nil
 	}
 
 	now := time.Now().UTC()
@@ -231,18 +246,13 @@ func (h *server) planOutputAttribution(owner string, candidate Output, existing 
 	tenantEntryKind := store.TenantKind(owner, "platform-entries")
 	versionKind := store.TenantKind(owner, "entry-versions")
 
-	// 1. Revoke any superseded sub-grants from existing.Attribution.
-	if existing != nil && len(existing.Grants) > 0 {
-		oldSubIDs := make([]string, 0, len(existing.Grants))
-		seenOld := map[string]bool{}
-		for _, subID := range existing.Grants {
-			if domain.ValidID(subID) && !seenOld[subID] {
-				seenOld[subID] = true
-				oldSubIDs = append(oldSubIDs, subID)
-			}
-		}
-		sort.Strings(oldSubIDs)
-		for _, subID := range oldSubIDs {
+	// 1. Make-before-Break: when replacement sub-grants are being issued, defer
+	// revoking superseded sub-grants until after new credentials are pushed and
+	// observed by live agents, then immediately clean them up with zero tail.
+	if len(eligible) > 0 && len(supersededSubIDs) > 0 {
+		plan.SupersededSubGrantIDs = supersededSubIDs
+	} else if len(supersededSubIDs) > 0 {
+		for _, subID := range supersededSubIDs {
 			var raw json.RawMessage
 			if err := h.s.Get(tenantEntryKind, subID, &raw); err != nil {
 				if errors.Is(err, store.ErrNotFound) {
@@ -283,7 +293,7 @@ func (h *server) planOutputAttribution(owner string, candidate Output, existing 
 		}
 	}
 
-	// 2. Mint fresh isolated per-output sub-grants for all eligible ForwardingPath entries.
+	// 2. Keep reused sub-grants intact and mint fresh sub-grants only for new/changed routes.
 	if len(eligible) > 0 {
 		overview, err := h.overview(owner, now)
 		if err != nil {
@@ -295,11 +305,16 @@ func (h *server) planOutputAttribution(owner string, candidate Output, existing 
 		policy := overview.EffectivePolicy
 		plan.ExpectedPolicy = &policy
 
-		revTok, err := auth.Token()
-		if err != nil {
-			return nil, err
+		var attrRev string
+		if len(reusedTargets) > 0 && existing != nil && domain.ValidID(existing.Revision) {
+			attrRev = existing.Revision
+		} else {
+			revTok, err := auth.Token()
+			if err != nil {
+				return nil, err
+			}
+			attrRev = "or_" + revTok
 		}
-		attrRev := "or_" + revTok
 		grantsMap := make(map[string]string, len(eligible))
 		overlay := make(map[string]PublicEntryGrant, len(eligible))
 
@@ -317,6 +332,11 @@ func (h *server) planOutputAttribution(owner string, candidate Output, existing 
 		for _, target := range eligible {
 			if !policy.AllowsRoute(target.route.ID) {
 				return nil, fmt.Errorf("platform route is not entitled")
+			}
+			if reused, ok := reusedTargets[target.baseID]; ok {
+				grantsMap[target.baseID] = reused.ID
+				overlay[reused.ID] = reused
+				continue
 			}
 			tok, err := auth.Token()
 			if err != nil {
@@ -856,6 +876,108 @@ func clampLeaseToPolicies(leaseExpires time.Time, policies map[string]service.Ef
 // per-output sub-grants when a ForwardingPath base grant has been rotated or
 // when the profile's ForwardingPath entries were added/removed while the base
 // grants remain active and entitled.
+
+// reconcileSupersededProfileBaseGrants migrates revoked base platform entries
+// referenced by a tenant profile when the administrator has provisioned an
+// active replacement base grant for the exact same route and the user's policy
+// still allows that route. If no active replacement exists, it leaves the
+// profile untouched so revoked grants continue to fail closed.
+func (h *server) reconcileSupersededProfileBaseGrants(owner string, p *Profile) bool {
+	if p == nil || len(p.PlatformEntryIDs) == 0 {
+		return false
+	}
+	revokedByID := map[string]PublicEntryGrant{}
+	for _, baseID := range p.PlatformEntryIDs {
+		if !domain.ValidID(baseID) {
+			continue
+		}
+		var grant PublicEntryGrant
+		if err := h.s.TenantGet(owner, "platform-entries", baseID, &grant); err == nil && grant.Revoked && grant.ParentGrantID == "" && grant.RouteID != "" {
+			revokedByID[baseID] = grant
+		}
+	}
+	if len(revokedByID) == 0 {
+		return false
+	}
+	overview, err := h.overview(owner, time.Now())
+	if err != nil || overview.Status != "active" {
+		return false
+	}
+	allRaws, err := h.s.TenantList(owner, "platform-entries")
+	if err != nil {
+		return false
+	}
+	activeByRoute := map[string]PublicEntryGrant{}
+	for _, raw := range allRaws {
+		var g PublicEntryGrant
+		if json.Unmarshal(raw, &g) != nil || g.Revoked || g.ParentGrantID != "" || g.UserID != owner || g.RouteID == "" || !domain.ValidID(g.ID) {
+			continue
+		}
+		if prev, ok := activeByRoute[g.RouteID]; !ok || g.ID > prev.ID {
+			activeByRoute[g.RouteID] = g
+		}
+	}
+	replacements := map[string]string{}
+	for oldID, oldGrant := range revokedByID {
+		if !overview.EffectivePolicy.AllowsRoute(oldGrant.RouteID) {
+			continue
+		}
+		if repl, ok := activeByRoute[oldGrant.RouteID]; ok && repl.ID != oldID {
+			replacements[oldID] = repl.ID
+		}
+	}
+	if len(replacements) == 0 {
+		return false
+	}
+	nextIDs := make([]string, 0, len(p.PlatformEntryIDs))
+	seen := map[string]bool{}
+	for _, id := range p.PlatformEntryIDs {
+		if replID, ok := replacements[id]; ok {
+			id = replID
+		}
+		if !seen[id] {
+			seen[id] = true
+			nextIDs = append(nextIDs, id)
+		}
+	}
+	p.PlatformEntryIDs = nextIDs
+	for i := range p.IR.Endpoints {
+		if p.IR.Endpoints[i].Origin == "platform-entry" {
+			if replID, ok := replacements[p.IR.Endpoints[i].ID]; ok {
+				p.IR.Endpoints[i].ID = replID
+			}
+		}
+	}
+	for i := range p.IR.Groups {
+		groupSeen := map[string]bool{}
+		nextMembers := make([]domain.ActionRef, 0, len(p.IR.Groups[i].Members))
+		for _, m := range p.IR.Groups[i].Members {
+			if m.Kind == "endpoint" {
+				if replID, ok := replacements[m.Ref]; ok {
+					m.Ref = replID
+				}
+			}
+			key := m.Kind + ":" + m.Ref
+			if !groupSeen[key] {
+				groupSeen[key] = true
+				nextMembers = append(nextMembers, m)
+			}
+		}
+		p.IR.Groups[i].Members = nextMembers
+	}
+	for i := range p.IR.Rules {
+		if p.IR.Rules[i].Action.Kind == "endpoint" {
+			if replID, ok := replacements[p.IR.Rules[i].Action.Ref]; ok {
+				p.IR.Rules[i].Action.Ref = replID
+			}
+		}
+	}
+	if err := h.s.TenantPut(owner, "profiles", p.ID, *p); err != nil {
+		return false
+	}
+	return true
+}
+
 func (h *server) reconcileOutputAttributionIfNeeded(owner string, out *Output) bool {
 	if out == nil || out.Status != "published" || out.Token == "" {
 		return false
@@ -864,7 +986,7 @@ func (h *server) reconcileOutputAttributionIfNeeded(owner string, out *Output) b
 	if err := h.s.TenantGet(owner, "profiles", out.ProfileID, &p); err != nil {
 		return false
 	}
-	needsReconcile := false
+	needsReconcile := h.reconcileSupersededProfileBaseGrants(owner, &p)
 	eligibleBases := map[string]bool{}
 	seenBase := map[string]bool{}
 	for _, baseID := range p.PlatformEntryIDs {
@@ -945,7 +1067,7 @@ func (h *server) reconcileOutputAttributionIfNeeded(owner string, out *Output) b
 		allCompares := append(inputs.compares(), attrPlan.ExtraCompares...)
 		err = h.s.CompareOutputWithAttributionAndToken(owner, next.ID, expected, next, "feeds", "", "", owner+"/"+next.ID, attrPlan.ExpectedPolicy, attrRev, attrPlan.NewBindings, allCompares, inputs.sets, attrPlan.ExtraWrites)
 		if err == nil {
-			h.pushForwardingPathInstancesBestEffort(attrPlan.AffectedInstances)
+			h.applyOutputAttributionRollout(owner, next.ID, attrPlan)
 			*out = next
 			return true
 		}
@@ -956,10 +1078,307 @@ func (h *server) reconcileOutputAttributionIfNeeded(owner string, out *Output) b
 	return false
 }
 
-func (h *server) pushForwardingPathInstancesBestEffort(instanceIDs []string) {
+func (h *server) applyOutputAttributionRollout(owner, outputID string, plan *plannedOutputAttribution) {
+	if plan == nil {
+		return
+	}
+	if len(plan.SupersededSubGrantIDs) == 0 {
+		h.enqueueForwardingPathInstances(plan.AffectedInstances)
+		return
+	}
+	if h.opts.AsyncRollout {
+		affected := append([]string(nil), plan.AffectedInstances...)
+		superseded := append([]string(nil), plan.SupersededSubGrantIDs...)
+		go func() {
+			pushedGens := h.pushForwardingPathInstancesBestEffort(affected)
+			waiting := h.liveWaitingGenerations(pushedGens)
+			if len(waiting) > 0 {
+				h.waitForWaitingGenerations(waiting, 5*time.Second)
+			}
+			h.revokeSupersededOutputSubGrants(owner, outputID, superseded)
+		}()
+		return
+	}
+	pushedGens := h.pushForwardingPathInstancesBestEffort(plan.AffectedInstances)
+	waiting := h.liveWaitingGenerations(pushedGens)
+	if len(waiting) == 0 {
+		h.revokeSupersededOutputSubGrants(owner, outputID, plan.SupersededSubGrantIDs)
+		return
+	}
+	superseded := append([]string(nil), plan.SupersededSubGrantIDs...)
+	go func(owner, outputID string, waiting map[string]uint64, superseded []string) {
+		h.waitForWaitingGenerations(waiting, 5*time.Second)
+		h.revokeSupersededOutputSubGrants(owner, outputID, superseded)
+	}(owner, outputID, waiting, superseded)
+}
+
+func (h *server) liveWaitingGenerations(pushedGens map[string]uint64) map[string]uint64 {
+	waiting := map[string]uint64{}
+	if len(pushedGens) == 0 {
+		return waiting
+	}
+	// Only wait for instances that have a live recent agent observation so
+	// offline nodes and unit tests without running agents do not stall.
+	now := time.Now().UTC()
+	for instID, gen := range pushedGens {
+		if gen == 0 {
+			continue
+		}
+		var st controlprotocol.State
+		if err := h.s.Get("agent-observations", instID, &st); err != nil {
+			continue
+		}
+		if st.HighestAccepted >= gen {
+			continue
+		}
+		if st.Observed != nil && !st.Observed.ObservedAt.IsZero() && now.Sub(st.Observed.ObservedAt) <= 60*time.Second {
+			waiting[instID] = gen
+		}
+	}
+	return waiting
+}
+
+func (h *server) waitForWaitingGenerations(waiting map[string]uint64, timeout time.Duration) {
+	if len(waiting) == 0 || timeout <= 0 {
+		return
+	}
+	deadline := time.Now().Add(timeout)
+	for len(waiting) > 0 && time.Now().Before(deadline) {
+		time.Sleep(150 * time.Millisecond)
+		for instID, gen := range waiting {
+			var st controlprotocol.State
+			if err := h.s.Get("agent-observations", instID, &st); err == nil && st.HighestAccepted >= gen {
+				delete(waiting, instID)
+			}
+		}
+	}
+}
+
+func (h *server) revokeSupersededOutputSubGrants(owner, outputID string, subGrantIDs []string) {
+	if !domain.ValidID(owner) || !domain.ValidID(outputID) || len(subGrantIDs) == 0 {
+		return
+	}
+	tenantEntryKind := store.TenantKind(owner, "platform-entries")
+	for attempt := 0; attempt < 3; attempt++ {
+		hosts, instances, endpoints, hostRaws, instanceRaws, endpointRaws, err := h.loadPathInventoryMapsWithRaws()
+		if err != nil {
+			log.Printf("output attribution cleanup load inventory failed owner=%s output=%s: %v", owner, outputID, err)
+			return
+		}
+		existingPathRaws, err := h.s.List("forwarding-paths")
+		if err != nil {
+			log.Printf("output attribution cleanup list paths failed owner=%s output=%s: %v", owner, outputID, err)
+			return
+		}
+		siblingEndpointsByID := map[string][]string{}
+		siblingRawByID := map[string]json.RawMessage{}
+		for _, raw := range existingPathRaws {
+			var fp domain.ForwardingPath
+			if err := json.Unmarshal(raw, &fp); err != nil || fp.ID == "" {
+				continue
+			}
+			siblingRawByID[fp.ID] = raw
+			for _, hop := range fp.Hops {
+				if hop.EndpointID != "" {
+					siblingEndpointsByID[fp.ID] = append(siblingEndpointsByID[fp.ID], hop.EndpointID)
+				}
+			}
+		}
+		pathsByID := map[string]*mutablePathState{}
+		loadPath := func(pathID string) (*mutablePathState, error) {
+			if st, ok := pathsByID[pathID]; ok {
+				return st, nil
+			}
+			var raw json.RawMessage
+			if err := h.s.Get("forwarding-paths", pathID, &raw); err != nil {
+				return nil, err
+			}
+			var fp domain.ForwardingPath
+			if err := json.Unmarshal(raw, &fp); err != nil {
+				return nil, err
+			}
+			st := &mutablePathState{fp: fp, raw: raw}
+			pathsByID[pathID] = st
+			return st, nil
+		}
+		now := time.Now().UTC()
+		var compares []store.RecordCompare
+		var writes []store.RecordWrite
+		fencedCompares := map[string]bool{}
+		addCompare := func(c store.RecordCompare) {
+			k := c.Kind + "\x00" + c.ID
+			if !fencedCompares[k] {
+				fencedCompares[k] = true
+				compares = append(compares, c)
+			}
+		}
+		for _, subID := range subGrantIDs {
+			if !domain.ValidID(subID) {
+				continue
+			}
+			var raw json.RawMessage
+			if err := h.s.Get(tenantEntryKind, subID, &raw); err != nil {
+				if errors.Is(err, store.ErrNotFound) {
+					continue
+				}
+				log.Printf("output attribution cleanup read sub-grant failed owner=%s sub=%s: %v", owner, subID, err)
+				return
+			}
+			var oldGrant PublicEntryGrant
+			if err := json.Unmarshal(raw, &oldGrant); err != nil || oldGrant.OutputID != outputID || oldGrant.Revoked {
+				continue
+			}
+			addCompare(store.RecordCompare{Kind: tenantEntryKind, ID: subID, Expected: raw})
+			if oldGrant.PublishedRouteID != "" && oldGrant.SubjectID != "" {
+				if st, err := loadPath(oldGrant.PublishedRouteID); err == nil {
+					if stripPrincipalFromForwardingPath(&st.fp, oldGrant.SubjectID, oldGrant.RouteID, oldGrant.TransitCredentials) {
+						st.changed = true
+						st.fp.UpdatedAt = now
+					}
+				} else if !errors.Is(err, store.ErrNotFound) {
+					log.Printf("output attribution cleanup load path failed path=%s: %v", oldGrant.PublishedRouteID, err)
+					return
+				}
+			}
+			oldGrant.Revoked = true
+			auditCmp, auditWr, err := newAuditWrite(owner, "entry.revoked", owner+":"+oldGrant.ID)
+			if err != nil {
+				log.Printf("output attribution cleanup audit failed owner=%s sub=%s: %v", owner, subID, err)
+				return
+			}
+			addCompare(auditCmp)
+			writes = append(writes,
+				store.RecordWrite{Kind: tenantEntryKind, ID: oldGrant.ID, Value: oldGrant},
+				auditWr,
+			)
+		}
+		if len(writes) == 0 {
+			return
+		}
+		affectedInstances := map[string]bool{}
+		affectedEndpoints := map[string]bool{}
+		modifiedPaths := map[string]bool{}
+		pathKeys := make([]string, 0, len(pathsByID))
+		for pid := range pathsByID {
+			pathKeys = append(pathKeys, pid)
+		}
+		sort.Strings(pathKeys)
+		for _, pid := range pathKeys {
+			st := pathsByID[pid]
+			if !st.changed {
+				continue
+			}
+			modifiedPaths[pid] = true
+			addCompare(store.RecordCompare{Kind: "forwarding-paths", ID: pid, Expected: st.raw})
+			resolved := resolveForwardingPathAddresses(st.fp, endpoints, instances, hosts)
+			st.fp.PublicHost = resolved.PublicHost
+			st.fp.PublicPort = resolved.PublicPort
+			writes = append(writes, store.RecordWrite{Kind: "forwarding-paths", ID: pid, Value: st.fp})
+			if st.fp.Enabled {
+				var existingRouteRaw json.RawMessage
+				var expectedRoute any
+				if err := h.s.Get("published-routes", pid, &existingRouteRaw); err == nil {
+					expectedRoute = existingRouteRaw
+				} else if !errors.Is(err, store.ErrNotFound) {
+					return
+				}
+				addCompare(store.RecordCompare{Kind: "published-routes", ID: pid, Expected: expectedRoute})
+				writes = append(writes, store.RecordWrite{Kind: "published-routes", ID: pid, Value: st.fp.ToPublishedRoute()})
+			}
+			for _, epID := range siblingEndpointsByID[pid] {
+				affectedEndpoints[epID] = true
+				if ep, ok := endpoints[epID]; ok && ep.InstanceID != "" && st.fp.Enabled {
+					affectedInstances[ep.InstanceID] = true
+				}
+			}
+		}
+		for epID := range affectedEndpoints {
+			if epRaw, ok := endpointRaws[epID]; ok {
+				addCompare(store.RecordCompare{Kind: "managed-endpoints", ID: epID, Expected: epRaw})
+			}
+			if ep, ok := endpoints[epID]; ok && ep.InstanceID != "" {
+				if instRaw, ok := instanceRaws[ep.InstanceID]; ok {
+					addCompare(store.RecordCompare{Kind: "core-instances", ID: ep.InstanceID, Expected: instRaw})
+				}
+				if inst, ok := instances[ep.InstanceID]; ok && inst.HostID != "" {
+					if hostRaw, ok := hostRaws[inst.HostID]; ok {
+						addCompare(store.RecordCompare{Kind: "hosts", ID: inst.HostID, Expected: hostRaw})
+					}
+				}
+			}
+		}
+		for otherID, otherRaw := range siblingRawByID {
+			if modifiedPaths[otherID] {
+				continue
+			}
+			for _, epID := range siblingEndpointsByID[otherID] {
+				if affectedEndpoints[epID] {
+					addCompare(store.RecordCompare{Kind: "forwarding-paths", ID: otherID, Expected: otherRaw})
+					break
+				}
+			}
+		}
+		if err := h.s.CompareAndPutRecords(compares, writes); err == nil {
+			instList := make([]string, 0, len(affectedInstances))
+			for instID := range affectedInstances {
+				instList = append(instList, instID)
+			}
+			sort.Strings(instList)
+			h.pushForwardingPathInstancesBestEffort(instList)
+			return
+		} else if !errors.Is(err, store.ErrConflict) {
+			log.Printf("output attribution cleanup commit failed owner=%s output=%s: %v", owner, outputID, err)
+			return
+		}
+	}
+}
+
+func (h *server) enqueueForwardingPathInstances(instanceIDs []string) {
 	if len(instanceIDs) == 0 {
 		return
 	}
+	if !h.opts.AsyncRollout || h.rolloutCh == nil {
+		h.pushForwardingPathInstancesBestEffort(instanceIDs)
+		return
+	}
+	h.rolloutMu.Lock()
+	for _, id := range instanceIDs {
+		if domain.ValidID(id) {
+			h.rolloutPending[id] = struct{}{}
+		}
+	}
+	h.rolloutMu.Unlock()
+	select {
+	case h.rolloutCh <- struct{}{}:
+	default:
+	}
+}
+
+func (h *server) runAsyncRolloutWorker() {
+	for range h.rolloutCh {
+		for {
+			h.rolloutMu.Lock()
+			if len(h.rolloutPending) == 0 {
+				h.rolloutMu.Unlock()
+				break
+			}
+			batch := make([]string, 0, len(h.rolloutPending))
+			for id := range h.rolloutPending {
+				batch = append(batch, id)
+			}
+			clear(h.rolloutPending)
+			h.rolloutMu.Unlock()
+			h.pushForwardingPathInstancesBestEffort(batch)
+		}
+	}
+}
+
+func (h *server) pushForwardingPathInstancesBestEffort(instanceIDs []string) map[string]uint64 {
+	pushedGens := map[string]uint64{}
+	if len(instanceIDs) == 0 {
+		return pushedGens
+	}
+	inv, _ := h.preloadCompiledInventory()
 	pushed := make([]string, 0, len(instanceIDs))
 	seen := map[string]bool{}
 	for _, id := range instanceIDs {
@@ -967,10 +1386,18 @@ func (h *server) pushForwardingPathInstancesBestEffort(instanceIDs []string) {
 			continue
 		}
 		seen[id] = true
-		for attempt := 0; attempt < 3; attempt++ {
+		const maxAttempts = 5
+		for attempt := 0; attempt < maxAttempts; attempt++ {
 			now := time.Now().UTC()
-			compiled, err := h.compileInstanceDeployment(id)
+			var compiled *compiledInstanceResult
+			var err error
+			if attempt == 0 && inv != nil {
+				compiled, err = h.compileInstanceDeploymentWithInventory(id, inv)
+			} else {
+				compiled, err = h.compileInstanceDeployment(id)
+			}
 			if err != nil || compiled.Status == "error" || len(compiled.Diagnostics) > 0 || len(compiled.IR.Programs) == 0 || !compiled.Enrolled {
+				log.Printf("pushForwardingPathInstancesBestEffort skip instance=%s: compile err=%v status=%s diags=%d programs=%d enrolled=%v", id, err, compiled.Status, len(compiled.Diagnostics), len(compiled.IR.Programs), compiled.Enrolled)
 				break
 			}
 			if compiled.Desired == nil ||
@@ -979,21 +1406,25 @@ func (h *server) pushForwardingPathInstancesBestEffort(instanceIDs []string) {
 				!compiled.Desired.Lease.QuotaCertain ||
 				compiled.Enrollment.Revoked ||
 				!now.Before(compiled.Enrollment.ExpiresAt) {
+				log.Printf("pushForwardingPathInstancesBestEffort skip instance=%s: desired/enrollment inactive", id)
 				break
 			}
 			ownerProof := &preparedFleet{}
 			ownership, err := h.prepareInstanceOwnership(ownerProof, id, compiled.DeploymentID, "configure")
 			if err != nil {
+				log.Printf("pushForwardingPathInstancesBestEffort skip instance=%s: ownership err=%v", id, err)
 				break
 			}
 			var prevService serviceIntent
 			if err := h.fleetRead(ownerProof, "agent-service-intents", id, &prevService, true); err != nil {
+				log.Printf("pushForwardingPathInstancesBestEffort skip instance=%s: read service-intent err=%v", id, err)
 				break
 			}
 			hasPrevService := prevService.ID != ""
 			activeLeaseUntil := compiled.Desired.Lease.ExpiresAt
 			if hasPrevService {
 				if !prevService.Running || prevService.Current != compiled.Desired.Identity() || h.checkServiceAuthority(ownerProof, prevService) != nil {
+					log.Printf("pushForwardingPathInstancesBestEffort skip instance=%s: service intent inactive or authority changed", id)
 					break
 				}
 				if prevService.Lease.ExpiresAt.After(activeLeaseUntil) {
@@ -1004,6 +1435,7 @@ func (h *server) pushForwardingPathInstancesBestEffort(instanceIDs []string) {
 				}
 			}
 			if !now.Before(activeLeaseUntil) {
+				log.Printf("pushForwardingPathInstancesBestEffort skip instance=%s: policy lease expired at %s", id, activeLeaseUntil.Format(time.RFC3339))
 				break
 			}
 			digest, err := controlprotocol.ArtifactDigest(compiled.Artifacts)
@@ -1025,6 +1457,7 @@ func (h *server) pushForwardingPathInstancesBestEffort(instanceIDs []string) {
 			}
 			leaseExpires = clampLeaseToPolicies(leaseExpires, compiled.Policies)
 			if !now.Before(leaseExpires) {
+				log.Printf("pushForwardingPathInstancesBestEffort skip instance=%s: clamped lease expired at %s", id, leaseExpires.Format(time.RFC3339))
 				break
 			}
 			desired := controlprotocol.Desired{
@@ -1082,8 +1515,18 @@ func (h *server) pushForwardingPathInstancesBestEffort(instanceIDs []string) {
 
 			compares, sets := mergeCompiledAndOwnerFences(compiled, ownerProof)
 			compares = append(compares, store.RecordCompare{Kind: "published-manifests", ID: desired.RevisionID})
-			fence := servicePolicyFence(preparedFleet{Deployment: compiledDep, Policies: compiled.Policies}, id, leaseExpires)
-			_, err = h.s.CompareServicePolicyAndGenerateRecords(fence, "agent-desired", []string{id}, compares, sets, func(generations map[string]uint64) ([]store.RecordWrite, error) {
+			fencePolicies := make(map[string]service.EffectivePolicy, len(compiled.Policies))
+			for uid, pol := range compiled.Policies {
+				if hold, hErr := h.s.HasUnresolvedBudgetHold(uid, now); hErr != nil || hold {
+					continue
+				}
+				if pend, pErr := h.s.HasAccountingHold(uid); pErr != nil || pend {
+					continue
+				}
+				fencePolicies[uid] = pol
+			}
+			fence := servicePolicyFence(preparedFleet{Deployment: compiledDep, Policies: fencePolicies}, id, leaseExpires)
+			gens, err := h.s.CompareServicePolicyAndGenerateRecords(fence, "agent-desired", []string{id}, compares, sets, func(generations map[string]uint64) ([]store.RecordWrite, error) {
 				gen := generations[id]
 				desiredCopy := desired
 				desiredCopy.Generation = gen
@@ -1114,16 +1557,24 @@ func (h *server) pushForwardingPathInstancesBestEffort(instanceIDs []string) {
 			})
 			if err == nil {
 				pushed = append(pushed, id)
+				pushedGens[id] = gens[id]
 				break
 			}
 			if !errors.Is(err, store.ErrConflict) {
+				log.Printf("pushForwardingPathInstancesBestEffort commit failed instance=%s: %v", id, err)
 				break
 			}
+			if attempt+1 == maxAttempts {
+				log.Printf("pushForwardingPathInstancesBestEffort exhausted %d attempts on store conflict instance=%s", maxAttempts, id)
+				break
+			}
+			time.Sleep(time.Duration(attempt+1) * 100 * time.Millisecond)
 		}
 	}
 	if len(pushed) > 0 {
 		h.wakeup.notifyDesired(pushed...)
 	}
+	return pushedGens
 }
 
 func supportsManagedMultiPrincipal(inst domain.CoreInstance, ep domain.ManagedEndpoint) bool {
