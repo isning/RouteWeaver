@@ -1316,10 +1316,76 @@ export function ProfileEditor({
     {
       key: "groups",
       label: "策略组",
-      children: (
-        <Section variant="plain">
-          <ProfileGroupManager
-            groups={draft.ir.groups}
+      children: (() => {
+        const regionalGroups = draft.ir.groups.filter(
+          (g) => g.id.startsWith("reg-") || g.name.startsWith("地区 · "),
+        );
+        const showStickyCard =
+          Boolean(draft.ir.stickyOptions) || regionalGroups.length > 0;
+        const regionStickyChecked = draft.ir.stickyOptions
+          ? draft.ir.stickyOptions.regionMode === "sticky"
+          : regionalGroups.length > 0 &&
+            regionalGroups.every((g) => g.kind === "fallback");
+        const landingStickyChecked = Boolean(
+          draft.ir.stickyOptions?.landingGroups,
+        );
+
+        return (
+          <Section variant="plain">
+            {showStickyCard && (
+              <div className="mb-4 space-y-2 rounded-lg border bg-card p-3.5">
+                <div className="flex items-start justify-between gap-4">
+                  <div className="min-w-0 space-y-0.5">
+                    <span className="text-sm font-medium text-foreground">
+                      同地区粘性（故障转移）
+                    </span>
+                    <p className="text-xs leading-relaxed text-muted-foreground">
+                      开启后地区组按故障转移固定当前可用出口 IP，整机不可达才切同地区备机；关闭则按最低延迟自动测速。
+                    </p>
+                  </div>
+                  <Switch
+                    aria-label="同地区粘性（故障转移）"
+                    checked={regionStickyChecked}
+                    onCheckedChange={(checked) =>
+                      updateIR({
+                        stickyOptions: {
+                          ...draft.ir.stickyOptions,
+                          regionMode: checked ? "sticky" : "url-test",
+                          landingGroups: landingStickyChecked,
+                        },
+                      })
+                    }
+                  />
+                </div>
+                <div className="flex items-start justify-between gap-4 border-t border-border/60 pt-2.5">
+                  <div className="min-w-0 space-y-0.5">
+                    <span className="text-sm font-medium text-foreground">
+                      落地节点粘性（单机多协议聚合）
+                    </span>
+                    <p className="text-xs leading-relaxed text-muted-foreground">
+                      下发订阅时自动将同一落地出口的多协议与中转线路聚合成单机测速粘性组，供总代理与 AI 策略组锁死单一出口 IP。
+                    </p>
+                  </div>
+                  <Switch
+                    aria-label="落地节点粘性（单机多协议聚合）"
+                    checked={landingStickyChecked}
+                    onCheckedChange={(checked) =>
+                      updateIR({
+                        stickyOptions: {
+                          ...draft.ir.stickyOptions,
+                          regionMode: regionStickyChecked
+                            ? "sticky"
+                            : "url-test",
+                          landingGroups: checked,
+                        },
+                      })
+                    }
+                  />
+                </div>
+              </div>
+            )}
+            <ProfileGroupManager
+              groups={draft.ir.groups}
             expandedGroups={expandedGroups}
             actions={actions}
             sources={sources.data || []}
@@ -1502,8 +1568,9 @@ export function ProfileEditor({
               />
             )}
           />
-        </Section>
-      ),
+          </Section>
+        );
+      })(),
     },
     {
       key: "inspection",

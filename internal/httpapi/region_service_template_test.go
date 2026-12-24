@@ -229,3 +229,223 @@ func TestGlobalMihomoTemplateSubStoreRoutingAndNoResolveInvariants(t *testing.T)
 		t.Fatalf("expected domestic DoH primary in Surge [General], got:\n%s", sgRes.Artifacts[0].Content)
 	}
 }
+
+
+func TestTemplateTwoLevelStickinessTopologyAndClientRenderContracts(t *testing.T) {
+	raw, err := os.ReadFile("../../templates/global-mihomo-routing.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var input struct {
+		Kind string     `json:"kind"`
+		Spec reuse.Spec `json:"spec"`
+	}
+	if err := json.Unmarshal(raw, &input); err != nil {
+		t.Fatal(err)
+	}
+	if input.Spec.StickyOptions == nil || input.Spec.StickyOptions.RegionMode != "sticky" || !input.Spec.StickyOptions.LandingGroups {
+		t.Fatalf("expected template default stickyOptions={regionMode:sticky, landingGroups:true}, got %+v", input.Spec.StickyOptions)
+	}
+
+	ipSlots := map[string]bool{"private-ip": true, "netflix-ip": true, "telegram-ip": true, "google-ip": true, "cn-ip": true}
+	local := domain.ClientProfileIR{
+		SchemaVersion: "1.0",
+		ID:            "prof-sticky",
+		Name:          "StickyContract",
+		OwnerID:       "alice",
+		Revision:      "1",
+		Endpoints: []domain.ClientEndpoint{
+			// 4 paths landing on US 1 (direct multi-protocol + CDN + relay hop)
+			{ID: "ep-us-reality", Name: "US 1 Reality", Region: "US", OwnerID: "alice", Origin: "platform-entry", Connection: domain.Connection{Protocol: "socks", Host: "192.0.2.11", Port: 1080}},
+			{ID: "ep-us-hy2", Name: "US 1 Hy2", Region: "US", OwnerID: "alice", Origin: "platform-entry", Connection: domain.Connection{Protocol: "socks", Host: "192.0.2.12", Port: 1080}},
+			{ID: "ep-us-cf", Name: "US 1 WS [Cloudflare]", Region: "US", OwnerID: "alice", Origin: "platform-entry", Connection: domain.Connection{Protocol: "socks", Host: "192.0.2.13", Port: 1080}},
+			{ID: "ep-us-relay", Name: "US 1 Reality [FRA中转加速]", Region: "US", OwnerID: "alice", Origin: "platform-entry", Connection: domain.Connection{Protocol: "socks", Host: "192.0.2.14", Port: 1080}},
+			// 2 paths landing on US 2 (second machine in the same US region)
+			{ID: "ep-us2-reality", Name: "US 2 Reality", Region: "US", OwnerID: "alice", Origin: "platform-entry", Connection: domain.Connection{Protocol: "socks", Host: "192.0.2.15", Port: 1080}},
+			{ID: "ep-us2-hy2", Name: "US 2 Hy2", Region: "US", OwnerID: "alice", Origin: "platform-entry", Connection: domain.Connection{Protocol: "socks", Host: "192.0.2.16", Port: 1080}},
+			// 2 paths landing on UK GTT (arrow hop notation + direct)
+			{ID: "ep-uk-hop", Name: "DE FRA 1 -> UK GTT Hy2", Region: "UK", OwnerID: "alice", Origin: "platform-entry", Connection: domain.Connection{Protocol: "socks", Host: "192.0.2.21", Port: 1080}},
+			{ID: "ep-uk-direct", Name: "UK GTT Reality", Region: "UK", OwnerID: "alice", Origin: "platform-entry", Connection: domain.Connection{Protocol: "socks", Host: "192.0.2.22", Port: 1080}},
+			// Single-protocol platform-entry on DE FRA 1 (still qualifies because protocol token stripped on platform-entry)
+			{ID: "ep-de-hy2", Name: "DE FRA 1 Hy2", Region: "DE", OwnerID: "alice", Origin: "platform-entry", Connection: domain.Connection{Protocol: "socks", Host: "192.0.2.31", Port: 1080}},
+			// Single-node external airport endpoints (must NEVER be wrapped into redundant 1-node groups)
+			{ID: "ep-jp-01", Name: "🇯🇵日本高速01|CTCU|0.5x", Region: "JP", OwnerID: "alice", Origin: "imported", Connection: domain.Connection{Protocol: "socks", Host: "192.0.2.41", Port: 1080}},
+			{ID: "ep-jp-02", Name: "🇯🇵日本高速02|CTCU|0.5x", Region: "JP", OwnerID: "alice", Origin: "imported", Connection: domain.Connection{Protocol: "socks", Host: "192.0.2.42", Port: 1080}},
+		},
+	}
+	baseResources := map[string]string{}
+	for _, slot := range input.Spec.ResourceSlots {
+		resID := "rs-" + slot.ID
+		baseResources[slot.ID] = resID
+		beh := "domain"
+		tree := "geosite"
+		if ipSlots[slot.ID] {
+			beh = "ipcidr"
+			tree = "geoip"
+		}
+		local.Resources = append(local.Resources, domain.RuleResource{
+			ID:              resID,
+			Name:            slot.Name,
+			OwnerID:         "alice",
+			Visibility:      "public",
+			UpdatePolicy:    "follow",
+			IntervalSeconds: 86400,
+			Formats: []domain.RuleResourceFormat{
+				{Revision: "1", Digest: "sha256:" + strings.Repeat("a", 64), Format: "mrs", Behavior: beh, Location: "remote", URL: "https://example.com/" + tree + "/" + resID + ".mrs"},
+				{Revision: "1", Digest: "sha256:" + strings.Repeat("b", 64), Format: "srs", FormatVersion: 2, Location: "remote", URL: "https://example.com/" + tree + "/" + resID + ".srs"},
+				{Revision: "follow", Format: "surge-list", Behavior: "classical", Location: "remote", URL: "https://example.com/" + tree + "/classical/" + resID + ".list"},
+			},
+		})
+	}
+
+	// 1. Default sticky topology: regionMode="sticky", landingGroups=true
+	instSticky, err := input.Spec.Instantiate(local, reuse.Bindings{Resources: baseResources})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := domain.ValidateClientProfile(instSticky); err != nil {
+		t.Fatal(err)
+	}
+	mihomoRes, err := render.DefaultClients().Render(instSticky, render.Target{AdapterID: "mihomo", Version: render.MihomoVersion}, render.FullConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mihomoDoc struct {
+		ProxyGroups []struct {
+			Name      string   `json:"name"`
+			Type      string   `json:"type"`
+			Tolerance int      `json:"tolerance"`
+			Proxies   []string `json:"proxies"`
+		} `json:"proxy-groups"`
+	}
+	if err := json.Unmarshal([]byte(mihomoRes.Artifacts[0].Content), &mihomoDoc); err != nil {
+		t.Fatalf("unmarshal Mihomo JSON: %v", err)
+	}
+	groupsByName := map[string]struct {
+		Type      string
+		Tolerance int
+		Proxies   []string
+	}{}
+	for _, g := range mihomoDoc.ProxyGroups {
+		groupsByName[g.Name] = struct {
+			Type      string
+			Tolerance int
+			Proxies   []string
+		}{Type: g.Type, Tolerance: g.Tolerance, Proxies: g.Proxies}
+	}
+
+	// Landing-host groups synthesized with url-test + 50ms tolerance
+	for name, expectedCount := range map[string]int{
+		"🇺🇸 US 1":     4,
+		"🇺🇸 US 2":     2,
+		"🇬🇧 UK GTT":   2,
+		"🇩🇪 DE FRA 1": 1,
+	} {
+		g, ok := groupsByName[name]
+		if !ok {
+			t.Fatalf("missing synthesized landing-host sticky group %q", name)
+		}
+		if g.Type != "url-test" || g.Tolerance != 50 || len(g.Proxies) != expectedCount {
+			t.Fatalf("landing group %q unexpected shape: %+v", name, g)
+		}
+	}
+	// Single-node external airport endpoints must not be wrapped into 1-node groups
+	for _, g := range mihomoDoc.ProxyGroups {
+		if strings.Contains(g.Name, "日本高速01") || strings.Contains(g.Name, "日本高速02") {
+			t.Fatalf("single-node airport endpoint must not produce redundant wrapper group %q", g.Name)
+		}
+	}
+	// Regional groups compile as fallback over landing-host groups (or raw airport nodes when unclustered)
+	usReg := groupsByName["🇺🇸 美国"]
+	if usReg.Type != "fallback" || len(usReg.Proxies) != 2 || usReg.Proxies[0] != "🇺🇸 US 1" || usReg.Proxies[1] != "🇺🇸 US 2" {
+		t.Fatalf("expected 🇺🇸 美国 to be fallback over [🇺🇸 US 1, 🇺🇸 US 2], got %+v", usReg)
+	}
+	jpReg := groupsByName["🇯🇵 日本"]
+	if jpReg.Type != "fallback" || len(jpReg.Proxies) != 2 || jpReg.Proxies[0] != "🇯🇵日本高速01|CTCU|0.5x" {
+		t.Fatalf("expected 🇯🇵 日本 to be fallback over raw airport nodes, got %+v", jpReg)
+	}
+	// Proxy & AI groups expose landing-host groups; media groups remain uncluttered
+	containsStr := func(xs []string, target string) bool {
+		for _, x := range xs {
+			if x == target {
+				return true
+			}
+		}
+		return false
+	}
+	for _, aiGroup := range []string{"选择代理", "AI服务", "OpenAI", "Gemini", "Claude", "GitHub Copilot", "Perplexity", "Grok", "Microsoft Copilot"} {
+		if !containsStr(groupsByName[aiGroup].Proxies, "🇺🇸 US 1") || !containsStr(groupsByName[aiGroup].Proxies, "🇬🇧 UK GTT") {
+			t.Fatalf("expected %q to expose landing-host sticky groups, got %v", aiGroup, groupsByName[aiGroup].Proxies)
+		}
+	}
+	for _, mediaGroup := range []string{"哔哩哔哩", "Youtube", "Netflix"} {
+		if containsStr(groupsByName[mediaGroup].Proxies, "🇺🇸 US 1") {
+			t.Fatalf("expected media group %q not to be cluttered with landing-host groups, got %v", mediaGroup, groupsByName[mediaGroup].Proxies)
+		}
+	}
+
+	// sing-box 1.14 renders regional fallback with 5000ms failover hysteresis and landing-host url-test with 50ms
+	sbRes, err := render.DefaultClients().Render(instSticky, render.Target{AdapterID: "sing-box", Version: render.ClientSingBoxVersion}, render.FullConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sbDoc struct {
+		Outbounds []struct {
+			Tag       string `json:"tag"`
+			Type      string `json:"type"`
+			Tolerance int    `json:"tolerance"`
+		} `json:"outbounds"`
+	}
+	if err := json.Unmarshal([]byte(sbRes.Artifacts[0].Content), &sbDoc); err != nil {
+		t.Fatal(err)
+	}
+	sbTolerance := map[string]int{}
+	for _, ob := range sbDoc.Outbounds {
+		if ob.Type == "urltest" {
+			sbTolerance[ob.Tag] = ob.Tolerance
+		}
+	}
+	if sbTolerance["🇺🇸 美国"] != 5000 || sbTolerance["🇺🇸 US 1"] != 50 {
+		t.Fatalf("expected sing-box tolerance 🇺🇸 美国=5000 and 🇺🇸 US 1=50, got %v", sbTolerance)
+	}
+
+	// 2. User override via Bindings.StickyOptions: regionMode="url-test", landingGroups=false
+	nonStickyOverride := &domain.StickyOptions{RegionMode: "url-test", LandingGroups: false}
+	instFast, err := input.Spec.Instantiate(local, reuse.Bindings{
+		Resources:     baseResources,
+		StickyOptions: nonStickyOverride,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fastRes, err := render.DefaultClients().Render(instFast, render.Target{AdapterID: "mihomo", Version: render.MihomoVersion}, render.FullConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fastDoc struct {
+		ProxyGroups []struct {
+			Name    string   `json:"name"`
+			Type    string   `json:"type"`
+			Proxies []string `json:"proxies"`
+		} `json:"proxy-groups"`
+	}
+	if err := json.Unmarshal([]byte(fastRes.Artifacts[0].Content), &fastDoc); err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range fastDoc.ProxyGroups {
+		if g.Name == "🇺🇸 US 1" || g.Name == "🇬🇧 UK GTT" {
+			t.Fatalf("expected no landing-host groups when landingGroups=false, found %q", g.Name)
+		}
+		if g.Name == "🇺🇸 美国" {
+			if g.Type != "url-test" || len(g.Proxies) != 6 {
+				t.Fatalf("expected 🇺🇸 美国 to be url-test over 6 raw US endpoints when overridden, got %+v", g)
+			}
+		}
+	}
+
+	// 3. Three-way MergeProfile preserves user's local StickyOptions customization across template updates
+	merged, _ := reuse.MergeProfile(instSticky, instFast, instSticky)
+	if merged.StickyOptions == nil || merged.StickyOptions.RegionMode != "url-test" || merged.StickyOptions.LandingGroups {
+		t.Fatalf("expected 3-way MergeProfile to preserve local stickyOptions override, got %+v", merged.StickyOptions)
+	}
+}

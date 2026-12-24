@@ -1460,6 +1460,21 @@
           "+.xboxlive.com"
         ]
       }
+    },
+    "stickyOptions": {
+      "regionMode": "sticky",
+      "landingGroups": true,
+      "landingIncludeIn": [
+        "proxy",
+        "ai",
+        "openai",
+        "gemini",
+        "claude",
+        "copilot",
+        "perplexity",
+        "grok",
+        "ms-copilot"
+      ]
     }
   }
 }

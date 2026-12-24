@@ -385,6 +385,7 @@ func (h *server) previewNewOutput(w http.ResponseWriter, r *http.Request) {
 }
 
 func liveAllocatedNames(ir domain.ClientProfileIR) (map[string]string, error) {
+	ir = domain.ExpandStickyGroups(ir)
 	items := make([]domain.NamedIdentity, 0, len(ir.Endpoints)+len(ir.Groups))
 	for _, ep := range ir.Endpoints {
 		items = append(items, domain.NamedIdentity{ID: ep.ID, Name: ep.Name})

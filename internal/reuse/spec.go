@@ -62,18 +62,20 @@ type AutomaticGroups struct {
 }
 
 type Spec struct {
-	AutomaticGroups *AutomaticGroups     `json:"automaticGroups,omitempty"`
-	Steps           []Step               `json:"steps,omitempty"`
-	EndpointSlots   []Slot               `json:"endpointSlots,omitempty"`
-	ResourceSlots   []Slot               `json:"resourceSlots,omitempty"`
-	Groups          []Group              `json:"groups,omitempty"`
-	Rules           []domain.PolicyRule  `json:"rules,omitempty"`
-	DefaultAction   domain.ActionRef     `json:"defaultAction,omitempty"`
-	Runtime         domain.ClientRuntime `json:"runtime,omitempty"`
+	StickyOptions   *domain.StickyOptions `json:"stickyOptions,omitempty"`
+	AutomaticGroups *AutomaticGroups      `json:"automaticGroups,omitempty"`
+	Steps           []Step                `json:"steps,omitempty"`
+	EndpointSlots   []Slot                `json:"endpointSlots,omitempty"`
+	ResourceSlots   []Slot                `json:"resourceSlots,omitempty"`
+	Groups          []Group               `json:"groups,omitempty"`
+	Rules           []domain.PolicyRule   `json:"rules,omitempty"`
+	DefaultAction   domain.ActionRef      `json:"defaultAction,omitempty"`
+	Runtime         domain.ClientRuntime  `json:"runtime,omitempty"`
 }
 type Bindings struct {
-	Endpoints map[string]string `json:"endpoints,omitempty"`
-	Resources map[string]string `json:"resources,omitempty"`
+	Endpoints     map[string]string     `json:"endpoints,omitempty"`
+	Resources     map[string]string     `json:"resources,omitempty"`
+	StickyOptions *domain.StickyOptions `json:"stickyOptions,omitempty"`
 }
 
 func (f Filter) domain() domain.EndpointFilter {
@@ -98,7 +100,7 @@ func Validate(kind string, s Spec) error {
 		return fmt.Errorf("template kind must be processing-preset or client-profile")
 	}
 	if kind == ProcessingPreset {
-		if s.AutomaticGroups != nil {
+		if s.AutomaticGroups != nil || s.StickyOptions != nil {
 			return fmt.Errorf("processing presets cannot generate groups")
 		}
 		if len(s.EndpointSlots)+len(s.ResourceSlots)+len(s.Groups)+len(s.Rules) > 0 || s.DefaultAction.Kind != "" || s.DefaultAction.Ref != "" || !reflect.DeepEqual(s.Runtime, domain.ClientRuntime{}) {
@@ -188,6 +190,17 @@ func (s Spec) Instantiate(local domain.ClientProfileIR, b Bindings) (domain.Clie
 	}
 	out.DefaultAction = s.DefaultAction
 	out.Runtime = clone(s.Runtime)
+	out.StickyOptions = clone(s.StickyOptions)
+	if b.StickyOptions != nil {
+		if err := domain.ValidateStickyOptions(b.StickyOptions); err != nil {
+			return out, err
+		}
+		mergedSticky := clone(b.StickyOptions)
+		if len(mergedSticky.LandingIncludeIn) == 0 && s.StickyOptions != nil && len(s.StickyOptions.LandingIncludeIn) > 0 {
+			mergedSticky.LandingIncludeIn = clone(s.StickyOptions.LandingIncludeIn)
+		}
+		out.StickyOptions = mergedSticky
+	}
 	endpointIDs, resourceIDs := map[string]bool{}, map[string]bool{}
 	for _, v := range local.Endpoints {
 		if v.OwnerID != local.OwnerID {
@@ -264,7 +277,7 @@ func (s Spec) Instantiate(local domain.ClientProfileIR, b Bindings) (domain.Clie
 // All connections/resource locations become generic slots, all source identities
 // disappear, and health-check URLs become a fixed public test URL.
 func SanitizeProfile(p domain.ClientProfileIR) (Spec, error) {
-	out := Spec{Rules: clone(p.Rules), DefaultAction: p.DefaultAction, Runtime: clone(p.Runtime)}
+	out := Spec{StickyOptions: clone(p.StickyOptions), Rules: clone(p.Rules), DefaultAction: p.DefaultAction, Runtime: clone(p.Runtime)}
 	endpoints, resources := map[string]string{}, map[string]string{}
 	for i, e := range p.Endpoints {
 		slot := fmt.Sprintf("endpoint-%d", i+1)

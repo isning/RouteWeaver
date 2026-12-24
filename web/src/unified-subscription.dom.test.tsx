@@ -484,3 +484,160 @@ it("supports orthogonal client-config switch, 0-inbound clear, and composable cu
   expect(savedBodies[1].mode).toBe("full");
   expect(savedBodies[1].ir.runtime.inbounds).toHaveLength(1);
 });
+
+
+it("exposes and persists same-region and landing-node stickiness switches in QuickSubscriptionDialog and ProfileEditor", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  clients.push(client);
+  const savedProfiles: any[] = [];
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url, init) => {
+      const pathname = new URL(String(url), "http://localhost").pathname;
+      const method = init?.method || "GET";
+      if (pathname === "/api/me/sources") {
+        return Response.json([
+          {
+            id: "src-us",
+            name: "自建节点",
+            kind: "text",
+            enabled: true,
+            snapshot: {
+              endpoints: [
+                {
+                  id: "ep-us-1",
+                  name: "US 1 Reality",
+                  region: "US",
+                  origin: "platform-entry",
+                  connection: { protocol: "socks", host: "198.51.100.10", port: 1080 },
+                },
+              ],
+            },
+          },
+        ]);
+      }
+      if (pathname === "/api/templates") {
+        return Response.json([
+          {
+            id: "tpl-sticky",
+            name: "地区与服务分流精简版",
+            kind: "client-profile",
+            version: 1,
+            spec: {
+              stickyOptions: {
+                regionMode: "sticky",
+                landingGroups: true,
+                landingIncludeIn: ["proxy"],
+              },
+              groups: [
+                {
+                  id: "proxy",
+                  name: "选择代理",
+                  kind: "manual",
+                  members: [{ kind: "group", ref: "reg-us" }],
+                },
+                {
+                  id: "reg-us",
+                  name: "🇺🇸 美国",
+                  kind: "fallback",
+                  members: [],
+                  dynamic: { region: "US" },
+                  emptyFallback: "omit",
+                },
+              ],
+              rules: [],
+              defaultAction: { kind: "group", ref: "proxy" },
+              runtime: { mixedPort: 7890 },
+            },
+          },
+        ]);
+      }
+      if (pathname === "/api/me/collections/preview") {
+        return Response.json({ endpoints: [], stages: [] });
+      }
+      if (pathname === "/api/me/profiles/preview" && method === "POST") {
+        return Response.json({
+          valid: true,
+          endpoints: [],
+          artifacts: [{ path: "mihomo.yaml", content: "{}" }],
+        });
+      }
+      if (pathname.startsWith("/api/me/profiles") && (method === "POST" || method === "PUT")) {
+        const body = JSON.parse(String(init?.body));
+        savedProfiles.push(body);
+        return Response.json({ ...body, revisionToken: `rev-${savedProfiles.length}` });
+      }
+      if (pathname === "/api/me/outputs" && method === "POST") {
+        const body = JSON.parse(String(init?.body));
+        return Response.json({ ...body, status: "published", token: "tok-sticky" });
+      }
+      return Response.json([]);
+    }),
+  );
+
+  const user = userEvent.setup();
+  const onOpenFullEditor = vi.fn();
+  const view = render(
+    <QueryClientProvider client={client}>
+      <UIProviders>
+        <QuickSubscriptionDialog
+          open
+          seed={{ sourceId: "src-us" }}
+          onClose={vi.fn()}
+          onPublished={vi.fn()}
+          onOpenFullEditor={onOpenFullEditor}
+        />
+      </UIProviders>
+    </QueryClientProvider>,
+  );
+
+  const dialog = await screen.findByRole("dialog", { name: "新建订阅" });
+  const tplSelect = await within(dialog).findByRole("combobox", { name: "选择分流模板" });
+  await user.click(tplSelect);
+  await user.click(await screen.findByRole("option", { name: /地区与服务分流精简版/ }));
+
+  const regionSwitch = await within(dialog).findByRole("switch", { name: "同地区粘性（故障转移）" });
+  const landingSwitch = within(dialog).getByRole("switch", { name: "落地节点粘性（单机多协议聚合）" });
+  expect(regionSwitch.getAttribute("aria-checked")).toBe("true");
+  expect(landingSwitch.getAttribute("aria-checked")).toBe("true");
+
+  // Toggle landing-node stickiness OFF while keeping same-region stickiness ON
+  await user.click(landingSwitch);
+  expect(landingSwitch.getAttribute("aria-checked")).toBe("false");
+
+  await user.click(within(dialog).getByRole("button", { name: "进入完整分流编辑器" }));
+  expect(onOpenFullEditor).toHaveBeenCalledTimes(1);
+  const draftFromQuick = onOpenFullEditor.mock.calls[0][0];
+  expect(draftFromQuick.ir.stickyOptions).toEqual({
+    regionMode: "sticky",
+    landingGroups: false,
+    landingIncludeIn: ["proxy"],
+  });
+  view.unmount();
+
+  // Open that profile in ProfileEditor -> 策略组 tab and flip both switches
+  render(
+    <QueryClientProvider client={client}>
+      <UIProviders>
+        <ProfileEditor initial={draftFromQuick} isNew={false} onClose={vi.fn()} />
+      </UIProviders>
+    </QueryClientProvider>,
+  );
+
+  await user.click(await screen.findByRole("tab", { name: "策略组" }));
+  const editorRegionSwitch = await screen.findByRole("switch", { name: "同地区粘性（故障转移）" });
+  const editorLandingSwitch = screen.getByRole("switch", { name: "落地节点粘性（单机多协议聚合）" });
+  expect(editorRegionSwitch.getAttribute("aria-checked")).toBe("true");
+  expect(editorLandingSwitch.getAttribute("aria-checked")).toBe("false");
+
+  await user.click(editorRegionSwitch);
+  await user.click(editorLandingSwitch);
+  await user.click(screen.getByRole("button", { name: "仅保存草稿" }));
+  await waitFor(() => expect(savedProfiles).toHaveLength(1));
+  expect(savedProfiles[0].ir.stickyOptions).toEqual({
+    regionMode: "url-test",
+    landingGroups: true,
+    landingIncludeIn: ["proxy"],
+  });
+});

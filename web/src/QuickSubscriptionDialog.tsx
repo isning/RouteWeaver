@@ -31,6 +31,7 @@ import type {
   RuleResource,
   Runtime,
   Source,
+  StickyOptions,
 } from "./types";
 
 export interface QuickSubscriptionSeed {
@@ -46,6 +47,7 @@ interface QuickTemplate {
   kind: "processing-preset" | "client-profile";
   version: number;
   spec?: {
+    stickyOptions?: StickyOptions;
     endpointSlots?: { id: string; name: string }[];
     resourceSlots?: { id: string; name: string }[];
     groups?: Group[];
@@ -128,6 +130,8 @@ export function QuickSubscriptionDialog({
   const [selectedCollectionId, setSelectedCollectionId] = useState<string>("");
   const [mode, setMode] = useState<"full" | "nodes-only">("full");
   const [includeRuntime, setIncludeRuntime] = useState<boolean>(true);
+  const [regionSticky, setRegionSticky] = useState<boolean>(true);
+  const [landingSticky, setLandingSticky] = useState<boolean>(true);
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>("blank");
   const [name, setName] = useState("日常订阅");
   const [nameEdited, setNameEdited] = useState(false);
@@ -196,6 +200,8 @@ export function QuickSubscriptionDialog({
     setReviewedCreation(null);
     setMode("full");
     setIncludeRuntime(true);
+    setRegionSticky(true);
+    setLandingSticky(true);
     setSelectedTemplateId("blank");
     autoSelectedTemplate.current = false;
     setNameEdited(false);
@@ -264,7 +270,12 @@ export function QuickSubscriptionDialog({
       return;
     autoSelectedTemplate.current = true;
     if (availableTemplates.length > 0) {
-      setSelectedTemplateId(availableTemplates[0].id);
+      const first = availableTemplates[0];
+      setSelectedTemplateId(first.id);
+      if (first.spec?.stickyOptions) {
+        setRegionSticky(first.spec.stickyOptions.regionMode !== "url-test");
+        setLandingSticky(first.spec.stickyOptions.landingGroups !== false);
+      }
     }
   }, [open, templates.isPending, sharedResources.isPending, availableTemplates]);
 
@@ -366,6 +377,15 @@ export function QuickSubscriptionDialog({
         ? { ...base.ir.runtime, ...structuredClone(templateSpec.runtime) }
         : base.ir.runtime;
 
+    const stickyOptions: StickyOptions | undefined =
+      isFull && templateSpec?.stickyOptions
+        ? {
+            ...structuredClone(templateSpec.stickyOptions),
+            regionMode: regionSticky ? "sticky" : "url-test",
+            landingGroups: landingSticky,
+          }
+        : undefined;
+
     const activeSourceIds = new Set(
       externalKind === "collection"
         ? (collections.data?.find((c) => c.id === selectedCollectionId)?.sources ?? []).map(
@@ -392,6 +412,7 @@ export function QuickSubscriptionDialog({
       platformEntryIds: selectedEntries,
       ir: {
         ...base.ir,
+        ...(stickyOptions ? { stickyOptions } : {}),
         id,
         name: trimmedName,
         endpoints: [],
@@ -758,6 +779,11 @@ export function QuickSubscriptionDialog({
                       onValueChange={(value) => {
                         if (!value) return;
                         setSelectedTemplateId(value);
+                        const tpl = availableTemplates.find((item) => item.id === value);
+                        if (tpl?.spec?.stickyOptions) {
+                          setRegionSticky(tpl.spec.stickyOptions.regionMode !== "url-test");
+                          setLandingSticky(tpl.spec.stickyOptions.landingGroups !== false);
+                        }
                         invalidateReview();
                       }}
                     />
@@ -780,6 +806,47 @@ export function QuickSubscriptionDialog({
                       </span>
                     )}
                   </label>
+
+                  {chosenTemplate?.spec?.stickyOptions && (
+                    <div className="space-y-2 rounded-md bg-muted/30 p-2.5">
+                      <div className="flex items-start justify-between gap-4">
+                        <div className="min-w-0 space-y-0.5">
+                          <span className="text-xs font-medium text-foreground">
+                            同地区粘性（故障转移）
+                          </span>
+                          <p className="text-xs leading-relaxed text-muted-foreground">
+                            同一地区固定当前可用出口 IP，整机不可达才切同地区备机；关闭则按最低延迟自动测速。
+                          </p>
+                        </div>
+                        <Switch
+                          aria-label="同地区粘性（故障转移）"
+                          checked={regionSticky}
+                          onCheckedChange={(checked) => {
+                            setRegionSticky(checked);
+                            invalidateReview();
+                          }}
+                        />
+                      </div>
+                      <div className="flex items-start justify-between gap-4 border-t border-border/60 pt-2">
+                        <div className="min-w-0 space-y-0.5">
+                          <span className="text-xs font-medium text-foreground">
+                            落地节点粘性（单机多协议聚合）
+                          </span>
+                          <p className="text-xs leading-relaxed text-muted-foreground">
+                            同一落地出口的多协议与中转线路自动聚合成单机粘性组，供代理与 AI 策略组锁死单一出口 IP。
+                          </p>
+                        </div>
+                        <Switch
+                          aria-label="落地节点粘性（单机多协议聚合）"
+                          checked={landingSticky}
+                          onCheckedChange={(checked) => {
+                            setLandingSticky(checked);
+                            invalidateReview();
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
 
                   <div className="flex items-start justify-between gap-4 rounded-md bg-muted/30 p-2.5">
                     <div className="min-w-0 space-y-0.5">

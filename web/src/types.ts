@@ -753,7 +753,14 @@ export interface NativeOverrideReview {
     | "text-sections-and-rules"
     | (string & {});
 }
+export interface StickyOptions {
+  regionMode?: "sticky" | "url-test" | "";
+  landingGroups?: boolean;
+  landingIncludeIn?: string[];
+}
+
 export interface ProfileIR {
+  stickyOptions?: StickyOptions;
   schemaVersion: string;
   id: string;
   name: string;

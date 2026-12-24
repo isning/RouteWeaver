@@ -412,7 +412,7 @@ func (h *server) selectTemplate(w http.ResponseWriter, r *http.Request) {
 	if !targetProvided {
 		in.Target = render.Target{AdapterID: "mihomo", Version: render.MihomoVersion}
 	}
-	if kind == "collections" && (len(in.Bindings.Endpoints) != 0 || len(in.Bindings.Resources) != 0) {
+	if kind == "collections" && (len(in.Bindings.Endpoints) != 0 || len(in.Bindings.Resources) != 0 || in.Bindings.StickyOptions != nil) {
 		fail(w, 400, "processing presets do not accept profile binding slots")
 		return
 	}
@@ -431,13 +431,16 @@ func (h *server) selectTemplate(w http.ResponseWriter, r *http.Request) {
 		}
 		if previous.TemplateID == binding.TemplateID && previous.TargetKind == binding.TargetKind {
 			binding.BaseSteps = previous.BaseSteps
-			if in.Bindings.Endpoints == nil && in.Bindings.Resources == nil {
+			if in.Bindings.Endpoints == nil && in.Bindings.Resources == nil && in.Bindings.StickyOptions == nil {
 				binding.Bindings = previous.Bindings
 			}
 			if !targetProvided {
 				binding.Target = previous.Target
 			}
 			binding.BaseProfile = previous.BaseProfile
+			if in.Bindings.StickyOptions != nil && !reflect.DeepEqual(previous.Bindings.StickyOptions, in.Bindings.StickyOptions) {
+				binding.BaseProfile.StickyOptions = currentProfileSticky(h.s, current(r).Account.ID, binding.TargetID)
+			}
 			binding.AppliedVersion = previous.AppliedVersion
 			binding.VersionDigest = previous.VersionDigest
 			initial = false
@@ -488,12 +491,16 @@ func (h *server) updateCandidate(owner, id string, bindings *reuse.Bindings, req
 	if e != nil {
 		return templateCandidate{}, e
 	}
-	if b.TargetKind == "collections" && bindings != nil && (len(bindings.Endpoints) != 0 || len(bindings.Resources) != 0) {
+	if b.TargetKind == "collections" && bindings != nil && (len(bindings.Endpoints) != 0 || len(bindings.Resources) != 0 || bindings.StickyOptions != nil) {
 		return templateCandidate{}, fmt.Errorf("%w: processing presets do not accept profile binding slots", errTemplateUpdateInvalid)
 	}
 	changed := bindings != nil && !reflect.DeepEqual(b.Bindings, *bindings)
+	stickyExplicitlyChanged := bindings != nil && !reflect.DeepEqual(b.Bindings.StickyOptions, bindings.StickyOptions)
 	if bindings != nil {
 		b.Bindings = *bindings
+	}
+	if stickyExplicitlyChanged && b.TargetKind == "profiles" {
+		b.BaseProfile.StickyOptions = currentProfileSticky(h.s, owner, b.TargetID)
 	}
 	c, err := h.buildTemplateCandidate(owner, b, v, false)
 	c.oldBinding = oldBinding
@@ -655,7 +662,7 @@ func (h *server) buildTemplateCandidate(owner string, b templateBinding, v Templ
 			}
 			c.binding.BaseProfile = templatePolicy(baseline)
 			c.binding.Target = next.Target
-			if !reflect.DeepEqual(old.IR.Groups, next.IR.Groups) {
+			if !reflect.DeepEqual(old.IR.Groups, next.IR.Groups) || !reflect.DeepEqual(old.IR.StickyOptions, next.IR.StickyOptions) {
 				c.view.Changes = append(c.view.Changes, "groups")
 			}
 			if !reflect.DeepEqual(old.IR.Rules, next.IR.Rules) {
@@ -747,8 +754,16 @@ func (h *server) commitTemplateCandidate(owner string, c templateCandidate) erro
 		{Kind: store.TenantKind(owner, "template-bindings"), ID: c.binding.ID, Value: c.binding},
 	})
 }
+func currentProfileSticky(s *store.Store, owner, targetID string) *domain.StickyOptions {
+	var p Profile
+	if err := s.TenantGet(owner, "profiles", targetID, &p); err == nil {
+		return p.IR.StickyOptions
+	}
+	return nil
+}
+
 func templatePolicy(p domain.ClientProfileIR) domain.ClientProfileIR {
-	return domain.ClientProfileIR{Groups: p.Groups, Rules: p.Rules, DefaultAction: p.DefaultAction, Runtime: p.Runtime}
+	return domain.ClientProfileIR{StickyOptions: p.StickyOptions, Groups: p.Groups, Rules: p.Rules, DefaultAction: p.DefaultAction, Runtime: p.Runtime}
 }
 func stableCandidate(v any) any {
 	if p, ok := v.(Profile); ok {

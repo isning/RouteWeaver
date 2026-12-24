@@ -28,6 +28,11 @@ func MergeProfile(base, local, next domain.ClientProfileIR) (domain.ClientProfil
 	} else {
 		kept = append(kept, "defaultAction")
 	}
+	if reflect.DeepEqual(base.StickyOptions, local.StickyOptions) {
+		out.StickyOptions = clone(next.StickyOptions)
+	} else {
+		kept = append(kept, "stickyOptions")
+	}
 	// Runtime fields are independently owned, so changing one's listener port does
 	// not prevent an upstream DNS improvement from being previewed.
 	if base.Runtime.MixedPort == local.Runtime.MixedPort {
@@ -82,9 +87,10 @@ func AdoptProfile(local, template domain.ClientProfileIR) (domain.ClientProfileI
 	out, kept := MergeProfile(domain.ClientProfileIR{}, local, template)
 	out.Runtime = clone(template.Runtime)
 	out.DefaultAction = template.DefaultAction
+	out.StickyOptions = clone(template.StickyOptions)
 	filtered := kept[:0]
 	for _, k := range kept {
-		if k != "defaultAction" && k != "runtime.mixedPort" && k != "runtime.sniff" && k != "runtime.dns" && k != "runtime.tun" && k != "runtime.inbounds" {
+		if k != "defaultAction" && k != "stickyOptions" && k != "runtime.mixedPort" && k != "runtime.sniff" && k != "runtime.dns" && k != "runtime.tun" && k != "runtime.inbounds" {
 			filtered = append(filtered, k)
 		}
 	}

@@ -1233,6 +1233,10 @@ func ValidateClientProfile(p ClientProfileIR) error {
 	if !ValidID(p.ID) || !ValidID(p.OwnerID) || strings.TrimSpace(p.Name) == "" || p.Revision == "" {
 		return fmt.Errorf("profile identity, owner, name and revision required")
 	}
+	if err := ValidateStickyOptions(p.StickyOptions); err != nil {
+		return err
+	}
+	p = ExpandStickyGroups(p)
 	endpoints := map[string]bool{}
 	groups := map[string]PolicyGroup{}
 	resources := map[string]bool{}

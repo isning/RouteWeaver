@@ -550,7 +550,23 @@ type ClientRuntime struct {
 	SniffOptions            *SniffOptions `json:"sniffOptions,omitempty"`
 	TUN                     *TUNIntent    `json:"tun,omitempty"`
 }
+type StickyOptions struct {
+	// RegionMode controls regional group failover behavior:
+	// "" preserves declared group kind, "sticky" sets regional groups to fallback
+	// (sticks to active exit IP, fails over within region only on outage), and
+	// "url-test" sets regional groups to lowest-latency url-test.
+	RegionMode string `json:"regionMode,omitempty"`
+	// LandingGroups synthesizes per-landing-host url-test groups (toleranceMs: 50)
+	// so multi-protocol / multi-relay routes sharing one exit IP switch transports
+	// seamlessly without changing egress IP.
+	LandingGroups bool `json:"landingGroups,omitempty"`
+	// LandingIncludeIn lists selector group IDs (e.g. proxy and AI groups) that
+	// expose synthesized landing-host sticky groups for manual pinning.
+	LandingIncludeIn []string `json:"landingIncludeIn,omitempty"`
+}
+
 type ClientProfileIR struct {
+	StickyOptions   *StickyOptions                   `json:"stickyOptions,omitempty"`
 	NativeOverride  *NativeClientOverride            `json:"nativeOverride,omitempty"`
 	NativeOverrides map[string]*NativeClientOverride `json:"nativeOverrides,omitempty"`
 	SchemaVersion   string                    `json:"schemaVersion"`

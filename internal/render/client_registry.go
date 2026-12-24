@@ -131,6 +131,7 @@ func (r *ClientRegistry) render(p domain.ClientProfileIR, target Target, mode Ou
 	// Nodes-only exports intentionally omit policy and runtime. Invalid endpoint
 	// ownership/connection data remains fatal; unsupported full policy is irrelevant.
 	if mode == NodesOnly {
+		p.StickyOptions = nil
 		p.Groups = nil
 		p.Rules = nil
 		p.Resources = nil
@@ -166,6 +167,7 @@ func (r *ClientRegistry) render(p domain.ClientProfileIR, target Target, mode Ou
 	}
 	droppedAny := len(supportedEndpoints) < len(p.Endpoints)
 	p.Endpoints = supportedEndpoints
+	p = domain.ExpandStickyGroups(p)
 	if droppedAny {
 		filteredGroups := make([]domain.PolicyGroup, len(p.Groups))
 		for i, g := range p.Groups {

@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/accordion";
 import { Tabs, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { Notice } from "@/ui-patterns/notice";
@@ -45,6 +46,7 @@ import type {
   Profile,
   RuleResource,
   Runtime,
+  StickyOptions,
   PlatformEntry,
   TemplateRoutingReview,
   FrozenRoutingIntent,
@@ -64,6 +66,7 @@ import {
 } from "./RoutingSummary";
 type Kind = "processing-preset" | "client-profile";
 interface Spec {
+  stickyOptions?: StickyOptions;
   steps?: unknown[];
   endpointSlots?: {
     id: string;
@@ -91,6 +94,7 @@ interface Template {
 interface SlotBindings {
   endpoints?: Record<string, string>;
   resources?: Record<string, string>;
+  stickyOptions?: StickyOptions;
 }
 interface Binding {
   bindings?: SlotBindings;
@@ -132,6 +136,7 @@ function preservedItem(
 } | null {
   const fields: Record<string, string> = {
     defaultAction: "默认去向",
+    stickyOptions: "粘性策略设置",
     "runtime.mixedPort": "监听端口",
     "runtime.sniff": "流量识别",
     "runtime.dns": "DNS 设置",
@@ -273,6 +278,9 @@ function pruneBindings(spec: Spec, bindings: SlotBindings = {}): SlotBindings {
   return {
     endpoints: keep(spec.endpointSlots, bindings.endpoints),
     resources: keep(spec.resourceSlots, bindings.resources),
+    ...(spec.stickyOptions && bindings.stickyOptions
+      ? { stickyOptions: bindings.stickyOptions }
+      : {}),
   };
 }
 const kindLabel = (kind: Kind) =>
@@ -1003,6 +1011,79 @@ export function TemplatesPage({ admin = false }: { admin?: boolean }) {
           )}
           {checking && checking.targetKind === "profiles" && (
             <div className="space-y-5">
+              {updateSpec?.stickyOptions && (
+                <div className="space-y-2.5 rounded-lg border bg-muted/20 p-3.5">
+                  <span className="text-xs font-medium text-muted-foreground">
+                    出口粘性策略
+                  </span>
+                  <div className="flex items-start justify-between gap-4">
+                    <div className="min-w-0 space-y-0.5">
+                      <span className="text-sm font-medium text-foreground">
+                        同地区粘性（故障转移）
+                      </span>
+                      <p className="text-xs leading-relaxed text-muted-foreground">
+                        同一地区固定当前可用出口 IP，整机不可达才切同地区备机；关闭则按最低延迟自动测速。
+                      </p>
+                    </div>
+                    <Switch
+                      aria-label="更新模板同地区粘性"
+                      checked={
+                        (updateBindings.stickyOptions?.regionMode ??
+                          currentProfile?.ir.stickyOptions?.regionMode ??
+                          updateSpec.stickyOptions.regionMode) !== "url-test"
+                      }
+                      onCheckedChange={(checked) => {
+                        editUpdate();
+                        const prevLanding =
+                          updateBindings.stickyOptions?.landingGroups ??
+                          currentProfile?.ir.stickyOptions?.landingGroups ??
+                          (updateSpec.stickyOptions?.landingGroups !== false);
+                        setUpdateBindings({
+                          ...updateBindings,
+                          stickyOptions: {
+                            ...updateSpec.stickyOptions,
+                            regionMode: checked ? "sticky" : "url-test",
+                            landingGroups: prevLanding,
+                          },
+                        });
+                      }}
+                    />
+                  </div>
+                  <div className="flex items-start justify-between gap-4 border-t border-border/60 pt-2.5">
+                    <div className="min-w-0 space-y-0.5">
+                      <span className="text-sm font-medium text-foreground">
+                        落地节点粘性（单机多协议聚合）
+                      </span>
+                      <p className="text-xs leading-relaxed text-muted-foreground">
+                        同一落地出口的多协议与中转线路自动聚合成单机粘性组，供代理与 AI 策略组锁死单一出口 IP。
+                      </p>
+                    </div>
+                    <Switch
+                      aria-label="更新模板落地节点粘性"
+                      checked={
+                        (updateBindings.stickyOptions?.landingGroups ??
+                          currentProfile?.ir.stickyOptions?.landingGroups ??
+                          updateSpec.stickyOptions.landingGroups) !== false
+                      }
+                      onCheckedChange={(checked) => {
+                        editUpdate();
+                        const prevRegion =
+                          updateBindings.stickyOptions?.regionMode ??
+                          currentProfile?.ir.stickyOptions?.regionMode ??
+                          (updateSpec.stickyOptions?.regionMode || "sticky");
+                        setUpdateBindings({
+                          ...updateBindings,
+                          stickyOptions: {
+                            ...updateSpec.stickyOptions,
+                            regionMode: prevRegion,
+                            landingGroups: checked,
+                          },
+                        });
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
               {!!updateSpec?.endpointSlots?.length && (
                 <TemplateCatalogNotice<{ id: string; name: string }> query={catalogReady(profiles) ? updateEndpoints : profiles} label="可用连接列表" />
               )}
@@ -1449,6 +1530,9 @@ function SelectTemplate({
   const [resourceBindings, setResourceBindings] = useState<
     Record<string, string>
   >({});
+  const [customSticky, setCustomSticky] = useState<StickyOptions | undefined>(
+    undefined,
+  );
   const message = toast;
   const client = useQueryClient();
   const [open, setOpen] = useState(true);
@@ -1617,6 +1701,7 @@ function SelectTemplate({
     (targetMode === "existing" && !!targetId) ||
     mode !== "copy" ||
     version !== template.version ||
+    customSticky !== undefined ||
     Object.keys(endpointBindings).length > 0 ||
     Object.keys(resourceBindings).length > 0;
   useUnsavedChanges(open && (dirty || select.isPending));
@@ -1697,6 +1782,7 @@ function SelectTemplate({
                 setVersion(v);
                 setEndpointBindings({});
                 setResourceBindings({});
+                setCustomSticky(undefined);
               }}
               disabled={select.isPending || !open}
             />
@@ -1948,6 +2034,71 @@ function SelectTemplate({
               />
             </label>
           ))}
+          {chosen?.spec.stickyOptions && (
+            <div className="space-y-2.5 rounded-lg border bg-muted/20 p-3.5">
+              <span className="text-xs font-medium text-muted-foreground">
+                出口粘性策略
+              </span>
+              <div className="flex items-start justify-between gap-4">
+                <div className="min-w-0 space-y-0.5">
+                  <span className="text-sm font-medium text-foreground">
+                    同地区粘性（故障转移）
+                  </span>
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    同一地区固定当前可用出口 IP，整机不可达才切同地区备机；关闭则按最低延迟自动测速。
+                  </p>
+                </div>
+                <Switch
+                  aria-label="同地区粘性（故障转移）"
+                  disabled={select.isPending || !open}
+                  checked={
+                    (customSticky?.regionMode ??
+                      chosen.spec.stickyOptions.regionMode) !== "url-test"
+                  }
+                  onCheckedChange={(checked) => {
+                    const baseOpts = chosen.spec.stickyOptions!;
+                    const prevLanding =
+                      customSticky?.landingGroups ??
+                      (baseOpts.landingGroups !== false);
+                    setCustomSticky({
+                      ...baseOpts,
+                      regionMode: checked ? "sticky" : "url-test",
+                      landingGroups: prevLanding,
+                    });
+                  }}
+                />
+              </div>
+              <div className="flex items-start justify-between gap-4 border-t border-border/60 pt-2.5">
+                <div className="min-w-0 space-y-0.5">
+                  <span className="text-sm font-medium text-foreground">
+                    落地节点粘性（单机多协议聚合）
+                  </span>
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    同一落地出口的多协议与中转线路自动聚合成单机粘性组，供代理与 AI 策略组锁死单一出口 IP。
+                  </p>
+                </div>
+                <Switch
+                  aria-label="落地节点粘性（单机多协议聚合）"
+                  disabled={select.isPending || !open}
+                  checked={
+                    (customSticky?.landingGroups ??
+                      chosen.spec.stickyOptions.landingGroups) !== false
+                  }
+                  onCheckedChange={(checked) => {
+                    const baseOpts = chosen.spec.stickyOptions!;
+                    const prevRegion =
+                      customSticky?.regionMode ??
+                      (baseOpts.regionMode || "sticky");
+                    setCustomSticky({
+                      ...baseOpts,
+                      regionMode: prevRegion,
+                      landingGroups: checked,
+                    });
+                  }}
+                />
+              </div>
+            </div>
+          )}
           <Notice tone="info" title="只更新选中的草稿">
             <p>你已添加的订阅来源与连接凭据会原样保留，线上订阅在单独确认发布前不会改变：</p>
             <ul>
@@ -1998,6 +2149,9 @@ function SelectTemplate({
                 bindings: structuredClone({
                   endpoints: targetMode === "existing" ? endpointBindings : {},
                   resources: targetMode === "existing" ? resourceBindings : {},
+                  ...(chosen?.spec.stickyOptions && customSticky
+                    ? { stickyOptions: customSticky }
+                    : {}),
                 }),
               },
             });

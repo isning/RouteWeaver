@@ -101,6 +101,7 @@ func summarizeOutputRouting(p Profile, mode render.OutputMode, names map[string]
 // prepareOutput calls this only after materializing and successfully rendering
 // accepted inputs. Names are allocated by that same render, never a raw draft.
 func summarizeAdvancedRouting(ir domain.ClientProfileIR, names map[string]string) *AdvancedRoutingSummary {
+	ir = domain.PruneOmittedGroups(domain.ExpandStickyGroups(ir))
 	action := RoutingDefaultAction{Kind: ir.DefaultAction.Kind}
 	switch action.Kind {
 	case "direct", "reject":
