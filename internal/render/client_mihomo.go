@@ -254,8 +254,16 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 			group["icon"] = g.Icon
 		}
 		if g.Kind != "manual" {
-			group["url"] = g.TestURL
-			group["interval"] = g.IntervalSeconds
+			testURL := g.TestURL
+			if testURL == "" {
+				testURL = "https://www.gstatic.com/generate_204"
+			}
+			interval := g.IntervalSeconds
+			if interval <= 0 {
+				interval = 300
+			}
+			group["url"] = testURL
+			group["interval"] = interval
 		}
 		if g.Kind == "url-test" {
 			group["tolerance"] = g.ToleranceMS
@@ -358,6 +366,7 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 	if len(providers) > 0 {
 		config["rule-providers"] = providers
 	}
+	splitPlan := deriveSplitDNSPlan(p, names, "DIRECT")
 	if p.Runtime.DNS != nil {
 		resolvers := map[string]string{}
 		resolverAddr := map[string]string{}
@@ -420,6 +429,10 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 			if rs, exists := resolvers[p.Runtime.DNS.Direct]; exists {
 				dnsConfig["direct-nameserver"] = []string{rs}
 			}
+		} else if splitPlan.Active {
+			if rs, exists := resolvers[splitPlan.DomesticResolverID]; exists {
+				dnsConfig["direct-nameserver"] = []string{rs}
+			}
 		}
 		if len(p.Runtime.DNS.Fallback) > 0 {
 			fallbacks := make([]string, 0, len(p.Runtime.DNS.Fallback))
@@ -441,8 +454,43 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 		if p.Runtime.DNS.FakeIPRange != "" {
 			dnsConfig["fake-ip-range"] = p.Runtime.DNS.FakeIPRange
 		}
-		if len(p.Runtime.DNS.FakeIPFilter) > 0 {
-			dnsConfig["fake-ip-filter"] = p.Runtime.DNS.FakeIPFilter
+		fakeIPFilter := slices.Clone(p.Runtime.DNS.FakeIPFilter)
+		if p.Runtime.DNS.Mode == "fake-ip" && splitPlan.Active {
+			seenFilter := make(map[string]bool, len(fakeIPFilter)+len(splitPlan.DirectRuleSets))
+			for _, entry := range fakeIPFilter {
+				seenFilter[entry] = true
+			}
+			proxyDomSet := make(map[string]bool, len(splitPlan.ProxyDomains))
+			for _, d := range splitPlan.ProxyDomains {
+				proxyDomSet[d] = true
+			}
+			proxySufSet := make(map[string]bool, len(splitPlan.ProxySuffixes))
+			for _, s := range splitPlan.ProxySuffixes {
+				proxySufSet[s] = true
+			}
+			for _, resID := range splitPlan.DirectRuleSets {
+				token := "rule-set:" + resID
+				if !seenFilter[token] {
+					seenFilter[token] = true
+					fakeIPFilter = append(fakeIPFilter, token)
+				}
+			}
+			for _, d := range splitPlan.DirectDomains {
+				if !proxyDomSet[d] && !seenFilter[d] {
+					seenFilter[d] = true
+					fakeIPFilter = append(fakeIPFilter, d)
+				}
+			}
+			for _, s := range splitPlan.DirectSuffixes {
+				token := "+." + s
+				if !proxySufSet[s] && !seenFilter[token] {
+					seenFilter[token] = true
+					fakeIPFilter = append(fakeIPFilter, token)
+				}
+			}
+		}
+		if len(fakeIPFilter) > 0 {
+			dnsConfig["fake-ip-filter"] = fakeIPFilter
 		}
 		if p.Runtime.DNS.IPv6 != nil {
 			dnsConfig["ipv6"] = *p.Runtime.DNS.IPv6
@@ -453,39 +501,62 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 		if p.Runtime.DNS.UseSystemHosts != nil {
 			dnsConfig["use-system-hosts"] = *p.Runtime.DNS.UseSystemHosts
 		}
-		if len(p.Runtime.DNS.Rules) > 0 {
-			policy := map[string]any{}
-			staticHosts := map[string]any{}
-			for _, rule := range p.Runtime.DNS.Rules {
-				if len(rule.Addresses) > 0 {
-					staticHosts[strings.ToLower(strings.TrimSuffix(rule.Domain, "."))] = rule.Addresses
-					continue
+		policy := map[string]any{}
+		staticHosts := map[string]any{}
+		if splitPlan.Active {
+			if domesticRS, exists := resolvers[splitPlan.DomesticResolverID]; exists {
+				for _, resID := range splitPlan.DirectRuleSets {
+					policy["rule-set:"+resID] = domesticRS
 				}
-				resolver, exists := resolvers[rule.Server]
-				if !exists {
-					return ClientResult{}, fmt.Errorf("MIHOMO_DNS_UNSUPPORTED: DNS rule resolver %q is missing", rule.Server)
+				for _, d := range splitPlan.DirectDomains {
+					policy[d] = domesticRS
 				}
-				if rule.Match == "domain-regex" || rule.Match == "domain-keyword" {
-					continue
+				for _, s := range splitPlan.DirectSuffixes {
+					policy["+."+s] = domesticRS
 				}
-				key := strings.ToLower(strings.TrimSuffix(rule.Domain, "."))
-				if rule.Match == "domain-suffix" {
-					key = "+." + key
-				}
-				policy[key] = resolver
 			}
-			if len(staticHosts) > 0 {
-				config["hosts"] = staticHosts
+			for _, d := range splitPlan.ProxyDomains {
+				policy[d] = final
 			}
-			if len(policy) > 0 {
-				dnsConfig["nameserver-policy"] = policy
+			for _, s := range splitPlan.ProxySuffixes {
+				policy["+."+s] = final
 			}
+		}
+		for _, rule := range p.Runtime.DNS.Rules {
+			if len(rule.Addresses) > 0 {
+				staticHosts[strings.ToLower(strings.TrimSuffix(rule.Domain, "."))] = rule.Addresses
+				continue
+			}
+			resolver, exists := resolvers[rule.Server]
+			if !exists {
+				return ClientResult{}, fmt.Errorf("MIHOMO_DNS_UNSUPPORTED: DNS rule resolver %q is missing", rule.Server)
+			}
+			if rule.Match == "domain-regex" || rule.Match == "domain-keyword" {
+				continue
+			}
+			key := strings.ToLower(strings.TrimSuffix(rule.Domain, "."))
+			if rule.Match == "domain-suffix" {
+				key = "+." + key
+			}
+			policy[key] = resolver
+		}
+		if len(staticHosts) > 0 {
+			config["hosts"] = staticHosts
+		}
+		if len(policy) > 0 {
+			dnsConfig["nameserver-policy"] = policy
 		}
 		config["dns"] = dnsConfig
 	}
 	if domain.RuntimeHasAnySniff(p.Runtime) {
 		sniffer := map[string]any{"enable": true, "sniff": map[string]any{"HTTP": map[string]any{"ports": []int{80, 8080}}, "TLS": map[string]any{"ports": []int{443}}, "QUIC": map[string]any{"ports": []int{443}}}}
-		if o := p.Runtime.SniffOptions; o != nil {
+		o := p.Runtime.SniffOptions
+		if o != nil && o.OverrideDestination != nil {
+			sniffer["override-destination"] = *o.OverrideDestination
+		} else if splitPlan.Active {
+			sniffer["override-destination"] = false
+		}
+		if o != nil {
 			if o.ForceDNSMapping != nil {
 				sniffer["force-dns-mapping"] = *o.ForceDNSMapping
 			}

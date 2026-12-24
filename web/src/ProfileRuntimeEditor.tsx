@@ -133,6 +133,7 @@ function cleanSniffOptions(opts: SniffOptions): SniffOptions | undefined {
   const next: SniffOptions = {
     ...(opts.forceDNSMapping !== undefined ? { forceDNSMapping: opts.forceDNSMapping } : {}),
     ...(opts.parsePureIP !== undefined ? { parsePureIP: opts.parsePureIP } : {}),
+    ...(opts.overrideDestination !== undefined ? { overrideDestination: opts.overrideDestination } : {}),
     ...(opts.skipDomain && opts.skipDomain.length > 0 ? { skipDomain: opts.skipDomain } : {}),
     ...(opts.forceDomain && opts.forceDomain.length > 0 ? { forceDomain: opts.forceDomain } : {}),
   };
@@ -1264,6 +1265,16 @@ export function RuntimeEditor({
                   value={runtime.sniffOptions?.parsePureIP}
                   onChange={(parsePureIP) =>
                     updateSniffOptions({ parsePureIP })
+                  }
+                />
+              </label>
+              <label className="grid min-w-0 gap-2 text-sm font-medium">
+                覆写目标地址（override-destination，关闭以兼容 HTTPDNS）
+                <TriStateSelect
+                  ariaLabel="覆写目标地址"
+                  value={runtime.sniffOptions?.overrideDestination}
+                  onChange={(overrideDestination) =>
+                    updateSniffOptions({ overrideDestination })
                   }
                 />
               </label>

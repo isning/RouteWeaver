@@ -203,11 +203,28 @@ func (SingBoxClient) renderClient(p domain.ClientProfileIR, target Target, mode 
 			tunInboundTags = append(tunInboundTags, tag)
 		}
 	}
+	splitPlan := deriveSplitDNSPlan(p, names, "rw-direct")
+	hasTUNDNSHijack := p.Runtime.TUN != nil && p.Runtime.TUN.Enabled && len(p.Runtime.TUN.DNSHijack) > 0
+	for _, inb := range p.Runtime.Inbounds {
+		if inb.Type == "tun" && inb.TUN != nil && len(inb.TUN.DNSHijack) > 0 {
+			hasTUNDNSHijack = true
+		}
+	}
 	rules := []any{}
+	hasGlobalOrPerInboundSniff := false
 	if p.Runtime.Sniff {
 		rules = append(rules, map[string]any{"action": "sniff"})
+		hasGlobalOrPerInboundSniff = true
 	} else if len(perInboundSniffTags) > 0 {
 		rules = append(rules, map[string]any{"inbound": perInboundSniffTags, "action": "sniff"})
+		hasGlobalOrPerInboundSniff = true
+	}
+	if len(tunInboundTags) > 0 && p.Runtime.DNS != nil && (hasTUNDNSHijack || p.Runtime.DNS.Mode == "fake-ip" || splitPlan.Active) {
+		if hasGlobalOrPerInboundSniff {
+			rules = append(rules, map[string]any{"protocol": []string{"dns"}, "action": "hijack-dns"})
+		} else {
+			rules = append(rules, map[string]any{"port": []int{53}, "action": "hijack-dns"})
+		}
 	}
 	if p.Runtime.DNS != nil {
 		for _, dnsRule := range domain.OrderedDNSRules(p.Runtime.DNS.Rules) {
@@ -226,7 +243,20 @@ func (SingBoxClient) renderClient(p domain.ClientProfileIR, target Target, mode 
 			rules = append(rules, map[string]any{field: []string{value}, "action": "resolve"})
 		}
 	}
+	wantsFakeIP := p.Runtime.DNS != nil && p.Runtime.DNS.Mode == "fake-ip"
+	emittedStage4Resolve := false
 	for _, r := range p.Rules {
+		isIPMatch := r.Match.Op == "ip-cidr" || (r.Match.Op == "resource" && splitPlan.IPResources[r.Match.Value])
+		if !emittedStage4Resolve && splitPlan.Active && !r.NoResolve && isIPMatch {
+			emittedStage4Resolve = true
+			if wantsFakeIP && len(tunInboundTags) > 0 {
+				if len(proxyInboundTags) > 0 {
+					rules = append(rules, map[string]any{"inbound": proxyInboundTags, "action": "resolve", "server": splitPlan.DomesticResolverID})
+				}
+			} else {
+				rules = append(rules, map[string]any{"action": "resolve", "server": splitPlan.DomesticResolverID})
+			}
+		}
 		rule := singboxMatchWithInbounds(r.Match, proxyInboundTags, tunInboundTags)
 		singboxAction(rule, r.Action, names)
 		rules = append(rules, rule)
@@ -524,6 +554,9 @@ func (SingBoxClient) renderClient(p domain.ClientProfileIR, target Target, mode 
 			if s.ServerName != "" {
 				server["tls"] = map[string]any{"enabled": true, "server_name": s.ServerName}
 			}
+			if splitPlan.ProxyDetourTag != "" && s.ID != p.Runtime.DNS.Bootstrap && s.ID != p.Runtime.DNS.Direct {
+				server["detour"] = splitPlan.ProxyDetourTag
+			}
 			dnsServers = append(dnsServers, server)
 		}
 	}
@@ -564,19 +597,34 @@ func (SingBoxClient) renderClient(p domain.ClientProfileIR, target Target, mode 
 		}
 	}
 	if len(staticHosts) > 0 {
-		usedTags := map[string]bool{}
-		for _, server := range dnsServers {
-			if value, ok := server.(map[string]any); ok {
-				if tag, ok := value["tag"].(string); ok {
-					usedTags[tag] = true
-				}
-			}
-		}
 		staticHostTag = "rw-static-hosts"
-		for suffix := 2; usedTags[staticHostTag]; suffix++ {
+		for suffix := 2; usedDNSTags[staticHostTag]; suffix++ {
 			staticHostTag = fmt.Sprintf("rw-static-hosts-%d", suffix)
 		}
+		usedDNSTags[staticHostTag] = true
 		dnsServers = append(dnsServers, map[string]any{"type": "hosts", "tag": staticHostTag, "predefined": staticHosts})
+	}
+	fakeIPServerTag := ""
+	if p.Runtime.DNS != nil && p.Runtime.DNS.Mode == "fake-ip" {
+		fakeIPServerTag = "rw-fakeip"
+		for suffix := 2; usedDNSTags[fakeIPServerTag]; suffix++ {
+			fakeIPServerTag = fmt.Sprintf("rw-fakeip-%d", suffix)
+		}
+		usedDNSTags[fakeIPServerTag] = true
+		fakeipServer := map[string]any{"type": "fakeip", "tag": fakeIPServerTag}
+		fakeRange := strings.TrimSpace(p.Runtime.DNS.FakeIPRange)
+		if fakeRange == "" {
+			fakeRange = "198.18.0.0/15"
+		}
+		if strings.Contains(fakeRange, ":") {
+			fakeipServer["inet6_range"] = fakeRange
+		} else {
+			fakeipServer["inet4_range"] = fakeRange
+			if p.Runtime.DNS.IPv6 == nil || *p.Runtime.DNS.IPv6 {
+				fakeipServer["inet6_range"] = "fc00::/18"
+			}
+		}
+		dnsServers = append(dnsServers, fakeipServer)
 	}
 	if len(dnsServers) > 0 {
 		dnsConfig := map[string]any{"servers": dnsServers}
@@ -586,17 +634,8 @@ func (SingBoxClient) renderClient(p domain.ClientProfileIR, target Target, mode 
 		if p.Runtime.DNS != nil && p.Runtime.DNS.Strategy != "" {
 			dnsConfig["strategy"] = strings.ReplaceAll(p.Runtime.DNS.Strategy, "-", "_")
 		}
-		if p.Runtime.DNS != nil && p.Runtime.DNS.Mode == "fake-ip" && p.Runtime.DNS.FakeIPRange != "" {
-			fakeip := map[string]any{"enabled": true}
-			if strings.Contains(p.Runtime.DNS.FakeIPRange, ":") {
-				fakeip["inet6_range"] = p.Runtime.DNS.FakeIPRange
-			} else {
-				fakeip["inet4_range"] = p.Runtime.DNS.FakeIPRange
-			}
-			dnsConfig["fakeip"] = fakeip
-		}
+		dnsRules := []any{}
 		if p.Runtime.DNS != nil && len(p.Runtime.DNS.Rules) > 0 {
-			rules := make([]any, 0, len(p.Runtime.DNS.Rules))
 			for _, rule := range domain.OrderedDNSRules(p.Runtime.DNS.Rules) {
 				matchField := map[string]any{"domain": []string{strings.ToLower(strings.TrimSuffix(rule.Domain, "."))}}
 				switch rule.Match {
@@ -614,9 +653,58 @@ func (SingBoxClient) renderClient(p domain.ClientProfileIR, target Target, mode 
 				for key, value := range matchField {
 					dnsRule[key] = value
 				}
-				rules = append(rules, dnsRule)
+				dnsRules = append(dnsRules, dnsRule)
 			}
-			dnsConfig["rules"] = rules
+		}
+		if p.Runtime.DNS != nil && fakeIPServerTag != "" && len(p.Runtime.DNS.FakeIPFilter) > 0 {
+			fDoms, fSufs := parseFakeIPFilterLiterals(p.Runtime.DNS.FakeIPFilter)
+			realIPServer := finalDNS
+			if splitPlan.Active {
+				realIPServer = splitPlan.DomesticResolverID
+			}
+			if realIPServer != "" {
+				if len(fDoms) > 0 {
+					dnsRules = append(dnsRules, map[string]any{"domain": fDoms, "action": "route", "server": realIPServer})
+				}
+				if len(fSufs) > 0 {
+					dnsRules = append(dnsRules, map[string]any{"domain_suffix": fSufs, "action": "route", "server": realIPServer})
+				}
+			}
+		}
+		if p.Runtime.DNS != nil && (splitPlan.Active || fakeIPServerTag != "") {
+			for _, step := range splitPlan.Steps {
+				switch step.Category {
+				case "reject":
+					dnsRules = append(dnsRules, map[string]any{step.Field: step.Values, "action": "reject"})
+				case "direct":
+					targetSrv := finalDNS
+					if splitPlan.Active {
+						targetSrv = splitPlan.DomesticResolverID
+					}
+					if targetSrv != "" {
+						dnsRules = append(dnsRules, map[string]any{step.Field: step.Values, "action": "route", "server": targetSrv})
+					}
+				case "proxy":
+					if fakeIPServerTag != "" {
+						dnsRules = append(dnsRules, map[string]any{step.Field: step.Values, "query_type": []string{"A", "AAAA"}, "action": "route", "server": fakeIPServerTag})
+						if finalDNS != "" {
+							dnsRules = append(dnsRules, map[string]any{step.Field: step.Values, "action": "route", "server": finalDNS})
+						}
+					} else if splitPlan.Active && finalDNS != "" {
+						dnsRules = append(dnsRules, map[string]any{step.Field: step.Values, "action": "route", "server": finalDNS})
+					}
+				}
+			}
+			if splitPlan.Active && splitPlan.CNIPResourceID != "" {
+				dnsRules = append(dnsRules, map[string]any{"query_type": []string{"A", "AAAA"}, "action": "evaluate", "server": splitPlan.DomesticResolverID})
+				dnsRules = append(dnsRules, map[string]any{"match_response": true, "rule_set": []string{splitPlan.CNIPResourceID}, "action": "respond"})
+			}
+			if fakeIPServerTag != "" {
+				dnsRules = append(dnsRules, map[string]any{"query_type": []string{"A", "AAAA"}, "action": "route", "server": fakeIPServerTag})
+			}
+		}
+		if len(dnsRules) > 0 {
+			dnsConfig["rules"] = dnsRules
 		}
 		config["dns"] = dnsConfig
 		defaultResolver := finalDNS

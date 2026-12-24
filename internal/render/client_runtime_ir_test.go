@@ -363,3 +363,314 @@ func TestClientRuntimeIR_ZeroInboundsOmittedAndCustomInboundsAndNativeInboundOve
 		t.Fatalf("surge [General] missing http-listen / socks5-listen:\n%s", sgBody)
 	}
 }
+
+func TestClientSplitDNSClosedLoopAndHTTPDNSPreservationContract(t *testing.T) {
+	makeRes := func(id, beh, tree string) domain.RuleResource {
+		return domain.RuleResource{
+			ID:              id,
+			Name:            id,
+			OwnerID:         "u1",
+			Visibility:      "public",
+			UpdatePolicy:    "follow",
+			IntervalSeconds: 86400,
+			Formats: []domain.RuleResourceFormat{
+				{
+					Revision: "1",
+					Digest:   "sha256:" + strings.Repeat("a", 64),
+					Format:   "mrs",
+					Behavior: beh,
+					Location: "remote",
+					URL:      "https://example.com/geo/" + tree + "/" + id + ".mrs",
+				},
+				{
+					Revision:      "1",
+					Digest:        "sha256:" + strings.Repeat("b", 64),
+					Format:        "srs",
+					FormatVersion: 2,
+					Location:      "remote",
+					URL:           "https://example.com/geo/" + tree + "/" + id + ".srs",
+				},
+			},
+		}
+	}
+
+	ir := domain.ClientProfileIR{
+		SchemaVersion: "1.0",
+		ID:            "split-dns-contract",
+		Name:          "SplitDNSContract",
+		OwnerID:       "u1",
+		Revision:      "1",
+		Endpoints: []domain.ClientEndpoint{
+			{
+				ID:      "ep-us",
+				Name:    "US-1",
+				OwnerID: "u1",
+				Origin:  "imported",
+				Connection: domain.Connection{
+					Protocol: "socks",
+					Host:     "198.51.100.10",
+					Port:     1080,
+				},
+			},
+		},
+		Resources: []domain.RuleResource{
+			makeRes("private-ip", "ipcidr", "geoip"),
+			makeRes("httpdns", "domain", "geosite"),
+			makeRes("ads", "domain", "geosite"),
+			makeRes("netease", "domain", "geosite"),
+			makeRes("microsoft-cn", "domain", "geosite"),
+			makeRes("bilibili", "domain", "geosite"),
+			makeRes("microsoft", "domain", "geosite"),
+			makeRes("cn", "domain", "geosite"),
+			makeRes("geolocation-not-cn", "domain", "geosite"),
+			makeRes("google-ip", "ipcidr", "geoip"),
+			makeRes("cn-ip", "ipcidr", "geoip"),
+		},
+		Groups: []domain.PolicyGroup{
+			{
+				ID:      "proxy",
+				Name:    "选择代理",
+				Kind:    "manual",
+				Members: []domain.ActionRef{{Kind: "endpoint", Ref: "ep-us"}, {Kind: "direct"}},
+			},
+			{
+				ID:      "ai",
+				Name:    "AI服务",
+				Kind:    "manual",
+				Members: []domain.ActionRef{{Kind: "group", Ref: "proxy"}, {Kind: "direct"}},
+			},
+			{
+				ID:      "ms-copilot",
+				Name:    "Microsoft Copilot",
+				Kind:    "manual",
+				Members: []domain.ActionRef{{Kind: "group", Ref: "ai"}, {Kind: "direct"}},
+			},
+			{
+				ID:      "bilibili",
+				Name:    "哔哩哔哩",
+				Kind:    "manual",
+				Members: []domain.ActionRef{{Kind: "direct"}, {Kind: "group", Ref: "proxy"}},
+			},
+			{
+				ID:      "final",
+				Name:    "Final",
+				Kind:    "manual",
+				Members: []domain.ActionRef{{Kind: "group", Ref: "proxy"}, {Kind: "direct"}},
+			},
+		},
+		Rules: []domain.PolicyRule{
+			{ID: "r-priv", Match: domain.MatchExpression{Op: "resource", Value: "private-ip"}, Action: domain.ActionRef{Kind: "direct"}, NoResolve: true},
+			{ID: "r-httpdns", Match: domain.MatchExpression{Op: "resource", Value: "httpdns"}, Action: domain.ActionRef{Kind: "direct"}},
+			{ID: "r-httpdns-ip", Match: domain.MatchExpression{Op: "ip-cidr", Value: "203.107.1.0/24"}, Action: domain.ActionRef{Kind: "direct"}, NoResolve: true},
+			{ID: "r-ads", Match: domain.MatchExpression{Op: "resource", Value: "ads"}, Action: domain.ActionRef{Kind: "reject"}},
+			{ID: "r-copilot-suf", Match: domain.MatchExpression{Op: "domain-suffix", Value: "copilot.microsoft.com"}, Action: domain.ActionRef{Kind: "group", Ref: "ms-copilot"}},
+			{ID: "r-copilot-dom", Match: domain.MatchExpression{Op: "domain", Value: "edgeservices.bing.com"}, Action: domain.ActionRef{Kind: "group", Ref: "ms-copilot"}},
+			{ID: "r-netease", Match: domain.MatchExpression{Op: "resource", Value: "netease"}, Action: domain.ActionRef{Kind: "direct"}},
+			{ID: "r-ms-cn", Match: domain.MatchExpression{Op: "resource", Value: "microsoft-cn"}, Action: domain.ActionRef{Kind: "direct"}},
+			{ID: "r-bili", Match: domain.MatchExpression{Op: "resource", Value: "bilibili"}, Action: domain.ActionRef{Kind: "group", Ref: "bilibili"}},
+			{ID: "r-ms", Match: domain.MatchExpression{Op: "resource", Value: "microsoft"}, Action: domain.ActionRef{Kind: "group", Ref: "proxy"}},
+			{ID: "r-cn", Match: domain.MatchExpression{Op: "resource", Value: "cn"}, Action: domain.ActionRef{Kind: "direct"}},
+			{ID: "r-not-cn", Match: domain.MatchExpression{Op: "resource", Value: "geolocation-not-cn"}, Action: domain.ActionRef{Kind: "group", Ref: "proxy"}},
+			{ID: "r-gip", Match: domain.MatchExpression{Op: "resource", Value: "google-ip"}, Action: domain.ActionRef{Kind: "group", Ref: "proxy"}, NoResolve: true},
+			{ID: "r-cnip", Match: domain.MatchExpression{Op: "resource", Value: "cn-ip"}, Action: domain.ActionRef{Kind: "direct"}},
+		},
+		DefaultAction: domain.ActionRef{Kind: "group", Ref: "final"},
+		Runtime: domain.ClientRuntime{
+			MixedPort: 7890,
+			Sniff:     true,
+			SniffOptions: &domain.SniffOptions{
+				ForceDNSMapping: boolPtr(true),
+				ParsePureIP:     boolPtr(true),
+			},
+			TUN: &domain.TUNIntent{
+				Enabled:   true,
+				Addresses: []string{"172.19.0.1/30"},
+				AutoRoute: true,
+				Stack:     "mixed",
+			},
+			DNS: &domain.DNSIntent{
+				Servers: []domain.DNSResolver{
+					{ID: "dns-cn", Type: "https", Address: "223.5.5.5"},
+					{ID: "dns-main", Type: "https", Address: "1.1.1.1"},
+				},
+				Bootstrap:    "dns-cn",
+				Direct:       "dns-cn",
+				Final:        "dns-main",
+				RespectRules: true,
+				Mode:         "fake-ip",
+				FakeIPRange:  "198.18.0.1/16",
+				FakeIPFilter: []string{"+.lan", "localhost.ptlogin2.qq.com"},
+			},
+		},
+	}
+
+	if err := domain.ValidateClientProfile(ir); err != nil {
+		t.Fatalf("ValidateClientProfile failed: %v", err)
+	}
+
+	// 1. Mihomo contract: HTTPDNS-preserving override-destination=false, direct rule-set nameserver-policy & fake-ip-filter without unordered proxy superset collisions
+	mRes, err := DefaultClients().Render(ir, Target{AdapterID: "mihomo", Version: MihomoVersion}, FullConfig)
+	if err != nil {
+		t.Fatalf("mihomo render failed: %v", err)
+	}
+	if _, err := InspectFullConfigSecrets(Target{AdapterID: "mihomo", Version: MihomoVersion}, mRes.Artifacts, mRes.NameAllocations); err != nil {
+		t.Fatalf("mihomo full config inspection failed: %v", err)
+	}
+	var mDoc map[string]any
+	if err := yaml.Unmarshal([]byte(mRes.Artifacts[0].Content), &mDoc); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateMihomoNativeDNS(mDoc, ir.Resources); err != nil {
+		t.Fatalf("validateMihomoNativeDNS rejected generated DNS config: %v", err)
+	}
+	sniffer := mDoc["sniffer"].(map[string]any)
+	if sniffer["override-destination"] != false {
+		t.Fatalf("expected sniffer.override-destination=false for HTTPDNS preservation when split DNS is active, got %#v", sniffer["override-destination"])
+	}
+	mDNS := mDoc["dns"].(map[string]any)
+	mPolicy := mDNS["nameserver-policy"].(map[string]any)
+	const cnDoH = "https://223.5.5.5:443/dns-query"
+	const mainDoH = "https://1.1.1.1:443/dns-query"
+	for _, directKey := range []string{"rule-set:httpdns", "rule-set:netease", "rule-set:microsoft-cn", "rule-set:bilibili", "rule-set:cn"} {
+		if mPolicy[directKey] != cnDoH {
+			t.Fatalf("expected nameserver-policy[%q]=%q, got %#v", directKey, cnDoH, mPolicy[directKey])
+		}
+	}
+	if mPolicy["+.copilot.microsoft.com"] != mainDoH || mPolicy["edgeservices.bing.com"] != mainDoH {
+		t.Fatalf("expected literal proxy domain overrides in nameserver-policy -> %q, got %#v", mainDoH, mPolicy)
+	}
+	if _, collided := mPolicy["rule-set:microsoft"]; collided {
+		t.Fatalf("nameserver-policy must not include proxy superset rule-set:microsoft that collides non-deterministically with rule-set:microsoft-cn")
+	}
+	var filterList []string
+	for _, item := range mDNS["fake-ip-filter"].([]any) {
+		filterList = append(filterList, item.(string))
+	}
+	filterJoined := "|" + strings.Join(filterList, "|") + "|"
+	for _, token := range []string{"+.lan", "rule-set:httpdns", "rule-set:netease", "rule-set:microsoft-cn", "rule-set:bilibili", "rule-set:cn"} {
+		if !strings.Contains(filterJoined, "|"+token+"|") {
+			t.Fatalf("expected %q in fake-ip-filter, got %v", token, filterList)
+		}
+	}
+
+	// Explicit overrideDestination=true must still be honored when requested
+	irExplicitTrue := ir
+	sniffTrue := *ir.Runtime.SniffOptions
+	sniffTrue.OverrideDestination = boolPtr(true)
+	irExplicitTrue.Runtime.SniffOptions = &sniffTrue
+	mTrue, err := DefaultClients().Render(irExplicitTrue, Target{AdapterID: "mihomo", Version: MihomoVersion}, FullConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mTrueDoc map[string]any
+	if err := yaml.Unmarshal([]byte(mTrue.Artifacts[0].Content), &mTrueDoc); err != nil {
+		t.Fatal(err)
+	}
+	if mTrueDoc["sniffer"].(map[string]any)["override-destination"] != true {
+		t.Fatalf("expected explicit overrideDestination=true to be preserved")
+	}
+
+	// 2. sing-box 1.14.3 & 1.14.4 contract: rw-fakeip server, detour on remote DNS only, hijack-dns, pipeline-order single-predicate dns.rules, evaluate+match_response cn-ip, and Stage-4 inbound-scoped resolve
+	for _, ver := range []string{SingBoxVersion, ClientSingBoxVersion} {
+		sbRes, err := DefaultClients().Render(ir, Target{AdapterID: "sing-box", Version: ver}, FullConfig)
+		if err != nil {
+			t.Fatalf("sing-box %s render failed: %v", ver, err)
+		}
+		if _, err := InspectFullConfigSecrets(Target{AdapterID: "sing-box", Version: ver}, sbRes.Artifacts, sbRes.NameAllocations); err != nil {
+			t.Fatalf("sing-box %s full config inspection failed: %v", ver, err)
+		}
+		var sbDoc map[string]any
+		if err := json.Unmarshal([]byte(sbRes.Artifacts[0].Content), &sbDoc); err != nil {
+			t.Fatal(err)
+		}
+		if err := validateSingBoxNativeVersion(sbDoc, ver); err != nil {
+			t.Fatalf("sing-box %s schema rejected config: %v", ver, err)
+		}
+		sbDNS := sbDoc["dns"].(map[string]any)
+		if _, legacyFakeIP := sbDNS["fakeip"]; legacyFakeIP {
+			t.Fatalf("sing-box %s must not emit legacy dns.fakeip object", ver)
+		}
+		serversByTag := map[string]map[string]any{}
+		for _, raw := range sbDNS["servers"].([]any) {
+			srv := raw.(map[string]any)
+			serversByTag[srv["tag"].(string)] = srv
+		}
+		if _, hasDetourOnCN := serversByTag["dns-cn"]["detour"]; hasDetourOnCN {
+			t.Fatalf("bootstrap/direct dns-cn must not set detour (would cause bootstrap loop): %#v", serversByTag["dns-cn"])
+		}
+		if serversByTag["dns-main"]["detour"] != "选择代理" {
+			t.Fatalf("expected dns-main detour='选择代理', got %#v", serversByTag["dns-main"])
+		}
+		if serversByTag["rw-fakeip"]["type"] != "fakeip" || serversByTag["rw-fakeip"]["inet4_range"] != "198.18.0.1/16" {
+			t.Fatalf("expected sing-box 1.14 fakeip DNSServer rw-fakeip, got %#v", serversByTag["rw-fakeip"])
+		}
+
+		// Verify pipeline order in dns.rules: copilot proxy fake-ip rule precedes microsoft-cn direct rule, and evaluate+match_response cn-ip precedes tail rw-fakeip
+		dnsRules := sbDNS["rules"].([]any)
+		idxCopilotFake, idxMSCNDirect, idxEvalCN, idxMatchCN, idxTailFake := -1, -1, -1, -1, -1
+		for i, raw := range dnsRules {
+			r := raw.(map[string]any)
+			matchPreds := 0
+			for _, k := range []string{"rule_set", "domain", "domain_suffix", "domain_keyword", "domain_regex"} {
+				if _, ok := r[k]; ok {
+					matchPreds++
+				}
+			}
+			if matchPreds > 1 {
+				t.Fatalf("sing-box DNSRule[%d] combined multiple predicates (logical AND hazard): %#v", i, r)
+			}
+			if sufs, ok := r["domain_suffix"].([]any); ok && len(sufs) == 1 && sufs[0] == "copilot.microsoft.com" && r["server"] == "rw-fakeip" {
+				idxCopilotFake = i
+			}
+			if rs, ok := r["rule_set"].([]any); ok {
+				for _, item := range rs {
+					if item == "microsoft-cn" && r["server"] == "dns-cn" {
+						idxMSCNDirect = i
+					}
+					if item == "cn-ip" && r["match_response"] == true && r["action"] == "respond" {
+						idxMatchCN = i
+					}
+				}
+			}
+			if r["action"] == "evaluate" && r["server"] == "dns-cn" {
+				idxEvalCN = i
+			}
+			if i == len(dnsRules)-1 && r["action"] == "route" && r["server"] == "rw-fakeip" {
+				idxTailFake = i
+			}
+		}
+		if !(idxCopilotFake >= 0 && idxCopilotFake < idxMSCNDirect && idxMSCNDirect < idxEvalCN && idxEvalCN+1 == idxMatchCN && idxMatchCN < idxTailFake) {
+			t.Fatalf("unexpected sing-box dns.rules ordering: copilot=%d ms-cn=%d eval=%d match=%d tail=%d\n%s",
+				idxCopilotFake, idxMSCNDirect, idxEvalCN, idxMatchCN, idxTailFake, sbRes.Artifacts[0].Content)
+		}
+
+		// Verify route.rules contains hijack-dns and places inbound-scoped Stage-4 resolve right before cn-ip (after google-ip noResolve)
+		routeRules := sbDoc["route"].(map[string]any)["rules"].([]any)
+		idxHijack, idxGoogleIP, idxStage4Resolve, idxCNIP := -1, -1, -1, -1
+		for i, raw := range routeRules {
+			r := raw.(map[string]any)
+			if r["action"] == "hijack-dns" {
+				idxHijack = i
+			}
+			if r["action"] == "resolve" && r["server"] == "dns-cn" {
+				idxStage4Resolve = i
+				inb, ok := r["inbound"].([]any)
+				if !ok || len(inb) != 1 || inb[0] != "rw-mixed" {
+					t.Fatalf("expected Stage-4 resolve to be scoped to proxy inbound [rw-mixed] when Fake-IP TUN is enabled, got %#v", r)
+				}
+			}
+			if rs, ok := r["rule_set"].([]any); ok && len(rs) == 1 {
+				if rs[0] == "google-ip" {
+					idxGoogleIP = i
+				}
+				if rs[0] == "cn-ip" {
+					idxCNIP = i
+				}
+			}
+		}
+		if !(idxHijack == 1 && idxGoogleIP > idxHijack && idxStage4Resolve == idxCNIP-1 && idxGoogleIP < idxStage4Resolve) {
+			t.Fatalf("unexpected sing-box route.rules ordering: hijack=%d google-ip=%d resolve=%d cn-ip=%d",
+				idxHijack, idxGoogleIP, idxStage4Resolve, idxCNIP)
+		}
+	}
+}

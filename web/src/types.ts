@@ -668,6 +668,7 @@ export interface RuleResource {
 export interface SniffOptions {
   forceDNSMapping?: boolean;
   parsePureIP?: boolean;
+  overrideDestination?: boolean;
   skipDomain?: string[];
   forceDomain?: string[];
 }

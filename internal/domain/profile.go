@@ -471,10 +471,11 @@ func OrderedDNSRules(rules []DNSRule) []DNSRule {
 }
 
 type SniffOptions struct {
-	ForceDNSMapping *bool    `json:"forceDNSMapping,omitempty"`
-	ParsePureIP     *bool    `json:"parsePureIP,omitempty"`
-	SkipDomain      []string `json:"skipDomain,omitempty"`
-	ForceDomain     []string `json:"forceDomain,omitempty"`
+	ForceDNSMapping     *bool    `json:"forceDNSMapping,omitempty"`
+	ParsePureIP         *bool    `json:"parsePureIP,omitempty"`
+	OverrideDestination *bool    `json:"overrideDestination,omitempty"`
+	SkipDomain          []string `json:"skipDomain,omitempty"`
+	ForceDomain         []string `json:"forceDomain,omitempty"`
 }
 type TUNIntent struct {
 	Enabled                bool     `json:"enabled"`

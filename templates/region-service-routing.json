@@ -140,6 +140,46 @@
       {
         "id": "cn-ip",
         "name": "中国大陆 IP (cn-ip)"
+      },
+      {
+        "id": "httpdns",
+        "name": "HTTPDNS 服务 (category-httpdns-cn)"
+      },
+      {
+        "id": "netease",
+        "name": "网易服务 (netease)"
+      },
+      {
+        "id": "apple-cn",
+        "name": "苹果中国大陆服务 (apple-cn)"
+      },
+      {
+        "id": "microsoft-cn",
+        "name": "微软中国大陆服务 (microsoft@cn)"
+      },
+      {
+        "id": "steam-cn",
+        "name": "Steam 中国大陆下载与直连 (steam@cn)"
+      },
+      {
+        "id": "steam",
+        "name": "Steam 商店与社区 (steam)"
+      },
+      {
+        "id": "biliintl",
+        "name": "哔哩哔哩东南亚/国际版 (biliintl)"
+      },
+      {
+        "id": "cn",
+        "name": "中国大陆域名 (cn)"
+      },
+      {
+        "id": "geolocation-not-cn",
+        "name": "非中国大陆常见域名 (geolocation-!cn)"
+      },
+      {
+        "id": "google-ip",
+        "name": "Google IP (google-ip)"
       }
     ],
     "groups": [
@@ -315,6 +355,24 @@
       {
         "id": "xbox",
         "name": "Xbox",
+        "kind": "manual",
+        "members": [
+          {
+            "kind": "group",
+            "ref": "proxy"
+          },
+          {
+            "kind": "group",
+            "ref": "manual"
+          },
+          {
+            "kind": "direct"
+          }
+        ]
+      },
+      {
+        "id": "steam",
+        "name": "Steam",
         "kind": "manual",
         "members": [
           {
@@ -762,6 +820,7 @@
         "google",
         "microsoft",
         "xbox",
+        "steam",
         "github",
         "bilibili",
         "bahamut",
@@ -793,6 +852,81 @@
       ]
     },
     "rules": [
+      {
+        "id": "rule-private-ip",
+        "match": {
+          "op": "resource",
+          "value": "private-ip"
+        },
+        "action": {
+          "kind": "direct"
+        },
+        "noResolve": true
+      },
+      {
+        "id": "rule-httpdns",
+        "match": {
+          "op": "resource",
+          "value": "httpdns"
+        },
+        "action": {
+          "kind": "direct"
+        }
+      },
+      {
+        "id": "rule-httpdns-alidns-ip",
+        "match": {
+          "op": "ip-cidr",
+          "value": "203.107.1.0/24"
+        },
+        "action": {
+          "kind": "direct"
+        },
+        "noResolve": true
+      },
+      {
+        "id": "rule-httpdns-dnspod-ip1",
+        "match": {
+          "op": "ip-cidr",
+          "value": "119.29.29.29/32"
+        },
+        "action": {
+          "kind": "direct"
+        },
+        "noResolve": true
+      },
+      {
+        "id": "rule-httpdns-dnspod-ip2",
+        "match": {
+          "op": "ip-cidr",
+          "value": "119.29.29.98/31"
+        },
+        "action": {
+          "kind": "direct"
+        },
+        "noResolve": true
+      },
+      {
+        "id": "rule-httpdns-baidu-ip",
+        "match": {
+          "op": "ip-cidr",
+          "value": "180.76.76.112/32"
+        },
+        "action": {
+          "kind": "direct"
+        },
+        "noResolve": true
+      },
+      {
+        "id": "rule-ads",
+        "match": {
+          "op": "resource",
+          "value": "ads"
+        },
+        "action": {
+          "kind": "reject"
+        }
+      },
       {
         "id": "rule-openai",
         "match": {
@@ -882,24 +1016,24 @@
         }
       },
       {
-        "id": "rule-private-ip",
+        "id": "rule-ai",
         "match": {
           "op": "resource",
-          "value": "private-ip"
+          "value": "ai"
+        },
+        "action": {
+          "kind": "group",
+          "ref": "ai"
+        }
+      },
+      {
+        "id": "rule-netease",
+        "match": {
+          "op": "resource",
+          "value": "netease"
         },
         "action": {
           "kind": "direct"
-        },
-        "noResolve": true
-      },
-      {
-        "id": "rule-ads",
-        "match": {
-          "op": "resource",
-          "value": "ads"
-        },
-        "action": {
-          "kind": "reject"
         }
       },
       {
@@ -913,58 +1047,44 @@
         }
       },
       {
-        "id": "rule-truth",
+        "id": "rule-apple-cn",
         "match": {
-          "op": "domain-suffix",
-          "value": "truthsocial.com"
+          "op": "resource",
+          "value": "apple-cn"
         },
         "action": {
-          "kind": "group",
-          "ref": "truth"
+          "kind": "direct"
         }
       },
       {
-        "id": "rule-static",
+        "id": "rule-microsoft-cn",
         "match": {
           "op": "resource",
-          "value": "static"
+          "value": "microsoft-cn"
         },
         "action": {
-          "kind": "group",
-          "ref": "static"
+          "kind": "direct"
         }
       },
       {
-        "id": "rule-crypto",
+        "id": "rule-steam-cn",
         "match": {
           "op": "resource",
-          "value": "crypto"
+          "value": "steam-cn"
         },
         "action": {
-          "kind": "group",
-          "ref": "crypto"
+          "kind": "direct"
         }
       },
       {
-        "id": "rule-finance",
+        "id": "rule-biliintl",
         "match": {
           "op": "resource",
-          "value": "finance"
+          "value": "biliintl"
         },
         "action": {
           "kind": "group",
-          "ref": "finance"
-        }
-      },
-      {
-        "id": "rule-ai",
-        "match": {
-          "op": "resource",
-          "value": "ai"
-        },
-        "action": {
-          "kind": "group",
-          "ref": "ai"
+          "ref": "proxy"
         }
       },
       {
@@ -979,6 +1099,61 @@
         }
       },
       {
+        "id": "rule-weibo",
+        "match": {
+          "op": "resource",
+          "value": "weibo"
+        },
+        "action": {
+          "kind": "group",
+          "ref": "weibo"
+        }
+      },
+      {
+        "id": "rule-finance",
+        "match": {
+          "op": "resource",
+          "value": "finance"
+        },
+        "action": {
+          "kind": "group",
+          "ref": "finance"
+        }
+      },
+      {
+        "id": "rule-truth",
+        "match": {
+          "op": "domain-suffix",
+          "value": "truthsocial.com"
+        },
+        "action": {
+          "kind": "group",
+          "ref": "truth"
+        }
+      },
+      {
+        "id": "rule-crypto",
+        "match": {
+          "op": "resource",
+          "value": "crypto"
+        },
+        "action": {
+          "kind": "group",
+          "ref": "crypto"
+        }
+      },
+      {
+        "id": "rule-github",
+        "match": {
+          "op": "resource",
+          "value": "github"
+        },
+        "action": {
+          "kind": "group",
+          "ref": "github"
+        }
+      },
+      {
         "id": "rule-youtube",
         "match": {
           "op": "resource",
@@ -987,6 +1162,17 @@
         "action": {
           "kind": "group",
           "ref": "youtube"
+        }
+      },
+      {
+        "id": "rule-google",
+        "match": {
+          "op": "resource",
+          "value": "google"
+        },
+        "action": {
+          "kind": "group",
+          "ref": "google"
         }
       },
       {
@@ -1001,37 +1187,14 @@
         }
       },
       {
-        "id": "rule-telegram-ip",
+        "id": "rule-twitter",
         "match": {
           "op": "resource",
-          "value": "telegram-ip"
+          "value": "twitter"
         },
         "action": {
           "kind": "group",
-          "ref": "telegram"
-        },
-        "noResolve": true
-      },
-      {
-        "id": "rule-xbox",
-        "match": {
-          "op": "resource",
-          "value": "xbox"
-        },
-        "action": {
-          "kind": "group",
-          "ref": "xbox"
-        }
-      },
-      {
-        "id": "rule-github",
-        "match": {
-          "op": "resource",
-          "value": "github"
-        },
-        "action": {
-          "kind": "group",
-          "ref": "github"
+          "ref": "twitter"
         }
       },
       {
@@ -1057,18 +1220,6 @@
         }
       },
       {
-        "id": "rule-netflix-ip",
-        "match": {
-          "op": "resource",
-          "value": "netflix-ip"
-        },
-        "action": {
-          "kind": "group",
-          "ref": "netflix"
-        },
-        "noResolve": true
-      },
-      {
         "id": "rule-spotify",
         "match": {
           "op": "resource",
@@ -1091,6 +1242,17 @@
         }
       },
       {
+        "id": "rule-tiktok",
+        "match": {
+          "op": "resource",
+          "value": "tiktok"
+        },
+        "action": {
+          "kind": "group",
+          "ref": "tiktok"
+        }
+      },
+      {
         "id": "rule-pikpak",
         "match": {
           "op": "resource",
@@ -1099,28 +1261,6 @@
         "action": {
           "kind": "group",
           "ref": "pikpak"
-        }
-      },
-      {
-        "id": "rule-twitter",
-        "match": {
-          "op": "resource",
-          "value": "twitter"
-        },
-        "action": {
-          "kind": "group",
-          "ref": "twitter"
-        }
-      },
-      {
-        "id": "rule-weibo",
-        "match": {
-          "op": "resource",
-          "value": "weibo"
-        },
-        "action": {
-          "kind": "group",
-          "ref": "weibo"
         }
       },
       {
@@ -1135,14 +1275,25 @@
         }
       },
       {
-        "id": "rule-tiktok",
+        "id": "rule-xbox",
         "match": {
           "op": "resource",
-          "value": "tiktok"
+          "value": "xbox"
         },
         "action": {
           "kind": "group",
-          "ref": "tiktok"
+          "ref": "xbox"
+        }
+      },
+      {
+        "id": "rule-steam",
+        "match": {
+          "op": "resource",
+          "value": "steam"
+        },
+        "action": {
+          "kind": "group",
+          "ref": "steam"
         }
       },
       {
@@ -1168,14 +1319,24 @@
         }
       },
       {
-        "id": "rule-google",
+        "id": "rule-static",
         "match": {
           "op": "resource",
-          "value": "google"
+          "value": "static"
         },
         "action": {
           "kind": "group",
-          "ref": "google"
+          "ref": "static"
+        }
+      },
+      {
+        "id": "rule-cn",
+        "match": {
+          "op": "resource",
+          "value": "cn"
+        },
+        "action": {
+          "kind": "direct"
         }
       },
       {
@@ -1188,6 +1349,53 @@
           "kind": "group",
           "ref": "proxy"
         }
+      },
+      {
+        "id": "rule-geolocation-not-cn",
+        "match": {
+          "op": "resource",
+          "value": "geolocation-not-cn"
+        },
+        "action": {
+          "kind": "group",
+          "ref": "proxy"
+        }
+      },
+      {
+        "id": "rule-telegram-ip",
+        "match": {
+          "op": "resource",
+          "value": "telegram-ip"
+        },
+        "action": {
+          "kind": "group",
+          "ref": "telegram"
+        },
+        "noResolve": true
+      },
+      {
+        "id": "rule-netflix-ip",
+        "match": {
+          "op": "resource",
+          "value": "netflix-ip"
+        },
+        "action": {
+          "kind": "group",
+          "ref": "netflix"
+        },
+        "noResolve": true
+      },
+      {
+        "id": "rule-google-ip",
+        "match": {
+          "op": "resource",
+          "value": "google-ip"
+        },
+        "action": {
+          "kind": "group",
+          "ref": "google"
+        },
+        "noResolve": true
       },
       {
         "id": "rule-cn-ip",
@@ -1207,13 +1415,23 @@
     "runtime": {
       "mixedPort": 7890,
       "sniff": true,
+      "sniffOptions": {
+        "forceDNSMapping": true,
+        "parsePureIP": true,
+        "overrideDestination": false,
+        "skipDomain": [
+          "Mijia Cloud",
+          "+.push.apple.com"
+        ]
+      },
       "dns": {
         "servers": [
           {
             "id": "dns-local",
-            "type": "udp",
+            "type": "https",
             "address": "223.5.5.5",
-            "port": 53
+            "port": 443,
+            "path": "/dns-query"
           },
           {
             "id": "dns-remote",
@@ -1223,7 +1441,24 @@
             "path": "/dns-query"
           }
         ],
-        "final": "dns-local"
+        "bootstrap": "dns-local",
+        "direct": "dns-local",
+        "final": "dns-remote",
+        "respectRules": true,
+        "mode": "fake-ip",
+        "fakeIPRange": "198.18.0.1/16",
+        "fakeIPFilter": [
+          "+.lan",
+          "+.local",
+          "+.arpa",
+          "+.msftconnecttest.com",
+          "+.msftncsi.com",
+          "localhost.ptlogin2.qq.com",
+          "localhost.sec.qq.com",
+          "+.srv.nintendo.net",
+          "+.stun.playstation.net",
+          "+.xboxlive.com"
+        ]
       }
     }
   }
