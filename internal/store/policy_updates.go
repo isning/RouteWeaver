@@ -51,14 +51,14 @@ func (s *Store) SetUserServicePausedBatch(actor string, ids []string, paused boo
 // removes that limit; nil inherits the selected user's service/group policy.
 func (s *Store) SetUserLimitOverrideBatch(actor string, ids []string, field string, value *int64) error {
 	if field != "onlineIpLimit" && field != "connectionLimit" && field != "entryRateBps" {
-		return fmt.Errorf("unsupported user limit field")
+		return invalidInputf("unsupported user limit field")
 	}
 	if value != nil && *value < 0 {
-		return fmt.Errorf("user limit cannot be negative")
+		return invalidInputf("user limit cannot be negative")
 	}
 	maxInt := int64(int(^uint(0) >> 1))
 	if value != nil && field != "entryRateBps" && *value > maxInt {
-		return fmt.Errorf("user limit is too large")
+		return invalidInputf("user limit is too large")
 	}
 	return s.updateEntitlementsBatch(actor, ids, "entitlement.limit.changed", func(entitlement *service.Entitlement) bool {
 		switch field {
@@ -100,7 +100,7 @@ func (s *Store) SetUserLimitOverrideBatch(actor string, ids []string, field stri
 // time, with a fresh plan cycle unless account history requires no-reset usage.
 func (s *Store) SetUserServiceBatch(actor string, ids []string, serviceID string) error {
 	if !domain.ValidID(serviceID) {
-		return fmt.Errorf("service ID is required")
+		return invalidInputf("service ID is required")
 	}
 	if err := validateUserBatch(ids); err != nil {
 		return err
@@ -230,7 +230,7 @@ func (s *Store) guardBudgetPolicyUpdateAt(tx *sql.Tx, kind, id string, value any
 	if kind == "entitlements" {
 		candidate, ok := value.(service.Entitlement)
 		if !ok {
-			return fmt.Errorf("invalid entitlement policy update")
+			return invalidInputf("invalid entitlement policy update")
 		}
 		var current service.Entitlement
 		err := s.getTx(tx, "entitlements", id, &current)
@@ -245,7 +245,7 @@ func (s *Store) guardBudgetPolicyUpdateAt(tx *sql.Tx, kind, id string, value any
 				return err
 			}
 			if hasHistory {
-				return fmt.Errorf("该账号已有用量或重置记录，不能更改周期起点或重置规则，避免历史用量被重新归类")
+				return invalidInputf("该账号已有用量或重置记录，不能更改周期起点或重置规则，避免历史用量被重新归类")
 			}
 		}
 	}
@@ -318,13 +318,13 @@ func (s *Store) guardBudgetPolicyUpdateAt(tx *sql.Tx, kind, id string, value any
 			return e
 		}
 		if !cyclePolicyEqual(before.cycle, effective.Entitlement.Cycle) || !before.policy.CycleStart.Equal(after.CycleStart) {
-			return fmt.Errorf("cycle change overlaps issued byte budgets; stop and settle active presences first")
+			return invalidInputf("cycle change overlaps issued byte budgets; stop and settle active presences first")
 		}
 		if effective.EntryRateBPS > 0 && (before.rateBPS == 0 || effective.EntryRateBPS < before.rateBPS) {
-			return fmt.Errorf("rate reduction overlaps issued byte budgets; stop and settle active presences first")
+			return invalidInputf("rate reduction overlaps issued byte budgets; stop and settle active presences first")
 		}
 		if after.Quota > 0 && (before.policy.Quota == 0 || after.Quota < before.policy.Quota) {
-			return fmt.Errorf("quota reduction overlaps issued byte budgets; stop and settle active presences first")
+			return invalidInputf("quota reduction overlaps issued byte budgets; stop and settle active presences first")
 		}
 	}
 	return nil

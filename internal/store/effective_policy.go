@@ -124,23 +124,26 @@ func (s *Store) policySnapshot(tx *sql.Tx, now time.Time) (string, map[string]se
 
 func validateEntitlement(v service.Entitlement) error {
 	if !domain.ValidID(v.UserID) || v.QuotaOverride != nil && *v.QuotaOverride < 0 || v.OnlineIPLimitOverride != nil && *v.OnlineIPLimitOverride < 0 || v.ConnectionLimitOverride != nil && *v.ConnectionLimitOverride < 0 || v.EntryRateBPSOverride != nil && *v.EntryRateBPSOverride < 0 {
-		return fmt.Errorf("invalid entitlement limits")
+		return invalidInputf("invalid entitlement limits")
 	}
 	if v.ExpiresAt != nil && !v.ExpiresAt.After(v.StartsAt) {
-		return fmt.Errorf("expiry must follow service start")
+		return invalidInputf("expiry must follow service start")
 	}
 	if v.RouteIDsOverride != nil {
 		for _, id := range *v.RouteIDsOverride {
 			if !domain.ValidID(id) {
-				return fmt.Errorf("invalid route override")
+				return invalidInputf("invalid route override")
 			}
 		}
 	}
-	return v.Cycle.Validate()
+	if e := v.Cycle.Validate(); e != nil {
+		return invalidInputf("%w", e)
+	}
+	return nil
 }
 func validateServicePlan(v service.Plan) error {
 	if !domain.ValidID(v.ID) || v.Name == "" || v.QuotaBytes < 0 || v.OnlineIPLimit < 0 || v.ConnectionLimit < 0 || v.EntryRateBPS < 0 {
-		return fmt.Errorf("invalid service plan")
+		return invalidInputf("invalid service plan")
 	}
 	return nil
 }
@@ -157,7 +160,7 @@ func (s *Store) policyChangeRecord(tx *sql.Tx, change service.PolicyChange) (str
 		count++
 	}
 	if count != 1 {
-		return "", "", nil, fmt.Errorf("exactly one service, group or entitlement change required")
+		return "", "", nil, invalidInputf("exactly one service, group or entitlement change required")
 	}
 	if v := change.Service; v != nil {
 		if e := validateServicePlan(*v); e != nil {
@@ -172,7 +175,7 @@ func (s *Store) policyChangeRecord(tx *sql.Tx, change service.PolicyChange) (str
 			validateCycle.Anchor = time.Unix(0, 0).UTC()
 		}
 		if e := validateCycle.Validate(); e != nil {
-			return "", "", nil, e
+			return "", "", nil, invalidInputf("%w", e)
 		}
 		if e := s.validatePolicyRoutes(tx, candidate.RouteIDs); e != nil {
 			return "", "", nil, e
@@ -190,7 +193,7 @@ func (s *Store) policyChangeRecord(tx *sql.Tx, change service.PolicyChange) (str
 		if v.ServiceID != "" {
 			var plan service.Plan
 			if e := s.getTx(tx, "services", v.ServiceID, &plan); e != nil {
-				return "", "", nil, fmt.Errorf("unknown service")
+				return "", "", nil, invalidInputf("unknown service")
 			}
 		}
 		if v.RouteIDsOverride != nil {
@@ -202,21 +205,21 @@ func (s *Store) policyChangeRecord(tx *sql.Tx, change service.PolicyChange) (str
 	}
 	v := *change.Group
 	if !domain.ValidID(v.ID) || v.Name == "" || !domain.ValidID(v.ServiceID) {
-		return "", "", nil, fmt.Errorf("group identity, name and service required")
+		return "", "", nil, invalidInputf("group identity, name and service required")
 	}
 	var plan service.Plan
 	if e := s.getTx(tx, "services", v.ServiceID, &plan); e != nil {
-		return "", "", nil, fmt.Errorf("unknown group service")
+		return "", "", nil, invalidInputf("unknown group service")
 	}
 	seen := map[string]bool{}
 	members := []string{}
 	for _, id := range v.MemberIDs {
 		if !domain.ValidID(id) {
-			return "", "", nil, fmt.Errorf("invalid member")
+			return "", "", nil, invalidInputf("invalid member")
 		}
 		var u domain.User
 		if e := s.getTx(tx, "users", id, &u); e != nil {
-			return "", "", nil, fmt.Errorf("unknown group member %s", id)
+			return "", "", nil, invalidInputf("unknown group member %s", id)
 		}
 		if !seen[id] {
 			seen[id] = true
@@ -426,7 +429,7 @@ func (s *Store) policyChange(change service.PolicyChange, revision string, now t
 	}
 	if commit {
 		if len(out.Blockers) > 0 {
-			return out, fmt.Errorf("policy change blocked: %s", out.Blockers[0])
+			return out, invalidInputf("policy change blocked: %s", out.Blockers[0])
 		}
 		if e = tx.Commit(); e != nil {
 			return out, e
@@ -467,7 +470,7 @@ func (s *Store) validatePolicyRoutes(tx *sql.Tx, ids []string) error {
 		if e != ErrNotFound {
 			return e
 		}
-		return fmt.Errorf("unknown authorization route %s", id)
+		return invalidInputf("unknown authorization route %s", id)
 	}
 	return nil
 }

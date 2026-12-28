@@ -156,15 +156,15 @@ func (s *Store) createAccountTx(tx *sql.Tx, a Account, invite *Invite) error {
 func NormalizeInviteEmail(raw string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" || strings.ContainsAny(trimmed, " \t\r\n") {
-		return "", fmt.Errorf("valid email required")
+		return "", invalidInputf("valid email required")
 	}
 	addr, err := mail.ParseAddress(trimmed)
 	if err != nil || addr.Name != "" || addr.Address != trimmed {
-		return "", fmt.Errorf("valid email required")
+		return "", invalidInputf("valid email required")
 	}
 	parts := strings.Split(addr.Address, "@")
 	if len(parts) != 2 || parts[0] == "" || !strings.Contains(parts[1], ".") || strings.HasPrefix(parts[1], ".") || strings.HasSuffix(parts[1], ".") {
-		return "", fmt.Errorf("valid email required")
+		return "", invalidInputf("valid email required")
 	}
 	return strings.ToLower(addr.Address), nil
 }
@@ -176,7 +176,7 @@ func prepareInvite(name, email, role, groupID string, expires time.Time) (Invite
 		return Invite{}, "", err
 	}
 	if name == "" || (role != "user" && role != "admin") || !expires.After(time.Now()) {
-		return Invite{}, "", fmt.Errorf("name, valid email, valid role and future expiry required")
+		return Invite{}, "", invalidInputf("name, valid email, valid role and future expiry required")
 	}
 	token, e := auth.Token()
 	if e != nil {
@@ -229,7 +229,7 @@ func (s *Store) CreateInviteBatch(actor string, recipients []InviteBatchRecipien
 		gid = strings.TrimSpace(groupID[0])
 	}
 	if actor == "" || len(recipients) < 1 || len(recipients) > MaxInviteBatch {
-		return nil, fmt.Errorf("invalid invitation batch")
+		return nil, invalidInputf("invalid invitation batch")
 	}
 	receipts := make([]InviteReceipt, 0, len(recipients))
 	compares := make([]RecordCompare, 0, 2*len(recipients))

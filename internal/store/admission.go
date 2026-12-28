@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/netip"
 	"routeweaver/internal/domain"
 	"routeweaver/internal/entrypolicy"
@@ -61,7 +60,7 @@ func admissionBindingKey(instance, entry, subject, version string) string {
 }
 func (s *Store) SetEntryAdmissionBinding(v EntryAdmissionBinding) error {
 	if v.OutputID != "" || v.OutputRevision != "" {
-		return fmt.Errorf("attributed bindings require the reserved output transaction")
+		return invalidInputf("attributed bindings require the reserved output transaction")
 	}
 	record, e := EntryAdmissionBindingRecord(v)
 	if e != nil {
@@ -79,7 +78,7 @@ func (s *Store) SetEntryAdmissionBinding(v EntryAdmissionBinding) error {
 		return e
 	}
 	if endpoint.InstanceID != v.InstanceID {
-		return fmt.Errorf("entry belongs to another instance")
+		return invalidInputf("entry belongs to another instance")
 	}
 	var instance domain.CoreInstance
 	if e := s.getTx(tx, "core-instances", v.InstanceID, &instance); e != nil {
@@ -90,10 +89,10 @@ func (s *Store) SetEntryAdmissionBinding(v EntryAdmissionBinding) error {
 		return e
 	}
 	if grant.Revoked || grant.UserID != v.UserID || grant.RouteID != v.RouteID || grant.CredentialVersion != v.CredentialVersion {
-		return fmt.Errorf("entry binding requires the current owned public credential grant")
+		return invalidInputf("entry binding requires the current owned public credential grant")
 	}
 	if domain.IsManagedServerAdapter(instance.AdapterID) && (grant.PublishedRouteID != v.RouteID || grant.SubjectID != v.SubjectID || grant.DeploymentID == "") {
-		return fmt.Errorf("managed entry requires its published principal grant; legacy grants cannot activate it")
+		return invalidInputf("managed entry requires its published principal grant; legacy grants cannot activate it")
 	}
 	if e := s.putImmutableTx(tx, record.Kind, record.ID, record.Value); e != nil {
 		return e
@@ -248,16 +247,16 @@ func (s *Store) AcquireAdmission(scope AdmissionScope, in AdmissionRequest, now 
 	}
 	for _, id := range []string{in.EntryID, in.SubjectID, in.CredentialVersion, in.PresenceID} {
 		if !domain.ValidID(id) {
-			return decision, fmt.Errorf("valid admission identities required")
+			return decision, invalidInputf("valid admission identities required")
 		}
 	}
 	ip, e := netip.ParseAddr(in.ClientIP)
 	if e != nil || ip.Zone() != "" {
-		return decision, fmt.Errorf("actual client IP address required")
+		return decision, invalidInputf("actual client IP address required")
 	}
 	ip = ip.Unmap()
 	if ip.IsUnspecified() || ip.IsMulticast() || ip.String() == "255.255.255.255" {
-		return decision, fmt.Errorf("actual client IP address required")
+		return decision, invalidInputf("actual client IP address required")
 	}
 	canonical := ip.String()
 	tx, e := s.db.Begin()

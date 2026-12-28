@@ -3,7 +3,6 @@ package store
 import (
 	"database/sql"
 	"encoding/json"
-	"fmt"
 	"routeweaver/internal/domain"
 	"routeweaver/internal/service"
 	"time"
@@ -65,11 +64,11 @@ func (s *Store) CompareOutputWithAttributionAndToken(
 	extraWrites []RecordWrite,
 ) error {
 	if !domain.ValidID(owner) || !domain.ValidID(outputID) {
-		return fmt.Errorf("valid owner and output id required")
+		return invalidInputf("valid owner and output id required")
 	}
 	if len(newBindings) > 0 {
 		if expectedPolicy == nil || expectedPolicy.UserID != owner || !domain.ValidID(attributionRevision) || len(newBindings) > 100 {
-			return fmt.Errorf("bounded complete output attribution required")
+			return invalidInputf("bounded complete output attribution required")
 		}
 	}
 	outputKind := TenantKind(owner, "outputs")
@@ -213,7 +212,7 @@ func (s *Store) CompareMutateWithToken(
 
 func (s *Store) prepareOutputAttributionWritesTx(tx *sql.Tx, expected service.EffectivePolicy, outputID, revision string, bindings []EntryAdmissionBinding, writes []RecordWrite) ([]RecordWrite, error) {
 	if !domain.ValidID(expected.UserID) || !domain.ValidID(outputID) || !domain.ValidID(revision) || len(bindings) == 0 || len(bindings) > 100 {
-		return nil, fmt.Errorf("bounded complete output attribution required")
+		return nil, invalidInputf("bounded complete output attribution required")
 	}
 	outputKind := TenantKind(expected.UserID, "outputs")
 	hasPublishedOutput := false
@@ -277,7 +276,7 @@ func (s *Store) prepareOutputAttributionWritesTx(tx *sql.Tx, expected service.Ef
 			return nil, err
 		}
 		if !domain.IsManagedServerAdapter(instance.AdapterID) {
-			return nil, fmt.Errorf("attribution requires managed entry runtime")
+			return nil, invalidInputf("attribution requires managed entry runtime")
 		}
 		var endpoint domain.ManagedEndpoint
 		if err = s.getTx(tx, "managed-endpoints", b.EntryID, &endpoint); err != nil {

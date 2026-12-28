@@ -16,7 +16,7 @@ func (s *Store) BeginMFA(id, password string, now time.Time) (string, string, er
 		return "", "", fmt.Errorf("invalid credentials")
 	}
 	if a.TOTPSecret != "" {
-		return "", "", fmt.Errorf("MFA already enabled")
+		return "", "", invalidInputf("MFA already enabled")
 	}
 	expected := a
 	secret, uri, e := auth.GenerateTOTP(a.Username)
@@ -39,7 +39,7 @@ func (s *Store) EnableMFA(id, code string, now time.Time) (Account, Session, str
 	}
 	step, valid := auth.MatchTOTPStep(a.PendingTOTPSecret, code, now)
 	if a.Disabled || a.Retired || a.PasswordChangeRequired || a.TOTPSecret != "" || a.PendingTOTPSecret == "" || !now.Before(a.PendingTOTPExpires) || !valid {
-		return a, Session{}, "", fmt.Errorf("MFA enrollment expired, already completed, or invalid code")
+		return a, Session{}, "", invalidInputf("MFA enrollment expired, already completed, or invalid code")
 	}
 	expected := a
 	a.TOTPSecret = a.PendingTOTPSecret

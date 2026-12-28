@@ -3,7 +3,6 @@ package store
 import (
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"routeweaver/internal/diagnostics"
 	"routeweaver/internal/domain"
 	"sort"
@@ -197,7 +196,7 @@ func (s *Store) selectDiagnosticPathTx(tx *sql.Tx, route, instance string, now t
 	for _, p := range paths {
 		if p.PublishedRouteID == route && p.InstanceID == instance {
 			if found != nil {
-				return nil, errors.New("selected managed diagnostic path is ambiguous")
+				return nil, invalidInputf("selected managed diagnostic path is ambiguous")
 			}
 			copy := p.ManagedPath
 			found = &copy

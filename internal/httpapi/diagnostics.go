@@ -11,11 +11,20 @@ import (
 )
 
 func diagnosticError(w http.ResponseWriter, e error) {
-	if errors.Is(e, diagnostics.ErrScope) {
+	switch {
+	case errors.Is(e, diagnostics.ErrScope):
 		fail(w, 403, e.Error())
-		return
+	case errors.Is(e, diagnostics.ErrCoreConflict), errors.Is(e, diagnostics.ErrRawCoreConflict):
+		fail(w, 409, e.Error())
+	case errors.Is(e, diagnostics.ErrCoreRate), errors.Is(e, diagnostics.ErrRawCoreRate):
+		fail(w, 429, e.Error())
+	case errors.Is(e, diagnostics.ErrCoreCapacity), errors.Is(e, diagnostics.ErrRawCoreCapacity):
+		fail(w, 503, e.Error())
+	case errors.Is(e, diagnostics.ErrInvalid), errors.Is(e, diagnostics.ErrNotStarted):
+		fail(w, 400, e.Error())
+	default:
+		storeError(w, e)
 	}
-	storeError(w, e)
 }
 func (h *server) registerDiagnosticAdmin(r chi.Router) {
 	r.Get("/admin/diagnostic-paths", func(w http.ResponseWriter, r *http.Request) {

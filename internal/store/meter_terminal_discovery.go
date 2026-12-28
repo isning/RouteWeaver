@@ -58,23 +58,23 @@ func (s *Store) decodeTerminalCursor(encoded, instance, enrollment string) (stri
 		return prefix, nil
 	}
 	if len(encoded) > 2048 {
-		return "", fmt.Errorf("invalid terminal evidence cursor")
+		return "", invalidInputf("invalid terminal evidence cursor")
 	}
 	parts := strings.Split(encoded, ".")
 	if len(parts) != 2 {
-		return "", fmt.Errorf("invalid terminal evidence cursor")
+		return "", invalidInputf("invalid terminal evidence cursor")
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(parts[0])
 	if err != nil {
-		return "", fmt.Errorf("invalid terminal evidence cursor")
+		return "", invalidInputf("invalid terminal evidence cursor")
 	}
 	mac, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil || !hmac.Equal(mac, s.terminalCursorMAC(raw)) {
-		return "", fmt.Errorf("invalid terminal evidence cursor")
+		return "", invalidInputf("invalid terminal evidence cursor")
 	}
 	var c terminalDiscoveryCursor
 	if json.Unmarshal(raw, &c) != nil || c.Instance != instance || c.Enrollment != enrollment || !strings.HasPrefix(c.After, prefix) || c.After == prefix || len(c.After) > 512 {
-		return "", fmt.Errorf("terminal evidence cursor scope mismatch")
+		return "", invalidInputf("terminal evidence cursor scope mismatch")
 	}
 	return c.After, nil
 }
@@ -94,7 +94,7 @@ func (q terminalContextQuery) QueryRow(query string, args ...any) *sql.Row {
 func (s *Store) DiscoverMeterTerminalEvidence(ctx context.Context, instance, enrollment, cursor string) (TerminalEvidencePage, error) {
 	out := TerminalEvidencePage{InstanceID: instance, EnrollmentEpoch: enrollment, Items: []TerminalEvidenceLocator{}}
 	if !domain.ValidID(instance) || !domain.ValidID(enrollment) {
-		return out, fmt.Errorf("invalid terminal discovery scope")
+		return out, invalidInputf("invalid terminal discovery scope")
 	}
 	after, err := s.decodeTerminalCursor(cursor, instance, enrollment)
 	if err != nil {

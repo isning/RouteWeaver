@@ -138,7 +138,7 @@ func (s *Store) list(kind string) ([]json.RawMessage, error) {
 func TenantKind(owner, kind string) string { return "tenant/" + owner + "/" + kind }
 func validateTenantOwner(owner string) error {
 	if owner == "" || strings.Contains(owner, "/") {
-		return fmt.Errorf("owner required")
+		return invalidInputf("owner required")
 	}
 	return nil
 }
@@ -189,7 +189,7 @@ func (s *Store) putImmutableTx(tx *sql.Tx, kind, id string, value any) error {
 			return e
 		}
 		if string(old) != string(now) {
-			return fmt.Errorf("event identity conflicts with accepted payload")
+			return invalidInputf("event identity conflicts with accepted payload")
 		}
 		return nil
 	} else if e != ErrNotFound {

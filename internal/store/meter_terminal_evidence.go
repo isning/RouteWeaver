@@ -113,7 +113,7 @@ func (s *Store) readBoundedTerminalInbox(q terminalQuery, id string, out any) er
 func (s *Store) MeterTerminalEvidence(instance, enrollment, stream string, sequence uint64) (TerminalMeterEvidence, error) {
 	var out TerminalMeterEvidence
 	if !domain.ValidID(instance) || !domain.ValidID(enrollment) || stream == "" || len(stream) > 128 || strings.ContainsAny(stream, ":/\\") || sequence == 0 {
-		return out, fmt.Errorf("invalid terminal evidence receipt identity")
+		return out, invalidInputf("invalid terminal evidence receipt identity")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

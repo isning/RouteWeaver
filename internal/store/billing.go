@@ -53,7 +53,7 @@ func (s *Store) SetRate(v service.Rate) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !domain.ValidID(v.ID) || !domain.ValidID(v.RouteID) || v.Micros < 0 || v.Micros > 1000*service.RateScale || v.EffectiveAt.IsZero() {
-		return fmt.Errorf("invalid rate revision")
+		return invalidInputf("invalid rate revision")
 	}
 	tx, e := s.db.Begin()
 	if e != nil {
@@ -65,7 +65,7 @@ func (s *Store) SetRate(v service.Rate) error {
 	}
 	var old service.Rate
 	if e = s.getTx(tx, "rates", v.ID, &old); e == nil {
-		return fmt.Errorf("rate revisions are immutable")
+		return invalidInputf("rate revisions are immutable")
 	} else if e != ErrNotFound {
 		return e
 	}
@@ -79,7 +79,7 @@ func (s *Store) SetRate(v service.Rate) error {
 			return e
 		}
 		if rate.RouteID == v.RouteID && rate.EffectiveAt.Equal(v.EffectiveAt) {
-			return fmt.Errorf("duplicate effective boundary")
+			return invalidInputf("duplicate effective boundary")
 		}
 	}
 	closedMarker := []byte(`"closed":true`)
@@ -92,7 +92,7 @@ func (s *Store) SetRate(v service.Rate) error {
 			return false, err
 		}
 		if !budget.Closed && budget.RouteID == v.RouteID && v.EffectiveAt.Before(budget.ExpiresAt) {
-			return true, fmt.Errorf("rate boundary overlaps an issued byte budget; schedule after its expiry or settle active presences first")
+			return true, invalidInputf("rate boundary overlaps an issued byte budget; schedule after its expiry or settle active presences first")
 		}
 		return false, nil
 	}); e != nil {
@@ -119,7 +119,7 @@ func (s *Store) RecordMeter(m MeterBatch) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !domain.ValidID(m.UserID) || !domain.ValidID(m.RouteID) || !domain.ValidID(m.MeterID) || !domain.ValidID(m.Epoch) || m.Sequence == 0 || m.RawBytes < 0 || m.ProviderBytes < 0 || m.UploadBytes < 0 || m.DownloadBytes < 0 || (m.DirectionsKnown && (m.RawBytes < m.UploadBytes || m.RawBytes-m.UploadBytes != m.DownloadBytes)) || (!m.DirectionsKnown && (m.UploadBytes != 0 || m.DownloadBytes != 0)) || m.ObservedAt.IsZero() || m.ObservedAt.After(time.Now().Add(5*time.Minute)) {
-		return fmt.Errorf("invalid measured usage")
+		return invalidInputf("invalid measured usage")
 	}
 	tx, e := s.beginWriteTx()
 	if e != nil {
@@ -136,7 +136,7 @@ func (s *Store) RecordMeter(m MeterBatch) error {
 		a, _ := json.Marshal(m)
 		b, _ := json.Marshal(old.MeterBatch)
 		if string(a) != string(b) {
-			return fmt.Errorf("conflicting meter replay")
+			return invalidInputf("conflicting meter replay")
 		}
 		return nil
 	} else if e != ErrNotFound {
@@ -158,7 +158,7 @@ func (s *Store) RecordMeter(m MeterBatch) error {
 	}
 	weighted, e := service.WeightedBytes(m.RawBytes, rate.Micros)
 	if e != nil {
-		return e
+		return invalidInputf("%w", e)
 	}
 	if e = s.putTx(tx, "ledger", key, MeterRecord{MeterBatch: m, WeightedBytes: weighted, RateID: rate.ID, RateMicros: rate.Micros, RecordedAt: time.Now().UTC()}); e != nil {
 		return e
@@ -438,7 +438,7 @@ func reduceUsageRecords(next func(*MeterRecord) (bool, error), user string, star
 }
 func (s *Store) ManualReset(user, reason string, at time.Time) error {
 	if reason == "" || at.IsZero() {
-		return fmt.Errorf("reset reason and time required")
+		return invalidInputf("reset reason and time required")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -460,7 +460,7 @@ func (s *Store) ManualResetBatch(actor, operation string, ids []string, reason s
 	}
 	reason = strings.TrimSpace(reason)
 	if !domain.ValidID(operation) || reason == "" || len(reason) > 1024 || at.IsZero() {
-		return fmt.Errorf("operation ID, reset reason and time required")
+		return invalidInputf("operation ID, reset reason and time required")
 	}
 	ordered := slices.Clone(ids)
 	slices.Sort(ordered)
@@ -523,7 +523,7 @@ func (s *Store) resetUsageTx(tx *sql.Tx, ids []string, reason string, at time.Ti
 			return false, err
 		}
 		if !budget.Closed && selected[budget.AccountID] && (!budget.Finite || budget.GrantedRaw > budget.SettledRaw) {
-			return true, fmt.Errorf("settle active or unresolved byte budgets before a manual reset")
+			return true, invalidInputf("settle active or unresolved byte budgets before a manual reset")
 		}
 		return false, nil
 	}); err != nil {

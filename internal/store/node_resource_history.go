@@ -141,10 +141,10 @@ func (s *Store) NodeResourceHistory(ctx context.Context, id string, now time.Tim
 		view.WindowStart = now.Add(-7 * 24 * time.Hour)
 		view.IntervalSeconds = 3600
 	default:
-		return view, errors.New("invalid history window")
+		return view, invalidInputf("invalid history window")
 	}
 	if !domain.ValidID(id) {
-		return view, errors.New("invalid node ID")
+		return view, invalidInputf("invalid node ID")
 	}
 	if err := s.lockNotificationContext(ctx); err != nil {
 		return view, err

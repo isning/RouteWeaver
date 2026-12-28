@@ -16,6 +16,7 @@ import (
 	"net/netip"
 	"reflect"
 	"routeweaver/internal/backup"
+	"routeweaver/internal/diagnostics"
 	"routeweaver/internal/domain"
 	"routeweaver/internal/ipmeta"
 	"routeweaver/internal/render"
@@ -493,8 +494,14 @@ func isExplicitClientError(e error) bool {
 	if errors.As(e, &missing) {
 		return true
 	}
-	if errors.Is(e, store.ErrInvalidCapacityLimits) ||
-		errors.Is(e, store.ErrInvalidSecurityAction) {
+	if errors.Is(e, store.ErrInvalidInput) ||
+		errors.Is(e, store.ErrInvalidNodeInput) ||
+		errors.Is(e, store.ErrInvalidUserInput) ||
+		errors.Is(e, store.ErrInvalidCapacityLimits) ||
+		errors.Is(e, store.ErrInvalidSecurityAction) ||
+		errors.Is(e, store.ErrPolicyEditPreconditionRequired) ||
+		errors.Is(e, diagnostics.ErrInvalid) ||
+		errors.Is(e, diagnostics.ErrNotStarted) {
 		return true
 	}
 	msg := e.Error()
@@ -541,8 +548,15 @@ func isExplicitClientError(e error) bool {
 }
 
 func storeError(w http.ResponseWriter, e error) {
-	if errors.Is(e, store.ErrConflict) {
+	if errors.Is(e, store.ErrConflict) ||
+		errors.Is(e, store.ErrNodeExists) ||
+		errors.Is(e, store.ErrUserExists) ||
+		errors.Is(e, store.ErrUsernameUnavailable) {
 		fail(w, 409, e.Error())
+	} else if errors.Is(e, store.ErrAccountProtected) {
+		fail(w, 403, e.Error())
+	} else if errors.Is(e, store.ErrCredentials) {
+		fail(w, 401, e.Error())
 	} else if errors.Is(e, store.ErrNotFound) {
 		fail(w, 404, "not found")
 	} else if isExplicitClientError(e) {

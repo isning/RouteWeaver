@@ -99,7 +99,7 @@ it("closes untouched and reverted rates without an extra decision", async () => 
   mount();
   const user = userEvent.setup();
   for (const reverted of [false, true]) {
-    await user.click(screen.getByRole("button", { name: "调整倍率" }));
+    await user.click(screen.getAllByRole("button", { name: "调整倍率" })[0]);
     const dialog = screen.getByRole("dialog", { name: "调整线路扣量倍率" });
     if (reverted) {
       const factor = within(dialog).getByLabelText("整条线路倍率（×）");
@@ -170,4 +170,88 @@ it("keeps rate Close focus after twice canceling an unsaved adjustment", async (
     expect((rate as HTMLInputElement).value).toBe("2.5");
   }
   expect(writes).toEqual([]);
+});
+
+it("defaults start time safely ahead of active 30s leases, avoids colliding boundaries, and keeps Save enabled on definite 400 pre-write rejections", async () => {
+  const nowMs = Date.now();
+  const firstFutureMinuteMs = Math.ceil((nowMs + 35_000) / 60_000) * 60_000;
+  const existingRate = {
+    id: "rate-existing",
+    routeId: "route",
+    micros: 1_000_000,
+    effectiveAt: new Date(firstFutureMinuteMs).toISOString(),
+  };
+  let rejectOverlapOnce = true;
+  const writes: Array<Record<string, unknown>> = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (_input, init) => {
+      if (init?.method === "POST") {
+        const body = JSON.parse(String(init.body));
+        writes.push(body);
+        if (rejectOverlapOnce) {
+          rejectOverlapOnce = false;
+          return json(
+            {
+              detail:
+                "rate boundary overlaps an issued byte budget; schedule after its expiry or settle active presences first",
+            },
+            400,
+          );
+        }
+        return json(body, 201);
+      }
+      return json([existingRate]);
+    }),
+  );
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  clients.push(client);
+  render(
+    <QueryClientProvider client={client}>
+      <UIProviders>
+        <RateSettings
+          routes={[{ id: "route", name: "办公线路" } as RouteRecord]}
+        />
+      </UIProviders>
+    </QueryClientProvider>,
+  );
+  const user = userEvent.setup();
+  const row = await screen.findByRole("row", { name: /办公线路/ });
+  await user.click(within(row).getByRole("button", { name: "调整倍率" }));
+  const dialog = screen.getByRole("dialog", { name: "调整线路扣量倍率" });
+  const startInput = within(dialog).getByLabelText(
+    "开始时间（本机时区）",
+  ) as HTMLInputElement;
+  const proposedMs = Date.parse(new Date(startInput.value).toISOString());
+  // Default boundary must clear 30s active leases (>= +35s) AND advance past existingRate's minute.
+  expect(proposedMs).toBeGreaterThanOrEqual(firstFutureMinuteMs + 60_000);
+
+  fireEvent.change(within(dialog).getByLabelText("整条线路倍率（×）"), {
+    target: { value: "1.5" },
+  });
+  const saveButton = within(dialog).getByRole("button", {
+    name: "保存倍率版本",
+  });
+  await user.click(saveButton);
+
+  // Definite 400 pre-write rejection shows actionable Chinese feedback and does NOT trigger UnverifiedRateReceipt lock.
+  await within(dialog).findByText(
+    "开始时间早于当前活跃连接的流量租约到期时间（约 30 秒），请将开始时间设为至少 1 分钟后重试。",
+  );
+  expect(
+    within(dialog).queryByText("保存结果无法确认，请检查倍率记录，避免重复保存。"),
+  ).toBeNull();
+  expect(saveButton.hasAttribute("disabled")).toBe(false);
+
+  // Administrator can immediately retry and save cleanly without reopening the dialog.
+  await user.click(saveButton);
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("dialog", { name: "调整线路扣量倍率" }),
+    ).toBeNull(),
+  );
+  expect(writes).toHaveLength(2);
+  expect(writes[1]).toMatchObject({ routeId: "route", micros: 1_500_000 });
 });

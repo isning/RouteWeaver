@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 )
@@ -93,7 +92,7 @@ func (s *Store) AdmissionBudgetReviews(instance string, now time.Time) ([]Admiss
 
 func (s *Store) ResolveAdmissionAnomaly(instance, anomalyID, actorID, reason string, now time.Time) error {
 	if instance == "" || anomalyID == "" || actorID == "" || strings.TrimSpace(reason) == "" || len(reason) > 2048 {
-		return fmt.Errorf("instance, anomaly id, actor and reason required")
+		return invalidInputf("instance, anomaly id, actor and reason required")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -127,7 +126,7 @@ func (s *Store) ResolveAdmissionAnomaly(instance, anomalyID, actorID, reason str
 // the original reservation and durable resolution evidence remain available.
 func (s *Store) ResolveAdmissionBudget(instance string, in AdmissionBudgetResolution, now time.Time) error {
 	if !in.RuntimeStopped || strings.TrimSpace(in.Reason) == "" || strings.TrimSpace(in.Evidence) == "" || in.ActorID == "" || len(in.Reason) > 2048 || len(in.Evidence) > 2048 {
-		return fmt.Errorf("stopped runtime, final measurement evidence, actor and reason required")
+		return invalidInputf("stopped runtime, final measurement evidence, actor and reason required")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

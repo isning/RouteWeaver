@@ -2,7 +2,6 @@ package store
 
 import (
 	"database/sql"
-	"errors"
 
 	"routeweaver/internal/diagnostics"
 	"routeweaver/internal/domain"
@@ -142,7 +141,7 @@ func (s *Store) RequestDiagnostic(r diagnostics.Request, actor string, now time.
 			}
 		}
 		if pending >= 8 {
-			return errors.New("node diagnostic queue is full; wait for existing jobs")
+			return invalidInputf("node diagnostic queue is full; wait for existing jobs")
 		}
 		if e = s.putTx(tx, "diagnostic-jobs", out.ID, out); e != nil {
 			return e

@@ -3,7 +3,6 @@ package store
 import (
 	"database/sql"
 	"encoding/json"
-	"fmt"
 	"routeweaver/internal/service"
 	"time"
 )
@@ -60,10 +59,10 @@ func (s *Store) guardActivePolicyLimits(tx *sql.Tx, before map[string]activePoli
 			return e
 		}
 		if after.ConnectionLimit > 0 && (active.Policy.ConnectionLimit == 0 || after.ConnectionLimit < active.Policy.ConnectionLimit) && active.Streams > after.ConnectionLimit {
-			return fmt.Errorf("connection limit reduction for user %s is below %d active streams; close enough streams before applying", id, active.Streams)
+			return invalidInputf("connection limit reduction for user %s is below %d active streams; close enough streams before applying", id, active.Streams)
 		}
 		if after.OnlineIPLimit > 0 && (active.Policy.OnlineIPLimit == 0 || after.OnlineIPLimit < active.Policy.OnlineIPLimit) && len(active.IPs) > after.OnlineIPLimit {
-			return fmt.Errorf("online IP limit reduction for user %s is below %d active IPs; close enough presences before applying", id, len(active.IPs))
+			return invalidInputf("online IP limit reduction for user %s is below %d active IPs; close enough presences before applying", id, len(active.IPs))
 		}
 	}
 	return nil

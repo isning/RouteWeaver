@@ -2,7 +2,6 @@ package store
 
 import (
 	"errors"
-	"fmt"
 	"net/netip"
 	"sort"
 	"strings"
@@ -54,7 +53,7 @@ func validFetchOwner(owner string) bool {
 // a query window, not a promise that inactive owners' backup bytes expire.
 func (s *Store) RecordSubscriptionFetch(owner string, item SubscriptionFetch) error {
 	if !validFetchOwner(owner) || item.OutputID == "" || len(item.OutputID) > 256 || item.At.IsZero() || (item.Delivery != "feed" && item.Delivery != "bundle") {
-		return fmt.Errorf("invalid subscription fetch")
+		return invalidInputf("invalid subscription fetch")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -107,7 +106,7 @@ func (s *Store) RecordSubscriptionFetch(owner string, item SubscriptionFetch) er
 func (s *Store) SubscriptionFetches(owner string, now time.Time) (SubscriptionFetchHistory, error) {
 	h := SubscriptionFetchHistory{TrackSourceIPs: true, Items: []SubscriptionFetch{}, Limit: SubscriptionFetchLimit, WindowDays: SubscriptionFetchWindowDays}
 	if !validFetchOwner(owner) || now.IsZero() {
-		return h, fmt.Errorf("invalid history query")
+		return h, invalidInputf("invalid history query")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -137,7 +136,7 @@ func (s *Store) SubscriptionFetches(owner string, now time.Time) (SubscriptionFe
 // preserving the original response-write history. Backups are not rewritten.
 func (s *Store) SetSubscriptionFetchSourceTracking(owner string, enabled bool, now time.Time) error {
 	if !validFetchOwner(owner) || now.IsZero() {
-		return fmt.Errorf("invalid history preference")
+		return invalidInputf("invalid history preference")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

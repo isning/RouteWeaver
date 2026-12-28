@@ -29,7 +29,20 @@ var (
 	ErrInvalidNodeInput = errors.New("valid node connection settings required")
 	ErrUserExists       = errors.New("user already exists")
 	ErrInvalidUserInput = errors.New("valid id, name and non-negative quota required")
+	// ErrInvalidInput marks deterministic pre-write validation or business
+	// precondition rejections where no state mutation committed.
+	ErrInvalidInput = errors.New("invalid input")
 )
+
+type invalidInputError struct{ err error }
+
+func (e invalidInputError) Error() string        { return e.err.Error() }
+func (e invalidInputError) Unwrap() error        { return e.err }
+func (e invalidInputError) Is(target error) bool { return target == ErrInvalidInput }
+
+func invalidInputf(format string, args ...any) error {
+	return invalidInputError{err: fmt.Errorf(format, args...)}
+}
 
 type State struct {
 	Nodes     []domain.Node     `json:"nodes"`
@@ -366,7 +379,7 @@ func (s *Store) putUser(v domain.User, createOnly bool) (domain.User, error) {
 // SetUserQuotaBatch changes base quotas without rewriting account metadata or usage.
 func (s *Store) SetUserQuotaBatch(actor string, ids []string, quotaBytes int64) error {
 	if quotaBytes < 0 {
-		return fmt.Errorf("base quota cannot be negative")
+		return invalidInputf("base quota cannot be negative")
 	}
 	return s.updateUsersBatch(actor, ids, "user.base-quota.changed", func(user *domain.User) bool {
 		changed := user.QuotaBytes != quotaBytes
@@ -389,12 +402,12 @@ func (s *Store) SetUserEnabledBatch(actor string, ids []string, enabled bool) er
 
 func validateUserBatch(ids []string) error {
 	if len(ids) < 2 || len(ids) > 100 {
-		return fmt.Errorf("select 2 to 100 users")
+		return invalidInputf("select 2 to 100 users")
 	}
 	seen := make(map[string]bool, len(ids))
 	for _, id := range ids {
 		if !domain.ValidID(id) || seen[id] {
-			return fmt.Errorf("user IDs must be valid and unique")
+			return invalidInputf("user IDs must be valid and unique")
 		}
 		seen[id] = true
 	}
@@ -457,10 +470,10 @@ func (s *Store) PutRoute(v domain.Route) error {
 		nodes = append(nodes, n)
 	}
 	if e = domain.ValidateRoute(v, nodes); e != nil {
-		return e
+		return invalidInputf("%w", e)
 	}
 	if _, e = domain.SubscriptionName(v, nodes); e != nil {
-		return e
+		return invalidInputf("%w", e)
 	}
 	rawUsers, e := s.listTx(tx, "users")
 	if e != nil {
@@ -477,7 +490,7 @@ func (s *Store) PutRoute(v domain.Route) error {
 	seen := map[string]bool{}
 	for _, id := range v.UserIDs {
 		if !users[id] || seen[id] {
-			return fmt.Errorf("unknown or duplicate user %s", id)
+			return invalidInputf("unknown or duplicate user %s", id)
 		}
 		seen[id] = true
 	}
@@ -490,7 +503,7 @@ func (s *Store) Delete(kind, id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if kind != "nodes" && kind != "users" && kind != "routes" {
-		return fmt.Errorf("unsupported resource")
+		return invalidInputf("unsupported resource")
 	}
 	tx, e := s.beginWriteTx()
 	if e != nil {
@@ -784,7 +797,7 @@ func (s *Store) RecordRevision(v domain.Revision) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if v.Status != "rendered" || v.NativeChecked || !domain.ValidID(v.ID) {
-		return fmt.Errorf("only unverified rendered revisions supported")
+		return invalidInputf("only unverified rendered revisions supported")
 	}
 	b, e := s.seal("revisions", v.ID, v)
 	if e != nil {

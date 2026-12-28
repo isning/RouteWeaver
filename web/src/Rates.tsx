@@ -30,6 +30,32 @@ interface Rate {
 
 class UnverifiedRateReceipt extends Error {}
 
+const LEASE_HEADROOM_MS = 35_000;
+const MINUTE_MS = 60_000;
+
+function toLocalDatetimeInputValue(ms: number): string {
+  const d = new Date(ms);
+  return new Date(ms - d.getTimezoneOffset() * MINUTE_MS).toISOString().slice(0, 16);
+}
+
+function defaultRateEffectiveAt(rates: Rate[], routeId?: string, nowMs = Date.now()): string {
+  let candidateMs = Math.ceil((nowMs + LEASE_HEADROOM_MS) / MINUTE_MS) * MINUTE_MS;
+  if (routeId) {
+    const occupiedMinutes = new Set<number>();
+    for (const rate of rates) {
+      if (rate.routeId !== routeId) continue;
+      const parsed = Date.parse(rate.effectiveAt);
+      if (Number.isFinite(parsed)) {
+        occupiedMinutes.add(Math.floor(parsed / MINUTE_MS) * MINUTE_MS);
+      }
+    }
+    while (occupiedMinutes.has(candidateMs)) {
+      candidateMs += MINUTE_MS;
+    }
+  }
+  return toLocalDatetimeInputValue(candidateMs);
+}
+
 function localDateLabel(value?: string) {
   if (!value || value.startsWith("0001")) return "未设置";
   const d = new Date(value);
@@ -233,6 +259,15 @@ export function RateSettings({ routes }: { routes: RouteRecord[] }) {
     (factor !== String(baseline.factor) ||
       ["routeId", "factor", "effectiveAt"].some((key) => draft[key] !== baseline[key]));
 
+  useEffect(() => {
+    if (!open || !baseline || !draft?.routeId) return;
+    if (draft.effectiveAt !== baseline.effectiveAt) return;
+    const nextEffectiveAt = defaultRateEffectiveAt(rates, String(draft.routeId));
+    if (nextEffectiveAt > String(draft.effectiveAt)) {
+      form.setFieldsValue({ effectiveAt: nextEffectiveAt });
+    }
+  }, [open, baseline, draft?.routeId, draft?.effectiveAt, form, rates]);
+
   const mutation = useMutation({
     mutationFn: async (values: {
       routeId: string;
@@ -249,19 +284,48 @@ export function RateSettings({ routes }: { routes: RouteRecord[] }) {
       try {
         saved = await post<Rate>("/rates", submitted);
       } catch (error) {
-        // Storage errors also use 400, so only known pre-write rejections
-        // establish that retrying cannot create a second immutable version.
-        const rejected =
-          error instanceof APIError &&
-          ([401, 403, 404, 429].includes(error.status) ||
-            (error.status === 400 &&
-              [
-                "invalid rate revision",
-                "rate revisions are immutable",
-                "duplicate effective boundary",
-                "rate boundary overlaps an issued byte budget; schedule after its expiry or settle active presences first",
-              ].includes(error.message)));
-        if (rejected) throw error;
+        if (error instanceof APIError) {
+          if (error.status === 400 || error.status === 409) {
+            if (
+              error.message ===
+              "rate boundary overlaps an issued byte budget; schedule after its expiry or settle active presences first"
+            ) {
+              throw new APIError(
+                "开始时间早于当前活跃连接的流量租约到期时间（约 30 秒），请将开始时间设为至少 1 分钟后重试。",
+                error.status,
+                error.details,
+                error.retryAfterSeconds,
+              );
+            }
+            if (error.message === "duplicate effective boundary") {
+              throw new APIError(
+                "该线路在此开始时间已存在倍率记录，请选择其他开始时间。",
+                error.status,
+                error.details,
+                error.retryAfterSeconds,
+              );
+            }
+            if (error.message === "rate revisions are immutable") {
+              throw new APIError(
+                "已保存的倍率版本不可修改，请直接新建更晚生效的倍率记录。",
+                error.status,
+                error.details,
+                error.retryAfterSeconds,
+              );
+            }
+            if (
+              error.status === 409 ||
+              error.message === "invalid rate revision" ||
+              error.message === "invalid JSON request" ||
+              error.message === "request must contain one JSON value"
+            ) {
+              throw error;
+            }
+          }
+          if ([401, 403, 404, 422, 429].includes(error.status)) {
+            throw error;
+          }
+        }
         throw new UnverifiedRateReceipt("保存结果无法确认，请检查倍率记录，避免重复保存。");
       }
       if (
@@ -306,9 +370,7 @@ export function RateSettings({ routes }: { routes: RouteRecord[] }) {
     form.setFieldsValue({
       ...(prefillRouteId ? { routeId: prefillRouteId } : {}),
       factor: prefillFactor,
-      effectiveAt: new Date(Date.now() - new Date().getTimezoneOffset() * 60000)
-        .toISOString()
-        .slice(0, 16),
+      effectiveAt: defaultRateEffectiveAt(rates, prefillRouteId),
     });
     setBaseline(form.getFieldsValue(true));
     mutation.reset();
@@ -438,8 +500,11 @@ export function RateSettings({ routes }: { routes: RouteRecord[] }) {
                         row.pending ? (
                           <div className="flex flex-wrap items-center gap-1.5">
                             <StatusBadge tone="info">待生效</StatusBadge>
-                            <span className="text-sm tabular-nums">
-                              {row.pending.micros / 1_000_000}× · {localDateLabel(row.pending.effectiveAt)}
+                            <span className="text-sm font-medium tabular-nums">
+                              {row.pending.micros / 1_000_000}×
+                            </span>
+                            <span className="text-xs tabular-nums text-muted-foreground">
+                              {localDateLabel(row.pending.effectiveAt)}
                             </span>
                           </div>
                         ) : (

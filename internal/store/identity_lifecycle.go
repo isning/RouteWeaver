@@ -496,7 +496,7 @@ func (s *Store) AccountSecurity(actor, digest, target string, in SecurityAction,
 func (s *Store) RecoverAdministrator(username, password, reason string, disableMFA bool, now time.Time) error {
 	reason = strings.TrimSpace(reason)
 	if len(reason) < 3 || len(reason) > 500 {
-		return fmt.Errorf("reason must be 3–500 bytes")
+		return invalidInputf("reason must be 3–500 bytes")
 	}
 	hash, e := auth.HashPassword(password)
 	if e != nil {

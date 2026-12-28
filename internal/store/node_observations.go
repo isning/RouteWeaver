@@ -3,7 +3,6 @@ package store
 import (
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"routeweaver/internal/domain"
 	"routeweaver/internal/observability"
 	"time"
@@ -15,7 +14,7 @@ func emptyNodeObservations() observability.State {
 func (s *Store) NodeObservations(id string) (observability.State, error) {
 	state := emptyNodeObservations()
 	if !domain.ValidID(id) {
-		return state, errors.New("valid node ID required")
+		return state, invalidInputf("valid node ID required")
 	}
 	var host domain.Host
 	if e := s.get("hosts", id, &host); e != nil {
@@ -35,7 +34,7 @@ func (s *Store) updateNodeObservations(id string, change func(*sql.Tx, observabi
 	defer s.mu.Unlock()
 	state := emptyNodeObservations()
 	if !domain.ValidID(id) {
-		return state, errors.New("valid node ID required")
+		return state, invalidInputf("valid node ID required")
 	}
 	tx, e := s.db.Begin()
 	if e != nil {
@@ -84,7 +83,7 @@ func (s *Store) ConfigureNodeObservations(id string, config observability.Config
 				}
 			}
 			if !supported {
-				return state, errors.New("managed suspension requires a managed-Xray instance on this host; stock cores are not enforced")
+				return state, invalidInputf("managed suspension requires a managed-Xray instance on this host; stock cores are not enforced")
 			}
 			if _, err := tx.Exec(`INSERT OR IGNORE INTO schema_migrations(version,applied_at) VALUES(3,strftime('%Y-%m-%dT%H:%M:%SZ','now'))`); err != nil {
 				return state, err

@@ -41,7 +41,7 @@ func (s *Store) EntitlementPolicyEditContext(userID string, now time.Time) (serv
 
 func policyEditStorageKind(target service.PolicyResourceTarget) (string, error) {
 	if !domain.ValidID(target.ID) {
-		return "", fmt.Errorf("invalid %s id", target.Kind)
+		return "", invalidInputf("invalid %s id", target.Kind)
 	}
 	switch target.Kind {
 	case "service":
@@ -51,7 +51,7 @@ func policyEditStorageKind(target service.PolicyResourceTarget) (string, error) 
 	case "entitlement":
 		return "entitlements", nil
 	default:
-		return "", fmt.Errorf("unsupported policy edit target")
+		return "", invalidInputf("unsupported policy edit target")
 	}
 }
 
@@ -213,7 +213,7 @@ func policyEditTarget(change service.PolicyChange) (service.PolicyResourceTarget
 		target = service.PolicyResourceTarget{Kind: "entitlement", ID: change.Entitlement.UserID}
 	}
 	if count != 1 {
-		return service.PolicyResourceTarget{}, fmt.Errorf("guarded editing supports exactly one service, group or entitlement")
+		return service.PolicyResourceTarget{}, invalidInputf("guarded editing supports exactly one service, group or entitlement")
 	}
 	_, err := policyEditStorageKind(target)
 	return target, err
