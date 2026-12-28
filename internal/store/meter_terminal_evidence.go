@@ -163,13 +163,28 @@ func (s *Store) validateTerminalCustodyTx(tx *sql.Tx, batch CounterBatch) error 
 		sample := CounterSample{CounterEpoch: c.CounterEpoch, SubjectID: c.SubjectID, RouteID: c.RouteID, PolicyRevision: c.PolicyRevision, CycleID: c.CycleID, MeasurementLayer: c.MeasurementLayer}
 		var binding MeterBinding
 		if err := s.getTx(tx, "meter-bindings", sampleBindingKey(batch.InstanceID, sample), &binding); err != nil {
-			return fmt.Errorf("verified terminal meter binding required")
+			if err == ErrNotFound {
+				var u domain.User
+				if uErr := s.getTx(tx, "users", c.AccountID, &u); uErr == ErrNotFound {
+					continue
+				}
+				if c.CumulativeBytes == 0 && strings.HasPrefix(c.PolicyRevision, "instdeploy_") {
+					binding = MeterBinding{LedgerMode: "admission-budget", UserID: c.AccountID}
+				} else {
+					return fmt.Errorf("verified terminal meter binding required")
+				}
+			} else {
+				return fmt.Errorf("verified terminal meter binding required")
+			}
 		}
 		if binding.LedgerMode != "admission-budget" || binding.UserID != c.AccountID {
 			return fmt.Errorf("terminal account or ledger differs from authoritative meter binding")
 		}
 		var cursor counterCursor
 		if err := s.getTx(tx, "counter-cursors", counterKey(batch.InstanceID, sample), &cursor); err != nil {
+			if err == ErrNotFound && c.CumulativeBytes == 0 {
+				continue
+			}
 			return fmt.Errorf("terminal counters require durable prior measurements")
 		}
 		if cursor.Value != c.CumulativeBytes || cursor.ObservedAt.Before(evidence.Baseline.ObservedAt) || cursor.ObservedAt.After(evidence.Final.ObservedAt) || cursor.PolicyRevision != c.PolicyRevision || cursor.CycleID != c.CycleID {

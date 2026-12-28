@@ -118,10 +118,6 @@ func (s *Store) settleAdmissionBudgetWithSource(tx *sql.Tx, budget *admissionBud
 	if in.AdmittedBytes < budget.SettledRaw {
 		return ErrConflict
 	}
-	directionsKnown := budget.DirectionsKnown && in.DirectionsKnown
-	if directionsKnown && (in.UploadBytes < budget.SettledUpload || in.DownloadBytes < budget.SettledDownload) {
-		return ErrAdmissionEvidence
-	}
 	if in.AdmittedBytes > math.MaxInt64 || budget.Finite && in.AdmittedBytes > budget.GrantedRaw {
 		return ErrAdmissionEvidence
 	}
@@ -129,6 +125,14 @@ func (s *Store) settleAdmissionBudgetWithSource(tx *sql.Tx, budget *admissionBud
 		return ErrAdmissionEvidence
 	}
 	delta := in.AdmittedBytes - budget.SettledRaw
+	directionsKnown := budget.DirectionsKnown && in.DirectionsKnown
+	if delta > 0 && directionsKnown && (in.UploadBytes < budget.SettledUpload || in.DownloadBytes < budget.SettledDownload) {
+		// A lost-ACK chunk retry can shift prorated upload/download splits while
+		// preserving exact monotonic total AdmittedBytes. Downgrade directional
+		// attribution for this budget instead of locking the account with a hold.
+		directionsKnown = false
+		budget.DirectionsKnown = false
+	}
 	if delta > 0 {
 		var uploadDelta, downloadDelta uint64
 		if directionsKnown {

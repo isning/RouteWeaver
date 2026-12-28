@@ -79,6 +79,44 @@ func (s *Store) PruneOperationalHistory(ctx context.Context, now time.Time, rete
 }
 
 func (s *Store) collectExpiredLeaseIDs(ctx context.Context, cutoff time.Time) ([]string, error) {
+	openBudgets := map[string]bool{}
+	budgetRows, err := s.readDB().QueryContext(ctx, `SELECT id, data FROM records WHERE kind='admission-budgets'`)
+	if err != nil {
+		return nil, err
+	}
+	for budgetRows.Next() {
+		if ctx.Err() != nil {
+			budgetRows.Close()
+			return nil, ctx.Err()
+		}
+		var id string
+		var raw []byte
+		if err := budgetRows.Scan(&id, &raw); err != nil {
+			budgetRows.Close()
+			return nil, err
+		}
+		plain, openErr := s.openPlain("admission-budgets", id, raw)
+		if openErr != nil {
+			openBudgets[id] = true
+			continue
+		}
+		if !bytes.Contains(plain, []byte(`"closed":true`)) {
+			openBudgets[id] = true
+			continue
+		}
+		var probe struct {
+			Closed bool `json:"closed"`
+		}
+		if json.Unmarshal(plain, &probe) != nil || !probe.Closed {
+			openBudgets[id] = true
+		}
+	}
+	if err := budgetRows.Err(); err != nil {
+		budgetRows.Close()
+		return nil, err
+	}
+	budgetRows.Close()
+
 	rows, err := s.readDB().QueryContext(ctx, `SELECT id, data FROM records WHERE kind='entry-admission-leases'`)
 	if err != nil {
 		return nil, err
@@ -93,6 +131,9 @@ func (s *Store) collectExpiredLeaseIDs(ctx context.Context, cutoff time.Time) ([
 		var raw []byte
 		if err := rows.Scan(&id, &raw); err != nil {
 			return nil, err
+		}
+		if openBudgets[id] {
+			continue
 		}
 		var probe struct {
 			ExpiresAt time.Time `json:"expiresAt"`

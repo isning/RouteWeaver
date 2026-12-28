@@ -278,7 +278,24 @@ func (s *Store) acceptCounterBatchTx(tx *sql.Tx, batch CounterBatch, original an
 		key := sampleBindingKey(batch.InstanceID, sample)
 		var binding MeterBinding
 		if e = get("meter-bindings", key, &binding); e != nil {
-			return fmt.Errorf("verified meter binding required before accounting")
+			if e == ErrNotFound && sample.LedgerMode == "admission-budget" && sample.MeasurementLayer == entrypolicy.MeasurementLayer && batch.StreamEpoch != SingBoxNativeCounterStream && batch.StreamEpoch != XrayNativeCounterStream {
+				// Purged accounts or pre-binding deployments can still appear in
+				// an agent's signed FIFO outbox. Because admission-budget counter
+				// batches never charge ledger rows, advance only the monotonic
+				// counter cursor rather than head-of-line blocking live accounts.
+				binding = MeterBinding{
+					ID:               sample.SubjectID,
+					InstanceID:       batch.InstanceID,
+					SubjectID:        sample.SubjectID,
+					RouteID:          sample.RouteID,
+					PolicyRevision:   sample.PolicyRevision,
+					CycleID:          sample.CycleID,
+					MeasurementLayer: sample.MeasurementLayer,
+					LedgerMode:       "admission-budget",
+				}
+			} else {
+				return fmt.Errorf("verified meter binding required before accounting")
+			}
 		}
 		if sample.DirectionsKnown && binding.MeasurementLayer != "entry_payload" && binding.MeasurementLayer != entrypolicy.MeasurementLayer {
 			return fmt.Errorf("directional counters are only valid for payload usage")

@@ -66,11 +66,13 @@ func (s *Store) AdmissionBudgetReviews(instance string, now time.Time) ([]Admiss
 		budgetsByID[b.LeaseID] = b
 	}
 	out := []AdmissionBudgetReview{}
+	seenLeases := make(map[string]bool, len(raw))
 	for _, r := range raw {
 		var lease admissionLease
 		if e = json.Unmarshal(r, &lease); e != nil {
 			return nil, e
 		}
+		seenLeases[lease.ID] = true
 		if lease.Scope.InstanceID != instance {
 			continue
 		}
@@ -80,7 +82,44 @@ func (s *Store) AdmissionBudgetReviews(instance string, now time.Time) ([]Admiss
 		}
 		out = append(out, AdmissionBudgetReview{LeaseID: b.LeaseID, AccountID: b.AccountID, RouteID: b.RouteID, EntryID: lease.Binding.EntryID, SubjectID: lease.Binding.SubjectID, Scope: lease.Scope, Digest: budgetDigest(b), GrantedRaw: b.GrantedRaw, SettledRaw: b.SettledRaw, Finite: b.Finite, Closed: b.Closed, Unresolved: !b.Closed && !now.Before(b.ExpiresAt) && (!b.Finite || b.GrantedRaw > b.SettledRaw), ExpiresAt: b.ExpiresAt})
 	}
+	for _, b := range budgetsByID {
+		if seenLeases[b.LeaseID] || b.Closed {
+			continue
+		}
+		out = append(out, AdmissionBudgetReview{LeaseID: b.LeaseID, AccountID: b.AccountID, RouteID: b.RouteID, Scope: AdmissionScope{InstanceID: instance}, Digest: budgetDigest(b), GrantedRaw: b.GrantedRaw, SettledRaw: b.SettledRaw, Finite: b.Finite, Closed: b.Closed, Unresolved: !now.Before(b.ExpiresAt) && (!b.Finite || b.GrantedRaw > b.SettledRaw), ExpiresAt: b.ExpiresAt})
+	}
 	return out, nil
+}
+
+func (s *Store) ResolveAdmissionAnomaly(instance, anomalyID, actorID, reason string, now time.Time) error {
+	if instance == "" || anomalyID == "" || actorID == "" || strings.TrimSpace(reason) == "" || len(reason) > 2048 {
+		return fmt.Errorf("instance, anomaly id, actor and reason required")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, e := s.beginWriteTx()
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	var anomaly AdmissionAnomaly
+	if e = s.getTx(tx, "admission-anomalies", anomalyID, &anomaly); e != nil {
+		return e
+	}
+	if anomaly.Scope.InstanceID != instance {
+		return ErrNotFound
+	}
+	if _, e = s.deleteTx(tx, "accounting-holds", anomaly.Binding.UserID+":"+anomalyID); e != nil {
+		return e
+	}
+	if _, e = s.deleteTx(tx, "admission-anomalies", anomalyID); e != nil {
+		return e
+	}
+	auditID := "admission-anomaly-resolved:" + anomalyID
+	if e = s.putTx(tx, "audit", auditID, AuditEvent{ID: auditID, ActorID: actorID, Action: "admission-anomaly.resolved", TargetID: anomalyID, At: now}); e != nil {
+		return e
+	}
+	return tx.Commit()
 }
 
 // ResolveAdmissionBudget is an explicit operator attestation, not automated
@@ -189,21 +228,53 @@ func (s *Store) CloseSupersededInstanceBudgets(instance string, activatedAt, now
 			budgetsByID[b.LeaseID] = b
 		}
 	}
-	changed := false
-	var nextExpiry time.Time
+	leasesByID := make(map[string]admissionLease, len(rawLeases))
 	for _, r := range rawLeases {
 		var lease admissionLease
-		if json.Unmarshal(r, &lease) != nil {
+		if json.Unmarshal(r, &lease) == nil && lease.ID != "" {
+			leasesByID[lease.ID] = lease
+		}
+	}
+	orphanCutoff := activatedAt
+	if desiredRaws, dErr := s.listTx(tx, "agent-desired"); dErr == nil && len(desiredRaws) > 0 {
+		for _, dRaw := range desiredRaws {
+			var desired struct {
+				InstanceID  string `json:"instanceId"`
+				OperationID string `json:"operationId"`
+			}
+			if json.Unmarshal(dRaw, &desired) != nil || desired.OperationID == "" {
+				orphanCutoff = time.Time{}
+				break
+			}
+			var opAt time.Time
+			if s.getTx(tx, "agent-operation-received", desired.OperationID, &opAt) != nil || opAt.IsZero() {
+				orphanCutoff = time.Time{}
+				break
+			}
+			if opAt.Before(orphanCutoff) {
+				orphanCutoff = opAt
+			}
+		}
+	}
+	changed := false
+	var nextExpiry time.Time
+	for _, b := range budgetsByID {
+		if b.Closed {
 			continue
 		}
-		if lease.Scope.InstanceID != instance {
-			continue
+		lease, hasLease := leasesByID[b.LeaseID]
+		cutoff := activatedAt
+		if hasLease {
+			if lease.Scope.InstanceID != instance {
+				continue
+			}
+		} else {
+			if orphanCutoff.IsZero() {
+				continue
+			}
+			cutoff = orphanCutoff
 		}
-		b, ok := budgetsByID[lease.ID]
-		if !ok || b.Closed {
-			continue
-		}
-		if !b.IssuedAt.Before(activatedAt) {
+		if !b.IssuedAt.Before(cutoff) {
 			continue
 		}
 		if now.Before(b.ExpiresAt) {
@@ -227,7 +298,7 @@ func (s *Store) CloseSupersededInstanceBudgets(instance string, activatedAt, now
 			}
 			return err
 		}
-		if lease.ExpiresAt.After(now) {
+		if hasLease && lease.ExpiresAt.After(now) {
 			lease.ExpiresAt = now
 			if err := s.putTx(tx, "entry-admission-leases", lease.ID, lease); err != nil {
 				return err

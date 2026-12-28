@@ -57,6 +57,7 @@ func (h *server) agentIdentity(w http.ResponseWriter, r *http.Request) (Enrollme
 	return e, true
 }
 func (h *server) registerAgent(r chi.Router) {
+	h.sweepConformantSupersededBudgets(time.Now().UTC())
 	h.registerHostAgent(r)
 	h.registerDiagnosticAgent(r)
 	h.registerCoreDiagnosticAgent(r)

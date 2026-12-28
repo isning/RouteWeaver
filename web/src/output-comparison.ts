@@ -262,19 +262,30 @@ export function useOutputComparisonChecks(scope: string) {
     readInventory: () => Promise<Output[]>,
   ) => {
     cancel();
+    const seen = new Set<string>();
     const requested = visible
-      .filter((output) => output.status === "published")
-      .slice(0, 5);
+      .filter((output) => {
+        if (output.status !== "published" || seen.has(output.id)) return false;
+        seen.add(output.id);
+        return true;
+      })
+      .slice(0, 32);
     if (!requested.length) return;
     const sequence = operation.current;
-    const profileId = requested[0].profileId;
-    const inputs = outputInputSequence(client, profileId);
+    const inputsByProfile = new Map(
+      [...new Set(requested.map((output) => output.profileId))].map(
+        (profileId) => [profileId, outputInputSequence(client, profileId)],
+      ),
+    );
     const current = () =>
       sequence === operation.current &&
-      inputs === outputInputSequence(client, profileId);
+      [...inputsByProfile].some(
+        ([profileId, seq]) => outputInputSequence(client, profileId) === seq,
+      );
+    const profileCurrent = (profileId: string) =>
+      sequence === operation.current &&
+      inputsByProfile.get(profileId) === outputInputSequence(client, profileId);
     for (const output of requested) {
-      if (output.profileId !== profileId)
-        throw new Error("检查范围已变化，请重新选择当前配置。");
       invalidateOutputComparison(client, output.id);
       pending.current.set(output.id, output);
     }
@@ -286,7 +297,7 @@ export function useOutputComparisonChecks(scope: string) {
         const fresh = inventory.find(
           (output) =>
             output.id === requested.id &&
-            output.profileId === profileId &&
+            output.profileId === requested.profileId &&
             output.status === "published",
         );
         if (!fresh) return [];
@@ -297,7 +308,10 @@ export function useOutputComparisonChecks(scope: string) {
       const worker = async () => {
         while (current() && next < selected.length) {
           const output = selected[next++];
+          const inputs = inputsByProfile.get(output.profileId);
           try {
+            if (inputs === undefined || !profileCurrent(output.profileId))
+              continue;
             await client.fetchQuery({
               queryKey: outputComparisonKey(output),
               staleTime: 0,
@@ -310,7 +324,7 @@ export function useOutputComparisonChecks(scope: string) {
                   `/me/outputs/${encodeURIComponent(output.id)}/comparison`,
                   { signal },
                 );
-                if (!current())
+                if (!profileCurrent(output.profileId))
                   throw new Error("检查上下文已变化，请重新检查。");
                 return {
                   comparison: projectComparison(output, value),

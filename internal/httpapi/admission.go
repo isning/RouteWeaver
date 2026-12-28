@@ -60,6 +60,17 @@ func (h *server) registerAdmissionAdmin(r chi.Router) {
 		}
 		writeJSON(w, 200, out)
 	})
+	r.Delete("/agent/instances/{instanceId}/admission-anomalies/{anomalyId}", func(w http.ResponseWriter, r *http.Request) {
+		reason := r.URL.Query().Get("reason")
+		if reason == "" {
+			reason = "reviewed and cleared by administrator"
+		}
+		if e := h.s.ResolveAdmissionAnomaly(chi.URLParam(r, "instanceId"), chi.URLParam(r, "anomalyId"), current(r).Account.ID, reason, time.Now().UTC()); e != nil {
+			storeError(w, e)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"deleted": true, "id": chi.URLParam(r, "anomalyId")})
+	})
 	r.Get("/agent/instances/{instanceId}/admission-budgets", func(w http.ResponseWriter, r *http.Request) {
 		v, e := h.s.AdmissionBudgetReviews(chi.URLParam(r, "instanceId"), time.Now().UTC())
 		if e != nil {

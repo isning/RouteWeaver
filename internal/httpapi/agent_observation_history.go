@@ -72,9 +72,35 @@ func (h *server) recordAgentObservation(desired controlprotocol.Desired, enrollm
 // from prior runtime generations on desired.InstanceID once desired.OperationID
 // has been confirmed active.
 func (h *server) closeSupersededBudgetsForDesired(desired controlprotocol.Desired, now time.Time) {
+	if h == nil || h.s == nil {
+		return
+	}
 	var activatedAt time.Time
 	if err := h.s.Get("agent-operation-received", desired.OperationID, &activatedAt); err == nil && !activatedAt.IsZero() {
 		_ = h.s.CloseSupersededInstanceBudgets(desired.InstanceID, activatedAt, now)
+	}
+}
+
+func (h *server) sweepConformantSupersededBudgets(now time.Time) {
+	if h == nil || h.s == nil {
+		return
+	}
+	raws, err := h.s.List("agent-desired")
+	if err != nil {
+		return
+	}
+	for _, raw := range raws {
+		var desired controlprotocol.Desired
+		if json.Unmarshal(raw, &desired) != nil || desired.InstanceID == "" {
+			continue
+		}
+		var obs controlprotocol.State
+		if h.s.Get("agent-observations", desired.InstanceID, &obs) != nil {
+			continue
+		}
+		if obs.Phase == controlprotocol.ObservedConformant && obs.NativeChecked && !obs.RecoveryRequired && obs.Desired != nil && *obs.Desired == desired.Identity() {
+			h.closeSupersededBudgetsForDesired(desired, now)
+		}
 	}
 }
 

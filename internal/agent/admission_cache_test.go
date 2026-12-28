@@ -731,3 +731,84 @@ func TestCachedAdmissionTransientDenialsBoundaryRotationAndIdleKeepalive(t *test
 		t.Fatalf("expected rotated sub-presence flow-cycle-r1 with delta 2048 (512/1536), got reqs=%+v", authority.reqs)
 	}
 }
+
+func TestCachedAdmissionIdleSweepFinalizesAndRotatesUpstreamPresence(t *testing.T) {
+	var nowMu sync.Mutex
+	baseNow := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	authority := &boundaryQuotaAuthority{}
+	cache := NewCachedAdmission(authority, 10*time.Minute)
+	defer cache.Close()
+	cache.now = func() time.Time {
+		nowMu.Lock()
+		defer nowMu.Unlock()
+		return baseNow
+	}
+	cache.SyncBindings([]entrypolicy.Binding{{
+		EntryID:           "ep-us-hy2",
+		SubjectID:         "sub-1",
+		CredentialVersion: "v1",
+		AccountID:         "admin",
+		RouteID:           "pub-us-hy2",
+	}})
+
+	req := entrypolicy.AdmissionRequest{
+		EntryID:           "ep-us-hy2",
+		SubjectID:         "sub-1",
+		CredentialVersion: "v1",
+		ClientIP:          "198.51.100.10",
+		PresenceID:        "idle-flow",
+		DirectionsKnown:   true,
+		AdmittedBytes:     2048,
+		UploadBytes:       512,
+		DownloadBytes:     1536,
+	}
+	if l, err := cache.Acquire(context.Background(), req); err != nil || !l.Allowed {
+		t.Fatalf("initial acquire: %+v %v", l, err)
+	}
+	time.Sleep(30 * time.Millisecond)
+
+	// Flow sits completely idle past RenewInterval (no new Acquire calls from sing-box).
+	nowMu.Lock()
+	baseNow = baseNow.Add(entrypolicy.RenewInterval + 2*time.Second)
+	nowMu.Unlock()
+	cache.sweepIdlePresences()
+	time.Sleep(30 * time.Millisecond)
+
+	authority.mu.Lock()
+	var sawIdleFinal bool
+	for _, r := range authority.reqs {
+		if r.PresenceID == "idle-flow" && r.Final && r.AdmittedBytes == 2048 {
+			sawIdleFinal = true
+		}
+	}
+	authority.mu.Unlock()
+	if !sawIdleFinal {
+		t.Fatalf("expected idle sweep to finalize upstream presence idle-flow at 2048, got %+v", authority.reqs)
+	}
+
+	// Flow wakes up minutes later and transfers 1024 more bytes (total 3072).
+	nowMu.Lock()
+	baseNow = baseNow.Add(3 * time.Minute)
+	nowMu.Unlock()
+	req2 := req
+	req2.AdmittedBytes = 3072
+	req2.UploadBytes = 1024
+	req2.DownloadBytes = 2048
+	req2.Final = true
+	if l, err := cache.Acquire(context.Background(), req2); err != nil || !l.Allowed {
+		t.Fatalf("resumed acquire: %+v %v", l, err)
+	}
+	time.Sleep(30 * time.Millisecond)
+
+	authority.mu.Lock()
+	defer authority.mu.Unlock()
+	var sawResumedRotated bool
+	for _, r := range authority.reqs {
+		if r.PresenceID == "idle-flow-r1" && r.Final && r.AdmittedBytes == 1024 && r.UploadBytes == 512 && r.DownloadBytes == 512 {
+			sawResumedRotated = true
+		}
+	}
+	if !sawResumedRotated {
+		t.Fatalf("expected resumed flow to open idle-flow-r1 with delta 1024 (512/512), got %+v", authority.reqs)
+	}
+}

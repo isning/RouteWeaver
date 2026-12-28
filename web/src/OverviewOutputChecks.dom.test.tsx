@@ -132,3 +132,51 @@ it("discards a delayed response after the overview target revision changes", asy
   expect(screen.queryByText(/与保存草稿一致/)).toBeNull();
   expect(request).toHaveBeenCalledTimes(1);
 });
+it("batch-checks unified 1:1 subscriptions across distinct profileIds and fences input invalidation per profile", async () => {
+  const outputs: Output[] = [
+    { ...output, id: "o1", name: "Main", profileId: "p1", revision: "r1" },
+    { ...output, id: "o2", name: "Server", profileId: "p2", revision: "r2" },
+    { ...output, id: "o3", name: "ZCX", profileId: "p3", revision: "r3" },
+  ];
+  vi.mocked(request).mockImplementation(async (path: string) => {
+    const matched = outputs.find(
+      (item) => path === `/me/outputs/${item.id}/comparison`,
+    );
+    if (!matched) throw new Error(`unexpected path ${path}`);
+    return {
+      ...matched,
+      draftComparison: { state: itemIdState(matched.id) },
+    } as OutputComparison;
+  });
+  function itemIdState(id: string): "unchanged" | "changed" {
+    return id === "o2" ? "changed" : "unchanged";
+  }
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <OverviewOutputChecks
+        targets={outputs.map(({ id, revision }) => ({
+          id,
+          revision: revision!,
+        }))}
+        outputs={outputs}
+        ready
+        readInventory={async () => outputs}
+        refresh={() => {}}
+        go={() => {}}
+      />
+    </QueryClientProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "一键检查全部" }));
+  await waitFor(() => expect(request).toHaveBeenCalledTimes(3));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(await screen.findAllByText(/与保存草稿一致/)).toHaveLength(2);
+  expect(await screen.findByText(/有未发布修改/)).toBeTruthy();
+
+  act(() => invalidateOutputInputs(client, "p1"));
+  expect(await screen.findByText("需要重新检查更新")).toBeTruthy();
+  expect(screen.getAllByText(/与保存草稿一致/)).toHaveLength(1);
+  expect(screen.getByText(/有未发布修改/)).toBeTruthy();
+});

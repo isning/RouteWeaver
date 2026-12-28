@@ -74,12 +74,18 @@ type syntheticPresence struct {
 	settledUpload    uint64
 	settledDownload  uint64
 
-	targetBytes    uint64
-	targetUpload   uint64
-	targetDownload uint64
-	targetDirKnown bool
-	targetFinal    bool
-	releasePending bool
+	hasPendingStep  bool
+	pendingStep     uint64
+	pendingStepUp   uint64
+	pendingStepDown uint64
+
+	targetBytes      uint64
+	targetUpload     uint64
+	targetDownload   uint64
+	targetDirKnown   bool
+	targetFinal      bool
+	releasePending   bool
+	idleClosePending bool
 }
 
 // CachedAdmission decouples the data plane from control-plane latency and
@@ -114,7 +120,7 @@ type CachedAdmission struct {
 
 func NewCachedAdmission(upstream entrypolicy.Admission, ttl time.Duration) *CachedAdmission {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &CachedAdmission{
+	c := &CachedAdmission{
 		upstream:       upstream,
 		ttl:            ttl,
 		now:            time.Now,
@@ -129,18 +135,94 @@ func NewCachedAdmission(upstream entrypolicy.Admission, ttl time.Duration) *Cach
 		inflight:       make(map[admissionCacheKey]*admissionInflight),
 		synthetic:      make(map[string]*syntheticPresence),
 	}
+	if ttl > 0 {
+		go c.idleSweepLoop()
+	}
+	return c
 }
 
-// Close waits briefly for in-flight async byte settlements to drain, then
-// cancels the background lifecycle context so remaining refreshes stop promptly.
+func (c *CachedAdmission) idleSweepLoop() {
+	interval := entrypolicy.RenewInterval / 2
+	if interval <= 0 || interval > 5*time.Second {
+		interval = 5 * time.Second
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-c.ctx.Done():
+			return
+		case <-ticker.C:
+			c.sweepIdlePresences()
+		}
+	}
+}
+
+func (c *CachedAdmission) sweepIdlePresences() {
+	now := c.now()
+	type pendingSweep struct {
+		id  string
+		gen uint64
+	}
+	var toSettle []pendingSweep
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return
+	}
+	gen := c.generation
+	for id, pres := range c.synthetic {
+		if !pres.openedUpstream || pres.upstreamClosed || pres.settling {
+			continue
+		}
+		if !pres.lastUpstreamSync.IsZero() && now.Sub(pres.lastUpstreamSync) >= entrypolicy.RenewInterval {
+			if now.Sub(pres.lastSeen) >= entrypolicy.RenewInterval {
+				pres.idleClosePending = true
+			}
+			pres.settling = true
+			c.settleWG.Add(1)
+			toSettle = append(toSettle, pendingSweep{id: id, gen: gen})
+		}
+	}
+	c.mu.Unlock()
+	for _, item := range toSettle {
+		go c.settlePresenceAsync(item.id, item.gen)
+	}
+}
+
+// Close flushes open upstream presences, waits briefly for in-flight async
+// byte settlements to drain, then cancels the background lifecycle context.
 func (c *CachedAdmission) Close() error {
 	if c == nil {
 		return nil
 	}
+	type pendingClose struct {
+		id  string
+		gen uint64
+	}
+	var toClose []pendingClose
 	c.mu.Lock()
+	wasClosed := c.closed
 	c.closed = true
 	cancel := c.cancel
+	if !wasClosed {
+		gen := c.generation
+		for id, pres := range c.synthetic {
+			if pres.openedUpstream && !pres.upstreamClosed {
+				pres.releasePending = true
+				pres.targetFinal = true
+				if !pres.settling {
+					pres.settling = true
+					c.settleWG.Add(1)
+					toClose = append(toClose, pendingClose{id: id, gen: gen})
+				}
+			}
+		}
+	}
 	c.mu.Unlock()
+	for _, item := range toClose {
+		go c.settlePresenceAsync(item.id, item.gen)
+	}
 
 	done := make(chan struct{})
 	go func() {
@@ -615,6 +697,11 @@ func (p *syntheticPresence) rotateUpstreamSubPresenceLocked() {
 	p.unlimited = false
 	p.upstreamGranted = p.baseSettled
 	p.lastUpstreamSync = time.Time{}
+	p.hasPendingStep = false
+	p.pendingStep = 0
+	p.pendingStepUp = 0
+	p.pendingStepDown = 0
+	p.idleClosePending = false
 }
 
 func (c *CachedAdmission) settlePresenceAsync(presenceID string, gen uint64) {
@@ -629,11 +716,15 @@ func (c *CachedAdmission) settlePresenceAsync(presenceID string, gen uint64) {
 			return
 		}
 		targetFinal := pres.targetFinal || pres.releasePending
+		if targetFinal || pres.targetBytes > pres.upstreamSettled {
+			pres.idleClosePending = false
+		}
+		needIdleClose := pres.idleClosePending && pres.openedUpstream && !pres.upstreamClosed && !targetFinal && pres.targetBytes <= pres.upstreamSettled
 		needOpen := !pres.openedUpstream && pres.targetBytes > pres.baseSettled
 		needBytes := pres.openedUpstream && !pres.upstreamClosed && pres.targetBytes > pres.upstreamSettled
 		needClose := pres.openedUpstream && !pres.upstreamClosed && targetFinal && pres.targetBytes <= pres.upstreamSettled
-		needKeepalive := pres.openedUpstream && !pres.upstreamClosed && !targetFinal && pres.targetBytes <= pres.upstreamSettled && (pres.lastUpstreamSync.IsZero() || nowCheck.Sub(pres.lastUpstreamSync) >= entrypolicy.RenewInterval)
-		if !needOpen && !needBytes && !needClose && !needKeepalive {
+		needKeepalive := !needIdleClose && pres.openedUpstream && !pres.upstreamClosed && !targetFinal && pres.targetBytes <= pres.upstreamSettled && (pres.lastUpstreamSync.IsZero() || nowCheck.Sub(pres.lastUpstreamSync) >= entrypolicy.RenewInterval)
+		if !needIdleClose && !needOpen && !needBytes && !needClose && !needKeepalive {
 			pres.settling = false
 			if pres.upstreamClosed || (!pres.openedUpstream && targetFinal) {
 				delete(c.synthetic, presenceID)
@@ -654,11 +745,36 @@ func (c *CachedAdmission) settlePresenceAsync(presenceID string, gen uint64) {
 		settled := pres.upstreamSettled
 		settledUp := pres.settledUpload
 		settledDown := pres.settledDownload
+		hasPendingStep := pres.hasPendingStep
+		pinnedStep := pres.pendingStep
+		pinnedStepUp := pres.pendingStepUp
+		pinnedStepDown := pres.pendingStepDown
 		targetBytes := pres.targetBytes
 		targetUp := pres.targetUpload
 		targetDown := pres.targetDownload
 		dirKnown := pres.targetDirKnown
+		if needIdleClose {
+			pres.idleClosePending = false
+		}
 		c.mu.Unlock()
+
+		if needIdleClose {
+			c.closeSettledUpstreamPresence(baseReq, settled-baseSettled, settledUp-baseUp, settledDown-baseDown, dirKnown)
+			c.mu.Lock()
+			if p, exists := c.synthetic[presenceID]; exists {
+				p.rotateUpstreamSubPresenceLocked()
+				if p.targetBytes > p.baseSettled {
+					c.mu.Unlock()
+					continue
+				}
+				p.settling = false
+				if p.targetFinal || p.releasePending {
+					delete(c.synthetic, presenceID)
+				}
+			}
+			c.mu.Unlock()
+			return
+		}
 
 		rpcCtx, rpcCancel := context.WithTimeout(c.ctx, 10*time.Second)
 		if needOpen {
@@ -776,7 +892,19 @@ func (c *CachedAdmission) settlePresenceAsync(presenceID string, gen uint64) {
 		stepReq.AdmittedBytes = step - baseSettled
 		var absStepUp, absStepDown uint64
 		if dirKnown {
-			absStepUp, absStepDown = splitDirectionalStep(settled, settledUp, settledDown, targetBytes, targetUp, targetDown, step)
+			if hasPendingStep && pinnedStep == step && pinnedStep >= baseSettled && pinnedStepUp >= settledUp && pinnedStepDown >= settledDown && pinnedStepUp+pinnedStepDown == step {
+				absStepUp, absStepDown = pinnedStepUp, pinnedStepDown
+			} else {
+				absStepUp, absStepDown = splitDirectionalStep(settled, settledUp, settledDown, targetBytes, targetUp, targetDown, step)
+				c.mu.Lock()
+				if p, exists := c.synthetic[presenceID]; exists && p.upstreamSettled == settled {
+					p.hasPendingStep = true
+					p.pendingStep = step
+					p.pendingStepUp = absStepUp
+					p.pendingStepDown = absStepDown
+				}
+				c.mu.Unlock()
+			}
 			stepReq.DirectionsKnown = true
 			stepReq.UploadBytes = absStepUp - baseUp
 			stepReq.DownloadBytes = absStepDown - baseDown
@@ -803,6 +931,7 @@ func (c *CachedAdmission) settlePresenceAsync(presenceID string, gen uint64) {
 			return
 		}
 		pres.upstreamSettled = step
+		pres.hasPendingStep = false
 		pres.lastUpstreamSync = now
 		if stepReq.DirectionsKnown {
 			pres.settledUpload = absStepUp
