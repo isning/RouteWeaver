@@ -1,10 +1,13 @@
 package store
 
 import (
+	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"routeweaver/internal/domain"
 	"routeweaver/internal/service"
 )
 
@@ -354,5 +357,179 @@ func TestCloseSupersededInstanceBudgetsWithDirectionsUnknown(t *testing.T) {
 	}
 	if !got.Closed {
 		t.Fatalf("expected superseded budget with DirectionsKnown=false to be closed, got %+v", got)
+	}
+}
+
+func TestUncycledAccountCanAdoptBoundedCycleOnlyWhenAllHistoryFitsActiveWindow(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(filepath.Join(dir, "cycle-adopt.db"), make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	decStart := time.Date(2026, 12, 1, 0, 0, 0, 0, service.DefaultLocation)
+	now := time.Date(2026, 12, 29, 12, 0, 0, 0, service.DefaultLocation)
+	janReset := time.Date(2027, 1, 1, 0, 0, 0, 0, service.DefaultLocation)
+
+	plan := service.Plan{
+		ID:         "premium",
+		Name:       "Premium",
+		QuotaBytes: 700 << 30,
+		RouteIDs:   []string{"pub-us-reality"},
+		Cycle:      service.CyclePolicy{Mode: "monthly", Day: 1, Anchor: decStart, Timezone: "UTC+8"},
+	}
+	if err := s.Put("published-routes", "pub-us-reality", domain.PublishedRoute{ID: "pub-us-reality", Name: "US"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutServicePlan(plan); err != nil {
+		t.Fatal(err)
+	}
+	for _, uid := range []string{"u_dec_only", "u_cross_month"} {
+		if err := s.PutUser(domain.User{ID: uid, Name: uid, Enabled: true}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Put("ledger", uid+":1", MeterRecord{
+			MeterBatch: MeterBatch{
+				UserID:     uid,
+				RouteID:    "pub-us-reality",
+				MeterID:    "m1",
+				Epoch:      "e1",
+				Sequence:   1,
+				RawBytes:   1024,
+				ObservedAt: time.Date(2026, 12, 16, 10, 0, 0, 0, service.DefaultLocation),
+			},
+			WeightedBytes: 1024,
+			RateMicros:    service.RateScale,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Seed a November record on u_cross_month predating the December window start.
+	if err := s.Put("ledger", "u_cross_month:nov", MeterRecord{
+		MeterBatch: MeterBatch{
+			UserID:     "u_cross_month",
+			RouteID:    "pub-us-reality",
+			MeterID:    "m1",
+			Epoch:      "e0",
+			Sequence:   1,
+			RawBytes:   512,
+			ObservedAt: decStart.Add(-time.Second),
+		},
+		WeightedBytes: 512,
+		RateMicros:    service.RateScale,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	applyEnt := func(ent service.Entitlement) error {
+		prev, err := s.PreviewPolicyChange(service.PolicyChange{Entitlement: &ent}, now)
+		if err != nil {
+			return err
+		}
+		_, err = s.ApplyPolicyChange(service.PolicyChange{Entitlement: &ent}, prev.Revision, now)
+		return err
+	}
+
+	// 1. Anchor after existing December usage would clamp window.Start and erase settled bytes -> MUST reject.
+	lateAnchor := time.Date(2026, 12, 20, 0, 0, 0, 0, service.DefaultLocation)
+	err = applyEnt(service.Entitlement{
+		UserID:    "u_dec_only",
+		ServiceID: "premium",
+		StartsAt:  lateAnchor,
+		Cycle:     service.CyclePolicy{Mode: "monthly", Day: 1, Anchor: lateAnchor, Timezone: "UTC+8"},
+	})
+	if !errors.Is(err, ErrInvalidInput) || !strings.Contains(err.Error(), "不能更改周期起点") {
+		t.Fatalf("expected rejection when anchor clamps past settled usage, got %v", err)
+	}
+
+	// 2. Account with November history outside active December window -> MUST reject.
+	err = applyEnt(service.Entitlement{
+		UserID:    "u_cross_month",
+		ServiceID: "premium",
+		StartsAt:  decStart,
+		Cycle:     service.CyclePolicy{Mode: "monthly", Day: 1, Anchor: decStart, Timezone: "UTC+8"},
+	})
+	if !errors.Is(err, ErrInvalidInput) || !strings.Contains(err.Error(), "不能更改周期起点") {
+		t.Fatalf("expected rejection when prior-month history exists, got %v", err)
+	}
+
+	// 3. Uncycled account whose entire history lies inside [2026-12-01, 2027-01-01) -> MUST succeed, preserving 100% of current-period bytes and enabling Jan 1 rollover.
+	err = applyEnt(service.Entitlement{
+		UserID:    "u_dec_only",
+		ServiceID: "premium",
+		StartsAt:  decStart,
+		Cycle:     service.CyclePolicy{Mode: "monthly", Day: 1, Anchor: decStart, Timezone: "UTC+8"},
+	})
+	if err != nil {
+		t.Fatalf("expected safe none->monthly adoption to succeed, got %v", err)
+	}
+	eff, err := s.EffectivePolicy("u_dec_only", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	win, err := eff.Entitlement.Cycle.Window(now)
+	if err != nil || !win.Start.Equal(decStart) || win.NextReset == nil || !win.NextReset.Equal(janReset) {
+		t.Fatalf("unexpected adopted window: %+v err=%v", win, err)
+	}
+	curUsage, err := s.Usage("u_dec_only", win.Start, *win.NextReset)
+	if err != nil || curUsage.WeightedBytes != 1024 {
+		t.Fatalf("expected all 1024 settled bytes preserved in active window, got %+v err=%v", curUsage, err)
+	}
+	nextWin, err := eff.Entitlement.Cycle.Window(janReset.Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	nextUsage, err := s.Usage("u_dec_only", nextWin.Start, *nextWin.NextReset)
+	if err != nil || nextUsage.WeightedBytes != 0 {
+		t.Fatalf("expected clean rollover to 0 on Jan 1, got %+v err=%v", nextUsage, err)
+	}
+
+	// 4. Once bounded cycle is established, subsequent Day/Anchor edits remain blocked.
+	err = applyEnt(service.Entitlement{
+		UserID:    "u_dec_only",
+		ServiceID: "premium",
+		StartsAt:  decStart,
+		Cycle:     service.CyclePolicy{Mode: "monthly", Day: 15, Anchor: decStart, Timezone: "UTC+8"},
+	})
+	if !errors.Is(err, ErrInvalidInput) || !strings.Contains(err.Error(), "不能更改周期起点") {
+		t.Fatalf("expected subsequent cycle modification on already-cycled account to fail, got %v", err)
+	}
+
+	// 5. An account whose Mode="none" entitlement was ALREADY explicitly persisted cannot later rewrite its cycle once usage exists.
+	if err := s.PutUser(domain.User{ID: "u_explicit_none", Name: "u_explicit_none", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := applyEnt(service.Entitlement{
+		UserID:    "u_explicit_none",
+		ServiceID: "premium",
+		StartsAt:  decStart,
+		Cycle:     service.CyclePolicy{Mode: "none", Timezone: "UTC+8"},
+	}); err != nil {
+		t.Fatalf("seed explicit none entitlement: %v", err)
+	}
+	if err := s.Put("ledger", "u_explicit_none:1", MeterRecord{
+		MeterBatch: MeterBatch{
+			UserID:     "u_explicit_none",
+			RouteID:    "pub-us-reality",
+			MeterID:    "m1",
+			Epoch:      "e1",
+			Sequence:   1,
+			RawBytes:   1024,
+			ObservedAt: time.Date(2026, 12, 18, 10, 0, 0, 0, service.DefaultLocation),
+		},
+		WeightedBytes: 1024,
+		RateMicros:    service.RateScale,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	err = applyEnt(service.Entitlement{
+		UserID:    "u_explicit_none",
+		ServiceID: "premium",
+		StartsAt:  decStart,
+		Cycle:     service.CyclePolicy{Mode: "monthly", Day: 1, Anchor: decStart, Timezone: "UTC+8"},
+	})
+	if !errors.Is(err, ErrInvalidInput) || !strings.Contains(err.Error(), "不能更改周期起点") {
+		t.Fatalf("expected persisted Mode=none entitlement with usage history to reject cycle rewrite, got %v", err)
 	}
 }

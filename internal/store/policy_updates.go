@@ -234,17 +234,18 @@ func (s *Store) guardBudgetPolicyUpdateAt(tx *sql.Tx, kind, id string, value any
 		}
 		var current service.Entitlement
 		err := s.getTx(tx, "entitlements", id, &current)
-		if err == ErrNotFound {
+		currentAbsent := errors.Is(err, ErrNotFound)
+		if currentAbsent {
 			current.Cycle = service.CyclePolicy{Mode: "none", Timezone: "UTC+8"}
 		} else if err != nil {
 			return err
 		}
 		if !cyclePolicyEqual(current.Cycle, candidate.Cycle) {
-			hasHistory, err := s.hasAccountPolicyHistoryTx(tx, id)
+			allowedUpgrade, err := s.canAdoptInitialBoundedCycleTx(tx, id, currentAbsent, current.Cycle, candidate, now)
 			if err != nil {
 				return err
 			}
-			if hasHistory {
+			if !allowedUpgrade {
 				return invalidInputf("该账号已有用量或重置记录，不能更改周期起点或重置规则，避免历史用量被重新归类")
 			}
 		}
@@ -328,6 +329,125 @@ func (s *Store) guardBudgetPolicyUpdateAt(tx *sql.Tx, kind, id string, value any
 		}
 	}
 	return nil
+}
+
+func (s *Store) canAdoptInitialBoundedCycleTx(tx *sql.Tx, user string, currentAbsent bool, currentCycle service.CyclePolicy, candidate service.Entitlement, now time.Time) (bool, error) {
+	hasHistory, err := s.hasAccountPolicyHistoryTx(tx, user)
+	if err != nil || !hasHistory {
+		return !hasHistory, err
+	}
+	if !currentAbsent || (currentCycle.Mode != "" && currentCycle.Mode != "none") || candidate.Cycle.Mode == "" || candidate.Cycle.Mode == "none" {
+		return false, nil
+	}
+	if now.Before(candidate.StartsAt) || (!candidate.Cycle.Anchor.IsZero() && now.Before(candidate.Cycle.Anchor)) {
+		return false, nil
+	}
+	win, err := candidate.Cycle.Window(now)
+	if err != nil || win.Start.After(now) || win.NextReset == nil || !now.Before(*win.NextReset) {
+		return false, nil
+	}
+	var account domain.User
+	if err := s.getTx(tx, "users", user, &account); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	if account.UsedBytes > 0 {
+		return false, nil
+	}
+	inActiveWindow := func(at time.Time) bool {
+		return !at.IsZero() && !at.Before(win.Start) && at.Before(*win.NextReset)
+	}
+	userBytes := []byte(user)
+	hasReset := false
+	if err := s.scanPlainTx(tx, "resets", func(_ string, raw []byte) (bool, error) {
+		if !bytes.Contains(raw, userBytes) {
+			return false, nil
+		}
+		var r Reset
+		if err := json.Unmarshal(raw, &r); err != nil {
+			return false, err
+		}
+		if r.UserID == user {
+			hasReset = true
+			return true, nil
+		}
+		return false, nil
+	}); err != nil || hasReset {
+		return false, err
+	}
+	budgetOutside := false
+	if err := s.scanPlainTx(tx, "admission-budgets", func(_ string, raw []byte) (bool, error) {
+		if !bytes.Contains(raw, userBytes) {
+			return false, nil
+		}
+		var b admissionBudget
+		if err := json.Unmarshal(raw, &b); err != nil {
+			return false, err
+		}
+		if b.AccountID == user && !inActiveWindow(b.IssuedAt) {
+			budgetOutside = true
+			return true, nil
+		}
+		return false, nil
+	}); err != nil || budgetOutside {
+		return false, err
+	}
+	if ids, ok, err := s.usageHistoryLedgerIDsTx(tx, user); err != nil {
+		return false, err
+	} else if ok {
+		if len(ids) == 0 {
+			return true, nil
+		}
+		token := s.usageHistoryToken(user)
+		rows, err := tx.Query(`SELECT h.id, r.data FROM usage_history AS h LEFT JOIN records AS r ON r.kind='ledger' AND r.id=h.id WHERE h.account=?`, token)
+		if err != nil {
+			return false, err
+		}
+		defer rows.Close()
+		checked := 0
+		for rows.Next() {
+			var id string
+			var data []byte
+			if err := rows.Scan(&id, &data); err != nil {
+				return false, err
+			}
+			if len(data) == 0 {
+				return false, nil
+			}
+			var r MeterRecord
+			if err := s.open("ledger", id, data, &r); err != nil {
+				return false, err
+			}
+			if r.UserID != user || !inActiveWindow(r.ObservedAt) {
+				return false, nil
+			}
+			checked++
+		}
+		if err := rows.Err(); err != nil {
+			return false, err
+		}
+		return checked == len(ids), nil
+	}
+	ledgerOutside := false
+	if err := s.scanPlainTx(tx, "ledger", func(_ string, raw []byte) (bool, error) {
+		if !bytes.Contains(raw, userBytes) {
+			return false, nil
+		}
+		var r MeterRecord
+		if err := json.Unmarshal(raw, &r); err != nil {
+			return false, err
+		}
+		if r.UserID == user && !inActiveWindow(r.ObservedAt) {
+			ledgerOutside = true
+			return true, nil
+		}
+		return false, nil
+	}); err != nil || ledgerOutside {
+		return false, err
+	}
+	return true, nil
 }
 
 func cyclePolicyEqual(a, b service.CyclePolicy) bool {

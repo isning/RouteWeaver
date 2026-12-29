@@ -91,3 +91,84 @@ func TestEntitlementEditHTTPKeepsAuthorityNoStoreAndStrictSubjectShape(t *testin
 		t.Fatalf("group context contract changed: %d %s", code, raw)
 	}
 }
+
+func TestPutUserEntitlementAdoptsInitialMonthlyCycleOnlyWhenAllLedgerFitsActiveWindow(t *testing.T) {
+	s, srv := makeServer(t)
+	admin := operatorClient()
+	inWindowUser := inviteClient(t, s, srv, "monthly-adopt-ok")
+	crossMonthUser := inviteClient(t, s, srv, "monthly-adopt-prior")
+
+	nowLocal := time.Now().In(service.DefaultLocation)
+	monthStart := time.Date(nowLocal.Year(), nowLocal.Month(), 1, 0, 0, 0, 0, service.DefaultLocation)
+	nextMonthStart := monthStart.AddDate(0, 1, 0)
+	observedInMonth := monthStart.Add(time.Minute)
+	if observedInMonth.After(nowLocal) {
+		observedInMonth = nowLocal
+	}
+
+	if err := s.Put("published-routes", "pub-us-reality", domain.PublishedRoute{ID: "pub-us-reality", Name: "US Reality"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		uid string
+		at  time.Time
+		seq uint64
+	}{
+		{inWindowUser.id, observedInMonth, 1},
+		{crossMonthUser.id, monthStart.Add(-time.Hour), 1},
+		{crossMonthUser.id, observedInMonth, 2},
+	} {
+		code, _, raw := req(t, admin, "POST", srv.URL+"/api/usage", "", map[string]any{
+			"userId":     tc.uid,
+			"routeId":    "pub-us-reality",
+			"meterId":    "m-" + tc.uid,
+			"epoch":      "e1",
+			"sequence":   tc.seq,
+			"rawBytes":   4096,
+			"observedAt": tc.at.Format(time.RFC3339),
+		})
+		if code != http.StatusOK {
+			t.Fatalf("POST /api/usage (%s): %d %s", tc.uid, code, raw)
+		}
+	}
+
+	payload := func(day int) map[string]any {
+		return map[string]any{
+			"startsAt": monthStart.Format(time.RFC3339),
+			"cycle": map[string]any{
+				"mode":     "monthly",
+				"day":      day,
+				"anchor":   monthStart.Format(time.RFC3339),
+				"timezone": "UTC+8",
+			},
+			"paused": false,
+		}
+	}
+
+	// Prior-month ledger history cannot be silently hidden behind monthStart -> 400.
+	if code, _, raw := req(t, admin, "PUT", srv.URL+"/api/users/"+crossMonthUser.id+"/entitlement", "", payload(1)); code != http.StatusBadRequest {
+		t.Fatalf("expected 400 when prior-month ledger exists, got %d %s", code, raw)
+	}
+
+	// Unmaterialized account with 100% current-month ledger adopts monthly Day-1 cleanly -> 200.
+	if code, _, raw := req(t, admin, "PUT", srv.URL+"/api/users/"+inWindowUser.id+"/entitlement", "", payload(1)); code != http.StatusOK {
+		t.Fatalf("expected 200 for safe initial monthly adoption, got %d %s", code, raw)
+	}
+	eff, err := s.EffectivePolicy(inWindowUser.id, nowLocal.UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	win, err := eff.Entitlement.Cycle.Window(nowLocal.UTC())
+	if err != nil || !win.Start.Equal(monthStart) || win.NextReset == nil || !win.NextReset.Equal(nextMonthStart) {
+		t.Fatalf("unexpected adopted window: %+v err=%v", win, err)
+	}
+	u, err := s.Usage(inWindowUser.id, win.Start, *win.NextReset)
+	if err != nil || u.RawBytes != 4096 {
+		t.Fatalf("expected 4096 current-period rawBytes preserved, got %+v err=%v", u, err)
+	}
+
+	// Once materialized, further cycle changes remain rejected with 400.
+	if code, _, raw := req(t, admin, "PUT", srv.URL+"/api/users/"+inWindowUser.id+"/entitlement", "", payload(15)); code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on subsequent cycle rewrite, got %d %s", code, raw)
+	}
+}
