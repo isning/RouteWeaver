@@ -231,6 +231,18 @@ func (s *Store) admissionEligibility(tx *sql.Tx, binding EntryAdmissionBinding, 
 	return
 }
 
+func (s *Store) resolveAdmissionNowLocked(now time.Time) time.Time {
+	if !now.IsZero() {
+		return now
+	}
+	t := time.Now().UTC()
+	if t.Before(s.lastAutoAdmissionNow) {
+		return s.lastAutoAdmissionNow
+	}
+	s.lastAutoAdmissionNow = t
+	return t
+}
+
 // AcquireAdmission grants a short, scoped presence lease. All active leases for
 // the stable account form one normalized IP union, across nodes and entries.
 // SQL serializes the eligibility check and IP slot claim. Existing IPs can renew
@@ -238,6 +250,7 @@ func (s *Store) admissionEligibility(tx *sql.Tx, binding EntryAdmissionBinding, 
 func (s *Store) AcquireAdmission(scope AdmissionScope, in AdmissionRequest, now time.Time) (AdmissionDecision, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	now = s.resolveAdmissionNowLocked(now)
 	decision := AdmissionDecision{}
 	if in.DirectionsKnown && (in.AdmittedBytes < in.UploadBytes || in.AdmittedBytes-in.UploadBytes != in.DownloadBytes) {
 		return decision, ErrAdmissionEvidence
@@ -458,6 +471,7 @@ func (s *Store) AcquireAdmission(scope AdmissionScope, in AdmissionRequest, now 
 func (s *Store) ReleaseAdmission(scope AdmissionScope, leaseID string, now time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	now = s.resolveAdmissionNowLocked(now)
 	tx, e := s.db.Begin()
 	if e != nil {
 		return e

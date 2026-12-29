@@ -96,12 +96,17 @@ func (s *Store) initializeUsageProjection() error {
 	if err = s.initializeUsageHistoryTx(tx); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	s.resetUsageCaches()
+	return nil
 }
 
 // invalidateUsageTx must discard ALL account windows before acknowledging any
 // missed write. Rebuilding just the requesting account would hide stale peers.
 func (s *Store) invalidateUsageTx(tx *sql.Tx) error {
+	s.resetUsageCaches()
 	if _, err := tx.Exec(`DELETE FROM usage_windows; DELETE FROM usage_rebuilds; UPDATE usage_history_state SET data=X'' WHERE id=1`); err != nil {
 		return err
 	}

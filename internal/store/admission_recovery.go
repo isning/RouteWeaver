@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -190,6 +191,48 @@ func (s *Store) readAdmissionGenerationsRO() (budgetGen, leaseGen int64, ok bool
 	return bg, lg, true
 }
 
+func (s *Store) computeOrphanSupersededCutoffTx(tx *sql.Tx, activatedAt time.Time) time.Time {
+	orphanCutoff := activatedAt
+	desiredRaws, dErr := s.listTx(tx, "agent-desired")
+	if dErr != nil || len(desiredRaws) == 0 {
+		return orphanCutoff
+	}
+	for _, dRaw := range desiredRaws {
+		var desired struct {
+			InstanceID  string `json:"instanceId"`
+			OperationID string `json:"operationId"`
+		}
+		if json.Unmarshal(dRaw, &desired) != nil || desired.OperationID == "" {
+			return time.Time{}
+		}
+		var opAt time.Time
+		if s.getTx(tx, "agent-operation-received", desired.OperationID, &opAt) != nil || opAt.IsZero() {
+			return time.Time{}
+		}
+		if opAt.Before(orphanCutoff) {
+			orphanCutoff = opAt
+		}
+	}
+	return orphanCutoff
+}
+
+func (s *Store) collectOpenSupersededCandidatesTx(tx *sql.Tx, maxCutoff time.Time) ([]admissionBudget, error) {
+	closedMarker := []byte(`"closed":true`)
+	var open []admissionBudget
+	err := s.scanPlainTx(tx, "admission-budgets", func(_ string, raw []byte) (bool, error) {
+		if bytes.Contains(raw, closedMarker) {
+			return false, nil
+		}
+		var b admissionBudget
+		if json.Unmarshal(raw, &b) != nil || b.Closed || !b.IssuedAt.Before(maxCutoff) {
+			return false, nil
+		}
+		open = append(open, b)
+		return false, nil
+	})
+	return open, err
+}
+
 func (s *Store) CloseSupersededInstanceBudgets(instance string, activatedAt, now time.Time) error {
 	if instance == "" || activatedAt.IsZero() || now.Before(activatedAt) {
 		return nil
@@ -202,6 +245,76 @@ func (s *Store) CloseSupersededInstanceBudgets(instance string, activatedAt, now
 			return nil
 		}
 	}
+	// Pre-scan open superseded budgets on a read-only connection so steady-state
+	// conformant heartbeats never acquire Store.mu or SQLite's admission writer lock.
+	if rtx, rErr := s.readDB().BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true}); rErr == nil {
+		bg, bClean, bErr := s.admissionLiveGenerationTx(rtx, budgetLive)
+		lg, lClean, lErr := s.admissionLiveGenerationTx(rtx, leaseLive)
+		orphanCutoff := s.computeOrphanSupersededCutoffTx(rtx, activatedAt)
+		maxCutoff := activatedAt
+		if orphanCutoff.After(maxCutoff) {
+			maxCutoff = orphanCutoff
+		}
+		candidates, scanErr := s.collectOpenSupersededCandidatesTx(rtx, maxCutoff)
+		needWrite := scanErr != nil
+		var roNextExpiry time.Time
+		if !needWrite {
+			for _, b := range candidates {
+				var lease admissionLease
+				hasLease := false
+				switch lGetErr := s.getTx(rtx, "entry-admission-leases", b.LeaseID, &lease); lGetErr {
+				case nil:
+					hasLease = lease.ID != ""
+				case ErrNotFound:
+				default:
+					needWrite = true
+				}
+				if needWrite {
+					break
+				}
+				cutoff := activatedAt
+				if hasLease {
+					if lease.Scope.InstanceID != instance {
+						continue
+					}
+				} else {
+					if orphanCutoff.IsZero() {
+						continue
+					}
+					cutoff = orphanCutoff
+				}
+				if !b.IssuedAt.Before(cutoff) {
+					continue
+				}
+				if now.Before(b.ExpiresAt) {
+					if roNextExpiry.IsZero() || b.ExpiresAt.Before(roNextExpiry) {
+						roNextExpiry = b.ExpiresAt
+					}
+					continue
+				}
+				needWrite = true
+				break
+			}
+		}
+		_ = rtx.Rollback()
+		if !needWrite {
+			if bErr == nil && lErr == nil && bClean && lClean {
+				s.supersededMu.Lock()
+				if s.supersededCache == nil {
+					s.supersededCache = map[string]supersededSweepEntry{}
+				}
+				s.supersededCache[instance] = supersededSweepEntry{
+					activatedAt: activatedAt,
+					budgetGen:   bg,
+					leaseGen:    lg,
+					nextExpiry:  roNextExpiry,
+				}
+				s.supersededMu.Unlock()
+			}
+			return nil
+		}
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	tx, e := s.db.Begin()
@@ -212,56 +325,25 @@ func (s *Store) CloseSupersededInstanceBudgets(instance string, activatedAt, now
 	if _, e = tx.Exec(`UPDATE counters SET value=value WHERE kind='admission-lock'`); e != nil {
 		return e
 	}
-	rawLeases, e := s.listTx(tx, "entry-admission-leases")
+	orphanCutoff := s.computeOrphanSupersededCutoffTx(tx, activatedAt)
+	maxCutoff := activatedAt
+	if orphanCutoff.After(maxCutoff) {
+		maxCutoff = orphanCutoff
+	}
+	openBudgets, e := s.collectOpenSupersededCandidatesTx(tx, maxCutoff)
 	if e != nil {
 		return e
-	}
-	rawBudgets, e := s.listTx(tx, "admission-budgets")
-	if e != nil {
-		return e
-	}
-	budgetsByID := make(map[string]admissionBudget, len(rawBudgets))
-	for _, br := range rawBudgets {
-		var b admissionBudget
-		if json.Unmarshal(br, &b) == nil {
-			budgetsByID[b.LeaseID] = b
-		}
-	}
-	leasesByID := make(map[string]admissionLease, len(rawLeases))
-	for _, r := range rawLeases {
-		var lease admissionLease
-		if json.Unmarshal(r, &lease) == nil && lease.ID != "" {
-			leasesByID[lease.ID] = lease
-		}
-	}
-	orphanCutoff := activatedAt
-	if desiredRaws, dErr := s.listTx(tx, "agent-desired"); dErr == nil && len(desiredRaws) > 0 {
-		for _, dRaw := range desiredRaws {
-			var desired struct {
-				InstanceID  string `json:"instanceId"`
-				OperationID string `json:"operationId"`
-			}
-			if json.Unmarshal(dRaw, &desired) != nil || desired.OperationID == "" {
-				orphanCutoff = time.Time{}
-				break
-			}
-			var opAt time.Time
-			if s.getTx(tx, "agent-operation-received", desired.OperationID, &opAt) != nil || opAt.IsZero() {
-				orphanCutoff = time.Time{}
-				break
-			}
-			if opAt.Before(orphanCutoff) {
-				orphanCutoff = opAt
-			}
-		}
 	}
 	changed := false
 	var nextExpiry time.Time
-	for _, b := range budgetsByID {
-		if b.Closed {
-			continue
+	for _, b := range openBudgets {
+		var lease admissionLease
+		hasLease := false
+		if lErr := s.getTx(tx, "entry-admission-leases", b.LeaseID, &lease); lErr == nil && lease.ID != "" {
+			hasLease = true
+		} else if lErr != nil && lErr != ErrNotFound {
+			return lErr
 		}
-		lease, hasLease := leasesByID[b.LeaseID]
 		cutoff := activatedAt
 		if hasLease {
 			if lease.Scope.InstanceID != instance {

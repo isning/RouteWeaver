@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"routeweaver/internal/domain"
@@ -8,6 +9,111 @@ import (
 	"sort"
 	"time"
 )
+
+type outputInsightsCacheKey struct {
+	owner     string
+	period    string
+	startUnix int64
+	startNano int32
+}
+
+type outputInsightsCacheEntry struct {
+	meta   insightWindowScanMeta
+	asOf   time.Time
+	groups map[string]insightSum
+}
+
+func makeOutputInsightsCacheKey(owner, period string, start time.Time) outputInsightsCacheKey {
+	su := start.UTC()
+	return outputInsightsCacheKey{
+		owner:     owner,
+		period:    period,
+		startUnix: su.Unix(),
+		startNano: int32(su.Nanosecond()),
+	}
+}
+
+func validOutputInsightAttribution(r MeterRecord) bool {
+	if r.OutputID == "" && r.OutputRevision == "" {
+		return true
+	}
+	return domain.ValidID(r.OutputID) && domain.ValidID(r.OutputRevision) && r.MeterID == "admission-budget" && r.BudgetID != ""
+}
+
+func (s *Store) lookupOrAdvanceOutputInsightsCache(key outputInsightsCacheKey, owner string, start, now time.Time, ownerStamp []byte, expected int64) (map[string]*insightSum, bool) {
+	if ownerStamp == nil {
+		return nil, false
+	}
+	s.usageCacheMu.Lock()
+	defer s.usageCacheMu.Unlock()
+	entry, ok := s.outputInsightsCache[key]
+	if !ok || entry.meta.ownerStamp == nil || !entry.meta.noRecordsAfterAsOf || now.Before(entry.asOf) {
+		return nil, false
+	}
+	deltas, chainOK := s.collectAppendOnlyUsageDeltasLocked(owner, entry.meta.ownerStamp, ownerStamp)
+	if !chainOK {
+		return nil, false
+	}
+	meta := entry.meta
+	meta.expected = expected
+	groups := cloneInsightRoutePtrMap(entry.groups)
+	for _, d := range deltas {
+		r := d.next
+		if r.UserID != owner || r.ObservedAt.IsZero() || !validUsageContribution(r) || r.ObservedAt.After(now) {
+			return nil, false
+		}
+		obsSec := r.ObservedAt.Unix()
+		if obsSec >= start.Unix() && obsSec <= now.Unix() {
+			meta.scannedRows++
+			meta.scannedBytes += d.cipherLen
+			if d.cipherLen > meta.maxRecordBytes {
+				meta.maxRecordBytes = d.cipherLen
+			}
+			if key.period != "forecast-cycle" && !validOutputInsightAttribution(*r) {
+				return nil, false
+			}
+			if !r.ObservedAt.Before(start) {
+				bucket := r.OutputID
+				if key.period == "forecast-cycle" {
+					bucket = ""
+				}
+				if groups[bucket] == nil {
+					groups[bucket] = &insightSum{}
+				}
+				groups[bucket].add(*r)
+			}
+		}
+	}
+	if !insightMetaWithinLimits(meta, expected) {
+		return nil, false
+	}
+	meta.ownerStamp = bytes.Clone(ownerStamp)
+	if len(deltas) > 0 || now.After(entry.asOf) {
+		s.outputInsightsCache[key] = outputInsightsCacheEntry{
+			meta:   meta,
+			asOf:   now,
+			groups: cloneInsightRouteValMap(groups),
+		}
+	}
+	return groups, true
+}
+
+func (s *Store) storeOutputInsightsCache(key outputInsightsCacheKey, meta insightWindowScanMeta, now time.Time, groups map[string]*insightSum) {
+	if meta.ownerStamp == nil || !meta.noRecordsAfterAsOf {
+		return
+	}
+	meta.ownerStamp = bytes.Clone(meta.ownerStamp)
+	s.usageCacheMu.Lock()
+	defer s.usageCacheMu.Unlock()
+	if s.outputInsightsCache == nil || len(s.outputInsightsCache) >= 64 {
+		s.outputInsightsCache = make(map[outputInsightsCacheKey]outputInsightsCacheEntry)
+	}
+	s.outputInsightsCache[key] = outputInsightsCacheEntry{
+		meta:   meta,
+		asOf:   now,
+		groups: cloneInsightRouteValMap(groups),
+	}
+}
 
 type OutputUsageBucket struct {
 	OutputID string `json:"outputId"`
@@ -58,9 +164,17 @@ func (s *Store) outputUsageInsightsContext(ctx context.Context, owner string, no
 			}
 			start = cycle.Start
 		}
-		return s.visitInsightLedgerWindowTx(ctx, tx, owner, start, now, func(r MeterRecord) error {
-			if (r.OutputID != "" || r.OutputRevision != "") &&
-				(!domain.ValidID(r.OutputID) || !domain.ValidID(r.OutputRevision) || r.MeterID != "admission-budget" || r.BudgetID == "") {
+		_, ownerStamp, expected, idxErr := s.verifyInsightLedgerIndexTx(ctx, tx, owner)
+		if idxErr != nil {
+			return idxErr
+		}
+		cacheKey := makeOutputInsightsCacheKey(owner, period, start)
+		if cachedGroups, hit := s.lookupOrAdvanceOutputInsightsCache(cacheKey, owner, start, now, ownerStamp, expected); hit {
+			groups = cachedGroups
+			return nil
+		}
+		meta, err := s.visitInsightLedgerWindowWithMetaTx(ctx, tx, owner, start, now, func(r MeterRecord) error {
+			if !validOutputInsightAttribution(r) {
 				return ErrInsightsUnavailable
 			}
 			// The SQL index uses whole seconds; preserve exact boundary semantics.
@@ -73,6 +187,11 @@ func (s *Store) outputUsageInsightsContext(ctx context.Context, owner string, no
 			groups[r.OutputID].add(r)
 			return nil
 		})
+		if err != nil {
+			return err
+		}
+		s.storeOutputInsightsCache(cacheKey, meta, now, groups)
+		return nil
 	})
 	if err != nil {
 		return OutputUsageInsights{}, err

@@ -93,6 +93,9 @@ func (s *Store) prepareQuotaBudgetMutationTx(tx *sql.Tx, id string, next []byte)
 		if oldErr == nil && old.Closed && reflect.DeepEqual(old, b) {
 			continue
 		}
+		if next == nil && oldErr == nil && old.Closed {
+			continue
+		}
 		bad := next == nil || b.AccountID != account || b.Coverage == nil || b.Coverage.Version != 1 || b.Coverage.ClockUncertain || b.IssuedAt.Before(c.StartedAt)
 		at := b.IssuedAt
 		if !bad {

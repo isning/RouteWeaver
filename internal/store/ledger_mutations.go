@@ -86,8 +86,9 @@ func (s *Store) putTx(tx *sql.Tx, kind, id string, value any) error {
 		return err
 	}
 	if kind == "ledger" && clean {
-		if err = s.updateUsageHistoryTx(tx, generation, id, old, next); err != nil {
-			return err
+		deltas, histErr := s.updateUsageHistoryTx(tx, generation, id, old, next, len(raw))
+		if histErr != nil {
+			return histErr
 		}
 		if err = s.updateUsageWindowsTx(tx, old, next); err != nil {
 			return err
@@ -95,7 +96,14 @@ func (s *Store) putTx(tx *sql.Tx, kind, id string, value any) error {
 		if err = s.updateUsageRebuildsTx(tx, id, old, next); err != nil {
 			return err
 		}
-		return s.acknowledgeUsageMutationTx(tx, generation)
+		if err = s.acknowledgeUsageMutationTx(tx, generation); err != nil {
+			return err
+		}
+		s.recordUsageOwnerDeltas(deltas)
+		return nil
+	}
+	if kind == "ledger" {
+		s.resetUsageCaches()
 	}
 	return nil
 }
@@ -171,8 +179,9 @@ func (s *Store) deleteTx(tx *sql.Tx, kind, id string) (int64, error) {
 		}
 	}
 	if kind == "ledger" && count > 0 && clean {
-		if err = s.updateUsageHistoryTx(tx, generation, id, old, nil); err != nil {
-			return 0, err
+		deltas, histErr := s.updateUsageHistoryTx(tx, generation, id, old, nil, 0)
+		if histErr != nil {
+			return 0, histErr
 		}
 		if err = s.updateUsageWindowsTx(tx, old, nil); err != nil {
 			return 0, err
@@ -183,6 +192,9 @@ func (s *Store) deleteTx(tx *sql.Tx, kind, id string) (int64, error) {
 		if err = s.acknowledgeUsageMutationTx(tx, generation); err != nil {
 			return 0, err
 		}
+		s.recordUsageOwnerDeltas(deltas)
+	} else if kind == "ledger" && count > 0 {
+		s.resetUsageCaches()
 	}
 	return count, nil
 }

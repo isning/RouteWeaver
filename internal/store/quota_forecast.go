@@ -60,17 +60,7 @@ func (s *Store) QuotaForecastContext(ctx context.Context, account string, now ti
 		unavailable.Reason = "overview_changed"
 		return unavailable, nil
 	}
-	var sum insightSum
-	err = s.visitInsightLedgerWindowTx(ctx, tx, account, cycle.Start, now, func(r MeterRecord) error {
-		if !r.ObservedAt.Before(cycle.Start) {
-			sum.add(r)
-		}
-		return nil
-	})
-	if err != nil {
-		return unavailable, err
-	}
-	totals, err := sum.value()
+	totals, err := s.forecastCycleTotalsTx(ctx, tx, account, cycle.Start, now)
 	if err != nil {
 		return unavailable, err
 	}
@@ -113,6 +103,33 @@ func (s *Store) QuotaForecastContext(ctx context.Context, account string, now ti
 	result := buildQuotaForecast(quotaForecastInput{WindowComplete: true, SealedUsageWeighted: coverage.WeightedBytes, WindowStart: coverage.Start, WindowEnd: coverage.End, Now: now, Remaining: remaining, Reserved: reserved, NextReset: cycle.NextReset, ServiceExpiry: policy.Entitlement.ExpiresAt})
 	return result, tx.Commit()
 }
+
+func (s *Store) forecastCycleTotalsTx(ctx context.Context, tx *sql.Tx, account string, cycleStart, now time.Time) (InsightUsage, error) {
+	_, ownerStamp, expected, err := s.verifyInsightLedgerIndexTx(ctx, tx, account)
+	if err != nil {
+		return InsightUsage{}, err
+	}
+	cacheKey := makeOutputInsightsCacheKey(account, "forecast-cycle", cycleStart)
+	if cachedGroups, hit := s.lookupOrAdvanceOutputInsightsCache(cacheKey, account, cycleStart, now, ownerStamp, expected); hit {
+		if sum := cachedGroups[""]; sum != nil {
+			return sum.value()
+		}
+		return InsightUsage{}, nil
+	}
+	var sum insightSum
+	meta, err := s.visitInsightLedgerWindowWithMetaTx(ctx, tx, account, cycleStart, now, func(r MeterRecord) error {
+		if !r.ObservedAt.Before(cycleStart) {
+			sum.add(r)
+		}
+		return nil
+	})
+	if err != nil {
+		return InsightUsage{}, err
+	}
+	s.storeOutputInsightsCache(cacheKey, meta, now, map[string]*insightSum{"": &sum})
+	return sum.value()
+}
+
 func quotaForecastBoundTx(ctx context.Context, tx *sql.Tx, kind string) error {
 	rows, err := tx.QueryContext(ctx, `SELECT length(data) FROM records WHERE kind=? LIMIT ?`, kind, insightsRowLimit+1)
 	if err != nil {

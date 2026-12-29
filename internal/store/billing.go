@@ -169,6 +169,69 @@ func (s *Store) Usage(user string, start, end time.Time) (service.UsageTotals, e
 	return s.UsageContext(context.Background(), user, start, end)
 }
 
+const maxUsageOwnerDeltas = 4096
+
+func (s *Store) resetUsageCaches() {
+	s.usageCacheMu.Lock()
+	s.usageCache = nil
+	s.usageDeltas = nil
+	s.userInsightsCache = nil
+	s.outputInsightsCache = nil
+	s.usageCacheMu.Unlock()
+}
+
+func (s *Store) recordUsageOwnerDeltas(deltas map[string]usageOwnerDelta) {
+	if len(deltas) == 0 {
+		return
+	}
+	s.usageCacheMu.Lock()
+	defer s.usageCacheMu.Unlock()
+	if s.usageDeltas == nil {
+		s.usageDeltas = make(map[string][]usageOwnerDelta, len(deltas))
+	}
+	for user, d := range deltas {
+		list := append(s.usageDeltas[user], d)
+		if len(list) > maxUsageOwnerDeltas {
+			keep := maxUsageOwnerDeltas / 2
+			trimmed := make([]usageOwnerDelta, keep)
+			copy(trimmed, list[len(list)-keep:])
+			list = trimmed
+		}
+		s.usageDeltas[user] = list
+	}
+}
+
+func (s *Store) collectAppendOnlyUsageDeltasLocked(user string, fromStamp, toStamp []byte) ([]usageOwnerDelta, bool) {
+	if fromStamp == nil || toStamp == nil {
+		return nil, false
+	}
+	if bytes.Equal(fromStamp, toStamp) {
+		return nil, true
+	}
+	list := s.usageDeltas[user]
+	if len(list) == 0 {
+		return nil, false
+	}
+	target := toStamp
+	var rev []usageOwnerDelta
+	for i := len(list) - 1; i >= 0; i-- {
+		d := list[i]
+		if !bytes.Equal(d.nextStamp, target) {
+			continue
+		}
+		if d.old != nil || d.next == nil {
+			return nil, false
+		}
+		rev = append(rev, d)
+		target = d.prevStamp
+		if bytes.Equal(target, fromStamp) {
+			slices.Reverse(rev)
+			return rev, true
+		}
+	}
+	return nil, false
+}
+
 func makeUsageCacheKey(user string, start time.Time) usageCacheKey {
 	if start.IsZero() {
 		return usageCacheKey{user: user, startIsZero: true}
@@ -190,29 +253,100 @@ func usageCacheMatchesEnd(entry usageCacheEntry, end time.Time) bool {
 	return true
 }
 
-func (s *Store) lookupUsageCache(generation int64, user string, start, end time.Time) (usageCacheEntry, bool) {
-	s.usageCacheMu.RLock()
-	defer s.usageCacheMu.RUnlock()
-	if s.usageCache == nil || s.usageCacheGen != generation {
-		return usageCacheEntry{}, false
+func applyRecordToUsageEntry(entry *usageCacheEntry, weightedMicros *big.Int, record *MeterRecord, start, end time.Time) bool {
+	if record.ObservedAt.Before(start) {
+		return true
 	}
-	entry, ok := s.usageCache[makeUsageCacheKey(user, start)]
-	if !ok || !usageCacheMatchesEnd(entry, end) {
-		return usageCacheEntry{}, false
+	if !end.IsZero() && !record.ObservedAt.Before(end) {
+		if !entry.hasExcluded || record.ObservedAt.Before(entry.minExcludedAt) {
+			entry.hasExcluded = true
+			entry.minExcludedAt = record.ObservedAt
+		}
+		return true
 	}
-	return entry, true
+	if !entry.hasIncluded || record.ObservedAt.After(entry.maxIncludedAt) {
+		entry.hasIncluded = true
+		entry.maxIncludedAt = record.ObservedAt
+	}
+	if record.RawBytes < 0 || record.ProviderBytes < 0 || record.RateMicros < 0 ||
+		record.RawBytes > math.MaxInt64-entry.totals.RawBytes ||
+		record.ProviderBytes > math.MaxInt64-entry.totals.ProviderBytes {
+		return false
+	}
+	entry.totals.RawBytes += record.RawBytes
+	weightedMicros.Add(weightedMicros, new(big.Int).Mul(big.NewInt(record.RawBytes), big.NewInt(record.RateMicros)))
+	entry.totals.ProviderBytes += record.ProviderBytes
+	if record.RawBytes != 0 && entry.directionsKnown {
+		if !record.DirectionsKnown || record.UploadBytes < 0 || record.DownloadBytes < 0 ||
+			record.UploadBytes > math.MaxInt64-entry.upload ||
+			record.DownloadBytes > math.MaxInt64-entry.download ||
+			record.UploadBytes > math.MaxInt64-record.DownloadBytes ||
+			record.UploadBytes+record.DownloadBytes != record.RawBytes {
+			entry.directionsKnown = false
+		} else {
+			entry.upload += record.UploadBytes
+			entry.download += record.DownloadBytes
+		}
+	}
+	return true
 }
 
-func (s *Store) storeUsageCache(generation int64, user string, start time.Time, entry usageCacheEntry) {
+func (s *Store) lookupOrAdvanceUsageCache(user string, start, end time.Time, ownerStamp []byte) (usageCacheEntry, bool) {
+	if ownerStamp == nil {
+		return usageCacheEntry{}, false
+	}
+	key := makeUsageCacheKey(user, start)
+	s.usageCacheMu.RLock()
+	entry, ok := s.usageCache[key]
+	if ok && entry.ownerStamp != nil && bytes.Equal(entry.ownerStamp, ownerStamp) && usageCacheMatchesEnd(entry, end) {
+		s.usageCacheMu.RUnlock()
+		return entry, true
+	}
+	s.usageCacheMu.RUnlock()
+
 	s.usageCacheMu.Lock()
 	defer s.usageCacheMu.Unlock()
-	if s.usageCache == nil || generation > s.usageCacheGen {
-		s.usageCache = make(map[usageCacheKey]usageCacheEntry)
-		s.usageCacheGen = generation
-	} else if generation < s.usageCacheGen {
+	entry, ok = s.usageCache[key]
+	if !ok || entry.ownerStamp == nil || !usageCacheMatchesEnd(entry, end) {
+		return usageCacheEntry{}, false
+	}
+	deltas, chainOK := s.collectAppendOnlyUsageDeltasLocked(user, entry.ownerStamp, ownerStamp)
+	if !chainOK {
+		return usageCacheEntry{}, false
+	}
+	if len(deltas) == 0 {
+		return entry, true
+	}
+	weightedMicros, ok := new(big.Int).SetString(entry.weightedMicros, 10)
+	if !ok || weightedMicros.Sign() < 0 {
+		return usageCacheEntry{}, false
+	}
+	next := entry
+	for _, d := range deltas {
+		if d.next.UserID != user || !applyRecordToUsageEntry(&next, weightedMicros, d.next, start, end) {
+			return usageCacheEntry{}, false
+		}
+	}
+	rounded := new(big.Int).Add(weightedMicros, big.NewInt(service.RateScale-1))
+	rounded.Div(rounded, big.NewInt(service.RateScale))
+	if !rounded.IsInt64() {
+		return usageCacheEntry{}, false
+	}
+	next.totals.WeightedBytes = rounded.Int64()
+	next.weightedMicros = weightedMicros.String()
+	next.ownerStamp = bytes.Clone(ownerStamp)
+	s.usageCache[key] = next
+	return next, true
+}
+
+func (s *Store) storeUsageCache(user string, start time.Time, entry usageCacheEntry) {
+	if entry.ownerStamp == nil {
 		return
 	}
-	if len(s.usageCache) >= 1024 {
+	entry.ownerStamp = bytes.Clone(entry.ownerStamp)
+	s.usageCacheMu.Lock()
+	defer s.usageCacheMu.Unlock()
+	if s.usageCache == nil || len(s.usageCache) >= 1024 {
 		s.usageCache = make(map[usageCacheKey]usageCacheEntry)
 	}
 	s.usageCache[makeUsageCacheKey(user, start)] = entry
@@ -225,11 +359,6 @@ type usageScanResult struct {
 
 func (s *Store) scanUsageSnapshotTx(ctx context.Context, tx *sql.Tx, user string, start, end time.Time) (res usageScanResult, generation int64, clean bool, err error) {
 	generation, clean, genErr := s.usageGenerationTx(tx)
-	if genErr == nil && clean {
-		if entry, ok := s.lookupUsageCache(generation, user, start, end); ok {
-			return usageScanResult{entry: entry}, generation, true, nil
-		}
-	}
 
 	reduceFromRows := func(rows *sql.Rows, strictOwner bool) (usageScanResult, int64, error) {
 		defer rows.Close()
@@ -298,12 +427,13 @@ func (s *Store) scanUsageSnapshotTx(ctx context.Context, tx *sql.Tx, user string
 			return out, count, err
 		}
 		if out.totalsErr == nil {
-			weightedMicros.Add(weightedMicros, big.NewInt(service.RateScale-1))
-			weightedMicros.Div(weightedMicros, big.NewInt(service.RateScale))
-			if !weightedMicros.IsInt64() {
+			out.entry.weightedMicros = weightedMicros.String()
+			rounded := new(big.Int).Add(weightedMicros, big.NewInt(service.RateScale-1))
+			rounded.Div(rounded, big.NewInt(service.RateScale))
+			if !rounded.IsInt64() {
 				out.totalsErr = fmt.Errorf("weighted aggregate overflow")
 			} else {
-				out.entry.totals.WeightedBytes = weightedMicros.Int64()
+				out.entry.totals.WeightedBytes = rounded.Int64()
 			}
 		}
 		return out, count, nil
@@ -312,17 +442,22 @@ func (s *Store) scanUsageSnapshotTx(ctx context.Context, tx *sql.Tx, user string
 	if genErr == nil && clean {
 		if valid, indexErr := s.usageHistoryValidTx(ctx, tx, generation); indexErr == nil && valid {
 			token := s.usageHistoryToken(user)
-			expected, found, complete, indexErr := s.readUsageHistoryCountTx(ctx, tx, token)
+			ownerStamp, expected, found, complete, indexErr := s.readUsageHistoryOwnerStampTx(ctx, tx, token)
 			if !found && indexErr == nil {
 				complete = true
+				ownerStamp = []byte{}
 			}
 			if indexErr == nil && complete {
+				if entry, ok := s.lookupOrAdvanceUsageCache(user, start, end, ownerStamp); ok {
+					return usageScanResult{entry: entry}, generation, true, nil
+				}
 				rows, qErr := tx.QueryContext(ctx, `SELECT h.id,r.data FROM usage_history AS h LEFT JOIN records AS r ON r.kind='ledger' AND r.id=h.id WHERE h.account=? ORDER BY h.id`, token)
 				if qErr == nil {
 					indexedRes, count, cErr := reduceFromRows(rows, true)
 					if cErr == nil && count == expected {
+						indexedRes.entry.ownerStamp = ownerStamp
 						if indexedRes.totalsErr == nil {
-							s.storeUsageCache(generation, user, start, indexedRes.entry)
+							s.storeUsageCache(user, start, indexedRes.entry)
 						}
 						return indexedRes, generation, true, nil
 					}
@@ -334,6 +469,7 @@ func (s *Store) scanUsageSnapshotTx(ctx context.Context, tx *sql.Tx, user string
 		}
 	}
 
+	s.resetUsageCaches()
 	if err := ctx.Err(); err != nil {
 		return usageScanResult{}, generation, false, err
 	}
@@ -344,9 +480,6 @@ func (s *Store) scanUsageSnapshotTx(ctx context.Context, tx *sql.Tx, user string
 	canonicalRes, _, err := reduceFromRows(rows, false)
 	if err != nil {
 		return usageScanResult{}, generation, false, err
-	}
-	if genErr == nil && clean && canonicalRes.totalsErr == nil {
-		s.storeUsageCache(generation, user, start, canonicalRes.entry)
 	}
 	return canonicalRes, generation, genErr == nil && clean, nil
 }

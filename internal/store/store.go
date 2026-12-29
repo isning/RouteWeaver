@@ -61,11 +61,22 @@ type Store struct {
 	liveAEAD             map[admissionLiveDomain]cipher.AEAD
 	liveLookupKey        map[admissionLiveDomain][]byte
 	mu                   sync.Mutex
+	lastAutoAdmissionNow time.Time
 	supersededMu         sync.Mutex
 	supersededCache      map[string]supersededSweepEntry
 	usageCacheMu         sync.RWMutex
-	usageCacheGen        int64
 	usageCache           map[usageCacheKey]usageCacheEntry
+	usageDeltas          map[string][]usageOwnerDelta
+	userInsightsCache    map[userInsightsCacheKey]userInsightsCacheEntry
+	outputInsightsCache  map[outputInsightsCacheKey]outputInsightsCacheEntry
+}
+
+type usageOwnerDelta struct {
+	prevStamp []byte
+	nextStamp []byte
+	cipherLen int
+	old       *MeterRecord
+	next      *MeterRecord
 }
 
 type usageCacheKey struct {
@@ -76,7 +87,9 @@ type usageCacheKey struct {
 }
 
 type usageCacheEntry struct {
+	ownerStamp      []byte
 	totals          service.UsageTotals
+	weightedMicros  string
 	upload          int64
 	download        int64
 	directionsKnown bool

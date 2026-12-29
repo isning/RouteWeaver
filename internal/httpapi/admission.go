@@ -20,7 +20,7 @@ func (h *server) registerAdmissionAgent(r chi.Router) {
 			return
 		}
 		scope := store.AdmissionScope{NodeID: enrollment.Scope.NodeID, InstanceID: enrollment.Scope.InstanceID, EnrollmentEpoch: enrollment.Scope.EnrollmentEpoch}
-		decision, e := h.s.AcquireAdmission(scope, in, time.Now().UTC())
+		decision, e := h.s.AcquireAdmission(scope, in, time.Time{})
 		if e != nil {
 			storeError(w, e)
 			return
@@ -33,7 +33,7 @@ func (h *server) registerAdmissionAgent(r chi.Router) {
 			return
 		}
 		scope := store.AdmissionScope{NodeID: enrollment.Scope.NodeID, InstanceID: enrollment.Scope.InstanceID, EnrollmentEpoch: enrollment.Scope.EnrollmentEpoch}
-		if e := h.s.ReleaseAdmission(scope, chi.URLParam(r, "leaseId"), time.Now().UTC()); e != nil {
+		if e := h.s.ReleaseAdmission(scope, chi.URLParam(r, "leaseId"), time.Time{}); e != nil {
 			storeError(w, e)
 			return
 		}

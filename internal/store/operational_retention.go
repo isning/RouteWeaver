@@ -43,7 +43,12 @@ func (s *Store) PruneOperationalHistory(ctx context.Context, now time.Time, rete
 		return stats, err
 	}
 
-	leaseIDs, err := s.collectExpiredLeaseIDs(ctx, cutoff)
+	openBudgets, budgetIDs, err := s.collectBudgetRetentionState(ctx, cutoff)
+	if err != nil {
+		return stats, err
+	}
+
+	leaseIDs, err := s.collectExpiredLeaseIDs(ctx, cutoff, openBudgets)
 	if err != nil {
 		return stats, err
 	}
@@ -53,20 +58,10 @@ func (s *Store) PruneOperationalHistory(ctx context.Context, now time.Time, rete
 		return stats, err
 	}
 
-	var quotaCoverageActive bool
-	if err := s.readDB().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM records WHERE kind=?)`, quotaCoverageKind).Scan(&quotaCoverageActive); err != nil {
+	n, err = s.deleteRecordBatchYielding(ctx, "admission-budgets", budgetIDs, batchSize)
+	stats.BudgetsDeleted = n
+	if err != nil {
 		return stats, err
-	}
-	if !quotaCoverageActive {
-		budgetIDs, err := s.collectClosedBudgetIDs(ctx, cutoff)
-		if err != nil {
-			return stats, err
-		}
-		n, err = s.deleteRecordBatchYielding(ctx, "admission-budgets", budgetIDs, batchSize)
-		stats.BudgetsDeleted = n
-		if err != nil {
-			return stats, err
-		}
 	}
 
 	if stats.Total() >= 500 {
@@ -78,22 +73,22 @@ func (s *Store) PruneOperationalHistory(ctx context.Context, now time.Time, rete
 	return stats, nil
 }
 
-func (s *Store) collectExpiredLeaseIDs(ctx context.Context, cutoff time.Time) ([]string, error) {
+func (s *Store) collectBudgetRetentionState(ctx context.Context, cutoff time.Time) (map[string]bool, []string, error) {
 	openBudgets := map[string]bool{}
+	var closedExpiredIDs []string
 	budgetRows, err := s.readDB().QueryContext(ctx, `SELECT id, data FROM records WHERE kind='admission-budgets'`)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	defer budgetRows.Close()
 	for budgetRows.Next() {
 		if ctx.Err() != nil {
-			budgetRows.Close()
-			return nil, ctx.Err()
+			return nil, nil, ctx.Err()
 		}
 		var id string
 		var raw []byte
 		if err := budgetRows.Scan(&id, &raw); err != nil {
-			budgetRows.Close()
-			return nil, err
+			return nil, nil, err
 		}
 		plain, openErr := s.openPlain("admission-budgets", id, raw)
 		if openErr != nil {
@@ -105,18 +100,21 @@ func (s *Store) collectExpiredLeaseIDs(ctx context.Context, cutoff time.Time) ([
 			continue
 		}
 		var probe struct {
-			Closed bool `json:"closed"`
+			Closed    bool      `json:"closed"`
+			ExpiresAt time.Time `json:"expiresAt"`
 		}
 		if json.Unmarshal(plain, &probe) != nil || !probe.Closed {
 			openBudgets[id] = true
+			continue
+		}
+		if !probe.ExpiresAt.IsZero() && probe.ExpiresAt.Before(cutoff) {
+			closedExpiredIDs = append(closedExpiredIDs, id)
 		}
 	}
-	if err := budgetRows.Err(); err != nil {
-		budgetRows.Close()
-		return nil, err
-	}
-	budgetRows.Close()
+	return openBudgets, closedExpiredIDs, budgetRows.Err()
+}
 
+func (s *Store) collectExpiredLeaseIDs(ctx context.Context, cutoff time.Time, openBudgets map[string]bool) ([]string, error) {
 	rows, err := s.readDB().QueryContext(ctx, `SELECT id, data FROM records WHERE kind='entry-admission-leases'`)
 	if err != nil {
 		return nil, err
@@ -142,43 +140,6 @@ func (s *Store) collectExpiredLeaseIDs(ctx context.Context, cutoff time.Time) ([
 			continue
 		}
 		if !probe.ExpiresAt.IsZero() && probe.ExpiresAt.Before(cutoff) {
-			ids = append(ids, id)
-		}
-	}
-	return ids, rows.Err()
-}
-
-func (s *Store) collectClosedBudgetIDs(ctx context.Context, cutoff time.Time) ([]string, error) {
-	rows, err := s.readDB().QueryContext(ctx, `SELECT id, data FROM records WHERE kind='admission-budgets'`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var ids []string
-	for rows.Next() {
-		if ctx.Err() != nil {
-			return ids, ctx.Err()
-		}
-		var id string
-		var raw []byte
-		if err := rows.Scan(&id, &raw); err != nil {
-			return nil, err
-		}
-		plain, err := s.openPlain("admission-budgets", id, raw)
-		if err != nil {
-			continue
-		}
-		if !bytes.Contains(plain, []byte(`"closed":true`)) {
-			continue
-		}
-		var probe struct {
-			Closed    bool      `json:"closed"`
-			ExpiresAt time.Time `json:"expiresAt"`
-		}
-		if json.Unmarshal(plain, &probe) != nil {
-			continue
-		}
-		if probe.Closed && !probe.ExpiresAt.IsZero() && probe.ExpiresAt.Before(cutoff) {
 			ids = append(ids, id)
 		}
 	}

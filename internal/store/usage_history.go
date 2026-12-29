@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -211,25 +212,39 @@ func (s *Store) writeUsageHistoryStampTx(tx *sql.Tx, canonical int64) error {
 	_, err = tx.Exec(`UPDATE usage_history_state SET data=? WHERE id=1`, data)
 	return err
 }
-func (s *Store) readUsageHistoryCountTx(ctx context.Context, tx *sql.Tx, token string) (count int64, found, valid bool, err error) {
+func (s *Store) readUsageHistoryOwnerStampTx(ctx context.Context, tx *sql.Tx, token string) (stamp []byte, count int64, found, valid bool, err error) {
 	var raw []byte
 	err = tx.QueryRowContext(ctx, `SELECT CASE WHEN length(data)<=4096 THEN data ELSE NULL END FROM usage_history_owners WHERE account=?`, token).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, false, false, nil
+		return nil, 0, false, false, nil
 	}
 	if err != nil {
-		return
+		return nil, 0, false, false, err
 	}
 	found = true
 	valid = s.openUsageHistory("count/"+token, raw, &count) && count >= 0
-	return
+	if valid {
+		stamp = bytes.Clone(raw)
+	}
+	return stamp, count, found, valid, nil
 }
-func (s *Store) writeUsageHistoryCountTx(tx *sql.Tx, token string, count int64) error {
+func (s *Store) readUsageHistoryCountTx(ctx context.Context, tx *sql.Tx, token string) (count int64, found, valid bool, err error) {
+	_, count, found, valid, err = s.readUsageHistoryOwnerStampTx(ctx, tx, token)
+	return count, found, valid, err
+}
+func (s *Store) writeUsageHistoryOwnerStampTx(tx *sql.Tx, token string, count int64) ([]byte, error) {
 	data, err := s.sealUsageHistory("count/"+token, count)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	_, err = tx.Exec(`INSERT INTO usage_history_owners(account,data) VALUES(?,?) ON CONFLICT(account) DO UPDATE SET data=excluded.data`, token, data)
+	if err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+func (s *Store) writeUsageHistoryCountTx(tx *sql.Tx, token string, count int64) error {
+	_, err := s.writeUsageHistoryOwnerStampTx(tx, token, count)
 	return err
 }
 
@@ -282,59 +297,89 @@ func (s *Store) usageHistoryLedgerIDsTx(tx *sql.Tx, user string) ([]string, bool
 // Called after one canonical mutation, before acknowledging its existing cycle
 // projection generation. A dirty history fence is never repaired by ordinary
 // writes or cycle projection invalidation; only startup reconstructs it.
-func (s *Store) updateUsageHistoryTx(tx *sql.Tx, before int64, id string, old, next *MeterRecord) error {
+func (s *Store) updateUsageHistoryTx(tx *sql.Tx, before int64, id string, old, next *MeterRecord, nextCipherLen int) (map[string]usageOwnerDelta, error) {
 	valid, err := s.usageHistoryValidTx(context.Background(), tx, before)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !valid {
-		return nil
+		return nil, nil
 	}
 	delta := map[string]int64{}
+	tokenToUser := map[string]string{}
 	if old != nil {
-		delta[s.usageHistoryToken(old.UserID)]--
+		tok := s.usageHistoryToken(old.UserID)
+		delta[tok]--
+		tokenToUser[tok] = old.UserID
 	}
 	if next != nil {
-		delta[s.usageHistoryToken(next.UserID)]++
+		tok := s.usageHistoryToken(next.UserID)
+		delta[tok]++
+		tokenToUser[tok] = next.UserID
 	}
+	recorded := make(map[string]usageOwnerDelta, len(delta))
 	for token, d := range delta {
-		count, found, valid, err := s.readUsageHistoryCountTx(context.Background(), tx, token)
+		prevStamp, count, found, valid, err := s.readUsageHistoryOwnerStampTx(context.Background(), tx, token)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		// Missing is known-empty only under a valid global index fence and when no
 		// prior row belongs to this owner. Missing proof alone never proves empty.
 		if !found {
 			valid = old == nil || s.usageHistoryToken(old.UserID) != token
+			prevStamp = []byte{}
 		}
 		if !valid || d < 0 && count < -d || d > 0 && count > math.MaxInt64-d {
 			_, err = tx.Exec(`UPDATE usage_history_state SET data=X'' WHERE id=1`)
-			return err
+			return nil, err
 		}
-		if err = s.writeUsageHistoryCountTx(tx, token, count+d); err != nil {
-			return err
+		nextStamp, err := s.writeUsageHistoryOwnerStampTx(tx, token, count+d)
+		if err != nil {
+			return nil, err
+		}
+		user := tokenToUser[token]
+		var oldCopy, nextCopy *MeterRecord
+		if old != nil && old.UserID == user {
+			cp := *old
+			oldCopy = &cp
+		}
+		cipherLen := 0
+		if next != nil && next.UserID == user {
+			cp := *next
+			nextCopy = &cp
+			cipherLen = nextCipherLen
+		}
+		recorded[user] = usageOwnerDelta{
+			prevStamp: prevStamp,
+			nextStamp: bytes.Clone(nextStamp),
+			cipherLen: cipherLen,
+			old:       oldCopy,
+			next:      nextCopy,
 		}
 	}
 	if old != nil {
 		result, err := tx.Exec(`DELETE FROM usage_history WHERE account=? AND id=?`, s.usageHistoryToken(old.UserID), id)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		n, err := result.RowsAffected()
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if n != 1 {
 			_, err = tx.Exec(`UPDATE usage_history_state SET data=X'' WHERE id=1`)
-			return err
+			return nil, err
 		}
 	}
 	if next != nil {
 		if _, err = tx.Exec(`INSERT INTO usage_history(account,id,observed_second) VALUES(?,?,?)`, s.usageHistoryToken(next.UserID), id, next.ObservedAt.Unix()); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return s.writeUsageHistoryStampTx(tx, before+1)
+	if err := s.writeUsageHistoryStampTx(tx, before+1); err != nil {
+		return nil, err
+	}
+	return recorded, nil
 }
 
 // A false usable result instructs the caller to run the canonical full scan IN
