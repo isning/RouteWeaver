@@ -222,6 +222,35 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 		result.Semantics = semantics.snapshot()
 		return result, nil
 	}
+	hasRuntimeTailscale := domain.RuntimeHasEnabledTailscale(p.Runtime)
+	if hasRuntimeTailscale {
+		ts := *p.Runtime.Tailscale
+		tsNodeName := names[domain.RuntimeTailscaleNodeID]
+		tsProxy := map[string]any{"name": tsNodeName, "type": "tailscale", "udp": true}
+		if ts.AuthKey != "" {
+			tsProxy["auth-key"] = ts.AuthKey
+		}
+		if ts.ControlURL != "" {
+			tsProxy["control-url"] = ts.ControlURL
+		}
+		if ts.Hostname != "" {
+			tsProxy["hostname"] = ts.Hostname
+		}
+		if ts.StateDirectory != "" {
+			tsProxy["state-dir"] = ts.StateDirectory
+		}
+		if ts.AcceptRoutes {
+			tsProxy["accept-routes"] = true
+		}
+		if ts.ExitNode != "" {
+			tsProxy["exit-node"] = ts.ExitNode
+		}
+		if ts.ExitNodeAllowLANAccess {
+			tsProxy["exit-node-allow-lan-access"] = true
+		}
+		semantics.node("mihomo", domain.RuntimeTailscaleNodeID, tsProxy)
+		proxies = append(proxies, tsProxy)
+	}
 	groups := []any{}
 	for _, g := range p.Groups {
 		if g.XrayLeastLoad != nil {
@@ -274,11 +303,38 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 		semantics.group("mihomo", g.ID, g.Kind, resolved, group)
 		groups = append(groups, group)
 	}
+	if hasRuntimeTailscale {
+		ts := *p.Runtime.Tailscale
+		tsNodeName := names[domain.RuntimeTailscaleNodeID]
+		tsGroupName := names[domain.RuntimeTailscaleGroupID]
+		tsMembers := []string{tsNodeName, "DIRECT"}
+		tsResolved := []domain.ActionRef{{Kind: "endpoint", Ref: domain.RuntimeTailscaleNodeID}, {Kind: "direct"}}
+		if ts.PreferDirect {
+			tsMembers = []string{"DIRECT", tsNodeName}
+			tsResolved = []domain.ActionRef{{Kind: "direct"}, {Kind: "endpoint", Ref: domain.RuntimeTailscaleNodeID}}
+		}
+		tsGroup := map[string]any{"name": tsGroupName, "type": "select", "proxies": tsMembers}
+		if ts.GroupIcon != "" {
+			tsGroup["icon"] = ts.GroupIcon
+		}
+		semantics.group("mihomo", domain.RuntimeTailscaleGroupID, "manual", tsResolved, tsGroup)
+		groups = append(groups, tsGroup)
+	}
 	resourceBehaviors := make(map[string]string, len(p.Resources))
 	for _, r := range p.Resources {
 		resourceBehaviors[r.ID] = r.PrimaryFormat().Behavior
 	}
 	rules := []string{}
+	if hasRuntimeTailscale {
+		tsGroupName := names[domain.RuntimeTailscaleGroupID]
+		for _, suf := range p.Runtime.Tailscale.EffectiveMagicDNSSuffixes() {
+			rules = append(rules, "DOMAIN-SUFFIX,"+suf+","+tsGroupName)
+		}
+		rules = append(rules,
+			"IP-CIDR,100.64.0.0/10,"+tsGroupName+",no-resolve",
+			"IP-CIDR6,fd7a:115c:a1e0::/48,"+tsGroupName+",no-resolve",
+		)
+	}
 	for _, r := range p.Rules {
 		line := mihomoMatch(r.Match) + "," + actionName(r.Action, names, "DIRECT", "REJECT")
 		if r.NoResolve && (r.Match.Op == "ip-cidr" || r.Match.Op == "source-ip-cidr" || (r.Match.Op == "resource" && resourceBehaviors[r.Match.Value] != "domain")) {
@@ -489,6 +545,14 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 				}
 			}
 		}
+		if p.Runtime.DNS.Mode == "fake-ip" && hasRuntimeTailscale {
+			for _, suf := range p.Runtime.Tailscale.EffectiveMagicDNSSuffixes() {
+				token := "+." + suf
+				if !slices.Contains(fakeIPFilter, token) {
+					fakeIPFilter = append(fakeIPFilter, token)
+				}
+			}
+		}
 		if len(fakeIPFilter) > 0 {
 			dnsConfig["fake-ip-filter"] = fakeIPFilter
 		}
@@ -539,6 +603,12 @@ func (MihomoClient) renderClient(p domain.ClientProfileIR, _ Target, mode Output
 				key = "+." + key
 			}
 			policy[key] = resolver
+		}
+		if hasRuntimeTailscale {
+			tsResolver := "tailscale://" + names[domain.RuntimeTailscaleNodeID]
+			for _, suf := range p.Runtime.Tailscale.EffectiveMagicDNSSuffixes() {
+				policy["+."+suf] = tsResolver
+			}
 		}
 		if len(staticHosts) > 0 {
 			config["hosts"] = staticHosts

@@ -201,7 +201,8 @@ export function RuntimeEditor({
     runtime.globalClientFingerprint !== undefined ||
     runtime.findProcessMode !== undefined ||
     runtime.storeSelected !== undefined ||
-    runtime.storeFakeIP !== undefined;
+    runtime.storeFakeIP !== undefined ||
+    Boolean(runtime.tailscale?.enabled);
 
   const updateInbound = (index: number, next: ClientInbound) => {
     const copy = inbounds.map((item, i) => (i === index ? next : item));
@@ -1460,6 +1461,162 @@ export function RuntimeEditor({
                 自动配置路由
               </Label>
             </>
+          )}
+        </RuntimeSetting>
+        <RuntimeSetting
+          title="Tailscale 组网接入"
+          description="由客户端内核直接接入个人 Tailnet（支持 Mihomo 与 sing-box 内嵌组网及 MagicDNS，其他客户端自动跳过）。"
+          checked={Boolean(runtime.tailscale?.enabled)}
+          label="启用 Tailscale 组网"
+          onCheckedChange={(enabled) =>
+            update({
+              tailscale: enabled
+                ? {
+                    ...(runtime.tailscale || {}),
+                    enabled: true,
+                    acceptRoutes: runtime.tailscale?.acceptRoutes ?? true,
+                  }
+                : undefined,
+            })
+          }
+        >
+          {runtime.tailscale?.enabled && (
+            <div className="grid gap-4 sm:grid-cols-2">
+              <label className="grid min-w-0 gap-2 text-sm font-medium sm:col-span-2">
+                认证密钥（Auth Key）
+                <Input
+                  aria-label="Tailscale 认证密钥"
+                  type="password"
+                  value={runtime.tailscale.authKey || ""}
+                  placeholder="tskey-auth-...（留空保持已保存密钥或使用交互式登录）"
+                  onChange={(e) =>
+                    update({
+                      tailscale: {
+                        ...runtime.tailscale!,
+                        authKey: e.target.value || undefined,
+                      },
+                    })
+                  }
+                />
+              </label>
+              <label className="grid min-w-0 gap-2 text-sm font-medium">
+                设备主机名（可选）
+                <Input
+                  aria-label="Tailscale 设备主机名"
+                  value={runtime.tailscale.hostname || ""}
+                  placeholder="由客户端自动分配"
+                  onChange={(e) =>
+                    update({
+                      tailscale: {
+                        ...runtime.tailscale!,
+                        hostname: e.target.value.trim() || undefined,
+                      },
+                    })
+                  }
+                />
+              </label>
+              <label className="grid min-w-0 gap-2 text-sm font-medium">
+                控制服务器地址（可选）
+                <Input
+                  aria-label="Tailscale 控制服务器地址"
+                  value={runtime.tailscale.controlUrl || ""}
+                  placeholder="默认官方控制平面"
+                  onChange={(e) =>
+                    update({
+                      tailscale: {
+                        ...runtime.tailscale!,
+                        controlUrl: e.target.value.trim() || undefined,
+                      },
+                    })
+                  }
+                />
+              </label>
+              <label className="grid min-w-0 gap-2 text-sm font-medium">
+                MagicDNS 后缀（逗号分隔）
+                <CommaSeparatedInput
+                  aria-label="Tailscale MagicDNS 后缀"
+                  value={runtime.tailscale.magicDnsSuffixes || []}
+                  placeholder="ts.net"
+                  parse={(raw) =>
+                    raw
+                      .split(/[,\n]+/)
+                      .map((s) => s.trim())
+                      .filter(Boolean)
+                  }
+                  onValuesChange={(magicDnsSuffixes) =>
+                    update({
+                      tailscale: {
+                        ...runtime.tailscale!,
+                        magicDnsSuffixes:
+                          magicDnsSuffixes.length > 0
+                            ? magicDnsSuffixes
+                            : undefined,
+                      },
+                    })
+                  }
+                />
+              </label>
+              <label className="grid min-w-0 gap-2 text-sm font-medium">
+                Exit Node（可选）
+                <Input
+                  aria-label="Tailscale Exit Node"
+                  value={runtime.tailscale.exitNode || ""}
+                  placeholder="留空不接管全局出口"
+                  onChange={(e) =>
+                    update({
+                      tailscale: {
+                        ...runtime.tailscale!,
+                        exitNode: e.target.value.trim() || undefined,
+                      },
+                    })
+                  }
+                />
+              </label>
+              <div className="flex flex-wrap gap-6 sm:col-span-2">
+                <Label className="inline-flex items-center gap-2 text-sm">
+                  <Checkbox
+                    checked={Boolean(runtime.tailscale.acceptRoutes)}
+                    onCheckedChange={(checked) =>
+                      update({
+                        tailscale: {
+                          ...runtime.tailscale!,
+                          acceptRoutes: checked === true,
+                        },
+                      })
+                    }
+                  />
+                  接受子网路由（accept-routes）
+                </Label>
+                <Label className="inline-flex items-center gap-2 text-sm">
+                  <Checkbox
+                    checked={Boolean(runtime.tailscale.ephemeral)}
+                    onCheckedChange={(checked) =>
+                      update({
+                        tailscale: {
+                          ...runtime.tailscale!,
+                          ephemeral: checked === true,
+                        },
+                      })
+                    }
+                  />
+                  临时节点（ephemeral）
+                </Label>
+                <Label className="inline-flex items-center gap-2 text-sm">
+                  <Checkbox
+                    checked={Boolean(runtime.tailscale.preferDirect)}
+                    onCheckedChange={(checked) =>
+                      update({
+                        tailscale: {
+                          ...runtime.tailscale!,
+                          preferDirect: checked === true,
+                        },
+                      })
+                    }
+                  />
+                  优先宿主机直连（DIRECT 置顶）
+                </Label>
+              </div>
+            </div>
           )}
         </RuntimeSetting>
       </div>

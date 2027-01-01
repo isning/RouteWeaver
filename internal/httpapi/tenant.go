@@ -486,6 +486,14 @@ func (h *server) saveProfile(w http.ResponseWriter, r *http.Request) {
 	}
 	inputs := newTemplateInputs(h.s)
 	inputs.records[expected.Kind+"\x00"+p.ID] = *expected
+	if p.IR.Runtime.Tailscale != nil && p.IR.Runtime.Tailscale.AuthKey == "" {
+		var prior Profile
+		if inputs.TenantGet(owner, "profiles", p.ID, &prior) == nil && prior.IR.Runtime.Tailscale != nil && prior.IR.Runtime.Tailscale.AuthKey != "" {
+			ts := *p.IR.Runtime.Tailscale
+			ts.AuthKey = prior.IR.Runtime.Tailscale.AuthKey
+			p.IR.Runtime.Tailscale = &ts
+		}
+	}
 	if e := h.materializeProfileWithReader(owner, &p, inputs); e != nil {
 		storeError(w, e)
 		return

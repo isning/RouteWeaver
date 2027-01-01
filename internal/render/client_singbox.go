@@ -5,10 +5,20 @@ import (
 	"encoding/pem"
 	"fmt"
 	"maps"
+	"net/netip"
 	"routeweaver/internal/domain"
 	"strconv"
 	"strings"
 )
+
+func isLocalOrOverlayResolverAddress(addr string) bool {
+	ip, err := netip.ParseAddr(strings.TrimSpace(addr))
+	if err != nil {
+		return false
+	}
+	ip = ip.Unmap()
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || netip.MustParsePrefix("100.64.0.0/10").Contains(ip)
+}
 
 type SingBoxClient struct{}
 
@@ -151,6 +161,73 @@ func (SingBoxClient) renderClient(p domain.ClientProfileIR, target Target, mode 
 		semantics.group("sing-box", g.ID, g.Kind, resolved, group)
 		outbounds = append(outbounds, group)
 	}
+	hasRuntimeTailscale := domain.RuntimeHasEnabledTailscale(p.Runtime)
+	var tsDotSuffixes []string
+	tsSuffixSet := map[string]bool{}
+	if hasRuntimeTailscale {
+		ts := *p.Runtime.Tailscale
+		tsNodeTag := names[domain.RuntimeTailscaleNodeID]
+		tsGroupTag := names[domain.RuntimeTailscaleGroupID]
+		for _, suf := range ts.EffectiveMagicDNSSuffixes() {
+			tsSuffixSet[suf] = true
+			tsDotSuffixes = append(tsDotSuffixes, "."+suf)
+		}
+		tsBootstrapResolver := ""
+		if p.Runtime.DNS != nil {
+			definedResolvers := map[string]bool{}
+			for _, srv := range p.Runtime.DNS.Servers {
+				if srv.ID != "" {
+					definedResolvers[srv.ID] = true
+				}
+			}
+			for _, candidate := range []string{p.Runtime.DNS.Bootstrap, p.Runtime.DNS.Direct, p.Runtime.DNS.Final} {
+				if candidate != "" && definedResolvers[candidate] {
+					tsBootstrapResolver = candidate
+					break
+				}
+			}
+		}
+		tsEndpoint := map[string]any{"type": "tailscale", "tag": tsNodeTag}
+		if ts.AuthKey != "" {
+			tsEndpoint["auth_key"] = ts.AuthKey
+		}
+		if ts.ControlURL != "" {
+			tsEndpoint["control_url"] = ts.ControlURL
+		}
+		if ts.Hostname != "" {
+			tsEndpoint["hostname"] = ts.Hostname
+		}
+		if ts.StateDirectory != "" {
+			tsEndpoint["state_directory"] = ts.StateDirectory
+		}
+		if ts.Ephemeral {
+			tsEndpoint["ephemeral"] = true
+		}
+		if ts.AcceptRoutes {
+			tsEndpoint["accept_routes"] = true
+		}
+		if ts.ExitNode != "" {
+			tsEndpoint["exit_node"] = ts.ExitNode
+		}
+		if ts.ExitNodeAllowLANAccess {
+			tsEndpoint["exit_node_allow_lan_access"] = true
+		}
+		if tsBootstrapResolver != "" {
+			tsEndpoint["domain_resolver"] = tsBootstrapResolver
+		}
+		endpoints = append(endpoints, tsEndpoint)
+		semantics.node("sing-box", domain.RuntimeTailscaleNodeID, tsEndpoint)
+
+		tsMembers := []string{tsNodeTag, "rw-direct"}
+		tsResolved := []domain.ActionRef{{Kind: "endpoint", Ref: domain.RuntimeTailscaleNodeID}, {Kind: "direct"}}
+		if ts.PreferDirect {
+			tsMembers = []string{"rw-direct", tsNodeTag}
+			tsResolved = []domain.ActionRef{{Kind: "direct"}, {Kind: "endpoint", Ref: domain.RuntimeTailscaleNodeID}}
+		}
+		tsGroup := map[string]any{"type": "selector", "tag": tsGroupTag, "outbounds": tsMembers}
+		semantics.group("sing-box", domain.RuntimeTailscaleGroupID, "manual", tsResolved, tsGroup)
+		outbounds = append(outbounds, tsGroup)
+	}
 	defaultListen := p.Runtime.BindAddress
 	if defaultListen == "" {
 		if p.Runtime.AllowLan != nil && *p.Runtime.AllowLan {
@@ -226,10 +303,17 @@ func (SingBoxClient) renderClient(p domain.ClientProfileIR, target Target, mode 
 			rules = append(rules, map[string]any{"port": []int{53}, "action": "hijack-dns"})
 		}
 	}
+	if hasRuntimeTailscale && p.Runtime.DNS != nil && len(tsDotSuffixes) > 0 {
+		rules = append(rules, map[string]any{"domain_suffix": tsDotSuffixes, "action": "resolve"})
+	}
 	if p.Runtime.DNS != nil {
 		for _, dnsRule := range domain.OrderedDNSRules(p.Runtime.DNS.Rules) {
+			normDom := strings.ToLower(strings.TrimSuffix(dnsRule.Domain, "."))
+			if hasRuntimeTailscale && dnsRule.Match == "domain-suffix" && tsSuffixSet[normDom] {
+				continue
+			}
 			field := "domain"
-			value := strings.ToLower(strings.TrimSuffix(dnsRule.Domain, "."))
+			value := normDom
 			switch dnsRule.Match {
 			case "domain-suffix":
 				field = "domain_suffix"
@@ -242,6 +326,13 @@ func (SingBoxClient) renderClient(p domain.ClientProfileIR, target Target, mode 
 			}
 			rules = append(rules, map[string]any{field: []string{value}, "action": "resolve"})
 		}
+	}
+	if hasRuntimeTailscale {
+		tsGroupTag := names[domain.RuntimeTailscaleGroupID]
+		if len(tsDotSuffixes) > 0 {
+			rules = append(rules, map[string]any{"domain_suffix": tsDotSuffixes, "outbound": tsGroupTag})
+		}
+		rules = append(rules, map[string]any{"ip_cidr": []string{"100.64.0.0/10", "fd7a:115c:a1e0::/48"}, "outbound": tsGroupTag})
 	}
 	wantsFakeIP := p.Runtime.DNS != nil && p.Runtime.DNS.Mode == "fake-ip"
 	emittedStage4Resolve := false
@@ -554,7 +645,7 @@ func (SingBoxClient) renderClient(p domain.ClientProfileIR, target Target, mode 
 			if s.ServerName != "" {
 				server["tls"] = map[string]any{"enabled": true, "server_name": s.ServerName}
 			}
-			if splitPlan.ProxyDetourTag != "" && s.ID != p.Runtime.DNS.Bootstrap && s.ID != p.Runtime.DNS.Direct {
+			if splitPlan.ProxyDetourTag != "" && s.ID != p.Runtime.DNS.Bootstrap && s.ID != p.Runtime.DNS.Direct && !isLocalOrOverlayResolverAddress(s.Address) {
 				server["detour"] = splitPlan.ProxyDetourTag
 			}
 			dnsServers = append(dnsServers, server)
@@ -586,6 +677,19 @@ func (SingBoxClient) renderClient(p domain.ClientProfileIR, target Target, mode 
 	}
 	if openVPNDefaultDNS != "" {
 		finalDNS = openVPNDefaultDNS
+	}
+	tailscaleDNSTag := ""
+	if hasRuntimeTailscale && (p.Runtime.DNS != nil || len(dnsServers) > 0) {
+		tailscaleDNSTag = "rw-tailscale-dns"
+		for suffix := 2; usedDNSTags[tailscaleDNSTag]; suffix++ {
+			tailscaleDNSTag = fmt.Sprintf("rw-tailscale-dns-%d", suffix)
+		}
+		usedDNSTags[tailscaleDNSTag] = true
+		dnsServers = append(dnsServers, map[string]any{
+			"type":     "tailscale",
+			"tag":      tailscaleDNSTag,
+			"endpoint": names[domain.RuntimeTailscaleNodeID],
+		})
 	}
 	staticHostTag := ""
 	staticHosts := map[string]any{}
@@ -635,12 +739,19 @@ func (SingBoxClient) renderClient(p domain.ClientProfileIR, target Target, mode 
 			dnsConfig["strategy"] = strings.ReplaceAll(p.Runtime.DNS.Strategy, "-", "_")
 		}
 		dnsRules := []any{}
+		if tailscaleDNSTag != "" && len(tsDotSuffixes) > 0 {
+			dnsRules = append(dnsRules, map[string]any{"domain_suffix": tsDotSuffixes, "action": "route", "server": tailscaleDNSTag})
+		}
 		if p.Runtime.DNS != nil && len(p.Runtime.DNS.Rules) > 0 {
 			for _, rule := range domain.OrderedDNSRules(p.Runtime.DNS.Rules) {
-				matchField := map[string]any{"domain": []string{strings.ToLower(strings.TrimSuffix(rule.Domain, "."))}}
+				normDom := strings.ToLower(strings.TrimSuffix(rule.Domain, "."))
+				if tailscaleDNSTag != "" && rule.Match == "domain-suffix" && tsSuffixSet[normDom] {
+					continue
+				}
+				matchField := map[string]any{"domain": []string{normDom}}
 				switch rule.Match {
 				case "domain-suffix":
-					matchField = map[string]any{"domain_suffix": []string{"." + strings.ToLower(strings.TrimSuffix(rule.Domain, "."))}}
+					matchField = map[string]any{"domain_suffix": []string{"." + normDom}}
 				case "domain-keyword":
 					matchField = map[string]any{"domain_keyword": []string{strings.ToLower(strings.TrimSuffix(rule.Domain, "."))}}
 				case "domain-regex":

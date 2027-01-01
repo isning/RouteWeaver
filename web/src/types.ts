@@ -726,6 +726,22 @@ export interface Runtime {
     dnsHijack?: string[];
     endpointIndependentNat?: boolean;
   };
+  tailscale?: {
+    enabled: boolean;
+    name?: string;
+    groupName?: string;
+    groupIcon?: string;
+    authKey?: string;
+    controlUrl?: string;
+    hostname?: string;
+    stateDirectory?: string;
+    ephemeral?: boolean;
+    acceptRoutes?: boolean;
+    exitNode?: string;
+    exitNodeAllowLanAccess?: boolean;
+    magicDnsSuffixes?: string[];
+    preferDirect?: boolean;
+  };
 }
 export interface NativeClientOverride {
   schemaVersion: "1" | "2";

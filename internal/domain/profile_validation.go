@@ -1258,6 +1258,12 @@ func ValidateClientProfile(p ClientProfileIR) error {
 		groups[g.ID] = g
 		names = append(names, NamedIdentity{g.ID, g.Name})
 	}
+	if RuntimeHasEnabledTailscale(p.Runtime) {
+		names = append(names,
+			NamedIdentity{RuntimeTailscaleNodeID, p.Runtime.Tailscale.EffectiveEndpointName()},
+			NamedIdentity{RuntimeTailscaleGroupID, p.Runtime.Tailscale.EffectiveGroupName()},
+		)
+	}
 	if _, err := StableNames(names); err != nil {
 		return err
 	}
@@ -2359,6 +2365,11 @@ func validateRuntime(r ClientRuntime) error {
 			return err
 		}
 	}
+	if r.Tailscale != nil {
+		if err := validateClientTailscaleIntent("runtime.tailscale", *r.Tailscale); err != nil {
+			return err
+		}
+	}
 	if len(r.Inbounds) > 16 {
 		return fmt.Errorf("runtime.inbounds: at most 16 custom inbounds are supported")
 	}
@@ -2420,8 +2431,6 @@ func validateRuntime(r ClientRuntime) error {
 	return nil
 }
 
-
-
 func validateTUNIntent(prefix string, t TUNIntent) error {
 	if len(t.Addresses) == 0 {
 		return fmt.Errorf("%s: explicit interface addresses required", prefix)
@@ -2438,6 +2447,57 @@ func validateTUNIntent(prefix string, t TUNIntent) error {
 	}
 	if t.MTU != 0 && (t.MTU < 576 || t.MTU > 65535) {
 		return fmt.Errorf("%s: mtu must be between 576 and 65535", prefix)
+	}
+	return nil
+}
+
+func validateClientTailscaleIntent(prefix string, t ClientTailscaleIntent) error {
+	for _, s := range []string{t.Name, t.GroupName, t.AuthKey, t.Hostname, t.ExitNode} {
+		if len(s) > 512 || strings.IndexFunc(s, unicode.IsControl) >= 0 {
+			return fmt.Errorf("%s: invalid control characters or length", prefix)
+		}
+	}
+	if t.EffectiveEndpointName() == t.EffectiveGroupName() {
+		return fmt.Errorf("%s: endpoint name and group name must be distinct", prefix)
+	}
+	if t.GroupIcon != "" {
+		if strings.ContainsAny(t.GroupIcon, " \t\r\n") {
+			return fmt.Errorf("%s.groupIcon: invalid whitespace in icon URI", prefix)
+		}
+		u, err := url.Parse(t.GroupIcon)
+		if err != nil || ((u.Scheme != "https" && u.Scheme != "http" && u.Scheme != "data") || ((u.Scheme == "https" || u.Scheme == "http") && u.Host == "")) {
+			return fmt.Errorf("%s.groupIcon: must be an http(s) URL or data URI", prefix)
+		}
+	}
+	if t.ControlURL != "" {
+		u, err := url.Parse(t.ControlURL)
+		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+			return fmt.Errorf("%s.controlUrl: must be an HTTPS URL without credentials, query, or fragment", prefix)
+		}
+	}
+	if t.Hostname != "" && (strings.ContainsAny(t.Hostname, " /\\\t\r\n\x00") || len(t.Hostname) > 253) {
+		return fmt.Errorf("%s.hostname: invalid hostname", prefix)
+	}
+	if t.ExitNode != "" && strings.ContainsAny(t.ExitNode, " /\\\t\r\n\x00") {
+		return fmt.Errorf("%s.exitNode: invalid exit node", prefix)
+	}
+	if t.StateDirectory != "" {
+		clean := path.Clean(t.StateDirectory)
+		if path.IsAbs(t.StateDirectory) || clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || strings.ContainsAny(t.StateDirectory, "\\\x00\r\n") {
+			return fmt.Errorf("%s.stateDirectory: must be a clean relative directory", prefix)
+		}
+	}
+	if len(t.MagicDNSSuffixes) > 32 {
+		return fmt.Errorf("%s.magicDnsSuffixes: at most 32 suffixes are supported", prefix)
+	}
+	for _, raw := range t.MagicDNSSuffixes {
+		s := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(raw), "."))
+		s = strings.TrimPrefix(s, "+.")
+		s = strings.TrimPrefix(s, "*.")
+		s = strings.TrimPrefix(s, ".")
+		if s == "" || len(s) > 253 || !dnsHostPattern.MatchString(s) {
+			return fmt.Errorf("%s.magicDnsSuffixes: invalid domain suffix %q", prefix, raw)
+		}
 	}
 	return nil
 }

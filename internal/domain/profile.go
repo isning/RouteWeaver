@@ -507,6 +507,68 @@ func (inb ClientInbound) EffectiveTag() string {
 	return "rw-in-" + inb.ID
 }
 
+const (
+	RuntimeTailscaleNodeID  = "rw-runtime-tailscale-node"
+	RuntimeTailscaleGroupID = "rw-runtime-tailscale-group"
+)
+
+type ClientTailscaleIntent struct {
+	Enabled                bool     `json:"enabled"`
+	Name                   string   `json:"name,omitempty"`
+	GroupName              string   `json:"groupName,omitempty"`
+	GroupIcon              string   `json:"groupIcon,omitempty"`
+	AuthKey                string   `json:"authKey,omitempty"`
+	ControlURL             string   `json:"controlUrl,omitempty"`
+	Hostname               string   `json:"hostname,omitempty"`
+	StateDirectory         string   `json:"stateDirectory,omitempty"`
+	Ephemeral              bool     `json:"ephemeral,omitempty"`
+	AcceptRoutes           bool     `json:"acceptRoutes,omitempty"`
+	ExitNode               string   `json:"exitNode,omitempty"`
+	ExitNodeAllowLANAccess bool     `json:"exitNodeAllowLanAccess,omitempty"`
+	MagicDNSSuffixes       []string `json:"magicDnsSuffixes,omitempty"`
+	PreferDirect           bool     `json:"preferDirect,omitempty"`
+}
+
+func (t ClientTailscaleIntent) EffectiveEndpointName() string {
+	if n := strings.TrimSpace(t.Name); n != "" {
+		return n
+	}
+	return "Tailscale-组网"
+}
+
+func (t ClientTailscaleIntent) EffectiveGroupName() string {
+	if n := strings.TrimSpace(t.GroupName); n != "" {
+		return n
+	}
+	return "Tailscale 内网"
+}
+
+func (t ClientTailscaleIntent) EffectiveMagicDNSSuffixes() []string {
+	if len(t.MagicDNSSuffixes) == 0 {
+		return []string{"ts.net"}
+	}
+	seen := map[string]bool{}
+	out := make([]string, 0, len(t.MagicDNSSuffixes))
+	for _, raw := range t.MagicDNSSuffixes {
+		s := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(raw), "."))
+		s = strings.TrimPrefix(s, "+.")
+		s = strings.TrimPrefix(s, "*.")
+		s = strings.TrimPrefix(s, ".")
+		if s != "" && !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	if len(out) == 0 {
+		return []string{"ts.net"}
+	}
+	return out
+}
+
+func RuntimeHasEnabledTailscale(r ClientRuntime) bool {
+	return r.Tailscale != nil && r.Tailscale.Enabled
+}
+
 func RuntimeHasEnabledTUN(r ClientRuntime) bool {
 	if r.TUN != nil && r.TUN.Enabled {
 		return true
@@ -532,23 +594,24 @@ func RuntimeHasAnySniff(r ClientRuntime) bool {
 }
 
 type ClientRuntime struct {
-	Inbounds                []ClientInbound `json:"inbounds,omitempty"`
-	MixedPort               int           `json:"mixedPort,omitempty"`
-	BindAddress             string        `json:"bindAddress,omitempty"`
-	AllowLan                *bool         `json:"allowLan,omitempty"`
-	Mode                    string        `json:"mode,omitempty"`
-	LogLevel                string        `json:"logLevel,omitempty"`
-	IPv6                    *bool         `json:"ipv6,omitempty"`
-	UnifiedDelay            *bool         `json:"unifiedDelay,omitempty"`
-	TCPConcurrent           *bool         `json:"tcpConcurrent,omitempty"`
-	GlobalClientFingerprint string        `json:"globalClientFingerprint,omitempty"`
-	FindProcessMode         string        `json:"findProcessMode,omitempty"`
-	StoreSelected           *bool         `json:"storeSelected,omitempty"`
-	StoreFakeIP             *bool         `json:"storeFakeIP,omitempty"`
-	DNS                     *DNSIntent    `json:"dns,omitempty"`
-	Sniff                   bool          `json:"sniff"`
-	SniffOptions            *SniffOptions `json:"sniffOptions,omitempty"`
-	TUN                     *TUNIntent    `json:"tun,omitempty"`
+	Inbounds                []ClientInbound        `json:"inbounds,omitempty"`
+	MixedPort               int                    `json:"mixedPort,omitempty"`
+	BindAddress             string                 `json:"bindAddress,omitempty"`
+	AllowLan                *bool                  `json:"allowLan,omitempty"`
+	Mode                    string                 `json:"mode,omitempty"`
+	LogLevel                string                 `json:"logLevel,omitempty"`
+	IPv6                    *bool                  `json:"ipv6,omitempty"`
+	UnifiedDelay            *bool                  `json:"unifiedDelay,omitempty"`
+	TCPConcurrent           *bool                  `json:"tcpConcurrent,omitempty"`
+	GlobalClientFingerprint string                 `json:"globalClientFingerprint,omitempty"`
+	FindProcessMode         string                 `json:"findProcessMode,omitempty"`
+	StoreSelected           *bool                  `json:"storeSelected,omitempty"`
+	StoreFakeIP             *bool                  `json:"storeFakeIP,omitempty"`
+	DNS                     *DNSIntent             `json:"dns,omitempty"`
+	Sniff                   bool                   `json:"sniff"`
+	SniffOptions            *SniffOptions          `json:"sniffOptions,omitempty"`
+	TUN                     *TUNIntent             `json:"tun,omitempty"`
+	Tailscale               *ClientTailscaleIntent `json:"tailscale,omitempty"`
 }
 type StickyOptions struct {
 	// RegionMode controls regional group failover behavior:
@@ -569,18 +632,18 @@ type ClientProfileIR struct {
 	StickyOptions   *StickyOptions                   `json:"stickyOptions,omitempty"`
 	NativeOverride  *NativeClientOverride            `json:"nativeOverride,omitempty"`
 	NativeOverrides map[string]*NativeClientOverride `json:"nativeOverrides,omitempty"`
-	SchemaVersion   string                    `json:"schemaVersion"`
-	ID              string                    `json:"id"`
-	Name            string                    `json:"name"`
-	OwnerID         string                    `json:"ownerId"`
-	Revision        string                    `json:"revision"`
-	Endpoints       []ClientEndpoint          `json:"endpoints"`
-	Groups          []PolicyGroup             `json:"groups"`
-	Rules           []PolicyRule              `json:"rules"`
-	Resources       []RuleResource            `json:"resources"`
-	DefaultAction   ActionRef                 `json:"defaultAction"`
-	Runtime         ClientRuntime             `json:"runtime"`
-	NameAllocations map[string]NameAllocation `json:"nameAllocations,omitempty"`
+	SchemaVersion   string                           `json:"schemaVersion"`
+	ID              string                           `json:"id"`
+	Name            string                           `json:"name"`
+	OwnerID         string                           `json:"ownerId"`
+	Revision        string                           `json:"revision"`
+	Endpoints       []ClientEndpoint                 `json:"endpoints"`
+	Groups          []PolicyGroup                    `json:"groups"`
+	Rules           []PolicyRule                     `json:"rules"`
+	Resources       []RuleResource                   `json:"resources"`
+	DefaultAction   ActionRef                        `json:"defaultAction"`
+	Runtime         ClientRuntime                    `json:"runtime"`
+	NameAllocations map[string]NameAllocation        `json:"nameAllocations,omitempty"`
 }
 
 // TLSOptions contains client-side verification and camouflage intent only.

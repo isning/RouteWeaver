@@ -396,10 +396,23 @@ func inspectionNodeShape(adapter string, m map[string]any) ([]string, bool) {
 	if adapter == "sing-box" {
 		name, port = "tag", "server_port"
 	}
-	if !str(m, name, true) || !str(m, "type", true) || !str(m, "server", true) || !portValue(m[port]) {
+	if !str(m, name, true) || !str(m, "type", true) {
 		return nil, false
 	}
 	kind := m["type"].(string)
+	if kind == "tailscale" {
+		if adapter != "mihomo" ||
+			!keysOnly(m, "name", "type", "udp", "auth-key", "control-url", "hostname", "state-dir", "accept-routes", "exit-node", "exit-node-allow-lan-access") ||
+			!optionalStrings(m, "auth-key", "control-url", "hostname", "state-dir", "exit-node") ||
+			!optionalBools(m, "udp", "accept-routes", "exit-node-allow-lan-access") {
+			return nil, false
+		}
+		protect(m, "auth-key")
+		return secrets, true
+	}
+	if !str(m, "server", true) || !portValue(m[port]) {
+		return nil, false
+	}
 	if kind == "snell" {
 		if adapter != "sing-box" || !keysOnly(m, name, "type", "server", port, "version", "psk", "userkey", "reuse", "network", "obfs_mode", "obfs_host", "mode") ||
 			!str(m, "psk", true) || !optionalStrings(m, "userkey", "network", "obfs_mode", "obfs_host", "mode") {
@@ -1253,6 +1266,20 @@ func inspectionEndpointShape(m map[string]any) ([]string, bool) {
 				protect(cw, "key")
 			}
 		}
+		return secrets, true
+	case "tailscale":
+		if !keysOnly(m,
+			"type", "tag", "auth_key", "control_url", "hostname", "state_directory",
+			"ephemeral", "accept_routes", "exit_node", "exit_node_allow_lan_access",
+			"domain_resolver",
+		) || !optionalStrings(m,
+			"auth_key", "control_url", "hostname", "state_directory", "exit_node", "domain_resolver",
+		) || !optionalBools(m,
+			"ephemeral", "accept_routes", "exit_node_allow_lan_access",
+		) {
+			return nil, false
+		}
+		protect(m, "auth_key")
 		return secrets, true
 	default:
 		return nil, false

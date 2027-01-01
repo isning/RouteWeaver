@@ -85,7 +85,11 @@ func MergeProfile(base, local, next domain.ClientProfileIR) (domain.ClientProfil
 // values; subsequent updates use the three-way precedence above.
 func AdoptProfile(local, template domain.ClientProfileIR) (domain.ClientProfileIR, []string) {
 	out, kept := MergeProfile(domain.ClientProfileIR{}, local, template)
+	localTailscale := clone(local.Runtime.Tailscale)
 	out.Runtime = clone(template.Runtime)
+	if out.Runtime.Tailscale == nil && localTailscale != nil {
+		out.Runtime.Tailscale = localTailscale
+	}
 	out.DefaultAction = template.DefaultAction
 	out.StickyOptions = clone(template.StickyOptions)
 	filtered := kept[:0]

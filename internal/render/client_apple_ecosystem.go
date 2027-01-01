@@ -3,6 +3,7 @@ package render
 import (
 	"fmt"
 	"net"
+	"net/netip"
 	"routeweaver/internal/domain"
 	"strconv"
 	"strings"
@@ -26,13 +27,35 @@ func quoteIfNeeded(v string) string {
 	return v
 }
 
+func isCGNATResolverAddress(addr string) bool {
+	ip, err := netip.ParseAddr(strings.TrimSpace(addr))
+	return err == nil && netip.MustParsePrefix("100.64.0.0/10").Contains(ip.Unmap())
+}
+
 func generalDNSLine(runtime domain.ClientRuntime) (plain []string, doh []string) {
 	if runtime.DNS == nil {
 		return []string{"system", "223.5.5.5", "1.1.1.1"}, nil
 	}
+	globalIDs := map[string]bool{}
+	for _, id := range []string{runtime.DNS.Final, runtime.DNS.Bootstrap, runtime.DNS.Direct} {
+		if id != "" {
+			globalIDs[id] = true
+		}
+	}
+	for _, id := range runtime.DNS.Fallback {
+		if id != "" {
+			globalIDs[id] = true
+		}
+	}
+	ruleScopedOnly := map[string]bool{}
+	for _, r := range runtime.DNS.Rules {
+		if r.Server != "" && !globalIDs[r.Server] {
+			ruleScopedOnly[r.Server] = true
+		}
+	}
 	for _, s := range runtime.DNS.Servers {
 		addr := strings.TrimSpace(s.Address)
-		if addr == "" {
+		if addr == "" || ruleScopedOnly[s.ID] || isCGNATResolverAddress(addr) {
 			continue
 		}
 		switch s.Type {
@@ -446,7 +469,7 @@ func renderSurgeLikeClient(p domain.ClientProfileIR, mode OutputMode, names map[
 		b.WriteString("socks5-listen = " + surgeSOCKSListen + "\n")
 	}
 	b.WriteString("bypass-system = true\n")
-	b.WriteString("skip-proxy = 127.0.0.1, 192.168.0.0/16, 10.0.0.0/8, 172.16.0.0/12, 100.64.0.0/10, localhost, *.local\n\n")
+	b.WriteString("skip-proxy = 127.0.0.1, 192.168.0.0/16, 10.0.0.0/8, 172.16.0.0/12, 100.64.0.0/10, fd7a:115c:a1e0::/48, localhost, *.local, *.ts.net\n\n")
 
 	b.WriteString("[Proxy]\n")
 	b.WriteString("DIRECT = direct\n")
@@ -724,7 +747,7 @@ func (LoonClient) renderClient(p domain.ClientProfileIR, _ Target, mode OutputMo
 	} else {
 		b.WriteString("ipv6 = false\n")
 	}
-	b.WriteString("skip-proxy = 127.0.0.1, 192.168.0.0/16, 10.0.0.0/8, 172.16.0.0/12, 100.64.0.0/10, localhost, *.local\n\n")
+	b.WriteString("skip-proxy = 127.0.0.1, 192.168.0.0/16, 10.0.0.0/8, 172.16.0.0/12, 100.64.0.0/10, fd7a:115c:a1e0::/48, localhost, *.local, *.ts.net\n\n")
 
 	b.WriteString("[Proxy]\n")
 	for _, line := range proxyLines {

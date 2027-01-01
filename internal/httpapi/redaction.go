@@ -162,6 +162,11 @@ func redactTenantRecord(kind string, raw json.RawMessage) json.RawMessage {
 		if v.IR.NativeOverride != nil {
 			v.IR.NativeOverride.Content = ""
 		}
+		if v.IR.Runtime.Tailscale != nil {
+			ts := *v.IR.Runtime.Tailscale
+			ts.AuthKey = ""
+			v.IR.Runtime.Tailscale = &ts
+		}
 		for k, ov := range v.IR.NativeOverrides {
 			if ov != nil {
 				cp := *ov

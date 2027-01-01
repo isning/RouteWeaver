@@ -180,6 +180,10 @@
       {
         "id": "google-ip",
         "name": "Google IP (google-ip)"
+      },
+      {
+        "id": "tailscale",
+        "name": "Tailscale 服务 (tailscale)"
       }
     ],
     "groups": [
@@ -4403,6 +4407,129 @@
         "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/OneDrive.png"
       },
       {
+        "id": "tailscale",
+        "name": "Tailscale",
+        "kind": "manual",
+        "members": [
+          {
+            "kind": "direct"
+          },
+          {
+            "kind": "group",
+            "ref": "proxy"
+          },
+          {
+            "kind": "group",
+            "ref": "manual"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-hk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tw"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-jp"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-sg"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-us"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-uk"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-de"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-kr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ca"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-fr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-nl"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-au"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-in"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ru"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-tr"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ar"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-br"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ch"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-se"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-it"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-es"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-my"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-th"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-vn"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-ph"
+          },
+          {
+            "kind": "group",
+            "ref": "reg-id"
+          }
+        ],
+        "icon": "https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Server.png"
+      },
+      {
         "id": "final",
         "name": "Final",
         "kind": "manual",
@@ -4424,6 +4551,17 @@
         "match": {
           "op": "resource",
           "value": "private-ip"
+        },
+        "action": {
+          "kind": "direct"
+        },
+        "noResolve": true
+      },
+      {
+        "id": "rule-tailscale-ipv6",
+        "match": {
+          "op": "ip-cidr",
+          "value": "fd7a:115c:a1e0::/48"
         },
         "action": {
           "kind": "direct"
@@ -4864,6 +5002,17 @@
         }
       },
       {
+        "id": "rule-tailscale",
+        "match": {
+          "op": "resource",
+          "value": "tailscale"
+        },
+        "action": {
+          "kind": "group",
+          "ref": "tailscale"
+        }
+      },
+      {
         "id": "rule-apple",
         "match": {
           "op": "resource",
@@ -5007,6 +5156,12 @@
             "id": "dns-main",
             "type": "https",
             "address": "1.1.1.1"
+          },
+          {
+            "id": "dns-tailscale",
+            "type": "udp",
+            "address": "100.100.100.100",
+            "port": 53
           }
         ],
         "bootstrap": "dns-cn",
@@ -5025,7 +5180,15 @@
           "localhost.sec.qq.com",
           "+.srv.nintendo.net",
           "+.stun.playstation.net",
-          "+.xboxlive.com"
+          "+.xboxlive.com",
+          "+.ts.net"
+        ],
+        "rules": [
+          {
+            "match": "domain-suffix",
+            "domain": "ts.net",
+            "server": "dns-tailscale"
+          }
         ]
       }
     },

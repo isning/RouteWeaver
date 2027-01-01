@@ -11,14 +11,14 @@ import (
 
 // Compatibility targets are independent from managed server runtimes.
 const (
-	MihomoVersion               = "1.19.32"
-	SingBoxVersion              = "1.14.3"
-	ClientSingBoxVersion        = "1.14.4"
-	ClientXrayVersion           = "26.10.31"
-	SurgeVersion                = "5.0"
-	LoonVersion                 = "3.2"
-	QuanXVersion                = "1.5.5"
-	ShadowrocketVersion         = "2.2"
+	MihomoVersion        = "1.19.32"
+	SingBoxVersion       = "1.14.3"
+	ClientSingBoxVersion = "1.14.4"
+	ClientXrayVersion    = "26.10.31"
+	SurgeVersion         = "5.0"
+	LoonVersion          = "3.2"
+	QuanXVersion         = "1.5.5"
+	ShadowrocketVersion  = "2.2"
 )
 
 type OutputMode string
@@ -240,6 +240,12 @@ func (r *ClientRegistry) render(p domain.ClientProfileIR, target Target, mode Ou
 			return ClientResult{}, fmt.Errorf("GROUP_STRATEGY_UNSUPPORTED: groups[%d] target cannot preserve %s", i, g.Kind)
 		}
 		namesInput = append(namesInput, domain.NamedIdentity{ID: g.ID, Name: a.NormalizeName(g.Name)})
+	}
+	if mode == FullConfig && domain.RuntimeHasEnabledTailscale(p.Runtime) && (c.AdapterID == "mihomo" || c.AdapterID == "sing-box") {
+		namesInput = append(namesInput,
+			domain.NamedIdentity{ID: domain.RuntimeTailscaleNodeID, Name: a.NormalizeName(p.Runtime.Tailscale.EffectiveEndpointName())},
+			domain.NamedIdentity{ID: domain.RuntimeTailscaleGroupID, Name: a.NormalizeName(p.Runtime.Tailscale.EffectiveGroupName())},
+		)
 	}
 	// Validate the IR as written, then compile dataset categories that this
 	// target can only express as rule-set files.

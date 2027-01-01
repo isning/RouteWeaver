@@ -39,12 +39,16 @@ func validateMihomoNativeDNS(config map[string]any, resourceList []domain.RuleRe
 		return nil
 	}
 	names := map[string]bool{"DIRECT": true}
+	tailscaleProxies := map[string]bool{}
 	for _, key := range []string{"proxies", "proxy-groups"} {
 		items, _ := config[key].([]any)
 		for _, item := range items {
 			object, _ := item.(map[string]any)
 			if name, ok := object["name"].(string); ok {
 				names[name] = true
+				if key == "proxies" && object["type"] == "tailscale" {
+					tailscaleProxies[name] = true
+				}
 			}
 		}
 	}
@@ -72,7 +76,7 @@ func validateMihomoNativeDNS(config map[string]any, resourceList []domain.RuleRe
 		list, _ := dns[key].([]any)
 		for i, item := range list {
 			server, _ := item.(string)
-			if err := validateMihomoDNSServer(server, fmt.Sprintf("/dns/%s/%d", key, i), key, names, len(bootstrap) > 0); err != nil {
+			if err := validateMihomoDNSServer(server, fmt.Sprintf("/dns/%s/%d", key, i), key, names, tailscaleProxies, len(bootstrap) > 0); err != nil {
 				return err
 			}
 		}
@@ -88,7 +92,7 @@ func validateMihomoNativeDNS(config map[string]any, resourceList []domain.RuleRe
 			}
 			for _, v := range values {
 				server, _ := v.(string)
-				if err := validateMihomoDNSServer(server, "/dns/nameserver-policy/[field]", "nameserver-policy", names, len(bootstrap) > 0); err != nil {
+				if err := validateMihomoDNSServer(server, "/dns/nameserver-policy/[field]", "nameserver-policy", names, tailscaleProxies, len(bootstrap) > 0); err != nil {
 					return err
 				}
 			}
@@ -144,8 +148,18 @@ func validateMihomoDNSResource(selector, path string, resources map[string]bool)
 	}
 	return nil
 }
-func validateMihomoDNSServer(server, path, field string, names map[string]bool, bootstrap bool) error {
+func validateMihomoDNSServer(server, path, field string, names map[string]bool, tailscaleProxies map[string]bool, bootstrap bool) error {
 	if server == "system" || server == "system://" {
+		return nil
+	}
+	if strings.HasPrefix(server, "tailscale://") {
+		if field == "default-nameserver" || field == "proxy-server-nameserver" {
+			return nativeError("DNS_BOOTSTRAP", path, "Tailscale DNS resolver cannot be used as bootstrap resolver")
+		}
+		target := strings.TrimPrefix(server, "tailscale://")
+		if target == "" || strings.ContainsAny(target, "/?#") || !tailscaleProxies[target] {
+			return nativeError("REFERENCE", path, "Tailscale DNS resolver must reference an owned Tailscale proxy")
+		}
 		return nil
 	}
 	if _, err := netip.ParseAddr(server); err == nil {

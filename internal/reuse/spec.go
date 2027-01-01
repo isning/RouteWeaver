@@ -138,6 +138,9 @@ func Validate(kind string, s Spec) error {
 	if len(s.Steps) > 0 {
 		return fmt.Errorf("client profile template cannot contain processing steps")
 	}
+	if s.Runtime.Tailscale != nil {
+		return fmt.Errorf("client profile template cannot contain personal Tailscale settings")
+	}
 	endpoints, resources := map[string]bool{}, map[string]bool{}
 	for _, item := range []struct {
 		slots []Slot
@@ -278,6 +281,7 @@ func (s Spec) Instantiate(local domain.ClientProfileIR, b Bindings) (domain.Clie
 // disappear, and health-check URLs become a fixed public test URL.
 func SanitizeProfile(p domain.ClientProfileIR) (Spec, error) {
 	out := Spec{StickyOptions: clone(p.StickyOptions), Rules: clone(p.Rules), DefaultAction: p.DefaultAction, Runtime: clone(p.Runtime)}
+	out.Runtime.Tailscale = nil
 	endpoints, resources := map[string]string{}, map[string]string{}
 	for i, e := range p.Endpoints {
 		slot := fmt.Sprintf("endpoint-%d", i+1)

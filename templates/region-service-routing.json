@@ -180,6 +180,10 @@
       {
         "id": "google-ip",
         "name": "Google IP (google-ip)"
+      },
+      {
+        "id": "tailscale",
+        "name": "Tailscale 服务 (tailscale.mrs)"
       }
     ],
     "groups": [
@@ -795,6 +799,24 @@
         ]
       },
       {
+        "id": "tailscale",
+        "name": "Tailscale",
+        "kind": "manual",
+        "members": [
+          {
+            "kind": "direct"
+          },
+          {
+            "kind": "group",
+            "ref": "proxy"
+          },
+          {
+            "kind": "group",
+            "ref": "manual"
+          }
+        ]
+      },
+      {
         "id": "final",
         "name": "Final",
         "kind": "manual",
@@ -841,7 +863,8 @@
         "copilot",
         "perplexity",
         "grok",
-        "ms-copilot"
+        "ms-copilot",
+        "tailscale"
       ],
       "regionIncludeIn": [
         "auto",
@@ -857,6 +880,17 @@
         "match": {
           "op": "resource",
           "value": "private-ip"
+        },
+        "action": {
+          "kind": "direct"
+        },
+        "noResolve": true
+      },
+      {
+        "id": "rule-tailscale-ipv6",
+        "match": {
+          "op": "ip-cidr",
+          "value": "fd7a:115c:a1e0::/48"
         },
         "action": {
           "kind": "direct"
@@ -1297,6 +1331,17 @@
         }
       },
       {
+        "id": "rule-tailscale",
+        "match": {
+          "op": "resource",
+          "value": "tailscale"
+        },
+        "action": {
+          "kind": "group",
+          "ref": "tailscale"
+        }
+      },
+      {
         "id": "rule-apple",
         "match": {
           "op": "resource",
@@ -1439,6 +1484,12 @@
             "address": "1.1.1.1",
             "port": 443,
             "path": "/dns-query"
+          },
+          {
+            "id": "dns-tailscale",
+            "type": "udp",
+            "address": "100.100.100.100",
+            "port": 53
           }
         ],
         "bootstrap": "dns-local",
@@ -1457,7 +1508,15 @@
           "localhost.sec.qq.com",
           "+.srv.nintendo.net",
           "+.stun.playstation.net",
-          "+.xboxlive.com"
+          "+.xboxlive.com",
+          "+.ts.net"
+        ],
+        "rules": [
+          {
+            "match": "domain-suffix",
+            "domain": "ts.net",
+            "server": "dns-tailscale"
+          }
         ]
       }
     },
