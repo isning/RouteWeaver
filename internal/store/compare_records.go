@@ -71,6 +71,11 @@ func (s *Store) CompareSetsAndMutateRecords(compares []RecordCompare, sets []Rec
 func (s *Store) compareSetsAndPutRecords(compares []RecordCompare, sets []RecordSetCompare, writes []RecordWrite, fence *ServicePolicyFence) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if fence != nil {
+		if e := s.warmServicePolicyUsageWindowsLocked(*fence); e != nil {
+			return e
+		}
+	}
 	tx, e := s.beginWriteTx()
 	if e != nil {
 		return e

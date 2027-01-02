@@ -216,31 +216,38 @@ func (s *Store) currentUsageTx(tx *sql.Tx, account string, start, end time.Time)
 // never inferred from IDs or an incomplete auxiliary index.
 func (s *Store) rebuildUsageWindowTx(tx *sql.Tx, account string, start, end time.Time) (*usageWindow, error) {
 	w := &usageWindow{Version: usageProjectionVersion, Start: start, End: end, Raw: "0", Provider: "0", Numerator: "0"}
+	if err := s.rebuildUsageWindowsTx(tx, map[string]*usageWindow{account: w}); err != nil {
+		return nil, err
+	}
+	return w, nil
+}
+
+func (s *Store) rebuildUsageWindowsTx(tx *sql.Tx, windows map[string]*usageWindow) error {
+	if len(windows) == 0 {
+		return nil
+	}
 	rows, err := tx.Query(`SELECT id,data FROM records WHERE kind='ledger' ORDER BY id`)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var id string
 		var encrypted []byte
 		if err = rows.Scan(&id, &encrypted); err != nil {
-			return nil, err
+			return err
 		}
 		var r MeterRecord
 		if err = s.open("ledger", id, encrypted, &r); err != nil {
-			return nil, err
+			return err
 		}
-		if r.UserID == account {
+		if w := windows[r.UserID]; w != nil {
 			if err = w.apply(&r, 1); err != nil {
-				return nil, err
+				return err
 			}
 		}
 	}
-	if err = rows.Err(); err != nil {
-		return nil, err
-	}
-	return w, nil
+	return rows.Err()
 }
 
 // updateUsageWindowsTx applies old/new facts only to already complete windows.

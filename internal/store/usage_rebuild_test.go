@@ -798,3 +798,85 @@ func TestUsageRebuildSoftYieldCommitsConsumedPrefixOnly(t *testing.T) {
 		t.Fatal(p)
 	}
 }
+
+func TestServicePolicyFenceCommitsSinglePassUsageProjectionAcrossDeadlineExpiry(t *testing.T) {
+	s := projectionTestStore(t)
+	now := time.Now().UTC()
+	if err := s.Put("routes", "route", domain.Route{ID: "route", Name: "Route"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Put("services", "plan", service.Plan{ID: "plan", Name: "Plan", QuotaBytes: 1000, RouteIDs: []string{"route"}}); err != nil {
+		t.Fatal(err)
+	}
+	accounts := []string{"u1", "u2", "u3"}
+	checks := make([]ServicePolicyCheck, 0, len(accounts))
+	for i, id := range accounts {
+		if err := s.PutUser(domain.User{ID: id, Name: id, Enabled: true, QuotaBytes: 1000}); err != nil {
+			t.Fatal(err)
+		}
+		if err := putEntitlementTest(s, service.Entitlement{UserID: id, ServiceID: "plan", StartsAt: now.Add(-time.Hour), Cycle: service.CyclePolicy{Mode: "none", Timezone: "UTC+8"}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Put("ledger", fmt.Sprintf("m-%s", id), rebuildRecord(id, int64(10*(i+1)), service.RateScale, now.Add(-time.Minute))); err != nil {
+			t.Fatal(err)
+		}
+		policy, err := s.EffectivePolicy(id, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checks = append(checks, ServicePolicyCheck{Policy: policy, RouteIDs: []string{"route"}})
+	}
+	// Reset derived windows to cold state as after process reopen.
+	tx, err := s.beginWriteTx()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.invalidateUsageTx(tx); err != nil {
+		tx.Rollback()
+		t.Fatal(err)
+	}
+	if err = tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	observer := installNotificationReadObserver(t, s)
+	deadline := time.Now().UTC().Add(60 * time.Millisecond)
+	observer.afterLedgerRow = func(n int64) {
+		if n == 1 {
+			if wait := time.Until(deadline) + 15*time.Millisecond; wait > 0 {
+				time.Sleep(wait)
+			}
+		}
+	}
+	err = s.CompareServicePolicyAndPutRecords(
+		ServicePolicyFence{Checks: checks, ValidUntil: deadline},
+		nil,
+		nil,
+		[]RecordWrite{{Kind: "service-grants", ID: "expired", Value: "rejected"}},
+	)
+	if !errors.Is(err, ErrConflict) {
+		t.Fatalf("expected deadline conflict after cold scan, got %v", err)
+	}
+	var got any
+	if err = s.Get("service-grants", "expired", &got); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("guarded write persisted across expired deadline: %v", err)
+	}
+	queries, rows := observer.Counts()
+	if queries != 1 || rows != int64(len(accounts)) {
+		t.Fatalf("expected one shared canonical ledger scan (%d rows), got queries=%d rows=%d", len(accounts), queries, rows)
+	}
+
+	observer.afterLedgerRow = nil
+	if err = s.CompareServicePolicyAndPutRecords(
+		ServicePolicyFence{Checks: checks, ValidUntil: time.Now().UTC().Add(time.Minute)},
+		nil,
+		nil,
+		[]RecordWrite{{Kind: "service-grants", ID: "fresh", Value: "committed"}},
+	); err != nil {
+		t.Fatalf("retry with materialized windows failed: %v", err)
+	}
+	queriesAfter, rowsAfter := observer.Counts()
+	if queriesAfter != queries || rowsAfter != rows {
+		t.Fatalf("expected zero additional ledger scans on retry, got queries=%d->%d rows=%d->%d", queries, queriesAfter, rows, rowsAfter)
+	}
+}

@@ -47,6 +47,11 @@ func (s *Store) compareSetsAndGenerateRecords(kind string, ids []string, compare
 func (s *Store) compareSetsAndGenerateRecordsPrepared(kind string, ids []string, compares []RecordCompare, sets []RecordSetCompare, build func(map[string]uint64) ([]RecordWrite, error), fence *ServicePolicyFence, prepare func(*sql.Tx, []RecordWrite) ([]RecordWrite, error)) (map[string]uint64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if fence != nil {
+		if e := s.warmServicePolicyUsageWindowsLocked(*fence); e != nil {
+			return nil, e
+		}
+	}
 	tx, e := s.beginWriteTx()
 	if e != nil {
 		return nil, e
