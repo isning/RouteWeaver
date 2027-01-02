@@ -216,4 +216,54 @@ func TestMultiClientFeedNegotiationPreservesFullPolicyAndNodesOnlyContracts(t *t
 	if !strings.Contains(quanxNodes, "vless=198.51.100.10:443") || strings.Contains(quanxNodes, "[filter_local]") {
 		t.Fatalf("QuanX NodesOnly unexpected body:\n%s", quanxNodes)
 	}
+
+	// Enabling personal userspace Tailscale on the profile must keep unified FullConfig
+	// alternates available for Apple clients with clean degradation and zero secret leakage.
+	profile.ID = "multi-profile-ts"
+	profile.Name = "Multi Profile Tailscale"
+	profile.IR.Runtime.Tailscale = &domain.ClientTailscaleIntent{
+		Enabled:      true,
+		AuthKey:      "tskey-auth-fixture-secret",
+		AcceptRoutes: true,
+	}
+	if code, body, _ := req(t, user.c, "POST", base+"/profiles", user.csrf, profile); code != http.StatusOK {
+		t.Fatalf("save tailscale profile: %d (%v)", code, body)
+	}
+	code, tsCreated, _ := req(t, user.c, "POST", base+"/outputs", user.csrf, map[string]any{
+		"id": "full-multi-ts", "name": "Full Multi Tailscale", "profileId": profile.ID,
+		"target": render.Target{AdapterID: "mihomo", Version: render.MihomoVersion},
+		"mode":   render.FullConfig,
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("publish Tailscale FullConfig output: %d (%v)", code, tsCreated)
+	}
+	tsFeedPath := tsCreated["feedPath"].(string)
+
+	code, tsAccess, _ := req(t, user.c, "GET", base+"/outputs/full-multi-ts/access", "", nil)
+	if code != http.StatusOK {
+		t.Fatalf("get tailscale output access: %d", code)
+	}
+	for _, key := range []string{"singBoxURL", "surgeURL", "loonURL", "quanxURL", "shadowrocketURL"} {
+		if link, _ := tsAccess[key].(string); link == "" {
+			t.Fatalf("expected %s to remain advertised when runtime.tailscale is enabled, got %+v", key, tsAccess)
+		}
+	}
+
+	mhTSBody, _ := fetchShareAgent(t, srv.URL, tsFeedPath, "Stash/3.2.0")
+	if !strings.Contains(mhTSBody, "tskey-auth-fixture-secret") || !strings.Contains(mhTSBody, "tailscale://") {
+		t.Fatalf("expected Mihomo feed to render userspace Tailscale credentials, got:\n%s", mhTSBody)
+	}
+	sbTSBody, _ := fetchShareAgent(t, srv.URL, tsFeedPath, "SFI/1.14.4 (iOS; sing-box 1.14.4)")
+	if !strings.Contains(sbTSBody, "tskey-auth-fixture-secret") || !strings.Contains(sbTSBody, `"type": "tailscale"`) {
+		t.Fatalf("expected sing-box feed to render userspace Tailscale endpoint, got:\n%s", sbTSBody)
+	}
+	for _, fmtName := range []string{"surge", "loon", "quanx", "shadowrocket"} {
+		code, _, body := req(t, http.DefaultClient, "GET", srv.URL+tsFeedPath+"?format="+fmtName, "", nil)
+		if code != http.StatusOK {
+			t.Fatalf("?format=%s with runtime.tailscale returned %d:\n%s", fmtName, code, body)
+		}
+		if strings.Contains(body, "tskey-auth-fixture-secret") || strings.Contains(body, "tailscale://") {
+			t.Fatalf("?format=%s leaked Tailscale secret or scheme:\n%s", fmtName, body)
+		}
+	}
 }

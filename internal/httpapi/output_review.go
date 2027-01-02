@@ -44,11 +44,23 @@ type preparedOutput struct {
 	digest string
 }
 
+func isSyntheticRuntimeIdentity(id string) bool {
+	return id == domain.RuntimeTailscaleNodeID || id == domain.RuntimeTailscaleGroupID
+}
+
 func mapsHaveSameStringKeys(a, b map[string]string) bool {
-	if len(a) != len(b) {
-		return false
+	for k := range a {
+		if isSyntheticRuntimeIdentity(k) {
+			continue
+		}
+		if _, ok := b[k]; !ok {
+			return false
+		}
 	}
 	for k := range b {
+		if isSyntheticRuntimeIdentity(k) {
+			continue
+		}
 		if _, ok := a[k]; !ok {
 			return false
 		}

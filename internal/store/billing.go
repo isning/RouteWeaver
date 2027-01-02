@@ -464,9 +464,17 @@ func (s *Store) scanUsageSnapshotTx(ctx context.Context, tx *sql.Tx, user string
 					s.releaseUsageScan()
 					return usageScanResult{entry: entry}, generation, true, nil
 				}
-				rows, qErr := tx.QueryContext(ctx, `SELECT h.id,r.data FROM usage_history AS h LEFT JOIN records AS r ON r.kind='ledger' AND r.id=h.id WHERE h.account=? ORDER BY h.id`, token)
+				var rows *sql.Rows
+				var qErr error
+				strictOwner := true
+				if expected > 16384 {
+					strictOwner = false
+					rows, qErr = tx.QueryContext(ctx, `SELECT id,data FROM records WHERE kind='ledger' ORDER BY id`)
+				} else {
+					rows, qErr = tx.QueryContext(ctx, `SELECT h.id,r.data FROM usage_history AS h LEFT JOIN records AS r ON r.kind='ledger' AND r.id=h.id WHERE h.account=? ORDER BY h.id`, token)
+				}
 				if qErr == nil {
-					indexedRes, count, cErr := reduceFromRows(rows, true)
+					indexedRes, count, cErr := reduceFromRows(rows, strictOwner)
 					if cErr == nil && count == expected {
 						indexedRes.entry.ownerStamp = ownerStamp
 						if indexedRes.totalsErr == nil {
