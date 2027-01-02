@@ -367,6 +367,7 @@ func (s *Store) scanUsageSnapshotTx(ctx context.Context, tx *sql.Tx, user string
 		}
 		weightedMicros := new(big.Int)
 		var count int64
+		var plain []byte
 		for rows.Next() {
 			if err := ctx.Err(); err != nil {
 				return out, count, err
@@ -376,8 +377,13 @@ func (s *Store) scanUsageSnapshotTx(ctx context.Context, tx *sql.Tx, user string
 			if err := rows.Scan(&id, &data); err != nil {
 				return out, count, err
 			}
+			var err error
+			plain, err = s.openPlainInto(plain[:0], "ledger", id, data)
+			if err != nil {
+				return out, count, err
+			}
 			var record MeterRecord
-			if err := s.open("ledger", id, data, &record); err != nil {
+			if err := json.Unmarshal(plain, &record); err != nil {
 				return out, count, err
 			}
 			if record.UserID != user {
@@ -451,6 +457,13 @@ func (s *Store) scanUsageSnapshotTx(ctx context.Context, tx *sql.Tx, user string
 				if entry, ok := s.lookupOrAdvanceUsageCache(user, start, end, ownerStamp); ok {
 					return usageScanResult{entry: entry}, generation, true, nil
 				}
+				if err := s.acquireUsageScan(ctx); err != nil {
+					return usageScanResult{}, generation, false, err
+				}
+				if entry, ok := s.lookupOrAdvanceUsageCache(user, start, end, ownerStamp); ok {
+					s.releaseUsageScan()
+					return usageScanResult{entry: entry}, generation, true, nil
+				}
 				rows, qErr := tx.QueryContext(ctx, `SELECT h.id,r.data FROM usage_history AS h LEFT JOIN records AS r ON r.kind='ledger' AND r.id=h.id WHERE h.account=? ORDER BY h.id`, token)
 				if qErr == nil {
 					indexedRes, count, cErr := reduceFromRows(rows, true)
@@ -459,25 +472,33 @@ func (s *Store) scanUsageSnapshotTx(ctx context.Context, tx *sql.Tx, user string
 						if indexedRes.totalsErr == nil {
 							s.storeUsageCache(user, start, indexedRes.entry)
 						}
+						s.reclaimIdleHeap()
+						s.releaseUsageScan()
 						return indexedRes, generation, true, nil
 					}
+					s.reclaimIdleHeap()
+					s.releaseUsageScan()
 					if errors.Is(cErr, context.Canceled) || errors.Is(cErr, context.DeadlineExceeded) {
 						return usageScanResult{}, generation, false, cErr
 					}
+				} else {
+					s.releaseUsageScan()
 				}
 			}
 		}
 	}
 
 	s.resetUsageCaches()
-	if err := ctx.Err(); err != nil {
+	if err := s.acquireUsageScan(ctx); err != nil {
 		return usageScanResult{}, generation, false, err
 	}
+	defer s.releaseUsageScan()
 	rows, err := tx.QueryContext(ctx, `SELECT id,data FROM records WHERE kind='ledger' ORDER BY id`)
 	if err != nil {
 		return usageScanResult{}, generation, false, err
 	}
 	canonicalRes, _, err := reduceFromRows(rows, false)
+	s.reclaimIdleHeap()
 	if err != nil {
 		return usageScanResult{}, generation, false, err
 	}

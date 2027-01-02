@@ -101,7 +101,6 @@ func usageHistoryTriggersValidTx(ctx context.Context, tx *sql.Tx) (bool, error) 
 // lock on a live overview/admission request. Memory is O(one canonical record).
 func (s *Store) initializeUsageHistoryTx(tx *sql.Tx) error {
 	if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS usage_history(account TEXT NOT NULL,id TEXT NOT NULL,observed_second INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(account,id));
- CREATE INDEX IF NOT EXISTS usage_history_window ON usage_history(account,observed_second,id);
  CREATE TABLE IF NOT EXISTS usage_history_owners(account TEXT PRIMARY KEY,data BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS usage_history_state(id INTEGER PRIMARY KEY CHECK(id=1),generation INTEGER NOT NULL,data BLOB NOT NULL);`); err != nil {
 		return err
@@ -114,17 +113,25 @@ func (s *Store) initializeUsageHistoryTx(tx *sql.Tx) error {
 			}
 		}
 	}
-	// Rebuild the disposable membership index on every open. Canonical encrypted ledger is untouched.
-	if _, err := tx.Exec(`DELETE FROM usage_history; DELETE FROM usage_history_owners; DELETE FROM usage_history_state; INSERT INTO usage_history_state VALUES(1,0,X'');`); err != nil {
+	// Rebuild the disposable membership index on every open. Drop the secondary
+	// window index during bulk loading so B-tree construction happens in one pass.
+	if _, err := tx.Exec(`DROP INDEX IF EXISTS usage_history_window; DELETE FROM usage_history; DELETE FROM usage_history_owners; DELETE FROM usage_history_state; INSERT INTO usage_history_state VALUES(1,0,X'');`); err != nil {
 		return err
 	}
 	// Populate before installing derived mutation triggers: the final fence is
 	// issued only after the whole canonical scan and all owner counts succeed.
+	insertStmt, err := tx.Prepare(`INSERT INTO usage_history(account,id,observed_second) VALUES(?,?,?)`)
+	if err != nil {
+		return err
+	}
+	defer insertStmt.Close()
 	rows, err := tx.Query(`SELECT id,data FROM records WHERE kind='ledger' ORDER BY id`)
 	if err != nil {
 		return err
 	}
 	valid := true
+	var plain []byte
+	tokens := map[string]string{}
 	for rows.Next() {
 		var id string
 		var raw []byte
@@ -133,11 +140,17 @@ func (s *Store) initializeUsageHistoryTx(tx *sql.Tx) error {
 			rows.Close()
 			return err
 		}
-		if err = s.open("ledger", id, raw, &record); err != nil {
+		plain, err = s.openPlainInto(plain[:0], "ledger", id, raw)
+		if err != nil || json.Unmarshal(plain, &record) != nil {
 			valid = false
 			break
 		}
-		if _, err = tx.Exec(`INSERT INTO usage_history(account,id,observed_second) VALUES(?,?,?)`, s.usageHistoryToken(record.UserID), id, record.ObservedAt.Unix()); err != nil {
+		tok, ok := tokens[record.UserID]
+		if !ok {
+			tok = s.usageHistoryToken(record.UserID)
+			tokens[record.UserID] = tok
+		}
+		if _, err = insertStmt.Exec(tok, id, record.ObservedAt.Unix()); err != nil {
 			rows.Close()
 			return err
 		}
@@ -145,6 +158,9 @@ func (s *Store) initializeUsageHistoryTx(tx *sql.Tx) error {
 	err = rows.Err()
 	rows.Close()
 	if err != nil {
+		return err
+	}
+	if _, err = tx.Exec(`CREATE INDEX IF NOT EXISTS usage_history_window ON usage_history(account,observed_second,id)`); err != nil {
 		return err
 	}
 	if valid {

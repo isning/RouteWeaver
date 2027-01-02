@@ -18,6 +18,7 @@ import (
 	"routeweaver/internal/domain"
 	"routeweaver/internal/service"
 	"runtime"
+	"runtime/debug"
 	"sync"
 	"time"
 )
@@ -64,6 +65,7 @@ type Store struct {
 	lastAutoAdmissionNow time.Time
 	supersededMu         sync.Mutex
 	supersededCache      map[string]supersededSweepEntry
+	usageScanSem         chan struct{}
 	usageCacheMu         sync.RWMutex
 	usageCache           map[usageCacheKey]usageCacheEntry
 	usageDeltas          map[string][]usageOwnerDelta
@@ -152,7 +154,7 @@ func Open(path string, key []byte) (*Store, error) {
 	writerDSN := (&url.URL{
 		Scheme:   "file",
 		Path:     path,
-		RawQuery: "_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)&_pragma=journal_mode(WAL)&_pragma=temp_store(MEMORY)",
+		RawQuery: "_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)&_pragma=journal_mode(WAL)&_pragma=cache_size(-4096)&_pragma=temp_store(MEMORY)",
 	}).String()
 	db, e := sql.Open("sqlite", writerDSN)
 	if e != nil {
@@ -171,7 +173,7 @@ func Open(path string, key []byte) (*Store, error) {
 	readerDSN := (&url.URL{
 		Scheme:   "file",
 		Path:     path,
-		RawQuery: "mode=ro&_pragma=query_only(ON)&_pragma=busy_timeout(5000)&_pragma=temp_store(MEMORY)",
+		RawQuery: "mode=ro&_pragma=query_only(ON)&_pragma=busy_timeout(5000)&_pragma=cache_size(-4096)&_pragma=temp_store(MEMORY)",
 	}).String()
 	readerDB, e := sql.Open("sqlite", readerDSN)
 	if e != nil {
@@ -179,6 +181,7 @@ func Open(path string, key []byte) (*Store, error) {
 		return nil, e
 	}
 	readerDB.SetMaxOpenConns(max(4, runtime.NumCPU()))
+	readerDB.SetMaxIdleConns(2)
 	s.readerDB = readerDB
 	if _, e = s.State(); e != nil {
 		s.Close()
@@ -200,7 +203,35 @@ func Open(path string, key []byte) (*Store, error) {
 		s.Close()
 		return nil, e
 	}
+	s.reclaimIdleHeap()
 	return s, nil
+}
+func (s *Store) reclaimIdleHeap() {
+	var ms runtime.MemStats
+	runtime.ReadMemStats(&ms)
+	if ms.HeapIdle > ms.HeapReleased && ms.HeapIdle-ms.HeapReleased >= 32<<20 {
+		debug.FreeOSMemory()
+	}
+}
+func (s *Store) acquireUsageScan(ctx context.Context) error {
+	if s.usageScanSem == nil {
+		return ctx.Err()
+	}
+	select {
+	case s.usageScanSem <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+func (s *Store) releaseUsageScan() {
+	if s.usageScanSem == nil {
+		return
+	}
+	select {
+	case <-s.usageScanSem:
+	default:
+	}
 }
 func (s *Store) readDB() *sql.DB {
 	if s.readerDB != nil {
@@ -230,12 +261,19 @@ func (s *Store) seal(kind, id string, v any) ([]byte, error) {
 	}
 	return s.aead.Seal(nonce, nonce, b, []byte(kind+"/"+id)), nil
 }
-func (s *Store) openPlain(kind, id string, b []byte) ([]byte, error) {
+func (s *Store) openPlainInto(dst []byte, kind, id string, b []byte) ([]byte, error) {
 	n := s.aead.NonceSize()
 	if len(b) < n {
 		return nil, fmt.Errorf("corrupt encrypted record")
 	}
-	return s.aead.Open(nil, b[:n], b[n:], []byte(kind+"/"+id))
+	var aadBuf [128]byte
+	aad := append(aadBuf[:0], kind...)
+	aad = append(aad, '/')
+	aad = append(aad, id...)
+	return s.aead.Open(dst[:0], b[:n], b[n:], aad)
+}
+func (s *Store) openPlain(kind, id string, b []byte) ([]byte, error) {
+	return s.openPlainInto(nil, kind, id, b)
 }
 func (s *Store) open(kind, id string, b []byte, v any) error {
 	p, e := s.openPlain(kind, id, b)

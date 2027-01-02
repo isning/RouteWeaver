@@ -879,4 +879,47 @@ func TestServicePolicyFenceCommitsSinglePassUsageProjectionAcrossDeadlineExpiry(
 	if queriesAfter != queries || rowsAfter != rows {
 		t.Fatalf("expected zero additional ledger scans on retry, got queries=%d->%d rows=%d->%d", queries, queriesAfter, rows, rowsAfter)
 	}
+
+	// Reset derived windows again and verify that a fence whose receipt deadline
+	// already elapsed while waiting for the writer lock still materializes the
+	// cold projection once while rejecting the expired guarded write.
+	tx, err = s.beginWriteTx()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.invalidateUsageTx(tx); err != nil {
+		tx.Rollback()
+		t.Fatal(err)
+	}
+	if err = tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	err = s.CompareServicePolicyAndPutRecords(
+		ServicePolicyFence{Checks: checks, ValidUntil: time.Now().UTC().Add(-10 * time.Millisecond)},
+		nil,
+		nil,
+		[]RecordWrite{{Kind: "service-grants", ID: "pre-expired", Value: "rejected"}},
+	)
+	if !errors.Is(err, ErrConflict) {
+		t.Fatalf("expected conflict on pre-expired deadline, got %v", err)
+	}
+	if err = s.Get("service-grants", "pre-expired", &got); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("guarded write persisted across pre-expired deadline: %v", err)
+	}
+	queriesPreExpired, rowsPreExpired := observer.Counts()
+	if queriesPreExpired != queriesAfter+1 || rowsPreExpired != rowsAfter+int64(len(accounts)) {
+		t.Fatalf("expected one shared canonical scan on pre-expired cold fence, got queries=%d->%d rows=%d->%d", queriesAfter, queriesPreExpired, rowsAfter, rowsPreExpired)
+	}
+	if err = s.CompareServicePolicyAndPutRecords(
+		ServicePolicyFence{Checks: checks, ValidUntil: time.Now().UTC().Add(time.Minute)},
+		nil,
+		nil,
+		[]RecordWrite{{Kind: "service-grants", ID: "fresh-after-pre-expired", Value: "committed"}},
+	); err != nil {
+		t.Fatalf("retry after pre-expired warming failed: %v", err)
+	}
+	queriesFinal, rowsFinal := observer.Counts()
+	if queriesFinal != queriesPreExpired || rowsFinal != rowsPreExpired {
+		t.Fatalf("expected zero additional ledger scans after pre-expired warming, got queries=%d->%d rows=%d->%d", queriesPreExpired, queriesFinal, rowsPreExpired, rowsFinal)
+	}
 }

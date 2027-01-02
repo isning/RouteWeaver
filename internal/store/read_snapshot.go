@@ -11,9 +11,19 @@ import (
 // The callback consumes a single SQLite snapshot; no pagination across changing
 // snapshots or partial result can be confused with a complete history.
 func (s *Store) readSnapshot(ctx context.Context, consume func(*sql.Tx) error) error {
-	// A long snapshot must not hold the Store mutex or its sole writable
-	// connection: admission lease renewal and normal writes remain available.
-	// The existing connection is borrowed only to resolve its SQLite filename.
+	if s.readerDB != nil {
+		tx, err := s.readerDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if err = consume(tx); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
+	// When no dedicated reader pool is attached, open an isolated read-only
+	// connection so long snapshots never block the sole writer connection.
 	var path string
 	if err := s.readDB().QueryRowContext(ctx, `SELECT file FROM pragma_database_list WHERE name='main'`).Scan(&path); err != nil {
 		return err

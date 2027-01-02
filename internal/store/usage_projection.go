@@ -231,14 +231,19 @@ func (s *Store) rebuildUsageWindowsTx(tx *sql.Tx, windows map[string]*usageWindo
 		return err
 	}
 	defer rows.Close()
+	var plain []byte
 	for rows.Next() {
 		var id string
 		var encrypted []byte
 		if err = rows.Scan(&id, &encrypted); err != nil {
 			return err
 		}
+		plain, err = s.openPlainInto(plain[:0], "ledger", id, encrypted)
+		if err != nil {
+			return err
+		}
 		var r MeterRecord
-		if err = s.open("ledger", id, encrypted, &r); err != nil {
+		if err = json.Unmarshal(plain, &r); err != nil {
 			return err
 		}
 		if w := windows[r.UserID]; w != nil {

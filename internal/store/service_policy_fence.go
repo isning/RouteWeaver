@@ -91,13 +91,10 @@ func checkServicePolicyFenceDeadlines(fence ServicePolicyFence) error {
 // warmServicePolicyUsageWindowsLocked materializes any cold usage_windows rows
 // referenced by fence in one shared canonical ledger scan and commits the
 // derived projection independently of the guarded write transaction, so a short
-// receipt deadline crossed during initial cold warming never discards derived
-// windows or forces subsequent retries to rescan the ledger per principal.
+// receipt deadline crossed before or during initial cold warming never discards
+// derived windows or forces subsequent retries to rescan the ledger per principal.
 func (s *Store) warmServicePolicyUsageWindowsLocked(fence ServicePolicyFence) error {
-	if err := checkServicePolicyFenceDeadlines(fence); err != nil {
-		return err
-	}
-	if len(fence.Checks) == 0 || len(fence.Checks) > 1000 {
+	if fence.ValidUntil.IsZero() || len(fence.Checks) == 0 || len(fence.Checks) > 1000 {
 		return nil
 	}
 	tx, err := s.beginWriteTx()
@@ -105,9 +102,6 @@ func (s *Store) warmServicePolicyUsageWindowsLocked(fence ServicePolicyFence) er
 		return err
 	}
 	defer tx.Rollback()
-	if err = checkServicePolicyFenceDeadlines(fence); err != nil {
-		return err
-	}
 	_, clean, err := s.usageGenerationTx(tx)
 	if err != nil {
 		return err
@@ -185,7 +179,13 @@ func (s *Store) warmServicePolicyUsageWindowsLocked(fence ServicePolicyFence) er
 			}
 		}
 	}
-	return tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	if len(cold) > 0 {
+		s.reclaimIdleHeap()
+	}
+	return nil
 }
 
 // Shared with admissionEligibility: do not invent a second quota/cycle/hold

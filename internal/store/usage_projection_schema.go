@@ -55,7 +55,13 @@ func newStore(db *sql.DB, key []byte) (*Store, error) {
 	}
 	mac.Reset()
 	mac.Write([]byte("routeweaver/usage-window/account-lookup/v1"))
-	s := &Store{db: db, aead: canonical, usageAEAD: derived, usageLookupKey: mac.Sum(nil)}
+	s := &Store{
+		db:             db,
+		aead:           canonical,
+		usageAEAD:      derived,
+		usageLookupKey: mac.Sum(nil),
+		usageScanSem:   make(chan struct{}, 1),
+	}
 	mac.Reset()
 	mac.Write([]byte("routeweaver/private-record-review/v1"))
 	s.reviewKey = mac.Sum(nil)

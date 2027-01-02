@@ -236,6 +236,7 @@ func (s *Store) rebuildNotificationWindowsTx(ctx context.Context, tx *sql.Tx, wi
 		var consumed int64
 		var consumedEnd string
 		yielded := false
+		var plain []byte
 		for rows.Next() {
 			if err = ctx.Err(); err != nil {
 				break
@@ -251,8 +252,12 @@ func (s *Store) rebuildNotificationWindowsTx(ctx context.Context, tx *sql.Tx, wi
 				err = errors.New("canonical ledger prefix changed during rebuild")
 				break
 			}
+			plain, err = s.openPlainInto(plain[:0], "ledger", id, raw)
+			if err != nil {
+				break
+			}
 			var meter MeterRecord
-			if err = s.open("ledger", id, raw, &meter); err != nil {
+			if err = json.Unmarshal(plain, &meter); err != nil {
 				break
 			}
 			if p := partials[meter.UserID]; p != nil && (p.Frontier == nil || id > *p.Frontier) {
